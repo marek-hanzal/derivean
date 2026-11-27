@@ -15,7 +15,8 @@ namespace derivean::sim {
 // The closures over `bands` bands of latitude, the damping made from `poisson`'s own K, the friction
 // from `height` (m above sea level per cell, at least zero; empty for sea level everywhere), the eddy
 // band of today's metres (SphereEddyWavelength; replace `band` for another, makeEddyBand), refreshed
-// every SphereEddyEvery; `jet`, `growth` and the eddies start at zero.
+// every SphereEddyEvery; `jet`, `growth` and the eddies start at zero. Throws std::invalid_argument
+// for fewer than two bands or fewer than the eddies' envelope reaches (eddyFeeding's R), in release too.
 SphereClosures makeSphereClosures(const SphereGrid& grid, const SpherePoisson& poisson, const std::vector<double>& height, int bands);
 
 // Σ_b B_b jet_b, rounding apart, is zero: one finite value per band and |Σ_b B_b jet_b| ≤
@@ -26,8 +27,8 @@ inline constexpr double JetBalance = 1e-12;
 
 // Whether the closures may force a flow that inverts with `poisson`: their damping was made from its
 // K, their jet is balancedJet, their growth one finite rate ≥ 0 per band, their eddies one finite
-// value per cell, their band made for the same grid, eddyEvery finite and positive and `since` finite
-// and ≥ 0.
+// value per cell, their band made for the same grid, their bands more than the envelope's R
+// (eddyFeeding), eddyEvery finite and positive and `since` finite and ≥ 0.
 [[nodiscard]] bool closuresFit(const SphereClosures& closures, const SpherePoisson& poisson);
 
 // The eddies' tendency per cell from `eddy` (one value per cell): per band the mean square of eddy

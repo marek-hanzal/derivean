@@ -1,4 +1,5 @@
-// The guards of the eddies a window uses (Neon DREV-NEON-075, 1a).
+// The guards of the eddies a window uses (Neon DREV-NEON-075, 1a) and of the bands their envelope
+// reads (1b).
 #include "AtmosphereSphereFixture.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
@@ -18,7 +19,9 @@ using namespace derivean::sim::atmosphere_sphere_test;
 // At level 4 with a refresh due: published eddies with an infinity are not the window's, so the window
 // is the one with finite published eddies bit for bit (flow and the refreshed eddies); a ζ with an
 // infinity is, through its band, so the window throws before anything changes (flow, eddies, clock
-// and hour.stiffest).
+// and hour.stiffest). Fewer than two bands are refused by makeSphereClosures, in release too, and
+// bands narrower than the envelope's reach in bands (R past their count) do not fit: fillClosures and
+// advanceClosedHour throw before anything changes.
 void derivean::sim::atmosphere_sphere_test::checkEddyGuards() {
     const SphereGrid grid = makeSphereGrid(4);
     const SphereStencil stencil = makeSphereStencil(grid);
@@ -56,4 +59,28 @@ void derivean::sim::atmosphere_sphere_test::checkEddyGuards() {
     } catch (const std::invalid_argument&) { threw = true; }
     expect(threw && sameState(spoiled, kept) && fresh.eddy == before.eddy && fresh.since == before.since && hour.stiffest == 0,
            "a window refreshed from an infinite ζ was taken or changed something");
+
+    for (int few : {1, 0, -3}) {
+        bool refused = false;
+        try {
+            (void)makeSphereClosures(grid, poisson, {}, few);
+        } catch (const std::invalid_argument&) { refused = true; }
+        expect(refused, "closures of fewer than two bands were made", few);
+    }
+    SphereClosures narrow = closures;
+    narrow.bands.width = 1e-3;   // R = round(11.25° / 0.057°) = 196 bands against 16
+    const SphereClosures held = narrow;
+    expect(!closuresFit(narrow, poisson), "bands narrower than the envelope's reach fit");
+    SphereForcing forcing;
+    int thrown = 0;
+    try {
+        fillClosures(narrow, grid, poisson, flow, forcing);
+    } catch (const std::invalid_argument&) { ++thrown; }
+    SphereFlow untouched = flow;
+    SphereHour narrowHour;
+    try {
+        (void)advanceClosedHour(narrowHour, untouched, grid, stencil, poisson, narrow);
+    } catch (const std::invalid_argument&) { ++thrown; }
+    expect(thrown == 2 && sameState(untouched, flow) && narrow.eddy == held.eddy && narrow.since == held.since && narrowHour.stiffest == 0,
+           "closures past the envelope's reach were used");
 }

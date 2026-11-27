@@ -28,13 +28,23 @@ bool balancedJet(const SphereClosures& closures) {
 
 namespace {
 
+// R of eddyFeeding's envelope, in bands; the mirror across a pole reads inside the bands only for R
+// below their count (Neon DREV-NEON-075, 1b). With today's 11.25° R is below any count of two or more,
+// so makeSphereClosures' check binds only for a wider reach; closuresFit's also for bands replaced.
+long envelopeReach(const LatitudeBands& bands) {
+    const double width = bands.width * 180 / std::numbers::pi;
+    return std::max(1L, std::lround(SphereEnvelopeReach / width));
+}
+
 // The eddies' state fits the bands' grid: growth per band, eddies and the band's cells per cell (a band
-// of another grid would read past the flow's ζ), and a clock that can come due. Whether the eddies are
+// of another grid would read past the flow's ζ), bands enough for the envelope's reach, and a clock
+// that can come due. Whether the eddies are
 // finite is asked of the ones a forcing uses (finiteEddies).
 bool admissibleEddies(const SphereClosures& closures) {
     const size_t cells = closures.bands.first.size();
     if (closures.growth.size() != closures.bands.area.size() || closures.eddy.size() != cells || closures.band.memberCell.size() != cells)
         return false;
+    if (!(envelopeReach(closures.bands) < long(closures.bands.area.size()))) return false;
     if (!(std::isfinite(closures.eddyEvery) && closures.eddyEvery > 0 && std::isfinite(closures.since) && closures.since >= 0)) return false;
     for (double rate : closures.growth)
         if (!(std::isfinite(rate) && rate >= 0)) return false;
@@ -61,8 +71,10 @@ bool closuresFit(const SphereClosures& closures, const SpherePoisson& poisson) {
 
 SphereClosures makeSphereClosures(const SphereGrid& grid, const SpherePoisson& poisson, const std::vector<double>& height, int bands) {
     assert(height.empty() || height.size() == size_t(grid.cells));
+    if (bands < 2) throw std::invalid_argument("fewer than two bands of latitude");
     SphereClosures closures;
     closures.bands = makeLatitudeBands(grid, bands);
+    if (!(envelopeReach(closures.bands) < long(bands))) throw std::invalid_argument("fewer bands than the eddies' envelope reaches");
     closures.damping = makeSphereDamping(grid, poisson.levels[0].stiffness, SphereGridDamping);
     closures.friction.resize(size_t(grid.cells));
     for (size_t c = 0; c < closures.friction.size(); ++c) {
@@ -92,9 +104,8 @@ void eddyFeeding(SphereClosures& closures, const SphereGrid& grid, const std::ve
     closures.square.resize(cells);
     for (size_t c = 0; c < cells; ++c) closures.square[c] = eddy[c] * eddy[c];
     bandMeans(closures.bands, grid, closures.square, closures.mean);
-    const double width = closures.bands.width * 180 / std::numbers::pi;
-    const long reach = std::max(1L, std::lround(SphereEnvelopeReach / width));
-    assert(reach < long(count));
+    const long reach = envelopeReach(closures.bands);
+    assert(reach < long(count));   // closuresFit
     const double norm = double((reach + 1) * (reach + 1)), cap = SphereEddyLimit * SphereEddyLimit;
     closures.feed.resize(count);
     for (long b = 0; b < long(count); ++b) {
