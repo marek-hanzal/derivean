@@ -14,19 +14,19 @@ Bretschneider, C. L. (1952). The generation and decay of wind waves in deep wate
 ### U.S. Army Corps of Engineers 1984: Shore Protection Manual
 Coastal Engineering Research Center (1984). *Shore Protection Manual*, 4th ed., 2 vols. U.S. Army Engineer Waterways Experiment Station, Vicksburg, MS. U.S. Government Printing Office, Washington, DC.
 - **Model:** fetch-limited growth over water of any depth (eq. 3-39); the CERC longshore transport formula with K = 0.39 for the significant height.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:13`, `@simulation/src/coast/fn/Drift.cpp:25`; `docs/handoff/coast.md:15`.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:19`, `@simulation/src/coast/fn/Drift.cpp:25`; `docs/handoff/coast.md:15`.
 - **Checked by:** `@simulation/test/Coast.cpp:83`, wave growth against the manual's forecast.
 
 ### Fenton and McKee 1990: wavelength in any depth
 Fenton, J. D., McKee, W. D. (1990). On calculating the lengths of water waves. *Coastal Engineering* 14(6), 499–513. doi:10.1016/0378-3839(90)90032-R
 - **Model:** explicit kh from the deep-water k₀h, so energy travels at n·c.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:33`, tabulated by `@simulation/tool/tables.mjs` into `@simulation/src/coast/constant/BedShareTable.hpp`.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:36`, tabulated by `@simulation/script/tables.mjs` into `@simulation/src/coast/constant/BedShareTable.hpp`.
 - **Checked by:** `testTables` (`@simulation/test/Tables.cpp`): the table is within 6.2e-7 of the double-precision share.
 
 ### Sallenger 2000: overwash
 Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal of Coastal Research* 16(3), 890–895. https://pubs.usgs.gov/publication/70022487
 - **Model:** a barrier is overwashed where run-up exceeds its crest.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:79`.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:59`.
 
 ## Cliffs, beaches and banks
 

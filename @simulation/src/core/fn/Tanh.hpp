@@ -9,7 +9,8 @@ namespace derivean::sim {
 
 // tanh from its table (core/constant/TanhTable.hpp) by cubic Hermite interpolation, whose slopes
 // 1 − tanh² come from the stored values: within a few units in the last place of the exact tanh
-// (test/Tables.cpp), and the same bits on every platform.
+// (test/Tables.cpp), and the same bits on every platform. Within the first step, below 0.02, it
+// can fall by one unit in the last place as x grows; elsewhere it never falls, and it never passes 1.
 inline float tanhOf(float x) {
     const float far = std::abs(x);
     if (!(far < TanhReach)) return far >= TanhReach ? std::copysign(1.0f, x) : x;
