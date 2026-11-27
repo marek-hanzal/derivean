@@ -14,11 +14,11 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double BasaltDensity = 2990.0;      // kg/m³
-constexpr double FelsicDensity = 2740.0;      // kg/m³
+constexpr double BasaltDensity = 2990.0;      // kg/m³ oceanic basalt/gabbro
+constexpr double FelsicDensity = 2835.0;      // kg/m³ whole-crust continental average (Christensen & Mooney 1995)
 constexpr double SedimentDensity = 2550.0;    // kg/m³
-constexpr double ReferenceDatum = -6400.0;    // m baseline reference depth
-constexpr double SpreadStart = 31000.0;       // m craton/orogen gravitational spreading onset (Molnar & Lyon-Caen 1988)
+constexpr double ReferenceDatum = -5800.0;    // m baseline reference depth
+constexpr double SpreadStart = 26500.0;       // m craton/orogen gravitational spreading onset (Molnar & Lyon-Caen 1988)
 constexpr double SpreadRange = 12000.0;
 
 } // namespace

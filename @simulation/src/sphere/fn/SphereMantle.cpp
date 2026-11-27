@@ -69,10 +69,10 @@ void refreshMantleVelocity(SphereMantle& m) {
         for (int l = mOrd; l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             if (l == 0) continue;
-            // Real Earth mantle convection peaks at degrees l = 2..5 (broad tectonic plates & continents).
-            const double band = std::exp(-std::pow((double(l) - 3.0) / 2.2, 2.0));
-            const double l1Damp = l == 1 ? 0.55 : 1.0;
-            const double gain = alpha * l1Damp * (0.12 + 1.05 * band);
+            // Real Earth 2,900 km mantle shell excites spherical degrees l = 2..6 (6-10 tectonic plates & 4-6 continents!).
+            const double band = std::exp(-std::pow((double(l) - 3.9) / 2.5, 2.0));
+            const double l1Damp = l == 1 ? 0.45 : 1.0;
+            const double gain = alpha * l1Damp * (0.14 + 1.10 * band);
             divRe[size_t(k)] = tRe[size_t(k)] * gain;
             divIm[size_t(k)] = tIm[size_t(k)] * gain;
             phiRe[size_t(k)] = divRe[size_t(k)] * b.lapInv[size_t(k)];
@@ -131,8 +131,8 @@ SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
     updateDeepTimeState(m, timeYears, timeYears >= RainStart);
 
     // Seed ONLY smooth primordial spherical-harmonic thermal & spin perturbations from `seed` (zero Voronoi!).
-    // Poloidal-dominated l = 1..7 mantle cells + gentle toroidal shear (~20%, real Earth poloidal/toroidal ratio!).
-    constexpr double AmpByL[8] = {0.0, 58.0, 115.0, 125.0, 92.0, 56.0, 30.0, 16.0};
+    // Poloidal-dominated l = 1..7 mantle cells matching Earth's 2,900 km mantle shell aspect ratio.
+    constexpr double AmpByL[8] = {0.0, 42.0, 92.0, 130.0, 125.0, 95.0, 62.0, 36.0};
     std::vector<double> tRe(static_cast<size_t>(b.modes), 0.0), tIm(static_cast<size_t>(b.modes), 0.0);
     const uint64_t tSeed = stream(seed, 0x4d414e54);   // "MANT"
     const uint64_t vSeed = stream(seed, 0x564f5254);   // "VORT"

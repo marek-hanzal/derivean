@@ -1,7 +1,7 @@
-// Cohesive viscoplastic self-consistent plate tectonics & BFECC semi-Lagrangian crust evolution on S² (~340 lines).
-// Zero Voronoi plates, zero post-hoc noise: plates, ridges, trenches, continents, mountain chains and
-// Wilson cycles emerge purely from spherical mantle convection, planetary rotation Ω(t), yield-stress
-// lithosphere (van Heck & Tackley 2008), non-diffusive BFECC crust advection and closed mass/energy budgets.
+// Cohesive BFECC crust transport, hydrated subduction differentiation, emergent decompression-melting
+// hotspots & planetary deep-time integration on S² (~415 lines; plate Stokes solver lives in SpherePlates.cpp).
+// Zero Voronoi plates, zero post-hoc noise: continents, mountain chains, island arcs and closed rock/water
+// budgets emerge purely from spherical mantle convection and Killing-exact viscoplastic plate tectonics.
 #include "sphere/fn/SpherePlanet.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -14,6 +14,7 @@
 #include "planet/fn/Heat.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SpherePlates.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
 #include <algorithm>
@@ -25,12 +26,12 @@ namespace {
 
 constexpr double StepYears = 38.0 * Myr;             // geological integration step from Hadean to target age
 constexpr double LiveStepThreshold = 1.0e5;          // yr accumulated in live play before full grid step
-constexpr double EarthOceanVolume = 1.08e18;         // m³ finite global water inventory (~38-44% emergent land!)
-constexpr double TotalFelsicInventory = 1.05e19;     // m³ continental cratons + shelves + volcanic island arcs
+constexpr double EarthOceanVolume = 1.24e18;         // m³ finite global water inventory (~35-42% emergent land)
+constexpr double TotalFelsicInventory = 6.3e18;      // m³ Earth-realistic felsic upper/mid crust (+6.8 km mafic base = 35 km Moho!)
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + hotspot seamounts + upper mantle reservoir
 constexpr double RidgeBasaltThick = 6800.0;          // m equilibrium oceanic basalt thickness
-constexpr double CratonThick = 34500.0;              // m equilibrium continental craton thickness (~+400..+900 m land!)
-constexpr double MaxCrustThick = 60000.0;            // m isostatic Himalayan/Andean peak ceiling (~+6.5 km)
+constexpr double CratonThick = 28500.0;              // m felsic craton (+6.8 km mafic base = 35.3 km Earth Moho, +400..+800 m land!)
+constexpr double MaxCrustThick = 56000.0;            // m isostatic Himalayan/Andean peak ceiling (~+6.0 km)
 constexpr double MatureSalinity = 35.0;              // kg/m³
 constexpr double SalinityTime = 1.5e9;               // yr
 
@@ -126,21 +127,23 @@ void advectThicknessBfecc(const IcoGrid& grid,
         }
 
         const double div = double(divergence[i]);
+        const double convSpeed = -div * grid.meanSpacing;   // m/yr across-cell convergence (resolution-independent!)
         if (div > 0.0) {
             // Seafloor spreading clears thin veneer from ocean basins cleanly while stiff cratons resist rifting unless strong.
-            const double cratonResist = (allowConvergence && val > 22000.0) ? 0.32 : 1.0;
+            const double cratonResist = (allowConvergence && val > 22000.0) ? 0.30 : 1.0;
             val *= std::exp(-std::min(1.4, div * dtYears * 2.2 * cratonResist));
         } else if (allowConvergence && div < 0.0 && val > 3000.0) {
-            // Cratons resist general compression above 34 km; active subduction sutures build 46-58 km cordilleras!
-            const double ceiling = (-div > 3.0e-9) ? maxThick : CratonThick + 3000.0;
+            // Craton interiors equilibrate at ~34 km green lowlands; sharp subduction/collision sutures build 45-58 km peaks!
+            const double orogen = std::clamp((convSpeed - 4.0e-4) / 1.4e-3, 0.0, 1.0);
+            const double ceiling = CratonThick + orogen * (maxThick - CratonThick);
             const double room = std::clamp(1.0 - val / ceiling, 0.0, 1.0);
-            val *= (1.0 + std::min(0.48, -div * dtYears * 2.2) * room);
+            val *= (1.0 + std::min(0.42, -div * dtYears * 1.9) * room);
         }
         hNext[i] = std::clamp(val, 0.0, maxThick);
     }
 
     // Mass renormalization respects craton equilibrium so continents stay broad lowlands with narrow alpine belts.
-    conserveVolumeBounded(grid, hNext, totalBefore, allowConvergence ? CratonThick + 4000.0 : maxThick, volume);
+    conserveVolumeBounded(grid, hNext, totalBefore, allowConvergence ? CratonThick + 1200.0 : maxThick, volume);
 }
 
 // Light elastic flexural smoothing strictly inside thick cratons (preserves ragged bays, peninsulas & islands!).
@@ -212,209 +215,6 @@ void emplaceHotspotIslands(SpherePlanet& planet, double dtYears) {
     }
 }
 
-// Projects emergent solid continental cratons (hf > 18 km, not actively rifting) onto their true rigid-body
-// Euler rotation Ω × u driven by net basal mantle torque (Σ A_i u_i × v_basal). Eliminates fluid "coffee-cream"
-// filament stretching so emergent continents drift, collide, and rift as broad solid Earth-like landmasses!
-void projectRigidCratons(const IcoGrid& grid,
-                         const std::vector<double>& felsic,
-                         const std::vector<Vec3>& basal,
-                         const std::vector<float>& mantleTemp,
-                         std::vector<Vec3>& velocity) {
-    const size_t n = size_t(grid.cells);
-    std::vector<uint8_t> solid(n, 0);
-    for (size_t i = 0; i < n; ++i) {
-        const double hf = felsic[i] / grid.area[i];
-        // A hot superplume (> +110 K thermal anomaly) weakens overlying craton enough to nucleate a Wilson-cycle rift!
-        if (hf > 18000.0 && mantleTemp[i] < 115.0f) solid[i] = 1;
-    }
-
-    std::vector<int32_t> comp(n, -1);
-    std::vector<int32_t> queue;
-    queue.reserve(4096);
-    int32_t nextComp = 0;
-
-    for (size_t start = 0; start < n; ++start) {
-        if (!solid[start] || comp[start] >= 0) continue;
-        queue.clear();
-        queue.push_back(int32_t(start));
-        comp[start] = nextComp;
-        Vec3 torque{0, 0, 0};
-        double areaSum = 0.0;
-        for (size_t head = 0; head < queue.size(); ++head) {
-            const size_t i = size_t(queue[head]);
-            const double a = grid.area[i];
-            torque = torque + cross(grid.centre[i], basal[i]) * a;
-            areaSum += a;
-            const uint8_t deg = grid.degree[i];
-            for (uint8_t k = 0; k < deg; ++k) {
-                const size_t nb = size_t(grid.neighbors[i][k]);
-                if (solid[nb] && comp[nb] < 0) {
-                    comp[nb] = nextComp;
-                    queue.push_back(int32_t(nb));
-                }
-            }
-        }
-        ++nextComp;
-        if (queue.size() < 4 || areaSum <= 0.0) continue;
-
-        // Rigid Euler spin vector Ω = 1.35 * (Σ A_i u_i × v_i) / (Σ A_i) (exact for a spherical cap in Stokes drag).
-        const Vec3 omega = torque * (1.35 / areaSum);
-        for (int32_t c : queue) {
-            const size_t i = size_t(c);
-            const double hf = felsic[i] / grid.area[i];
-            const double rigidShare = std::clamp((hf - 18000.0) / 10000.0, 0.0, 0.88);
-            const Vec3 vRigid = cross(omega, grid.centre[i]);
-            Vec3 v = velocity[i] * (1.0 - rigidShare) + vRigid * rigidShare;
-            v = v - grid.centre[i] * dot(v, grid.centre[i]);
-            velocity[i] = v;
-        }
-    }
-
-    // 2 gentle tangent-velocity smoothing passes eliminate sharp shear discontinuities at craton rims (zero speckles!).
-    std::vector<Vec3> smoothed(n);
-    for (int pass = 0; pass < 2; ++pass) {
-        for (size_t i = 0; i < n; ++i) {
-            const Vec3 u = grid.centre[i];
-            Vec3 acc = velocity[i] * 2.0;
-            const uint8_t deg = grid.degree[i];
-            for (uint8_t k = 0; k < deg; ++k) acc = acc + velocity[size_t(grid.neighbors[i][k])];
-            Vec3 v = acc * (1.0 / (2.0 + double(deg)));
-            v = v - u * dot(v, u);
-            smoothed[i] = v;
-        }
-        velocity.swap(smoothed);
-    }
-}
-
-// Projects continental thermal blanketing, cold slab cooling and lateral viscosity-gradient torque
-// from the IcoGrid lithosphere back onto the spectral mantle grid (Wilson cycle + poloidal↔toroidal coupling).
-void projectFeedbackToMantle(const SpherePlanet& planet,
-                             std::vector<double>& blanketing,
-                             std::vector<double>& slabCooling,
-                             std::vector<double>& torque) {
-    const SpectralBasis& b = planet.mantle.basis;
-    const IcoGrid& grid = *planet.grid;
-    const size_t nGrid = size_t(b.nLat) * size_t(b.nLon);
-    blanketing.assign(nGrid, 0.0);
-    slabCooling.assign(nGrid, 0.0);
-    torque.assign(nGrid, 0.0);
-    std::vector<double> wSum(nGrid, 0.0);
-
-    for (int32_t c = 0; c < grid.cells; ++c) {
-        const size_t i = size_t(c);
-        const Vec3 u = grid.centre[i];
-        const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
-        double lon = std::atan2(u.y, u.x);
-        if (lon < 0) lon += 2.0 * std::numbers::pi;
-        int j = 0;
-        while (j + 1 < b.nLat && b.lat[size_t(j + 1)] > lat) ++j;
-        const int ii = int(std::floor(lon / (2.0 * std::numbers::pi) * double(b.nLon))) % b.nLon;
-        const size_t idx = size_t(j) * size_t(b.nLon) + size_t(ii);
-
-        const double hf = planet.felsic[i] / grid.area[i];
-        const double blanket = std::clamp((hf - 10000.0) / 26000.0, 0.0, 1.0);
-        const double conv = std::max(0.0, -double(planet.divergence[i])) * (1.0 - blanket);
-        const double slab = std::clamp(conv * 2.5e7, 0.0, 1.0);
-
-        double torqueVal = 0.0;
-        const uint8_t deg = grid.degree[i];
-        const double eta0 = double(planet.viscosity[i]);
-        for (uint8_t k = 0; k < deg; ++k) {
-            const size_t nb = size_t(grid.neighbors[i][k]);
-            const Vec3 dr = grid.centre[nb] - u;
-            const double dEta = double(planet.viscosity[nb]) - eta0;
-            torqueVal += dot(u, cross(dr * dEta, planet.velocity[i]));
-        }
-        const double w = grid.area[i];
-        blanketing[idx] += w * blanket;
-        slabCooling[idx] += w * slab;
-        torque[idx] += w * std::clamp(torqueVal * 1.4e-13, -1.5e-14, 1.5e-14);
-        wSum[idx] += w;
-    }
-    for (size_t k = 0; k < nGrid; ++k) {
-        if (wSum[k] > 0.0) {
-            const double inv = 1.0 / wSum[k];
-            blanketing[k] *= inv;
-            slabCooling[k] *= inv;
-            torque[k] *= inv;
-        }
-    }
-}
-
-// Self-consistent viscoplastic yield-stress plate solver on the orthogonal IcoGrid (van Heck & Tackley 2008).
-void solveViscoplasticPlates(SpherePlanet& planet) {
-    const IcoGrid& grid = *planet.grid;
-    const size_t n = size_t(grid.cells);
-    const double yieldStress = planet.mantle.yieldStress;
-
-    std::vector<Vec3> basal(n);
-    std::vector<double> thermalEta(n);
-    for (size_t i = 0; i < n; ++i) {
-        const MantleSample ms = sampleMantleAt(planet.mantle, grid.centre[i]);
-        basal[i] = ms.velocity;
-        planet.mantleTemp[i] = float(ms.temp);
-        const double cold = std::clamp(1.0 - double(planet.magmaShare[i]), 0.05, 1.0);
-        const double hf = planet.felsic[i] / grid.area[i];
-        const double craton = std::clamp((hf - 12000.0) / 18000.0, 0.0, 1.0);
-        const double thick = std::clamp((planet.felsic[i] + planet.basalt[i]) / (grid.area[i] * 25000.0), 0.25, 2.5);
-        // Cold continental cratons are stiff coherent rafts that drift as broad landmasses rather than stretching into ribbons!
-        thermalEta[i] = 0.4 + 4.5 * cold * cold * thick + 24.0 * craton * cold;
-        planet.velocity[i] = basal[i];
-        planet.viscosity[i] = float(thermalEta[i]);
-    }
-
-    // 4 Picard iterations of strain-rate-dependent effective viscosity η_eff = min(η_T, σ_y / (2 ε̇_II)).
-    std::vector<Vec3> nextVel(n);
-    for (int iter = 0; iter < 4; ++iter) {
-        for (size_t i = 0; i < n; ++i) {
-            double s2 = 0.0;
-            const uint8_t deg = grid.degree[i];
-            for (uint8_t k = 0; k < deg; ++k) {
-                const size_t nb = size_t(grid.neighbors[i][k]);
-                const double dv = length(planet.velocity[nb] - planet.velocity[i]);
-                const double dist = std::max(1e3, length(grid.centre[nb] - grid.centre[i]) * PlanetRadius);
-                s2 += (dv / dist) * (dv / dist);
-            }
-            const double epsII = std::sqrt(s2 / std::max<uint8_t>(1, deg));
-            planet.strainRate[i] = float(epsII);
-            const double plasticEta = yieldStress / (2.0 * epsII * 2.0e7 + 0.04);
-            planet.viscosity[i] = float(std::clamp(std::min(thermalEta[i], plasticEta), 0.06, 28.0));
-        }
-
-        for (size_t i = 0; i < n; ++i) {
-            const Vec3 u = grid.centre[i];
-            Vec3 num = basal[i] * 0.35;
-            double den = 0.35;
-            const uint8_t deg = grid.degree[i];
-            const double etaI = double(planet.viscosity[i]);
-            for (uint8_t k = 0; k < deg; ++k) {
-                const size_t nb = size_t(grid.neighbors[i][k]);
-                const double etaEdge = std::sqrt(etaI * double(planet.viscosity[nb]));
-                const double w = 0.52 * etaEdge;
-                num = num + planet.velocity[nb] * w;
-                den += w;
-            }
-            Vec3 v = num * (1.0 / den);
-            v = v - u * dot(v, u);
-            nextVel[i] = v;
-        }
-        planet.velocity.swap(nextVel);
-    }
-
-    // Enforce solid-body Euler rotation on emergent cold cratons so continents drift & collide as broad blocks.
-    projectRigidCratons(grid, planet.felsic, basal, planet.mantleTemp, planet.velocity);
-
-    // Emergent finite-volume divergence ∇·v = (1/A_c) Σ_e l_e (v_avg · n_e) on every cell.
-    planet.divergence.assign(n, 0.0f);
-    for (const IcoEdge& e : grid.edges) {
-        const size_t il = size_t(e.left), ir = size_t(e.right);
-        const Vec3 vAvg = (planet.velocity[il] + planet.velocity[ir]) * 0.5;
-        const double flux = dot(vAvg, e.normal) * e.length;
-        planet.divergence[il] += float(flux / grid.area[il]);
-        planet.divergence[ir] -= float(flux / grid.area[ir]);
-    }
-}
-
 // Non-diffusive BFECC advection + ridge basalt emplacement + hydrated subduction volcanic-arc genesis.
 void advectAndDifferentiateCrust(SpherePlanet& planet, double dtYears, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
@@ -453,8 +253,9 @@ void advectAndDifferentiateCrust(SpherePlanet& planet, double dtYears, Workers* 
         }
 
         // 3. Active subduction trenches: dense basalt & pelagic sediment subduct; hydrated arc melting builds continents!
-        if (div < -2.2e-9 && hb > 1800.0) {
-            const double convFactor = std::min(0.65, -div * dtYears * 3.5);
+        const double convSpeed = -div * grid.meanSpacing;   // m/yr across-cell convergence (grid-resolution independent!)
+        if (convSpeed > 2.4e-4 && hb > 1800.0) {
+            const double convFactor = std::min(0.65, (convSpeed / 1.1e5) * dtYears * 3.5);
             const double subductVol = std::min(planet.basalt[i] * convFactor, std::max(0.0, (hb - 1500.0) * area));
             planet.basalt[i] -= subductVol;
             planet.ledger.interiorBasalt += subductVol;
@@ -512,7 +313,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, bool runErosion, Wo
     std::vector<double> blanketing, slabCooling, torque;
     projectFeedbackToMantle(planet, blanketing, slabCooling, torque);
     stepSphereMantle(planet.mantle, blanketing, slabCooling, torque, planet.time, dtYears, hasOcean);
-    solveViscoplasticPlates(planet);
+    solveViscoplasticPlates(planet, workers);
     advectAndDifferentiateCrust(planet, dtYears, workers);
     spreadSphereCrust(planet, dtYears);
     updateSphereElevation(planet);
@@ -590,7 +391,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
 
     planet.surfaceKelvin = coolingSurface(0.0);
     planet.surfaceWater = 0.0;
-    solveViscoplasticPlates(planet);
+    solveViscoplasticPlates(planet, workers);
     updateSphereElevation(planet);
 
     if (time > 0.0) {
