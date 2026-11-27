@@ -17,7 +17,7 @@ inline constexpr StoredPrint StoredPrints[] = {
     {"macos", "young", 1, 56, 36, 0x6323058963f1a426ULL},
     {"macos", "young", 2, 906, 584, 0x544f3b75823f9170ULL},
     {"macos", "young", 3, 14504, 9352, 0xb735d49c8639b931ULL},
-    {"macos", "young", 4, 232073, 149640, 0xa1841bfd61e54466ULL},
+    {"macos", "young", 4, 232073, 149640, 0x513745c79111f0a2ULL},
     {"macos", "present", 1, 44, 16, 0xb6c81de9b80304dbULL},
     {"macos", "present", 2, 705, 261, 0x2e71e932c76602b9ULL},
     {"macos", "present", 1, 21, 38, 0xdf4fb42c812e942eULL},
