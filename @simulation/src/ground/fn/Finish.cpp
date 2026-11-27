@@ -1,5 +1,6 @@
 #include "ground/fn/Stages.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "ground/constant/Ground.hpp"
 #include "ground/fn/Frost.hpp"
 #include "ground/fn/Hydrothermal.hpp"
@@ -32,7 +33,7 @@ void nameCover(const Domain& domain, const Tile& tile, const std::vector<uint8_t
         for (int x = Halo; x < Halo + TileCells; ++x) {
             const size_t i = domain.index(x, z), own = ownIndex(x, z);
             const float coarse = domain.ground.sediment[Coarse][i], fines = domain.ground.sediment[Fines][i], sand = domain.ground.sediment[Sand][i];
-            const float slope = std::hypot(top(x + 2, z) - top(x - 2, z), top(x, z + 2) - top(x, z - 2)) / float(4 * domain.cell);
+            const float slope = magnitude(top(x + 2, z) - top(x - 2, z), top(x, z + 2) - top(x, z - 2)) / float(4 * domain.cell);
             const bool till = domain.iceAge[i] > LeastIce && coarse > 0.2f && fines + sand > 0.25f * coarse && domain.stream[i] < BedFlow;
             const bool shattered = coarse > 0.5f * (coarse + fines + sand) && frostAt(domain, i) >= FrostWork;
             detail.coarseKind[own] = uint8_t(till ? Material::Till : slope > 0.45f || shattered ? Material::Scree : Material::Gravel);

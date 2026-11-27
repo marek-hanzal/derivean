@@ -2,6 +2,7 @@
 
 #include "climate/type/Climate.hpp"
 #include "coast/fn/Coast.hpp"
+#include "core/fn/Magnitude.hpp"
 #include "core/fn/Noise.hpp"
 #include "measure/fn/Plane.hpp"
 
@@ -28,7 +29,7 @@ Shape shapeOf(const CoastSpec& spec, double x, double z, double cell, double rou
                            : std::max(-spec.shelf + 0.002 * inland * cell, seaSlope * inland * cell - 0.5);
     };
     if (spec.scene == CoastScene::Lake) {
-        const double radius = std::hypot(x, z), shoreAt = 70.0;
+        const double radius = magnitude(x, z), shoreAt = 70.0;
         // A hollow with an outlet to the south, so the lake stands at the lip of that channel.
         const bool channel = std::abs(x) < 2.5 && z > 0;
         const double inland = radius - shoreAt;

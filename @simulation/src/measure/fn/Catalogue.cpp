@@ -1,5 +1,6 @@
 #include "measure/fn/Catalogue.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "material/constant/Materials.hpp"
 #include "measure/constant/Angle.hpp"
 #include "measure/fn/Format.hpp"
@@ -59,7 +60,7 @@ Features read(const Mosaic& m, int x0, int z0, int cells) {
             if (!m.dry(x, z)) continue;
             ++land;
             f.elevation += m.ground.at(x, z) - m.seaLevel;
-            const double degrees = std::atan(std::hypot(m.top(x + 1, z) - m.top(x - 1, z), m.top(x, z + 1) - m.top(x, z - 1)) / (2 * m.cell)) * DegreesPerRadian;
+            const double degrees = std::atan(magnitude(m.top(x + 1, z) - m.top(x - 1, z), m.top(x, z + 1) - m.top(x, z - 1)) / (2 * m.cell)) * DegreesPerRadian;
             f.slope += degrees;
             f.under1 += degrees < 1, f.under3 += degrees < 3, f.under5 += degrees < 5, f.over35 += degrees > 35;
             f.from12to25 += degrees >= 12 && degrees <= 25, f.from35to50 += degrees >= 35 && degrees <= 50;
@@ -91,7 +92,7 @@ Features read(const Mosaic& m, int x0, int z0, int cells) {
     const int far = cells - 1;
     const double east = 0.5 * (m.top(x0 + far, z0) + m.top(x0 + far, z0 + far)) - 0.5 * (m.top(x0, z0) + m.top(x0, z0 + far));
     const double south = 0.5 * (m.top(x0, z0 + far) + m.top(x0 + far, z0 + far)) - 0.5 * (m.top(x0, z0) + m.top(x0 + far, z0));
-    f.tilt = std::atan(std::hypot(east, south) / (far * m.cell)) * DegreesPerRadian;
+    f.tilt = std::atan(magnitude(east, south) / (far * m.cell)) * DegreesPerRadian;
     f.cliffed = f.shore ? double(cliffs) / f.shore : 0.0;
     return f;
 }

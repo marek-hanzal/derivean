@@ -1,5 +1,6 @@
 #include "measure/fn/Scout.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "material/constant/Materials.hpp"
 #include "measure/fn/Format.hpp"
 #include "simulation/fn/Query.hpp"
@@ -25,7 +26,7 @@ double sandstoneScore(const Mosaic& mosaic, int x, int z, double& slope, double&
     const bool coarse = mosaic.cell > 200;
     if (mosaic.cover.at(x, z) > (coarse ? 3 * ShowsRock : ShowsRock)) return -1;
     const auto gradient = [&](const Field<float>& field) {
-        return std::hypot(field.at(x + 1, z) - field.at(x - 1, z), field.at(x, z + 1) - field.at(x, z - 1)) / (2 * mosaic.cell);
+        return magnitude(field.at(x + 1, z) - field.at(x - 1, z), field.at(x, z + 1) - field.at(x, z - 1)) / (2 * mosaic.cell);
     };
     slope = gradient(mosaic.ground), dip = gradient(mosaic.datum);
     if (slope < (coarse ? 0.25 * FaceSlope : FaceSlope)) return -1;

@@ -1,6 +1,7 @@
 #include "atmosphere/fn/EddyBand.hpp"
 
 #include "atmosphere/fn/SphereHarmonics.hpp"
+#include "core/fn/Magnitude.hpp"
 #include "geometry/constant/Sphere.hpp"
 
 #include <algorithm>
@@ -102,11 +103,11 @@ EddyBand makeEddyBand(const SphereGrid& grid, double wavelength, double reachSha
         band.groupSouth.push_back(int(south - grouped.begin()));
         const Vec3 d = grid.centre[size_t(*first)];
         band.groupSine.push_back(std::abs(d.z));
-        band.groupCosine.push_back(std::hypot(d.x, d.y));
+        band.groupCosine.push_back(magnitude(d.x, d.y));
     }
     for (int c : grouped) {
         const Vec3 d = grid.centre[size_t(c)];
-        const double around = std::hypot(d.x, d.y);
+        const double around = magnitude(d.x, d.y);
         band.memberCell.push_back(c);
         band.memberWeight.push_back(grid.area[size_t(c)] / sphere);
         band.memberCos.push_back(around > 0 ? d.x / around : 1.0);

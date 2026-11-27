@@ -1,3 +1,4 @@
+#include "core/fn/Magnitude.hpp"
 #include "game/type/Player.hpp"
 #include "simulation/fn/Query.hpp"
 
@@ -86,7 +87,7 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     if (game.flying) {
         move.mode = PlayerMove::Mode::Fly;
         const Position look = command.direction;
-        const double length = std::hypot(look[0], look[1], look[2]), flat = std::hypot(look[0], look[2]);
+        const double length = sim::magnitude(look[0], look[1], look[2]), flat = sim::magnitude(look[0], look[2]);
         Position thrust{0, double(command.ascend), 0};
         if (length > 1e-6 && flat > 1e-6) {
             // The command's x and z are world axes; split them into along and across the view.
@@ -98,7 +99,7 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
         }
         const double height = footing.ground ? std::max(0.0, feet[1] - *footing.ground) : 0.0;
         const double speed = command.boost ? BoostFlySpeed * std::min(BoostLimit, 1 + height / BoostHeight) : FlySpeed;
-        const double gain = speed / std::max(1.0, std::hypot(thrust[0], thrust[1], thrust[2]));
+        const double gain = speed / std::max(1.0, sim::magnitude(thrust[0], thrust[1], thrust[2]));
         for (int axis = 0; axis < 3; ++axis) move.velocity[size_t(axis)] = float(thrust[axis] * gain);
         return move;
     }

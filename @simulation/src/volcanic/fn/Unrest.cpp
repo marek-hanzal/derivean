@@ -37,13 +37,15 @@ Unrest ventUnrest(uint64_t seed, const Vent& vent, double time) {
     unrest.fill = std::clamp(unrest.held / next.volume, 0.0, 1.0);
     // A point source of that volume at the chamber's depth lifts the ground over it (Mogi).
     unrest.uplift = (1.0 - Poisson) * unrest.held / (3.141592653589793 * unrest.depth * unrest.depth);
-    unrest.quakes = QuakesPerSupply * vent.supply * (1.0 + FailureGain * std::pow(unrest.fill, 6.0));
+    const double square = unrest.fill * unrest.fill;   // fill⁶ as three squares
+    unrest.quakes = QuakesPerSupply * vent.supply * (1.0 + FailureGain * square * square * square);
     return unrest;
 }
 
 double upliftAt(const Unrest& unrest, double distance) {
     const double ratio = distance / std::max(1.0, unrest.depth);
-    return unrest.uplift / std::pow(1.0 + ratio * ratio, 1.5);
+    const double spread = 1.0 + ratio * ratio;
+    return unrest.uplift / (spread * std::sqrt(spread));
 }
 
 VolcanicRecord volcanicAt(World& world, Vec2 position, double calendarYears, double reach) {

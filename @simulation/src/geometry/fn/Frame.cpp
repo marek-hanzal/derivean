@@ -1,5 +1,6 @@
 #include "geometry/fn/Frame.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Cell.hpp"
 #include "geometry/fn/Projection.hpp"
@@ -13,7 +14,7 @@ Vec3 ecefOf(Vec3 direction, double height) { return normalized(direction) * (Pla
 
 double heightOf(Vec3 ecef) { return length(ecef) - PlanetRadius; }
 
-LatLon latLonOf(Vec3 d) { return {std::atan2(d.z, std::hypot(d.x, d.y)), std::atan2(d.y, d.x)}; }
+LatLon latLonOf(Vec3 d) { return {std::atan2(d.z, magnitude(d.x, d.y)), std::atan2(d.y, d.x)}; }
 
 Vec3 directionFromLatLon(LatLon place) {
     const double c = std::cos(place.latitude);
@@ -87,7 +88,7 @@ Vec3 transport(Vec3 vector, Vec3 from, Vec3 to) {
 // whole turn; it is renormalised against rounding.
 FrameRotation carryRotation(const Cell& from, const Cell& to) {
     const TangentVector axis = tangentOf(transport(cellFrame(from).first, centreOf(from), centreOf(to)), cellFrame(to));
-    const double size = std::hypot(axis.first, axis.second);
+    const double size = magnitude(axis.first, axis.second);
     return {axis.first / size, axis.second / size};
 }
 

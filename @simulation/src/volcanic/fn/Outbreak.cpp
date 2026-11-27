@@ -22,7 +22,7 @@ constexpr double CraterSpread = 150.0;   // m around the conduit within which a 
 // for a day or two and a Pinatubo empties in about a day. Lava leaves at a rate the conduit holds
 // open, fluid basalt fast, viscous andesite as a slow dome.
 constexpr double BlastRate = 1.0e3, BlastPower = 1.1;
-constexpr double LavaRate[2] = {50.0, 2.0}, LavaPower = 0.5;
+constexpr double LavaRate[2] = {50.0, 2.0};   // m³/s for 1e8 m³, growing as the square root of the volume
 // Height of an eruption column against the rate of dense rock through it (Mastin et al. 2009,
 // a fit over historical eruptions): H = 2.0 km × Q^0.241.
 constexpr double ColumnScale = 2000.0, ColumnPower = 0.241;
@@ -75,7 +75,7 @@ Outbreak outbreakOf(uint64_t seed, const Vent& vent, int64_t number, double time
         outbreak.column = ColumnScale * std::pow(outbreak.blastRate, ColumnPower);
     }
     if (outbreak.lava > 0) {
-        outbreak.lavaRate = LavaRate[magma] * std::pow(outbreak.lava / 1e8, LavaPower);
+        outbreak.lavaRate = LavaRate[magma] * std::sqrt(outbreak.lava / 1e8);
         outbreak.effusion = outbreak.lava / outbreak.lavaRate;
         outbreak.plume = PlumeScale * std::pow(PlumeHeatShare * rockMass(outbreak.lavaRate) * MeltHeat, 0.25);
     }
