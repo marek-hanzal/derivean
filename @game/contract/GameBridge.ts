@@ -115,8 +115,10 @@ export interface Command {
   boost: boolean;
   // -1…1, vertical thrust in flight.
   ascend: number;
-  // Where to put the player's feet, in metres.
+  // Where to put the player's feet, in local ENU metres.
   teleport: Point | null;
+  // Unit ECEF direction on the planet sphere for global globe teleport; re-anchors ENU cleanly on the surface.
+  teleportSphere?: Point | null;
   // The world clock. `rate` is calendar seconds per second of play: 0 holds it still, 1 is real time, up to a
   // year per second. `jump` skips that many calendar seconds at once; 0 normally. Play itself always runs in
   // real time. Omitted, the clock runs in real time.

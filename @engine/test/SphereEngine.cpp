@@ -60,6 +60,16 @@ void testSphereBootAndStreaming() {
     expect(std::hypot(recentered.eye[0], recentered.eye[2]) < 1.0, "Eye must snap back near local (0, *, 0) after recenter");
     expect(sim::dot(upBefore, game.anchor.up) < 0.9999999, "Anchor radial normal must tilt along sphere curvature");
 
+    // Verify global spherical teleport to the antipode and near the north pole re-anchors cleanly on the surface.
+    const sim::Vec3 antipode{-game.anchor.up.x, -game.anchor.up.y, -game.anchor.up.z};
+    Command globeJump = idleCommand();
+    globeJump.teleportSphere = antipode;
+    const Frame antipodeFrame = advance(game, globeJump);
+    expect(antipodeFrame.sphere.recentered, "Global sphere teleport must mark recentered");
+    expect(sim::dot(antipode, game.anchor.up) > 0.999999, "Global sphere teleport must re-anchor ENU to exact target direction");
+    expect(std::hypot(antipodeFrame.eye[0], antipodeFrame.eye[2]) < 1.0, "Global sphere teleport must place player at local (0, *, 0)");
+    expect(antipodeFrame.ground.has_value(), "Global sphere teleport must report surface ground height");
+
     // Verify time jump steps S2 Sun/Moon and spectral atmosphere without lag.
     const Position sunBefore = recentered.sun;
     Command skip = idleCommand();

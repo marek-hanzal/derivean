@@ -193,6 +193,20 @@ test("the calendar drives the sun, moon and spectral weather", { timeout: 300_00
   assert.ok(Number.isFinite(record["Solar irradiance W/m²"]) && record["digFloor m"] >= 2500);
 });
 
+test("teleportSphere moves the player anywhere across the globe including the antipode", () => {
+  const before = step();
+  const [ex, ey, ez] = before.sphere.ecefEye;
+  const len = Math.hypot(ex, ey, ez);
+  const antipode = [-ex / len, -ey / len, -ez / len];
+  const after = step({ teleportSphere: antipode });
+  assert.equal(after.sphere.recentered, true);
+  const [ax, ay, az] = after.sphere.ecefEye;
+  const aLen = Math.hypot(ax, ay, az);
+  const dot = (ax / aLen) * antipode[0] + (ay / aLen) * antipode[1] + (az / aLen) * antipode[2];
+  assert.ok(dot > 0.99999, `antipode teleport must land on opposite hemisphere (dot=${dot})`);
+  assert.ok(Math.hypot(after.eye[0], after.eye[2]) < 1, "global teleport resets local ENU horizontal offset to origin");
+});
+
 test("malformed input is refused before it reaches the world", () => {
   assert.throws(() => new Session({ seed: -1, age: 1e9 }), RangeError);
   assert.throws(() => new Session({ seed: 1 }), TypeError);

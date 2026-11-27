@@ -185,7 +185,23 @@ Game::Game(const PlanetOptions& options)
 Frame advance(Game& game, const Command& command) {
     const auto start = Clock::now();
     Frame frame{};
-    if (command.teleport) game.physics.returnPlayer(*command.teleport);
+    bool recentered = false;
+    if (command.teleportSphere) {
+        const sim::Vec3 u = sim::normalized(*command.teleportSphere);
+        const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
+        const double surface = game.nature.sphere.planet.surfaceWater > 0.0
+            ? std::max(col.ground, col.seaLevel)
+            : col.ground;
+        const double feetY = surface + (game.flying ? 60.0 : 2.5);
+        game.anchor = sim::anchorAt(u);
+        ++game.anchorEpoch;
+        game.spawn = {0.0, feetY, 0.0};
+        game.physics.returnPlayer(game.spawn);
+        invalidateLoadedFrame(game, frame);
+        recentered = true;
+    } else if (command.teleport) {
+        game.physics.returnPlayer(*command.teleport);
+    }
     turnCalendar(game, command);
     const bool geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
     if (geologyChanged) {
@@ -197,7 +213,7 @@ Frame advance(Game& game, const Command& command) {
         game.flying = !game.flying;
         if (!game.flying) game.physics.returnPlayer(game.physics.feet());
     }
-    const bool recentered = maybeRecenter(game, frame);
+    recentered = maybeRecenter(game, frame) || recentered;
     streamTerrain(game, frame, command.teleport.has_value() || recentered);
     streamColliders(game);
     game.held = awaitsGround(game);

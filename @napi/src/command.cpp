@@ -35,6 +35,17 @@ std::optional<Position> readTeleport(Napi::Value value) {
                     readNumber(point.Get(uint32_t(2)), -sim::PlanetSpan, sim::PlanetSpan)};
 }
 
+std::optional<sim::Vec3> readTeleportSphere(Napi::Value value) {
+    if (absent(value)) return std::nullopt;
+    if (!value.IsArray()) throw Napi::TypeError::New(value.Env(), "Expected a spherical teleport direction");
+    const auto dir = value.As<Napi::Array>();
+    const sim::Vec3 v{readNumber(dir.Get(uint32_t(0)), -1e6, 1e6),
+                      readNumber(dir.Get(uint32_t(1)), -1e6, 1e6),
+                      readNumber(dir.Get(uint32_t(2)), -1e6, 1e6)};
+    if (sim::length(v) < 1e-6) throw Napi::RangeError::New(value.Env(), "Spherical teleport direction cannot be zero");
+    return sim::normalized(v);
+}
+
 } // namespace
 
 double readPlace(Napi::Value value) { return readNumber(value, -sim::PlanetSpan, sim::PlanetSpan); }
@@ -70,6 +81,7 @@ Command parseCommand(const Napi::CallbackInfo& info) {
         .boost = readFlag(input.Get("boost")),
         .ascend = float(readNumber(input.Get("ascend"), -1.0, 1.0)),
         .teleport = readTeleport(input.Get("teleport")),
+        .teleportSphere = readTeleportSphere(input.Get("teleportSphere")),
         .timeRate = time.IsUndefined() ? 1.0 : readNumber(time.As<Napi::Object>().Get("rate"), 0.0, MaxTimeRate),
         .timeJump = time.IsUndefined() ? 0.0 : readNumber(time.As<Napi::Object>().Get("jump"), 0.0, MaxTimeJump),
     };
