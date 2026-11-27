@@ -21,9 +21,23 @@ export function createGameHud(hud: HTMLElement) {
   const sphere = select(hud, "#sphere");
   const cube = select(hud, "#cube");
 
+  let baseTag = "";
+
   return {
-    world(world: WorldInfo) { worldTag.textContent = worldName(world); },
+    world(world: WorldInfo) {
+      baseTag = worldName(world);
+      worldTag.textContent = baseTag;
+    },
     paint(world: WorldInfo, frame: Frame, pilot: Pilot) {
+      if (frame.sphere) {
+        const lat = frame.sphere.latitude * 180 / Math.PI;
+        const lon = frame.sphere.longitude * 180 / Math.PI;
+        const alt = frame.sphere.altitude - frame.sphere.seaLevel;
+        const latS = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}`;
+        const lonS = `${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
+        const altS = Math.abs(alt) >= 1000 ? `${(alt / 1000).toFixed(1)} km` : `${Math.round(alt)} m`;
+        text(worldTag, `${baseTag} · ${latS} ${lonS} · ${altS}`);
+      }
       const material = frame.target ? world.materials[frame.target.material] : undefined;
       const strength = material?.matter === "granular" ? `${material.angleOfRepose}° repose` : `${material?.support} kg/face`;
       const diameter = (2 * pilot.radius - Number(pilot.shape === "cube")) * world.voxelSize;

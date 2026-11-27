@@ -4,6 +4,7 @@
 #include "voxel/type/CellCache.hpp"
 #include "voxel/type/Volume.hpp"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -75,7 +76,8 @@ Voxels sampleWorld(const VoxelWorld& world, Bounds bounds);
 void setVoxel(VoxelWorld& world, Cell point, Material material);
 void fillBox(VoxelWorld& world, Bounds area, Material material);
 bool removeVoxel(VoxelWorld& world, Cell point);
-std::vector<Cell> carve(VoxelWorld& world, Cell center, int radius, BrushShape shape, double* excavatedKg = nullptr);
+std::vector<Cell> carve(VoxelWorld& world, Cell center, int radius, BrushShape shape, double* excavatedKg = nullptr,
+                        const std::function<bool(Cell)>& allow = {});
 
 // The one definition of matter leaving the world: its highest point, in metres, lies under the
 // world floor. Every escape ledger asks here. Space that is merely not loaded is never the void:

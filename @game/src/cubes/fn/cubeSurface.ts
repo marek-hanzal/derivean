@@ -21,6 +21,7 @@ import type { LevelTable } from "../type/LevelTable";
 import { faceNodes } from "./faceNodes";
 import { landNormal } from "./landNormal";
 import { levelClip, levelRows } from "./levelClip";
+import { curveHorizonVertex } from "../../sphere/fn/curveHorizon";
 
 export interface CubeLook {
   sky: SkyNodes;
@@ -56,6 +57,7 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land }
   const material = new MeshBasicNodeMaterial({ fog: false });
   const face = faceNodes();
   material.positionNode = face.corner;
+  material.vertexNode = curveHorizonVertex(face.corner, sky.sphereRadius);
   // Snow changes little across a quad, so it is read at the corners of the tops.
   const snowed = snow && varying(Fn(() => {
     const mass = float(0).toVar();

@@ -161,7 +161,8 @@ bool removeVoxel(VoxelWorld& world, Cell point) {
     return true;
 }
 
-std::vector<Cell> carve(VoxelWorld& world, Cell center, int radius, BrushShape shape, double* excavatedKg) {
+std::vector<Cell> carve(VoxelWorld& world, Cell center, int radius, BrushShape shape, double* excavatedKg,
+                        const std::function<bool(Cell)>& allow) {
     std::vector<Cell> changed;
     const int inner = radius - 1;
     for (int y = -inner; y <= inner; ++y)
@@ -169,6 +170,7 @@ std::vector<Cell> carve(VoxelWorld& world, Cell center, int radius, BrushShape s
             for (int x = -inner; x <= inner; ++x) {
                 if (shape == BrushShape::Sphere && x * x + y * y + z * z >= radius * radius) continue;
                 const Cell point = center + Cell{x, y, z};
+                if (allow && !allow(point)) continue;
                 const Material material = storedAt(world, point);
                 if (material == Material::Air) continue;
                 if (excavatedKg) *excavatedKg += materialInfo(material).density * double(VoxelVolume);

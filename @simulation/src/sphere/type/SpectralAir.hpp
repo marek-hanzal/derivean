@@ -1,0 +1,70 @@
+#pragma once
+
+#include "geometry/type/Vec3.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace derivean::sim {
+
+// Triangular spectral truncation T on a Gauss-Legendre grid (nLat × nLon, nLon power of 2).
+// Mode index for 0 <= m <= l <= T: modeIndex(l, m) = m * (T + 1) - m * (m - 1) / 2 + (l - m).
+struct SpectralBasis {
+    int truncation{};      // T (e.g. 42)
+    int nLat{};            // Gauss-Legendre latitudes (even, >= (3*T + 1) / 2)
+    int nLon{};            // longitudes (power of 2, >= 2 * nLat)
+    int modes{};           // (T + 1) * (T + 2) / 2
+
+    std::vector<double> mu;        // sin(lat), descending from north (+1) to south (-1)
+    std::vector<double> lat;       // rad, asin(mu)
+    std::vector<double> cosLat;    // sqrt(1 - mu²)
+    std::vector<double> weight;    // Gauss-Legendre weights, Σ weight = 2.0
+    // Orthonormal P_lm(mu_j) with ∫_{-1}^1 P_lm² dμ = 2, indexed [mode * nLat + j].
+    std::vector<double> P;
+    // (1 - mu²) dP_lm/dmu = cosLat * dP_lm/dlat, indexed [mode * nLat + j].
+    std::vector<double> dP;
+    std::vector<double> lapInv;    // -R² / (l(l+1)) for l >= 1, 0 for l == 0 (exact Poisson!)
+    std::vector<double> lapSq;     // (l(l+1) / R²)² for exact analytic hyperdamping!
+    std::vector<int> modeL, modeM;
+};
+
+// Point sample of the global atmosphere at any 3D point (unitDir, altitude) in ECEF ℝ³.
+struct AirSample {
+    Vec3 wind;             // m/s tangent vector in ECEF ℝ³
+    double temperature{};  // K
+    double pressure{};     // Pa
+    double humidity{};     // 0..1 relative humidity
+    double precipitation{};// m/s (rain + snow water equivalent)
+    double snowShare{};    // 0..1
+    double cloudCover{};   // 0..1
+    double dust{};         // kg/m³, dust / aerosol load
+};
+
+// Pure spectral Y_lm + FFT global atmosphere state (no cubed-sphere stencils, no CG, no seams).
+struct SpectralAir {
+    SpectralBasis basis;
+    double rotation{};     // rad/s planetary spin Ω
+    double timeSeconds{};  // calendar seconds elapsed
+
+    // Spectral vorticity ζ_lm (real and imaginary parts, size == basis.modes).
+    std::vector<double> zetaRe, zetaIm;
+    // Grid-space fields (size == nLat * nLon, j=0 northmost .. nLat-1 southmost, i=0 lon=0 .. 2π).
+    std::vector<double> orography;     // m above sea level (0 over ocean)
+    std::vector<double> landMask;      // 0 ocean, 1 land
+    std::vector<double> vorticity;     // 1/s
+    std::vector<double> stream;        // m²/s
+    std::vector<double> eastWind;      // m/s
+    std::vector<double> northWind;     // m/s
+    std::vector<double> temperature;   // K, surface air
+    std::vector<double> moisture;      // kg/m², column water vapour
+    std::vector<double> pressure;      // Pa, sea-level / surface pressure
+    std::vector<double> precipitation; // m/s
+    std::vector<double> cloudCover;    // 0..1
+    std::vector<double> dust;          // kg/m³
+};
+
+inline int spectralMode(int truncation, int l, int m) {
+    return m * (truncation + 1) - (m * (m - 1)) / 2 + (l - m);
+}
+
+} // namespace derivean::sim

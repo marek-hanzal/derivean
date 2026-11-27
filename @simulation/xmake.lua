@@ -10,9 +10,6 @@ if os.scriptdir() == os.projectdir() then
     if is_plat("windows") then set_toolchains("clang-cl") end
 end
 
--- Polygon union of crust footprints in the planet's boundary band (docs/credits/libraries.md).
-add_requires("clipper2 1.5.4")
-
 -- Correctly rounded maths (CORE-MATH, docs/credits/libraries.md) behind core/fn/Exact.hpp: one
 -- result for every argument on every platform, where the platform libm differs by a few ulp. Taken
 -- from git at a fixed commit, whose hash pins the source. Only its `cr_` names exist, so no compiler
@@ -59,7 +56,7 @@ target("derivean-simulation")
     set_kind("static")
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
-    add_packages("clipper2", "core-math", {public = true})
+    add_packages("core-math", {public = true})
     -- Fused multiply-adds round alike on macOS and Windows (docs/windows.md#determinism; flags per
     -- docs/credits/libraries.md, platform documentation): clang on both, fusing a * b + c inside one
     -- expression and nowhere else, and on x86-64 with the FMA3 of AVX2 so that every fusion arm64

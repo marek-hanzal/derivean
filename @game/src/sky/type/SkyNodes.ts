@@ -2,9 +2,12 @@ import type { Color, UniformNode, Vector2, Vector3, Vector4 } from "three/webgpu
 
 // The light of the hour and the air, as the uniforms every node material shares. Colours are linear radiance.
 export interface SkyNodes {
-  // The clear sky (SkyLight): unit vector towards the sun, zenith over horizon, the low sun's warm light, and
-  // the sun's own colour for its disc.
+  // The clear sky (SkyLight): unit vector towards the sun, unit vector towards the S2 moon, zenith over horizon,
+  // the low sun's warm light, and the sun's own colour for its disc.
   skySun: UniformNode<"vec3", Vector3>;
+  skyMoon: UniformNode<"vec3", Vector3>;
+  // Planet radius in metres (0 disables spherical horizon curvature).
+  sphereRadius: UniformNode<"float", number>;
   skyZenith: UniformNode<"color", Color>;
   skyHorizon: UniformNode<"color", Color>;
   skyGlow: UniformNode<"color", Color>;

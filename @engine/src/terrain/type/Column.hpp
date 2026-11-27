@@ -1,6 +1,6 @@
 #pragma once
 
-#include "simulation/type/World.hpp"
+#include "sphere/fn/SphereQuery.hpp"
 #include "terrain/type/Edits.hpp"
 #include "voxel/type/Mesh.hpp"
 
@@ -8,35 +8,36 @@ namespace derivean {
 
 inline constexpr double ChunkMeters = ChunkSide * double(VoxelSize);
 
-// Work order for one column of chunks. Everything the task reads travels with it.
+// Work order for one column of chunks in the active local ENU tangent frame.
 struct ColumnRequest {
-    int x{}, z{};                // chunk column
+    int x{}, z{};
     uint64_t ticket{};
-    bool surface{};              // materialise the band of chunks that holds the ground
-    int low{}, high{-1};         // further chunk levels to materialise, inclusive; none when high < low
-    bool mesh{};                 // nothing next to these chunks is edited: their faces can be built here too
-    std::vector<std::pair<int, ChunkEdits>> edits;   // the column's player changes by chunk level; with the band, those levels are produced too
+    uint64_t epoch{};
+    sim::TangentAnchor anchor;
+    bool surface{};
+    int low{}, high{-1};
+    bool mesh{};
+    std::vector<std::pair<int, ChunkEdits>> edits;
 };
 
 struct ColumnChunk {
     ChunkVoxels voxels;
     bool meshed{};
-    FaceMesh faces;              // against the untouched world around the chunk, when `meshed`
+    FaceMesh faces;
 };
 
 struct ColumnResult {
     int x{}, z{};
     uint64_t ticket{};
+    uint64_t epoch{};
     bool surface{};
-    int low{}, high{-1};         // the ground band, when asked for
-    int sky{};                   // first level from which the untouched column is air, when asked for the band
+    int low{}, high{-1};
+    int sky{};
     std::vector<ColumnChunk> chunks;
-    double milliseconds{};       // time the task took
+    double milliseconds{};
 };
 
-// The untouched world's voxels for the request, with the request's edits applied. A pure function
-// of the simulated world and the request: it waits for the site tiles its samples can reach, so the
-// answer does not depend on what else happened to be built. Call it off the game thread.
-ColumnResult generateColumn(sim::World& world, const ColumnRequest& request);
+// Pure lock-free voxel column generator reading directly from the immutable SpherePlanet.
+ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest& request);
 
 } // namespace derivean

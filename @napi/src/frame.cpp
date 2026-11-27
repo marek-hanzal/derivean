@@ -16,46 +16,6 @@ Napi::Object chunkMesh(Napi::Env env, const ChunkMesh& value) {
     return chunk;
 }
 
-Napi::Value clouds(Napi::Env env, const Frame& frame) {
-    if (!frame.clouds) return env.Null();
-    const sim::CloudField& field = *frame.clouds;
-    auto output = Napi::Object::New(env);
-    output["origin"] = numbers(env, std::array{0.0, 0.0});
-    output["cell"] = field.cell;
-    output["cells"] = field.size;
-    output["time"] = frame.cloudsTime;
-    output["bands"] = project(env, field.band, [](Napi::Env env, const sim::CloudField::BandChannels& value) {
-        auto band = Napi::Object::New(env);
-        band["cover"] = packed(env, value.cover);
-        band["base"] = packed(env, value.base);
-        band["top"] = packed(env, value.top);
-        band["depth"] = packed(env, value.opticalDepth);
-        band["ice"] = packed(env, value.iceShare);
-        band["windX"] = packed(env, value.windX);
-        band["windZ"] = packed(env, value.windZ);
-        band["genus"] = packed(env, value.genus);
-        return band;
-    });
-    output["heaping"] = packed(env, field.heaping);
-    output["rain"] = packed(env, field.rain);
-    output["snow"] = packed(env, field.snow);
-    const auto& lying = frame.cloudsAir->snow.cells;
-    auto snowpack = Napi::Float32Array::New(env, lying.size());
-    std::transform(lying.begin(), lying.end(), snowpack.Data(), [](auto mass) { return float(mass); });
-    output["snowpack"] = snowpack;
-    output["snowLadder"] = packed(env, field.snowLadder);
-    output["snowLine"] = packed(env, field.snowLine);
-    output["seaLevel"] = field.seaLevel;
-    output["aerosolDepth"] = packed(env, field.aerosolDepth);
-    output["hazeDepth"] = packed(env, field.hazeDepth);
-    output["hazeTop"] = packed(env, field.hazeTop);
-    output["hazeColour"] = packed(env, field.hazeColour);
-    output["hazeThickness"] = field.hazeThickness;
-    output["ashAloft"] = packed(env, field.ashAloft);
-    output["ashLevel"] = packed(env, field.ashLevel);
-    return output;
-}
-
 void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     auto calendar = Napi::Object::New(env);
     calendar["era"] = frame.calendar.era;
@@ -64,6 +24,8 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     calendar["hour"] = frame.hour;
     output["calendar"] = calendar;
     output["sun"] = numbers(env, frame.sun);
+    output["moon"] = numbers(env, frame.moon);
+
     auto weather = Napi::Object::New(env);
     weather["temperature"] = frame.weather.temperature;
     weather["rain"] = frame.weather.rain;
@@ -75,13 +37,28 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     weather["snowpack"] = frame.weather.snowpack;
     weather["lag"] = frame.weather.lag;
     output["weather"] = weather;
-    output["clouds"] = clouds(env, frame);
+    output["clouds"] = env.Null();
+
+    auto sphere = Napi::Object::New(env);
+    sphere["radius"] = frame.sphere.radius;
+    sphere["seaLevel"] = frame.sphere.seaLevel;
+    sphere["ecefEye"] = numbers(env, frame.sphere.ecefEye);
+    sphere["latitude"] = frame.sphere.latitude;
+    sphere["longitude"] = frame.sphere.longitude;
+    sphere["altitude"] = frame.sphere.altitude;
+    sphere["up"] = numbers(env, frame.sphere.up);
+    sphere["east"] = numbers(env, frame.sphere.east);
+    sphere["south"] = numbers(env, frame.sphere.south);
+    sphere["digFloor"] = frame.sphere.digFloor;
+    sphere["dust"] = frame.sphere.dust;
+    sphere["solarIrradiance"] = frame.sphere.solarIrradiance;
+    sphere["recentered"] = frame.sphere.recentered;
+    output["sphere"] = sphere;
 }
 
 Napi::Object natural(Napi::Env env, const Frame& frame, Napi::Object output) {
     sky(env, frame, output);
     output["flying"] = frame.flying;
-    // Always empty; kept because the renderer's capture stall rule reads it.
     auto far = Napi::Object::New(env);
     far["added"] = Napi::Array::New(env);
     far["removed"] = Napi::Array::New(env);
@@ -140,7 +117,6 @@ Napi::Object renderFrame(Napi::Env env, const Frame& frame) {
         chunk["quads"] = env.Null();
         return chunk;
     };
-    // The ground comes as packed quads, like the far chunks.
     output["chunks"] = project(env, frame.chunks, [](Napi::Env env, const ChunkMesh& value) {
         auto chunk = chunkMesh(env, value);
         chunk["faces"] = Napi::Int16Array::New(env, 0);

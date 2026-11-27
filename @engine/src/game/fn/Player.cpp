@@ -1,27 +1,24 @@
 #include "game/type/Player.hpp"
-#include "simulation/fn/Query.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace derivean {
 namespace {
 
-constexpr float WalkSpeed = 4.6f, SprintSpeed = 7.2f;   // m/s
+constexpr float WalkSpeed = 4.6f, SprintSpeed = 7.2f;
 constexpr float BoostOnFoot = 2.5f;
 constexpr float FlySpeed = 12.0f, BoostFlySpeed = 250.0f;
-constexpr double BoostHeight = 200.0;      // m above ground that add the boost speed once more
-constexpr double BoostLimit = 20.0;
-constexpr double FloatDepth = 1.0;         // m of water over the feet at which the body starts to float
-constexpr double FloatRange = 0.4;         // m further down it is carried entirely
+constexpr double BoostHeight = 200.0;
+constexpr double BoostLimit = 80.0;   // lets orbital flight climb quickly above the sphere
+constexpr double FloatDepth = 1.0;
+constexpr double FloatRange = 0.4;
 constexpr float MaxLift = 1.6f;
-constexpr double BedDepth = 1.0;           // m under the bed of natural water down to which a body still counts as in it
-constexpr double SettledClearance = 10.0;  // m above surveyed ground at which the player is plainly in the air
-constexpr double RoughClearance = 150.0;   // the same while only coarse tiles describe the ground
-constexpr double BodySlack = 0.04;         // m of overlap the character controller leaves at rest
-constexpr double StandClearance = 0.02;    // m above a voxel top the feet are put
+constexpr double BedDepth = 1.0;
+constexpr double SettledClearance = 10.0;
+constexpr double BodySlack = 0.04;
+constexpr double StandClearance = 0.02;
 
-// Voxel distance to the capsule's axis decides the overlap; the box around the body would also
-// catch the steps of a slope the rounded foot clears.
 bool overlaps(const VoxelWorld& world, Position feet) {
     const double radius = PlayerRadius, reach = radius - BodySlack;
     const double bottom = feet[1] + radius, top = feet[1] + PlayerHeight - radius;
@@ -39,8 +36,6 @@ bool overlaps(const VoxelWorld& world, Position feet) {
     return false;
 }
 
-// 1 when every chunk the body touches is authoritative, 0 when one is rock waiting below a known
-// surface, -1 when nothing is known about one yet.
 int bodyKnowledge(const VoxelWorld& world, Position feet) {
     const Cell min = chunkOf(cellAt({feet[0] - PlayerRadius, feet[1], feet[2] - PlayerRadius}));
     const Cell max = chunkOf(cellAt({feet[0] + PlayerRadius, feet[1] + PlayerHeight, feet[2] + PlayerRadius}));
@@ -57,25 +52,24 @@ int bodyKnowledge(const VoxelWorld& world, Position feet) {
 
 bool clearOfGround(const Game& game, Position feet) {
     double highest = -1e30;
-    bool surveyed = true;
+    int32_t hint = -1;
     for (int dz = -1; dz <= 1; ++dz)
         for (int dx = -1; dx <= 1; ++dx) {
-            const sim::SurfaceSample sample = sim::surfaceAt(game.nature.world, {feet[0] + dx * ChunkMeters, feet[2] + dz * ChunkMeters});
-            if (!sample.found) return false;
-            surveyed &= sample.level >= sim::Level::Site;
-            highest = std::max(highest, double(sample.ground));
+            const double lx = feet[0] + dx * ChunkMeters, lz = feet[2] + dz * ChunkMeters;
+            const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
+            highest = std::max(highest, sim::sampleSphereTerrain(game.nature.sphere.planet, u, &hint).ground);
         }
-    return feet[1] - highest > (surveyed ? SettledClearance : RoughClearance);
+    return feet[1] - highest > SettledClearance;
 }
 
 } // namespace
 
 Footing footingAt(const Game& game, Position point) {
     Footing footing;
-    const sim::SurfaceSample sample = sim::surfaceAt(game.nature.world, {point[0], point[2]}, sim::Level::Ground);
-    if (!sample.found) return footing;
-    footing.ground = sample.ground;
-    if (sample.water > sample.ground) footing.water = sample.water;
+    const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * point[0] + game.anchor.south * point[2]);
+    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
+    footing.ground = col.ground;
+    if (col.seaLevel > col.ground) footing.water = col.seaLevel;
     return footing;
 }
 
@@ -89,7 +83,6 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
         const double length = std::hypot(look[0], look[1], look[2]), flat = std::hypot(look[0], look[2]);
         Position thrust{0, double(command.ascend), 0};
         if (length > 1e-6 && flat > 1e-6) {
-            // The command's x and z are world axes; split them into along and across the view.
             const double ahead = (command.x * look[0] + command.z * look[2]) / flat;
             const double across = (command.x * -look[2] + command.z * look[0]) / flat;
             for (int axis = 0; axis < 3; ++axis) thrust[axis] += ahead * look[axis] / length;
@@ -106,7 +99,6 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     if (game.held) move.mode = PlayerMove::Mode::Hold;
     const Position wading{feet[0], feet[1] + 0.035, feet[2]};
     double depth = waterDepth(game.water, wading).value_or(0);
-    // Natural water stands over its bed. A body well under the bed is in a dug-out space, which the sea does not enter.
     if (footing.water && feet[1] > *footing.ground - BedDepth) {
         const double natural = std::max(0.0, *footing.water - feet[1]);
         depth = std::max(depth, natural);
@@ -135,8 +127,6 @@ bool awaitsGround(const Game& game) {
 void resolveOverlap(Game& game) {
     Position feet = game.physics.feet();
     if (bodyKnowledge(game.world, feet) != 1 || !overlaps(game.world, feet)) return;
-    // Straight up, one voxel top at a time: the first place the body fits is in the nearest
-    // open space above, which is the pocket the player is in before it is the surface.
     while (true) {
         feet[1] = (std::floor(feet[1] / VoxelSize) + 1) * VoxelSize + StandClearance;
         const int knowledge = bodyKnowledge(game.world, feet);

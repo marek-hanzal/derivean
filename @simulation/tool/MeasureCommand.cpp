@@ -30,7 +30,6 @@ int measureCommand(const std::string& what, const Arguments& arguments) {
     if (what == "performance") return measurePerformance(arguments);
     if (what == "earth") return measureEarth(arguments);
     if (what == "fingerprint") return measureFingerprint(arguments);
-    if (what == "sphere") return measureSphere(arguments);
     const bool all = what == "site";
     if (!all && what != "scale" && what != "regularity" && what != "seams" && what != "levels" && what != "budget") return usage();
 

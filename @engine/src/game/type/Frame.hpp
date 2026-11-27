@@ -1,12 +1,16 @@
 #pragma once
 
-#include "physics/service/JoltRuntime.hpp"
-#include "nature/type/Air.hpp"
 #include "chronology/type/Calendar.hpp"
+#include "geometry/constant/Sphere.hpp"
 #include "horizon/type/FarCubes.hpp"
 #include "particles/type/Particles.hpp"
+#include "physics/service/JoltRuntime.hpp"
 #include "voxel/type/Mesh.hpp"
 #include "water/type/Water.hpp"
+
+#include <array>
+#include <optional>
+#include <vector>
 
 namespace derivean {
 
@@ -31,24 +35,38 @@ struct Target {
     Material material;
 };
 
-// Box in metres inside which voxel chunks, not far cubes, are what the renderer must draw.
 struct VoxelBox {
     Position min, max;
 };
 
-// The weather at the player, from the newest finished state of the atmosphere.
 struct LocalWeather {
-    double temperature{};    // °C of the air at the ground under the player, with the daily cycle
-    double rain{}, snow{};   // mm/h; snow as water equivalent
-    double windX{}, windZ{}; // m/s near the ground, direction of travel
-    double cloudCover{};     // share of the sky
-    double humidity{};       // relative, 0 to 1
-    double pressure{};       // Pa at the ground
-    double snowpack{};       // kg/m² of snow lying on ground of the player's height there, which is mm of water
-    double lag{};            // calendar seconds the atmosphere is behind the calendar
+    double temperature{};    // °C at the player's ground
+    double rain{}, snow{};   // mm/h water equivalent
+    double windX{}, windZ{}; // m/s east and south
+    double cloudCover{};     // 0..1
+    double humidity{};       // 0..1
+    double pressure{};       // Pa
+    double snowpack{};       // kg/m²
+    double lag{};            // calendar seconds behind clock (0 for direct spectral step)
 };
 
-// One level of far cubes this frame: what of it the view wants, what the renderer holds, and where it may be drawn.
+// Spherical pose & physical telemetry of the active local ENU tangent frame.
+struct SphereFrame {
+    double radius{sim::PlanetRadius};
+    double seaLevel{};
+    Position ecefEye{};       // m from planet centre in ECEF
+    double latitude{};        // rad
+    double longitude{};       // rad
+    double altitude{};        // m above PlanetRadius
+    Position up{0, 0, 1};     // anchor radial up in ECEF
+    Position east{1, 0, 0};   // anchor east in ECEF
+    Position south{0, -1, 0}; // anchor south in ECEF
+    double digFloor{};        // m below ground (brittle-ductile floor)
+    double dust{};            // kg/m³
+    double solarIrradiance{}; // W/m²
+    bool recentered{};        // true on frames where floating-origin anchor recentered
+};
+
 struct CubeLevelView {
     int level{};
     size_t wanted{}, shown{}, settled{};
@@ -65,7 +83,7 @@ struct Frame {
     std::vector<DebrisPose> debris;
     std::vector<uint32_t> retired;
     ParticleProjection particles;
-    Position particleOrigin{};               // m, what the particle positions are measured from
+    Position particleOrigin{};
     WaterBudget water;
     std::optional<float> waterDepth;
     size_t editedTiles{}, visibleChunks{}, bodies{};
@@ -75,26 +93,25 @@ struct Frame {
     bool streamingReady{};
 
     bool flying{};
-    std::array<size_t, sim::LevelCount> farData{};   // cube chunks the renderer holds, by the coarsest data level they were built from
+    std::array<size_t, FarDataLevels> farData{};
     CubeDelta cubes;
-    std::vector<CubeLevelView> cubeLevels;   // from the finest
+    std::vector<CubeLevelView> cubeLevels;
     std::optional<VoxelBox> voxelBox;
-    std::optional<double> ground;            // m, simulated ground under the eye
-    std::optional<double> waterLevel;        // m, natural water standing over that ground
-    bool siteReady{true}, localReady{true}, regionReady{true};   // simulation tiles the view wants are finished
-    bool farReady{true};                     // the far terrain is whole and cut from the data it wants
-    std::array<uint32_t, sim::LevelCount> tilesWanted{}, tilesFinished{};   // by sim::Level: what the view wants and how much of it is built
-    size_t pendingChunks{}, pendingCubes{};   // voxel chunks and columns of far cubes the view is short of
-    double generationMs{};                   // background time of the voxel columns that entered this frame
-    double streamingMs{};                    // game-thread time this frame spent bringing the planet in: tiles, voxels, far cubes
+    std::optional<double> ground;
+    std::optional<double> waterLevel;
+    bool siteReady{true}, localReady{true}, regionReady{true};
+    bool farReady{true};
+    std::array<uint32_t, FarDataLevels> tilesWanted{}, tilesFinished{};
+    size_t pendingChunks{}, pendingCubes{};
+    double generationMs{};
+    double streamingMs{};
 
-    sim::Calendar calendar;                  // the world clock
+    sim::Calendar calendar;
     double dayOfYear{}, hour{};
-    Position sun{};                          // unit vector towards the sun at the player; y below zero at night
+    Position sun{};    // unit vector towards S2 Sun in local ENU frame
+    Position moon{};   // unit vector towards S2 Moon in local ENU frame
     LocalWeather weather;
-    std::shared_ptr<const sim::CloudField> clouds;   // set only on a frame that carries a new cloud snapshot
-    std::shared_ptr<const sim::Atmosphere> cloudsAir;   // the state of the atmosphere that snapshot was made from
-    double cloudsTime{};                     // calendar seconds that snapshot belongs to
+    SphereFrame sphere;
 };
 
 } // namespace derivean
