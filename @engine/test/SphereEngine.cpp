@@ -94,6 +94,33 @@ void testColumnDeterminism() {
 
     const CubeColumn cubes = buildCubes(nature.sphere.planet, anchor, {FinestCubes, 0, 0});
     expect(!cubes.chunks.empty() && cubes.faces > 0, "Sphere FarCubes must build meshes directly without flat tiles");
+
+    // Verify 3D terrain relief is C0-continuous across Voronoi cell boundaries and noise octaves (no straight-line cliff cuts).
+    const sim::IcoGrid& grid = *nature.sphere.planet.grid;
+    int32_t cellA = 0, cellB = grid.neighbors[0][0];
+    for (int32_t c = 0; c < grid.cells; ++c) {
+        const sim::Basement ba = nature.sphere.planet.basement[size_t(c)];
+        for (uint8_t k = 0; k < grid.degree[size_t(c)]; ++k) {
+            const int32_t nb = grid.neighbors[size_t(c)][k];
+            const sim::Basement bb = nature.sphere.planet.basement[size_t(nb)];
+            if ((ba == sim::Basement::Orogen) != (bb == sim::Basement::Orogen)) {
+                cellA = c;
+                cellB = nb;
+                break;
+            }
+        }
+    }
+    const sim::Vec3 mid = sim::normalized(grid.centre[size_t(cellA)] + grid.centre[size_t(cellB)]);
+    const sim::Vec3 dir = sim::normalized(grid.centre[size_t(cellB)] - grid.centre[size_t(cellA)]);
+    double prevH = sim::sampleSphereTerrain(nature.sphere.planet, sim::normalized(mid - dir * (200.0 / sim::PlanetRadius))).ground;
+    double maxStep = 0.0;
+    for (int i = -199; i <= 200; ++i) {
+        const sim::Vec3 p = sim::normalized(mid + dir * (double(i) / sim::PlanetRadius));
+        const double h = sim::sampleSphereTerrain(nature.sphere.planet, p).ground;
+        maxStep = std::max(maxStep, std::abs(h - prevH));
+        prevH = h;
+    }
+    expect(maxStep < 2.0, "Terrain ground height must stay C0-continuous across Voronoi/Orogen boundaries and 3D noise octaves");
 }
 
 } // namespace

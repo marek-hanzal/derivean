@@ -20,11 +20,11 @@ namespace {
 constexpr double GravityAccel = 9.81;
 
 // Multi-octave 3D ridged + smooth spherical relief in ℝ³ (completely seam-free across all of S²).
-double detailRelief(uint64_t seed, Vec3 unitDir, double macroAboveSea, bool isOrogen) {
+double detailRelief(uint64_t seed, Vec3 unitDir, double macroAboveSea, double orogenWeight) {
     const double landFactor = std::clamp((macroAboveSea + 120.0) / 350.0, 0.0, 1.0);
-    const double mtnFactor = std::clamp(macroAboveSea / 1400.0, 0.0, 1.5) * (isOrogen ? 1.35 : 0.85);
+    const double mtnFactor = std::clamp(macroAboveSea / 1400.0, 0.0, 1.5) * (0.85 + 0.50 * orogenWeight);
     const auto n3 = [&](uint64_t s, double freq) {
-        return gradientNoise(s, unitDir.x * freq, unitDir.y * freq, unitDir.z * freq);
+        return gradientNoise3(s, unitDir.x * freq, unitDir.y * freq, unitDir.z * freq);
     };
     const double r1 = 1.0 - std::abs(n3(seed ^ 0x1111ULL, 160.0));
     const double r2 = 1.0 - std::abs(n3(seed ^ 0x2222ULL, 520.0));
@@ -53,13 +53,18 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     const double magma = sampleField(planet.magmaShare, tri);
 
     const Basement base = planet.basement[size_t(tri.v[0])];
+    const auto isOrogen = [&](int32_t v) {
+        const Basement b = planet.basement[size_t(v)];
+        return (b == Basement::Orogen || b == Basement::Arc) ? 1.0 : 0.0;
+    };
+    const double orogenWeight = tri.w[0] * isOrogen(tri.v[0]) + tri.w[1] * isOrogen(tri.v[1]) + tri.w[2] * isOrogen(tri.v[2]);
     const double aboveSea = planet.surfaceWater > 0.0 ? (macroElev - planet.seaLevel) : (macroElev + 4000.0);
-    const double relief = detailRelief(planet.seed, u, aboveSea, base == Basement::Orogen || base == Basement::Arc);
+    const double relief = detailRelief(planet.seed, u, aboveSea, orogenWeight);
 
     const double ground = macroElev + relief;
     const double relSea = planet.surfaceWater > 0.0 ? (ground - planet.seaLevel) : (ground + 4000.0);
     const double localTemp = meanTemp - 0.0065 * std::max(0.0, relief);
-    const double warp = 35.0 * gradientNoise(planet.seed ^ 0x7777ULL, u.x * 16000.0, u.y * 16000.0, u.z * 16000.0);
+    const double warp = 35.0 * gradientNoise3(planet.seed ^ 0x7777ULL, u.x * 16000.0, u.y * 16000.0, u.z * 16000.0);
     const double cover = magma > 0.35 ? 1.2
                        : relSea < -2.0 ? 1.5
                        : relSea < 4.5  ? 2.2
@@ -68,8 +73,8 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     Material surf = Material::Soil;
     if (magma > 0.35) {
         // Molten Hadean magma ocean & active rifts: glowing Magma lakes & fissures amid dark cooling Basalt crust.
-        const double fissure = std::abs(gradientNoise(planet.seed ^ 0x1a7aULL, u.x * 14000.0, u.y * 14000.0, u.z * 14000.0));
-        const double lake = gradientNoise(planet.seed ^ 0x2b8bULL, u.x * 2200.0, u.y * 2200.0, u.z * 2200.0);
+        const double fissure = std::abs(gradientNoise3(planet.seed ^ 0x1a7aULL, u.x * 14000.0, u.y * 14000.0, u.z * 14000.0));
+        const double lake = gradientNoise3(planet.seed ^ 0x2b8bULL, u.x * 2200.0, u.y * 2200.0, u.z * 2200.0);
         const double moltenThreshold = 0.25 + 0.55 * std::clamp((magma - 0.35) / 0.65, 0.0, 1.0);
         surf = (fissure < 0.24 * moltenThreshold || lake < (moltenThreshold * 1.15 - 0.55)) ? Material::Magma : Material::Basalt;
     } else if (relSea <= 0.0) {
@@ -105,14 +110,14 @@ Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& co
         if (band < 16.0) return Material::Sandstone;
         if (band < 34.0) {
             if (altitude > col.seaLevel + 4.0 && depth > 5.0) {
-                const double cave = gradientNoise(planet.seed ^ 0xca7eULL, u.x * 180000.0, u.y * 180000.0, u.z * 180000.0 + altitude * 0.045);
+                const double cave = gradientNoise3(planet.seed ^ 0xca7eULL, u.x * 180000.0, u.y * 180000.0, u.z * 180000.0 + altitude * 0.045);
                 if (cave > 0.58) return Material::Air;
             }
             return Material::Limestone;
         }
         return Material::Shale;
     }
-    const double vein = gradientNoise(planet.seed ^ 0x0e5eULL, u.x * 240000.0, u.y * 240000.0, u.z * 240000.0 + altitude * 0.08);
+    const double vein = gradientNoise3(planet.seed ^ 0x0e5eULL, u.x * 240000.0, u.y * 240000.0, u.z * 240000.0 + altitude * 0.08);
     if (vein > 0.68) return Material::OreVein;
     return col.basement == Basement::Orogen ? Material::Gneiss : Material::Granite;
 }
