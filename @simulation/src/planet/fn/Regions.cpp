@@ -28,12 +28,13 @@ struct Members {
 // such a plate owns, and the ring of each, from the real overlaps of every piece that can reach it
 // (planet/fn/Owner), so the cells a fragment holds and those across its border, which `deal` and
 // `joinsOf` read, carry real dominant pieces and covers. classifyCells has their owners already.
-void classifyReal(const Globe& globe, const CellCandidates& candidates, const std::vector<uint8_t>& measured, PlateRegions& regions, std::vector<double>& covered, RealCells& at, OwnerScratch& scratch) {
+void classifyReal(const Globe& globe, const CellCandidates& candidates, const std::vector<uint8_t>& measured, PlateRegions& regions, std::vector<double>& covered, RealCells& at, Workers* workers) {
     const size_t n = regions.owner.size();
-    std::vector<uint8_t> reached(n, 0), set(n, 0);
+    std::vector<uint8_t> need(globe.pieces.size(), 0), reached(n, 0), set(n, 0);
+    for (size_t k = 0; k < globe.pieces.size(); ++k) need[k] = measured[globe.pieces[k].plate];
+    fillReal(globe, need, regions.real, workers);
     for (size_t k = 0; k < globe.pieces.size(); ++k) {
-        if (!measured[globe.pieces[k].plate]) continue;
-        realOf(globe, int32_t(k), regions.real, scratch);
+        if (!need[k]) continue;
         for (int32_t s = regions.real.begin[k]; s < regions.real.end[k]; ++s)
             if (regions.real.weights[size_t(s)].area > 0) reached[size_t(regions.real.weights[size_t(s)].cell)] = 1;
     }
@@ -43,15 +44,20 @@ void classifyReal(const Globe& globe, const CellCandidates& candidates, const st
         for (const int32_t m : (*globe.rings)[c])
             if (m >= 0) set[size_t(m)] = 1;
     }
-    at.slot.assign(n, -1), at.start.assign(1, 0), at.entries.clear();
-    for (size_t c = 0; c < n; ++c) {
-        if (!set[c]) continue;
-        const size_t first = at.entries.size();
-        realEntriesOf(globe, candidates, int32_t(c), regions.real, scratch, at.entries);
-        at.slot[c] = int32_t(at.start.size() - 1), at.start.push_back(int32_t(at.entries.size()));
-        const int32_t owner = regions.owner[c];
-        classify(globe, int32_t(c), at.entries.data() + first, at.entries.data() + at.entries.size(), regions, covered);
-        require(regions.owner[c] == owner, "real overlaps give a cell another owner than its classification", double(c));
+    std::vector<int32_t> cells;
+    std::fill(need.begin(), need.end(), 0);
+    for (size_t c = 0; c < n; ++c)
+        if (set[c]) cells.push_back(int32_t(c)), needOf(globe, candidates, int32_t(c), need);
+    fillReal(globe, need, regions.real, workers);
+    at.slot.assign(n, -1), at.start.assign(cells.size() + 1, 0), at.entries.clear();
+    std::vector<int32_t> pieces;
+    for (size_t i = 0; i < cells.size(); ++i) {
+        const int32_t c = cells[i];
+        realEntriesOf(globe, candidates, c, regions.real, pieces, at.entries);
+        at.slot[size_t(c)] = int32_t(i), at.start[i + 1] = int32_t(at.entries.size());
+        const int32_t owner = regions.owner[size_t(c)];
+        classify(globe, c, at.entries.data() + at.start[i], at.entries.data() + at.start[i + 1], regions, covered);
+        require(regions.owner[size_t(c)] == owner, "real overlaps give a cell another owner than its classification", double(c));
     }
 }
 
@@ -109,16 +115,15 @@ double unionCover(const Globe& globe, const RealCells& at, const int32_t* begin,
 
 } // namespace
 
-PlateRegions plateRegionsOf(const Globe& globe) {
+PlateRegions plateRegionsOf(const Globe& globe, Workers* workers) {
     const SphereGrid& grid = *globe.grid;
     const size_t n = size_t(grid.cells), pieces = globe.pieces.size();
     PlateRegions regions;
     regions.dominant.assign(n, -1), regions.owner.assign(n, -1);
     regions.real.begin.assign(pieces, -1), regions.real.end.assign(pieces, -1);
     std::vector<double> covered(n, 0);   // m², the owner's pieces' summed overlaps, at most the cell
-    const CellCandidates candidates = candidatesOf(globe);
-    OwnerScratch scratch;
-    classifyCells(globe, candidates, regions, covered, scratch);
+    const CellCandidates candidates = candidatesOf(globe, workers);
+    classifyCells(globe, candidates, regions, covered, workers);
     Members members;
     group(globe, covered, regions, members);
     // A plate in two regions or more is classified by real overlaps (lead, 27 Nov); its cells keep their
@@ -131,7 +136,7 @@ PlateRegions plateRegionsOf(const Globe& globe) {
     bool any = false;
     for (size_t p = 0; p < plates; ++p) measured[p] = parts[p] > 1, any = any || parts[p] > 1;
     RealCells at;
-    if (any) classifyReal(globe, candidates, measured, regions, covered, at, scratch);
+    if (any) classifyReal(globe, candidates, measured, regions, covered, at, workers);
     // Measured whole, every region of a plate in two by the union of its real footprints, before its
     // largest is chosen and its fragments weighed (Codex DREV-CLAUDE-008-05). A plate in one region
     // decides nothing by its area and keeps the sum.
