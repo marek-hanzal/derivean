@@ -220,7 +220,7 @@ void filterEddyBand(EddyBand& band, const std::vector<double>& field, std::vecto
             }
         }
     }
-    result.assign(band.memberCell.size(), 0.0);
+    result.resize(band.memberCell.size());   // every cell written below: memberCell is a permutation
     for (size_t j = 0; j < band.memberCell.size(); ++j) result[size_t(band.memberCell[j])] = band.memberResult[j];
 }
 
