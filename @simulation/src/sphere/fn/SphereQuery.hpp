@@ -21,7 +21,7 @@ struct SphereTerrainColumn {
 };
 
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
-SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 5, int spectralT = 42, Workers* workers = nullptr);
+SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
 
 // Advances the astronomical clock, continuous planetary physics and spectral atmosphere to `calendarSeconds`.
 // Returns true if a geological surface step updated planet elevation / sea level.

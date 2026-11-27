@@ -62,16 +62,18 @@ void refreshMantleVelocity(SphereMantle& m) {
     tRe[0] = tIm[0] = 0.0;
 
     // Convective coupling scales with internal heat Q(t): vigorous Hadean magma ocean -> ~5 cm/yr Earth plates at 4.6 Ga.
-    const double alpha = 4.8e-10 * (0.45 + 0.55 * m.radiogenicHeat);   // (1/yr)/K
+    const double alpha = 6.2e-10 * (0.45 + 0.55 * m.radiogenicHeat);   // (1/yr)/K
     std::vector<double> phiRe(static_cast<size_t>(b.modes), 0.0), phiIm(static_cast<size_t>(b.modes), 0.0);
     std::vector<double> divRe(static_cast<size_t>(b.modes), 0.0), divIm(static_cast<size_t>(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = mOrd; l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             if (l == 0) continue;
-            // Band-pass convective efficiency: mantle depth favours degrees l = 2..6 (van Heck & Tackley 2008).
-            const double band = std::exp(-std::pow((double(l) - 3.5) / 4.2, 2.0));
-            const double gain = alpha * (0.35 + 0.85 * band);
+            // Planetary-scale mantle convection peaks at degrees l = 2..4 (van Heck & Tackley 2008),
+            // producing 3-6 sweeping continents across both hemispheres plus deep ocean basins.
+            const double band = std::exp(-std::pow((double(l) - 2.6) / 2.0, 2.0));
+            const double l1Damp = l == 1 ? 0.45 : 1.0;
+            const double gain = alpha * l1Damp * (0.10 + 1.05 * band);
             divRe[size_t(k)] = tRe[size_t(k)] * gain;
             divIm[size_t(k)] = tIm[size_t(k)] * gain;
             phiRe[size_t(k)] = divRe[size_t(k)] * b.lapInv[size_t(k)];
@@ -130,16 +132,18 @@ SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
     updateDeepTimeState(m, timeYears, timeYears >= RainStart);
 
     // Seed ONLY smooth primordial spherical-harmonic thermal & spin perturbations from `seed` (zero Voronoi!).
+    // Earth-like degree 2-4 peak (modest l=1 hemispheric bias, dominant l=2..3 superplumes, organic l=4..6 arcs).
+    constexpr double AmpByL[7] = {0.0, 52.0, 128.0, 98.0, 62.0, 34.0, 18.0};
     std::vector<double> tRe(static_cast<size_t>(b.modes), 0.0), tIm(static_cast<size_t>(b.modes), 0.0);
     const uint64_t tSeed = stream(seed, 0x4d414e54);   // "MANT"
     const uint64_t vSeed = stream(seed, 0x564f5254);   // "VORT"
-    for (int mOrd = 0; mOrd <= std::min(9, b.truncation); ++mOrd) {
-        for (int l = std::max(2, mOrd); l <= std::min(9, b.truncation); ++l) {
+    for (int mOrd = 0; mOrd <= std::min(6, b.truncation); ++mOrd) {
+        for (int l = std::max(1, mOrd); l <= std::min(6, b.truncation); ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
-            const double amp = 85.0 / std::pow(double(l), 0.85);
+            const double amp = AmpByL[l];
             tRe[size_t(k)] = ranged(hash(tSeed, l, mOrd, 1), -amp, amp);
             if (mOrd > 0) tIm[size_t(k)] = ranged(hash(tSeed, l, mOrd, 2), -amp, amp);
-            const double vAmp = 1.8e-8 / double(l);
+            const double vAmp = 3.2e-8 / std::pow(double(l), 1.25);
             m.vortRe[size_t(k)] = ranged(hash(vSeed, l, mOrd, 1), -vAmp, vAmp);
             if (mOrd > 0) m.vortIm[size_t(k)] = ranged(hash(vSeed, l, mOrd, 2), -vAmp, vAmp);
         }
@@ -184,8 +188,8 @@ void stepSphereMantle(SphereMantle& m,
             const double blanket = idx < blanketing.size() ? blanketing[idx] : 0.0;
             const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
             const double rbDrive = growthRate * theta * (1.0 - (theta * theta) / (210.0 * 210.0));
-            // Thick insulating continents trap mantle heat beneath them -> eventual upwelling & rifting!
-            const double blanketHeat = (blanket * 165.0 - 40.0 * (1.0 - blanket)) * (0.4 + 0.6 * m.radiogenicHeat) / (220.0 * Myr);
+            // Thick insulating continents trap mantle heat beneath them -> Wilson-cycle rifting & continental breakup!
+            const double blanketHeat = (blanket * 260.0 - 45.0 * (1.0 - blanket)) * (0.4 + 0.6 * m.radiogenicHeat) / (135.0 * Myr);
             const double coldSink = slab * 260.0 / (120.0 * Myr);
             theta += dtYears * (rbDrive + blanketHeat - coldSink - dampRate * theta);
             nextTemp[idx] = std::clamp(theta, -MaxMantleAnomaly, MaxMantleAnomaly);
@@ -206,12 +210,12 @@ void stepSphereMantle(SphereMantle& m,
     toSpectral(b, nextVort, m.vortRe, m.vortIm);
     tRe[0] = tIm[0] = 0.0;
     m.vortRe[0] = m.vortIm[0] = 0.0;
-    const double diffScale = 1.8e-10 * dtYears / Myr;
+    const double diffScale = 2.6e-10 * dtYears / Myr;
     for (int k = 1; k < b.modes; ++k) {
         // lapSq is (l(l+1)/R²)²; rescale to dimensionless (l(l+1))² for smooth spectral selectivity.
         const double l2 = -1.0 / (b.lapInv[size_t(k)] / (PlanetRadius * PlanetRadius));
-        const double dampT = std::exp(-diffScale * l2 * l2 * 1.2e3);
-        const double dampV = std::exp(-diffScale * l2 * l2 * 2.0e3);
+        const double dampT = std::exp(-diffScale * l2 * l2 * 3.8e3);
+        const double dampV = std::exp(-diffScale * l2 * l2 * 4.5e3);
         tRe[size_t(k)] *= dampT;
         tIm[size_t(k)] *= dampT;
         m.vortRe[size_t(k)] *= dampV;

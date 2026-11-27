@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <queue>
+#include <utility>
 
 namespace derivean::sim {
 namespace {
@@ -16,9 +18,8 @@ constexpr double BasaltDensity = 2990.0;      // kg/m³
 constexpr double FelsicDensity = 2740.0;      // kg/m³
 constexpr double SedimentDensity = 2550.0;    // kg/m³
 constexpr double ReferenceDatum = -6400.0;    // m baseline reference depth
-constexpr double SpreadStart = 40000.0;       // m orogenic gravitational collapse onset (Molnar & Lyon-Caen 1988)
+constexpr double SpreadStart = 42000.0;       // m orogenic gravitational collapse onset (Molnar & Lyon-Caen 1988)
 constexpr double SpreadRange = 18000.0;
-constexpr double DenudationTime = 22.0 * Myr;
 
 } // namespace
 
@@ -38,20 +39,24 @@ void updateSphereElevation(SpherePlanet& planet) {
         const double buoyF = hf * (MantleDensity - FelsicDensity) / MantleDensity;
         const double buoyB = hb * (MantleDensity - BasaltDensity) / MantleDensity;
         const double buoyS = hs * (MantleDensity - SedimentDensity) / MantleDensity;
+        const double oceanShare = std::clamp(1.0 - hf / 14000.0, 0.0, 1.0);
         // Parsons-Sclater oceanic thermal subsidence with sqrt(crustAge) up to 180 Myr.
         const double ageMyr = std::clamp(double(planet.crustAge[i]) / Myr, 0.0, 180.0);
-        const double subsidence = 2400.0 * std::sqrt(ageMyr / 180.0) * std::clamp(1.0 - hf / 14000.0, 0.0, 1.0);
-        // Dynamic topography from cached mantle thermal buoyancy (~1.5 m/K).
-        const double dynTopo = 1.5 * double(planet.mantleTemp[i]);
+        const double subsidence = 2400.0 * std::sqrt(ageMyr / 180.0) * oceanShare;
+        // Subduction slab flexure bends convergent oceanic lithosphere down into deep trenches (-1.5..-3 km).
+        const double conv = std::max(0.0, -double(planet.divergence[i]));
+        const double trench = 2600.0 * std::clamp(conv * 2.2e7, 0.0, 1.0) * oceanShare;
+        // Dynamic topography from mantle thermal buoyancy (~1.8 m/K).
+        const double dynTopo = 1.8 * double(planet.mantleTemp[i]);
 
-        planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence + dynTopo);
+        planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence - trench + dynTopo);
     }
 }
 
 void spreadSphereCrust(SpherePlanet& planet, double dtYears) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    const double rate = std::clamp(dtYears / (25.0 * Myr), 0.0, 1.0);
+    const double rate = std::clamp(dtYears / (28.0 * Myr), 0.0, 1.0);
     std::vector<double> df(n, 0.0);
     for (int pass = 0; pass < 3; ++pass) {
         std::fill(df.begin(), df.end(), 0.0);
@@ -62,7 +67,7 @@ void spreadSphereCrust(SpherePlanet& planet, double dtYears) {
             const double ex = std::clamp((std::max(fl, fr) - SpreadStart) / SpreadRange, 0.0, 1.0);
             if (ex <= 0.0) continue;
             const double minArea = std::min(grid.area[il], grid.area[ir]);
-            const double flux = 0.48 * rate * ex * std::min(e.weight * minArea, 0.25 * minArea) * (fl - fr);
+            const double flux = 0.42 * rate * ex * std::min(e.weight * minArea, 0.25 * minArea) * (fl - fr);
             const double clamped = flux > 0 ? std::min(flux, 0.14 * planet.felsic[il]) : -std::min(-flux, 0.14 * planet.felsic[ir]);
             df[il] -= clamped;
             df[ir] += clamped;
@@ -71,49 +76,109 @@ void spreadSphereCrust(SpherePlanet& planet, double dtYears) {
     }
 }
 
+// Physical global fluvial hydrology & stream-power erosion on S² (Priority-Flood + drainage accumulation +
+// K * Q^0.45 * S bedrock incision + conservative downstream delta & continental-shelf sediment deposition).
 void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
     if (planet.surfaceWater <= 0.0 || dtYears <= 0.0) return;
     const IcoGrid& grid = *planet.grid;
     const int32_t n = grid.cells;
     const float sea = float(planet.seaLevel);
-    std::vector<double> load(size_t(n), 0.0);
 
+    // 1. Priority-Flood from all ocean cells builds a cycle-free drainage tree reaching the sea from every land cell.
+    using Entry = std::pair<float, int32_t>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> pq;
+    std::vector<uint8_t> visited(size_t(n), 0);
+    std::vector<int32_t> downstream(size_t(n), -1);
+    std::vector<int32_t> order;
+    order.reserve(size_t(n));
+
+    for (int32_t c = 0; c < n; ++c) {
+        if (planet.elevation[size_t(c)] <= sea) {
+            visited[size_t(c)] = 1;
+            pq.push({planet.elevation[size_t(c)], c});
+        }
+    }
+    if (pq.empty()) return;
+
+    while (!pq.empty()) {
+        const auto [h, cur] = pq.top();
+        pq.pop();
+        order.push_back(cur);
+        const uint8_t deg = grid.degree[size_t(cur)];
+        for (uint8_t k = 0; k < deg; ++k) {
+            const int32_t nb = grid.neighbors[size_t(cur)][k];
+            if (visited[size_t(nb)]) continue;
+            visited[size_t(nb)] = 1;
+            downstream[size_t(nb)] = cur;
+            pq.push({std::max(h, planet.elevation[size_t(nb)]), nb});
+        }
+    }
+
+    // 2. Accumulate river discharge Q (m³/yr) upstream -> downstream from physical latitude precipitation.
+    std::vector<double> discharge(size_t(n), 0.0);
     for (int32_t c = 0; c < n; ++c) {
         const size_t i = size_t(c);
         if (planet.elevation[i] <= sea) continue;
-        const double above = double(planet.elevation[i]) - double(sea);
-        const double lat = std::abs(grid.centre[i].z);
-        const double wet = 0.4 + 0.6 * std::exp(-lat * lat * 2.5);
+        const double sinLat = grid.centre[i].z;
+        const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
+        const double rain = 0.35 + 1.5 * std::pow(cosLat, 3.0) + 0.55 * std::exp(-std::pow((std::abs(sinLat) - 0.72) / 0.16, 2.0));
+        discharge[i] = rain * grid.area[i];
+    }
+    for (int idx = int(order.size()) - 1; idx >= 0; --idx) {
+        const int32_t c = order[size_t(idx)];
+        const int32_t dn = downstream[size_t(c)];
+        if (dn >= 0 && planet.elevation[size_t(c)] > sea) discharge[size_t(dn)] += discharge[size_t(c)];
+    }
+
+    // 3. Stream-power bedrock incision + conservative downstream sediment transport into coastal plains & shelves.
+    std::vector<double> sedLoad(size_t(n), 0.0);
+    const double dtMyr = dtYears / Myr;
+    for (int idx = int(order.size()) - 1; idx >= 0; --idx) {
+        const int32_t c = order[size_t(idx)];
+        const size_t i = size_t(c);
+        const int32_t dn = downstream[i];
+        if (dn < 0) {
+            if (sedLoad[i] > 0.0) {
+                planet.sediment[i] += sedLoad[i];
+                planet.ledger.deposited += sedLoad[i];
+            }
+            continue;
+        }
+        const size_t j = size_t(dn);
+        if (planet.elevation[i] <= sea) {
+            // River meets ocean: deposit sediment load onto continental shelf / submarine delta fan.
+            if (sedLoad[i] > 0.0) {
+                const double settle = 0.75 * sedLoad[i];
+                planet.sediment[i] += settle;
+                planet.ledger.deposited += settle;
+                sedLoad[j] += sedLoad[i] - settle;
+            }
+            continue;
+        }
+
+        const double drop = std::max(0.0, double(planet.elevation[i]) - std::max(double(sea), double(planet.elevation[j])));
+        const double dist = std::max(1e3, length(grid.centre[j] - grid.centre[i]) * PlanetRadius);
+        const double slope = drop / dist;
+        const double qNorm = std::pow(std::max(0.0, discharge[i]) / 1e11, 0.45);
         const double hAvail = (planet.felsic[i] + planet.sediment[i]) / grid.area[i];
-        const double depth = std::min(hAvail * 0.2, above * (1.0 + above / 2600.0) * wet * dtYears / DenudationTime);
+        // Stream-power incision + gentle hillslope denudation, preserving 5-7 km active orogenic belts.
+        const double incise = (11.0 * qNorm * slope * 1000.0 + 0.0045 * drop) * dtMyr;
+        const double depth = std::min({incise, drop * 0.35, hAvail * 0.14});
         const double vol = depth * grid.area[i];
         const double fromSed = std::min(planet.sediment[i], vol);
         const double fromFels = std::min(planet.felsic[i], vol - fromSed);
         planet.sediment[i] -= fromSed;
         planet.felsic[i] -= fromFels;
-        load[i] = fromSed + fromFels;
-        planet.ledger.eroded += load[i];
-    }
+        const double eroded = fromSed + fromFels;
+        planet.ledger.eroded += eroded;
 
-    // Route weathered sediment 2 hops downhill onto continental shelves & ocean basins (strictly conservative).
-    for (int hop = 0; hop < 2; ++hop) {
-        std::vector<double> nextLoad(size_t(n), 0.0);
-        for (int32_t c = 0; c < n; ++c) {
-            const size_t i = size_t(c);
-            if (load[i] <= 0.0) continue;
-            int32_t low = -1;
-            float lowH = planet.elevation[i];
-            const uint8_t deg = grid.degree[i];
-            for (uint8_t k = 0; k < deg; ++k) {
-                const int32_t nb = grid.neighbors[i][k];
-                if (planet.elevation[size_t(nb)] < lowH) lowH = planet.elevation[size_t(nb)], low = nb;
-            }
-            const double settle = (low < 0 || hop == 1 || planet.elevation[i] <= sea) ? load[i] : 0.45 * load[i];
-            planet.sediment[i] += settle;
-            planet.ledger.deposited += settle;
-            if (low >= 0) nextLoad[size_t(low)] += load[i] - settle;
-        }
-        load.swap(nextLoad);
+        const double carry = sedLoad[i] + eroded;
+        // Alluvial plain deposition where slope flattens near sea level; steep canyons carry sediment onward.
+        const double capacity = std::clamp(slope * 450.0, 0.15, 0.92);
+        const double settle = carry * (1.0 - capacity);
+        planet.sediment[i] += settle;
+        planet.ledger.deposited += settle;
+        sedLoad[j] += carry - settle;
     }
 }
 

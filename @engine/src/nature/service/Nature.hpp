@@ -13,7 +13,7 @@ struct NatureOptions {
     uint64_t seed{42};
     double age{4.6e9};      // yr
     unsigned threads{};     // 0 sizes the worker pool from the machine
-    int icoLevel{5};        // icosahedral Voronoi level (L5 = 10,242 cells, ~0.3 s boot)
+    int icoLevel{6};        // icosahedral Voronoi level (L6 = 40,962 cells, ~110 km physical resolution)
     int spectralT{42};      // triangular spherical-harmonic truncation for global air
 };
 

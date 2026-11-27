@@ -19,14 +19,15 @@ export function createGlobeShell(parent: Object3D, info: SphereWorldInfo, sky: S
     const uy = globe.positions[i * 3 + 1];
     const uz = globe.positions[i * 3 + 2];
     const elev = globe.elevations[i];
-    const r = radius + elev - 140;
+    const drawnElev = seaLevel > -50000 ? Math.max(elev, seaLevel) : elev;
+    const r = radius + drawnElev - 140;
     positions[i * 3 + 0] = ux * r;
     positions[i * 3 + 1] = uy * r;
     positions[i * 3 + 2] = uz * r;
     normals[i * 3 + 0] = ux;
     normals[i * 3 + 1] = uy;
     normals[i * 3 + 2] = uz;
-    oceans[i] = elev <= seaLevel + 0.5 ? 1 : 0;
+    oceans[i] = seaLevel > -50000 && elev <= seaLevel + 0.5 ? 1 : 0;
   }
 
   const geometry = new BufferGeometry();
@@ -47,8 +48,9 @@ export function createGlobeShell(parent: Object3D, info: SphereWorldInfo, sky: S
     const alpha = max(distAlpha, altAlpha);
     If(alpha.lessThanEqual(0.001), () => { Discard(); });
 
-    const albedo = attribute("color", "vec3");
+    const landAlbedo = attribute("color", "vec3");
     const isOcean = attribute("ocean", "float");
+    const albedo = mix(landAlbedo, vec3(0.03, 0.14, 0.30), isOcean);
     const normal = normalize(positionWorld.sub(center));
     const toEye = normalize(cameraPosition.sub(positionWorld));
 

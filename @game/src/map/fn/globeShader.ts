@@ -89,24 +89,45 @@ struct GlobeOut {
 };
 
 @vertex fn project(in: GlobeIn) -> GlobeOut {
-  // Subtle relief exaggeration (6x Earth height) so mountain ranges and basins pop cleanly in 3D.
-  let relElev = select(in.elev - u.sun.w, in.elev + 4000.0, u.up.w > 0.5);
-  let r = 1.0 + clamp(relElev / u.forward.w, -0.004, 0.004) * 6.0;
+  // Subtle relief exaggeration (7x Earth height) on land so mountain chains pop cleanly in 3D; oceans stay smooth at seaLevel.
+  let isHadean = u.up.w > 0.5;
+  let relElev = select(max(0.0, in.elev - u.sun.w), in.elev + 4000.0, isHadean);
+  let r = 1.0 + clamp(relElev / u.forward.w, -0.004, 0.004) * 7.0;
   let pos = in.unitPos * r;
   return GlobeOut(u.viewProj * vec4f(pos, 1.0), pos, in.unitPos, in.color, in.elev, in.ocean);
 }
 
 @fragment fn shade(in: GlobeOut) -> @location(0) vec4f {
+  let isHadean = u.up.w > 0.5;
+  let aboveSea = in.elev - u.sun.w;
+  // Sub-pixel smooth ocean/land boundary directly from interpolated physical elevation (zero hex outlines!).
+  let isWater = select(1.0 - smoothstep(-35.0, 25.0, aboveSea), 0.0, isHadean);
+
   let sphereN = normalize(in.unitDir);
   let flatN = normalize(cross(dpdx(in.worldPos), dpdy(in.worldPos)));
-  // Ensure geometric slope normal points outward along the sphere normal.
   let slopeN = select(-flatN, flatN, dot(flatN, sphereN) >= 0.0);
-  let normal = normalize(mix(sphereN, slopeN, select(0.55, 0.05, in.ocean > 0.5)));
+  let normal = normalize(mix(sphereN, slopeN, mix(0.62, 0.04, isWater)));
 
   let toEye = normalize(u.eye.xyz - in.worldPos);
   let sunDir = normalize(u.sun.xyz);
   let ndl = dot(normal, sunDir);
   let sphereNdl = dot(sphereN, sunDir);
+
+  // Per-pixel bathymetry (shallow turquoise shelf -> cobalt slope -> deep abyssal basin -> dark trench).
+  let depth = max(0.0, -aboveSea);
+  let shelf = exp(-depth / 320.0);
+  let ridge = exp(-depth / 2600.0);
+  let trench = smoothstep(4600.0, 7500.0, depth);
+  var waterColor = mix(vec3f(0.020, 0.085, 0.215), vec3f(0.055, 0.220, 0.390), ridge);
+  waterColor = mix(waterColor, vec3f(0.110, 0.390, 0.510), shelf * 0.82);
+  waterColor = mix(waterColor, vec3f(0.008, 0.032, 0.110), trench * 0.75);
+
+  // Blend terrestrial biome with alpine rock & snow peaks per-pixel from physical elevation.
+  let rockMix = select(smoothstep(1450.0, 2650.0, aboveSea) * 0.55, 0.0, isHadean);
+  let snowMix = select(smoothstep(2550.0, 3450.0, aboveSea), 0.0, isHadean);
+  var landColor = mix(in.color, vec3f(0.46, 0.42, 0.37), rockMix);
+  landColor = mix(landColor, vec3f(0.90, 0.92, 0.95), snowMix);
+  let baseAlbedo = mix(landColor, waterColor, isWater);
 
   // Keep night hemisphere softly illuminated so the user can inspect and teleport anywhere on the planet.
   let day = smoothstep(-0.18, 0.28, sphereNdl);
@@ -118,14 +139,14 @@ struct GlobeOut {
 
   // Subtle ocean specular glint.
   let halfVec = normalize(sunDir + toEye);
-  let glint = in.ocean * day * pow(max(dot(sphereN, halfVec), 0.0), 48.0) * 0.45;
+  let glint = isWater * day * pow(max(dot(sphereN, halfVec), 0.0), 56.0) * 0.42;
 
   // Atmospheric / volcanic rim scattering on the limb.
   let fresnel = pow(clamp(1.0 - dot(sphereN, toEye), 0.0, 1.0), 3.0);
   let rimColor = mix(vec3f(0.24, 0.55, 0.98), vec3f(0.96, 0.38, 0.12), u.up.w);
   let rim = rimColor * fresnel * (0.28 + 0.52 * day);
 
-  // Crisp 15° lat/lon graticule lines with equator and prime-meridian emphasis.
+  // Crisp 15° lat/lon graticule lines with equator emphasis.
   let latDeg = degrees(asin(clamp(sphereN.z, -1.0, 1.0)));
   let lonDeg = degrees(atan2(sphereN.y, sphereN.x));
   let latStep = abs(fract(latDeg / 15.0 + 0.5) - 0.5) * 15.0;
@@ -133,15 +154,14 @@ struct GlobeOut {
   let latLine = 1.0 - smoothstep(0.0, max(0.08, fwidth(latDeg) * 1.2), latStep);
   let lonLine = 1.0 - smoothstep(0.0, max(0.08, fwidth(lonDeg) * 1.2), lonStep);
   let majorEq = 1.0 - smoothstep(0.0, max(0.12, fwidth(latDeg) * 1.6), abs(latDeg));
-  let gridAlpha = max(max(latLine, lonLine) * 0.14, majorEq * 0.24);
+  let gridAlpha = max(max(latLine, lonLine) * 0.12, majorEq * 0.22);
 
-  // Subtle coastline highlight where ocean meets land.
-  let coast = select(0.0, (1.0 - smoothstep(0.0, 0.12, abs(in.ocean - 0.5))) * 0.22, u.up.w < 0.5);
+  // Subtle natural shoreline sand/surf accent right along elev == seaLevel.
+  let shore = select(0.0, exp(-abs(aboveSea) / 45.0) * 0.16, !isHadean);
 
-  var rgb = in.color * diffuse + vec3f(1.0, 0.96, 0.88) * glint + magmaGlow + rim;
+  var rgb = baseAlbedo * diffuse + vec3f(1.0, 0.96, 0.88) * glint + magmaGlow + rim;
+  rgb = mix(rgb, vec3f(0.84, 0.82, 0.72), shore);
   rgb = mix(rgb, vec3f(0.82, 0.88, 0.96), gridAlpha);
-  rgb = mix(rgb, vec3f(0.92, 0.95, 0.98), coast);
-  // Gentle Reinhard tone mapping so incandescent magma stays rich and never clips harshly.
   rgb = rgb / (vec3f(1.0) + rgb * 0.35);
   return vec4f(rgb, 1.0);
 }
