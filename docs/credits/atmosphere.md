@@ -257,6 +257,12 @@ Holton, J. R., Hakim, G. J. (2012). *An Introduction to Dynamic Meteorology*, 5t
 - **Used in:** `@simulation/src/atmosphere/fn/Circulation.cpp:45` (cited by its idea only); on the sphere `@simulation/src/atmosphere/fn/SphereSurface.hpp:15`, `@simulation/src/atmosphere/fn/SphereSurface.cpp:20`.
 - **Checked by:** `@simulation/test/AtmosphereSphereSurface.cpp:119` (a westerly over a mountain loses ζ on the windward slope and gains it in the lee by −t u ∂(f h / H)/∂x, both hemispheres), `:60` (the background over terrain, sea level bit for bit).
 
+### Nadeau and McGehee 2021: annual mean insolation
+Nadeau, A., McGehee, R. (2021). Approximating annual mean incoming solar radiation. *Journal of Mathematical Analysis and Applications*. doi:10.1016/j.jmaa.2021.125129 (arXiv:1810.10081)
+- **Model:** the year's mean insolation at a latitude is the global mean K / (a² √(1 − e²)) times a profile s(sin φ, cos β) that depends on the obliquity alone and is even in sin φ (§1; the paper takes Q from its reference 15): the January perihelion does not make one half's year brighter, and over the sphere the year's mean is S₀ / (4 √(1 − e²)) with S₀ = L / 4π a².
+- **Used in:** `@simulation/src/atmosphere/fn/SphereSun.hpp:25` (`annualInsolation`, what it must give).
+- **Checked by:** `@simulation/test/AtmosphereSphereSun.cpp:130` (the same north and south to 1e-4, measured 1.3e-5 at level 5 from 365 samples), `:131` (over the sphere S₀ / (4 √(1 − e²)) to 1e-5, measured 5e-7).
+
 ## Snow (approved, not yet written)
 
 ### Sturm et al. 2010: bulk density of snow

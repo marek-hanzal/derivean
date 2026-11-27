@@ -110,6 +110,7 @@ void checkClosures();
 void checkEddies();
 void checkEddyStart();   // from checkEddies
 void checkSurface();
+void checkSun();
 void checkSeason();
 void checkSeasonInputs();
 void checkSeasonPoles();
