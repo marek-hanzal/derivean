@@ -42,7 +42,8 @@ struct RockMass {
 RockMass rockMassAt(uint64_t seed, const StrataColumn& column, const Bed& bed, double laidDown, Vec2 material);
 
 // Metres from a point to the nearest plane of one order of one set that is broken through there;
-// beyond reach (1e9) where none lies within one spacing of that order. `depth` is metres below the datum.
+// beyond reach (1e9) where none lies within one spacing of that order. `order` is 0 to JointOrders − 1;
+// `depth` is metres below the datum.
 float jointDistance(uint64_t seed, const RockMass& mass, int set, int order, Vec2 material, float depth);
 
 // Share 0..1 of a cell `width` across taken up by broken rock along the planes that cell can tell

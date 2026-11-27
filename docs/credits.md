@@ -33,10 +33,10 @@ The aim is that every physical model carries its source, the model taken, where 
 | Astronomy and the geometry of the sphere | [credits/astronomy-geometry.md](credits/astronomy-geometry.md) | 35 |
 | Rendering | [credits/rendering.md](credits/rendering.md) | 13 |
 | Elementary functions | [credits/numerics.md](credits/numerics.md) | 4 |
-| Engine, libraries and tools | [credits/libraries.md](credits/libraries.md) | 26 |
-| Reference data for comparison with Earth | [credits/reference-data.md](credits/reference-data.md) | 12 |
+| Engine, libraries and tools | [credits/libraries.md](credits/libraries.md) | 27 |
+| Reference data for comparison with Earth | [credits/reference-data.md](credits/reference-data.md) | 13 |
 
-An entry may group the papers of one model; together the files cite about 198 works, 19 software projects and 8 platform documents.
+An entry may group the papers of one model; together the files cite about 199 works, 19 software projects, 8 platform documents and 1 standard.
 
 ## Not yet identified
 

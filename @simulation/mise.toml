@@ -44,3 +44,7 @@ run = "node test/groups.mjs ../.out/simulation/build"
 description = "Run the diagnostics tool, for example: mise run terra -- map --seed 42 --age 4.6e9"
 depends = ["build"]
 run = "xmake run terra"
+
+[tasks.tables]
+description = "Rewrite the committed tables that stand in for the maths library on hot paths; with -- --check, only compare them"
+run = "node script/tables.mjs"

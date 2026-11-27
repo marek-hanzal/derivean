@@ -1,5 +1,6 @@
 #include "coast/fn/Coast.hpp"
 
+#include "core/fn/Power.hpp"
 #include "groundwater/fn/Conductivity.hpp"
 #include "hydrology/constant/Water.hpp"
 
@@ -44,7 +45,7 @@ float faceSlope(int kind, float height) {
     if (kind == Fines) return MudSlope;
     const float grain = definitionOf(CoverRock[kind]).grainSize;
     if (height <= 0) return SteepestFace[kind];
-    return std::min(SteepestFace[kind], FaceGain * std::pow(height * WindSeaSteepness / (2.0f * std::numbers::pi_v<float> * grain), -0.25f));
+    return std::min(SteepestFace[kind], FaceGain / quarterRoot(height * WindSeaSteepness / (2.0f * std::numbers::pi_v<float> * grain)));
 }
 
 float profileSlope(int kind, float depth, float height, float face) {

@@ -1,6 +1,7 @@
 #include "landscape/fn/Process.hpp"
 
 #include "climate/fn/Seasons.hpp"
+#include "core/fn/Power.hpp"
 #include "landscape/fn/Blur.hpp"
 
 // About 270 lines: one pass of a glacier, from where its snow gathers through what it grinds to
@@ -105,7 +106,7 @@ void glaciate(Domain& domain, FlowScratch& scratch, float halfRange, float cooli
         float share[8];
         const float steepest = shares(i, share);
         if (steepest < 0) continue;
-        if (fall(i, steepest) <= AvalancheTan) depth[i] = IceDepth * std::pow(flux[i], 0.25f);
+        if (fall(i, steepest) <= AvalancheTan) depth[i] = IceDepth * quarterRoot(flux[i]);
         const int x = int(i % size_t(size)), z = int(i / size_t(size));
         for (int k = 0; k < 8; ++k)
             if (share[k] > 0) flux[domain.index(x + NeighborX[k], z + NeighborZ[k])] += flux[i] * share[k];
