@@ -45,8 +45,10 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
 
   // A recording made before the clean air was part of the world cannot be drawn in it.
   if (!world.air) throw new Error("This world has no clean air (WorldInfo.air): its addon or recording predates it");
+  // Oceanless Hadean worlds set seaLevel to -1e5; anchor atmospheric optics to mean crust height (-4 km) instead.
+  const airSeaLevel = world.seaLevel > -50000 ? world.seaLevel : -4000;
   const daylight = createDaylight(viewDistance, world.air, sphereRadius);
-  daylight.rebase(world.seaLevel);
+  daylight.rebase(airSeaLevel);
   const sky = daylight.nodes;
   const globeShell = world.sphere ? createGlobeShell(scene, world.sphere, sky) : undefined;
   scene.backgroundNode = skyBackground(sky);
@@ -65,7 +67,8 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   const cloudPass = createCloudPass(clouds.nodes, sky, viewDistance);
   const snow = createSnowField(world);
   const heights = createLevelHeights(world);
-  const surface = cubeSurface({ sky, levels, palette, anchor, shadow: shadow.nodes, snow: snow.nodes, land: heights.nodes });
+  const magmaId = world.materials.findIndex(({ name }) => name === "Magma");
+  const surface = cubeSurface({ sky, levels, palette, anchor, shadow: shadow.nodes, snow: snow.nodes, land: heights.nodes, magmaId });
   const sheet = sheetSurface(sky, levels, cloudShadow.shade);
   const terrain = createCubeTerrain(content, world, levels, surface, sheet, shadow.casting, heights);
   const liquid = world.materials.find(({ matter }) => matter === "liquid")?.color ?? 0x2f939b;
@@ -102,7 +105,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
     content.updateMatrix();
     const within = (value: number) => value - Math.floor(value / GroundRepeat) * GroundRepeat;
     anchor.value.set(within(origin.x), within(origin.y), within(origin.z));
-    daylight.rebase(world.seaLevel - origin.y);
+    daylight.rebase(airSeaLevel - origin.y);
     snow.rebase(origin);
   }
 
@@ -126,7 +129,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       water.apply(frame);
       particles.apply(frame.particles, frame.particleOrigin);
       eyeTarget.set(...frame.eye);
-      daylight.turn(frame.sun, frame.ground === null ? null : frame.ground - world.seaLevel);
+      daylight.turn(frame.sun, frame.ground === null ? null : frame.ground - airSeaLevel);
       daylight.turnMoon(frame.moon);
       if (frame.sphere) {
         lastSphere = frame.sphere;

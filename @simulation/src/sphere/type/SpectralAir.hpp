@@ -51,6 +51,7 @@ struct SpectralAir {
     // Grid-space fields (size == nLat * nLon, j=0 northmost .. nLat-1 southmost, i=0 lon=0 .. 2π).
     std::vector<double> orography;     // m above sea level (0 over ocean)
     std::vector<double> landMask;      // 0 ocean, 1 land
+    std::vector<double> magma;         // 0..1 surface magma ocean / rift fraction
     std::vector<double> vorticity;     // 1/s
     std::vector<double> stream;        // m²/s
     std::vector<double> eastWind;      // m/s

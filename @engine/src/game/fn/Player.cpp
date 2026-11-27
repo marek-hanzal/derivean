@@ -8,9 +8,9 @@ namespace {
 
 constexpr float WalkSpeed = 4.6f, SprintSpeed = 7.2f;
 constexpr float BoostOnFoot = 2.5f;
-constexpr float FlySpeed = 12.0f, BoostFlySpeed = 250.0f;
-constexpr double BoostHeight = 200.0;
-constexpr double BoostLimit = 80.0;   // lets orbital flight climb quickly above the sphere
+constexpr float FlySpeed = 12.0f, BoostFlySpeed = 5000.0f;
+constexpr double BoostHeight = 20000.0;
+constexpr double BoostLimit = 10.0;   // 5 km/s at surface, up to 50 km/s at orbital altitude
 constexpr double FloatDepth = 1.0;
 constexpr double FloatRange = 0.4;
 constexpr float MaxLift = 1.6f;

@@ -53,21 +53,25 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     const double magma = sampleField(planet.magmaShare, tri);
 
     const Basement base = planet.basement[size_t(tri.v[0])];
-    const double aboveSea = macroElev - planet.seaLevel;
+    const double aboveSea = planet.surfaceWater > 0.0 ? (macroElev - planet.seaLevel) : (macroElev + 4000.0);
     const double relief = detailRelief(planet.seed, u, aboveSea, base == Basement::Orogen || base == Basement::Arc);
 
     const double ground = macroElev + relief;
-    const double relSea = ground - planet.seaLevel;
+    const double relSea = planet.surfaceWater > 0.0 ? (ground - planet.seaLevel) : (ground + 4000.0);
     const double localTemp = meanTemp - 0.0065 * std::max(0.0, relief);
     const double warp = 35.0 * gradientNoise(planet.seed ^ 0x7777ULL, u.x * 16000.0, u.y * 16000.0, u.z * 16000.0);
-    const double cover = magma > 0.45 ? 0.8
+    const double cover = magma > 0.35 ? 1.2
                        : relSea < -2.0 ? 1.5
                        : relSea < 4.5  ? 2.2
                        : (localTemp < 271.0 ? 1.8 : std::clamp(2.4 - relSea / 1600.0, 0.3, 2.5));
 
     Material surf = Material::Soil;
-    if (magma > 0.45) {
-        surf = Material::PillowLava;
+    if (magma > 0.35) {
+        // Molten Hadean magma ocean & active rifts: glowing Magma lakes & fissures amid dark cooling Basalt crust.
+        const double fissure = std::abs(gradientNoise(planet.seed ^ 0x1a7aULL, u.x * 14000.0, u.y * 14000.0, u.z * 14000.0));
+        const double lake = gradientNoise(planet.seed ^ 0x2b8bULL, u.x * 2200.0, u.y * 2200.0, u.z * 2200.0);
+        const double moltenThreshold = 0.25 + 0.55 * std::clamp((magma - 0.35) / 0.65, 0.0, 1.0);
+        surf = (fissure < 0.24 * moltenThreshold || lake < (moltenThreshold * 1.15 - 0.55)) ? Material::Magma : Material::Basalt;
     } else if (relSea <= 0.0) {
         surf = relSea > -18.0 ? Material::Sand : Material::Silt;
     } else if (localTemp < 267.0 || (localTemp < 273.5 && relSea > 1800.0)) {
@@ -92,6 +96,7 @@ Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& co
     if (depth < col.cover) return col.surface;
 
     const double bedDepth = depth + col.strataWarp;
+    if (col.basement == Basement::Primordial) return depth < 4.0 ? Material::Basalt : Material::Magma;
     if (col.basement == Basement::Oceanic) return bedDepth < 40.0 ? Material::PillowLava : Material::Basalt;
     if (col.basement == Basement::Arc) return std::fmod(std::abs(bedDepth), 45.0) < 16.0 ? Material::Tuff : Material::Andesite;
 
@@ -158,10 +163,18 @@ Vec3 findSphereSpawn(const SphereWorld& world) {
     const IcoGrid& grid = *planet.grid;
     int32_t best = 0;
     double bestScore = -1e30;
+    const bool hasOcean = planet.surfaceWater > 0.0;
     for (int32_t c = 0; c < grid.cells; ++c) {
+        const double lat = std::abs(grid.centre[size_t(c)].z);
+        if (!hasOcean) {
+            // Hadean magma ocean: spawn over a hot glowing magma field near the equator/mid-latitudes.
+            const double magma = double(planet.magmaShare[size_t(c)]);
+            const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0;
+            if (score > bestScore) bestScore = score, best = c;
+            continue;
+        }
         const double h = double(planet.elevation[size_t(c)]) - planet.seaLevel;
         if (h < 35.0 || h > 900.0) continue;
-        const double lat = std::abs(grid.centre[size_t(c)].z);
         bool nearSea = false;
         double maxDiff = 0;
         const uint8_t deg = grid.degree[size_t(c)];
@@ -188,7 +201,8 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     const Vec3 u = r > 1e-12 ? ecefPos * (1.0 / r) : Vec3{0, 0, 1};
     const double altitude = r - PlanetRadius;
     const SphereTerrainColumn col = sampleSphereTerrain(world.planet, u, cellHint);
-    const AirSample air = sampleSpectralAir(world.air, u, std::max(0.0, altitude - world.planet.seaLevel));
+    const double airBase = world.planet.surfaceWater > 0.0 ? world.planet.seaLevel : -4000.0;
+    const AirSample air = sampleSpectralAir(world.air, u, std::max(0.0, altitude - airBase));
     const Vec3 sunDir = normalized(world.sky.sun);
     const Vec3 moonDir = normalized(world.sky.moon);
     const double sunDistAU = length(world.sky.sun) / 1.495978707e11;

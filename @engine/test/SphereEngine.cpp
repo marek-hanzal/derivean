@@ -49,13 +49,13 @@ void testSphereBootAndStreaming() {
     const Inspection info = inspect(game, 0.0, 0.0);
     expect(info.size() >= 18, "Sphere inspect must report geology, thermal, and spectral weather fields");
 
-    // Verify floating-origin ENU recentering when teleporting > 16 km across the sphere!
+    // Verify floating-origin ENU recentering when teleporting > 65.5 km across the sphere!
     const sim::Vec3 upBefore = game.anchor.up;
     const uint64_t epochBefore = game.anchorEpoch;
     Command jump = idleCommand();
-    jump.teleport = Position{20000.0, frame.eye[1] + 200.0, 6000.0};
+    jump.teleport = Position{70000.0, frame.eye[1] + 200.0, 10000.0};
     const Frame recentered = advance(game, jump);
-    expect(recentered.sphere.recentered, "Moving > 16384 m must recenter floating-origin ENU anchor");
+    expect(recentered.sphere.recentered, "Moving > 65536 m must recenter floating-origin ENU anchor");
     expect(game.anchorEpoch == epochBefore + 1, "Recentering must increment anchor epoch");
     expect(std::hypot(recentered.eye[0], recentered.eye[2]) < 1.0, "Eye must snap back near local (0, *, 0) after recenter");
     expect(sim::dot(upBefore, game.anchor.up) < 0.9999999, "Anchor radial normal must tilt along sphere curvature");

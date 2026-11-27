@@ -65,22 +65,10 @@
       </section>
       <section id="hud" class="layer" data-ui="GameHud" data-flying="false" hidden>
         <div class="crosshair" data-target="false" aria-hidden="true"></div>
-        <div class="world-tag"><i class="diamond"></i> <span id="world-tag"></span></div>
-        <div class="clock" id="clock"></div>
-        <div class="terrain-label" id="material">—</div>
-        <div class="tools">
-          <div class="tool-info"><span>EXCAVATION BRUSH</span><strong id="brush-size"></strong></div>
-          <div class="brushes">
-            <div id="sphere" data-selected="true"><kbd>1</kbd><i class="sphere-icon"></i>Sphere</div>
-            <div id="cube" data-selected="false"><kbd>2</kbd><i class="cube-icon"></i>Cube</div>
-          </div>
-        </div>
-        <div class="controls">
-          <span class="walking"><kbd>WASD</kbd> Move</span><span class="walking"><kbd>SPACE</kbd> Jump</span><span class="walking"><kbd>SHIFT</kbd> Sprint</span><span class="walking"><kbd>SPACE ×2</kbd> Fly</span>
-          <span class="flying"><kbd>WASD</kbd> Fly</span><span class="flying"><kbd>SPACE</kbd> Up</span><span class="flying"><kbd>SHIFT</kbd> Down</span><span class="flying"><kbd>CTRL</kbd> Boost</span><span class="flying"><kbd>SPACE ×2</kbd> Walk</span>
-          <span><kbd>LMB</kbd> Cut</span><span><kbd>RMB</kbd> Place <span id="stock"></span></span><span><kbd>WHEEL</kbd> Size</span>
-          <span><kbd>P</kbd> <kbd>,</kbd> <kbd>.</kbd> Time</span><span><kbd>N</kbd> <kbd>B</kbd> Day, season</span>
-          <span><kbd>M</kbd> Map</span><span><kbd>I</kbd> Inspect</span><span><kbd>L</kbd> Plain light</span><span><kbd>ESC</kbd> Menu</span><span><kbd>F3</kbd> Stats</span>
+        <div class="hud-top">
+          <div class="hud-pill world-tag"><i class="diamond"></i> <span id="world-tag"></span></div>
+          <div class="hud-pill clock" id="clock"></div>
+          <div class="hud-pill terrain-label" id="material">—</div>
         </div>
         <output id="metrics" class="metrics" hidden></output>
         <aside id="inspector" class="inspector" data-ui="Inspector" aria-live="polite" hidden></aside>

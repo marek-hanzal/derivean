@@ -88,6 +88,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
     air.orography.assign(total, 0.0);
     air.landMask.assign(total, 0.0);
+    air.magma.assign(total, 0.0);
     air.vorticity.assign(total, 0.0);
     air.stream.assign(total, 0.0);
     air.eastWind.assign(total, 0.0);
@@ -100,6 +101,8 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     air.dust.assign(total, 1e-8);
 
     const IcoGrid& grid = *planet.grid;
+    const double baseElev = planet.surfaceWater > 0.0 ? planet.seaLevel : -4000.0;
+    const double magmaExcess = std::max(0.0, planet.surfaceKelvin - 290.0);
     int32_t hint = 0;
     for (int j = 0; j < b.nLat; ++j) {
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -110,10 +113,12 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             hint = s.v[0];
             const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
             const double elev = sampleField(planet.elevation, s);
-            const double above = std::max(0.0, elev - planet.seaLevel);
+            const double above = std::max(0.0, elev - baseElev);
+            const double magma = std::clamp(sampleField(planet.magmaShare, s), 0.0, 1.0);
             air.orography[idx] = above;
-            air.landMask[idx] = elev > planet.seaLevel ? 1.0 : 0.0;
-            const double t = std::clamp(250.0 + 52.0 * cosL - LapseRate * above, 220.0, 315.0);
+            air.landMask[idx] = (planet.surfaceWater > 0.0 && elev <= planet.seaLevel) ? 0.0 : 1.0;
+            air.magma[idx] = magma;
+            const double t = std::clamp(250.0 + 52.0 * cosL - LapseRate * above, 220.0, 315.0) + magma * magmaExcess;
             air.temperature[idx] = t;
             air.moisture[idx] = (air.landMask[idx] > 0.5 ? 0.55 : 0.78) * vapourCapacity(t);
 
@@ -141,6 +146,7 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
     const SpectralBasis& b = air.basis;
     const IcoGrid& grid = *planet.grid;
     air.rotation = planet.mantle.omega;
+    const double baseElev = planet.surfaceWater > 0.0 ? planet.seaLevel : -4000.0;
     int32_t hint = -1;
     for (int j = 0; j < b.nLat; ++j) {
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -151,8 +157,9 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
             hint = s.v[0];
             const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
             const double elev = sampleField(planet.elevation, s);
-            air.orography[idx] = std::max(0.0, elev - planet.seaLevel);
-            air.landMask[idx] = elev > planet.seaLevel ? 1.0 : 0.0;
+            air.orography[idx] = std::max(0.0, elev - baseElev);
+            air.landMask[idx] = (planet.surfaceWater > 0.0 && elev <= planet.seaLevel) ? 0.0 : 1.0;
+            air.magma[idx] = std::clamp(sampleField(planet.magmaShare, s), 0.0, 1.0);
         }
     }
 }
@@ -191,6 +198,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     std::vector<double> nextVort(total), nextTemp(total), nextMoist(total), nextDust(total);
     const double frictionRate = 1.0 / (7.0 * 86400.0);
     const double jetRelaxRate = 1.0 / (12.0 * 86400.0);
+    const double magmaExcess = std::max(0.0, planet.surfaceKelvin - 290.0);
 
     for (int j = 0; j < nLat; ++j) {
         const double lat = b.lat[size_t(j)], sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -215,8 +223,9 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             const double cosZ = std::max(0.0, dot(dir, sunDir));
             const double albedo = air.landMask[idx] > 0.5 ? AlbedoLand : AlbedoOcean;
             const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx]);
-            // Greenhouse-adjusted radiative equilibrium (T_eq ~ 288 K global mean).
-            const double eqTemp = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - LapseRate * air.orography[idx], 210.0, 325.0);
+            // Greenhouse-adjusted radiative equilibrium (T_eq ~ 288 K global mean) + Hadean magma ocean heating.
+            const double eqTemp = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - LapseRate * air.orography[idx], 210.0, 325.0)
+                                + air.magma[idx] * magmaExcess;
             const double thermalTau = air.landMask[idx] > 0.5 ? 2.5 * 86400.0 : 25.0 * 86400.0;
             const double tAdv = sampleGrid(b, air.temperature, dLat, dLon);
             const double tNow = tAdv + (eqTemp - tAdv) * (1.0 - std::exp(-dt / thermalTau));
