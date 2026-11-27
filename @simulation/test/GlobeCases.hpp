@@ -2,6 +2,7 @@
 
 #include "GlobeFixture.hpp"
 
+#include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Cell.hpp"
 #include "geometry/fn/Rotation.hpp"
@@ -100,11 +101,23 @@ inline bool sameRegions(const PlateRegions& a, const PlateRegions& b) {
     return true;
 }
 
+// Whether two classifications are the same bits, the real weights they read included.
+inline bool identicalRegions(const PlateRegions& a, const PlateRegions& b) {
+    const auto same = [](const std::vector<CellWeight>& x, const std::vector<CellWeight>& y) {
+        return std::equal(x.begin(), x.end(), y.begin(), y.end(), [](const CellWeight& p, const CellWeight& q) { return p.cell == q.cell && p.area == q.area; });
+    };
+    return a.dominant == b.dominant && a.owner == b.owner && a.region == b.region && a.plate == b.plate && a.area == b.area && a.cells == b.cells &&
+           a.largest == b.largest && a.real.begin == b.real.begin && a.real.end == b.real.end && same(a.real.weights, b.real.weights);
+}
+
 // Expects the globe's classification to be the exact coupling's (planet/fn/Owner; Codex
-// DREV-CLAUDE-008-06); whether a plate is in two regions, so that its measurement was compared too.
+// DREV-CLAUDE-008-06) and the same bits on a pool; whether a plate is in two regions, so that its
+// measurement was compared too.
 inline bool expectExactRegions(const Globe& globe, int step) {
+    static Workers one(1), three(3);
     const PlateRegions regions = plateRegionsOf(globe);
     expect(sameRegions(regions, exactRegionsOf(globe)), "a step's classification is not the exact coupling's", double(step));
+    expect(identicalRegions(regions, plateRegionsOf(globe, &one)) && identicalRegions(regions, plateRegionsOf(globe, &three)), "a step's classification on a pool is not the serial one", double(step));
     std::vector<int32_t> parts(regions.largest.size(), 0);
     for (const int32_t plate : regions.plate) ++parts[size_t(plate)];
     return std::any_of(parts.begin(), parts.end(), [](int32_t n) { return n > 1; });

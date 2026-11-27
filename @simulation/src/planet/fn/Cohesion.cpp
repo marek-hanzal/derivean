@@ -207,8 +207,8 @@ bool dropEmptyPlates(Globe& globe) {
 // One pass: every region large enough splits off; if none does and `joins`, every other fragment joins
 // the plate round it, and the pieces of a plate with no cell the plate under them. Whether anything moved;
 // where nothing did, `still` takes the regions measured, which are then the globe's.
-bool regroup(Globe& globe, bool joins, std::vector<int32_t>& joined, PlateRegions& still) {
-    PlateRegions regions = plateRegionsOf(globe);
+bool regroup(Globe& globe, bool joins, std::vector<int32_t>& joined, PlateRegions& still, Workers* workers) {
+    PlateRegions regions = plateRegionsOf(globe, workers);
     std::vector<int32_t> to = splitsOf(globe, regions);
     const bool split = std::any_of(to.begin(), to.end(), [](int32_t p) { return p >= 0; });
     if (split) {
@@ -237,9 +237,9 @@ bool regroup(Globe& globe, bool joins, std::vector<int32_t>& joined, PlateRegion
 
 // Passes until nothing moves, WholePasses at most; keepPlatesWhole checks the end. Whether a pass moved
 // nothing, its regions in `still`.
-bool settle(Globe& globe, bool joins, std::vector<int32_t>& joined, PlateRegions& still) {
+bool settle(Globe& globe, bool joins, std::vector<int32_t>& joined, PlateRegions& still, Workers* workers) {
     for (int pass = 0; pass < WholePasses; ++pass)
-        if (!regroup(globe, joins, joined, still)) return true;
+        if (!regroup(globe, joins, joined, still, workers)) return true;
     return false;
 }
 
@@ -252,14 +252,14 @@ void keepPlatesWhole(Globe& globe, int step, Workers* workers) {
     bool measured = false;   // `regions` are the globe's
     for (int phase = 1;; ++phase) {
         std::vector<int32_t> joined;
-        measured = settle(globe, phase <= ClosingRounds, joined, regions);
+        measured = settle(globe, phase <= ClosingRounds, joined, regions, workers);
         if (joined.empty()) break;
         measured = false;
         Band band;
         markBandAt(globe, 1, joined, band);
         closeSeams(globe, band, step, phase, workers);
     }
-    if (dropEmptyPlates(globe) || !measured) regions = plateRegionsOf(globe);
+    if (dropEmptyPlates(globe) || !measured) regions = plateRegionsOf(globe, workers);
     // Whole: every plate one region, whichever way the step got there.
     bool whole = regions.largest.size() == globe.epoch.plates.size();
     for (size_t r = 0; r < regions.plate.size() && whole; ++r) whole = regions.largest[size_t(regions.plate[r])] == int32_t(r);

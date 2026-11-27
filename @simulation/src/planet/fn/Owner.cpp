@@ -1,11 +1,13 @@
 #include "planet/fn/Owner.hpp"
 
+#include "core/service/Workers.hpp"
 #include "geometry/fn/Candidates.hpp"
 #include "geometry/fn/SpherePolygon.hpp"
 #include "planet/fn/Coupling.hpp"
 #include "planet/fn/Pieces.hpp"
 
 #include <algorithm>
+#include <functional>
 
 namespace derivean::sim {
 namespace {
@@ -18,6 +20,9 @@ namespace {
 // bound exceeds any overlap). A narrower bound is a step of its own, with the bound measured.
 constexpr double BoundMargin = 1e-6;
 constexpr int32_t Undecided = -2;
+constexpr int Block = 64;          // items a block of gathered output takes
+constexpr int CellGrain = 1024;    // cells a pool range takes at least
+constexpr int MeasureGrain = 64;   // cells measured again a pool range takes at least
 
 struct Verdict {
     int32_t owner = Undecided;   // plate, -1 free, or Undecided
@@ -63,20 +68,56 @@ Verdict verdictOf(const Globe& globe, const CellCandidates& candidates, int32_t 
     return verdict;
 }
 
+// Runs `body` over [0, count) in ranges on the pool where there is one. A body writes only its own
+// slots and waits for nothing (Workers::Leaf).
+void forRanges(Workers* workers, int count, int grain, const std::function<void(int, int)>& body) {
+    if (workers) workers->parallelFor(count, body, grain);
+    else body(0, count);
+}
+
+// Appends to `all`, item after item, what `each(i, out, scratch)` appends for every i of [0, count),
+// with `start` per item + 1 into `all`. The pool takes the items in fixed blocks, each gathered on its
+// own, so the order is the items' whatever the threads.
+template <class Scratch, class T, class Each>
+void gather(Workers* workers, int count, std::vector<T>& all, std::vector<int32_t>& start, const Each& each) {
+    const int blocks = (count + Block - 1) / Block;
+    std::vector<std::vector<T>> parts(static_cast<size_t>(blocks));
+    start.assign(size_t(count) + 1, 0);
+    forRanges(workers, blocks, 1, [&](int begin, int end) {
+        Scratch scratch;
+        for (int b = begin; b < end; ++b)
+            for (int i = b * Block; i < std::min(count, (b + 1) * Block); ++i) {
+                each(i, parts[size_t(b)], scratch);
+                start[size_t(i) + 1] = int32_t(parts[size_t(b)].size());
+            }
+    });
+    start[0] = int32_t(all.size());
+    for (int b = 0; b < blocks; ++b) {
+        const int32_t base = int32_t(all.size());
+        for (int i = b * Block; i < std::min(count, (b + 1) * Block); ++i) start[size_t(i) + 1] += base;
+        all.insert(all.end(), parts[size_t(b)].begin(), parts[size_t(b)].end());
+    }
+}
+
+struct Flood {
+    std::vector<int> found, work;
+};
+struct Weigh {
+    std::vector<CellWeight> weights;
+    std::vector<int> cells, work;
+};
+
 } // namespace
 
-CellCandidates candidatesOf(const Globe& globe) {
+CellCandidates candidatesOf(const Globe& globe, Workers* workers) {
     const SphereGrid& grid = *globe.grid;
     const size_t n = globe.pieces.size();
-    std::vector<int32_t> pieceStart(n + 1, 0), cells;
-    std::vector<int> found, work;
-    for (size_t k = 0; k < n; ++k) {
-        if (!globe.coupling.exact[k]) {
-            candidateCells(grid, capOf(footprintOf(grid, globe.pieces[k])), found, work);
-            cells.insert(cells.end(), found.begin(), found.end());
-        }
-        pieceStart[k + 1] = int32_t(cells.size());
-    }
+    std::vector<int32_t> pieceStart, cells;
+    gather<Flood>(workers, int(n), cells, pieceStart, [&](int k, std::vector<int32_t>& out, Flood& flood) {
+        if (globe.coupling.exact[size_t(k)]) return;
+        candidateCells(grid, capOf(footprintOf(grid, globe.pieces[size_t(k)])), flood.found, flood.work);
+        out.insert(out.end(), flood.found.begin(), flood.found.end());
+    });
     CellCandidates candidates;
     candidates.start.assign(size_t(grid.cells) + 1, 0);
     for (const int32_t c : cells) ++candidates.start[size_t(c) + 1];
@@ -88,22 +129,33 @@ CellCandidates candidatesOf(const Globe& globe) {
     return candidates;
 }
 
-void realOf(const Globe& globe, int32_t k, RealWeights& real, OwnerScratch& scratch) {
-    if (real.begin[size_t(k)] >= 0) return;
+void needOf(const Globe& globe, const CellCandidates& candidates, int32_t c, std::vector<uint8_t>& need) {
     const Coupling& coupling = globe.coupling;
-    real.begin[size_t(k)] = int32_t(real.weights.size());
-    if (coupling.exact[size_t(k)]) {
-        real.weights.insert(real.weights.end(), coupling.byPiece.begin() + coupling.pieceStart[size_t(k)], coupling.byPiece.begin() + coupling.pieceStart[size_t(k) + 1]);
-    } else {
-        exactCoupling(*globe.grid, globe.pieces[size_t(k)], scratch.weights, scratch.cells, scratch.work);
-        real.weights.insert(real.weights.end(), scratch.weights.begin(), scratch.weights.end());
-    }
-    real.end[size_t(k)] = int32_t(real.weights.size());
+    for (int32_t s = coupling.cellStart[size_t(c)]; s < coupling.cellStart[size_t(c) + 1]; ++s)
+        if (coupling.exact[size_t(coupling.byCell[size_t(s)].piece)]) need[size_t(coupling.byCell[size_t(s)].piece)] = 1;
+    for (int32_t s = candidates.start[size_t(c)]; s < candidates.start[size_t(c) + 1]; ++s) need[size_t(candidates.pieces[size_t(s)])] = 1;
 }
 
-void realEntriesOf(const Globe& globe, const CellCandidates& candidates, int32_t c, RealWeights& real, OwnerScratch& scratch, std::vector<PieceWeight>& entries) {
+void fillReal(const Globe& globe, const std::vector<uint8_t>& need, RealWeights& real, Workers* workers) {
     const Coupling& coupling = globe.coupling;
-    std::vector<int32_t>& pieces = scratch.pieces;
+    std::vector<int32_t> list;
+    for (size_t k = 0; k < need.size(); ++k)
+        if (need[k] && real.begin[k] < 0) list.push_back(int32_t(k));
+    std::vector<int32_t> start;
+    gather<Weigh>(workers, int(list.size()), real.weights, start, [&](int i, std::vector<CellWeight>& out, Weigh& weigh) {
+        const size_t k = size_t(list[size_t(i)]);
+        if (coupling.exact[k]) {
+            out.insert(out.end(), coupling.byPiece.begin() + coupling.pieceStart[k], coupling.byPiece.begin() + coupling.pieceStart[k + 1]);
+        } else {
+            exactCoupling(*globe.grid, globe.pieces[k], weigh.weights, weigh.cells, weigh.work);
+            out.insert(out.end(), weigh.weights.begin(), weigh.weights.end());
+        }
+    });
+    for (size_t i = 0; i < list.size(); ++i) real.begin[size_t(list[i])] = start[i], real.end[size_t(list[i])] = start[i + 1];
+}
+
+void realEntriesOf(const Globe& globe, const CellCandidates& candidates, int32_t c, const RealWeights& real, std::vector<int32_t>& pieces, std::vector<PieceWeight>& entries) {
+    const Coupling& coupling = globe.coupling;
     pieces.clear();
     for (int32_t s = coupling.cellStart[size_t(c)]; s < coupling.cellStart[size_t(c) + 1]; ++s)
         if (coupling.exact[size_t(coupling.byCell[size_t(s)].piece)]) pieces.push_back(coupling.byCell[size_t(s)].piece);
@@ -111,7 +163,7 @@ void realEntriesOf(const Globe& globe, const CellCandidates& candidates, int32_t
     pieces.insert(pieces.end(), candidates.pieces.begin() + candidates.start[size_t(c)], candidates.pieces.begin() + candidates.start[size_t(c) + 1]);
     std::inplace_merge(pieces.begin(), pieces.begin() + std::ptrdiff_t(exact), pieces.end());   // both in key order, disjoint
     for (const int32_t k : pieces) {
-        realOf(globe, k, real, scratch);
+        require(real.begin[size_t(k)] >= 0, "a piece that can reach a cell measured again has no real weights", double(k));
         for (int32_t s = real.begin[size_t(k)]; s < real.end[size_t(k)]; ++s) {
             const CellWeight& w = real.weights[size_t(s)];
             if (w.cell == c && w.area > 0) entries.push_back({k, w.area});
@@ -139,18 +191,33 @@ void classify(const Globe& globe, int32_t c, const PieceWeight* begin, const Pie
 // cloud-in-cell piece can weigh a cell its footprint does not reach (the corner of its 2 × 2 stencil, or
 // across a face edge where the stencil keeps to its face), so the bounds, which only candidates enter,
 // can decide another owner than the weights: that cell is classified by real overlaps too.
-void classifyCells(const Globe& globe, const CellCandidates& candidates, PlateRegions& regions, std::vector<double>& covered, OwnerScratch& scratch) {
+void classifyCells(const Globe& globe, const CellCandidates& candidates, PlateRegions& regions, std::vector<double>& covered, Workers* workers) {
     const Coupling& coupling = globe.coupling;
-    for (int32_t c = 0; c < globe.grid->cells; ++c) {
+    const int cells = globe.grid->cells;
+    std::vector<uint8_t> again(size_t(cells), 0);
+    forRanges(workers, cells, CellGrain, [&](int begin, int end) {
         const PieceWeight* list = coupling.byCell.data();
-        classify(globe, c, list + coupling.cellStart[size_t(c)], list + coupling.cellStart[size_t(c) + 1], regions, covered);
-        const Verdict verdict = verdictOf(globe, candidates, c);
-        if (verdict.owner == Undecided || verdict.owner != regions.owner[size_t(c)]) {
-            scratch.entries.clear();
-            realEntriesOf(globe, candidates, c, regions.real, scratch, scratch.entries);
-            classify(globe, c, scratch.entries.data(), scratch.entries.data() + scratch.entries.size(), regions, covered);
+        for (int32_t c = begin; c < end; ++c) {
+            classify(globe, c, list + coupling.cellStart[size_t(c)], list + coupling.cellStart[size_t(c) + 1], regions, covered);
+            const Verdict verdict = verdictOf(globe, candidates, c);
+            again[size_t(c)] = verdict.owner == Undecided || verdict.owner != regions.owner[size_t(c)];
         }
-    }
+    });
+    std::vector<int32_t> measure;
+    std::vector<uint8_t> need(globe.pieces.size(), 0);
+    for (int32_t c = 0; c < cells; ++c)
+        if (again[size_t(c)]) measure.push_back(c), needOf(globe, candidates, c, need);
+    fillReal(globe, need, regions.real, workers);
+    forRanges(workers, int(measure.size()), MeasureGrain, [&](int begin, int end) {
+        std::vector<int32_t> pieces;
+        std::vector<PieceWeight> entries;
+        for (int i = begin; i < end; ++i) {
+            const int32_t c = measure[size_t(i)];
+            entries.clear();
+            realEntriesOf(globe, candidates, c, regions.real, pieces, entries);
+            classify(globe, c, entries.data(), entries.data() + entries.size(), regions, covered);
+        }
+    });
 }
 
 } // namespace derivean::sim

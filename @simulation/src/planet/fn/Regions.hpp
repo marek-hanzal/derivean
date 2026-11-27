@@ -4,6 +4,8 @@
 
 namespace derivean::sim {
 
+class Workers;
+
 // A cell is a plate's when the piece covering most of it covers this share of it at least. Less is the
 // rounding of the exact overlaps where footprints meet along an edge or a corner (about 1e-16 of a cell,
 // geometry/fn/Overlap.hpp) or of the band's normalised weights (about 1e-12), not crust standing on the
@@ -47,6 +49,8 @@ struct PlateRegions {
     std::vector<int32_t> largest;   // per plate: its largest region (the first of equal ones), or -1
     RealWeights real;               // filled for every piece whose real overlaps a classification read
 };
-PlateRegions plateRegionsOf(const Globe& globe);
+// The pool, where there is one, takes the pieces and cells of each pass; the regions are the same bits
+// for any thread count (planet/fn/Owner).
+PlateRegions plateRegionsOf(const Globe& globe, Workers* workers = nullptr);
 
 } // namespace derivean::sim

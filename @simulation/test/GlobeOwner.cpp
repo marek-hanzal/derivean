@@ -5,10 +5,14 @@
 //   cloud-in-cell weights put nothing. The cell is plate 0's, so plate 1 is in two regions and splits.
 // - Stranded: a plate whose one piece the cloud-in-cell weights put on a cell another plate's piece
 //   holds, while its footprint covers a free cell across a face edge: it owns that cell and stays a plate.
+// - Out of reach (Codex's reproduction, DREV-CLAUDE-008-07): a piece whose cloud-in-cell stencil weighs a
+//   cell its footprint's cap does not reach, so no bound sees that weight; the cell stays free, since the
+//   cell where the bounds and the weights disagree is classified by real overlaps.
 #include "GlobeCases.hpp"
 #include "GlobeFixture.hpp"
 
 #include "chronology/constant/Timeline.hpp"
+#include "geometry/fn/Candidates.hpp"
 #include "planet/fn/Band.hpp"
 #include "planet/fn/Boundary.hpp"
 #include "planet/fn/Cohesion.hpp"
@@ -112,9 +116,35 @@ void checkStranded() {
     expect(globe.pieces[indexOfBirth(globe, small)].plate == 1 && globe.plateEnds.empty() && stockCloses(globe, stock) && platesValid(globe), "the stranded fixture's plate is dealt away");
 }
 
+// The piece born in the smallest cell of level 6 (8223), turned to 0.02 of the way from cell (2, 2) of
+// face 0 towards cells (1, 2) and (2, 3): its 2 × 2 stencil puts 3.7e-4 of cell (1, 3) on that cell, which
+// its crust does not reach (the cell's cap clears the footprint's by 0.0033 in unit chords).
+void checkOutOfReach() {
+    Globe globe = platesGlobe(6, 1);
+    const SphereGrid& grid = *globe.grid;
+    const int birth = int(std::min_element(grid.reach.begin(), grid.reach.end()) - grid.reach.begin());
+    const Vec3 centre = grid.centre[size_t(cellAtFace0(grid, 2, 2))];
+    const Vec3 across = grid.centre[size_t(cellAtFace0(grid, 1, 2))], along = grid.centre[size_t(cellAtFace0(grid, 2, 3))];
+    CrustPiece piece = turnedTo(globe, globe.pieces[size_t(birth)], normalized(centre + (across - centre) * 0.02 + (along - centre) * 0.02));
+    piece.plate = 0;
+    globe.pieces.assign(1, piece);
+    couple(grid, globe.pieces, {}, false, globe.coupling);
+    const int cell = cellAtFace0(grid, 1, 3);
+    const double area = grid.area[size_t(cell)];
+    std::vector<int> reached, work;
+    candidateCells(grid, capOf(footprintOf(grid, piece)), reached, work);
+    expect(birth == 8223 && weightIn(globe, cell, 0) > 3e-4 * area && dominantPiece(globe.coupling, cell) == 0 && cellCover(globe, cell, {piece}) == 0 &&
+               std::find(reached.begin(), reached.end(), cell) == reached.end(),
+           "the out-of-reach piece does not weigh a cell its cap misses", weightIn(globe, cell, 0) / area);
+    const PlateRegions regions = plateRegionsOf(globe);
+    expect(sameRegions(regions, exactRegionsOf(globe)), "the out-of-reach classification is not the exact coupling's");
+    expect(regions.owner[size_t(cell)] == -1, "a cell a cloud-in-cell weight alone puts a plate on is owned", regions.owner[size_t(cell)]);
+}
+
 } // namespace
 
 void testGlobeOwner() {
     checkFreeCorridor();
     checkStranded();
+    checkOutOfReach();
 }
