@@ -25,13 +25,6 @@ struct SphereLedger {
     double deposited{};         // m³ sediment transported & deposited
 };
 
-// Lagrangian continental crust parcel (Marker-in-Cell) drifting on S² with zero Eulerian numerical diffusion.
-struct CrustParcel {
-    Vec3 dir;         // unit ECEF position on S²
-    double volume{};  // m³ conserved felsic rock volume
-    int32_t hint{-1}; // cached nearest IcoGrid cell for O(1) triangle lookup
-};
-
 // Self-consistent sphere-first planet state on an icosahedral dual Voronoi mesh (zero Voronoi plates!).
 // Plates, continents, oceans, trenches, ridges and orogens emerge purely from mantle convection,
 // planetary rotation Ω(t), viscoplastic yield-stress lithosphere (van Heck & Tackley 2008), and
@@ -48,11 +41,10 @@ struct SpherePlanet {
     SphereMantle mantle;
     SphereLedger ledger;
 
-    // Conservative finite-volume crust reservoirs per Voronoi cell (m³) + Lagrangian felsic parcels.
-    std::vector<CrustParcel> parcels; // Marker-in-Cell felsic parcels (sum of volumes == sum of felsic)
-    std::vector<double> felsic;       // m³ buoyant continental crust (projected from parcels)
-    std::vector<double> basalt;       // m³ dense mafic oceanic crust
-    std::vector<double> sediment;     // m³ weathered & transported cover
+    // Conservative finite-volume crust reservoirs per Voronoi cell (m³).
+    std::vector<double> felsic;    // m³ buoyant continental crust (0 everywhere at t = 0)
+    std::vector<double> basalt;    // m³ dense mafic oceanic crust
+    std::vector<double> sediment;  // m³ weathered & transported cover
 
     // Continuous physical state fields per cell.
     std::vector<float> crustAge;      // yr since ridge/magma resurfacing

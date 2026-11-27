@@ -46,24 +46,24 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
             r = 0.22f, g = 0.21f, b = 0.20f;
         } else if (temp < 269.0 || above > 2800.0) {
             r = 0.87f, g = 0.90f, b = 0.94f;
-        } else if (above > 1500.0) {
-            const float rock = float(std::clamp((above - 1500.0) / 1300.0, 0.0, 1.0));
-            r = 0.40f + 0.20f * rock;
-            g = 0.37f + 0.17f * rock;
-            b = 0.31f + 0.17f * rock;
-        } else if (prec < 0.48) {
-            const float arid = float(std::clamp((0.48 - prec) / 0.30, 0.0, 1.0));
-            r = 0.56f + 0.18f * arid;
-            g = 0.50f + 0.12f * arid;
-            b = 0.32f + 0.08f * arid;
         } else {
-            // Continents & shelves carry terrestrial biome colour cleanly up to the shoreline;
-            // ocean bathymetry is shaded per-pixel from exact interpolated `elev - seaLevel`.
-            const float lush = float(std::clamp((prec - 0.48) / 1.3, 0.0, 1.0));
-            const float high = float(std::clamp(std::max(0.0, above) / 1500.0, 0.0, 1.0));
-            r = (0.31f - 0.15f * lush) * (1.0f - 0.25f * high) + 0.38f * 0.25f * high;
-            g = (0.44f - 0.06f * lush) * (1.0f - 0.28f * high) + 0.36f * 0.28f * high;
-            b = (0.20f - 0.07f * lush) * (1.0f - 0.20f * high) + 0.28f * 0.20f * high;
+            // Smooth physical biome transition: lush rainforest -> temperate green -> golden arid desert -> alpine rock.
+            const float lush = float(std::clamp((prec - 0.55) / 1.25, 0.0, 1.0));
+            const float arid = float(std::clamp((0.58 - prec) / 0.34, 0.0, 1.0));
+            const float high = float(std::clamp(std::max(0.0, above) / 1800.0, 0.0, 1.0));
+            const float rock = float(std::clamp((above - 1350.0) / 1400.0, 0.0, 1.0));
+            float gr = 0.30f - 0.14f * lush;
+            float gg = 0.43f - 0.05f * lush;
+            float gb = 0.19f - 0.07f * lush;
+            // Blend smoothly into warm ochre savanna/desert in dry Hadley subsidence belts (zero sharp lat stripe!).
+            gr = gr * (1.0f - arid) + 0.72f * arid;
+            gg = gg * (1.0f - arid) + 0.61f * arid;
+            gb = gb * (1.0f - arid) + 0.39f * arid;
+            // Blend smoothly into highland/alpine rock with elevation.
+            const float rMix = std::clamp(0.20f * high + 0.72f * rock, 0.0f, 0.92f);
+            r = gr * (1.0f - rMix) + 0.48f * rMix;
+            g = gg * (1.0f - rMix) + 0.44f * rMix;
+            b = gb * (1.0f - rMix) + 0.38f * rMix;
         }
         mesh.colors[i * 3 + 0] = r;
         mesh.colors[i * 3 + 1] = g;

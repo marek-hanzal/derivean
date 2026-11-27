@@ -18,8 +18,8 @@ constexpr double BasaltDensity = 2990.0;      // kg/m³
 constexpr double FelsicDensity = 2740.0;      // kg/m³
 constexpr double SedimentDensity = 2550.0;    // kg/m³
 constexpr double ReferenceDatum = -6400.0;    // m baseline reference depth
-constexpr double SpreadStart = 42000.0;       // m orogenic gravitational collapse onset (Molnar & Lyon-Caen 1988)
-constexpr double SpreadRange = 18000.0;
+constexpr double SpreadStart = 31000.0;       // m craton/orogen gravitational spreading onset (Molnar & Lyon-Caen 1988)
+constexpr double SpreadRange = 12000.0;
 
 } // namespace
 
@@ -56,9 +56,9 @@ void updateSphereElevation(SpherePlanet& planet) {
 void spreadSphereCrust(SpherePlanet& planet, double dtYears) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    const double rate = std::clamp(dtYears / (28.0 * Myr), 0.0, 1.0);
+    const double rate = std::clamp(dtYears / (22.0 * Myr), 0.0, 1.0);
     std::vector<double> df(n, 0.0);
-    for (int pass = 0; pass < 3; ++pass) {
+    for (int pass = 0; pass < 6; ++pass) {
         std::fill(df.begin(), df.end(), 0.0);
         for (const IcoEdge& e : grid.edges) {
             const size_t il = size_t(e.left), ir = size_t(e.right);
@@ -67,7 +67,7 @@ void spreadSphereCrust(SpherePlanet& planet, double dtYears) {
             const double ex = std::clamp((std::max(fl, fr) - SpreadStart) / SpreadRange, 0.0, 1.0);
             if (ex <= 0.0) continue;
             const double minArea = std::min(grid.area[il], grid.area[ir]);
-            const double flux = 0.42 * rate * ex * std::min(e.weight * minArea, 0.25 * minArea) * (fl - fr);
+            const double flux = 0.55 * rate * ex * std::min(e.weight * minArea, 0.25 * minArea) * (fl - fr);
             const double clamped = flux > 0 ? std::min(flux, 0.14 * planet.felsic[il]) : -std::min(-flux, 0.14 * planet.felsic[ir]);
             df[il] -= clamped;
             df[ir] += clamped;
@@ -192,8 +192,13 @@ void finalizeSphereClimate(SpherePlanet& planet) {
         const double alt = std::max(0.0, double(planet.elevation[i]) - planet.seaLevel);
         const double lavaBoost = double(planet.magmaShare[i]) * 950.0;
         planet.temperature[i] = float(baseHeat + 50.0 * cosLat - 0.0065 * alt + lavaBoost);
+        // Hadley-cell precipitation: wet equatorial ITCZ, dry subtropical desert belts (~20-32°), wet mid-latitudes!
+        const double absSin = std::abs(sinLat);
+        const double itcz = 1.65 * std::exp(-std::pow(absSin / 0.20, 2.0));
+        const double subtropDry = 0.65 * std::exp(-std::pow((absSin - 0.44) / 0.14, 2.0));
+        const double stormTrack = 0.85 * std::exp(-std::pow((absSin - 0.76) / 0.18, 2.0));
         planet.precipitation[i] = planet.surfaceWater > 0.0
-            ? float(0.25 + 1.6 * std::pow(cosLat, 3.0) + 0.6 * std::exp(-std::pow((std::abs(sinLat) - 0.72) / 0.16, 2.0)))
+            ? float(std::max(0.08, 0.45 + itcz + stormTrack - subtropDry))
             : 0.0f;
 
         const double hf = planet.felsic[i] / grid.area[i];

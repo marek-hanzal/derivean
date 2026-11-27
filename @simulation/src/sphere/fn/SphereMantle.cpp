@@ -17,7 +17,7 @@ namespace {
 
 constexpr double EarthOmegaNow = 2.0 * std::numbers::pi / 86400.0;   // rad/s
 constexpr double MaxMantleAnomaly = 320.0;                           // K
-constexpr double MaxMantleSpeed = 0.22;                              // m/yr (22 cm/yr peak Hadean/early flow)
+constexpr double MaxMantleSpeed = 0.032;                             // m/yr (exact Earth ~3.2 cm/yr continental drift!)
 
 double sampleScalar(const SpectralBasis& b, const std::vector<double>& field, double lat, double lon) {
     const int nLat = b.nLat, nLon = b.nLon;
@@ -61,19 +61,18 @@ void refreshMantleVelocity(SphereMantle& m) {
     toSpectral(b, m.temp, tRe, tIm);
     tRe[0] = tIm[0] = 0.0;
 
-    // Convective coupling scales with internal heat Q(t): vigorous Hadean magma ocean -> ~5 cm/yr Earth plates at 4.6 Ga.
-    const double alpha = 6.2e-10 * (0.45 + 0.55 * m.radiogenicHeat);   // (1/yr)/K
+    // Convective coupling scales with internal heat Q(t): Earth-like ~2-5 cm/yr plate speeds.
+    const double alpha = 2.4e-10 * (0.45 + 0.55 * m.radiogenicHeat);   // (1/yr)/K
     std::vector<double> phiRe(static_cast<size_t>(b.modes), 0.0), phiIm(static_cast<size_t>(b.modes), 0.0);
     std::vector<double> divRe(static_cast<size_t>(b.modes), 0.0), divIm(static_cast<size_t>(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = mOrd; l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             if (l == 0) continue;
-            // Planetary-scale mantle convection peaks at degrees l = 2..4 (van Heck & Tackley 2008),
-            // producing 3-6 sweeping continents across both hemispheres plus deep ocean basins.
-            const double band = std::exp(-std::pow((double(l) - 2.6) / 2.0, 2.0));
-            const double l1Damp = l == 1 ? 0.45 : 1.0;
-            const double gain = alpha * l1Damp * (0.10 + 1.05 * band);
+            // Real Earth mantle convection peaks at degrees l = 2..5 (broad tectonic plates & continents).
+            const double band = std::exp(-std::pow((double(l) - 3.0) / 2.2, 2.0));
+            const double l1Damp = l == 1 ? 0.55 : 1.0;
+            const double gain = alpha * l1Damp * (0.12 + 1.05 * band);
             divRe[size_t(k)] = tRe[size_t(k)] * gain;
             divIm[size_t(k)] = tIm[size_t(k)] * gain;
             phiRe[size_t(k)] = divRe[size_t(k)] * b.lapInv[size_t(k)];
@@ -132,18 +131,18 @@ SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
     updateDeepTimeState(m, timeYears, timeYears >= RainStart);
 
     // Seed ONLY smooth primordial spherical-harmonic thermal & spin perturbations from `seed` (zero Voronoi!).
-    // Earth-like degree 2-4 peak (modest l=1 hemispheric bias, dominant l=2..3 superplumes, organic l=4..6 arcs).
-    constexpr double AmpByL[7] = {0.0, 52.0, 128.0, 98.0, 62.0, 34.0, 18.0};
+    // Poloidal-dominated l = 1..7 mantle cells + gentle toroidal shear (~20%, real Earth poloidal/toroidal ratio!).
+    constexpr double AmpByL[8] = {0.0, 58.0, 115.0, 125.0, 92.0, 56.0, 30.0, 16.0};
     std::vector<double> tRe(static_cast<size_t>(b.modes), 0.0), tIm(static_cast<size_t>(b.modes), 0.0);
     const uint64_t tSeed = stream(seed, 0x4d414e54);   // "MANT"
     const uint64_t vSeed = stream(seed, 0x564f5254);   // "VORT"
-    for (int mOrd = 0; mOrd <= std::min(6, b.truncation); ++mOrd) {
-        for (int l = std::max(1, mOrd); l <= std::min(6, b.truncation); ++l) {
+    for (int mOrd = 0; mOrd <= std::min(7, b.truncation); ++mOrd) {
+        for (int l = std::max(1, mOrd); l <= std::min(7, b.truncation); ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             const double amp = AmpByL[l];
             tRe[size_t(k)] = ranged(hash(tSeed, l, mOrd, 1), -amp, amp);
             if (mOrd > 0) tIm[size_t(k)] = ranged(hash(tSeed, l, mOrd, 2), -amp, amp);
-            const double vAmp = 3.2e-8 / std::pow(double(l), 1.25);
+            const double vAmp = 1.1e-8 / std::pow(double(l), 1.25);
             m.vortRe[size_t(k)] = ranged(hash(vSeed, l, mOrd, 1), -vAmp, vAmp);
             if (mOrd > 0) m.vortIm[size_t(k)] = ranged(hash(vSeed, l, mOrd, 2), -vAmp, vAmp);
         }
@@ -169,10 +168,10 @@ void stepSphereMantle(SphereMantle& m,
 
     // Rotation factor Ω(t) / Ω_now: ~3-4x stronger Coriolis vortices during fast-spinning Hadean!
     const double rotRatio = m.omega / EarthOmegaNow;
-    const double growthRate = (0.38 + 0.55 * m.radiogenicHeat) / (180.0 * Myr);   // Rayleigh-Bénard instability
-    const double dampRate = 1.0 / (240.0 * Myr);
-    const double vortDrag = 1.0 / (75.0 * Myr);
-    const double coriolisCoupling = 0.28 * rotRatio;                              // divergence → toroidal swirl
+    const double growthRate = (0.38 + 0.55 * m.radiogenicHeat) / (190.0 * Myr);   // Rayleigh-Bénard instability
+    const double dampRate = 1.0 / (250.0 * Myr);
+    const double vortDrag = 1.0 / (60.0 * Myr);
+    const double coriolisCoupling = 0.06 * rotRatio;                              // gentle Earth-like toroidal torque (no hurricanes!)
 
     std::vector<double> nextTemp(total), nextVort(total);
     for (int j = 0; j < nLat; ++j) {
@@ -210,12 +209,12 @@ void stepSphereMantle(SphereMantle& m,
     toSpectral(b, nextVort, m.vortRe, m.vortIm);
     tRe[0] = tIm[0] = 0.0;
     m.vortRe[0] = m.vortIm[0] = 0.0;
-    const double diffScale = 2.6e-10 * dtYears / Myr;
+    const double diffScale = 1.2e-10 * dtYears / Myr;
     for (int k = 1; k < b.modes; ++k) {
-        // lapSq is (l(l+1)/R²)²; rescale to dimensionless (l(l+1))² for smooth spectral selectivity.
+        // lapSq is (l(l+1)/R²)²; rescale to dimensionless (l(l+1))² keeping l=2..9 active and asymmetric.
         const double l2 = -1.0 / (b.lapInv[size_t(k)] / (PlanetRadius * PlanetRadius));
-        const double dampT = std::exp(-diffScale * l2 * l2 * 3.8e3);
-        const double dampV = std::exp(-diffScale * l2 * l2 * 4.5e3);
+        const double dampT = std::exp(-diffScale * l2 * l2 * 4.5e2);
+        const double dampV = std::exp(-diffScale * l2 * l2 * 6.0e2);
         tRe[size_t(k)] *= dampT;
         tIm[size_t(k)] *= dampT;
         m.vortRe[size_t(k)] *= dampV;

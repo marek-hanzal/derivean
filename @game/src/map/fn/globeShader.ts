@@ -133,8 +133,8 @@ struct GlobeOut {
   let day = smoothstep(-0.18, 0.28, sphereNdl);
   let diffuse = max(ndl, 0.0) * 0.92 + mix(0.24, 0.32, day);
 
-  // Detect incandescent Hadean magma or active rifts by warm volcanic chroma.
-  let magmaHeat = clamp((in.color.r - max(in.color.g * 1.45, in.color.b * 2.2)) * 2.4, 0.0, 1.0);
+  // Detect incandescent Hadean magma ONLY on non-submerged volcanic crust (never glowing through deep ocean!).
+  let magmaHeat = clamp((in.color.r - max(in.color.g * 1.45, in.color.b * 2.2)) * 2.4, 0.0, 1.0) * (1.0 - isWater);
   let magmaGlow = vec3f(1.45, 0.36, 0.06) * magmaHeat * (0.75 + 0.55 * in.color.r);
 
   // Subtle ocean specular glint.
