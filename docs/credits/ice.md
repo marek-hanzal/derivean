@@ -13,12 +13,12 @@ Glen, J. W. (1955). The creep of polycrystalline ice. *Proceedings of the Royal 
 ### Herman et al. 2015: erosion by sliding ice
 Herman, F., Beyssac, O., Brughelli, M., et al. (2015). Erosion by an Alpine glacier. *Science* 350(6257), 193–195. doi:10.1126/science.aab2386
 - **Model:** bed lowering as 2.7 × 10⁻⁷ · u² m/yr with u the sliding speed.
-- **Used in:** `@simulation/src/landscape/fn/Glacial.cpp:18`; `docs/handoff/relief.md:136`.
+- **Used in:** `@simulation/src/landscape/fn/Glacial.cpp:19`; `docs/handoff/relief.md:136`.
 
 ### Boulton and Hindmarsh 1987: viscous deforming till
 Boulton, G. S., Hindmarsh, R. C. A. (1987). Sediment deformation beneath glaciers: rheology and geological consequences. *Journal of Geophysical Research* 92(B9), 9059–9082. doi:10.1029/JB092iB09p09059
 - **Model:** deforming depth as N^−1.8, 0.5 m at 50 kPa (Breiðamerkurjökull). The valley glaciers of the finer levels carry their loose bed as a layer of that depth moving at half the sliding speed, 0.5 · u · h m²/yr per metre of width.
-- **Used in:** `@simulation/src/landscape/fn/Glacial.cpp:23`, `:177`; `docs/handoff/relief.md:138`; `docs/handoff/icesheet.md:285`; rig `.out/icesheet/drumlin/` (not delivered).
+- **Used in:** `@simulation/src/landscape/fn/Glacial.cpp:24`, `:178`; `docs/handoff/relief.md:138`; `docs/handoff/icesheet.md:285`; rig `.out/icesheet/drumlin/` (not delivered).
 - **Approximations:** the depth is held at 0.5 m whatever the effective pressure; at 4–64 m cells and 20–100 kyr steps the capacity exceeds any cover, so a sliding glacier sweeps its bed of loose cover in a cold step.
 
 ## The bed under the ice (design and rigs, not in the tree)

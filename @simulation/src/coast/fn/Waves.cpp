@@ -1,4 +1,5 @@
 #include "coast/fn/Coast.hpp"
+#include "core/fn/Power.hpp"
 #include "hydrology/constant/Water.hpp"
 
 #include <bit>
@@ -25,7 +26,7 @@ constexpr float ShallowDepth = 0.530f;
 // m, the highest wave a wind of square speed `gale` raises over water `depth` deep.
 float shallowSea(float depth, float gale) {
     const float g = float(Gravity);
-    return ShallowSea * std::tanh(ShallowDepth * std::pow(g * depth / gale, 0.75f)) * gale / g;
+    return ShallowSea * std::tanh(ShallowDepth * threeQuarterPower(g * depth / gale)) * gale / g;
 }
 
 // Share of the shallow-water friction a wind sea of `height` meets over a bed `depth` below: by
@@ -37,7 +38,7 @@ float bedShare(float height, float depth) {
     // factor: kh is never below the deep-water k0·h, so deep water is answered before any of it.
     // Checked over every positive float on macOS libm; it needs tanh ≤ 1 and a monotone pow.
     if (deep > 10) return 0;
-    const float kh = deep * std::pow(1.0f / std::tanh(std::pow(deep, 0.75f)), 2.0f / 3.0f);
+    const float kh = deep * std::pow(1.0f / std::tanh(threeQuarterPower(deep)), 2.0f / 3.0f);
     if (kh > 10) return 0;
     const float rising = std::tanh(kh), orbit = std::sqrt(kh * rising) / std::sinh(kh), share = 0.5f * (1 + 2 * kh / std::sinh(2 * kh));
     return orbit * orbit * orbit / (share * std::sqrt(rising / kh));
