@@ -73,9 +73,11 @@ std::shared_ptr<Tile> replayTile(const Setting& setting, TileKey key, const Tile
     // neighbours blend the ground they both settled, and the sheet carries on across the edge from
     // what the finished neighbour's sheet recorded.
     if (key.level != Level::Region) sheetIce(domain, scratch, setting, IceStage::Leave, &lookup);
-    // What the last sheet left rests at its angle of repose like any other loose cover: the tile
-    // keeps no column of it.
+    // Fins the last steps' rivers and ice and the last sheet bared topple, and what the last sheet
+    // left and the fins shed rests at its angle of repose like any other loose cover: the tile keeps
+    // no column of it. Nothing after this cuts rock.
     if (key.level != Level::Region && key.level != Level::Ground) {
+        toppleLastFins(domain, scratch);
         settleDebris(domain, scratch);
         if (domain.aeolian.labels.blown.size() == domain.cells()) tidyLabels(domain);
     }

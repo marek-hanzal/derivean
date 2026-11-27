@@ -70,6 +70,12 @@ void shapeSlopes(Domain& domain, FlowScratch& scratch);
 // Stability.cpp — free faces retreat as they weather, and rock that stands higher than its strength
 // allows over any run breaks; both leave their debris on the cell. Region, Local and Site levels.
 void breakSlopes(Domain& domain, FlowScratch& scratch);
+// Height over width up to which a fin or pillar of jointed rock stands above the rock either side
+// (about 72°); the rest topples.
+inline constexpr float FinSlender = 3.0f;
+// The fins the tile's last steps and its last sheet left: toppled pass after pass until a pass topples
+// nothing, once the ground is otherwise final.
+void toppleLastFins(Domain& domain, FlowScratch& scratch);
 // Share of the year a cell's rock spends in the frost-cracking window.
 float frostShare(const Domain& domain, size_t i);
 // Cells in rising order of `height`, ties in index order.
