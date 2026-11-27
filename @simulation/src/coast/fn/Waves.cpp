@@ -1,3 +1,4 @@
+#include "coast/fn/BedShare.hpp"
 #include "coast/fn/Coast.hpp"
 #include "core/fn/Power.hpp"
 #include "hydrology/constant/Water.hpp"
@@ -32,16 +33,10 @@ float shallowSea(float depth, float gale) {
 // Share of the shallow-water friction a wind sea of `height` meets over a bed `depth` below: by
 // linear theory the motion at the bed is the shallow-water one times √(kh·tanh kh)/sinh kh, and the
 // energy travels at n·c instead of √(g·h). kh by Fenton and McKee (1990) from the deep-water k0·h.
+// The share depends on k0·h alone and is read from its table (coast/fn/BedShare.hpp; within 6e-7
+// of the exact share, test/Tables.cpp).
 float bedShare(float height, float depth) {
-    const float deep = 2 * float(std::numbers::pi) * WindSeaSteepness * depth / height;
-    // 1/tanh is at least 1 and so is its power, and a rounded product does not fall below its
-    // factor: kh is never below the deep-water k0·h, so deep water is answered before any of it.
-    // Checked over every positive float on macOS libm; it needs tanh ≤ 1 and a monotone pow.
-    if (deep > 10) return 0;
-    const float kh = deep * std::pow(1.0f / std::tanh(threeQuarterPower(deep)), 2.0f / 3.0f);
-    if (kh > 10) return 0;
-    const float rising = std::tanh(kh), orbit = std::sqrt(kh * rising) / std::sinh(kh), share = 0.5f * (1 + 2 * kh / std::sinh(2 * kh));
-    return orbit * orbit * orbit / (share * std::sqrt(rising / kh));
+    return bedShareOf(2 * float(std::numbers::pi) * WindSeaSteepness * depth / height);
 }
 
 // One train at one cell: it arrives as the blend of the three cells behind, grows by the wind over

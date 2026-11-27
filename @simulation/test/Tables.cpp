@@ -1,3 +1,4 @@
+#include "coast/fn/BedShare.hpp"
 #include "core/fn/Power.hpp"
 
 #include <algorithm>
@@ -38,6 +39,15 @@ double worstUlps(Found found, Exact exact) {
     return worst;
 }
 
+// The share of bed friction of coast/fn/Waves.cpp in double precision, as tool/tables.mjs makes it.
+double exactBedShare(double deep) {
+    if (deep <= 0) return 1;
+    const double kh = deep * std::pow(1 / std::tanh(std::pow(deep, 0.75)), 2.0 / 3.0);
+    if (kh > 10) return 0;
+    const double rising = std::tanh(kh), orbit = std::sqrt(kh * rising) / std::sinh(kh), part = 0.5 * (1 + 2 * kh / std::sinh(2 * kh));
+    return orbit * orbit * orbit / (part * std::sqrt(rising / kh));
+}
+
 } // namespace
 
 void testTables() {
@@ -46,4 +56,13 @@ void testTables() {
     const double five = worstUlps(fiveQuarterPower, [](double x) { return std::pow(x, 1.25); });
     std::printf("tables: quarter powers from square roots stray up to %.0f, %.0f and %.0f ulp (x^1/4, x^3/4, x^5/4)\n", quarter, three, five);
     require(quarter <= 1 && three <= 2 && five <= 2, "a quarter power strays more than two ulp", std::max({quarter, three, five}));
+
+    double bed = 0;
+    for (int k = 0; k <= 1000000; ++k) {
+        const float deep = float(10.0 * k / 1000000);
+        bed = std::max(bed, std::abs(double(bedShareOf(deep)) - exactBedShare(double(deep))));
+    }
+    std::printf("tables: the bed share of a wind sea strays up to %.2g from the exact share\n", bed);
+    require(bed < 1e-6, "the bed share strays more than 1e-6", bed);
+    require(bedShareOf(10.5f) == 0 && bedShareOf(std::nanf("")) == 0 && bedShareOf(0) == 1, "the bed share is wrong in deep water, for a NaN or in shallow water", 0);
 }
