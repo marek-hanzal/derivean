@@ -1,6 +1,7 @@
 #include "coast/fn/BedShare.hpp"
 #include "core/fn/Power.hpp"
 #include "core/fn/Tanh.hpp"
+#include "landscape/fn/StreamPower.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -75,4 +76,14 @@ void testTables() {
     std::printf("tables: tanh strays up to %.0f ulp\n", tanhWorst);
     require(tanhWorst <= 4, "tanh strays more than four ulp", tanhWorst);
     require(tanhOf(0) == 0 && tanhOf(30) == 1 && tanhOf(-30) == -1 && std::isnan(tanhOf(std::nanf(""))), "tanh is wrong at zero, far out or for a NaN", 0);
+
+    const double power = worstUlps(streamPower, [](double x) { return std::pow(x, StreamExponent); });
+    double rest = 0;
+    for (int k = 1; k <= 1000000; ++k) {
+        const float share = float(k) / 1000000.0f;
+        rest = std::max(rest, ulpsFrom(streamPowerRest(share), std::pow(double(share), 1.0 - StreamExponent)));
+    }
+    std::printf("tables: stream power strays up to %.0f ulp, its rest on a share up to %.0f ulp\n", power, rest);
+    require(power <= 4 && rest <= 6, "stream power strays more than four ulp, or its rest more than six", std::max(power, rest));
+    require(streamPower(0) == 0 && streamPowerRest(0) == 0 && streamPower(1) == 1, "stream power is wrong at zero or one", 0);
 }
