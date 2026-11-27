@@ -11,7 +11,7 @@ namespace derivean {
 namespace {
 
 constexpr double FixedStep = 1.0 / 120.0;
-constexpr double RecenterThreshold = 65536.0;   // m horizontal offset (~0.6° arc) before floating-origin ENU anchor shifts
+constexpr double RecenterThreshold = 98304.0;   // m horizontal offset (~0.88° arc) before floating-origin ENU anchor shifts
 
 using Clock = std::chrono::steady_clock;
 

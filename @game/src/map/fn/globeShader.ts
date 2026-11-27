@@ -76,7 +76,7 @@ struct GlobeIn {
   @location(0) unitPos: vec3f,
   @location(1) color: vec3f,
   @location(2) elev: f32,
-  @location(3) ocean: f32,
+  @location(3) crust: f32,
 };
 
 struct GlobeOut {
@@ -85,7 +85,7 @@ struct GlobeOut {
   @location(1) unitDir: vec3f,
   @location(2) color: vec3f,
   @location(3) elev: f32,
-  @location(4) ocean: f32,
+  @location(4) crust: f32,
 };
 
 @vertex fn project(in: GlobeIn) -> GlobeOut {
@@ -94,7 +94,13 @@ struct GlobeOut {
   let relElev = select(max(0.0, in.elev - u.sun.w), in.elev + 4000.0, isHadean);
   let r = 1.0 + clamp(relElev / u.forward.w, -0.004, 0.004) * 7.0;
   let pos = in.unitPos * r;
-  return GlobeOut(u.viewProj * vec4f(pos, 1.0), pos, in.unitPos, in.color, in.elev, in.ocean);
+  return GlobeOut(u.viewProj * vec4f(pos, 1.0), pos, in.unitPos, in.color, in.elev, in.crust);
+}
+
+fn contourLine(value: f32, stepSize: f32, widthPx: f32) -> f32 {
+  let fw = max(fwidth(value), 1.0);
+  let dist = abs(fract(value / stepSize + 0.5) - 0.5) * stepSize;
+  return 1.0 - smoothstep(0.0, fw * widthPx, dist);
 }
 
 @fragment fn shade(in: GlobeOut) -> @location(0) vec4f {
@@ -106,21 +112,30 @@ struct GlobeOut {
   let sphereN = normalize(in.unitDir);
   let flatN = normalize(cross(dpdx(in.worldPos), dpdy(in.worldPos)));
   let slopeN = select(-flatN, flatN, dot(flatN, sphereN) >= 0.0);
-  let normal = normalize(mix(sphereN, slopeN, mix(0.62, 0.04, isWater)));
+  let normal = normalize(mix(sphereN, slopeN, mix(0.68, 0.05, isWater)));
 
   let toEye = normalize(u.eye.xyz - in.worldPos);
-  let sunDir = normalize(u.sun.xyz);
-  let ndl = dot(normal, sunDir);
-  let sphereNdl = dot(sphereN, sunDir);
 
-  // Per-pixel bathymetry (shallow turquoise shelf -> cobalt slope -> deep abyssal basin -> dark trench).
+  // Even, glare-free cartographic hillshade (key light upper-left of camera, zero blinding sun reflection!).
+  let keyDir = normalize(-u.forward.xyz * 0.72 + u.up.xyz * 0.52 - u.right.xyz * 0.45);
+  let hill = max(dot(normal, keyDir), 0.0);
+  let diffuse = 0.58 + 0.52 * hill;
+
+  // Per-pixel bathymetry (shallow shelf -> slope -> abyssal basin -> deep trench).
   let depth = max(0.0, -aboveSea);
-  let shelf = exp(-depth / 320.0);
+  let shelf = exp(-depth / 340.0);
   let ridge = exp(-depth / 2600.0);
   let trench = smoothstep(4600.0, 7500.0, depth);
-  var waterColor = mix(vec3f(0.020, 0.085, 0.215), vec3f(0.055, 0.220, 0.390), ridge);
-  waterColor = mix(waterColor, vec3f(0.110, 0.390, 0.510), shelf * 0.82);
-  waterColor = mix(waterColor, vec3f(0.008, 0.032, 0.110), trench * 0.75);
+  var waterColor = mix(vec3f(0.024, 0.095, 0.225), vec3f(0.062, 0.235, 0.405), ridge);
+  waterColor = mix(waterColor, vec3f(0.115, 0.400, 0.520), shelf * 0.80);
+  waterColor = mix(waterColor, vec3f(0.010, 0.036, 0.115), trench * 0.72);
+
+  // Subtle submerged continental basement preview (true underlying felsic craton & shelf beneath the ocean!).
+  let subContinent = smoothstep(5000.0, 18000.0, in.crust) * isWater * select(1.0, 0.0, isHadean);
+  let marginDist = abs(in.crust - 10000.0);
+  let marginLine = (1.0 - smoothstep(0.0, max(fwidth(in.crust) * 1.5, 900.0), marginDist)) * isWater * select(1.0, 0.0, isHadean);
+  waterColor = mix(waterColor, vec3f(0.18, 0.34, 0.36), subContinent * 0.34);
+  waterColor = mix(waterColor, vec3f(0.55, 0.76, 0.78), marginLine * 0.32);
 
   // Blend terrestrial biome with alpine rock & snow peaks per-pixel from physical elevation.
   let rockMix = select(smoothstep(1450.0, 2650.0, aboveSea) * 0.55, 0.0, isHadean);
@@ -129,22 +144,19 @@ struct GlobeOut {
   landColor = mix(landColor, vec3f(0.90, 0.92, 0.95), snowMix);
   let baseAlbedo = mix(landColor, waterColor, isWater);
 
-  // Keep night hemisphere softly illuminated so the user can inspect and teleport anywhere on the planet.
-  let day = smoothstep(-0.18, 0.28, sphereNdl);
-  let diffuse = max(ndl, 0.0) * 0.92 + mix(0.24, 0.32, day);
-
-  // Detect incandescent Hadean magma ONLY on non-submerged volcanic crust (never glowing through deep ocean!).
+  // Detect incandescent Hadean magma ONLY on non-submerged volcanic crust.
   let magmaHeat = clamp((in.color.r - max(in.color.g * 1.45, in.color.b * 2.2)) * 2.4, 0.0, 1.0) * (1.0 - isWater);
   let magmaGlow = vec3f(1.45, 0.36, 0.06) * magmaHeat * (0.75 + 0.55 * in.color.r);
 
-  // Subtle ocean specular glint.
-  let halfVec = normalize(sunDir + toEye);
-  let glint = isWater * day * pow(max(dot(sphereN, halfVec), 0.0), 56.0) * 0.42;
-
-  // Atmospheric / volcanic rim scattering on the limb.
-  let fresnel = pow(clamp(1.0 - dot(sphereN, toEye), 0.0, 1.0), 3.0);
+  // Subtle atmospheric / volcanic rim glow on the planet horizon.
+  let fresnel = pow(clamp(1.0 - dot(sphereN, toEye), 0.0, 1.0), 3.2);
   let rimColor = mix(vec3f(0.24, 0.55, 0.98), vec3f(0.96, 0.38, 0.12), u.up.w);
-  let rim = rimColor * fresnel * (0.28 + 0.52 * day);
+  let rim = rimColor * fresnel * 0.55;
+
+  // Anti-aliased elevation contour lines (vrstevnice): 500 m minor & 2000 m major on land, 1500 m isobaths under sea.
+  let landMinor = contourLine(aboveSea, 500.0, 1.05) * (1.0 - isWater) * select(1.0, 0.5, isHadean);
+  let landMajor = contourLine(aboveSea, 2000.0, 1.35) * (1.0 - isWater);
+  let seaIsobath = contourLine(depth, 1500.0, 1.0) * isWater * select(1.0, 0.0, isHadean);
 
   // Crisp 15° lat/lon graticule lines with equator emphasis.
   let latDeg = degrees(asin(clamp(sphereN.z, -1.0, 1.0)));
@@ -154,15 +166,18 @@ struct GlobeOut {
   let latLine = 1.0 - smoothstep(0.0, max(0.08, fwidth(latDeg) * 1.2), latStep);
   let lonLine = 1.0 - smoothstep(0.0, max(0.08, fwidth(lonDeg) * 1.2), lonStep);
   let majorEq = 1.0 - smoothstep(0.0, max(0.12, fwidth(latDeg) * 1.6), abs(latDeg));
-  let gridAlpha = max(max(latLine, lonLine) * 0.12, majorEq * 0.22);
+  let gridAlpha = max(max(latLine, lonLine) * 0.10, majorEq * 0.18);
 
-  // Subtle natural shoreline sand/surf accent right along elev == seaLevel.
-  let shore = select(0.0, exp(-abs(aboveSea) / 45.0) * 0.16, !isHadean);
+  // Subtle shoreline accent right along elev == seaLevel.
+  let shore = select(0.0, exp(-abs(aboveSea) / 40.0) * 0.22, !isHadean);
 
-  var rgb = baseAlbedo * diffuse + vec3f(1.0, 0.96, 0.88) * glint + magmaGlow + rim;
-  rgb = mix(rgb, vec3f(0.84, 0.82, 0.72), shore);
+  var rgb = baseAlbedo * diffuse + magmaGlow + rim;
+  rgb = mix(rgb, vec3f(0.10, 0.08, 0.06), landMinor * 0.26);
+  rgb = mix(rgb, vec3f(0.06, 0.05, 0.04), landMajor * 0.46);
+  rgb = mix(rgb, vec3f(0.32, 0.58, 0.78), seaIsobath * 0.16);
+  rgb = mix(rgb, vec3f(0.86, 0.84, 0.74), shore);
   rgb = mix(rgb, vec3f(0.82, 0.88, 0.96), gridAlpha);
-  rgb = rgb / (vec3f(1.0) + rgb * 0.35);
+  rgb = rgb / (vec3f(1.0) + rgb * 0.30);
   return vec4f(rgb, 1.0);
 }
 `;

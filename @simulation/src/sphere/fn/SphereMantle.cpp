@@ -139,7 +139,8 @@ SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
     for (int mOrd = 0; mOrd <= std::min(7, b.truncation); ++mOrd) {
         for (int l = std::max(1, mOrd); l <= std::min(7, b.truncation); ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
-            const double amp = AmpByL[l];
+            // Weight m=0 (purely zonal lat-ring) down to 0.65 so 3D convection stays isotropic (both N-S & E-W continents!).
+            const double amp = AmpByL[l] * (mOrd == 0 ? 0.65 : 1.0);
             tRe[size_t(k)] = ranged(hash(tSeed, l, mOrd, 1), -amp, amp);
             if (mOrd > 0) tIm[size_t(k)] = ranged(hash(tSeed, l, mOrd, 2), -amp, amp);
             const double vAmp = 1.1e-8 / std::pow(double(l), 1.25);
@@ -170,8 +171,9 @@ void stepSphereMantle(SphereMantle& m,
     const double rotRatio = m.omega / EarthOmegaNow;
     const double growthRate = (0.38 + 0.55 * m.radiogenicHeat) / (190.0 * Myr);   // Rayleigh-Bénard instability
     const double dampRate = 1.0 / (250.0 * Myr);
-    const double vortDrag = 1.0 / (60.0 * Myr);
-    const double coriolisCoupling = 0.06 * rotRatio;                              // gentle Earth-like toroidal torque (no hurricanes!)
+    const double vortDrag = 1.0 / (55.0 * Myr);
+    // Solid silicate mantle has Rossby ~ 1e-20: toroidal motion comes from lateral viscosity torque, not zonal Rossby jets!
+    const double coriolisCoupling = 0.015 * rotRatio;
 
     std::vector<double> nextTemp(total), nextVort(total);
     for (int j = 0; j < nLat; ++j) {
@@ -193,12 +195,11 @@ void stepSphereMantle(SphereMantle& m,
             theta += dtYears * (rbDrive + blanketHeat - coldSink - dampRate * theta);
             nextTemp[idx] = std::clamp(theta, -MaxMantleAnomaly, MaxMantleAnomaly);
 
-            // Toroidal vorticity: Coriolis stretching of mantle upwellings/downwellings + planetary β-effect + viscosity-gradient torque!
+            // Toroidal vorticity driven primarily by lateral viscosity-gradient torque (isotropic in 3D, no equatorial stretching!).
             double zeta = sampleScalar(b, m.vorticity, dLat, dLon);
-            const double coriolis = -coriolisCoupling * sinL * m.divergence[idx] / (35.0 * Myr);
-            const double beta = -0.08 * rotRatio * (m.velNorth[idx] / PlanetRadius) * cosL / (50.0 * Myr);
+            const double coriolis = -coriolisCoupling * sinL * m.divergence[idx] / (45.0 * Myr);
             const double viscTorque = idx < torque.size() ? torque[idx] : 0.0;
-            zeta += dtYears * (coriolis + beta + viscTorque - vortDrag * zeta);
+            zeta += dtYears * (coriolis + viscTorque - vortDrag * zeta);
             nextVort[idx] = std::clamp(zeta, -2.5e-7, 2.5e-7);
         }
     }

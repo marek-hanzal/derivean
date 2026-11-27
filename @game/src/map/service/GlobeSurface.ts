@@ -86,7 +86,6 @@ export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice,
       mesh?.indices.destroy();
       const { globe, radius, seaLevel } = sphere;
       const count = globe.elevations.length;
-      const hasOcean = seaLevel > -50000;
       const interleaved = new Float32Array(count * 8);
       for (let i = 0; i < count; i++) {
         const dst = i * 8;
@@ -98,7 +97,8 @@ export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice,
         interleaved[dst + 4] = globe.colors[i * 3 + 1];
         interleaved[dst + 5] = globe.colors[i * 3 + 2];
         interleaved[dst + 6] = elev;
-        interleaved[dst + 7] = hasOcean && elev <= seaLevel + 0.5 ? 1 : 0;
+        // True underlying continental felsic crust thickness (m) for submerged continent/shelf overlay.
+        interleaved[dst + 7] = globe.crust ? globe.crust[i] : 0;
       }
       const vertices = device.createBuffer({ size: interleaved.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(vertices, 0, interleaved);

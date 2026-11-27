@@ -80,6 +80,7 @@ private:
         auto mesh = Napi::Object::New(env);
         mesh["positions"] = packed(env, globe.positions);
         mesh["elevations"] = packed(env, globe.elevations);
+        mesh["crust"] = packed(env, globe.crust);
         mesh["colors"] = packed(env, globe.colors);
         mesh["indices"] = packed(env, globe.indices);
         sphere["globe"] = mesh;

@@ -65,7 +65,8 @@ struct SphereSample {
 // Ready-to-render 3D icosahedral sphere mesh of the whole planet (for orbital/horizon view).
 struct GlobeMeshData {
     std::vector<float> positions;   // 3 * N floats, ECEF unit * (PlanetRadius + elevation) / PlanetRadius
-    std::vector<float> elevations;  // N floats, m above PlanetRadius (clamped >= seaLevel for ocean surface)
+    std::vector<float> elevations;  // N floats, m above PlanetRadius
+    std::vector<float> crust;       // N floats, continental felsic thickness (m) for submerged shelf/craton overlay
     std::vector<float> colors;      // 3 * N linear RGB floats
     std::vector<uint32_t> indices;  // 3 * T triangle indices
     double radius{PlanetRadius};

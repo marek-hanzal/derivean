@@ -16,6 +16,7 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
     mesh.seaLevel = planet.seaLevel;
     mesh.positions.resize(n * 3);
     mesh.elevations.resize(n);
+    mesh.crust.resize(n);
     mesh.colors.resize(n * 3);
     mesh.indices.reserve(grid.triangles.size() * 3);
 
@@ -26,8 +27,9 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
         mesh.positions[i * 3 + 0] = float(u.x);
         mesh.positions[i * 3 + 1] = float(u.y);
         mesh.positions[i * 3 + 2] = float(u.z);
-        // Preserve true bathymetry so the 3D globe shader renders smooth sub-pixel coastlines and trenches.
+        // Preserve true bathymetry and underlying felsic continental crust thickness for the 3D globe map.
         mesh.elevations[i] = float(elev);
+        mesh.crust[i] = float(planet.felsic[i] / grid.area[i]);
 
         const double above = hasOcean ? (elev - planet.seaLevel) : (elev + 4000.0);
         const double temp = double(planet.temperature[i]);

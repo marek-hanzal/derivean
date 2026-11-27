@@ -24,6 +24,7 @@ export interface WorldOptions {
 export interface GlobeMesh {
   positions: Float32Array;
   elevations: Float32Array;
+  crust?: Float32Array;
   colors: Float32Array;
   indices: Uint32Array;
 }
