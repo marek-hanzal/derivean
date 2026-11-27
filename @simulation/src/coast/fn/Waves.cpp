@@ -1,6 +1,7 @@
 #include "coast/fn/BedShare.hpp"
 #include "coast/fn/Coast.hpp"
 #include "core/fn/Power.hpp"
+#include "core/fn/Tanh.hpp"
 #include "hydrology/constant/Water.hpp"
 
 #include <bit>
@@ -27,7 +28,7 @@ constexpr float ShallowDepth = 0.530f;
 // m, the highest wave a wind of square speed `gale` raises over water `depth` deep.
 float shallowSea(float depth, float gale) {
     const float g = float(Gravity);
-    return ShallowSea * std::tanh(ShallowDepth * threeQuarterPower(g * depth / gale)) * gale / g;
+    return ShallowSea * tanhOf(ShallowDepth * threeQuarterPower(g * depth / gale)) * gale / g;
 }
 
 // Share of the shallow-water friction a wind sea of `height` meets over a bed `depth` below: by
@@ -67,7 +68,7 @@ void raiseAt(const Domain& domain, Shore& shore, size_t i, size_t at, int k, boo
         // Along the curve of this depth, from the deep-water height that stands for the fetch behind.
         // Nothing arriving stands for no fetch: atanh(0) is 0, and limit is above 0 here.
         const float fetched = energy == 0 ? 0.0f : limit * std::atanh(std::min(std::sqrt(energy) / limit, 0.999f));
-        const float grown = std::min(most, limit * std::tanh(std::sqrt(fetched * fetched + FetchGrowth * gale * run) / limit));
+        const float grown = std::min(most, limit * tanhOf(std::sqrt(fetched * fetched + FetchGrowth * gale * run) / limit));
         energy = std::max(energy, grown * grown);
     } else {
         // A sea higher than this water holds under this wind came from deeper water: the bed wears it down towards that height.

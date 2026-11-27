@@ -1,5 +1,6 @@
 #include "coast/fn/BedShare.hpp"
 #include "core/fn/Power.hpp"
+#include "core/fn/Tanh.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -65,4 +66,13 @@ void testTables() {
     std::printf("tables: the bed share of a wind sea strays up to %.2g from the exact share\n", bed);
     require(bed < 1e-6, "the bed share strays more than 1e-6", bed);
     require(bedShareOf(10.5f) == 0 && bedShareOf(std::nanf("")) == 0 && bedShareOf(0) == 1, "the bed share is wrong in deep water, for a NaN or in shallow water", 0);
+
+    double tanhWorst = 0;
+    for (uint32_t bits = std::bit_cast<uint32_t>(0x1p-100f); bits < std::bit_cast<uint32_t>(12.0f); bits += 7) {
+        const float x = std::bit_cast<float>(bits);
+        tanhWorst = std::max({tanhWorst, ulpsFrom(tanhOf(x), std::tanh(double(x))), ulpsFrom(tanhOf(-x), -std::tanh(double(x)))});
+    }
+    std::printf("tables: tanh strays up to %.0f ulp\n", tanhWorst);
+    require(tanhWorst <= 4, "tanh strays more than four ulp", tanhWorst);
+    require(tanhOf(0) == 0 && tanhOf(30) == 1 && tanhOf(-30) == -1 && std::isnan(tanhOf(std::nanf(""))), "tanh is wrong at zero, far out or for a NaN", 0);
 }
