@@ -25,9 +25,9 @@ namespace {
 
 constexpr double StepYears = 38.0 * Myr;             // geological integration step from Hadean to target age
 constexpr double LiveStepThreshold = 1.0e5;          // yr accumulated in live play before full grid step
-constexpr double EarthOceanVolume = 1.335e18;        // m³ finite global water inventory
-constexpr double TotalFelsicInventory = 8.4e18;      // m³ Earth continental cratons + shelves (~30% emergent land)
-constexpr double TotalBasaltInventory = 4.2e19;      // m³ finite mafic crust + upper mantle basalt reservoir
+constexpr double EarthOceanVolume = 1.08e18;         // m³ finite global water inventory (~38-44% emergent land!)
+constexpr double TotalFelsicInventory = 1.05e19;     // m³ continental cratons + shelves + volcanic island arcs
+constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + hotspot seamounts + upper mantle reservoir
 constexpr double RidgeBasaltThick = 6800.0;          // m equilibrium oceanic basalt thickness
 constexpr double CratonThick = 34500.0;              // m equilibrium continental craton thickness (~+400..+900 m land!)
 constexpr double MaxCrustThick = 60000.0;            // m isostatic Himalayan/Andean peak ceiling (~+6.5 km)
@@ -143,27 +143,69 @@ void advectThicknessBfecc(const IcoGrid& grid,
     conserveVolumeBounded(grid, hNext, totalBefore, allowConvergence ? CratonThick + 4000.0 : maxThick, volume);
 }
 
-// Conservative elastic flexural smoothing inside continental crust (models elastic bending stiffness D ∇⁴ w
-// so accreted arcs suture into solid, broad Earth-like continents without zebra stripes or ocean leakage).
+// Light elastic flexural smoothing strictly inside thick cratons (preserves ragged bays, peninsulas & islands!).
 void relaxContinentalFlexure(const IcoGrid& grid, std::vector<double>& felsic) {
     const size_t n = size_t(grid.cells);
     std::vector<double> df(n, 0.0);
-    for (int pass = 0; pass < 7; ++pass) {
-        std::fill(df.begin(), df.end(), 0.0);
-        for (const IcoEdge& e : grid.edges) {
-            const size_t il = size_t(e.left), ir = size_t(e.right);
-            const double fl = felsic[il] / grid.area[il];
-            const double fr = felsic[ir] / grid.area[ir];
-            // Weld closely spaced accreted arcs into solid continental shields while keeping abyssal basins clean!
-            if (fl < 8000.0 && fr < 8000.0) continue;
-            const double couple = (fl > 10000.0 && fr > 10000.0) ? 0.44 : 0.12;
-            const double minA = std::min(grid.area[il], grid.area[ir]);
-            const double flux = couple * std::min(e.weight * minA, 0.22 * minA) * (fl - fr);
-            const double clamped = flux > 0 ? std::min(flux, 0.14 * felsic[il]) : -std::min(-flux, 0.14 * felsic[ir]);
-            df[il] -= clamped;
-            df[ir] += clamped;
+    for (const IcoEdge& e : grid.edges) {
+        const size_t il = size_t(e.left), ir = size_t(e.right);
+        const double fl = felsic[il] / grid.area[il];
+        const double fr = felsic[ir] / grid.area[ir];
+        // Only smooth thick continental interiors (> 18 km); never smear coastlines or erase volcanic islands!
+        if (fl < 18000.0 || fr < 18000.0) continue;
+        const double minA = std::min(grid.area[il], grid.area[ir]);
+        const double flux = 0.16 * std::min(e.weight * minA, 0.22 * minA) * (fl - fr);
+        const double clamped = flux > 0 ? std::min(flux, 0.12 * felsic[il]) : -std::min(-flux, 0.12 * felsic[ir]);
+        df[il] -= clamped;
+        df[ir] += clamped;
+    }
+    for (size_t i = 0; i < n; ++i) felsic[i] = std::max(0.0, felsic[i] + df[i]);
+}
+
+// Physical deep-mantle hotspot plumes (Hawaii, Iceland, Galapagos, Canary Islands, Reunion):
+// focused CMB thermal plumes punch through drifting oceanic plates, building curved chains of shield-volcano islands
+// from conserved `interiorBasalt` & `interiorFelsic`!
+void emplaceHotspotIslands(SpherePlanet& planet, double dtYears) {
+    const IcoGrid& grid = *planet.grid;
+    constexpr int NumHotspots = 20;
+    const uint64_t hSeed = stream(planet.seed, 0x484f5453);   // "HOTS"
+    const double tNorm = planet.time / 4.6e9;
+    const double heatScale = 0.45 + 0.55 * planet.mantle.radiogenicHeat;
+    const double dtScale = std::clamp(dtYears / (40.0 * Myr), 0.1, 1.5);
+
+    for (int h = 0; h < NumHotspots; ++h) {
+        // Slowly wandering CMB plume axis on S² (seeded solely from planet.seed!).
+        const double z0 = ranged(hash(hSeed, h, 1), -0.92, 0.92);
+        const double phi0 = ranged(hash(hSeed, h, 2), 0.0, 2.0 * std::numbers::pi);
+        const double driftPhi = ranged(hash(hSeed, h, 3), -0.45, 0.45) * tNorm;
+        const double driftZ = ranged(hash(hSeed, h, 4), -0.18, 0.18) * std::sin(tNorm * 4.0 + double(h));
+        const double z = std::clamp(z0 + driftZ, -0.95, 0.95);
+        const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+        const Vec3 dir{r * std::cos(phi0 + driftPhi), r * std::sin(phi0 + driftPhi), z};
+        const int32_t c = locateCell(grid, dir);
+        const size_t i = size_t(c);
+        const double area = grid.area[i];
+        const double hf = planet.felsic[i] / area;
+        const double hb = planet.basalt[i] / area;
+
+        // Oceanic hotspot builds a tall volcanic seamount/island shield (up to 32 km mafic + 24 km evolved volcanic edifice).
+        if (hf < 24000.0 && hb < 32000.0) {
+            const double strength = ranged(hash(hSeed, h, 5), 0.65, 1.35) * heatScale * dtScale;
+            const double bAdd = std::min({(32000.0 - hb) * area * 0.45 * strength, std::max(0.0, planet.ledger.interiorBasalt)});
+            planet.basalt[i] += bAdd;
+            planet.ledger.interiorBasalt -= bAdd;
+            planet.ledger.erupted += bAdd;
+            planet.crustAge[i] *= 0.2f;
+            planet.meltTime[i] = float(planet.time);
+
+            // Evolving oceanic hotspot islands differentiate small buoyant trachytic/rhyolitic cores (Iceland/Azores/Hawaii).
+            const double fAdd = std::min({(26000.0 - hf) * area * 0.28 * strength, std::max(0.0, planet.ledger.interiorFelsic)});
+            if (fAdd > 0.0) {
+                planet.felsic[i] += fAdd;
+                planet.ledger.interiorFelsic -= fAdd;
+                planet.ledger.differentiated += fAdd;
+            }
         }
-        for (size_t i = 0; i < n; ++i) felsic[i] = std::max(0.0, felsic[i] + df[i]);
     }
 }
 
@@ -379,9 +421,10 @@ void advectAndDifferentiateCrust(SpherePlanet& planet, double dtYears, Workers* 
     // 1. Non-diffusive BFECC semi-Lagrangian transport (shared parallel stencils across all 3 rock reservoirs).
     const AdvectStencils stencils = buildAdvectStencils(grid, planet.velocity, dtYears, workers);
     advectThicknessBfecc(grid, stencils, planet.divergence, planet.felsic, dtYears, MaxCrustThick, true, true);
-    advectThicknessBfecc(grid, stencils, planet.divergence, planet.basalt, dtYears, 18000.0, false, false);
+    advectThicknessBfecc(grid, stencils, planet.divergence, planet.basalt, dtYears, 34000.0, false, false);
     advectThicknessBfecc(grid, stencils, planet.divergence, planet.sediment, dtYears, 12000.0, false, true);
     relaxContinentalFlexure(grid, planet.felsic);
+    emplaceHotspotIslands(planet, dtYears);
 
     const double moltenBase = std::clamp((planet.surfaceKelvin - 920.0) / 550.0, 0.0, 1.0);
     for (size_t i = 0; i < n; ++i) {

@@ -222,7 +222,8 @@ void checkSphereWorld() {
             }
 
     const GlobeMeshData mesh = buildGlobeMesh(world);
-    expect(mesh.indices.size() == grid.triangles.size() * 3, "globe mesh index count");
+    const size_t expectedTris = grid.level <= 6 ? grid.triangles.size() * 4 : grid.triangles.size();
+    expect(mesh.indices.size() == expectedTris * 3, "globe mesh index count");
     std::printf("  [SphereFirst] L5 4.6 Gyr + T42 spin-up: %.1f ms (land %.1f%%, sea %.1f m, budgetErr %.1e) | +4d T42 air: %.1f ms\n",
                 buildMs, landShare * 100.0, world.planet.seaLevel, err, airMs);
 }

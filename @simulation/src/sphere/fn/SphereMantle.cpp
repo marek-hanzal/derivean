@@ -182,16 +182,17 @@ void stepSphereMantle(SphereMantle& m,
             const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
             const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
             double dLat = lat, dLon = lon;
-            departureOnSphere(lat, lon, m.velEast[idx], m.velNorth[idx], dtYears, dLat, dLon);
+            // Advect thermal anomalies at 0.55x surface speed so plumes overturn & reorganize rather than streaking!
+            departureOnSphere(lat, lon, m.velEast[idx] * 0.55, m.velNorth[idx] * 0.55, dtYears, dLat, dLon);
 
-            // Advected thermal anomaly + Rayleigh-Bénard self-amplification + Wilson-cycle continental blanketing - slab cooling.
+            // Advected thermal anomaly + Rayleigh-Bénard self-amplification + strong Wilson-cycle overturn.
             double theta = sampleScalar(b, m.temp, dLat, dLon);
             const double blanket = idx < blanketing.size() ? blanketing[idx] : 0.0;
             const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
             const double rbDrive = growthRate * theta * (1.0 - (theta * theta) / (210.0 * 210.0));
-            // Thick insulating continents trap mantle heat beneath them -> Wilson-cycle rifting & continental breakup!
-            const double blanketHeat = (blanket * 260.0 - 45.0 * (1.0 - blanket)) * (0.4 + 0.6 * m.radiogenicHeat) / (135.0 * Myr);
-            const double coldSink = slab * 260.0 / (120.0 * Myr);
+            // Strong blanketing & cold slab sinking cause mantle convection cells to reorganize every ~350 Myr!
+            const double blanketHeat = (blanket * 340.0 - 55.0 * (1.0 - blanket)) * (0.4 + 0.6 * m.radiogenicHeat) / (105.0 * Myr);
+            const double coldSink = slab * 440.0 / (85.0 * Myr);
             theta += dtYears * (rbDrive + blanketHeat - coldSink - dampRate * theta);
             nextTemp[idx] = std::clamp(theta, -MaxMantleAnomaly, MaxMantleAnomaly);
 

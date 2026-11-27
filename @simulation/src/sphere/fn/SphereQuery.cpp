@@ -20,12 +20,19 @@ namespace {
 constexpr double GravityAccel = 9.81;
 
 // Multi-octave 3D ridged + smooth spherical relief in ℝ³ (completely seam-free across all of S²).
+// Scales gently at coastlines so bays, peninsulas & nearshore islets match between 3D globe and surface voxels.
 double detailRelief(uint64_t seed, Vec3 unitDir, double macroAboveSea, double orogenWeight) {
-    const double landFactor = std::clamp((macroAboveSea + 120.0) / 350.0, 0.0, 1.0);
+    const double coastalBand = std::exp(-std::pow(macroAboveSea / 950.0, 2.0));
+    const double landFactor = std::clamp((macroAboveSea + 260.0) / 480.0, 0.0, 1.0);
     const double mtnFactor = std::clamp(macroAboveSea / 1400.0, 0.0, 1.5) * (0.85 + 0.50 * orogenWeight);
     const auto n3 = [&](uint64_t s, double freq) {
         return gradientNoise3(s, unitDir.x * freq, unitDir.y * freq, unitDir.z * freq);
     };
+    // Regional coastal & tectonic indentation (wavelengths ~180 km -> ~45 km) breaks up 110 km mesh linearity!
+    const double c0 = n3(seed ^ 0x0a1bULL, 42.0);
+    const double c1 = n3(seed ^ 0x0c3dULL, 96.0);
+    const double coastIndent = (c0 * 240.0 + c1 * 115.0) * std::max(coastalBand, 0.45 * landFactor);
+
     const double r1 = 1.0 - std::abs(n3(seed ^ 0x1111ULL, 160.0));
     const double r2 = 1.0 - std::abs(n3(seed ^ 0x2222ULL, 520.0));
     const double h3 = n3(seed ^ 0x3333ULL, 2100.0);
@@ -34,7 +41,7 @@ double detailRelief(uint64_t seed, Vec3 unitDir, double macroAboveSea, double or
     const double h6 = n3(seed ^ 0x6666ULL, 220000.0);
     const double ridges = (r1 * r1 * 380.0 + r2 * r2 * 140.0) * mtnFactor;
     const double hills = (h3 * 65.0 + h4 * 18.0 + h5 * 4.2 + h6 * 0.9) * (0.15 + 0.85 * landFactor);
-    return ridges + hills;
+    return coastIndent + ridges + hills;
 }
 
 } // namespace
