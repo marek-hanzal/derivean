@@ -109,6 +109,7 @@ void checkDamping();
 void checkClosures();
 void checkEddies();
 void checkEddyStart();   // from checkEddies
+void checkEddyGuards();  // from checkEddies
 void checkSurface();
 void checkSun();
 void checkSeason();

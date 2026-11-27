@@ -62,8 +62,10 @@ void fillClosures(SphereClosures& closures, const SphereGrid& grid, const Sphere
 // bit. A refresh is published (eddy, and `since` set to the window) only with the window taken; a
 // window taken without one adds its length to `since`. Refused or thrown, the window publishes
 // nothing, so the same call repeats the same refresh and the same tries. Throws std::invalid_argument
-// unless closuresFit, before anything changes, hour.stiffest included; checked once a window, and
-// hour.stiffest set only after the refresh and the eddies' tendency are made.
+// unless closuresFit with the window's eddies in place of the published ones (a refresh's band of ζ
+// must be finite, the published eddies it replaces need not be), before anything changes,
+// hour.stiffest included; checked once a window, and hour.stiffest set only after the refresh and the
+// eddies' tendency are made.
 // Once the window has begun, hour.stiffest stays set after its refusal or an exception from within
 // it (the same call repeats the same tries).
 [[nodiscard]] bool advanceClosedHour(SphereHour& hour, SphereFlow& flow, const SphereGrid& grid, const SphereStencil& stencil,

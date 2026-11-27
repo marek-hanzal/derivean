@@ -29,7 +29,8 @@ bool balancedJet(const SphereClosures& closures) {
 namespace {
 
 // The eddies' state fits the bands' grid: growth per band, eddies and the band's cells per cell (a band
-// of another grid would read past the flow's ζ), and a clock that can come due.
+// of another grid would read past the flow's ζ), and a clock that can come due. Whether the eddies are
+// finite is asked of the ones a forcing uses (finiteEddies).
 bool admissibleEddies(const SphereClosures& closures) {
     const size_t cells = closures.bands.first.size();
     if (closures.growth.size() != closures.bands.area.size() || closures.eddy.size() != cells || closures.band.memberCell.size() != cells)
@@ -37,15 +38,25 @@ bool admissibleEddies(const SphereClosures& closures) {
     if (!(std::isfinite(closures.eddyEvery) && closures.eddyEvery > 0 && std::isfinite(closures.since) && closures.since >= 0)) return false;
     for (double rate : closures.growth)
         if (!(std::isfinite(rate) && rate >= 0)) return false;
-    for (double value : closures.eddy)
+    return true;
+}
+
+bool finiteEddies(const std::vector<double>& eddy) {
+    for (double value : eddy)
         if (!std::isfinite(value)) return false;
     return true;
+}
+
+// The fit of the closures but the eddies' values: those of a window are the refresh it holds, when one
+// is due, and the published ones otherwise.
+bool fitApartFromEddies(const SphereClosures& closures, const SpherePoisson& poisson) {
+    return closures.damping.stiffness == &poisson.levels[0].stiffness && balancedJet(closures) && admissibleEddies(closures);
 }
 
 } // namespace
 
 bool closuresFit(const SphereClosures& closures, const SpherePoisson& poisson) {
-    return closures.damping.stiffness == &poisson.levels[0].stiffness && balancedJet(closures) && admissibleEddies(closures);
+    return fitApartFromEddies(closures, poisson) && finiteEddies(closures.eddy);
 }
 
 SphereClosures makeSphereClosures(const SphereGrid& grid, const SpherePoisson& poisson, const std::vector<double>& height, int bands) {
@@ -128,17 +139,20 @@ void fillClosures(SphereClosures& closures, const SphereGrid& grid, const Sphere
     forcing.friction.assign(closures.friction.begin(), closures.friction.end());
 }
 
-// closuresFit once a window (Neon DREV-NEON-065): within it the closures and the Poisson are the same
-// objects and nothing changes them, the source only reads them, so the fit holds at every step; the
-// friction is the hour's fixed one, read in place. The eddies' tendency is the window's context
+// closuresFit once a window (Neon DREV-NEON-065), the eddies' values asked of the window's own (Neon
+// DREV-NEON-075, 1a): within it the closures and the Poisson are the same objects and nothing changes
+// them, the source only reads them, so the fit holds at every step; the friction is the hour's fixed
+// one, read in place. The eddies' tendency is the window's context
 // (SphereForcingSource), made once before the window from the eddies it holds; a refresh waits in
 // `staged` and is swapped in, which cannot throw, only once the window is taken.
 bool advanceClosedHour(SphereHour& hour, SphereFlow& flow, const SphereGrid& grid, const SphereStencil& stencil, SpherePoisson& poisson,
                        SphereClosures& closures) {
-    if (!closuresFit(closures, poisson)) throw std::invalid_argument("the closures do not fit this Poisson or their jet");
+    if (!fitApartFromEddies(closures, poisson)) throw std::invalid_argument("the closures do not fit this Poisson or their jet");
     const bool refresh = closures.since >= closures.eddyEvery;
     if (refresh) filterEddyBand(closures.band, flow.vorticity, closures.staged);
-    eddyFeeding(closures, grid, refresh ? closures.staged : closures.eddy, closures.feeding);
+    const std::vector<double>& eddy = refresh ? closures.staged : closures.eddy;
+    if (!finiteEddies(eddy)) throw std::invalid_argument("the window's eddies are not finite");
+    eddyFeeding(closures, grid, eddy, closures.feeding);
     hour.stiffest = dampingStiffness(closures.damping);
     const bool taken = advanceSphereHour(
         hour, flow, grid, stencil, poisson,

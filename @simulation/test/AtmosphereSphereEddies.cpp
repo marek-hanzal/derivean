@@ -244,4 +244,5 @@ void derivean::sim::atmosphere_sphere_test::checkEddies() {
     checkCadence();
     checkRetry();
     checkEddyRefusals();
+    checkEddyGuards();
 }
