@@ -241,6 +241,7 @@ void testAtmosphereSphere() {
     checkClosures();
     checkEddies();
     checkSurface();
+    checkSun();
     checkSeason();
     checkSeasonInputs();
     checkSeasonPoles();

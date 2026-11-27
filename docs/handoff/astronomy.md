@@ -117,7 +117,7 @@ Present-day validity:
 
 ### S4: climate and atmosphere
 
-- Make one `Instant` per climate step: `epoch` fixed per world (J2000 unless the world chooses a date), `seconds` from the session clock, `age` from `Calendar::era`. Call `skyAt` once per step. The `Sky` is a value, so share it, don't rebuild it per cell.
+- Make one `Instant` per climate step: `epoch` fixed per world (J2000 unless the world chooses a date; a session's clock takes `CalendarEpoch`, J2000 − ½, through `calendarInstant` in `chronology/fn/CalendarInstant.hpp`, so second zero stays the calendar's midnight), `seconds` from the session clock, `age` from `Calendar::era`. Call `skyAt` once per step. The `Sky` is a value, so share it, don't rebuild it per cell.
 - Per cell, take the cell's `up` from S1:
   - `insolation(sky, up)` in W/m² above the air replaces `dailyInsolation(latitude, declination)` × solar constant;
   - average it over the step's samples, or integrate a day by sampling `skyAt` (about 0.6 µs a call);
@@ -138,7 +138,7 @@ Present-day validity:
 
 ### S6: engine, bridge, game
 
-- The game clock is `seconds` of one `Instant` per world, so pause, time scale and jumps are just a different `seconds`. Keep `epoch` and `age` in the world's identity (save files).
+- The game clock is `seconds` of one `Instant` per world (from the session's `Calendar` through `calendarInstant`, `chronology/fn/CalendarInstant.hpp`, the climate's epoch), so pause, time scale and jumps are just a different `seconds`. Keep `epoch` and `age` in the world's identity (save files).
 - The bridge carries per frame, in the Earth frame:
   - `sunDirection(sky)` and `moonDirection(sky, observer)`, where the observer is the camera's ECEF position from S1;
   - `irradiance(sky)`;
