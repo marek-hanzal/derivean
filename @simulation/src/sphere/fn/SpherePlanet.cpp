@@ -162,49 +162,52 @@ void relaxContinentalFlexure(const IcoGrid& grid, std::vector<double>& felsic) {
     for (size_t i = 0; i < n; ++i) felsic[i] = std::max(0.0, felsic[i] + df[i]);
 }
 
-// Physical deep-mantle hotspot plumes (Hawaii, Iceland, Galapagos, Canary Islands, Reunion):
-// focused CMB thermal plumes punch through drifting oceanic plates, building curved chains of shield-volcano islands
-// from conserved `interiorBasalt` & `interiorFelsic`!
+// Emergent decompression-melting hotspot volcanism (zero hardcoded plume count, zero seeded positions!):
+// wherever an actual convecting mantle plume crest (local maximum of `mantleTemp`) exceeds the lithospheric
+// pressure-release solidus beneath a drifting oceanic plate, partial melting erupts a volcanic seamount / island
+// chain (Hawaii, Iceland, Azores, Reunion) strictly from conserved `interiorBasalt` & `interiorFelsic`!
 void emplaceHotspotIslands(SpherePlanet& planet, double dtYears) {
     const IcoGrid& grid = *planet.grid;
-    constexpr int NumHotspots = 20;
-    const uint64_t hSeed = stream(planet.seed, 0x484f5453);   // "HOTS"
-    const double tNorm = planet.time / 4.6e9;
+    const size_t n = size_t(grid.cells);
     const double heatScale = 0.45 + 0.55 * planet.mantle.radiogenicHeat;
     const double dtScale = std::clamp(dtYears / (40.0 * Myr), 0.1, 1.5);
 
-    for (int h = 0; h < NumHotspots; ++h) {
-        // Slowly wandering CMB plume axis on S² (seeded solely from planet.seed!).
-        const double z0 = ranged(hash(hSeed, h, 1), -0.92, 0.92);
-        const double phi0 = ranged(hash(hSeed, h, 2), 0.0, 2.0 * std::numbers::pi);
-        const double driftPhi = ranged(hash(hSeed, h, 3), -0.45, 0.45) * tNorm;
-        const double driftZ = ranged(hash(hSeed, h, 4), -0.18, 0.18) * std::sin(tNorm * 4.0 + double(h));
-        const double z = std::clamp(z0 + driftZ, -0.95, 0.95);
-        const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
-        const Vec3 dir{r * std::cos(phi0 + driftPhi), r * std::sin(phi0 + driftPhi), z};
-        const int32_t c = locateCell(grid, dir);
-        const size_t i = size_t(c);
+    for (size_t i = 0; i < n; ++i) {
+        const float t0 = planet.mantleTemp[i];
+        // Lithospheric solidus scales with overlying plate thickness: thin oceanic lithosphere melts more easily.
         const double area = grid.area[i];
         const double hf = planet.felsic[i] / area;
         const double hb = planet.basalt[i] / area;
+        const double solidus = 58.0 + 0.0022 * (hf + hb);
+        if (double(t0) <= solidus || hf >= 24000.0 || hb >= 32000.0) continue;
 
-        // Oceanic hotspot builds a tall volcanic seamount/island shield (up to 32 km mafic + 24 km evolved volcanic edifice).
-        if (hf < 24000.0 && hb < 32000.0) {
-            const double strength = ranged(hash(hSeed, h, 5), 0.65, 1.35) * heatScale * dtScale;
-            const double bAdd = std::min({(32000.0 - hb) * area * 0.45 * strength, std::max(0.0, planet.ledger.interiorBasalt)});
-            planet.basalt[i] += bAdd;
-            planet.ledger.interiorBasalt -= bAdd;
-            planet.ledger.erupted += bAdd;
-            planet.crustAge[i] *= 0.2f;
-            planet.meltTime[i] = float(planet.time);
-
-            // Evolving oceanic hotspot islands differentiate small buoyant trachytic/rhyolitic cores (Iceland/Azores/Hawaii).
-            const double fAdd = std::min({(26000.0 - hf) * area * 0.28 * strength, std::max(0.0, planet.ledger.interiorFelsic)});
-            if (fAdd > 0.0) {
-                planet.felsic[i] += fAdd;
-                planet.ledger.interiorFelsic -= fAdd;
-                planet.ledger.differentiated += fAdd;
+        // Only erupt at genuine local crests of convecting mantle plume heads (strict local maximum on S²).
+        bool isPlumeCrest = true;
+        const uint8_t deg = grid.degree[i];
+        for (uint8_t k = 0; k < deg; ++k) {
+            if (planet.mantleTemp[size_t(grid.neighbors[i][k])] >= t0) {
+                isPlumeCrest = false;
+                break;
             }
+        }
+        if (!isPlumeCrest) continue;
+
+        // Melt fraction grows physically with thermal excess above solidus (McKenzie & Bickle 1988).
+        const double excess = std::clamp((double(t0) - solidus) / 110.0, 0.0, 1.6);
+        const double strength = excess * heatScale * dtScale;
+        const double bAdd = std::min({(32000.0 - hb) * area * 0.55 * strength, std::max(0.0, planet.ledger.interiorBasalt)});
+        planet.basalt[i] += bAdd;
+        planet.ledger.interiorBasalt -= bAdd;
+        planet.ledger.erupted += bAdd;
+        planet.crustAge[i] *= 0.2f;
+        planet.meltTime[i] = float(planet.time);
+
+        // Evolved oceanic plume shields differentiate buoyant volcanic cores (Iceland / Canary / Hawaiian edifices).
+        const double fAdd = std::min({(26000.0 - hf) * area * 0.32 * strength, std::max(0.0, planet.ledger.interiorFelsic)});
+        if (fAdd > 0.0) {
+            planet.felsic[i] += fAdd;
+            planet.ledger.interiorFelsic -= fAdd;
+            planet.ledger.differentiated += fAdd;
         }
     }
 }
