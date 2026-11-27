@@ -1,5 +1,6 @@
 #include "simulation/fn/Spawn.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "simulation/fn/Reader.hpp"
 
@@ -210,7 +211,7 @@ Vec2 findLanding(World& world, Vec2 near) {
                 // A shore is dry ground beside water the search has seen, not beside the tile's edge.
                 if (!known[i + 1] || !known[i - 1] || !known[i + size_t(side)] || !known[i - size_t(side)]) continue;
                 if (dry[i + 1] && dry[i - 1] && dry[i + size_t(side)] && dry[i - size_t(side)]) continue;
-                const double cost = std::hypot(x - reach, z - reach) - outlook(x, z);
+                const double cost = magnitude(double(x - reach), double(z - reach)) - outlook(x, z);
                 if (cost >= best) continue;
                 best = cost;
                 at = {centre.x + (x - reach) * cell, centre.z + (z - reach) * cell};

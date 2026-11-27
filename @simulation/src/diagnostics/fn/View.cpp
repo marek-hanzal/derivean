@@ -1,9 +1,18 @@
 #include "diagnostics/fn/View.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "diagnostics/fn/Scene.hpp"
 
 namespace derivean::sim {
 namespace {
+
+// x to a whole power n ≥ 0 by repeated squaring, in place of each platform's own pow.
+double power(double x, int n) {
+    double result = 1.0;
+    for (; n > 0; n >>= 1, x *= x)
+        if (n & 1) result *= x;
+    return result;
+}
 
 constexpr double Near = 0.5;             // m
 constexpr double StepPerCell = 0.5;      // march step in cells of the level under the ray
@@ -45,7 +54,7 @@ Vec3 sunDirection(const Light& light) {
 Color skyColor(Vec3 direction, Vec3 sun) {
     const Color dome = blend(Horizon, Zenith, std::sqrt(std::max(0.0, direction.y)));
     const double towards = std::max(0.0, dot(direction, sun));
-    return dome + SunLight * (0.25 * std::pow(towards, 24) + 4.0 * std::pow(towards, 1800));
+    return dome + SunLight * (0.25 * power(towards, 24) + 4.0 * power(towards, 1800));
 }
 
 // Distance along the ray at which it first goes under the surface, or a negative value for the sky.
@@ -104,7 +113,7 @@ Color shade(const Scene& scene, const Light& light, Vec3 eye, Vec3 direction, do
                 albedo.b * (SunLight.b * direct * lit * 1.25 + SkyLight.b * 0.34 * open + 0.05 * (1 - open))};
     if (surface.gloss > 0) {
         const Vec3 mirrored = direction - normal * (2 * dot(direction, normal));
-        const double fresnel = 0.03 + 0.97 * std::pow(1 - std::max(0.0, -dot(direction, normal)), 5);
+        const double fresnel = 0.03 + 0.97 * power(1 - std::max(0.0, -dot(direction, normal)), 5);
         color = blend(color, skyColor({mirrored.x, std::abs(mirrored.y), mirrored.z}, sun), surface.gloss * fresnel);
     }
     const double haze = 1 - std::exp(-t / light.visibility);
@@ -143,7 +152,7 @@ std::vector<uint8_t> renderView(const Scene& scene, const Camera& camera, const 
             double horizontal = 0;
             for (int py = camera.height - 1; py >= 0; --py) {
                 const Vec3 direction = rayThrough(camera, frame, px, py);
-                const double flat = std::max(1e-6, std::hypot(direction.x, direction.z));
+                const double flat = std::max(1e-6, magnitude(direction.x, direction.z));
                 double cell = 1;
                 const double t = march(scene, camera.eye, direction, std::max(Near, 0.75 * horizontal / flat), reach, cell);
                 Color color;

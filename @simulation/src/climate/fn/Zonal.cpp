@@ -74,7 +74,7 @@ double glacialOffset(uint64_t seed, double time) {
     const double icehouse = smoothstep(3.0, -1.0, greenhouseOffset(seed, time));
     double phase = time / GlacialCycle;
     phase -= std::floor(phase);
-    const double cooling = std::pow(phase, 1.5) * (1.0 - smoothstep(0.86, 1.0, phase));
+    const double cooling = phase * std::sqrt(phase) * (1.0 - smoothstep(0.86, 1.0, phase));
     return -(1.5 + 5.5 * icehouse) * cooling;
 }
 

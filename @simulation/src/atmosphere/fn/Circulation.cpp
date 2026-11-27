@@ -1,6 +1,7 @@
 #include "atmosphere/fn/Kernels.hpp"
 
 #include "core/fn/Hash.hpp"
+#include "core/fn/Magnitude.hpp"
 #include "core/fn/Noise.hpp"
 
 namespace derivean::sim {
@@ -30,7 +31,7 @@ void shapeCirculation(Atmosphere& atmosphere) {
     const int waves = n / 2 + 1;
     for (int z = 0; z < n; ++z) {
         for (int x = 1; x < waves; ++x) {
-            const double cycles = std::hypot(double(x), double(z > n / 2 ? z - n : z));
+            const double cycles = magnitude(double(x), double(z > n / 2 ? z - n : z));
             const double offset = (cycles - EddyWave) / EddyBand;
             atmosphere.poisson.pass[size_t(z) * size_t(waves) + size_t(x)] = std::max(0.0, 1.0 - offset * offset) / (double(n) * n);
         }

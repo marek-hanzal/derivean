@@ -1,6 +1,7 @@
 #include "diagnostics/fn/Scene.hpp"
 
 #include "climate/fn/Seasons.hpp"
+#include "core/fn/Magnitude.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "planet/fn/Sample.hpp"
 #include "simulation/type/World.hpp"
@@ -26,7 +27,7 @@ bool inView(const Camera& camera, Vec2 centre, double radius, double reach) {
 
 float slopeAt(const std::vector<float>& top, int side, int x, int z, double cell) {
     const auto at = [&](int ix, int iz) { return top[size_t(std::clamp(iz, 0, side - 1)) * size_t(side) + size_t(std::clamp(ix, 0, side - 1))]; };
-    return float(std::hypot(at(x + 1, z) - at(x - 1, z), at(x, z + 1) - at(x, z - 1)) / (2 * cell));
+    return float(magnitude(at(x + 1, z) - at(x - 1, z), at(x, z + 1) - at(x, z - 1)) / (2 * cell));
 }
 
 // The tiles of one level the camera can see, as a layer that spans their bounding square.

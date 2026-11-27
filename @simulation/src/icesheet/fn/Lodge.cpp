@@ -2,6 +2,7 @@
 // and where it lodges it read the same flow, the same shelter and the same stripped depth.
 #include "icesheet/fn/Local.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "icesheet/constant/Ice.hpp"
 #include "icesheet/fn/Meltwater.hpp"
 #include "icesheet/fn/Region.hpp"
@@ -45,7 +46,7 @@ void lay(Domain& domain, size_t i, const float amount[SedimentClasses], std::vec
 // Unit vector the last maximum's ice moved along at a cell: its sliding, or down its surface where it did not slide.
 Vec2 flowAt(const Domain& domain, const ParentSheet& parent, int x, int z) {
     const size_t i = domain.index(x, z);
-    if (std::hypot(parent.slideX[i], parent.slideZ[i]) >= LeastSlide) return normalized({parent.slideX[i], parent.slideZ[i]});
+    if (magnitude(parent.slideX[i], parent.slideZ[i]) >= LeastSlide) return normalized({parent.slideX[i], parent.slideZ[i]});
     const int west = std::max(0, x - 1), east = std::min(domain.size - 1, x + 1), north = std::max(0, z - 1), south = std::min(domain.size - 1, z + 1);
     const Vec2 fall{parent.topThen[domain.index(west, z)] - parent.topThen[domain.index(east, z)], parent.topThen[domain.index(x, north)] - parent.topThen[domain.index(x, south)]};
     return length(fall) > 1e-6 ? normalized(fall) : Vec2{};
@@ -98,7 +99,7 @@ SheetLoad takeUpBed(Domain& domain, SheetWork& work, const ParentSheet& parent) 
     for (int z = 0; z < domain.size; ++z) {
         for (int x = 0; x < domain.size; ++x) {
             const size_t i = domain.index(x, z);
-            const float speed = std::hypot(parent.slideX[i], parent.slideZ[i]);
+            const float speed = magnitude(parent.slideX[i], parent.slideZ[i]);
             if (parent.iceThen[i] < LeastSheet) continue;
             const float cover = std::max(0.0f, domain.sedimentAt(i)), strip = speed < LeastSlide ? 0.0f : std::min(cover, LooseGain * WearRate * speed * LastSheetYears);
             if (domain.hold[i] != Free) {

@@ -1,12 +1,23 @@
 #include "ground/fn/Fabric.hpp"
 
+#include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
 #include "ground/constant/Ground.hpp"
 #include "ground/fn/Frost.hpp"
 #include "ground/fn/Partings.hpp"
 
+#include <array>
+
 namespace derivean::sim {
 namespace {
+
+// The heading of each of the eight neighbour directions, atan2(z, x), correctly rounded once so
+// that both platforms read the same angles.
+const std::array<float, 8> NeighborHeading = [] {
+    std::array<float, 8> heading{};
+    for (int k = 0; k < 8; ++k) heading[size_t(k)] = exact::atan2(float(NeighborZ[k]), float(NeighborX[k]));
+    return heading;
+}();
 
 // Where the main flow of a cell goes, as a heading in radians; false if it has none.
 bool flowHeading(const FabricContext& context, size_t i, float& heading, float& fall) {
@@ -17,7 +28,7 @@ bool flowHeading(const FabricContext& context, size_t i, float& heading, float& 
         if (share[k] > 0 && (main < 0 || share[k] > share[main])) main = k;
     if (main < 0) return false;
     const size_t to = domain.index(int(i % size_t(domain.size)) + NeighborX[main], int(i / size_t(domain.size)) + NeighborZ[main]);
-    heading = std::atan2(float(NeighborZ[main]), float(NeighborX[main]));
+    heading = NeighborHeading[size_t(main)];
     fall = std::max(0.0f, domain.level[i] - domain.level[to]) / (float(domain.cell) * NeighborReach[main]);
     return true;
 }

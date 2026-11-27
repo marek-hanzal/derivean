@@ -1,9 +1,9 @@
+#include "core/fn/Magnitude.hpp"
 #include "nature/service/Nature.hpp"
 #include "simulation/fn/BuildGraph.hpp"
 #include "simulation/fn/Query.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <chrono>
 #include <exception>
 #include <memory>
@@ -81,7 +81,7 @@ void requestTiles(Nature& nature, Position eye, Position velocity, double cleara
     collect(tiles.retired, failure);
     if (failure) std::rethrow_exception(failure);
 
-    const double moved = std::hypot(eye[0] - tiles.planned[0], eye[2] - tiles.planned[2]);
+    const double moved = sim::magnitude(eye[0] - tiles.planned[0], eye[2] - tiles.planned[2]);
     if (tiles.calls++ % ReplanCalls != 0 && moved < ReplanDistance) return;
     tiles.planned = eye;
 
@@ -95,7 +95,7 @@ void requestTiles(Nature& nature, Position eye, Position velocity, double cleara
         const double span = sim::tileSpan(level);
         // What the eye is about to fly over matters as much as what it is over now; what lies round
         // the eye is still wanted, so the square spans both.
-        const double ahead = std::min(1.0, 0.5 * radius / std::max(1.0, LookAhead * std::hypot(velocity[0], velocity[2]))) * LookAhead;
+        const double ahead = std::min(1.0, 0.5 * radius / std::max(1.0, LookAhead * sim::magnitude(velocity[0], velocity[2]))) * LookAhead;
         const sim::Vec2 center{eye[0] + velocity[0] * ahead, eye[2] + velocity[2] * ahead};
         const sim::TileKey low = sim::tileAt(level, {std::min(center.x, eye[0]) - radius, std::min(center.z, eye[2]) - radius});
         const sim::TileKey high = sim::tileAt(level, {std::max(center.x, eye[0]) + radius, std::max(center.z, eye[2]) + radius});
@@ -115,7 +115,7 @@ void requestTiles(Nature& nature, Position eye, Position velocity, double cleara
                 const double dx = std::max({x * span - center.x, center.x - (x + 1) * span, 0.0});
                 const double dz = std::max({z * span - center.z, center.z - (z + 1) * span, 0.0});
                 const bool own = std::max(dx, dz) < OwnPlace && clearance < tiles.ceiling[size_t(sim::Level::Ground)];
-                missing.push_back({replaced / std::max(std::hypot(dx, dz, clearance), 0.5 * span), terrain, own});
+                missing.push_back({replaced / std::max(sim::magnitude(dx, dz, clearance), 0.5 * span), terrain, own});
             }
     }
     std::sort(missing.begin(), missing.end(), [](const Wanted& a, const Wanted& b) { return a.own != b.own ? a.own : a.gain > b.gain; });

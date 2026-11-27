@@ -1,5 +1,6 @@
 #include "geometry/fn/LocalFrame.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "geometry/fn/Frame.hpp"
 
 #include <cmath>
@@ -25,7 +26,7 @@ TangentError tangentErrorAt(double distance, double radius) {
     const double angle = std::atan(x);
     const double x2 = x * x;
     const double excess = x < 0.01 ? x * x2 * (1.0 / 3 - x2 * (1.0 / 5 - x2 / 7)) : x - angle;
-    return {d * d / (std::hypot(radius, d) + radius), angle, radius * excess};
+    return {d * d / (magnitude(radius, d) + radius), angle, radius * excess};
 }
 
 double tangentReach(double tolerance, double radius) { return std::sqrt(tolerance * (2 * radius + tolerance)); }

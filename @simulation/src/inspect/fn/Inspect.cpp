@@ -1,5 +1,6 @@
 #include "inspect/fn/Inspect.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "inspect/fn/Provenance.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "measure/constant/Angle.hpp"
@@ -80,7 +81,7 @@ InspectRecord inspectAt(World& world, Vec2 position) {
         return readSurface(reader, {position.x + dx, position.z + dz}, other) ? other.ground : sample.ground;
     };
     const double fallX = (groundAt(-cell, 0) - groundAt(cell, 0)) / (2 * cell), fallZ = (groundAt(0, -cell) - groundAt(0, cell)) / (2 * cell);
-    const double slope = std::hypot(fallX, fallZ);
+    const double slope = magnitude(fallX, fallZ);
     float steepest = 0;
     for (int ring = 1; ring <= 2; ++ring)
         for (int k = 0; k < 8; ++k) {

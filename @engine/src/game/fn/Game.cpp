@@ -1,3 +1,4 @@
+#include "core/fn/Magnitude.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
@@ -92,7 +93,7 @@ void streamTerrain(Game& game, Frame& frame, bool moved, FootingMemo& memo) {
     const Position feet = game.physics.feet(), velocity = game.physics.velocity();
     const Footing footing = footingOnce(game, memo, feet);
     requestTiles(nature, feet, velocity, footing.ground ? feet[1] - *footing.ground : 0.0);
-    advanceStream(game.stream, nature, game.world, game.edits, feet, std::hypot(velocity[0], velocity[1], velocity[2]));
+    advanceStream(game.stream, nature, game.world, game.edits, feet, sim::magnitude(velocity[0], velocity[1], velocity[2]));
     const bool changed = !game.stream.loaded.empty() || !game.stream.dropped.empty();
     if (changed) game.colliders.stale = true;
     suspendStrays(game);
@@ -108,7 +109,7 @@ void projectNature(Game& game, Frame& frame, FootingMemo& memo) {
     const Footing footing = footingOnce(game, memo, frame.eye);
     const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
     const Position velocity = game.physics.velocity();
-    advanceCubes(game.cubes, game.nature, frame.eye, clearance, std::hypot(velocity[0], velocity[1], velocity[2]), frame.cubes);
+    advanceCubes(game.cubes, game.nature, frame.eye, clearance, sim::magnitude(velocity[0], velocity[1], velocity[2]), frame.cubes);
     for (int level = FinestCubes; level <= CoarsestCubes; ++level) {
         const CubeLevel& held = game.cubes.levels[size_t(level - FinestCubes)];
         frame.cubeLevels.push_back({level, held.wanted, held.held, held.settled, held.box});
@@ -198,7 +199,7 @@ Frame advance(Game& game, const Command& command) {
         }
         game.jumpQueued |= command.jump;
         game.accumulator += std::clamp(command.elapsed, 0.0, 0.1);
-        const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
+        const double scale = std::max(1.0, sim::magnitude(double(command.x), double(command.z)));
         const Footing footing = footingOnce(game, memo, game.physics.feet());
         while (game.accumulator + 1e-9 >= FixedStep) move(game, command, scale, footing);
         recoverPlayer(game);

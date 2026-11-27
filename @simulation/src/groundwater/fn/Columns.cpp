@@ -1,5 +1,6 @@
 #include "groundwater/fn/Stages.hpp"
 
+#include "core/fn/Magnitude.hpp"
 #include "groundwater/fn/Beds.hpp"
 #include "groundwater/fn/Conductivity.hpp"
 #include "groundwater/fn/Recharge.hpp"
@@ -123,7 +124,7 @@ void readColumns(const Setting& setting, TileKey key, const Tile* const around[9
                 column.flowTo = tile.flowTo[from];
                 const bool flooded = tile.water[from] > column.ground + 1e-3f;
                 const bool soluble = fissuredBySolution(definitionOf(walk.top));
-                Soak soak{column.rain, column.warmth, std::hypot(slopeX, slopeZ), {bed.cover[0], bed.cover[1], bed.cover[2]}, tile.ice[from], Material(tile.rock[from])};
+                Soak soak{column.rain, column.warmth, magnitude(slopeX, slopeZ), {bed.cover[0], bed.cover[1], bed.cover[2]}, tile.ice[from], Material(tile.rock[from])};
                 const float share = flooded ? 0.0f : infiltrationShare(soak);
                 column.recharge = runoffOf(column.rain, column.warmth) * share * WaterCellArea;
                 // On soluble rock the landscape takes out of its streams what soaks in and what their

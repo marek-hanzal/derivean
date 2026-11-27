@@ -1,3 +1,4 @@
+#include "core/fn/Magnitude.hpp"
 #include "ground/fn/Stamp.hpp"
 #include "horizon/type/Beds.hpp"
 #include "horizon/type/CubeChunk.hpp"
@@ -185,7 +186,7 @@ CubeColumn buildCubes(const sim::World& world, CubeKey key) {
             // A step between columns stands for the slope the cubes were cut from. Where that slope
             // holds its cover the side of the step is that cover too; only a face too steep for it,
             // or bare, shows the beds.
-            const float slope = float(std::hypot(sampled(i + 1, j).ground - sampled(i - 1, j).ground, sampled(i, j + 1).ground - sampled(i, j - 1).ground) / (2 * edge));
+            const float slope = float(sim::magnitude(sampled(i + 1, j).ground - sampled(i - 1, j).ground, sampled(i, j + 1).ground - sampled(i, j - 1).ground) / (2 * edge));
             const bool covered = slope <= HeldSlope && here.sample.ground - here.sample.rock > TopVoxel;
             const int open = std::min({column(i - 1, j).top, column(i + 1, j).top, column(i, j - 1).top, column(i, j + 1).top});
             for (int y = open; y < here.top - 1; ++y)
