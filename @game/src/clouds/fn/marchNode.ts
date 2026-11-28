@@ -59,7 +59,7 @@ fn cloudMultiScatterFast(phases: vec4f, deepPhase: f32, powderMix: f32, shade: f
 //   hold deep ruby/magenta afterglow until ~20-26 min before vanishing completely into Earth's shadow.
 // - Physical tangent Rayleigh (lambda^-4) + double-pass stratospheric Chappuis ozone green-band absorption shifts
 //   sunlight continuously from golden-amber (+4..+8°) -> fiery vermilion (+1..+3°) -> blood-crimson/rose (-0.7..+1°),
-//   calibrated below ACES highlight desaturation so twilight clouds burn deep crimson instead of bleaching to peach!
+//   calibrated for AgX's 16.5 EV hue-preserving rolloff so twilight clouds burn deep crimson without bleaching!
 fn cloudSunAtAltitude(localSunY: f32, altM: f32, groundSun: vec3f, radius: f32, eclipse: f32) -> vec3f {
   if (localSunY >= 0.14) { return groundSun; }
 

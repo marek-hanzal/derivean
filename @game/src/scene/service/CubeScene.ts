@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, PerspectiveCamera, Scene, WebGPURenderer } from "three/webgpu";
+import { AgXToneMapping, PerspectiveCamera, Scene, WebGPURenderer } from "three/webgpu";
 import type { BrushShape, Frame, Point, WorldInfo } from "../../../contract/GameBridge";
 import type { WeatherSought } from "../../clouds/fn/findWeather";
 import { Exposure } from "../../sky/constant/air";
@@ -18,7 +18,7 @@ export function createCubeScene(canvas: HTMLCanvasElement, failed: (error: unkno
   });
   (renderer as unknown as { _getFallback: null })._getFallback = null;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMapping = AgXToneMapping;
   renderer.toneMappingExposure = Exposure;
 
   const scene = new Scene();

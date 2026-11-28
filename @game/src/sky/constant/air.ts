@@ -21,9 +21,9 @@ export const AirEnd = 0.8;
 // is. The range ends where the light on level ground is a sun 10° up: below it the sky would burn out, and the
 // ground is left dark as a camera would leave it.
 export const ExposedLight = 1.7;
-export const Exposure = 1.2;
+export const Exposure = 1.25;
 export const Adaptation = 0.48;
-export const ExposureRange = [0.9, 4.2] as const;
+export const ExposureRange = [0.85, 3.8] as const;
 
 // Share of the light falling on level ground that the ground sends back up at the faces above it, and its hue.
 export const GroundBounce = 0.28;

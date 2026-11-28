@@ -44,7 +44,7 @@ function picture() {
 // 2. Computes half-resolution Ground-Truth Ambient Occlusion (GTAO) + 1-bounce Screen-Space Global Illumination
 //    (SSGI / HBIL) directly from `depth` + `scene`, denoised with an edge-stopping cross-bilateral filter.
 // 3. Marches and temporally resolves volumetric clouds, then composites GTAO + SSGI + clouds onto the screen
-//    where ACES Filmic tone mapping runs once.
+//    where AgX tone mapping runs once.
 export function createCloudPass(
   clouds: CloudNodes,
   sky: SkyNodes,

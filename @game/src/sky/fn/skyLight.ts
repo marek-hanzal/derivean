@@ -7,7 +7,7 @@ import type { AirOptics } from "../type/AirOptics";
 import type { HazeAir } from "../type/HazeAir";
 import type { SkyLight } from "../type/SkyLight";
 
-// The sun's irradiance scale outside the atmosphere (calibrated with ACESFilmicToneMapping & Exposure).
+// The sun's irradiance scale outside the atmosphere (calibrated with AgXToneMapping & Exposure).
 export const SunStrength = 2.85;
 // Chappuis ozone vertical optical depth at sRGB (R, G, B) ~ (650, 550, 450 nm) for ~300 DU Earth column:
 // absorbs orange/green strongly, producing authentic deep cobalt-blue twilight zenith & Belt of Venus.
