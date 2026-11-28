@@ -1,5 +1,5 @@
 // Cohesive WGSL shader suite (~425 lines) for the interactive 3D planet globe map & terrain inspector:
-// 1. Space background with 6K ESO / S. Brunier GigaGalaxy Zoom Galactic Milky Way + atmospheric / volcanic limb glow.
+// 1. Space background with 8K starless NASA/GSFC SVS #4851 (ESA Gaia DR2) Galactic Milky Way + atmospheric / volcanic limb glow.
 // 2. Instanced real Yale BSC5 J2000 starfield (9,096 stars) + 7 Standish planets rotated to S2 epoch.
 // 3. Smooth-normal relief-displaced icosahedral planet mesh with 6 analytical lenses (Natural, Sub-Sea/Elev,
 //    Slope/Mountains, Holes/Ridges TPI, Climate/0°C Isotherm, Crust/Plates), toggleable Unlit/Grid/Plates,
@@ -52,7 +52,7 @@ struct FullVert {
   let rim = max(0.0, closest - 1.0);
   let halo = exp(-rim * 22.0) * 0.55 + exp(-rim * 6.5) * 0.14;
 
-  // Rotate ECEF ray -> J2000 equatorial -> Galactic (IAU 1958 / Hipparcos) and sample 6K ESO GigaGalaxy Milky Way.
+  // Rotate ECEF ray -> J2000 equatorial -> Galactic (IAU 1958 / Hipparcos) and sample 8K NASA Gaia Milky Way.
   let j = vec3f(dot(ray, u.j2000X.xyz), dot(ray, u.j2000Y.xyz), dot(ray, u.j2000Z.xyz));
   let gx = dot(j, vec3f(-0.0548755604, -0.8734370902, -0.4838350155));
   let gy = dot(j, vec3f( 0.4941094279, -0.4448296300,  0.7469822445));
@@ -61,7 +61,7 @@ struct FullVert {
   let mwU = fract(0.5 - glon / 6.28318530718);
   let mwV = 0.5 - asin(clamp(gz, -1.0, 1.0)) / 3.14159265359;
   let mwSrgb = textureSampleLevel(mwTex, mwSamp, vec2f(mwU, mwV), 0.0).rgb;
-  let mwLin = pow(max(mwSrgb, vec3f(0.0)), vec3f(2.2)) * 0.30;
+  let mwLin = pow(max(mwSrgb, vec3f(0.0)), vec3f(2.2)) * 0.36;
 
   let sunSide = smoothstep(-0.25, 0.55, dot(ray, u.sun.xyz));
   let earthGlow = vec3f(0.06, 0.24, 0.88);

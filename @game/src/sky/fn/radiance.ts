@@ -162,7 +162,8 @@ export function sampleSkyLut(sky: SkyNodes, direction: Node<"vec3">) {
 }
 
 // The scene's background: physical Rayleigh/Mie/Ozone sky, moonlit sky dome, orbital atmospheric limb,
-// real J2000 ESO/Gaia Milky Way rotated by S2 sidereal rotation & axial precession, and the refracted 0.53° Solar disc.
+// 8K starless NASA/GSFC SVS #4851 (ESA Gaia DR2) Milky Way rotated by S2 sidereal rotation & axial precession,
+// and the refracted 0.53° Solar disc.
 export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
   const direction = positionWorldDirection.normalize();
   const atm = sampleSkyLut(sky, direction);
@@ -230,12 +231,13 @@ export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
         const v = asin(clamp(gz, -1, 1)).div(Math.PI).add(0.5);
 
         const mwRaw = texture(milkyWay, vec2(u, v)).level(float(0)).rgb;
-        // Preserve razor-sharp dark dust rifts, warm Sagittarius core, rosy H-alpha nebulae, and faint star clouds.
-        const mwPow = pow(max(mwRaw, vec3(0)), vec3(1.22));
+        // Preserve razor-sharp dark dust rifts, warm Sagittarius core, Magellanic Clouds, and velvety star clouds
+        // (pure starless NASA Gaia DR2 flux — zero baked stars or diffraction spikes!).
+        const mwPow = pow(max(mwRaw, vec3(0)), vec3(1.16));
         const mwLum = dot(mwPow, vec3(0.2126, 0.7152, 0.0722));
         const dryClarity = float(1).sub(clamp(sky.airHaze.x.mul(2200).mul(hazeScale).mul(1.35), 0, 0.52));
         const altClarity = mix(float(0.86), float(1.32), exp(max(sky.eyeAltitude, 0).div(-3500)).oneMinus());
-        const mwGlow = max(mix(vec3(mwLum), mwPow, 1.32), vec3(0)).mul(0.22).mul(dryClarity).mul(altClarity);
+        const mwGlow = max(mix(vec3(mwLum), mwPow, 1.28), vec3(0)).mul(0.26).mul(dryClarity).mul(altClarity);
         const trans = skyTransmittance(sky, direction);
 
         const moonPhase = pow(max(moonIllum, 0), 1.35).mul(float(1).sub(moonUmbra.mul(0.95))).mul(moonAbove);

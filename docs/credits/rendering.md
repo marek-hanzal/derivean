@@ -85,9 +85,9 @@ cgerikj (2020–). *Binary Greedy Meshing* (v2), GitHub, MIT licence. https://gi
 - **Used in:** `@engine/src/voxel/fn/Mesh.cpp:7` (`meshFaces`, `mergeSolids`). No code is taken; the faces still go through `mergeMask`, so the quads and their order are those of the cell-by-cell walk.
 - **Checked by:** `@engine/test/Mesh.cpp` (`testMesh`): the same quads and collider boxes in the same order as a cell-by-cell walk over chunks of every kind of ground.
 
-### ESO / S. Brunier (2009): GigaGalaxy Zoom all-sky Milky Way panorama (`eso0932a`)
-Brunier, S. / European Southern Observatory (2009). *The Milky Way panorama* (`eso0932a`, 6000 × 3000 Galactic equirectangular all-sky mosaic). Licensed under CC-BY 4.0 (Credit: ESO / S. Brunier). https://www.eso.org/public/images/eso0932a/
-- **Data:** 360° × 180° Galactic equirectangular Milky Way panorama (`milkyway.webp`), transformed from J2000 equatorial to Galactic coordinates via the exact IAU 1958 / Hipparcos rotation matrix so dust rifts, nebulae, and Magellanic Clouds align with the Yale BSC5 star catalogue.
+### NASA/GSFC SVS #4851 (Wright 2020) & ESA/Gaia/DPAC: Deep Star Maps 2020 Milky Way (`milkyway_2020_gal`)
+Wright, E. / NASA Goddard Space Flight Center Scientific Visualization Studio (2020). *Deep Star Maps 2020* (SVS #4851, starless Galactic-coordinate Milky Way integrated from 1.7 billion ESA Gaia DR2 stars, omitting foreground Hipparcos/Tycho bright stars so zero camera diffraction spikes or baked star blobs compete with our real 3D Yale BSC5 catalogue). Public domain (Credit: NASA/GSFC SVS & ESA/Gaia/DPAC). https://svs.gsfc.nasa.gov/4851/
+- **Data:** 8192 × 4096 WebP (`milkyway.webp`, 4×4 linear-light Lanczos supersampled from the 32,768 × 16,384 Galactic equirectangular master), transformed from J2000 equatorial to Galactic coordinates via the exact IAU 1958 / Hipparcos rotation matrix so dust rifts, the Sagittarius bulge, and Magellanic Clouds align with the 9,096 Yale BSC5 stars.
 - **Used in:** `@game/src/sky/asset/milkyway.webp`, `@game/src/sky/fn/radiance.ts`, `@game/src/map/fn/globeShader.ts`.
 
 ### NASA/GSFC SVS #4720 (Wright 2019) & LROC: CGI Moon Kit albedo

@@ -13,7 +13,7 @@ const TanHalfFov = Math.tan(GlobeFovY * 0.5);
 const PlanetCount = 7;
 
 // WebGPU renderer for the interactive 3D planet globe map on its own canvas using the scene's GPUDevice.
-// Draws the 6K ESO / S. Brunier GigaGalaxy Zoom Milky Way + 9,096 Yale BSC5 J2000 stars + 7 Standish planets
+// Draws the 8K starless NASA/GSFC SVS #4851 (ESA Gaia DR2) Milky Way + 9,096 Yale BSC5 J2000 stars + 7 Standish planets
 // rotated to the live S2 epoch behind the smooth-shaded icosahedral planet mesh.
 export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice, failed: (error: unknown) => void) {
   const context = canvas.getContext("webgpu");
