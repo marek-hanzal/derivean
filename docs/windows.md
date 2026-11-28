@@ -28,14 +28,29 @@ Each build file explains its own Windows branch; this is the map.
 
 | Part | Windows | Where |
 | --- | --- | --- |
-| Compiler | clang-cl, x64 only; the simulation target refuses any other compiler | [`@simulation/xmake.lua`](../@simulation/xmake.lua), [`@napi/xmake.lua`](../@napi/xmake.lua) |
+| Compiler | `clang-cl` on native Windows x64, `llvm` (`clang++` + `lld-link` + `MT` runtime + `xwin` SDK) when cross-compiling from macOS; the simulation target refuses MSVC `cl` | [`@simulation/xmake.lua`](../@simulation/xmake.lua), [`@napi/xmake.lua`](../@napi/xmake.lua) |
 | Floating point | the rule of [determinism](#determinism), public on the simulation target | [`@simulation/xmake.lua`](../@simulation/xmake.lua) |
 | C runtime | the defines `M_PI` and `<windows.h>` need | [`@simulation/xmake.lua`](../@simulation/xmake.lua) |
-| Jolt | built for the instruction set the engine compiles its headers with | [`@engine/xmake.lua`](../@engine/xmake.lua) |
+| Jolt | built for the instruction set the engine compiles its headers with; on macOS → Windows cross-compilation built directly with `xmake` + `llvm` + static `MT` runtime (no CMake/VS dependency) | [`@engine/xmake.lua`](../@engine/xmake.lua) |
 | Addon | `derivean.node` is a DLL whose Node-API imports are bound at load time to the executable that loads it, `electron.exe` or `node.exe` | [`@napi/xmake.lua`](../@napi/xmake.lua), [`@napi/src/windows/HostImports.cpp`](../@napi/src/windows/HostImports.cpp) |
 | Threads | P-cores of a hybrid processor for the pools, a raised priority for the game thread | [`@engine/src/threads/fn/Threads.cpp`](../@engine/src/threads/fn/Threads.cpp) |
 | Diagnostics | `terra`'s thread CPU time and peak memory | [`@simulation/tool/GroundCommand.cpp`](../@simulation/tool/GroundCommand.cpp), [`@simulation/tool/MeasurePerformance.cpp`](../@simulation/tool/MeasurePerformance.cpp) |
-| Electron | nothing platform-specific: paths go through `fileURLToPath`, and no packager is configured on either platform | [`@game/main`](../@game/main) |
+| Electron | `electron-builder` packages macOS `arm64` (`.app` / `.dmg`) and Windows `x64` (`win-unpacked` / NSIS `.exe`), unpacking `engine-worker.cjs` and bundling `derivean.node` under `resources/addon/` | [`@game/electron-builder.yml`](../@game/electron-builder.yml), [`@game/main`](../@game/main) |
+
+## Cross-building and desktop releases
+
+Both supported desktop targets (`macos-arm64` and `windows-x64`) can be built and packaged directly from macOS (Apple Silicon) without a Windows host or Visual Studio:
+
+```sh
+# Package one target into .out/release/
+mise run release -- --target macos-arm64
+mise run release -- --target windows-x64
+
+# Package both macOS arm64 (.app / .dmg) and Windows x64 (win-unpacked / NSIS .exe)
+mise run release-all
+```
+
+When building `windows-x64` on macOS, `@napi`'s `build-win-cross` task uses mise-pinned `xwin 0.6.5` to splat the MSVC 14.44 CRT and Windows 11 SDK (10.0.22621) into `.out/windows-sdk`, then compiles `core-math`, `joltphysics 5.7.0`, `@simulation`, `@engine`, and `@napi` (`derivean.node`) with mise-pinned `LLVM 23.1.5` (`-ffp-contract=on -mavx2 -mfma`, static `/MT` CRT, delay-loaded `node.exe`, `KERNEL32.dll` only). On a native Windows host, `mise -C @napi run build-win` runs `build-win-native` instead.
 
 The C++ sources use no `std::filesystem`, POSIX threads or other POSIX calls outside the two diagnostics above; standard threads, atomics and `std::chrono` are the same on both platforms. `long` is 32 bits on Windows and 64 on macOS; the simulation uses it only for counters far below 2³¹.
 
