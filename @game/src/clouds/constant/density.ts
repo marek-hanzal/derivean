@@ -112,7 +112,7 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   let alongCoord = dot(p.xz, wind) / (effSize * ${literal(StreakStretch)});
   let acrossCoord = dot(p.xz, across) / effSize;
   // Physical vertical wind shear (fallstreaks): falling ice crystals trail gently behind the faster upper head.
-  let shearAlong = (h - 0.5) * 0.24 * effStreak;
+  let shearAlong = (h - 0.5) * 0.20 * effStreak;
   let drawn = vec2f(alongCoord + shearAlong, acrossCoord) + effDrift.zw;
   // Natural 3D cauliflower proportions (0.76 vertical scale avoids tall streaky vertical barcode walls!).
   let upright = mix(1.0, 0.76, billow);
@@ -122,18 +122,32 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   // c.steer guarantees zero seams) breaks periodic lattice rows of SmallRepeats towards the horizon!
   let midCoord = vec3f(broad.x * 3.0 - broad.z * 2.0 + 0.17, broad.y * 3.6 + 0.31, broad.x * 2.0 + broad.z * 3.0 + 0.53);
   let mid = textureSampleLevel(shapes, repeat, midCoord, 0.0).rgb;
-  // Combined broad + rotated mid-scale warp breaks periodic cumulus rows while keeping cirrus strands smooth.
+  // Combined broad + rotated mid-scale warp breaks periodic cumulus rows and gives cirrus gentle cross-wind meander.
+  // Never mix(plain, drawn, effStreak) in UV space: blending unrotated and rotated/scaled coordinates collapses the
+  // Jacobian (det -> 0) under westward/southward winds and smears textures across effStreak cell gradients!
   let warpField = (wide.rg - 0.5) * 0.52 + (mid.rg - 0.5) * 0.44;
-  let warpAmp = mix(vec2f(1.0, 1.0), vec2f(0.42, 0.32), effStreak);
-  let placed = mix(plain, drawn, effStreak) + warpField * warpAmp;
+  let plainPos = plain + warpField;
+  let drawnPos = drawn + warpField * vec2f(0.38, 0.58);
   // On the far horizon (> 24 km), low-pass filter sub-Nyquist small puffs into the aperiodic rotated mid+wide field
   // (and skip the 3D narrow fetch completely past 58 km!).
   let farBase = clamp((mix(wide, mid, 0.58) - 0.5) * 1.32 + 0.5, vec3f(0.0), vec3f(1.0));
   var narrow = farBase;
   if (farFilter < 0.995) {
-    let rawNarrow = textureSampleLevel(shapes, repeat, vec3f(placed.x, y / effSize * upright, placed.y), 0.0).rgb;
+    let sampleY = y / effSize * upright;
+    var rawNarrow = farBase;
+    if (effStreak < 0.01) {
+      rawNarrow = textureSampleLevel(shapes, repeat, vec3f(plainPos.x, sampleY, plainPos.y), 0.0).rgb;
+    } else if (effStreak > 0.99) {
+      rawNarrow = textureSampleLevel(shapes, repeat, vec3f(drawnPos.x, sampleY, drawnPos.y), 0.0).rgb;
+    } else {
+      // Value-space variance-preserving blend between the two clean, non-singular coordinate frames.
+      let nPlain = textureSampleLevel(shapes, repeat, vec3f(plainPos.x, sampleY, plainPos.y), 0.0).rgb;
+      let nDrawn = textureSampleLevel(shapes, repeat, vec3f(drawnPos.x, sampleY, drawnPos.y), 0.0).rgb;
+      let sNorm = 1.0 / sqrt(effStreak * effStreak + (1.0 - effStreak) * (1.0 - effStreak));
+      rawNarrow = clamp((mix(nPlain, nDrawn, effStreak) - 0.5) * sNorm + 0.5, vec3f(0.0), vec3f(1.0));
+    }
     // Variance-preserving blend with rotated mid-scale prevents identical clouds repeating in perspective rows.
-    let midShare = mix(0.30, 0.12, effStreak);
+    let midShare = mix(0.30, 0.14, effStreak);
     let midNorm = 0.96 / sqrt(midShare * midShare + (1.0 - midShare) * (1.0 - midShare));
     let aperiodic = clamp((mix(rawNarrow, mid, midShare) - 0.5) * midNorm + 0.5, vec3f(0.0), vec3f(1.0));
     if (farFilter > 0.005) {
@@ -170,13 +184,15 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   var worn = 0.5;
   if (detailFade > 0.005) {
     let curl = vec3f(wind.x, 0.0, wind.y) * (h * 0.14 * (0.35 + 0.65 * effStreak));
-    let dCoord = (vec3f(placed.x, y / effSize, placed.y) + curl) * (effSize / ${literal(DetailRepeat)});
+    // Sample isotropic world-advected Worley wisps (same wind velocity as drawnPos, zero UV-shear distortion) so
+    // wind-elongated cirrus bands break up into feathery, translucent filaments instead of stiff parallel streaks.
+    let dCoord = (vec3f(plainPos.x, y / effSize, plainPos.y) + curl) * (effSize / ${literal(DetailRepeat)});
     let w1 = textureSampleLevel(details, repeat, dCoord, 0.0).rgb;
     var erode = mix(1.0 - w1.r, 1.0 - w1.g, 0.35 + 0.35 * effStreak);
     if (microFade > 0.005) {
-      // Gently rotated 2nd octave breaks combed parallel fibres into feathery, translucent ice wisps.
+      // Pure 20° rotated 2nd octave breaks periodicity without ever blending UV frames across effStreak!
       let r2 = vec2f(dCoord.x * 0.94 - dCoord.z * 0.34, dCoord.x * 0.34 + dCoord.z * 0.94);
-      let dCoord2 = mix(dCoord * 2.25, vec3f(r2.x * 1.65, dCoord.y * 2.1, r2.y * 2.35), effStreak) + vec3f(0.37, 0.19, 0.61);
+      let dCoord2 = vec3f(r2.x * 2.15, dCoord.y * 2.15, r2.y * 2.15) + vec3f(0.37, 0.19, 0.61);
       let w2 = textureSampleLevel(details, repeat, dCoord2, 0.0).rg;
       let erode2 = 1.0 - mix(w2.r, w2.g, 0.45);
       erode = mix(erode, erode * 0.64 + erode2 * 0.36, microFade);

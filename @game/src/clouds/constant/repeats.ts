@@ -4,5 +4,5 @@
 export const BroadRepeat = 42000;
 export const SmallRepeats = [4800, 3600, 2600] as const;
 export const DetailRepeat = 420;
-// Natural jet-stream elongation for feathery cirrus wisps & fallstreaks.
-export const StreakStretch = 3.2;
+// Natural jet-stream elongation for feathery cirrus wisps & fallstreaks (kept moderate so bands curve organically).
+export const StreakStretch = 2.3;
