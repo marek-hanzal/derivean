@@ -52,6 +52,19 @@ const Markup = `
         <button type="button" class="map-chip map-toggle" data-toggle="unlit" aria-pressed="false"><kbd>F</kbd><span>Unlit</span></button>
       </div>
     </section>
+    <section class="map-clock map-panel" aria-label="Local time">
+      <div class="map-clock-head">
+        <h2>LOCAL TIME</h2>
+        <span data-map="clockDate"></span>
+      </div>
+      <div class="clock-dial-wrap">
+        <div class="clock-dial" data-map="clockDial" role="slider" aria-label="Local solar hour" aria-valuemin="0" aria-valuemax="23" tabindex="0"></div>
+        <div class="clock-controls">
+          <div class="choices" data-map="clockRates" role="group" aria-label="Clock rate"></div>
+          <div class="choices" data-map="clockSkips" role="group" aria-label="Skip ahead"></div>
+        </div>
+      </div>
+    </section>
   </aside>
   <div class="map-menu-hint menu-only">Click planet to land · Drag to rotate · Scroll to zoom</div>
   <footer class="map-foot map-only">
@@ -93,6 +106,10 @@ export function buildMapChrome(root: HTMLElement) {
     legendHint: part("legendHint"),
     lensButtons: Array.from(root.querySelectorAll<HTMLButtonElement>("[data-lens]")),
     toggleButtons: Array.from(root.querySelectorAll<HTMLButtonElement>("[data-toggle]")),
+    clockDial: part("clockDial"),
+    clockDate: part("clockDate"),
+    clockRates: part("clockRates"),
+    clockSkips: part("clockSkips"),
   };
 }
 

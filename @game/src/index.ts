@@ -165,7 +165,9 @@ function compose() {
     if (uiMode === "play" && !controls.locked()) requestLockWithRetry();
   });
 
+  const clock = createWorldClock();
   const map = createWorldMap(select(document, "#map"), {
+    clock,
     canEnter: () => enterable && !broken,
     device: () => scene.device,
     onTeleport: () => applyMode("play"),
@@ -174,7 +176,6 @@ function compose() {
     },
   });
 
-  const clock = createWorldClock();
   const clockPanel = createClockPanel(menu, hudRoot, clock);
   const session = createWorldSession(cubeWorlds(window.derivean), scene, metrics, clock, {
     starting(options) {

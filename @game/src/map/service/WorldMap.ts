@@ -4,6 +4,8 @@
 /// <reference types="@webgpu/types" />
 import type { Frame, GlobalStormMarker, GlobalWeatherMap, Point, WorldInfo } from "../../../contract/GameBridge";
 import { readClock } from "../../calendar/fn/readClock";
+import { createClockControls } from "../../calendar/service/ClockPanel";
+import type { WorldClock } from "../../calendar/service/WorldClock";
 import type { Pilot } from "../../control/type/Pilot";
 import { worldName } from "../../hud/fn/worldName";
 import { distance, metres } from "../../units/fn/length";
@@ -21,6 +23,7 @@ import { createGlobeSurface, type GlobeSurface } from "./GlobeSurface";
 export type GlobeMode = "closed" | "menu" | "map";
 
 export interface MapHost {
+  clock: WorldClock;
   canEnter(): boolean;
   device(): GPUDevice | undefined;
   onTeleport(): void;
@@ -173,6 +176,12 @@ function playerUnit(frame: Frame): Point {
 // in-game M globe map (`mode = "map"`). Single-clicking any point on the planet teleports straight there and plays.
 export function createWorldMap(root: HTMLElement, host: MapHost) {
   const chrome = buildMapChrome(root);
+  const mapClock = createClockControls({
+    dial: chrome.clockDial,
+    date: chrome.clockDate,
+    rates: chrome.clockRates,
+    skips: chrome.clockSkips,
+  }, host.clock);
   let drawing: { device: GPUDevice; surface: GlobeSurface; loadedWorld?: WorldInfo } | undefined;
   let lookup: { world: WorldInfo; table: GlobeLookup } | undefined;
   const unusable = new WeakSet<GPUDevice>();
@@ -599,9 +608,12 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
         }
       }
 
-      if (mode === "map" && time - texted >= TextMs) {
-        texted = time;
-        write(world, frame);
+      if (mode === "map") {
+        mapClock.paint(frame);
+        if (time - texted >= TextMs) {
+          texted = time;
+          write(world, frame);
+        }
       }
     },
     steer: (pilot: Pilot) => waitingPilot(pilot, () => mode === "map" || travelSphere !== null, () => {

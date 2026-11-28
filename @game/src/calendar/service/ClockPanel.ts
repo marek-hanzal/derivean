@@ -52,14 +52,17 @@ function buildDialSvg(): string {
   `;
 }
 
-// The clock's face in the HUD and its interactive 24-hour analog solar dial + rate/skip controls in the menu.
+export interface ClockControlElements {
+  dial: HTMLElement;
+  date: HTMLElement;
+  rates: HTMLElement;
+  skips: HTMLElement;
+}
+
+// Mounts an interactive 24-hour analog solar dial + rate/skip controls bound to the shared WorldClock.
 // Dragging or clicking the dial rotates the planet's solar hour smoothly at the player's standing location.
-export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: WorldClock) {
-  const rates = select(menu, "#clock-rates");
-  const skips = select(menu, "#clock-skips");
-  const face = select(hud, "#clock");
-  const date = select(menu, "#clock-date");
-  const dial = select(menu, "#clock-dial");
+export function createClockControls(els: ClockControlElements, clock: WorldClock) {
+  const { dial, date, rates, skips } = els;
 
   dial.innerHTML = buildDialSvg();
   const hand = dial.querySelector<SVGLineElement>('[data-dial="hand"]')!;
@@ -146,6 +149,30 @@ export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: Wor
   button(skips, "+1 season", () => clock.skip(SeasonSeconds));
 
   return {
+    paint(frame: Frame) {
+      const text = `${readClock(frame.calendar)} · ${readRate(clock.rate)}`;
+      if (date.textContent !== text) date.textContent = text;
+      for (const { rate, made } of rateButtons) made.setAttribute("aria-pressed", String(rate === clock.rate));
+      if (!dragging) {
+        currentHour = localSolarHour(frame);
+        renderDial(currentHour);
+      }
+      return text;
+    },
+  };
+}
+
+// The clock's face in the HUD and its interactive 24-hour analog solar dial + rate/skip controls in the menu.
+export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: WorldClock) {
+  const face = select(hud, "#clock");
+  const controls = createClockControls({
+    dial: select(menu, "#clock-dial"),
+    date: select(menu, "#clock-date"),
+    rates: select(menu, "#clock-rates"),
+    skips: select(menu, "#clock-skips"),
+  }, clock);
+
+  return {
     press(code: string) {
       if (code === "KeyP") clock.toggle();
       else if (code === "Comma") clock.shift(-1);
@@ -156,13 +183,8 @@ export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: Wor
       return true;
     },
     paint(frame: Frame) {
-      const text = `${readClock(frame.calendar)} · ${readRate(clock.rate)}`;
-      if (face.textContent !== text) face.textContent = date.textContent = text;
-      for (const { rate, made } of rateButtons) made.setAttribute("aria-pressed", String(rate === clock.rate));
-      if (!dragging) {
-        currentHour = localSolarHour(frame);
-        renderDial(currentHour);
-      }
+      const text = controls.paint(frame);
+      if (face.textContent !== text) face.textContent = text;
     },
   };
 }
