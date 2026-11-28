@@ -204,7 +204,8 @@ export function createCloudPass(
 
   const resolve = new NodeMaterial();
   resolve.fragmentNode = resolveNode({
-    at: uv(), direction: direction(uv()), marched: marchedNode, remembered: rememberedNode, linear: sampler(marchedNode), pastClip,
+    at: uv(), direction: direction(uv()), marched: marchedNode, remembered: rememberedNode, linear: sampler(marchedNode),
+    depthTex: depthNode, fullSize, near, far, pastClip,
     pastMoved, eye: clouds.eye, datum: clouds.datum, range0: clouds.ranges[0], range1: clouds.ranges[1], range2: clouds.ranges[2],
     texel, persistence,
   });

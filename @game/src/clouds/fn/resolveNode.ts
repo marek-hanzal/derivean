@@ -2,10 +2,11 @@ import { wgslFn } from "three/tsl";
 
 // Blends this frame's noisy march into the picture built up over the frames before. Each pixel looks up where its
 // cloud was on screen last frame, taking the cloud to sit where its ray first meets a band; what it finds is kept
-// only as far as this frame's neighbourhood allows, which is what stops trails. Full-grid marching every frame
-// avoids 30 Hz checkerboard flicker on thin cirrus wisps during camera motion.
+// only as far as this frame's depth-consistent neighbourhood allows, which stops trails without creating bright
+// disocclusion halos along terrain/sky cliff silhouettes or adding grain to open-sky cumulus clouds.
 export const resolveNode = wgslFn(`
 fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembered: texture_2d<f32>, linear: sampler,
+    depthTex: texture_depth_2d, fullSize: vec2f, near: f32, far: f32,
     pastClip: mat4x4f, pastMoved: vec4f, eye: vec3f, datum: f32, range0: vec4f, range1: vec4f, range2: vec4f,
     texel: vec2f, persistence: f32) -> vec4f {
   let now = textureSampleLevel(marched, linear, at, 0.0);
@@ -29,23 +30,49 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   let parallax = select(1000.0, length((past - unmoved - vec2f(0.5)) / texel), clip.w > 0.0 && turned.w > 0.0);
   let fast = smoothstep(1.0, 4.0, parallax);
 
+  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let dNow = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
+  let zNow = select((near * far) / max(dNow * (far - near) + near, 1e-6), far, dNow <= 1e-7);
+  let logNow = log2(max(zNow, 0.1));
+
   var least = now;
   var most = now;
+  var onSilhouette = false;
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       if (x == 0 && y == 0) { continue; }
-      let beside = textureSampleLevel(marched, linear, at + vec2f(f32(x), f32(y)) * texel, 0.0);
+      let nUv = clamp(at + vec2f(f32(x), f32(y)) * texel, vec2f(0.001), vec2f(0.999));
+      let dN = textureLoad(depthTex, clamp(vec2i(nUv * fullSize), vec2i(0), maxPix), 0);
+      let zN = select((near * far) / max(dN * (far - near) + near, 1e-6), far, dN <= 1e-7);
+      // Never expand the clamp box across real terrain/sky depth silhouettes (keeps open-sky clouds 100% smooth!).
+      if (abs(log2(max(zN, 0.1)) - logNow) > 0.35) {
+        onSilhouette = true;
+        continue;
+      }
+      let beside = textureSampleLevel(marched, linear, nUv, 0.0);
       least = min(least, beside);
       most = max(most, beside);
     }
   }
+
+  let dPast = textureLoad(depthTex, clamp(vec2i(past * fullSize), vec2i(0), maxPix), 0);
+  let zPast = select((near * far) / max(dPast * (far - near) + near, 1e-6), far, dPast <= 1e-7);
+  let crossedDepth = abs(log2(max(zPast, 0.1)) - logNow) > 0.35;
+
   // Scale RGB slack with local cloud radiance so dark night skies never ghost bright lightning flash rectangles
   // across viewport borders when turning the camera, while keeping transmittance (alpha) smooth!
   let peakLum = max(max(most.r, max(most.g, most.b)), 0.004);
-  let baseSlack = mix(0.06, 0.01, fast);
-  let rgbSlack = peakLum * mix(0.08, 0.015, fast);
+  let edgeTight = select(1.0, 0.15, onSilhouette || crossedDepth);
+  let baseSlack = mix(0.06, 0.01, fast) * edgeTight;
+  let rgbSlack = peakLum * mix(0.08, 0.015, fast) * edgeTight;
   let slack = (most - least) * mix(0.75, 0.25, fast) + vec4f(rgbSlack, rgbSlack, rgbSlack, baseSlack);
-  let before = clamp(textureSampleLevel(remembered, linear, past, 0.0), least - slack, most + slack);
-  return mix(now, before, persistence);
+  let rawBefore = textureSampleLevel(remembered, linear, past, 0.0);
+  var effPersistence = persistence;
+  if (onSilhouette || crossedDepth) {
+    let disoccluded = smoothstep(0.05, 0.20, abs(rawBefore.a - now.a));
+    effPersistence *= (1.0 - disoccluded);
+  }
+  let before = clamp(rawBefore, least - slack, most + slack);
+  return mix(now, before, effPersistence);
 }
 `);
