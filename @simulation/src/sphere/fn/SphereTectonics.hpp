@@ -9,7 +9,9 @@ namespace derivean::sim {
 
 class Workers;
 
-// Exact SO(3) rigid-plate rotation helpers on S².
+// Isotropic sampling & SO(3) rigid-plate rotation helpers on S² (implemented in SphereShape.cpp).
+Vec3 fibonacciDir(int idx, int total);
+void tangentBasis(Vec3 axis, Vec3& north, Vec3& east);
 Vec3 mulMat(const Mat3& m, Vec3 v);
 Vec3 mulMatT(const Mat3& m, Vec3 v);
 Mat3 composeMat(const Mat3& a, const Mat3& b);
@@ -24,8 +26,7 @@ double evalBlockBasin(const CrustBlock& block, Vec3 u0);
 // Projects continental thermal blanketing & cold margin cooling onto the spectral mantle grid.
 void projectTectonicFeedbackToMantle(const SpherePlanet& planet,
                                      std::vector<double>& blanketing,
-                                     std::vector<double>& slabCooling,
-                                     std::vector<double>& torque);
+                                     std::vector<double>& slabCooling);
 
 // Advances Lagrangian brittle continental blocks, supercontinent rifting, rigid Euler-pole drift,
 // continental collisions and emergent hotspot/subduction arcs by `dtYears`.

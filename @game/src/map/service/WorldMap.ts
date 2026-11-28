@@ -1,5 +1,7 @@
+// Cohesive interactive 3D planet globe map controller (~320 lines): owns orbital camera state,
+// pointer drag/wheel/Shift+Click S² teleport input, hover telemetry readout and WebGPU globe surface lifecycle.
 /// <reference types="@webgpu/types" />
-import type { Frame, GameBridge, Point, WorldInfo } from "../../../contract/GameBridge";
+import type { Frame, Point, WorldInfo } from "../../../contract/GameBridge";
 import { readClock } from "../../calendar/fn/readClock";
 import type { Pilot } from "../../control/type/Pilot";
 import { worldName } from "../../hud/fn/worldName";
@@ -43,7 +45,7 @@ function playerUnit(frame: Frame): Point {
 
 // Interactive 3D planet globe map: opened/closed with M, rotates smoothly across all latitudes & longitudes,
 // zooms from full orbital view down to regional inspection, and Shift+Click teleports cleanly anywhere on S².
-export function createWorldMap(root: HTMLElement, _bridge: Pick<GameBridge, "chart">, host: MapHost) {
+export function createWorldMap(root: HTMLElement, host: MapHost) {
   const chrome = buildMapChrome(root);
   let drawing: { device: GPUDevice; surface: GlobeSurface; loadedWorld?: WorldInfo } | undefined;
   let lookup: { world: WorldInfo; table: GlobeLookup } | undefined;

@@ -148,11 +148,22 @@ void checkSphereWorld() {
     meanSpeed /= double(world.planet.velocity.size());
     expect(meanSpeed > 0.005 && meanSpeed < 0.25, "emergent viscoplastic plate speeds are Earth-like (0.5..25 cm/yr)", meanSpeed * 100.0);
 
-    // 3. Verify continuous physical laws keep running seamlessly past 4.6 Ga!
+    // 3. Verify continuous physical laws keep running across multiple live geological steps without
+    //    mutating immutable snapshots (value semantics) or draining continental felsic mass into sediment!
+    const double origRot00 = world.planet.tectonics.blocks.empty() ? 1.0 : world.planet.tectonics.blocks[0].rot.r0.x;
     SpherePlanet liveCopy = world.planet;
-    const bool stepped = stepSpherePlanet(liveCopy, 20.0e6);
-    expect(stepped && liveCopy.time > world.planet.time && budgetError(liveCopy) < 1e-12,
-           "stepSpherePlanet continues geological evolution seamlessly with closed budget");
+    bool allStepped = true;
+    for (int step = 0; step < 5; ++step) allStepped = allStepped && stepSpherePlanet(liveCopy, 40.0e6);
+    const double postRot00 = world.planet.tectonics.blocks.empty() ? 1.0 : world.planet.tectonics.blocks[0].rot.r0.x;
+    double liveLandArea = 0;
+    for (int32_t c = 0; c < liveCopy.grid->cells; ++c) {
+        if (double(liveCopy.elevation[size_t(c)]) >= liveCopy.seaLevel) liveLandArea += liveCopy.grid->area[size_t(c)];
+    }
+    const double liveLandShare = liveLandArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && budgetError(liveCopy) < 1e-12
+               && liveLandShare > 0.15 && origRot00 == postRot00,
+           "multi-step stepSpherePlanet preserves immutable copy isolation, closed budget and stable land share",
+           liveLandShare, budgetError(liveCopy));
 
     // Check ocean volume closure.
     const IcoGrid& grid = *world.planet.grid;

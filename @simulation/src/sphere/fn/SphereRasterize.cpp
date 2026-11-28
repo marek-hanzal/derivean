@@ -94,7 +94,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     const double moltenBase = std::clamp((planet.surfaceKelvin - 920.0) / 550.0, 0.0, 1.0);
 
     // Molten Hadean (before ocean condensation / craton nucleation): pure glowing magma ocean + convecting mantle.
-    if (!planet.tectonics || !planet.tectonics->nucleated || !hasOcean) {
+    if (!planet.tectonics.nucleated || !hasOcean) {
         for (size_t i = 0; i < n; ++i) {
             const MantleSample ms = sampleMantleAt(planet.mantle, grid.centre[i]);
             planet.mantleTemp[i] = float(ms.temp);
@@ -103,13 +103,14 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
             planet.strainRate[i] = float(std::abs(ms.divergence) + std::abs(ms.vorticity));
             planet.viscosity[i] = 1.0f;
             planet.magmaShare[i] = float(std::clamp(moltenBase + 0.15, 0.0, 1.0));
+            planet.meltTime[i] = float(planet.time);
             planet.basement[i] = Basement::Primordial;
             planet.felsic[i] = 0.0;
         }
         return;
     }
 
-    const SphereTectonics& tec = *planet.tectonics;
+    const SphereTectonics& tec = planet.tectonics;
     const size_t nBlocks = tec.blocks.size();
     std::vector<Vec3> worldCenter(nBlocks);
     std::vector<double> cosBound(nBlocks);
@@ -282,6 +283,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
             hfRaw[i] = std::clamp(hf * diffMaturity, 0.0, MaxOrogenFelsic);
             hbRaw[i] = std::clamp(hb, 2500.0, 32000.0);
             planet.crustAge[i] = float(ageYr);
+            planet.meltTime[i] = float(std::max(0.0, planet.time - ageYr));
             planet.velocity[i] = vel - u * dot(vel, u);
             planet.divergence[i] = float(div);
             planet.strainRate[i] = float(strain);
@@ -294,15 +296,17 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     if (workers && nCells >= 4096) workers->parallelFor(nCells, body, 4096);
     else body(0, nCells);
 
-    // Strictly close the finite felsic & basalt planetary mass ledger (budgetError < 1e-13 exact!).
-    double rawFelsicVol = 0.0, rawBasaltVol = 0.0, existingSed = 0.0;
+    // Recycle prior Eulerian sediment back into the finite felsic budget before re-projecting drifted plates
+    // (prevents stranded ocean deltas and runaway felsic depletion across repeated live `stepSpherePlanet` calls).
+    planet.sediment.assign(n, 0.0);
+
+    // Strictly close the finite felsic & basalt planetary mass ledger (budgetError < 1e-13 exact).
+    double rawFelsicVol = 0.0, rawBasaltVol = 0.0;
     for (size_t i = 0; i < n; ++i) {
         rawFelsicVol += hfRaw[i] * grid.area[i];
         rawBasaltVol += hbRaw[i] * grid.area[i];
-        existingSed += planet.sediment[i];
     }
-    const double availFelsic = std::max(0.0, planet.ledger.initialFelsic - existingSed);
-    const double targetFelsic = std::min(availFelsic, rawFelsicVol);
+    const double targetFelsic = std::min(planet.ledger.initialFelsic, rawFelsicVol);
     const double fScale = rawFelsicVol > 1.0 ? targetFelsic / rawFelsicVol : 0.0;
     const double targetBasalt = std::min(planet.ledger.initialBasalt * 0.85, rawBasaltVol);
     const double bScale = rawBasaltVol > 1.0 ? targetBasalt / rawBasaltVol : 0.0;
@@ -314,7 +318,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
         placedF += planet.felsic[i];
         placedB += planet.basalt[i];
     }
-    planet.ledger.interiorFelsic = std::max(0.0, planet.ledger.initialFelsic - placedF - existingSed);
+    planet.ledger.interiorFelsic = std::max(0.0, planet.ledger.initialFelsic - placedF);
     planet.ledger.interiorBasalt = std::max(0.0, planet.ledger.initialBasalt - placedB);
     planet.ledger.differentiated = placedF;
     planet.ledger.erupted = placedB;

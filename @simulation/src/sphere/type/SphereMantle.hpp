@@ -8,7 +8,7 @@
 namespace derivean::sim {
 
 // Self-consistent spherical mantle convection state (Rayleigh-Bénard poloidal upwellings/downwellings
-// + Coriolis & viscosity-gradient toroidal vortices, van Heck & Tackley 2008).
+// + Coriolis toroidal vortices driving basal torque on rigid spherical plates).
 struct SphereMantle {
     SpectralBasis basis;
     std::vector<double> temp;         // K, mantle thermal anomaly θ on Gauss-Legendre grid

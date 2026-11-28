@@ -1,7 +1,7 @@
 // WGSL shaders for the interactive 3D planet globe map:
 // 1. Space background with starfield and atmospheric / volcanic limb glow.
-// 2. Relief-displaced icosahedral planet mesh with topographic hillshade, day/night lighting,
-//    incandescent magma glow, ocean specular glint, coastline edge, and 15° lat/lon graticule.
+// 2. Relief-displaced icosahedral planet mesh with glare-free topographic hillshade,
+//    incandescent magma glow, contour lines, submerged shelf preview, and 15° lat/lon graticule.
 
 export const GlobeUniformBytes = 144;
 
@@ -49,7 +49,7 @@ fn starHash(p: vec2f) -> f32 {
   let cell = floor(starUv);
   let local = fract(starUv) - 0.5;
   let h = starHash(cell);
-  let star = select(0.0, smoothstep(0.18, 0.0, length(local)) * (0.35 + 0.65 * fract(h * 19.3)), h > 0.986);
+  let star = select(0.0, (1.0 - smoothstep(0.0, 0.18, length(local))) * (0.35 + 0.65 * fract(h * 19.3)), h > 0.986);
 
   let sunSide = smoothstep(-0.35, 0.65, dot(ray, u.sun.xyz));
   let earthGlow = vec3f(0.18, 0.48, 0.96);
@@ -110,7 +110,8 @@ fn contourLine(value: f32, stepSize: f32, widthPx: f32) -> f32 {
   let isWater = select(1.0 - smoothstep(-35.0, 25.0, aboveSea), 0.0, isHadean);
 
   let sphereN = normalize(in.unitDir);
-  let flatN = normalize(cross(dpdx(in.worldPos), dpdy(in.worldPos)));
+  let rawD = cross(dpdx(in.worldPos), dpdy(in.worldPos));
+  let flatN = select(sphereN, normalize(rawD), dot(rawD, rawD) > 1e-12);
   let slopeN = select(-flatN, flatN, dot(flatN, sphereN) >= 0.0);
   let normal = normalize(mix(sphereN, slopeN, mix(0.68, 0.05, isWater)));
 
@@ -151,18 +152,21 @@ fn contourLine(value: f32, stepSize: f32, widthPx: f32) -> f32 {
   let rimColor = mix(vec3f(0.24, 0.55, 0.98), vec3f(0.96, 0.38, 0.12), u.up.w);
   let rim = rimColor * fresnel * 0.55;
 
-  // Anti-aliased elevation contour lines (vrstevnice): 500 m minor & 2000 m major on land, 1500 m isobaths under sea.
+  // Anti-aliased elevation contour lines: 500 m minor & 2000 m major on land, 1500 m isobaths under sea.
   let landMinor = contourLine(aboveSea, 500.0, 1.05) * (1.0 - isWater) * select(1.0, 0.5, isHadean);
   let landMajor = contourLine(aboveSea, 2000.0, 1.35) * (1.0 - isWater);
   let seaIsobath = contourLine(depth, 1500.0, 1.0) * isWater * select(1.0, 0.0, isHadean);
 
-  // Crisp 15° lat/lon graticule lines with equator emphasis.
+  // Crisp 15° lat/lon graticule lines with equator emphasis and antimeridian-safe derivative.
   let latDeg = degrees(asin(clamp(sphereN.z, -1.0, 1.0)));
   let lonDeg = degrees(atan2(sphereN.y, sphereN.x));
+  let lonShift = degrees(atan2(-sphereN.y, -sphereN.x));
   let latStep = abs(fract(latDeg / 15.0 + 0.5) - 0.5) * 15.0;
   let lonStep = abs(fract(lonDeg / 15.0 + 0.5) - 0.5) * 15.0;
-  let latLine = 1.0 - smoothstep(0.0, max(0.08, fwidth(latDeg) * 1.2), latStep);
-  let lonLine = 1.0 - smoothstep(0.0, max(0.08, fwidth(lonDeg) * 1.2), lonStep);
+  let latFw = max(0.08, fwidth(latDeg) * 1.2);
+  let lonFw = max(0.08, min(fwidth(lonDeg), fwidth(lonShift)) * 1.2);
+  let latLine = 1.0 - smoothstep(0.0, latFw, latStep);
+  let lonLine = 1.0 - smoothstep(0.0, lonFw, lonStep);
   let majorEq = 1.0 - smoothstep(0.0, max(0.12, fwidth(latDeg) * 1.6), abs(latDeg));
   let gridAlpha = max(max(latLine, lonLine) * 0.10, majorEq * 0.18);
 

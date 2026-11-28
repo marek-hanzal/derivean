@@ -1,4 +1,4 @@
-// Cohesive surface isostasy, Priority-Flood fluvial erosion, sea-level volume closure & upwind climate (~322 lines).
+// Cohesive surface isostasy, Priority-Flood fluvial erosion, sea-level volume closure & upwind climate (~285 lines).
 #include "sphere/fn/SphereSurface.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -21,8 +21,6 @@ constexpr double BasaltDensity = 2990.0;      // kg/m³ oceanic basalt/gabbro
 constexpr double FelsicDensity = 2835.0;      // kg/m³ whole-crust continental average (Christensen & Mooney 1995)
 constexpr double SedimentDensity = 2550.0;    // kg/m³
 constexpr double ReferenceDatum = -5800.0;    // m baseline reference depth
-constexpr double SpreadStart = 26500.0;       // m craton/orogen gravitational spreading onset (Molnar & Lyon-Caen 1988)
-constexpr double SpreadRange = 12000.0;
 
 } // namespace
 
@@ -53,29 +51,6 @@ void updateSphereElevation(SpherePlanet& planet) {
         const double dynTopo = 1.8 * double(planet.mantleTemp[i]);
 
         planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence - trench + dynTopo);
-    }
-}
-
-void spreadSphereCrust(SpherePlanet& planet, double dtYears) {
-    const IcoGrid& grid = *planet.grid;
-    const size_t n = size_t(grid.cells);
-    const double rate = std::clamp(dtYears / (22.0 * Myr), 0.0, 1.0);
-    std::vector<double> df(n, 0.0);
-    for (int pass = 0; pass < 6; ++pass) {
-        std::fill(df.begin(), df.end(), 0.0);
-        for (const IcoEdge& e : grid.edges) {
-            const size_t il = size_t(e.left), ir = size_t(e.right);
-            const double fl = planet.felsic[il] / grid.area[il];
-            const double fr = planet.felsic[ir] / grid.area[ir];
-            const double ex = std::clamp((std::max(fl, fr) - SpreadStart) / SpreadRange, 0.0, 1.0);
-            if (ex <= 0.0) continue;
-            const double minArea = std::min(grid.area[il], grid.area[ir]);
-            const double flux = 0.55 * rate * ex * std::min(e.weight * minArea, 0.25 * minArea) * (fl - fr);
-            const double clamped = flux > 0 ? std::min(flux, 0.14 * planet.felsic[il]) : -std::min(-flux, 0.14 * planet.felsic[ir]);
-            df[il] -= clamped;
-            df[ir] += clamped;
-        }
-        for (size_t i = 0; i < n; ++i) planet.felsic[i] = std::max(0.0, planet.felsic[i] + df[i]);
     }
 }
 
@@ -148,17 +123,6 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
             continue;
         }
         const size_t j = size_t(dn);
-        if (planet.elevation[i] <= sea) {
-            // River meets ocean: deposit sediment load onto continental shelf / submarine delta fan.
-            if (sedLoad[i] > 0.0) {
-                const double settle = 0.75 * sedLoad[i];
-                planet.sediment[i] += settle;
-                planet.ledger.deposited += settle;
-                sedLoad[j] += sedLoad[i] - settle;
-            }
-            continue;
-        }
-
         const double drop = std::max(0.0, double(planet.elevation[i]) - std::max(double(sea), double(planet.elevation[j])));
         const double dist = std::max(1e3, length(grid.centre[j] - grid.centre[i]) * PlanetRadius);
         const double slope = drop / dist;
@@ -212,7 +176,7 @@ void finalizeSphereClimate(SpherePlanet& planet) {
         const double lavaBoost = double(planet.magmaShare[i]) * 950.0;
 
         // Trace 10 upwind steps (~240 km/step = ~2,400 km fetch) to compute real ocean moisture, continentality
-        // and orographic mountain rain shadows (zero horizontal "izolačka" desert bands!).
+        // and orographic mountain rain shadows (preventing artificial zonal desert bands).
         double oceanFetch = 0.0;
         double maxUpwindAlt = 0.0;
         double landDistKm = 0.0;

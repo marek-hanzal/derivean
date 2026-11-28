@@ -1,4 +1,4 @@
-// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~258 lines).
+// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~288 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "astronomy/fn/Sky.hpp"

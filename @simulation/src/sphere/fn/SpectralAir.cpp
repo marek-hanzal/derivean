@@ -1,4 +1,4 @@
-// Cohesive pure spectral Y_lm atmosphere integrator and spherical field sampler (~285 lines).
+// Cohesive pure spectral Y_lm atmosphere integrator and spherical field sampler (~322 lines).
 #include "sphere/fn/SpectralAir.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"

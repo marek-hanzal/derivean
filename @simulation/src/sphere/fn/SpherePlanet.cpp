@@ -35,9 +35,9 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Wor
     planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(planet.time));
     const bool hasOcean = planet.surfaceWater > 0.0;
 
-    std::vector<double> blanketing, slabCooling, torque;
-    projectTectonicFeedbackToMantle(planet, blanketing, slabCooling, torque);
-    stepSphereMantle(planet.mantle, blanketing, slabCooling, torque, planet.time, dtYears, hasOcean);
+    std::vector<double> blanketing, slabCooling, emptyTorque;
+    projectTectonicFeedbackToMantle(planet, blanketing, slabCooling);
+    stepSphereMantle(planet.mantle, blanketing, slabCooling, emptyTorque, planet.time, dtYears, hasOcean);
     stepSphereTectonics(planet, dtYears);
     if (rasterize) {
         rasterizeTectonicsToPlanet(planet, workers);
@@ -54,21 +54,28 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Wor
 bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
     if (dtYears <= 0.0) return false;
     planet.pendingYears += dtYears;
-    const double liveTime = planet.time + planet.pendingYears;
-    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
-    planet.mantle.dayHours = secondsPerDay / 3600.0;
-    planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
 
-    if (planet.pendingYears < LiveStepThreshold) return false;
+    if (planet.pendingYears < LiveStepThreshold) {
+        const double liveTime = planet.time + planet.pendingYears;
+        const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
+        planet.mantle.dayHours = secondsPerDay / 3600.0;
+        planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
+        return false;
+    }
     const double totalDt = planet.pendingYears;
     planet.pendingYears = 0.0;
     const int steps = std::max(1, int(std::ceil(totalDt / StepYears)));
     const double subDt = totalDt / double(steps);
     for (int s = 0; s < steps; ++s) runGeologicalStep(planet, subDt, s + 1 == steps, nullptr);
+    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(planet.time).siderealDay));
+    planet.mantle.dayHours = secondsPerDay / 3600.0;
+    planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
     solveSphereSeaLevel(planet);
     if (planet.surfaceWater > 0.0) {
-        erodeSphereSurface(planet, std::min(totalDt, 40.0 * Myr));
-        updateSphereElevation(planet);
+        for (int ep = 0; ep < 3; ++ep) {
+            erodeSphereSurface(planet, 45.0 * Myr);
+            updateSphereElevation(planet);
+        }
         solveSphereSeaLevel(planet);
     }
     finalizeSphereClimate(planet);
@@ -86,8 +93,8 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     // Primordial molten Earth (t = 0): zero felsic continents, uniform thin primordial mafic skin,
     // all finite felsic potential still undifferentiated inside the hot convecting magma mantle!
     planet.mantle = makeSphereMantle(seed, 0.0, 21);
-    planet.tectonics = std::make_shared<SphereTectonics>();
-    planet.tectonics->seed = seed;
+    planet.tectonics = SphereTectonics{};
+    planet.tectonics.seed = seed;
     planet.felsic.assign(n, 0.0);
     planet.basalt.assign(n, 0.0);
     planet.sediment.assign(n, 0.0);

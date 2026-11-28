@@ -1,13 +1,12 @@
-// Cohesive Lagrangian brittle-plate & terrane-accretion tectonics on S² (~630 lines).
+// Cohesive Lagrangian brittle-plate & terrane-accretion tectonics on S² (~562 lines; SO(3) & SDF math in SphereShape.cpp).
 // Zero Voronoi plates: molten Hadean cools into ocean basins and Archean craton shields assembled on
-// mantle downwellings; thermal blanketing propagates jagged brittle rifts with transform steps, cracking
-// supercontinents into rigid SO(3) Euler-pole plates whose broken coastlines match like a jigsaw puzzle
-// across opening oceans, build Andes/Himalayas on leading/colliding margins, and spawn volcanic island arcs.
+// mantle downwellings; thermal blanketing propagates jagged brittle rifts, cracking supercontinents
+// into rigid SO(3) Euler-pole plates whose coastlines match across opening oceans, build cordilleras
+// and collision sutures, and spawn volcanic island arcs & mantle-plume hotspot trails.
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Hash.hpp"
-#include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -21,29 +20,6 @@ namespace {
 
 constexpr double GoldenAngle = 2.39996322972865332;
 constexpr double MaxPlateOmega = 0.044 / PlanetRadius;   // ~4.4 cm/yr Earth plate speed ceiling
-
-Vec3 fibonacciDir(int idx, int total) {
-    const double z = 1.0 - 2.0 * (double(idx) + 0.5) / double(total);
-    const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
-    const double phi = GoldenAngle * double(idx);
-    return {r * std::cos(phi), r * std::sin(phi), z};
-}
-
-void tangentBasis(Vec3 axis, Vec3& north, Vec3& east) {
-    const Vec3 ref = std::abs(axis.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
-    north = normalized(cross(ref, axis));
-    east = cross(axis, north);
-}
-
-double smoothMax(double a, double b, double k) {
-    const double h = std::max(k - std::abs(a - b), 0.0) / k;
-    return std::max(a, b) + h * h * k * 0.25;
-}
-
-double smoothMin(double a, double b, double k) {
-    const double h = std::max(k - std::abs(a - b), 0.0) / k;
-    return std::min(a, b) - h * h * k * 0.25;
-}
 
 // Recomputes rest-frame centroid, tight bounding cap radius and sphere area fraction via Fibonacci sampling.
 void refreshBlockBounds(CrustBlock& b) {
@@ -75,9 +51,9 @@ void refreshBlockBounds(CrustBlock& b) {
     b.restBoundRad = std::min(std::numbers::pi, maxAng + 0.14);
 }
 
-// Nucleates Archean/Proterozoic supercontinent ("velká sušenka") + 1 outlying proto-continent on mantle downwellings.
+// Nucleates Archean/Proterozoic supercontinent + 1 outlying proto-continent on mantle downwellings.
 void nucleateSupercontinent(SpherePlanet& planet) {
-    SphereTectonics& tec = *planet.tectonics;
+    SphereTectonics& tec = planet.tectonics;
     tec.nucleated = true;
     const uint64_t s = stream(planet.seed, 0x50414e47);   // "PANG"
 
@@ -186,7 +162,7 @@ void nucleateSupercontinent(SpherePlanet& planet) {
 // Cracks `blocks[blockIdx]` along a jagged brittle fracture passing near the hottest underlying mantle plume,
 // creating exact jigsaw-matching daughter blocks A & B + recording their shared Mid-Ocean Ridge RiftSeam.
 bool crackBlockAlongRift(SpherePlanet& planet, size_t blockIdx, bool marginalMicro) {
-    SphereTectonics& tec = *planet.tectonics;
+    SphereTectonics& tec = planet.tectonics;
     const CrustBlock parent = tec.blocks[blockIdx];
     if (parent.areaFrac < (marginalMicro ? 0.028 : 0.065)) return false;
 
@@ -336,7 +312,7 @@ bool crackBlockAlongRift(SpherePlanet& planet, size_t blockIdx, bool marginalMic
 
 // Populates emergent oceanic volcanic island arcs (Japan/Indonesia/Aleutians) & mantle-plume hotspot trails (Hawaii).
 void refreshOceanicArcs(SpherePlanet& planet) {
-    SphereTectonics& tec = *planet.tectonics;
+    SphereTectonics& tec = planet.tectonics;
     tec.arcs.clear();
     const uint64_t aSeed = stream(planet.seed, 0x41524353);   // "ARCS"
 
@@ -359,7 +335,10 @@ void refreshOceanicArcs(SpherePlanet& planet) {
             if (proj > bestProj) bestProj = proj, edgePt = uw;
         }
         const Vec3 arcCenter = normalized(edgePt + leadDir * 0.095);
-        const Vec3 arcTang = normalized(cross(arcCenter, leadDir));
+        Vec3 fallbackN, fallbackE;
+        tangentBasis(arcCenter, fallbackN, fallbackE);
+        const Vec3 rawTang = cross(arcCenter, leadDir);
+        const Vec3 arcTang = length(rawTang) > 1e-6 ? normalized(rawTang) : fallbackN;
         OceanicArc arc;
         arc.center = arcCenter;
         arc.dir = arcTang;
@@ -393,10 +372,13 @@ void refreshOceanicArcs(SpherePlanet& planet) {
         }
         if (tooClose) continue;
         midArcPts.push_back(u);
-        const Vec3 vel = length(ms.velocity) > 1e-6 ? normalized(ms.velocity) : normalized(cross(u, Vec3{0.0, 0.0, 1.0}));
+        Vec3 fbN, fbE;
+        tangentBasis(u, fbN, fbE);
+        const Vec3 vel = length(ms.velocity) > 1e-6 ? normalized(ms.velocity) : fbN;
+        const Vec3 rawDir = cross(u, vel);
         OceanicArc arc;
         arc.center = u;
-        arc.dir = normalized(cross(u, vel));
+        arc.dir = length(rawDir) > 1e-6 ? normalized(rawDir) : fbE;
         arc.lengthRad = ranged(hash(aSeed, uint64_t(midArcPts.size()), 41), 0.22, 0.44);
         arc.curvature = ranged(hash(aSeed, uint64_t(midArcPts.size()), 42), 0.18, 0.34);
         arc.widthRad = ranged(hash(aSeed, uint64_t(midArcPts.size()), 43), 0.022, 0.036);
@@ -428,7 +410,9 @@ void refreshOceanicArcs(SpherePlanet& planet) {
         }
         if (tooClose) continue;
         plumePts.push_back(u);
-        const Vec3 vel = length(ms.velocity) > 1e-6 ? normalized(ms.velocity) : normalized(cross(u, Vec3{0.0, 0.0, 1.0}));
+        Vec3 fbN, fbE;
+        tangentBasis(u, fbN, fbE);
+        const Vec3 vel = length(ms.velocity) > 1e-6 ? normalized(ms.velocity) : fbN;
         OceanicArc hs;
         hs.center = u;
         hs.dir = vel;
@@ -445,118 +429,14 @@ void refreshOceanicArcs(SpherePlanet& planet) {
 
 } // namespace
 
-Vec3 mulMat(const Mat3& m, Vec3 v) {
-    return {dot(m.r0, v), dot(m.r1, v), dot(m.r2, v)};
-}
-
-Vec3 mulMatT(const Mat3& m, Vec3 v) {
-    return m.r0 * v.x + m.r1 * v.y + m.r2 * v.z;
-}
-
-Mat3 composeMat(const Mat3& a, const Mat3& b) {
-    const Vec3 c0 = mulMat(a, {b.r0.x, b.r1.x, b.r2.x});
-    const Vec3 c1 = mulMat(a, {b.r0.y, b.r1.y, b.r2.y});
-    const Vec3 c2 = mulMat(a, {b.r0.z, b.r1.z, b.r2.z});
-    return {{c0.x, c1.x, c2.x}, {c0.y, c1.y, c2.y}, {c0.z, c1.z, c2.z}};
-}
-
-Mat3 rodriguesMat(Vec3 omega, double dt) {
-    const double angle = length(omega) * dt;
-    if (angle < 1e-12) return {};
-    const Vec3 k = omega * (1.0 / length(omega));
-    const double c = std::cos(angle), s = std::sin(angle), t = 1.0 - c;
-    return {
-        {c + k.x * k.x * t,       k.x * k.y * t - k.z * s, k.x * k.z * t + k.y * s},
-        {k.y * k.x * t + k.z * s, c + k.y * k.y * t,       k.y * k.z * t - k.x * s},
-        {k.z * k.x * t - k.y * s, k.z * k.y * t + k.x * s, c + k.z * k.z * t},
-    };
-}
-
-Mat3 orthonormalizeMat(const Mat3& m) {
-    const Vec3 r0 = normalized(m.r0);
-    const Vec3 r1 = normalized(m.r1 - r0 * dot(m.r1, r0));
-    const Vec3 r2 = cross(r0, r1);
-    return {r0, r1, r2};
-}
-
-double evalRiftSignedDist(const RiftCut& cut, Vec3 u0) {
-    // Multi-scale domain-warped 3D brittle fracture path on S² (100% pure function of material-space `u0`,
-    // so rifted siblings with sign = +1 / -1 remain EXACT jigsaw complements while NEVER forming straight lines!):
-    // - Scale 1 (~1,800 km): sweeping continental gulfs & promontories (Gulf of Guinea / Brazil / Red Sea bends)
-    // - Scale 2 (~750 km): bold peninsulas, capes & transform offsets (Iberia / Horn of Africa / Labrador)
-    // - Scale 3 (~350..90 km): jagged rocky bays, inlets & fjords.
-    const uint64_t s = cut.crackSeed;
-    const double wx = 0.55 * fractalNoise3(s ^ 0x1111111ULL, u0.x * 2.1, u0.y * 2.1, u0.z * 2.1, 3, 0.55);
-    const double wy = 0.55 * fractalNoise3(s ^ 0x2222222ULL, u0.x * 2.1 + 3.7, u0.y * 2.1 - 1.9, u0.z * 2.1 + 2.3, 3, 0.55);
-    const double wz = 0.55 * fractalNoise3(s ^ 0x3333333ULL, u0.x * 2.1 - 2.5, u0.y * 2.1 + 4.1, u0.z * 2.1 - 1.3, 3, 0.55);
-    const Vec3 uw{u0.x + wx, u0.y + wy, u0.z + wz};
-
-    const double macro = (cut.bendAmp * 1.85) * gradientNoise3(s ^ 0x4444444ULL, uw.x * 1.9, uw.y * 1.9, uw.z * 1.9);
-    const double meso  = (cut.stepAmp * 2.25) * fractalNoise3(s ^ 0x5555555ULL, uw.x * 4.2, uw.y * 4.2, uw.z * 4.2, 3, 0.58);
-    const double micro = (cut.roughAmp * 1.15) * fractalNoise3(s ^ 0x9e3779b9ULL, uw.x * 9.5, uw.y * 9.5, uw.z * 9.5, 4, 0.56);
-    const double base = std::asin(std::clamp(dot(u0, cut.axis), -1.0, 1.0)) - cut.offset;
-    return cut.sign * (base - (macro + meso + micro));
-}
-
-double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
-    double sd = -std::numbers::pi;
-    for (const CratonLobe& lobe : block.lobes) {
-        if (lobe.isBasin) continue;
-        const double d = std::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
-        // Elliptical tangent stretch + domain-warped 6-octave spherical rock-heterogeneity roughness (jagged capes & bays!).
-        const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
-        const double tLen = length(tang);
-        double effR = lobe.radius;
-        if (tLen > 1e-8) {
-            const double ca = dot(tang * (1.0 / tLen), lobe.majorAxis);
-            const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
-            const double rx = lobe.radius * std::sqrt(lobe.aspect);
-            const double ry = lobe.radius / std::sqrt(lobe.aspect);
-            effR = 1.0 / std::hypot(ca / rx, sa / ry);
-        }
-        const double w = 0.38 * fractalNoise3(lobe.lobeSeed ^ 0xabcdULL, u0.x * 3.2, u0.y * 3.2, u0.z * 3.2, 3, 0.55);
-        const double jag = 0.145 * fractalNoise3(lobe.lobeSeed, u0.x * 5.5 + w, u0.y * 5.5 - w, u0.z * 5.5 + 0.6 * w, 6, 0.58);
-        const double lobeSd = effR + jag - d;
-        sd = (sd < -3.0) ? lobeSd : smoothMax(sd, lobeSd, 0.050);
-    }
-    for (const RiftCut& cut : block.cuts) {
-        sd = smoothMin(sd, evalRiftSignedDist(cut, u0), 0.016);
-    }
-    return sd;
-}
-
-double evalBlockBasin(const CrustBlock& block, Vec3 u0) {
-    double depth = 0.0;
-    for (const CratonLobe& lobe : block.lobes) {
-        if (!lobe.isBasin) continue;
-        const double d = std::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
-        const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
-        const double tLen = length(tang);
-        double effR = lobe.radius;
-        if (tLen > 1e-8) {
-            const double ca = dot(tang * (1.0 / tLen), lobe.majorAxis);
-            const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
-            const double rx = lobe.radius * std::sqrt(lobe.aspect);
-            const double ry = lobe.radius / std::sqrt(lobe.aspect);
-            effR = 1.0 / std::hypot(ca / rx, sa / ry);
-        }
-        const double jag = 0.085 * fractalNoise3(lobe.lobeSeed, u0.x * 6.5, u0.y * 6.5, u0.z * 6.5, 4, 0.56);
-        const double inside = std::clamp((effR + jag - d) / std::max(0.04, effR * 0.65), 0.0, 1.0);
-        depth = std::max(depth, inside * inside * (3.0 - 2.0 * inside));
-    }
-    return depth;
-}
-
 void projectTectonicFeedbackToMantle(const SpherePlanet& planet,
                                      std::vector<double>& blanketing,
-                                     std::vector<double>& slabCooling,
-                                     std::vector<double>& torque) {
+                                     std::vector<double>& slabCooling) {
     const SpectralBasis& b = planet.mantle.basis;
     const IcoGrid& grid = *planet.grid;
     const size_t nGrid = size_t(b.nLat) * size_t(b.nLon);
     blanketing.assign(nGrid, 0.0);
     slabCooling.assign(nGrid, 0.0);
-    torque.assign(nGrid, 0.0);
     std::vector<double> wSum(nGrid, 0.0);
 
     for (int32_t c = 0; c < grid.cells; ++c) {
@@ -589,11 +469,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet,
 }
 
 void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
-    if (!planet.tectonics) {
-        planet.tectonics = std::make_shared<SphereTectonics>();
-        planet.tectonics->seed = planet.seed;
-    }
-    SphereTectonics& tec = *planet.tectonics;
+    SphereTectonics& tec = planet.tectonics;
+    if (tec.seed == 0) tec.seed = planet.seed;
     if (planet.surfaceWater <= 0.0) return;   // molten Hadean: zero continents yet!
 
     if (!tec.nucleated) nucleateSupercontinent(planet);
@@ -644,7 +521,6 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
             ++count;
         }
         const Vec3 basalOmega = count > 0 ? (torque * (1.0 / double(count))) : Vec3{};
-        // Microcontinents experience slower gentle drift away from their parent rift so narrow straits stay crisp!
         const double speedScale = b.isMicro ? 0.45 : 0.92;
         b.omega = b.omega * drag + basalOmega * ((1.0 - drag) * speedScale);
         const double maxOm = b.isMicro ? (MaxPlateOmega * 0.42) : MaxPlateOmega;
@@ -652,28 +528,30 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
         if (sp > maxOm) b.omega = b.omega * (maxOm / sp);
     }
 
-    // 3. Continental collision coupling: docking non-sibling blocks damp closing speed & suture together!
+    // 3. Continental collision coupling: closing blocks damp approach speed and suture together.
     for (size_t i = 0; i < tec.blocks.size(); ++i) {
         const Vec3 ci = mulMat(tec.blocks[i].rot, tec.blocks[i].restCenter);
         for (size_t j = i + 1; j < tec.blocks.size(); ++j) {
-            // Skip freshly rifted siblings while they are opening a rift (< 300 Myr).
             const Vec3 cj = mulMat(tec.blocks[j].rot, tec.blocks[j].restCenter);
             const double ang = std::acos(std::clamp(dot(ci, cj), -1.0, 1.0));
             if (ang > tec.blocks[i].restBoundRad + tec.blocks[j].restBoundRad - 0.12) continue;
-            const Vec3 dirIJ = normalized(cj - ci);
+            const Vec3 delta = cj - ci;
+            if (length(delta) < 1e-9) continue;
+            const Vec3 dirIJ = normalized(delta);
             const Vec3 vi = cross(tec.blocks[i].omega, ci);
             const Vec3 vj = cross(tec.blocks[j].omega, cj);
             const double closing = dot(vi - vj, dirIJ);
             if (closing <= 0.0) continue;
-            // Damp closing velocity so colliding blocks suture into Eurasia-like composite continents instead of ghosting!
-            const Vec3 dampPole = normalized(cross(ci, dirIJ));
+            const Vec3 rawPole = cross(ci, dirIJ);
+            if (length(rawPole) < 1e-9) continue;
+            const Vec3 dampPole = normalized(rawPole);
             const double damp = closing * 0.65;
             tec.blocks[i].omega = tec.blocks[i].omega - dampPole * (damp * 0.5);
             tec.blocks[j].omega = tec.blocks[j].omega + dampPole * (damp * 0.5);
         }
     }
 
-    // 4. Advance exact SO(3) rigid rotation of every continental block on S² (ZERO numerical diffusion!).
+    // 4. Advance exact SO(3) rigid rotation of every continental block on S² (zero numerical diffusion).
     for (CrustBlock& b : tec.blocks) {
         b.rot = orthonormalizeMat(composeMat(rodriguesMat(b.omega, dtYears), b.rot));
     }

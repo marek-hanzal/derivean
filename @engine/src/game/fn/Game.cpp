@@ -1,3 +1,4 @@
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~270 lines).
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"

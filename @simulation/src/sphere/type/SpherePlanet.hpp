@@ -4,14 +4,13 @@
 #include "planet/type/Planet.hpp"
 #include "sphere/type/IcoGrid.hpp"
 #include "sphere/type/SphereMantle.hpp"
+#include "sphere/type/SphereTectonics.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace derivean::sim {
-
-struct SphereTectonics;
 
 // Closed mass and energy ledger for the self-consistent sphere planet (m³ of solid rock & water).
 struct SphereLedger {
@@ -21,16 +20,15 @@ struct SphereLedger {
     double interiorBasalt{};    // m³ mafic mantle reservoir
     double waterInventory{};    // m³ finite global H2O inventory
     double differentiated{};    // m³ felsic extracted via hydrated subduction
-    double subducted{};         // m³ basalt recycled back into mantle
     double erupted{};           // m³ basalt emplaced at ridges & hotspots
     double eroded{};            // m³ rock weathered into sediment
     double deposited{};         // m³ sediment transported & deposited
 };
 
-// Self-consistent sphere-first planet state on an icosahedral dual Voronoi mesh (zero Voronoi plates!).
-// Plates, continents, oceans, trenches, ridges and orogens emerge purely from mantle convection,
-// planetary rotation Ω(t), viscoplastic yield-stress lithosphere (van Heck & Tackley 2008), and
-// finite mass/energy conservation — running continuously from Hadean magma ocean into player time.
+// Self-consistent sphere-first planet state on an icosahedral dual Voronoi mesh (zero Voronoi plates).
+// Plates, continents, oceans, trenches, ridges and orogens emerge from spherical mantle convection,
+// planetary rotation Ω(t), Lagrangian rigid SO(3) brittle plates and finite mass/energy conservation,
+// running continuously from Hadean magma ocean into player time.
 struct SpherePlanet {
     uint64_t seed{};
     double time{};                 // yr since planet formation (0 = molten Hadean)
@@ -42,7 +40,7 @@ struct SpherePlanet {
     std::shared_ptr<const IcoGrid> grid;
     SphereMantle mantle;
     SphereLedger ledger;
-    std::shared_ptr<SphereTectonics> tectonics;
+    SphereTectonics tectonics;     // value-semantic rigid-plate state (immutable snapshots never alias!)
 
     // Conservative finite-volume crust reservoirs per Voronoi cell (m³).
     std::vector<double> felsic;    // m³ buoyant continental crust (0 everywhere at t = 0)
