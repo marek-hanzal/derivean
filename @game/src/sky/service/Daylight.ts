@@ -275,11 +275,14 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     }
 
     // Active overhead geomagnetic aurora adds a gentle physical hemisphere glow onto snow & dark terrain,
-    // attenuated physically by overhead cloud cover & optical depth so thick overcast blocks it.
+    // attenuated physically by overhead cloud cover & optical depth so thick overcast blocks it,
+    // and gently raises skyBrightness so a bright auroral storm softly dims faint stars & the Milky Way behind it.
+    let auroraSkyWash = 0;
     const au = celestial?.aurora;
     if (au && au.localIntensity > 0.06 && light.skySun.value.y < 0.02) {
       const cloudPass = Math.max(0.02, 1 - veil * (1 - Math.exp(-veilDepth * 0.30)));
       const auScale = Math.min(0.42, au.localIntensity * 0.11) * cloudPass;
+      auroraSkyWash = auScale * 0.16;
       const o2 = au.oxygenShare;
       const n2 = au.nitrogenShare;
       const ar = (0.14 * o2 + 0.28 * n2) * auScale;
@@ -290,7 +293,7 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
       nodes.skyAntiLight.value.r += ar * 0.75; nodes.skyAntiLight.value.g += ag * 0.75; nodes.skyAntiLight.value.b += ab * 0.75;
     }
 
-    nodes.skyBrightness.value = light.skyLuminance + moonSkyWash;
+    nodes.skyBrightness.value = light.skyLuminance + moonSkyWash + auroraSkyWash;
     nodes.airVeil.value.set(sky.r / Math.PI, sky.g / Math.PI, sky.b / Math.PI, veil);
 
     const activeDirY = Math.max(nodes.sunDirection.value.y, 0);

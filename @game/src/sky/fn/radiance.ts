@@ -220,7 +220,7 @@ export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
     });
 
     if (milkyWay) {
-      If(skyBrightAtm.lessThan(0.18), () => {
+      If(skyBrightAtm.lessThan(0.11), () => {
         // Rotate local ENU view direction -> J2000 equatorial -> Galactic (IAU 1958 / Hipparcos J2000 rotation matrix).
         const jVec = vec3(dot(direction, sky.celestialX), dot(direction, sky.celestialY), dot(direction, sky.celestialZ));
         const gx = dot(jVec, vec3(-0.0548755604, -0.8734370902, -0.4838350155));
@@ -231,19 +231,27 @@ export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
         const v = asin(clamp(gz, -1, 1)).div(Math.PI).add(0.5);
 
         const mwRaw = texture(milkyWay, vec2(u, v)).level(float(0)).rgb;
-        // Preserve razor-sharp dark dust rifts, warm Sagittarius core, Magellanic Clouds, and velvety star clouds
-        // (pure starless NASA Gaia DR2 flux — zero baked stars or diffraction spikes!).
-        const mwPow = pow(max(mwRaw, vec3(0)), vec3(1.16));
+        // Human scotopic night vision sees the Milky Way from Earth as a delicate, lightly desaturated silver-cream
+        // mist (NOT a 30-second-exposure bright orange postcard that outshines the ground 25x!); climbing above the
+        // atmosphere restores full clarity, saturation & luminance smoothly.
+        const spaceFrac = sky.atmosphereScale.oneMinus().clamp(0, 1);
+        const mwPow = pow(max(mwRaw, vec3(0)), vec3(1.18));
         const mwLum = dot(mwPow, vec3(0.2126, 0.7152, 0.0722));
-        const dryClarity = float(1).sub(clamp(sky.airHaze.x.mul(2200).mul(hazeScale).mul(1.35), 0, 0.52));
-        const altClarity = mix(float(0.86), float(1.32), exp(max(sky.eyeAltitude, 0).div(-3500)).oneMinus());
-        const mwGlow = max(mix(vec3(mwLum), mwPow, 1.28), vec3(0)).mul(0.26).mul(dryClarity).mul(altClarity);
+        const mwSat = mix(float(0.50), float(0.86), spaceFrac);
+        const mwTint = mix(vec3(0.92, 0.96, 1.04), vec3(1.0, 1.0, 1.0), spaceFrac);
+        const hazeLoad = clamp(sky.airHaze.x.mul(2200).add(sky.airHaze.z), 0, 1.2).mul(hazeScale);
+        const dryClarity = float(1).sub(clamp(hazeLoad.mul(0.58), 0, 0.62));
+        const mwGain = mix(float(0.054), float(0.11), spaceFrac);
+        const mwGlow = max(mix(vec3(mwLum), mwPow, mwSat), vec3(0)).mul(mwTint).mul(mwGain).mul(dryClarity);
         const trans = skyTransmittance(sky, direction);
 
+        // Full Moon Rayleigh sky-glow (`skyBrightAtm` via Daylight.moonSkyWash), local lunar glare, twilight, and
+        // humid low-altitude haze suppress the Milky Way naturally (returning in lunar eclipse, mountain peaks, or space).
         const moonPhase = pow(max(moonIllum, 0), 1.35).mul(float(1).sub(moonUmbra.mul(0.95))).mul(moonAbove);
-        const moonGlare = pow(max(dot(direction, sky.skyMoon), 0), 2.6).mul(moonPhase).mul(hazeBoost).mul(sky.atmosphereScale).mul(0.14);
-        const effectiveSkyBright = skyBrightAtm.add(moonGlare);
-        const darkSky = smoothstep(0.175, 0.008, effectiveSkyBright);
+        const moonGlare = pow(max(dot(direction, sky.skyMoon), 0), 2.4).mul(moonPhase).mul(hazeBoost).mul(sky.atmosphereScale).mul(0.18);
+        const hazeWash = hazeLoad.mul(0.042);
+        const effectiveSkyBright = skyBrightAtm.add(moonGlare).add(hazeWash);
+        const darkSky = smoothstep(0.095, 0.006, effectiveSkyBright);
         out.addAssign(mwGlow.mul(trans).mul(darkSky).mul(aboveHorizon));
       });
     }

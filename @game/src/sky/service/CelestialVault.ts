@@ -118,10 +118,10 @@ export function createCelestialVault(parent: Object3D, sky: SkyNodes) {
     const halo = exp(r.mul(-5.2)).mul(smoothstep(2.5, -3.5, mag)).mul(0.32);
     const psf = core.add(halo).mul(circleMask);
 
-    // Physical Pogson flux 10^(-0.4 * mag) mapped perceptually across 8 magnitudes (mag -4.5 .. +6.5).
+    // Physical Pogson flux 10^(-0.4 * mag) mapped perceptually across 8 magnitudes (mag -4.5 .. +6.5):
+    // preserves clear visual hierarchy (dazzling Sirius/Venus & bright constellations vs delicate mag 5-6 pinpoints).
     const flux = pow(float(10), mag.mul(-0.4));
-    // Perceptual compression so mag 6.5 faint stars remain visible in dark skies while Sirius/Venus dazzle.
-    const visualGain = pow(flux.mul(160), 0.52).mul(0.22);
+    const visualGain = pow(flux.mul(140), 0.62).mul(0.16);
 
     // Atmospheric spectral extinction (dims & reddens low stars, humid/dusty sea air & limb; zero extinction in space!).
     const trans = skyTransmittance(sky, dir);
@@ -147,13 +147,13 @@ export function createCelestialVault(parent: Object3D, sky: SkyNodes) {
     // - Humid/dusty sea-level haze raises visual limiting magnitude vs razor-sharp Bortle-1 alpine peaks & space!
     const moonAbove = smoothstep(dip.sub(0.015), dip.add(0.03), sky.skyMoon.y);
     const moonPhase = pow(max(sky.moonState.x, 0), 1.35).mul(float(1).sub(sky.moonState.y.mul(0.95))).mul(moonAbove);
-    const moonGlare = pow(max(dot(dir, sky.skyMoon), 0), 3.2).mul(moonPhase).mul(float(1).add(hazeLoad.mul(2.5))).mul(sky.atmosphereScale).mul(14);
-    const hazeVeil = hazeLoad.mul(float(1.2).add(smoothstep(0.55, 0.05, max(dir.y, 0)).mul(2.4)));
+    const moonGlare = pow(max(dot(dir, sky.skyMoon), 0), 3.2).mul(moonPhase).mul(float(1).add(hazeLoad.mul(2.5))).mul(sky.atmosphereScale).mul(16);
+    const hazeVeil = hazeLoad.mul(float(1.6).add(smoothstep(0.55, 0.05, max(dir.y, 0)).mul(3.2)));
     const glareBoost = pow(max(dot(dir, sky.skySun), 0), 8).mul(smoothstep(-0.02, 0.08, sky.skySun.y)).mul(160);
     const bright = max(sky.skyBrightness.mul(sky.atmosphereScale), 0);
     // Physical limiting-magnitude curve: moonless ~mag 6.5, Full Moon ~mag 3.8 (keeps constellations, hides faint
     // stars), civil twilight ~mag 1.0 + Venus, daylight hides all stars.
-    const skyNoise = bright.mul(10).add(pow(bright, 2.6).mul(560)).add(moonGlare).add(hazeVeil).add(glareBoost);
+    const skyNoise = bright.mul(12).add(pow(bright, 2.4).mul(620)).add(moonGlare).add(hazeVeil).add(glareBoost);
     const contrast = smoothstep(skyNoise.mul(0.45), skyNoise.mul(2.1).add(0.008), flux.mul(120));
 
     // High-altitude / space clarity gently sharpens star brilliance above the atmosphere.
