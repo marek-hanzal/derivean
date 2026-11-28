@@ -1,11 +1,12 @@
-// Cohesive physically-based underwater, waterline & bidirectional transition-blur WGSL node (~345 lines):
+// Cohesive physically-based underwater, waterline, volumetric flashlight & transition-blur WGSL node (~530 lines):
 // - Per-pixel 3D near-plane waterline using the exact same `evalOceanSurfaceY(..., shoreInfo)` as the
 //   3D ocean mesh (eliminating any two-layer split / "seeing under the skirt" on beaches and open sea!).
 // - Smart bidirectional partial-screen transition blur (8-tap IGN Vogel-disk): blurs the rising submerged
 //   half as you dive in (~0.55 s focus recovery) and smoothly sheets water off your eyes when emerging
 //   back into air (~0.85 s clear), melting the near-plane waterline seam with zero cartoon lens droplets!
-// - Local C++ water-chemistry Beer-Lambert visibility & volume tint, Snell-refracted caustics, and
-//   terrain- & cloud-shadowed volumetric god-rays anchored to the real overhead light source.
+// - Local C++ water-chemistry Beer-Lambert anisotropic visibility (long horizontal clarity, faster vertical
+//   attenuation into abyssal depths), Snell-refracted caustics, terrain- & cloud-shadowed volumetric god-rays,
+//   and a two-way Beer-Lambert volumetric underwater flashlight beam with drifting marine-snow scatter.
 import { wgsl, wgslFn } from "three/tsl";
 import { waveHeightHelpers } from "./waveSurface";
 
@@ -114,6 +115,83 @@ fn uwLensBlur(sceneTex: texture_2d<f32>, linear: sampler, at: vec2f, radiusUv: v
   }
   return acc / wSum;
 }
+
+fn uwHash3(p: vec3f) -> vec3f {
+  var q = fract(p * vec3f(0.1031, 0.1030, 0.0973));
+  q += vec3f(dot(q, q.yxz + 33.33));
+  return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+// Diffuse downwelling spectral transmittance K_d(lambda) at depth d (m):
+// Red fades in the top 5..15 m, while the blue-cyan photic window carries clear light down to 60..140 m
+// and transitions smoothly through twilight (140..240 m) into the abyssal midnight zone (280+ m).
+fn uwDownwelling(waterAbsorb: vec3f, depthM: f32) -> vec3f {
+  let d = max(depthM, 0.0);
+  let kShallow = vec3f(
+    waterAbsorb.r * 0.44,
+    clamp(waterAbsorb.g, 0.042, 0.110) * 0.36,
+    clamp(waterAbsorb.b, 0.032, 0.100) * 0.34
+  );
+  let kDeep = vec3f(
+    waterAbsorb.r * 0.42,
+    clamp(waterAbsorb.g, 0.038, 0.072) * 0.32,
+    clamp(waterAbsorb.b, 0.032, 0.058) * 0.30
+  );
+  let kDown = mix(kShallow, kDeep, smoothstep(10.0, 45.0, d));
+  return exp(-kDown * d);
+}
+
+// Physical 10-step volumetric underwater flashlight beam with Tyndall scatter, two-way Beer-Lambert
+// spectral shift (warm LED near lens -> crisp cyan-blue at range), and drifting marine-snow motes.
+fn uwFlashBeam(
+  eyeWorld: vec3f, renderOrigin: vec3f, rayDir: vec3f, hitDist: f32, localWaterY: f32,
+  flashOrigin: vec4f, flashDir: vec4f, flashCone: vec4f,
+  beamAbsorb: vec3f, waterScatter: vec3f, ign: f32, t: f32
+) -> vec3f {
+  let power = flashDir.w;
+  if (power <= 0.001) { return vec3f(0.0); }
+  let maxRange = min(hitDist, min(flashOrigin.w * 0.65, 90.0));
+  if (maxRange <= 0.35) { return vec3f(0.0); }
+  let innerCos = flashCone.x;
+  let outerCos = flashCone.y;
+  let refDist = max(flashCone.z * 0.50, 5.5);
+  let softOuter = max(outerCos - 0.06, 0.25);
+  let ds = (maxRange - 0.30) / 10.0;
+  let scatterCol = max(waterScatter * 11.5, vec3f(0.035, 0.11, 0.16));
+  let warmLed = vec3f(1.0, 0.96, 0.88);
+  let effPower = min(power, 11.0);
+  var acc = vec3f(0.0);
+  for (var i = 0; i < 10; i++) {
+    let s = 0.30 + (f32(i) + ign) * ds;
+    let pWorld = eyeWorld + rayDir * s;
+    if (pWorld.y >= localWaterY) { break; }
+    let p = pWorld - renderOrigin;
+    let toP = p - flashOrigin.xyz;
+    let d = length(toP);
+    let dir = toP / max(d, 1e-4);
+    let cosA = dot(dir, flashDir.xyz);
+    if (cosA > softOuter) {
+      let spill = smoothstep(softOuter, innerCos, cosA);
+      let hot = smoothstep(mix(softOuter, innerCos, 0.42), innerCos, cosA);
+      let beam = spill * 0.42 + hot * 0.58;
+      let dNorm = d / refDist;
+      let invSq = 1.0 / (dNorm * dNorm + 1.0);
+      let nearSoft = smoothstep(0.35, 2.4, s);
+      let farFade = smoothstep(maxRange, maxRange * 0.45, s);
+      let twoWay = exp(-beamAbsorb * (d + s));
+      // Drifting world-space marine snow / plankton catching the flashlight cone in depth.
+      let driftP = pWorld * 0.55 + vec3f(t * 0.08, -t * 0.04, t * 0.06);
+      let cell = floor(driftP);
+      let fracP = fract(driftP);
+      let h = uwHash3(cell);
+      let moteDist = length(fracP - (0.2 + 0.6 * h));
+      let mote = smoothstep(0.17, 0.03, moteDist) * smoothstep(0.58, 0.98, h.z) * smoothstep(28.0, 3.0, s);
+      let density = 1.0 + mote * 1.4;
+      acc += twoWay * (beam * invSq * nearSoft * farFade * density * ds);
+    }
+  }
+  return acc * warmLed * scatterCol * (effPower * 0.085);
+}
 `);
 
 // waterMeta: x = flatVoxelWaterY (or -1e9), y = eyeDepthCenter (m), z = waveTime (s),
@@ -149,6 +227,9 @@ fn underwater(
   sunColor: vec3f,
   skyLight: vec3f,
   auroraUnder: vec4f,
+  flashOrigin: vec4f,
+  flashDir: vec4f,
+  flashCone: vec4f,
   shadowMap0: texture_depth_2d,
   shadowMap1: texture_depth_2d,
   shadowMap2: texture_depth_2d,
@@ -231,12 +312,12 @@ fn underwater(
   let dC = textureLoad(depthTex, cPix, 0);
   let isSolid = dC > 1e-7;
 
-  var hitDist = 200.0;
+  var hitDist = 260.0;
   if (isSolid) {
     let zLin = (near * far) / max(dC * (far - near) + near, 1e-6);
-    hitDist = min(zLin * viewScale, 200.0);
+    hitDist = min(zLin * viewScale, 260.0);
   } else if (rayDir.y > 0.04) {
-    hitDist = min(max(pxDepth, 0.04) / rayDir.y, 200.0);
+    hitDist = min(max(pxDepth, 0.04) / rayDir.y, 260.0);
   }
   let hitWorld = eyeWorld + rayDir * hitDist;
 
@@ -327,9 +408,9 @@ fn underwater(
         let p = eyeWorld + rayDir * s;
         if (p.y >= localWaterY) { break; }
         let dBelow = localWaterY - p.y;
-        if (dBelow > 28.0) { continue; }
+        if (dBelow > 34.0) { continue; }
         // Exponential path-distance decay prevents a jump in hitDist across wave edges from creating a brightness step.
-        let depthSoft = exp(-dBelow * 0.13) * exp(-s * 0.14);
+        let depthSoft = exp(-dBelow * 0.105) * exp(-s * 0.13);
         let nearFade = smoothstep(0.12, 1.1, s);
         let atten = exp(-waterAbsorb * (dBelow * 0.65 + s * 0.55)) * depthSoft * nearFade;
         if (lightVis > 0.01 && phaseGain > 0.0005) {
@@ -356,19 +437,78 @@ fn underwater(
             + auAccum * auCol * auPhase;
   }
 
-  // 3. Physical Beer-Lambert spectral underwater visibility & volume tint from local C++ water chemistry!
-  let depthLight = exp(-waterAbsorb * (pxDepth * 0.48));
+  // 3. Anisotropic Beer-Lambert underwater visibility, depth-darkening & underwater flashlight:
+  // - Horizontal visibility stays open and clear (long blue-cyan clarity along constant depth).
+  // - Vertical visibility looking down darkens & fades noticeably faster into deep water, whereas looking up
+  //   towards the brighter shallower layers keeps Snell's window & overhead glow visible from deep water.
   let ambientSea = skyLight * 0.50 + sunColor * (sunElev * 0.44 * (0.25 + 0.75 * eyeSurfVis) + 0.04) + auCol * 0.45;
-  let waterFog = (waterScatter * 3.8 * ambientSea + auCol * vec3f(0.015, 0.048, 0.040) + vec3f(0.0005, 0.0024, 0.005)) * depthLight;
+  let fogDepth = max(0.0, pxDepth - rayDir.y * min(hitDist * 0.48, 45.0));
+  let fogDepthLight = uwDownwelling(waterAbsorb, fogDepth);
+  let waterFog = (waterScatter * 5.6 * ambientSea + auCol * vec3f(0.015, 0.048, 0.040) + vec3f(0.0005, 0.0026, 0.0055)) * fogDepthLight;
 
-  // True clarity from chemistry: crystal clear in tropical/rocky seas (~25..42 m), murkier in clay/silt shelves!
-  let horizAbsorb = waterAbsorb * vec3f(1.10, 1.35, 1.65);
-  let trans = exp(-horizAbsorb * hitDist);
+  // Horizontal beam extinction (longer clarity in clean open ocean ~60..140 m, shorter in turbid clay shelves ~25..40 m).
+  let horizAbsorb = vec3f(
+    waterAbsorb.r * 0.52,
+    min(waterAbsorb.g, 0.115) * 0.56,
+    min(waterAbsorb.b, 0.105) * 0.58
+  );
+
+  // Physically darken & blue-shift submerged terrain sunlight with depth while preserving warm flashlight hits & glowing magma.
+  let bedDepth = max(0.0, localWaterY - hitWorld.y - 0.35);
+  let bedDepthLight = select(vec3f(1.0), uwDownwelling(waterAbsorb, bedDepth), isSolid && bedDepth > 0.0);
+
+  // Evaluate underwater flashlight hit share on solid seabed/cliffs so the beam restores warm true colors
+  // even inside deep midnight water (attenuated only by camera <-> target water path, never by depth from surface!).
+  var flashKeep = 0.0;
+  var flashTransBoost = 0.0;
+  if (flashDir.w > 0.001 && isSolid && hitDist < flashOrigin.w) {
+    let hitRender = hitWorld - renderOrigin;
+    let toHit = hitRender - flashOrigin.xyz;
+    let fDist = length(toHit);
+    let fDir = toHit / max(fDist, 1e-4);
+    let fCos = dot(fDir, flashDir.xyz);
+    if (fCos > flashCone.y) {
+      let fSpill = smoothstep(flashCone.y, flashCone.x, fCos);
+      let fHot = smoothstep(mix(flashCone.y, flashCone.x, 0.35), flashCone.x, fCos);
+      let fBeam = fSpill * 0.36 + fHot * 0.64;
+      let fNorm = fDist / max(flashCone.z, 1.0);
+      let fInvSq = 1.0 / (fNorm * fNorm + 1.0);
+      let fEdge = smoothstep(flashOrigin.w, flashOrigin.w * 0.55, fDist);
+      // Outgoing water attenuation from flashlight to seabed (return leg is applied by effectiveTrans below).
+      let outAtten = exp(-horizAbsorb * fDist);
+      let outLum = dot(outAtten, vec3f(0.2126, 0.7152, 0.0722));
+      let flashIrr = flashDir.w * fBeam * fInvSq * fEdge * outLum;
+      let localAmb = ambientSea * bedDepthLight;
+      let localLum = max(dot(localAmb, vec3f(0.2126, 0.7152, 0.0722)) * 2.2, 0.08);
+      flashKeep = clamp(flashIrr / (flashIrr + localLum), 0.0, 1.0);
+      flashTransBoost = clamp(flashIrr * 0.85, 0.0, 1.0);
+    }
+  }
+
+  var litShaded = shaded;
   let nearCeiling = !isSolid || (hitWorld.y > localWaterY - 2.6);
-  let lookingUpSky = select(0.0, smoothstep(0.20, 0.62, rayDir.y), nearCeiling);
-  let effectiveTrans = mix(trans, max(trans, exp(-waterAbsorb * (hitDist * 0.85))), lookingUpSky);
+  if (isSolid && bedDepth > 0.0) {
+    let emissiveGuard = smoothstep(1.3, 2.8, max(shaded.r, max(shaded.g, shaded.b)));
+    let bedTint = mix(bedDepthLight, vec3f(1.0), max(flashKeep, emissiveGuard));
+    litShaded = shaded * bedTint;
+  }
 
-  let underwaterCol = shaded * effectiveTrans + waterFog * (vec3f(1.0) - effectiveTrans) + godRays;
+  // Two-plane visibility: horizontal holds clarity longest; looking down attenuates faster into the abyss;
+  // looking up towards the backlit surface stays clearer (and flashlight targets bypass downward-abyss penalty).
+  let downness = max(-rayDir.y, 0.0);
+  let upness = max(rayDir.y, 0.0);
+  let dirExtScale = mix(1.0 + downness * 0.65 - upness * 0.24, 1.0, flashTransBoost);
+  let trans = exp(-horizAbsorb * (hitDist * dirExtScale));
+  let lookingUpSky = select(0.0, smoothstep(0.18, 0.60, rayDir.y), nearCeiling);
+  let effectiveTrans = mix(trans, max(trans, exp(-horizAbsorb * (hitDist * 0.68))), lookingUpSky);
+
+  // Volumetric underwater flashlight beam (zero cost when flashlight is off).
+  let flashBeam = uwFlashBeam(
+    eyeWorld, renderOrigin, rayDir, hitDist, localWaterY,
+    flashOrigin, flashDir, flashCone, horizAbsorb, waterScatter, ign, t
+  );
+
+  let underwaterCol = litShaded * effectiveTrans + waterFog * (vec3f(1.0) - effectiveTrans) + godRays + flashBeam;
 
   // Blend air half smoothly if emerging blur is active on the air side of the waterline.
   var airOut = airColor;
