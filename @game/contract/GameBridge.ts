@@ -1,4 +1,4 @@
-// The whole contract between the native engine (through the preload) and the renderer (~508 lines).
+// The whole contract between the native engine (through the preload) and the renderer (~561 lines).
 // It stays one file because it is one boundary: every type here crosses it in the same structured clone, a
 // change to it is agreed between the engine and renderer streams as one change, and either side reads it
 // whole to know what the other promises.
@@ -377,9 +377,20 @@ export interface Frame {
   generationMs: number;
   // Game-thread time this frame spent bringing the planet in: tiles, voxels, far cubes. Part of nativeMs.
   streamingMs: number;
-  // The world clock: `era` is the planet's age in years, `seconds` the calendar time played since. dayOfYear runs
-  // 0…365 and hour 0…24, both with fractions.
-  calendar: { era: number; seconds: number; dayOfYear: number; hour: number };
+  // The world clock: `era` is the planet's age in years, `seconds` the calendar time played since `epoch`
+  // (Julian Date TT, J2000 = 2451545.0 = 2000-01-01 12:00 TT). `dayOfYear` runs 0…365 and `hour` 0…24 for
+  // legacy capture plans; `utcHour` is true mean solar UTC [0, 24) at 0° meridian, `equationOfTime` is
+  // apparent − mean solar time in seconds, and `solarDay` is the era's mean solar day length in seconds.
+  calendar: {
+    era: number;
+    seconds: number;
+    dayOfYear: number;
+    hour: number;
+    epoch?: number;
+    utcHour?: number;
+    equationOfTime?: number;
+    solarDay?: number;
+  };
   // Unit vector towards the sun at the player; y is negative at night.
   sun: Point;
   // Unit vector towards the S2 Moon in the local ENU frame.

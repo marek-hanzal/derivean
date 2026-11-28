@@ -1,9 +1,11 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~302 lines):
+// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~477 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, and supercell tornado telemetry into Frame.
 #include "game/type/WorldProjection.hpp"
 
+#include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/NightSky.hpp"
+#include "astronomy/fn/Place.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "water/fn/Waves.hpp"
@@ -41,6 +43,11 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.calendar = calendar;
     frame.dayOfYear = sim::dayOfYear(calendar);
     frame.hour = sim::hourOfDay(calendar);
+    const sim::SphereWorld& sw = game.nature.sphere;
+    frame.calendarEpoch = sw.instant.epoch;
+    frame.utcHour = sim::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
+    frame.equationOfTime = sim::equationOfTime(sw.sky);
+    frame.solarDay = sim::solarDay(sw.sky.deep.siderealDay);
 
     const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
     const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);

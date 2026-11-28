@@ -60,6 +60,13 @@ export function createFrameMetrics(output: HTMLOutputElement) {
       `${frame.flying ? "Flying" : "Walking"}  ${speed >= 100 ? speed.toFixed(0) : speed.toFixed(1)} m/s`
         + `   Look ${view.yaw.toFixed(3)}  ${view.pitch.toFixed(3)} rad`,
       `${readZonedClock(frame)} · ${readRate(view.rate)}`
+        + (typeof frame.calendar.equationOfTime === "number" && Number.isFinite(frame.calendar.equationOfTime)
+          ? (() => {
+            const eotMin = frame.calendar.equationOfTime / 60;
+            const clean = Math.abs(eotMin) < 0.05 ? 0 : eotMin;
+            return ` · EoT ${clean >= 0 ? "+" : ""}${clean.toFixed(1)}m`;
+          })()
+          : "")
         + (weather.lag > 0 ? ` · weather ${weather.lag >= 3600 ? `${(weather.lag / 3600).toFixed(1)} h` : `${weather.lag.toFixed(0)} s`} behind` : ""),
       `Weather  ${weather.temperature.toFixed(1)} °C · rain ${weather.rain.toFixed(1)} · snow ${weather.snow.toFixed(1)} mm/h`
         + ` · wind ${Math.hypot(...weather.wind).toFixed(1)} m/s to ${bearing(weather.wind)}°`,

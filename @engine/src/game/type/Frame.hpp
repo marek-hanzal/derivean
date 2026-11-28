@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/constant/Sky.hpp"
 #include "atmosphere/type/Cloud.hpp"
 #include "chronology/type/Calendar.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -221,6 +222,10 @@ struct Frame {
 
     sim::Calendar calendar;
     double dayOfYear{}, hour{};
+    double calendarEpoch{sim::J2000};   // Julian Date (TT) of instant.epoch (2451545.0 = 2000-01-01 12:00 TT)
+    double utcHour{};                   // [0, 24) true mean solar UTC at 0° Prime Meridian
+    double equationOfTime{};            // s, apparent − mean solar time (−14.2 min Feb .. +16.4 min Nov)
+    double solarDay{sim::JulianDay};    // s, length of one mean solar day at this planet age (86400 s today)
     Position sun{};    // unit vector towards S2 Sun in local ENU frame
     Position moon{};   // unit vector towards S2 Moon in local ENU frame
     LocalWeather weather;

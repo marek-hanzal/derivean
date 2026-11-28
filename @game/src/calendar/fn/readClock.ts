@@ -8,17 +8,17 @@ export function readClock(calendar: Frame["calendar"]) {
   return `Day ${Math.floor(calendar.dayOfYear) + 1} · ${hour}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-// Local civil time zone + UTC reference side-by-side:
-//   full:    "Day 176 · 14:23 UTC+6 · 08:23 UTC" (or "Day 176 · 08:23 UTC" in UTC+0)
-//   compact: "14:23 UTC+6 · 08:23 UTC" (fits tight card headers cleanly)
+// Physical Gregorian calendar date + local civil time zone + UTC reference side-by-side:
+//   full:    "24 Jun 2000 · 14:23 UTC+6 · 08:23 UTC" (or "24 Jun 2000 · 08:23 UTC" in UTC+0)
+//   compact: "24 Jun 2000 · 14:23 UTC+6" (fits tight card headers cleanly)
 export function readZonedClock(frame: Frame, compact = false) {
   const z = zonedClockAt(frame);
   if (compact) {
-    return z.offset === 0 ? `Day ${z.localDay} · ${z.utcText} UTC` : `${z.localText} ${z.zone} · ${z.utcText} UTC`;
+    return z.offset === 0 ? `${z.localDateText} · ${z.utcText} UTC` : `${z.localDateText} · ${z.localText} ${z.zone}`;
   }
   return z.offset === 0
-    ? `Day ${z.localDay} · ${z.utcText} UTC`
-    : `Day ${z.localDay} · ${z.localText} ${z.zone} · ${z.utcText} UTC`;
+    ? `${z.localDateText} · ${z.utcText} UTC`
+    : `${z.localDateText} · ${z.localText} ${z.zone} · ${z.utcText} UTC`;
 }
 
 export function readRate(rate: number) {

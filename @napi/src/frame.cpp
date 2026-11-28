@@ -1,4 +1,4 @@
-// Cohesive N-API Frame serializer (~302 lines): marshals authoritative C++ Frame snapshots (player, sky,
+// Cohesive N-API Frame serializer (~342 lines): marshals authoritative C++ Frame snapshots (player, sky,
 // celestial/aurora, weather, wave spectrum + impulses, and chunk diffs) into JS objects without allocation churn.
 #include "convert.hpp"
 
@@ -24,6 +24,10 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     calendar["seconds"] = frame.calendar.seconds;
     calendar["dayOfYear"] = frame.dayOfYear;
     calendar["hour"] = frame.hour;
+    calendar["epoch"] = frame.calendarEpoch;
+    calendar["utcHour"] = frame.utcHour;
+    calendar["equationOfTime"] = frame.equationOfTime;
+    calendar["solarDay"] = frame.solarDay;
     output["calendar"] = calendar;
     output["sun"] = numbers(env, frame.sun);
     output["moon"] = numbers(env, frame.moon);

@@ -2,5 +2,5 @@
 export const ClockRates = [0, 1, 60, 3600, 86400] as const;
 
 export const DaySeconds = 86400;
-// A quarter of the year, the stretch a "skip a season" covers.
-export const SeasonSeconds = 365 * DaySeconds / 4;
+// One quarter of a tropical year (365.24219 d / 4) so four "+1 season" skips return to the same season without drift.
+export const SeasonSeconds = (365.24219 * DaySeconds) / 4;
