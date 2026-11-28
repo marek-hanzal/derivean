@@ -71,11 +71,11 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, 
   const vYEdge = vRow(3).w;
   const vMidWorld = modelWorldMatrix.mul(vec4(face.middle, 1)).xyz;
   const vPad = vec3(vEdge, vYEdge, vEdge).mul(face.halfSpan.add(0.55));
-  const vMaxOut = select(vRow(4).w.greaterThan(0), float(0), vRow(1).w);
+  const vMaxOut = vRow(1).w;
   const vPast = max(vRow(0).xyz.sub(vMidWorld), vMidWorld.sub(vRow(1).xyz)).sub(vPad);
   const vOutsideOwn = max(max(vPast.x, vPast.y), vPast.z).greaterThan(vMaxOut);
   const vWithin = vMidWorld.sub(vRow(2).xyz).min(vRow(3).xyz.sub(vMidWorld)).sub(vPad);
-  const vInsideFiner = min(min(vWithin.x, vWithin.y), vWithin.z).greaterThan(vRow(5).w);
+  const vInsideFiner = min(min(vWithin.x, vWithin.y), vWithin.z).greaterThan(0);
   const vMidDrop = horizonDrop(vMidWorld, sky.sphereRadius);
   const vMidViewZ = cameraViewMatrix.mul(vec4(vMidWorld.x, vMidWorld.y.sub(vMidDrop), vMidWorld.z, 1)).z;
   const vBehind = vMidViewZ.greaterThan(length(vPad).add(1.0));
@@ -108,7 +108,7 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, 
     const edgeVec = vec3(edge, yEdge, edge);
     const normal = face.normal.normalize();
     const inside = positionWorld.sub(normal.mul(edgeVec.mul(0.01)));
-    if (clip) levelClip(row, inside, 2, row(1).w, undefined, true);
+    if (clip) levelClip(row, inside, 2, row(1).w);
 
     const fromEye = positionWorld.sub(cameraPosition);
     const range = length(fromEye);

@@ -225,7 +225,8 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
       if (capped && next?.x0 === cut?.x0 && next?.x1 === cut?.x1 && next?.z0 === cut?.z0 && next?.z1 === cut?.z1) return;
       cut = next;
       capped = true;
-      const faces = cut && cut.x1 > cut.x0 && cut.z1 > cut.z0 ? capFaces(packed, chunks(), cut, level, side) : [];
+      const capDepth = Math.max(8, Math.round((edge / yEdge) * 4));
+      const faces = cut && cut.x1 > cut.x0 && cut.z1 > cut.z0 ? capFaces(packed, chunks(), cut, level, side, capDepth) : [];
       // The caps change with every step of the finer square, so their run is kept and written over; it is only
       // moved when it has become too short.
       let run = runs.get(Caps);

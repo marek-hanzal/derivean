@@ -249,27 +249,18 @@ export function createCubeTerrain(
       const squares = levelSquares(all);
       squareAt.fill(-1);
       squares.forEach((square, index) => { squareAt[square.level] = index; });
-      const fades = squares.map((square, index) => {
-        if (index + 1 >= squares.length || square.own === Nowhere) return 0;
-        const half = 0.5 * Math.min(square.own.max[0] - square.own.min[0], square.own.max[2] - square.own.min[2]);
-        return Math.max(0, Math.min(half * 0.18, Math.max(8, 16 * square.edge), half - square.edge * 2));
-      });
       let finerGround: Box = Nowhere;
       let finerWater: Box = Nowhere;
       let finer = -1;
-      let finerFade = 0;
       for (const { level, edge, yEdge } of all) {
         const at = squareAt[level];
         const own = at < 0 ? Nowhere : squares[at].own;
         const shown = own !== Nowhere;
-        const outerFade = shown ? fades[at] : 0;
-        const innerFade = shown && finerGround !== Nowhere ? finerFade : 0;
         const beyond = shown ? (squares[at + 1]?.edge ?? edge) * Overlap : 0;
-        setLevel(levels, level, origin, edge, beyond, own, finerGround, finerWater, finer, yEdge, outerFade, innerFade);
+        setLevel(levels, level, origin, edge, beyond, own, finerGround, finerWater, finer, yEdge);
 
         const gMap = level === 0 ? voxels : ground[level];
         if (gMap) {
-          const maxOutVis = outerFade > 0 ? 0 : beyond;
           const hasFiner = finerGround !== Nowhere;
           // Match `casterSurface.ts` / `levelClip.ts`: clip inside `finerGround` only when `finer` belongs to this same cascade.
           const clipCasterFiner = hasFiner && finer >= cascadeOf(level) * LevelsPerCascade;
@@ -281,27 +272,23 @@ export function createCubeTerrain(
               b.batch.cap();
               continue;
             }
-            const outVis = b.maxX < own.min[0] - maxOutVis || b.minX > own.max[0] + maxOutVis
-              || b.maxZ < own.min[2] - maxOutVis || b.minZ > own.max[2] + maxOutVis;
-            const outCast = b.maxX < own.min[0] - beyond || b.minX > own.max[0] + beyond
+            const outVis = b.maxX < own.min[0] - beyond || b.minX > own.max[0] + beyond
               || b.maxZ < own.min[2] - beyond || b.minZ > own.max[2] + beyond;
             const inFinerVis = hasFiner
-              && b.minX > finerGround.min[0] + innerFade && b.maxX < finerGround.max[0] - innerFade
-              && b.minZ > finerGround.min[2] + innerFade && b.maxZ < finerGround.max[2] - innerFade;
-            const inFinerCast = clipCasterFiner
               && b.minX > finerGround.min[0] && b.maxX < finerGround.max[0]
               && b.minZ > finerGround.min[2] && b.maxZ < finerGround.max[2];
+            const inFinerCast = clipCasterFiner && inFinerVis;
 
             const meshVis = !outVis && !inFinerVis && inCurvedFrustum(b, origin, camera, sphereRadius);
-            const castVis = !outCast && !inFinerCast;
+            const castVis = !outVis && !inFinerCast;
             b.batch.setVisible(meshVis, castVis);
 
             if (meshVis && surfaceSolid) {
-              const strictOwn = b.minX > own.min[0] + outerFade + pad && b.maxX < own.max[0] - outerFade - pad
-                && b.minZ > own.min[2] + outerFade + pad && b.maxZ < own.max[2] - outerFade - pad;
+              const strictOwn = b.minX > own.min[0] + pad && b.maxX < own.max[0] - pad
+                && b.minZ > own.min[2] + pad && b.maxZ < own.max[2] - pad;
               const disjointFiner = !hasFiner
-                || b.maxX < finerGround.min[0] - innerFade - pad || b.minX > finerGround.max[0] + innerFade + pad
-                || b.maxZ < finerGround.min[2] - innerFade - pad || b.minZ > finerGround.max[2] + innerFade + pad;
+                || b.maxX < finerGround.min[0] - pad || b.minX > finerGround.max[0] + pad
+                || b.maxZ < finerGround.min[2] - pad || b.minZ > finerGround.max[2] + pad;
               b.batch.setMaterial(strictOwn && disjointFiner ? surfaceSolid : surface);
             }
             if (level > 0) {
@@ -337,7 +324,6 @@ export function createCubeTerrain(
         if (!shown) continue;
         finerGround = own;
         finer = level;
-        finerFade = outerFade;
         if (level) finerWater = own;
       }
       return squares;

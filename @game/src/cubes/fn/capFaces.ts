@@ -4,17 +4,17 @@ import { packFace, readFace } from "./packFaces";
 // A square of ground in cubes from a batch's anchor: x from x0 up to x1, z from z0 up to z1.
 export interface Cut { x0: number; x1: number; z0: number; z1: number }
 
-// Cubes a cap hangs down from the top it closes.
-const Depth = 8;
+// Default vertical cubes a cap hangs down from the top it closes when edge == yEdge.
+const DefaultDepth = 8;
 
 // The faces that close a level where a finer level's square is cut out of it. The level's ground is solid from
 // its tops down, so along the square's sides it stands open like a cut cake wherever it is higher than the finer
 // ground beside it. Under every top that reaches a side from outside, a riser on that side faces into the
 // square: the cross-section of the level's own ground, made of what the top is made of. `runs` are the chunks'
 // runs in `packed` with the chunk's place in cubes, `side` cubes along a chunk's edge; `cut` lies on the level's
-// lattice.
+// lattice. `depth` scales with the anisotropic `edge / yEdge` ratio so steep canyon cliffs stay watertight.
 export function capFaces(packed: Uint32Array, runs: Iterable<{ at: number; count: number; home: readonly number[] }>, cut: Cut, level: number,
-  side: number) {
+  side: number, depth = DefaultDepth) {
   const out: number[] = [];
   const riser = (axis: number, negative: boolean, plane: number, lowU: number, lowV: number, sizeU: number, sizeV: number, material: number) => {
     out.length += FaceWords;
@@ -32,14 +32,14 @@ export function capFaces(packed: Uint32Array, runs: Iterable<{ at: number; count
       const zLow = Math.max(z0, cut.z0);
       const zHigh = Math.min(z1, cut.z1);
       if (zHigh > zLow) {
-        if (x0 < cut.x0 && x1 >= cut.x0) riser(0, false, cut.x0, top - Depth, zLow, Depth, zHigh - zLow, material);
-        if (x0 <= cut.x1 && x1 > cut.x1) riser(0, true, cut.x1, top - Depth, zLow, Depth, zHigh - zLow, material);
+        if (x0 < cut.x0 && x1 >= cut.x0) riser(0, false, cut.x0, top - depth, zLow, depth, zHigh - zLow, material);
+        if (x0 <= cut.x1 && x1 > cut.x1) riser(0, true, cut.x1, top - depth, zLow, depth, zHigh - zLow, material);
       }
       const xLow = Math.max(x0, cut.x0);
       const xHigh = Math.min(x1, cut.x1);
       if (xHigh > xLow) {
-        if (z0 < cut.z0 && z1 >= cut.z0) riser(2, false, cut.z0, xLow, top - Depth, xHigh - xLow, Depth, material);
-        if (z0 <= cut.z1 && z1 > cut.z1) riser(2, true, cut.z1, xLow, top - Depth, xHigh - xLow, Depth, material);
+        if (z0 < cut.z0 && z1 >= cut.z0) riser(2, false, cut.z0, xLow, top - depth, xHigh - xLow, depth, material);
+        if (z0 <= cut.z1 && z1 > cut.z1) riser(2, true, cut.z1, xLow, top - depth, xHigh - xLow, depth, material);
       }
     }
   }
