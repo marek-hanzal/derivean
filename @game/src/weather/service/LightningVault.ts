@@ -15,7 +15,7 @@ import type { TransientSkyLight } from "../../sky/service/Daylight";
 import type { SkyNodes } from "../../sky/type/SkyNodes";
 
 const MaxSegments = 320;
-const MaxBolts = 2;
+const MaxBolts = 1;
 
 interface BoltSeg {
   ax: number; ay: number; az: number;
@@ -158,7 +158,7 @@ export function createLightningVault(parent: Object3D, sky: SkyNodes) {
   const bolts: ActiveBolt[] = [];
   const tmpSky = new Vector3();
   const rng = { s: 0x51a7c3d1 };
-  let cooldown = 2.0;
+  let cooldown = 4.5;
   const inv2R = sky.sphereRadius.value > 1000 ? 0.5 / sky.sphereRadius.value : 0;
 
   return {
@@ -177,11 +177,14 @@ export function createLightningVault(parent: Object3D, sky: SkyNodes) {
     ): LightningOutput {
       const rate = shown && storm ? storm.lightningRate : 0;
       if (rate > 0.08 && bolts.length < MaxBolts) {
-        cooldown -= dt * (0.35 + rate * 2.4);
+        // Real wall-clock cadence: 4.5-12 s between strikes in severe supercells/hurricanes, 10-25 s in ordinary storms.
+        cooldown -= dt;
         if (cooldown <= 0) {
-          cooldown = 1.4 + nextRand(rng) * (6.5 - 4.4 * rate);
-          const sheetOnly = nextRand(rng) < 0.36;
-          const dist = 360 + nextRand(rng) * 3200;
+          const minGap = 4.5 + (1 - rate) * 6.5;
+          const maxGap = 12.0 + (1 - rate) * 14.0;
+          cooldown = minGap + nextRand(rng) * (maxGap - minGap);
+          const sheetOnly = nextRand(rng) < 0.45;
+          const dist = 420 + nextRand(rng) * 3400;
           const az = nextRand(rng) * Math.PI * 2;
           const dx = Math.cos(az) * dist;
           const dz = Math.sin(az) * dist;
@@ -199,10 +202,10 @@ export function createLightningVault(parent: Object3D, sky: SkyNodes) {
             skyDir: [tmpSky.x, tmpSky.y, tmpSky.z],
             midWorld: [(bx + topX) * 0.5, topY - 120, (bz + topZ) * 0.5],
             age: 0,
-            duration: 0.22 + nextRand(rng) * 0.24,
-            strokes: 2 + Math.floor(nextRand(rng) * 3),
+            duration: 0.34 + nextRand(rng) * 0.18,
+            strokes: nextRand(rng) < 0.45 ? 2 : 1,
             sheetOnly,
-            strength: 0.65 + nextRand(rng) * 0.65,
+            strength: (sheetOnly ? 0.50 : 0.72) + nextRand(rng) * 0.35,
           });
         }
       }
@@ -220,12 +223,14 @@ export function createLightningVault(parent: Object3D, sky: SkyNodes) {
           continue;
         }
         const u = bolt.age / bolt.duration;
-        // Multi-stroke return-stroke envelope: sharp primary strike + 1-3 rapid pulsing re-strikes.
-        const strokePhase = (u * bolt.strokes) % 1;
-        const pulse = Math.exp(-strokePhase * 5.2) * (1 - u * 0.65);
+        // Smooth single primary flash + optional gentle afterglow roll (zero rapid 10+ Hz strobe flickering!).
+        const rise = Math.min(1, u / 0.08);
+        const primary = rise * Math.exp(-u * 4.4);
+        const afterglow = bolt.strokes > 1 ? 0.28 * Math.exp(-Math.pow((u - 0.34) / 0.16, 2)) : 0;
+        const pulse = Math.min(1, primary + afterglow) * (1 - u * 0.35);
         const flash = pulse * bolt.strength;
-        // Smooth hold floor keeps transient sky direction locked across return strokes without shadow thrashing!
-        const hold = Math.max(flash, (1 - u) * 0.16 * bolt.strength);
+        // Smooth hold floor keeps transient sky direction locked across decay without shadow thrashing.
+        const hold = Math.max(flash, (1 - u) * 0.14 * bolt.strength);
         if (hold > holdFloor) {
           holdFloor = hold;
           bestBolt = bolt;
@@ -252,21 +257,21 @@ export function createLightningVault(parent: Object3D, sky: SkyNodes) {
       const transient: TransientSkyLight | undefined = bestBolt && holdFloor > 0.08
         ? {
             dir: bestBolt.skyDir,
-            // Apparent magnitude -14.5..-19 drives realistic transient landscape flash & momentary shadows.
-            magnitude: -14.5 - Math.min(4.5, peakFlash * 3.8),
+            // Apparent magnitude -13.5..-16.2 illuminates storm landscapes organically without blinding whiteout.
+            magnitude: -13.5 - Math.min(2.7, peakFlash * 2.2),
             color: [0.76, 0.88, 1.0],
           }
         : undefined;
 
       return {
         transient,
-        fogFlash: peakFlash * 1.15,
+        fogFlash: peakFlash * 0.45,
         cloudFlashPos: bestBolt && peakFlash > 0.02
           ? [
               bestBolt.midWorld[0] - origin.x,
               bestBolt.midWorld[1] - origin.y,
               bestBolt.midWorld[2] - origin.z,
-              Math.min(2.8, peakFlash * 2.4),
+              Math.min(1.45, peakFlash * 1.25),
             ]
           : [0, 0, 0, 0],
       };
