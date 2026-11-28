@@ -1,14 +1,13 @@
 import { type Camera, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, PlaneGeometry, type Scene, type Vector3 } from "three/webgpu";
 import type { Frame } from "../../../contract/GameBridge";
 import type { SkyNodes } from "../../sky/type/SkyNodes";
-import { DustStorm, Rain, RainSplash, Shelter, Snow, type Fall } from "../constant/fall";
+import { DustStorm, Rain, Shelter, Snow, type Fall } from "../constant/fall";
 import { fallMaterial } from "../fn/fallMaterial";
 
 const fract = (value: number) => value - Math.floor(value);
 
 // Multi-layer procedural precipitation & wind-borne weather particles around the eye:
 // - Backlit Gaussian rain streaks (scaling smoothly into violent hurricane downpour sheets)
-// - Ground-level rain splash & wind-spray mist blanket
 // - Soft drifting snowflakes
 // - Swirling Saharan amber dust/sandstorm motes during high-wind desert haboobs
 export function createPrecipitation(scene: Scene, camera: Camera, sky: SkyNodes) {
@@ -29,13 +28,12 @@ export function createPrecipitation(scene: Scene, camera: Camera, sky: SkyNodes)
     return { fall, mesh, geometry, look, travelled: [0, 0, 0] };
   }
 
-  const layers = [falling(Rain), falling(RainSplash), falling(Snow), falling(DustStorm)];
+  const layers = [falling(Rain), falling(Snow), falling(DustStorm)];
   let rainRate = 0;
   let snowRate = 0;
   let dustRate = 0;
   let hurricaneWind = 0;
   let wind: [number, number] = [0, 0];
-  let groundY: number | null = null;
   let sheltered = false;
   let last: number | undefined;
 
@@ -46,23 +44,18 @@ export function createPrecipitation(scene: Scene, camera: Camera, sky: SkyNodes)
       wind = frame.weather.wind;
       dustRate = frame.storm?.dustStorm ?? 0;
       hurricaneWind = frame.storm?.hurricaneWind ?? 0;
-      groundY = frame.ground;
       sheltered = frame.ground !== null && frame.eye[1] < frame.ground - Shelter;
     },
     update(eye: Vector3, seconds: number, shown: boolean, lightningFlash = 0) {
       const dt = last === undefined ? 0 : Math.min(0.1, Math.max(0, seconds - last));
       last = seconds;
-      const wetWind = rainRate > 0.4 ? hurricaneWind * 0.85 : 0;
-      const splashRate = Math.min(1, Math.max(0, (rainRate - 1.8) / 14) + wetWind);
-      const rates = [rainRate, splashRate, snowRate, dustRate];
-      const floorRelY = groundY !== null ? (groundY - eye.y) : -100;
-      const nearGroundSplash = groundY !== null && Math.abs(floorRelY) < 28;
+      const rates = [rainRate, snowRate, dustRate];
 
       for (let i = 0; i < layers.length; i++) {
         const { fall, mesh, geometry, look, travelled } = layers[i];
         const raw = rates[i];
         const norm = Math.min(1, Math.sqrt(Math.max(0, raw) / fall.heaviest));
-        const active = shown && !sheltered && (fall !== RainSplash || nearGroundSplash);
+        const active = shown && !sheltered;
         const count = active && norm > 0.02 ? Math.round(fall.drops * norm) : 0;
         mesh.visible = count > 0;
         if (count === 0) continue;
@@ -82,7 +75,6 @@ export function createPrecipitation(scene: Scene, camera: Camera, sky: SkyNodes)
         look.seconds.value = seconds;
         look.intensity.value = norm;
         look.flashBoost.value = lightningFlash;
-        look.floorRelY.value = floorRelY;
       }
     },
     dispose() {
