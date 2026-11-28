@@ -3,7 +3,8 @@
 // readout, central geodesic scale bar, and WebGPU globe surface lifecycle. Mode transitions are owned by index.ts.
 /// <reference types="@webgpu/types" />
 import type { Frame, GlobalStormMarker, GlobalWeatherMap, Point, WorldInfo } from "../../../contract/GameBridge";
-import { readClock } from "../../calendar/fn/readClock";
+import { readZonedClock } from "../../calendar/fn/readClock";
+import { zonedClockAt } from "../../calendar/fn/timeZone";
 import { createClockControls } from "../../calendar/service/ClockPanel";
 import type { WorldClock } from "../../calendar/service/WorldClock";
 import type { Pilot } from "../../control/type/Pilot";
@@ -296,8 +297,9 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
     const hasOcean = sphere.seaLevel > -50000;
 
     chrome.world.textContent = worldName(world);
-    chrome.date.textContent = readClock(frame.calendar);
+    chrome.date.textContent = readZonedClock(frame);
     chrome.subject.textContent = hitDir ? "AT CURSOR · CLICK TO TELEPORT" : "AT PLAYER";
+    const pointClock = zonedClockAt(frame, lon);
 
     let elevTxt = "—";
     let slopeTxt = "—";
@@ -343,6 +345,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
 
     const rows: readonly [string, string][] = [
       ["Coords", formatLatLon(lat, lon)],
+      ["Local Time", `${pointClock.localText} · ${pointClock.zone}`],
       ["Elevation", elevTxt],
       ["Slope", slopeTxt],
       ["Relief", tpiTxt],

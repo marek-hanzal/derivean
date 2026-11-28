@@ -1,5 +1,5 @@
 import type { Frame, WorldInfo } from "../../../contract/GameBridge";
-import { readClock, readRate } from "../../calendar/fn/readClock";
+import { readRate, readZonedClock } from "../../calendar/fn/readClock";
 import { formatAge } from "../../units/fn/age";
 import { distance, metres } from "../../units/fn/length";
 import { summary, type Summary } from "../fn/summary";
@@ -59,7 +59,7 @@ export function createFrameMetrics(output: HTMLOutputElement) {
         + `   Water level  ${frame.waterLevel === null ? "—" : `${metres(frame.waterLevel)} m`}`,
       `${frame.flying ? "Flying" : "Walking"}  ${speed >= 100 ? speed.toFixed(0) : speed.toFixed(1)} m/s`
         + `   Look ${view.yaw.toFixed(3)}  ${view.pitch.toFixed(3)} rad`,
-      `${readClock(frame.calendar)} · ${readRate(view.rate)}`
+      `${readZonedClock(frame)} · ${readRate(view.rate)}`
         + (weather.lag > 0 ? ` · weather ${weather.lag >= 3600 ? `${(weather.lag / 3600).toFixed(1)} h` : `${weather.lag.toFixed(0)} s`} behind` : ""),
       `Weather  ${weather.temperature.toFixed(1)} °C · rain ${weather.rain.toFixed(1)} · snow ${weather.snow.toFixed(1)} mm/h`
         + ` · wind ${Math.hypot(...weather.wind).toFixed(1)} m/s to ${bearing(weather.wind)}°`,

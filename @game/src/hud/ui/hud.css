@@ -24,6 +24,32 @@
 }
 .world-tag { display: flex; align-items: center; gap: 8px; }
 .terrain-label { text-align: right; color: #e8e2d0; }
+.clock {
+  transition: border-color 280ms ease, background 280ms ease, color 280ms ease, box-shadow 280ms ease;
+}
+.clock[data-shifted="true"] {
+  border-color: #e2c578;
+  background: rgb(42 36 20 / 88%);
+  color: #fff3d2;
+  box-shadow: 0 0 18px rgb(232 200 116 / 28%);
+}
+.zone-toast {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border: 1px solid rgb(226 197 120 / 55%);
+  border-radius: 999px;
+  background: rgb(22 20 14 / 86%);
+  backdrop-filter: blur(8px);
+  color: #f6e4b3;
+  font: 500 11.5px/1.3 var(--mono);
+  letter-spacing: .04em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 45%);
+}
 .crosshair {
   position: absolute;
   top: 50%;

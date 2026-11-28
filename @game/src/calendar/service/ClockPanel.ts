@@ -1,23 +1,13 @@
 import type { Frame } from "../../../contract/GameBridge";
 import { select } from "../../dom/fn/select";
 import { ClockRates, DaySeconds, SeasonSeconds } from "../constant/rates";
-import { readClock, readRate } from "../fn/readClock";
+import { readRate, readZonedClock } from "../fn/readClock";
+import { zoneTransitionText, zonedClockAt } from "../fn/timeZone";
 import type { WorldClock } from "./WorldClock";
 
 const HourSeconds = 3600;
-
-// Computes the exact local solar hour (0..24) at the player's current longitude on S² from the live Sun & ECEF pose.
-function localSolarHour(frame: Frame): number {
-  const s = frame.sphere;
-  if (!s) return ((frame.calendar.hour % 24) + 24) % 24;
-  const [sx, sy, sz] = frame.sun;
-  const sunX = s.east[0] * sx + s.up[0] * sy + s.south[0] * sz;
-  const sunY = s.east[1] * sx + s.up[1] * sy + s.south[1] * sz;
-  const sunLon = Math.atan2(sunY, sunX);
-  const playerLon = Math.atan2(s.ecefEye[1], s.ecefEye[0]);
-  const deltaLon = playerLon - sunLon;
-  return ((((deltaLon / (Math.PI * 2)) * 24 + 12) % 24) + 24) % 24;
-}
+const ToastDurationMs = 3200;
+const PulseDurationMs = 1500;
 
 function buildDialSvg(): string {
   let ticks = "";
@@ -150,21 +140,23 @@ export function createClockControls(els: ClockControlElements, clock: WorldClock
 
   return {
     paint(frame: Frame) {
-      const text = `${readClock(frame.calendar)} · ${readRate(clock.rate)}`;
-      if (date.textContent !== text) date.textContent = text;
+      const z = zonedClockAt(frame);
+      const compact = readZonedClock(frame, true);
+      if (date.textContent !== compact) date.textContent = compact;
       for (const { rate, made } of rateButtons) made.setAttribute("aria-pressed", String(rate === clock.rate));
       if (!dragging) {
-        currentHour = localSolarHour(frame);
+        currentHour = z.localHour;
         renderDial(currentHour);
       }
-      return text;
+      return z;
     },
   };
 }
 
-// The clock's face in the HUD and its interactive 24-hour analog solar dial + rate/skip controls in the menu.
+// The clock's face in the HUD (with live time-zone shift indicator) and its interactive 24-hour analog dial in the menu.
 export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: WorldClock) {
   const face = select(hud, "#clock");
+  const toast = select(hud, "#clock-zone-toast");
   const controls = createClockControls({
     dial: select(menu, "#clock-dial"),
     date: select(menu, "#clock-date"),
@@ -172,7 +164,33 @@ export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: Wor
     skips: select(menu, "#clock-skips"),
   }, clock);
 
+  let lastOffset: number | undefined;
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let pulseTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function announceZoneShift(fromOffset: number, toOffset: number) {
+    toast.textContent = zoneTransitionText(fromOffset, toOffset);
+    toast.hidden = false;
+    toast.dataset.visible = "true";
+    face.dataset.shifted = "true";
+    if (toastTimer) clearTimeout(toastTimer);
+    if (pulseTimer) clearTimeout(pulseTimer);
+    pulseTimer = setTimeout(() => { delete face.dataset.shifted; }, PulseDurationMs);
+    toastTimer = setTimeout(() => {
+      delete toast.dataset.visible;
+      toast.hidden = true;
+    }, ToastDurationMs);
+  }
+
   return {
+    reset() {
+      lastOffset = undefined;
+      if (toastTimer) clearTimeout(toastTimer);
+      if (pulseTimer) clearTimeout(pulseTimer);
+      delete face.dataset.shifted;
+      delete toast.dataset.visible;
+      toast.hidden = true;
+    },
     press(code: string) {
       if (code === "KeyP") clock.toggle();
       else if (code === "Comma") clock.shift(-1);
@@ -183,8 +201,15 @@ export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: Wor
       return true;
     },
     paint(frame: Frame) {
-      const text = controls.paint(frame);
-      if (face.textContent !== text) face.textContent = text;
+      const z = controls.paint(frame);
+      const hudText = `${readZonedClock(frame)} · ${readRate(clock.rate)}`;
+      if (face.textContent !== hudText) face.textContent = hudText;
+      if (frame.sphere) {
+        if (lastOffset !== undefined && lastOffset !== z.offset) {
+          announceZoneShift(lastOffset, z.offset);
+        }
+        lastOffset = z.offset;
+      }
     },
   };
 }

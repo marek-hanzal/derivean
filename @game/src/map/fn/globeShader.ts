@@ -567,6 +567,8 @@ fn rotOctave(p: vec3f) -> vec3f {
   let latLine = 1.0 - smoothstep(0.0, latFw, latStep);
   let lonLine = 1.0 - smoothstep(0.0, lonFw, lonStep);
   let majorEq = 1.0 - smoothstep(0.0, max(0.12, fwidth(latDeg) * 1.6), abs(latDeg));
+  let primeMeridian = (1.0 - smoothstep(0.0, max(0.14, lonFw * 1.35), abs(lonDeg))) * gridMult;
+  let dateLine = (1.0 - smoothstep(0.0, max(0.14, lonFw * 1.35), abs(lonShift))) * gridMult;
   let gridAlpha = max(max(latLine, lonLine) * 0.10, majorEq * 0.18) * gridMult;
 
   let shore = select(0.0, exp(-abs(aboveSea) / 40.0) * smoothstep(0.05, 0.45, oceanMask) * select(0.26, 0.22, lens == 0), !isHadean);
@@ -600,6 +602,9 @@ fn rotOctave(p: vec3f) -> vec3f {
   let plateGain = select(0.82, 0.94, lens == 5);
   rgb = mix(rgb, plateCol, plateLine * plateGain * (0.48 + 0.52 * dayMask));
   rgb = mix(rgb, vec3f(0.58, 0.68, 0.86), gridAlpha * (0.42 + 0.58 * dayMask));
+  // Subtle golden 0° Prime Meridian (UTC) & rose-amber ±180° International Date Line when G Grid is enabled.
+  rgb = mix(rgb, vec3f(0.95, 0.80, 0.42), primeMeridian * 0.34 * (0.45 + 0.55 * dayMask));
+  rgb = mix(rgb, vec3f(0.92, 0.52, 0.58), dateLine * 0.30 * (0.45 + 0.55 * dayMask));
   rgb = rgb / (vec3f(1.0) + rgb * 0.28);
   return vec4f(pow(max(rgb, vec3f(0.0)), vec3f(1.0 / 2.2)), 1.0);
 }

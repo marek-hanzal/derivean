@@ -186,6 +186,7 @@ function compose() {
       playLabel.textContent = "Preparing world";
       message.hidden = true;
       inspector.close();
+      clockPanel.reset();
       applyMode("boot");
     },
     started(world) {
