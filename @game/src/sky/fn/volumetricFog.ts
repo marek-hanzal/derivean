@@ -1,4 +1,4 @@
-// Optimized physically-driven 0.25x volumetric boundary-layer fog & crepuscular god-rays pass (~160 lines):
+// Optimized physically-driven 0.25x volumetric boundary-layer fog & crepuscular god-rays pass (~272 lines):
 // - Pre-projects the view ray into all 3 orthographic shadow cascades & both cloud shadow maps ONCE per pixel
 //   (turning 12 per-step mat4 multiplies into single vec3 FMAs!).
 // - Marches up to 12 quadratically spaced jittered steps through curved-Earth render space.
@@ -27,6 +27,7 @@ fn volumetricFog(
   skyAmbient: vec3f,
   skySide: vec3f,
   skyAnti: vec3f,
+  skyGlow: vec3f,
   auroraUnder: vec4f,
   shapes: texture_3d<f32>,
   repeatSamp: sampler,
@@ -65,13 +66,13 @@ fn volumetricFog(
   let marchEnd = min(sceneDist, maxRange);
   if (marchEnd <= 2.5) { return vec4f(0.0, 0.0, 0.0, 1.0); }
 
-  // Hoist Henyey-Greenstein Mie forward scattering & hemisphere ambient ONCE per ray.
+  // Hoist dual-lobe Henyey-Greenstein Mie forward scattering (sharp crepuscular shaft + wide velvety valley glow).
   let cosSun = dot(direction, sunDir);
-  let dFwd = max(0.008, 1.5184 - 1.44 * cosSun);
-  let dBrd = max(0.02, 1.0676 - 0.52 * cosSun);
-  let phaseFwd = 0.0383245 / (dFwd * sqrt(dFwd));
-  let phaseBrd = 0.0741985 / (dBrd * sqrt(dBrd));
-  let miePhase = min(mix(phaseBrd, phaseFwd, 0.65), 1.45);
+  let dFwd = max(0.005, 1.6084 - 1.56 * cosSun);   // g = 0.78 forward Mie shaft
+  let dBrd = max(0.02, 1.1296 - 0.72 * cosSun);    // g = 0.36 wide sunlit mist glow
+  let phaseFwd = 0.031161 / (dFwd * sqrt(dFwd));
+  let phaseBrd = 0.069264 / (dBrd * sqrt(dBrd));
+  let miePhase = min(mix(phaseBrd, phaseFwd, 0.62), 1.95);
 
   let sunLuma = sunLight.r + sunLight.g + sunLight.b;
   let directFactor = smoothstep(-0.02, 0.03, sunDir.y) * smoothstep(0.002, 0.04, sunLuma);
@@ -79,14 +80,20 @@ fn volumetricFog(
   let hasValley = valleySigma > 1e-6;
   if (!hasValley && !sunActive) { return vec4f(0.0, 0.0, 0.0, 1.0); }
 
-  // Calibrated Mie gain: full daytime sunbeams + delicate silver-blue lunar mist under Full Moon (never whiteout!).
+  // Calibrated Mie gain: vivid sunlit/crimson mountain mist + delicate silver-blue lunar mist under Full Moon.
   let dayShare = smoothstep(-0.02, 0.08, skySunY);
-  let directGain = mix(0.28, 0.82, dayShare);
+  let directGain = mix(0.32, 0.96, dayShare);
   let directCol = sunLight * (miePhase * directGain) * fogTint.rgb;
+  // Grazing sunrise/sunset horizon afterglow (skyGlow) warms exposed upper mist wisps even when the Sun sits
+  // right on/behind a distant mountain ridge, contrasting richly against cool shadowed valleys!
+  let twilightMist = smoothstep(-0.075, -0.005, skySunY) * smoothstep(0.14, 0.015, skySunY);
+  let glowLobe = pow(max(cosSun * 0.5 + 0.5, 0.0), 3.0) * 0.42 + pow(max(cosSun, 0.0), 6.0) * 0.65;
+  let twilightGlowCol = skyGlow * (twilightMist * glowLobe * 0.55) * fogTint.rgb;
   let horizSky = mix(skyAnti, skySide, cosSun * 0.5 + 0.5);
   let flashGlow = vec3f(0.68, 0.84, 1.35) * (fogTint.w * 0.35);
   // Radiance-matched ambient (E / pi = 0.31831) so dense overcast/twilight fog seamlessly converges to airVeil.
-  let ambCol = (mix(horizSky, skyAmbient, 0.48) * 0.31831 + flashGlow) * fogTint.rgb + auroraUnder.rgb * (auroraUnder.w * 0.035);
+  let ambBase = (mix(horizSky, skyAmbient, 0.48) * 0.31831 + flashGlow) * fogTint.rgb;
+  let auroraCol = auroraUnder.rgb * auroraUnder.w;
   let inv2R = select(0.0, 0.5 / sphereRadius, sphereRadius > 1000.0);
   let dirHorizSq = dot(direction.xz, direction.xz) * inv2R;
   let useClouds = cloudPlace1.z > 0.0 && sunDir.y > 0.01;
@@ -109,8 +116,8 @@ fn volumetricFog(
   let cBase1 = (camRender.xz - sunDir.xz * ((camRender.y - cloudPlace1.w) * sunSlant) - cloudPlace1.xy) * invC1 + 0.5;
   let cStep1 = cShiftDir * invC1;
 
-  // Distance-adaptive quadratic step budget (7 steps close-up, up to 12 across 3.4 km valleys).
-  let steps = select(select(12, 9, marchEnd < 650.0), 7, marchEnd < 160.0);
+  // Distance-adaptive quadratic step budget (8 steps close-up, up to 16 across 5.2 km mountain valleys).
+  let steps = select(select(16, 12, marchEnd < 900.0), 8, marchEnd < 200.0);
   let invSteps = 1.0 / f32(steps);
   let invValleyH = 1.0 / valleyScaleH;
 
@@ -118,7 +125,7 @@ fn volumetricFog(
   var transmittance = 1.0;
   var tPrev = 1.5;
 
-  for (var i = 0; i < 12; i++) {
+  for (var i = 0; i < 16; i++) {
     if (i >= steps || transmittance < 0.03) { break; }
     let fNext = f32(i + 1) * invSteps;
     let tNext = 1.5 + (marchEnd - 1.5) * (fNext * fNext);
@@ -130,14 +137,30 @@ fn volumetricFog(
     let pY = pScr.y + dirHorizSq * (t * t);
 
     var sigmaValley = 0.0;
+    var wispRaw = 0.5;
+    var altFrac = 0.0;
     if (hasValley) {
-      let baseV = valleySigma * exp(-max(pY - floorY, 0.0) * invValleyH);
+      let aboveFloor = max(pY - floorY, 0.0);
+      let baseV = valleySigma * exp(-aboveFloor * invValleyH);
       if (baseV > 2e-6) {
-        let wisp = textureSampleLevel(shapes, repeatSamp, vec3f(pScr.x, pY, pScr.z) * (1.0 / 950.0) + fogDrift.xyz, 0.0).g;
-        sigmaValley = baseV * (0.58 + 0.84 * wisp);
+        altFrac = clamp(aboveFloor / (valleyScaleH * 1.45), 0.0, 1.0);
+        // 2-octave horizontally stratified billowing mist wisps (NOT a flat slab!):
+        // Macro fog banks (1350 m) domain-warp fine curling wisps (380 m) so upper slopes show detached drifting ribbons
+        // with clear airy pockets between them, while dense pools cling to the valley floor.
+        let bank = textureSampleLevel(shapes, repeatSamp, vec3f(pScr.x * 0.00074, pY * 0.0022, pScr.z * 0.00074) + fogDrift.xyz, 0.0);
+        let finePos = vec3f(
+          pScr.x * 0.0026 + (bank.r - 0.5) * 0.55,
+          pY * 0.0052,
+          pScr.z * 0.0026 + (bank.g - 0.5) * 0.55,
+        ) + fogDrift.xyz * 2.2;
+        let fine = textureSampleLevel(shapes, repeatSamp, finePos, 0.0);
+        wispRaw = clamp(bank.g * 0.62 + fine.r * 0.38, 0.0, 1.0);
+        let floorPatch = mix(0.28, 1.85, smoothstep(0.14, 0.86, wispRaw));
+        let crownTendril = mix(0.04, 2.35, smoothstep(0.30, 0.84, wispRaw));
+        sigmaValley = baseV * mix(floorPatch, crownTendril, altFrac);
       }
     }
-    let sigmaAir = airSigma * exp(-max(pY - airSea, 0.0) * (1.0 / 1400.0));
+    let sigmaAir = airSigma * exp(-max(pY - airSea, 0.0) * (1.0 / 1600.0));
     if (sigmaValley + sigmaAir <= 1e-7) { continue; }
 
     var vis = 1.0;
@@ -195,9 +218,13 @@ fn volumetricFog(
     let valleyScat = 1.0 - stepExt;
     let airShaft = (1.0 - exp(-sigmaAir * dt)) * (vis * directFactor);
     let skySoft = select(1.0, 1.0 - smoothstep(marchEnd * 0.55, marchEnd, t), isSky);
-    let skyOpen = mix(1.0, 0.78 + 0.22 * vis, directFactor);
-    let valleyLit = ambCol * skyOpen + directCol * (vis * directFactor);
-    let stepIn = valleyLit * valleyScat + directCol * (airShaft * 0.85);
+    // Deepen ambient in shadowed mountain valleys so sunlit golden/crimson shafts & ridge shadows pop crisply!
+    let skyOpen = mix(1.0, 0.62 + 0.38 * vis, directFactor) * (0.76 + 0.24 * altFrac);
+    let crownExpose = 0.25 + 0.75 * altFrac;
+    let auroraMist = auroraCol * (0.085 + 0.14 * wispRaw * crownExpose);
+    let twilightBounce = twilightGlowCol * (0.28 + 0.72 * vis) * crownExpose;
+    let valleyLit = ambBase * skyOpen + auroraMist + twilightBounce + directCol * (vis * directFactor);
+    let stepIn = valleyLit * valleyScat + (directCol * 0.92 + twilightGlowCol * 0.45) * airShaft;
     inScatter += transmittance * stepIn * skySoft;
     transmittance *= mix(1.0, stepExt, skySoft);
   }

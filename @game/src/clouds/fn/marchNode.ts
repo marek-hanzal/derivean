@@ -1,4 +1,4 @@
-// Cohesive physically-based volumetric cloud raymarcher (~355 lines):
+// Cohesive physically-based volumetric cloud raymarcher (~458 lines):
 // - Spherical Earth-curved cloud shells with precision-safe Citardauq ray-sphere intersection
 // - Altitude-aware solar Earth-shadow & twilight Rayleigh/Ozone/Mie afterglow (high cirrus blazes after sunset!)
 // - 4-octave Wrenninge/Oz multi-scattering + Schneider Beer-Powder dark-edge sculpting + dual-lobe Mie silver linings
@@ -54,27 +54,32 @@ fn cloudMultiScatterFast(phases: vec4f, deepPhase: f32, powderMix: f32, shade: f
 }
 
 // Altitude- and position-aware solar radiance at cloud height altM (metres) and local spherical solar elevation:
-// - Soft 4.2° Earth-shadow penumbra so dawn/dusk sweeps organically from East to West across the cloud deck
-//   instead of flipping the whole sky from dark to bright in one second!
-// - Physical Chapman tangent Rayleigh+Ozone+Mie attenuation keeps twilight clouds rich amber/coral/rose
-//   (~0.12..0.55 linear radiance) so night/twilight auto-exposure NEVER blows them out to nuclear white!
+// - Realistic curved-Earth shadow timing: low clouds (1-2 km) fade into Earth's shadow ~8-12 min after sunset,
+//   mid altocumulus (4-6 km) ignite in fiery scarlet/crimson červánky at ~10-18 min, and high cirrus (9-12 km)
+//   hold deep ruby/magenta afterglow until ~20-26 min before vanishing completely into Earth's shadow.
+// - Physical tangent Rayleigh (lambda^-4) + double-pass stratospheric Chappuis ozone green-band absorption shifts
+//   sunlight continuously from golden-amber (+4..+8°) -> fiery vermilion (+1..+3°) -> blood-crimson/rose (-0.7..+1°),
+//   calibrated below ACES highlight desaturation so twilight clouds burn deep crimson instead of bleaching to peach!
 fn cloudSunAtAltitude(localSunY: f32, altM: f32, groundSun: vec3f, radius: f32, eclipse: f32) -> vec3f {
   if (localSunY >= 0.14) { return groundSun; }
 
   let rSafe = max(radius, 1.0);
   let dip = select(0.0, -sqrt(2.0 * max(altM, 0.0) / rSafe), radius > 1000.0);
   let cloudElev = localSunY - dip;
-  let earthLit = smoothstep(-0.026, 0.048, cloudElev);
+  // Atmospheric refraction + solar angular diameter extend the geometric horizon by ~0.7° (~0.012 rad).
+  let earthLit = smoothstep(-0.013, 0.030, cloudElev);
   if (earthLit <= 0.001) { return vec3f(0.0); }
 
   let densAlt = exp(-max(altM, 0.0) / 8400.0);
-  // True grazing optical airmass through Rayleigh + Ozone + Mie (~18..30 at 0° elevation, thinning gently aloft).
-  let mTang = (1.0 / (max(cloudElev, 0.0) + 0.042)) * (0.38 + 0.62 * densAlt);
-  let tau = vec3f(0.11, 0.24, 0.46) * (mTang * 0.48);
-  // Calibrated twilight intensity (scales gently from 0 at shadow edge -> soft coral/gold -> groundSun by +8°).
-  let riseGain = mix(0.24, 0.88, smoothstep(-0.01, 0.10, cloudElev));
-  let twiCol = vec3f(0.78, 0.52, 0.36) * exp(-tau) * earthLit * riseGain * (1.0 - eclipse * 0.98);
-  let dayBlend = smoothstep(0.015, 0.14, localSunY);
+  // True grazing optical airmass through Rayleigh + Chappuis Ozone + tropospheric aerosols (~28..38 at limb).
+  let mTang = (1.0 / (max(cloudElev, 0.0) + 0.026)) * (0.42 + 0.58 * densAlt);
+  let tau = vec3f(0.068, 0.255, 0.62) * (mTang * 0.36);
+  // Double-pass stratospheric Chappuis ozone imparts a delicate rose-magenta edge on the final high-cloud afterglow.
+  let chappuisRose = smoothstep(0.038, -0.002, cloudElev) * smoothstep(2500.0, 8500.0, altM);
+  let riseGain = mix(0.055, 0.68, pow(smoothstep(-0.012, 0.095, cloudElev), 1.35));
+  let baseBeam = exp(-tau) * vec3f(1.05, 0.78, 0.62) + vec3f(0.065, 0.006, 0.038) * chappuisRose;
+  let twiCol = baseBeam * earthLit * riseGain * (1.0 - eclipse * 0.98);
+  let dayBlend = smoothstep(0.022, 0.14, localSunY);
   return mix(twiCol, groundSun, dayBlend);
 }
 
@@ -321,7 +326,8 @@ fn cloudMarch(
       let microFade = smoothstep(6000.0, 2800.0, tSample);
       let farFilter = smoothstep(18000.0, 48000.0, tSample);
       let found = bandCloudOf(c, ${CloudTextures}, band, range, size, wind, drift, pSample, cloudCell(c, pSample), detailFade, microFade, farFilter);
-      let sigma = found.x;
+      // Softly feather density before the 192 km weather-grid clamp border so horizon rays never tile clamped cells.
+      let sigma = found.x * smoothstep(182000.0, 132000.0, tSample);
       if (sigma <= 0.0) {
         t += stepNow;
         if (fineSteps > 0) {

@@ -79,7 +79,7 @@ function samplePhysicalSky(
     return [NightAirglow[0] * density, NightAirglow[1] * density, NightAirglow[2] * density];
   }
 
-  const sunMass = opticalAirMass(Math.max(-0.008, Math.asin(Math.max(-0.008, sunY))), Math.max(above, 1200), optics.cleanAirHeight);
+  const sunMass = opticalAirMass(Math.max(-0.012, Math.asin(Math.max(-0.012, sunY))), Math.max(above, 200), optics.cleanAirHeight);
   const viewMass = opticalAirMass(Math.asin(Math.max(0.015, viewY)), above, optics.cleanAirHeight);
   const hazeCol = hazeAbove(air, altitude);
 
@@ -88,21 +88,27 @@ function samplePhysicalSky(
   const pRay = 0.75 * (1 + cosTheta * cosTheta);
   const g = 0.72;
   const pMie = ((1 - g * g) / Math.pow(Math.max(0.04, 1 + g * g - 2 * g * cosTheta), 1.5)) * 0.22;
-  // Low-sun golden/crimson tangent scattering boost through ozone + dust/haze near 0°..6° elevation.
+  // Low-sun golden -> crimson tangent scattering through stratospheric ozone + dust/haze near -3°..+6° elevation.
   const lowSun = Math.exp(-Math.max(0, sunDeg) / 9);
+  const crimsonWindow = smooth(4.2, -0.6, sunDeg) * smooth(-6.5, -1.8, sunDeg);
+  const aeroRedden = Math.min(1.6, 0.35 + hazeCol * 4.5 + air.veil * 6.0);
   const scale = SunStrength * 0.44 * twilight * eclipseFactor;
 
   const ozWindow = smooth(5.0, -0.5, sunDeg) * smooth(-16.0, -7.0, sunDeg);
   const ozGauss = Math.exp(-Math.pow((sunDeg + 3.8) / 4.2, 2)) * ozWindow * Math.exp(-hazeCol * 0.5) * (0.38 + 0.62 * viewY);
+  // Stratospheric purple-crimson afterglow arch ("červánky") on the solar horizon when Sun is -4.5°..+1.5°.
+  const cervankyArch = crimsonWindow * aeroRedden * Math.pow(Math.max(0, cosTheta), 2.2) * Math.exp(-Math.max(0, viewY) * 4.8) * density * eclipseFactor;
 
   const out: [number, number, number] = [0, 0, 0];
   for (let c = 0; c < 3; c++) {
     const tauR = optics.cleanAir[c] * optics.cleanAirHeight * density;
-    const tauM = hazeCol * air.spectrum[c];
+    // Fine continental/volcanic aerosols follow Angstrom lambda^-1.3, stripping green/blue faster at grazing angles.
+    const angstrom = c === 0 ? 0.78 : c === 1 ? 1.05 : 1.48;
+    const tauM = hazeCol * air.spectrum[c] * (1 + crimsonWindow * (angstrom - 1));
     const tauO3 = OzoneOpticalDepth[c] * density;
 
-    // Sunlight surviving to the scattering altitude (Rayleigh + Mie + Chappuis ozone).
-    const sunTrans = Math.exp(-(tauR + tauM * 0.95 + tauO3 * (1 + lowSun * 1.8)) * sunMass);
+    // Sunlight surviving to the scattering altitude (Rayleigh + Angstrom Mie + double-pass tangent Chappuis ozone).
+    const sunTrans = Math.exp(-(tauR + tauM * 0.95 + tauO3 * (1 + lowSun * 2.1 + crimsonWindow * 1.4)) * sunMass);
     // Scattering along view ray (1 - exp(-tau * m_v)) weighted by single-scattering albedo.
     const rayScatter = (1 - Math.exp(-tauR * viewMass)) * pRay;
     const mieScatter = (1 - Math.exp(-tauM * viewMass)) * pMie * air.albedo[c] * (1 + lowSun * 0.65);
@@ -110,8 +116,9 @@ function samplePhysicalSky(
     const multiScatter = (1 - Math.exp(-(tauR * 0.65 + tauM * 0.45) * viewMass)) * 0.28 * Math.exp(-tauO3 * sunMass * 0.8);
     // Smooth Chappuis ozone stratospheric blue twilight (C1 continuous, balanced G/B so snow stays twilight-blue, not magenta).
     const ozoneTwilight = ozGauss * (c === 2 ? 0.026 : c === 0 ? 0.006 : 0.012) * density * eclipseFactor;
+    const cervankyGlow = cervankyArch * (c === 0 ? 0.24 : c === 1 ? 0.032 : 0.055);
 
-    out[c] = (sunTrans * (rayScatter + mieScatter) + multiScatter * Math.max(0.08, sunTrans)) * scale + ozoneTwilight + NightAirglow[c] * density;
+    out[c] = (sunTrans * (rayScatter + mieScatter) + multiScatter * Math.max(0.08, sunTrans)) * scale + ozoneTwilight + cervankyGlow + NightAirglow[c] * density;
   }
   return out;
 }
@@ -179,13 +186,17 @@ export function setSkyLight(
   const above = Math.max(0, altitude);
   const density = Math.exp(-above / optics.cleanAirHeight);
   const hazeCol = hazeAbove(air, altitude);
-  const discR = Math.exp(-(optics.cleanAir[0] * optics.cleanAirHeight * density + hazeCol * air.spectrum[0] + OzoneOpticalDepth[0] * density) * sunMass) * discSmooth;
-  const discG = Math.exp(-(optics.cleanAir[1] * optics.cleanAirHeight * density + hazeCol * air.spectrum[1] + OzoneOpticalDepth[1] * density) * sunMass) * discSmooth;
-  const discB = Math.exp(-(optics.cleanAir[2] * optics.cleanAirHeight * density + hazeCol * air.spectrum[2] + OzoneOpticalDepth[2] * density) * sunMass) * discSmooth;
+  const sunDegNow = (sunElevRad * 180) / Math.PI;
+  // Double-pass tangent Chappuis ozone & Angstrom aerosol reddening when the solar disc peeks over the horizon (-0.8°..+3°).
+  const horizonRed = smooth(3.5, -0.5, sunDegNow);
+  const o3Tangent = 1 + horizonRed * 1.45;
+  const discR = Math.exp(-(optics.cleanAir[0] * optics.cleanAirHeight * density + hazeCol * air.spectrum[0] * (1 - 0.18 * horizonRed) + OzoneOpticalDepth[0] * density * o3Tangent) * sunMass) * discSmooth;
+  const discG = Math.exp(-(optics.cleanAir[1] * optics.cleanAirHeight * density + hazeCol * air.spectrum[1] * (1 + 0.12 * horizonRed) + OzoneOpticalDepth[1] * density * o3Tangent) * sunMass) * discSmooth;
+  const discB = Math.exp(-(optics.cleanAir[2] * optics.cleanAirHeight * density + hazeCol * air.spectrum[2] * (1 + 0.45 * horizonRed) + OzoneOpticalDepth[2] * density * o3Tangent) * sunMass) * discSmooth;
   light.sunLight.value.setRGB(
     Math.max(sky.direct[0] * discSmooth, discR) * SunStrength * eclipseDirect,
-    Math.max(sky.direct[1] * Math.exp(-OzoneOpticalDepth[1] * sunMass) * discSmooth, discG) * SunStrength * eclipseDirect,
-    Math.max(sky.direct[2] * Math.exp(-OzoneOpticalDepth[2] * sunMass) * discSmooth, discB) * SunStrength * eclipseDirect,
+    Math.max(sky.direct[1] * Math.exp(-OzoneOpticalDepth[1] * o3Tangent * sunMass) * discSmooth, discG) * SunStrength * eclipseDirect,
+    Math.max(sky.direct[2] * Math.exp(-OzoneOpticalDepth[2] * o3Tangent * sunMass) * discSmooth, discB) * SunStrength * eclipseDirect,
   );
 
   // Physical Lambertian hemisphere irradiance from the visible sky dome: E = pi * L_dome.

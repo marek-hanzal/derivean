@@ -86,6 +86,7 @@ export function createFogPass(inputs: FogPassInputs) {
       skyAmbient: sky.skyLight,
       skySide: sky.skySideLight,
       skyAnti: sky.skyAntiLight,
+      skyGlow: sky.skyGlow,
       auroraUnder,
       shapes: clouds.shapes,
       repeatSamp: sampler(clouds.shapes),

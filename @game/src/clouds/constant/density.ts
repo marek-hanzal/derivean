@@ -118,10 +118,10 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   let upright = mix(1.0, 0.76, billow);
   let broad = vec3f(p.x / ${literal(BroadRepeat)} + c.steer.x, y / ${literal(BroadRepeat)} * upright, p.z / ${literal(BroadRepeat)} + c.steer.y);
   let wide = textureSampleLevel(shapes, repeat, broad, 0.0).rgb;
-  // Integer-matrix rotated mid-scale sample (33.7 deg, sqrt(13) scale -> ~15.5 km) domain-warped by wide so even
-  // the distant horizon shows organic curving cloud bands instead of a regular perspective checkerboard!
-  let midWarp = (wide.rg - 0.5) * 0.90;
-  let midCoord = vec3f(broad.x * 3.0 - broad.z * 2.0 + 0.17 + midWarp.x, broad.y * 3.6 + 0.31, broad.x * 2.0 + broad.z * 3.0 + 0.53 + midWarp.y);
+  // Integer-matrix rotated mid-scale sample (31.0 deg, sqrt(34) scale -> ~20.6 km) domain-warped by wide (120 km
+  // non-repeating across the entire visible horizon!) so the distant sky never tiles into perspective rows!
+  let midWarp = (wide.rg - 0.5) * 0.92;
+  let midCoord = vec3f(broad.x * 5.0 - broad.z * 3.0 + 0.17 + midWarp.x, broad.y * 5.8 + 0.31, broad.x * 3.0 + broad.z * 5.0 + 0.53 + midWarp.y);
   let mid = textureSampleLevel(shapes, repeat, midCoord, 0.0).rgb;
   // Multi-scale domain warp bends straight repeat rows (> 1 full puff shift across wide + mid scales) while keeping
   // Jacobian distortion < 30%. Never mix(plain, drawn, effStreak) in UV space!

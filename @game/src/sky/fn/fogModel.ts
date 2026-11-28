@@ -113,7 +113,7 @@ export function computeFogState(input: FogInputs): FogState {
     valleyScaleH,
     airSigma: finalAir,
     floorWorldY,
-    maxRange: 3400,
+    maxRange: 5200,
     tint,
     active,
   };
