@@ -4,8 +4,9 @@ import { Color, Vector2, Vector3, Vector4 } from "three/webgpu";
 import { renderGroup, uniform } from "three/tsl";
 import type { CelestialFrame, Point } from "../../../contract/GameBridge";
 import { Adaptation, AirEnd, ExposedLight, Exposure, ExposureRange, GroundBounce, GroundTint, ReliefSun, StillAir } from "../constant/air";
+import { sunThrough } from "../../clouds/fn/sunThrough";
 import { eyeAir } from "../fn/aerial";
-import { createSkyLight, setSkyLight, SunStrength } from "../fn/skyLight";
+import { createSkyLight, NightIrradianceFloor, setSkyLight, SunStrength } from "../fn/skyLight";
 import { bvToLinearRgb, irradianceRatioFromMag, opticalAirMass } from "../fn/starColor";
 import type { AirOptics } from "../type/AirOptics";
 import type { HazeAir } from "../type/HazeAir";
@@ -16,6 +17,10 @@ const PlainAir = 0.35;
 const AltitudeStep = 25;
 const Setting = [0.005, 0.045] as const;
 const luminance = (color: Color) => 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 const finite = (air: HazeAir) => Number.isFinite(air.haze) && Number.isFinite(air.top) && Number.isFinite(air.veil)
   && air.spectrum.every(Number.isFinite) && air.albedo.every(Number.isFinite);
 
@@ -45,6 +50,8 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     clearSky: uniform(light.domeLight.value),
     sunDirection: uniform(new Vector3(0, 1, 0)),
     sunLight: uniform(new Color()),
+    moonLight: uniform(new Color()),
+    refLuminance: uniform(0.5),
     skyLight: uniform(new Color()),
     skySideLight: uniform(new Color()),
     skyAntiLight: uniform(new Color()),
@@ -107,15 +114,13 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
   }
 
   // Converts a night celestial body's physical irradiance ratio (relative to noon Sun) into scotopic-adapted
-  // scene linear light so the full Moon (~-12.7 mag), a -10 mag fireball, or brightest Venus (-4.6 mag)
-  // light the ground and cast shadows under one continuous physical rule without blowing out day exposure.
-  function nightBodyRadiance(magnitude: number, elevY: number, tint: [number, number, number], out: Color) {
+  // scene linear light gated by actual eye dark adaptation (`adapt`), so the Moon never steals shadows during
+  // Golden Hour while still lighting night terrain, clouds, and rain curtains under one continuous physical rule.
+  function nightBodyRadiance(magnitude: number, elevY: number, tint: [number, number, number], adapt: number, out: Color) {
     if (elevY <= 0.015) return out.setRGB(0, 0, 0);
     const ratio = irradianceRatioFromMag(magnitude);
-    // Above mag ~ -15 (superbolide), scale linearly with real solar irradiance; below that, apply smooth
-    // dark-adapted perceptual gain (human eye spans ~10^6 dynamic range between noon Sun and moonlight/Venus).
     const solarLinear = ratio * SunStrength;
-    const scotopic = Math.pow(ratio, 0.34) * 18.5;
+    const scotopic = Math.pow(ratio, 0.34) * 11.5 * adapt;
     const strength = Math.max(solarLinear, scotopic) * Math.min(1, (elevY - 0.015) / 0.06);
     const tr = transmit(Math.asin(Math.min(1, elevY)));
     return out.setRGB(tint[0] * tr[0] * strength, tint[1] * tr[1] * strength, tint[2] * tr[2] * strength);
@@ -134,30 +139,40 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
       nodes.skyAntiLight.value.setScalar(0.56);
       nodes.groundLight.value.set("#6f6f6f").multiplyScalar(0.62);
       nodes.sunLight.value.setScalar(3.3);
+      nodes.moonLight.value.setScalar(0);
+      nodes.refLuminance.value = 0.8;
       nodes.sunDirection.value.copy(ReliefSun);
       nodes.skyBrightness.value = 1;
       return;
     }
 
     const sunHeight = Math.max(light.skySun.value.y, 0);
-    // Diffuse cloud-deck scattering scales quadratically with cover so partly cloudy skies keep crisp moving
-    // cloud-shadow contrast while solid overcast (veil -> 1) stays naturally bright and diffuse.
+    // Energy-conserving cloud-deck scattering: diffuse scatter scales with the actual fraction blocked out of
+    // the direct beam (1 - sunThrough(veilDepth)), so thin cirrus never exceeds 100% solar energy while thick
+    // overcast stays naturally bright and diffuse.
+    const cloudBlock = 1 - sunThrough(veilDepth);
+    const directPass = 1 - veil * cloudBlock;
     const overcastShare = veil * veil;
-    const through = sunHeight * 1.15 / (2 + 0.18 * veilDepth) * overcastShare;
+    const through = sunHeight * 0.95 * cloudBlock / (1 + 0.08 * veilDepth) * overcastShare;
     const sky = nodes.skyLight.value.copy(light.skyAmbient.value).multiplyScalar(1 - 0.65 * veil);
     sky.r += light.sunLight.value.r * through;
     sky.g += light.sunLight.value.g * through;
     sky.b += light.sunLight.value.b * through;
+    // Preserve a legible dark-adapted scotopic floor even under moonless overcast (never crush terrain to sRGB 0.01).
+    const minFloor = 1 - 0.28 * veil;
+    sky.r = Math.max(sky.r, NightIrradianceFloor[0] * minFloor);
+    sky.g = Math.max(sky.g, NightIrradianceFloor[1] * minFloor);
+    sky.b = Math.max(sky.b, NightIrradianceFloor[2] * minFloor);
 
     nodes.skySideLight.value.copy(light.skySide.value).multiplyScalar(1 - 0.6 * veil);
-    nodes.skySideLight.value.r += light.sunLight.value.r * through * 0.9;
-    nodes.skySideLight.value.g += light.sunLight.value.g * through * 0.9;
-    nodes.skySideLight.value.b += light.sunLight.value.b * through * 0.9;
+    nodes.skySideLight.value.r = Math.max(nodes.skySideLight.value.r + light.sunLight.value.r * through * 0.9, NightIrradianceFloor[0] * 0.85 * minFloor);
+    nodes.skySideLight.value.g = Math.max(nodes.skySideLight.value.g + light.sunLight.value.g * through * 0.9, NightIrradianceFloor[1] * 0.85 * minFloor);
+    nodes.skySideLight.value.b = Math.max(nodes.skySideLight.value.b + light.sunLight.value.b * through * 0.9, NightIrradianceFloor[2] * 0.85 * minFloor);
 
     nodes.skyAntiLight.value.copy(light.skyAnti.value).multiplyScalar(1 - 0.6 * veil);
-    nodes.skyAntiLight.value.r += light.sunLight.value.r * through * 0.85;
-    nodes.skyAntiLight.value.g += light.sunLight.value.g * through * 0.85;
-    nodes.skyAntiLight.value.b += light.sunLight.value.b * through * 0.85;
+    nodes.skyAntiLight.value.r = Math.max(nodes.skyAntiLight.value.r + light.sunLight.value.r * through * 0.85, NightIrradianceFloor[0] * 0.78 * minFloor);
+    nodes.skyAntiLight.value.g = Math.max(nodes.skyAntiLight.value.g + light.sunLight.value.g * through * 0.85, NightIrradianceFloor[1] * 0.78 * minFloor);
+    nodes.skyAntiLight.value.b = Math.max(nodes.skyAntiLight.value.b + light.sunLight.value.b * through * 0.85, NightIrradianceFloor[2] * 0.78 * minFloor);
 
     // 1. Sun as primary directional light.
     const rising = Math.max(0, Math.min(1, (light.skySun.value.y - Setting[0]) / (Setting[1] - Setting[0])));
@@ -167,32 +182,33 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     let bestLum = luminance(nodes.sunLight.value) * Math.max(light.skySun.value.y, 0);
     let secondLum = 0;
 
+    // Eye dark adaptation ramps smoothly from 0 at Golden Hour (+3.5°) to 1 in twilight (-2.5°),
+    // preventing the Full Moon from stealing direct shadows from a still-visible Sun.
+    const darkAdapt = smoothstep(0.06, -0.04, light.skySun.value.y);
+
     // 2. Unified sky-light rule: evaluate Moon, brightest Venus, and any active fireball.
     //    Whichever sky body delivers the most irradiance above the horizon lights the ground and casts shadows!
     let moonSkyWash = 0;
+    nodes.moonLight.value.setRGB(0, 0, 0);
     if (celestial && nodes.skyMoon.value.y > 0.015) {
-      // Lunar apparent magnitude from phase illumination (opposition surge ~ -12.74 at full) + lunar eclipse dimming.
       const illum = Math.max(1e-4, celestial.moonIllumination);
       const eclipseDim = Math.max(4e-4, 1 - 0.9994 * celestial.lunarEclipseUmbra - 0.35 * Math.min(1, celestial.lunarEclipsePenumbra));
       const moonMag = -12.74 - 2.5 * Math.log10(Math.pow(illum, 1.35) * eclipseDim);
-      // Copper-red tint during lunar umbra; cool silvery regolith otherwise.
       const umbra = celestial.lunarEclipseUmbra;
       const moonTint: [number, number, number] = [
         0.78 + 0.22 * umbra,
         0.84 * (1 - 0.72 * umbra),
         0.96 * (1 - 0.88 * umbra),
       ];
-      nightBodyRadiance(moonMag, nodes.skyMoon.value.y, moonTint, candidateColor);
-      // Moonlight softly brightens ALL sky hemisphere directions (zenith + side + anti-solar) and scatters
-      // diffusely through overcast clouds onto the ground so moonlit terrain is never pitch-black under bright clouds!
+      nightBodyRadiance(moonMag, nodes.skyMoon.value.y, moonTint, darkAdapt, candidateColor);
+      nodes.moonLight.value.copy(candidateColor);
       const moonHeight = Math.max(nodes.skyMoon.value.y, 0);
-      const moonThrough = moonHeight * 2 / (2 + 0.15 * veilDepth) * veil;
-      const moonBounce = 0.22 * (1 - 0.45 * veil) + moonThrough * 0.65;
-      // Physical lunar Rayleigh + Mie sky brightness washout: Full Moon in humid sea-level air strongly washes out
-      // the Milky Way and faint mag 4..6.5 stars, while dry alpine peaks & total lunar eclipses restore Bortle-1 skies!
+      const moonThrough = moonHeight * 1.4 * cloudBlock / (1 + 0.08 * veilDepth) * overcastShare;
+      const moonBounce = (0.20 * (1 - 0.45 * veil) + moonThrough * 0.65) * darkAdapt;
       const hazeBl = Math.exp(-Math.max(0, altitude) / 1800);
-      const hazeFactor = 1 + 2.6 * (air.haze + air.veil) * hazeBl;
-      moonSkyWash = Math.pow(illum, 1.35) * Math.max(0, 1 - 0.96 * umbra) * Math.pow(moonHeight, 0.68) * 0.145 * hazeFactor;
+      const hazeFactor = 1 + 2.2 * (air.haze + air.veil) * hazeBl;
+      moonSkyWash = Math.pow(illum, 1.35) * Math.max(0, 1 - 0.96 * umbra) * Math.pow(moonHeight, 0.68)
+        * 0.13 * hazeFactor * darkAdapt * (1 - 0.5 * veil);
       sky.r += candidateColor.r * moonBounce;
       sky.g += candidateColor.g * moonBounce * 1.05;
       sky.b += candidateColor.b * moonBounce * 1.18;
@@ -202,29 +218,33 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
       nodes.skyAntiLight.value.r += candidateColor.r * moonBounce * 0.72;
       nodes.skyAntiLight.value.g += candidateColor.g * moonBounce * 0.76;
       nodes.skyAntiLight.value.b += candidateColor.b * moonBounce * 0.86;
-      const candLum = luminance(candidateColor) * moonHeight;
-      if (candLum > bestLum && candLum > 0.002) {
+      const rawCandLum = luminance(candidateColor) * moonHeight;
+      const moonGate = smoothstep(0.0008, 0.004, rawCandLum);
+      const candLum = rawCandLum * moonGate;
+      if (candLum > bestLum && candLum > 0.0008) {
         secondLum = Math.max(secondLum, bestLum);
         bestLum = candLum;
-        nodes.sunLight.value.copy(candidateColor);
+        nodes.sunLight.value.copy(candidateColor).multiplyScalar(moonGate);
         nodes.sunDirection.value.copy(nodes.skyMoon.value);
-      } else if (candLum > 0.002) {
+      } else if (candLum > 0.0008) {
         secondLum = Math.max(secondLum, candLum);
       }
     }
 
     // Venus at greatest brilliance (mag ~ -4.6) casts faint shadows at a dark moonless site.
-    if (celestial && bestLum < 0.015) {
+    if (celestial && bestLum < 0.015 && darkAdapt > 0.2) {
       const venus = celestial.planets[1];
       if (venus && venus.dir[1] > 0.04 && venus.magnitude < -3.8) {
-        nightBodyRadiance(venus.magnitude, venus.dir[1], bvToLinearRgb(venus.bv), candidateColor);
-        const candLum = luminance(candidateColor) * venus.dir[1];
-        if (candLum > bestLum && candLum > 0.001) {
+        nightBodyRadiance(venus.magnitude, venus.dir[1], bvToLinearRgb(venus.bv), darkAdapt, candidateColor);
+        const rawCandLum = luminance(candidateColor) * venus.dir[1];
+        const vGate = smoothstep(0.0005, 0.0025, rawCandLum);
+        const candLum = rawCandLum * vGate;
+        if (candLum > bestLum && candLum > 0.0005) {
           secondLum = Math.max(secondLum, bestLum);
           bestLum = candLum;
-          nodes.sunLight.value.copy(candidateColor);
+          nodes.sunLight.value.copy(candidateColor).multiplyScalar(vGate);
           nodes.sunDirection.value.set(...venus.dir);
-        } else if (candLum > 0.001) {
+        } else if (candLum > 0.0005) {
           secondLum = Math.max(secondLum, candLum);
         }
       }
@@ -232,7 +252,7 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
 
     // Active bright fireball / superbolide (e.g. mag -10 lights land like near-full Moon and sweeps shadows!).
     if (transient && transient.dir[1] > 0.03) {
-      nightBodyRadiance(transient.magnitude, transient.dir[1], transient.color, candidateColor);
+      nightBodyRadiance(transient.magnitude, transient.dir[1], transient.color, Math.max(darkAdapt, 0.25), candidateColor);
       const candLum = luminance(candidateColor) * transient.dir[1];
       if (candLum > bestLum && candLum > 0.003) {
         secondLum = Math.max(secondLum, bestLum);
@@ -241,7 +261,6 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
         nodes.sunDirection.value.set(...transient.dir);
       } else if (candLum > 0.002) {
         secondLum = Math.max(secondLum, candLum);
-        // Even if weaker than Sun/Moon, bright fireballs add a flash to the sky hemisphere.
         sky.r += candidateColor.r * 0.18;
         sky.g += candidateColor.g * 0.18;
         sky.b += candidateColor.b * 0.18;
@@ -276,10 +295,11 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     nodes.airVeil.value.set(sky.r / Math.PI, sky.g / Math.PI, sky.b / Math.PI, veil);
 
     const activeDirY = Math.max(nodes.sunDirection.value.y, 0);
-    const fallen = luminance(sky) + luminance(nodes.sunLight.value) * activeDirY * (1 - veil);
+    const fallen = luminance(sky) + luminance(nodes.sunLight.value) * activeDirY * directPass;
+    nodes.refLuminance.value = Math.max(fallen / Math.PI, 0.004);
     const ground = nodes.groundLight.value.set(GroundTint);
     ground.multiplyScalar((fallen * GroundBounce) / Math.max(luminance(ground), 1e-5));
-    const baseExposure = Math.min(Math.max(Exposure * (ExposedLight / Math.max(fallen, 1e-3)) ** Adaptation, ExposureRange[0]), ExposureRange[1]);
+    const baseExposure = Math.min(Math.max(Exposure * (ExposedLight / Math.max(fallen, 0.015)) ** Adaptation, ExposureRange[0]), ExposureRange[1]);
     // Physiological iris constriction when staring directly into an unoccluded bright Sun (clamps cleanly, never pitch black).
     exposure = baseExposure * (1 - 0.62 * sunStare);
   }

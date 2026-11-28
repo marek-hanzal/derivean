@@ -18,6 +18,10 @@ export interface SkyNodes {
   // Active primary directional light (Sun by day; Moon, brightest Venus, or bright fireball by night under one rule).
   sunDirection: UniformNode<"vec3", Vector3>;
   sunLight: UniformNode<"color", Color>;
+  // Dedicated scotopic-adapted lunar direct irradiance (shared by clouds & rain curtains under the same rule as terrain).
+  moonLight: UniformNode<"color", Color>;
+  // Reference linear white diffuse radiance (fallen / pi) so screen-space GTAO/SSGI stays exposure-invariant day & night.
+  refLuminance: UniformNode<"float", number>;
   // Anisotropic physically-driven hemisphere ambient: zenith sky, solar-side horizon, anti-solar horizon, and ground bounce.
   skyLight: UniformNode<"color", Color>;
   skySideLight: UniformNode<"color", Color>;

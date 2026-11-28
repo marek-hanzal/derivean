@@ -42,7 +42,8 @@ export function skyTransmittance(sky: SkyNodes, direction: Node<"vec3">) {
   const mHaze = mRaw.mul(hazeScale);
 
   const tauR = sky.airClean.xyz.mul(sky.airClean.w);
-  const tauHaze = sky.airHazeSpectrum.mul(sky.airHaze.x.mul(2200).mul(1.85).add(sky.airHaze.z.mul(1.4)));
+  // Match Daylight.transmit()'s actual column haze optical depth (haze/thickness * top + veil) without 2x inflation.
+  const tauHaze = sky.airHazeSpectrum.mul(sky.airHaze.x.mul(sky.airHaze.y).add(sky.airHaze.z));
   const tauO3 = vec3(0.022, 0.036, 0.002);
 
   // Tangent grazing extinction through Earth's curved atmospheric shell when viewing near the depressed limb from altitude.
@@ -93,8 +94,8 @@ export function skyRadiance(sky: SkyNodes, direction: Node<"vec3">) {
   const solarDome = baseDome
     .mul(earthShadow.mul(0.55).oneMinus())
     .add(vec3(0.95, 0.44, 0.48).mul(horizonLum).mul(venusArch).mul(0.28))
-    .add(sky.skyGlow.mul(horizonBand).mul(0.95))
-    .add(sky.skyGlow.mul(hg).mul(smoothstep(-0.08, 0.05, sky.skySun.y)));
+    .add(sky.skyGlow.mul(horizonBand).mul(0.58))
+    .add(sky.skyGlow.mul(hg).mul(0.45).mul(smoothstep(-0.08, 0.05, sky.skySun.y)));
 
   // 2. Physical moonlit Rayleigh + Mie night sky scatter: Full Moon casts a cool indigo-silver veil across
   // the lower atmosphere & a silky Mie glow around the Moon (stronger in humid air, vanishes in lunar umbra / space).

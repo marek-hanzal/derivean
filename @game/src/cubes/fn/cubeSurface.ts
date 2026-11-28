@@ -1,13 +1,12 @@
 import { MeshBasicNodeMaterial, type Node, type Texture, type UniformNode, type Vector3 } from "three/webgpu";
 import {
-  Fn, If, PI, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, dot, exp2, float, floor, fract, fwidth, int, ivec2, length, luminance, max, min, mix, modelWorldMatrix, positionWorld, smoothstep,
+  Fn, If, PI, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, dot, exp2, float, floor, fract, fwidth, int, ivec2, length, max, min, mix, modelWorldMatrix, positionWorld, smoothstep,
   select, step, textureLoad, uint, varying, vec3, vec4,
 } from "three/tsl";
 import { GrainCells, GroundRepeat } from "../../scene/constant/grain";
 import { groundColor, groundHash } from "../../scene/fn/groundTone";
 import { sunlit } from "../../shadow/fn/sunlit";
 import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
-import { GroundBounce } from "../../sky/constant/air";
 import { airFade } from "../../sky/fn/aerial";
 import { faceLight } from "../../sky/fn/faceLight";
 import { flashlightIrradiance } from "../../sky/fn/flashlight";
@@ -165,10 +164,10 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, 
     const corner = (index: number) => float(face.field(Face.occlusion).shiftRight(uint(index * 2)).bitAnd(uint(3)));
     const across = clamp(face.across, 0, 1);
     const open = exp2(mix(mix(corner(0), corner(1), across.x), mix(corner(2), corner(3), across.x), across.y).mul(Math.log2(Open)));
-    // Snow sends back far more of the light than bare ground: the bounce takes its share of the snow's colour.
-    // Plain shading keeps its neutral bounce.
-    const fallen = luminance(sky.groundLight).div(GroundBounce);
-    const below = snow && around ? mix(sky.groundLight, vec3(fallen).mul(snow.color), clamp(around.div(CoverMass), 0, 1).mul(sky.plain.oneMinus())) : undefined;
+    // Snow sends back far more of the incident light than bare ground, preserving sunset/twilight/moonlight tint
+    // and hemisphere attenuation (0.60) so snow overhangs never glow brighter than sunlit open ground.
+    const fallenCol = sky.skyLight.rgb.add(sky.sunLight.rgb.mul(max(sky.sunDirection.y, 0).mul(sky.airVeil.w.oneMinus())));
+    const below = snow && around ? mix(sky.groundLight.rgb, fallenCol.mul(snow.color).mul(0.60), clamp(around.div(CoverMass), 0, 1).mul(sky.plain.oneMinus())) : undefined;
     const itself = faceLight(sky, normal, open, lit, below);
     const skyLit = stands ? mix(itself, faceLight(sky, stands.normal, open, stands.lit, below), stands.share) : itself;
     const beamNorm = stands ? mix(normal, stands.normal, stands.share).normalize() : normal;

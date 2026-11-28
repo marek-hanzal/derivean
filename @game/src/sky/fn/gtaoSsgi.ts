@@ -21,6 +21,7 @@ fn gtaoSsgi(
   fullSize: vec2f,
   px: vec2f,
   jitter: f32,
+  refLum: f32,
 ) -> vec4f {
   let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
   let invFull = 1.0 / max(fullSize, vec2f(1.0));
@@ -135,7 +136,9 @@ fn gtaoSsgi(
         if (weightedCos > maxCos) {
           let deltaSin = max(0.0, elevSin - prevSin);
           if (deltaSin > 0.02) {
-            let bounceCol = min(textureSampleLevel(sceneTex, linear, sUv, 0.0).rgb, vec3f(6.0));
+            // Exposure-aware SSGI clamp prevents magma/flashlight pixels from blowing out snow under 4x night exposure.
+            let bounceCap = max(refLum * 4.5, 0.35);
+            let bounceCol = min(textureSampleLevel(sceneTex, linear, sUv, 0.0).rgb, vec3f(bounceCap));
             giAccum += bounceCol * deltaSin * falloff * falloff;
             prevSin = elevSin;
           }
@@ -157,7 +160,7 @@ fn gtaoSsgi(
   }
 
   let distFade = 1.0 - smoothstep(320.0, 820.0, zC);
-  let ao = mix(1.0, clamp(visibility * 0.5, 0.14, 1.0), distFade);
+  let ao = mix(1.0, clamp(visibility * 0.5, 0.24, 1.0), distFade);
   let gi = giAccum * (0.28 * distFade);
   return vec4f(gi, ao);
 }
@@ -218,6 +221,7 @@ fn gtaoApply(
   fullSize: vec2f,
   aoSize: vec2f,
   plain: f32,
+  refLum: f32,
 ) -> vec3f {
   let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
   let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
@@ -245,21 +249,22 @@ fn gtaoApply(
     }
   }
   let res = acc / max(total, 1e-5);
-  let ao = clamp(res.a, 0.14, 1.0);
+  let ao = clamp(res.a, 0.24, 1.0);
   let gi = res.rgb;
 
-  // Jimenez (2016) Multi-Bounce AO approximation: preserves colour saturation in rock/soil/snow crevices.
-  let lum = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)), 1e-4);
-  let albedoProxy = clamp(color / max(lum, 0.35), vec3f(0.08), vec3f(0.88));
+  // Exposure-invariant albedo proxy & Jimenez (2016) Multi-Bounce AO: stays accurate across noon, sunset & moonlit snow!
+  let lum = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)), 1e-5);
+  let refSafe = max(refLum, 0.004);
+  let albedoProxy = clamp(color / max(refSafe, lum * 1.05), vec3f(0.08), vec3f(0.88));
   let a = 2.0404 * albedoProxy - 0.3324;
   let b = -4.7951 * albedoProxy + 0.6417;
   let c = 2.7552 * albedoProxy + 0.6903;
   let mbAO = max(vec3f(ao), ((ao * a + b) * ao + c) * ao);
 
-  // Direct sunlight stays crisp while shadowed faces & valleys take full physical GTAO depth + SSGI bounce.
-  let directShare = smoothstep(0.42, 1.45, lum) * 0.45;
+  // Direct sunlight stays crisp while shadowed faces & valleys take physical GTAO + energy-conserving SSGI bounce.
+  let directShare = smoothstep(refSafe * 0.45, refSafe * 1.35, lum) * 0.48;
   let aoFactor = mix(mbAO, vec3f(1.0), directShare);
-  let giStrength = select(0.55, 0.12, plain > 0.5);
+  let giStrength = select(0.28, 0.08, plain > 0.5) * (1.0 - ao * 0.45);
   return color * aoFactor + gi * albedoProxy * giStrength;
 }
 `);
@@ -281,6 +286,7 @@ fn gtaoCloudApply(
   halfSize: vec2f,
   overSpread: f32,
   plain: f32,
+  refLum: f32,
 ) -> vec4f {
   let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
   let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
@@ -321,17 +327,18 @@ fn gtaoCloudApply(
   var shaded = color;
   if (wantAo) {
     let res = aoAcc / max(aoTot, 1e-5);
-    let ao = clamp(res.a, 0.14, 1.0);
+    let ao = clamp(res.a, 0.24, 1.0);
     let gi = res.rgb;
-    let lum = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)), 1e-4);
-    let albedoProxy = clamp(color / max(lum, 0.35), vec3f(0.08), vec3f(0.88));
+    let lum = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)), 1e-5);
+    let refSafe = max(refLum, 0.004);
+    let albedoProxy = clamp(color / max(refSafe, lum * 1.05), vec3f(0.08), vec3f(0.88));
     let a = 2.0404 * albedoProxy - 0.3324;
     let b = -4.7951 * albedoProxy + 0.6417;
     let c = 2.7552 * albedoProxy + 0.6903;
     let mbAO = max(vec3f(ao), ((ao * a + b) * ao + c) * ao);
-    let directShare = smoothstep(0.42, 1.45, lum) * 0.45;
+    let directShare = smoothstep(refSafe * 0.45, refSafe * 1.35, lum) * 0.48;
     let aoFactor = mix(mbAO, vec3f(1.0), directShare);
-    let giStrength = select(0.55, 0.12, plain > 0.5);
+    let giStrength = select(0.28, 0.08, plain > 0.5) * (1.0 - ao * 0.45);
     shaded = color * aoFactor + gi * albedoProxy * giStrength;
   }
 

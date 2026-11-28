@@ -17,7 +17,12 @@ export const OzoneOpticalDepth: readonly [number, number, number] = [0.022, 0.03
 const NightAirglow: readonly [number, number, number] = [0.0028, 0.0044, 0.0082];
 // Dark-adapted scotopic floor for hemisphere irradiance (E = pi * L_dome, plus Purkinje blue-silver sensitivity
 // so terrain relief remains legible on clear moonless starry nights while the sky itself stays deep black).
-const NightIrradianceFloor: readonly [number, number, number] = [0.036, 0.048, 0.072];
+export const NightIrradianceFloor: readonly [number, number, number] = [0.036, 0.048, 0.072];
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 const scratch = new Color();
 
@@ -81,13 +86,17 @@ function samplePhysicalSky(
   const viewMass = opticalAirMass(Math.asin(Math.max(0.015, viewY)), above, optics.cleanAirHeight);
   const hazeCol = hazeAbove(air, altitude);
 
-  // Rayleigh phase function (3/16pi)*(1 + cos^2) and Henyey-Greenstein Mie forward phase (g = 0.76).
+  // Rayleigh phase function (3/16pi)*(1 + cos^2) and moderated Henyey-Greenstein Mie phase (g = 0.72)
+  // so horizon glow stays golden-amber without squaring into a clipped white spike in SkyLut.
   const pRay = 0.75 * (1 + cosTheta * cosTheta);
-  const g = 0.76;
-  const pMie = ((1 - g * g) / Math.pow(Math.max(0.02, 1 + g * g - 2 * g * cosTheta), 1.5)) * 0.25;
-  // Low-sun blood-orange / crimson tangent scattering boost through ozone + dust/haze near 0°..6° elevation.
+  const g = 0.72;
+  const pMie = ((1 - g * g) / Math.pow(Math.max(0.04, 1 + g * g - 2 * g * cosTheta), 1.5)) * 0.22;
+  // Low-sun golden/crimson tangent scattering boost through ozone + dust/haze near 0°..6° elevation.
   const lowSun = Math.exp(-Math.max(0, sunDeg) / 9);
   const scale = SunStrength * 0.44 * twilight * eclipseFactor;
+
+  const ozWindow = smooth(5.0, -0.5, sunDeg) * smooth(-16.0, -7.0, sunDeg);
+  const ozGauss = Math.exp(-Math.pow((sunDeg + 3.8) / 4.2, 2)) * ozWindow * Math.exp(-hazeCol * 0.5) * (0.38 + 0.62 * viewY);
 
   const out: [number, number, number] = [0, 0, 0];
   for (let c = 0; c < 3; c++) {
@@ -99,11 +108,11 @@ function samplePhysicalSky(
     const sunTrans = Math.exp(-(tauR + tauM * 0.95 + tauO3 * (1 + lowSun * 1.8)) * sunMass);
     // Scattering along view ray (1 - exp(-tau * m_v)) weighted by single-scattering albedo.
     const rayScatter = (1 - Math.exp(-tauR * viewMass)) * pRay;
-    const mieScatter = (1 - Math.exp(-tauM * viewMass)) * pMie * air.albedo[c] * (1 + lowSun * 1.35);
+    const mieScatter = (1 - Math.exp(-tauM * viewMass)) * pMie * air.albedo[c] * (1 + lowSun * 0.65);
     // Multiple-scattering isotropic fill (keeps deep blue zenith & bright horizon natural without harsh darkness).
     const multiScatter = (1 - Math.exp(-(tauR * 0.65 + tauM * 0.45) * viewMass)) * 0.28 * Math.exp(-tauO3 * sunMass * 0.8);
-    // In deep twilight (-2°..-12°), upper stratosphere scatters deep sapphire-blue light selectively through Chappuis ozone.
-    const ozoneTwilight = sunDeg < 2 ? Math.exp(-Math.abs(sunDeg + 3.5) / 5.0) * (c === 2 ? 0.046 : c === 0 ? 0.009 : 0.015) * density * eclipseFactor : 0;
+    // Smooth Chappuis ozone stratospheric blue twilight (C1 continuous, balanced G/B so snow stays twilight-blue, not magenta).
+    const ozoneTwilight = ozGauss * (c === 2 ? 0.026 : c === 0 ? 0.006 : 0.012) * density * eclipseFactor;
 
     out[c] = (sunTrans * (rayScatter + mieScatter) + multiScatter * Math.max(0.08, sunTrans)) * scale + ozoneTwilight + NightAirglow[c] * density;
   }
@@ -139,23 +148,26 @@ export function setSkyLight(
   const sunY = raw.y;
 
   // Sample physical Rayleigh + Mie + Chappuis Ozone sky at key hemisphere directions.
+  // Use a broad solar-side hemisphere sample (`horizonSunWide`) for diffuse `skySide` irradiance so narrow 5° solar
+  // aureole Mie spikes never turn shadowed walls nuclear orange at sunset.
   const zenith = samplePhysicalSky(1.0, sunY, Math.max(0, sunY), altitude, air, optics, eclipseSky);
-  const horizonSun = samplePhysicalSky(0.04, sunY, Math.sqrt(Math.max(0, 1 - sunY * sunY)), altitude, air, optics, eclipseSky);
+  const horizonSun = samplePhysicalSky(0.05, sunY, Math.sqrt(Math.max(0, 1 - sunY * sunY)) * 0.92, altitude, air, optics, eclipseSky);
+  const horizonSunWide = samplePhysicalSky(0.24, sunY, 0.55, altitude, air, optics, eclipseSky);
   const horizonSide = samplePhysicalSky(0.08, sunY, 0.0, altitude, air, optics, eclipseSky);
   const horizonAnti = samplePhysicalSky(0.06, sunY, -Math.sqrt(Math.max(0, 1 - sunY * sunY)), altitude, air, optics, eclipseSky);
 
   light.skyZenith.value.setRGB(...zenith);
   // Mean horizon blends side + solar/anti-solar for aerial perspective and clouds.
   light.skyHorizon.value.setRGB(
-    horizonSide[0] * 0.65 + horizonSun[0] * 0.25 + horizonAnti[0] * 0.10,
-    horizonSide[1] * 0.65 + horizonSun[1] * 0.25 + horizonAnti[1] * 0.10,
-    horizonSide[2] * 0.65 + horizonSun[2] * 0.25 + horizonAnti[2] * 0.10,
+    horizonSide[0] * 0.68 + horizonSunWide[0] * 0.22 + horizonAnti[0] * 0.10,
+    horizonSide[1] * 0.68 + horizonSunWide[1] * 0.22 + horizonAnti[1] * 0.10,
+    horizonSide[2] * 0.68 + horizonSunWide[2] * 0.22 + horizonAnti[2] * 0.10,
   );
-  // Excess warm forward-scattered glow on the Sun's side of the horizon.
+  // Excess warm forward-scattered glow on the Sun's side of the horizon (capped so SkyLut stays rich, never clipped white).
   light.skyGlow.value.setRGB(
-    Math.max(0, horizonSun[0] - horizonSide[0] * 0.7),
-    Math.max(0, horizonSun[1] - horizonSide[1] * 0.7),
-    Math.max(0, horizonSun[2] - horizonSide[2] * 0.7),
+    Math.min(1.8, Math.max(0, horizonSun[0] - horizonSide[0] * 0.7)),
+    Math.min(1.4, Math.max(0, horizonSun[1] - horizonSide[1] * 0.7)),
+    Math.min(1.1, Math.max(0, horizonSun[2] - horizonSide[2] * 0.7)),
   );
 
   const sky = clearSky(sunY, altitude, air, optics);
@@ -178,24 +190,29 @@ export function setSkyLight(
   );
 
   // Physical Lambertian hemisphere irradiance from the visible sky dome: E = pi * L_dome.
-  // Because cubeSurface divides irradiance by pi (albedo * light / pi), multiplying dome radiance by pi
-  // keeps twilight and night terrain brightness physically matched to the glowing sky above it.
+  // Smooth luminance-aware night floor avoids per-channel green clipping (magenta twilight snow),
+  // and `skySide` uses broad solar-side hemisphere radiance capped at 1.45x `skyAmbient`.
   const domeR = zenith[0] * 0.55 + light.skyHorizon.value.r * 0.45;
   const domeG = zenith[1] * 0.55 + light.skyHorizon.value.g * 0.45;
   const domeB = zenith[2] * 0.55 + light.skyHorizon.value.b * 0.45;
-  const diffR = Math.max(NightIrradianceFloor[0], sky.diffuse[0] * SunStrength * eclipseSky, domeR * Math.PI * 0.85);
-  const diffG = Math.max(NightIrradianceFloor[1], sky.diffuse[1] * SunStrength * eclipseSky, domeG * Math.PI * 0.85);
-  const diffB = Math.max(NightIrradianceFloor[2], sky.diffuse[2] * SunStrength * eclipseSky, domeB * Math.PI * 0.85);
+  const rawR = Math.max(sky.diffuse[0] * SunStrength * eclipseSky, domeR * Math.PI * 0.85);
+  const rawG = Math.max(sky.diffuse[1] * SunStrength * eclipseSky, domeG * Math.PI * 0.85);
+  const rawB = Math.max(sky.diffuse[2] * SunStrength * eclipseSky, domeB * Math.PI * 0.85);
+  const rawLum = 0.2126 * rawR + 0.7152 * rawG + 0.0722 * rawB;
+  const floorFade = Math.exp(-rawLum / 0.08);
+  const diffR = rawR + NightIrradianceFloor[0] * floorFade;
+  const diffG = rawG + NightIrradianceFloor[1] * floorFade;
+  const diffB = rawB + NightIrradianceFloor[2] * floorFade;
   light.skyAmbient.value.setRGB(diffR, diffG, diffB);
   light.skySide.value.setRGB(
-    Math.max(NightIrradianceFloor[0] * 0.9, horizonSun[0] * Math.PI * 0.72, diffR * 0.78),
-    Math.max(NightIrradianceFloor[1] * 0.9, horizonSun[1] * Math.PI * 0.72, diffG * 0.78),
-    Math.max(NightIrradianceFloor[2] * 0.9, horizonSun[2] * Math.PI * 0.72, diffB * 0.78),
+    Math.min(diffR * 1.45, Math.max(horizonSunWide[0] * Math.PI * 0.78, diffR * 0.82)) + NightIrradianceFloor[0] * 0.1 * floorFade,
+    Math.min(diffG * 1.45, Math.max(horizonSunWide[1] * Math.PI * 0.78, diffG * 0.82)) + NightIrradianceFloor[1] * 0.1 * floorFade,
+    Math.min(diffB * 1.45, Math.max(horizonSunWide[2] * Math.PI * 0.78, diffB * 0.82)) + NightIrradianceFloor[2] * 0.1 * floorFade,
   );
   light.skyAnti.value.setRGB(
-    Math.max(NightIrradianceFloor[0] * 0.82, horizonAnti[0] * Math.PI * 0.68, diffR * 0.68),
-    Math.max(NightIrradianceFloor[1] * 0.82, horizonAnti[1] * Math.PI * 0.68, diffG * 0.68),
-    Math.max(NightIrradianceFloor[2] * 0.82, horizonAnti[2] * Math.PI * 0.68, diffB * 0.68),
+    Math.min(diffR * 1.15, Math.max(horizonAnti[0] * Math.PI * 0.68, diffR * 0.70)) + NightIrradianceFloor[0] * 0.08 * floorFade,
+    Math.min(diffG * 1.15, Math.max(horizonAnti[1] * Math.PI * 0.68, diffG * 0.70)) + NightIrradianceFloor[1] * 0.08 * floorFade,
+    Math.min(diffB * 1.15, Math.max(horizonAnti[2] * Math.PI * 0.68, diffB * 0.70)) + NightIrradianceFloor[2] * 0.08 * floorFade,
   );
 
   // Clouds take the dome's own integrated radiance.

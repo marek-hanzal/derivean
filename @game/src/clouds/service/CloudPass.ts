@@ -147,6 +147,7 @@ export function createCloudPass(
     fullSize,
     px: screenCoordinate.xy,
     jitter,
+    refLum: sky.refLuminance,
   });
 
   // Edge-stopping 3x3 cross-bilateral filter for half-res GTAO + SSGI.
@@ -250,6 +251,7 @@ export function createCloudPass(
           fullSize,
           aoSize,
           plain: sky.plain,
+          refLum: sky.refLuminance,
         }) as Node<"vec3">;
         const own = log2(ahead(at));
         const place = at.mul(marchSize).sub(0.5);
@@ -283,6 +285,7 @@ export function createCloudPass(
           halfSize: aoSize,
           overSpread,
           plain: sky.plain,
+          refLum: sky.refLuminance,
         }) as Node<"vec4">;
         sceneWithClouds = merged.rgb;
         cloudAlpha = merged.a;
@@ -299,6 +302,7 @@ export function createCloudPass(
         fullSize,
         aoSize,
         plain: sky.plain,
+        refLum: sky.refLuminance,
       }) as Node<"vec3">;
       sceneWithClouds = shadedForWater;
     }
