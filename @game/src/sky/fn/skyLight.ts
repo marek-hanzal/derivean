@@ -24,8 +24,6 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-const scratch = new Color();
-
 export function createSkyLight(): SkyLight {
   return {
     skySun: { value: new Vector3(0, 1, 0) },
@@ -36,7 +34,6 @@ export function createSkyLight(): SkyLight {
     skyAmbient: { value: new Color() },
     skySide: { value: new Color() },
     skyAnti: { value: new Color() },
-    domeLight: { value: new Color() },
     skyLuminance: 0,
   };
 }
@@ -148,20 +145,22 @@ export function setSkyLight(
   const sunY = raw.y;
 
   // Sample physical Rayleigh + Mie + Chappuis Ozone sky at key hemisphere directions.
-  // Use a broad solar-side hemisphere sample (`horizonSunWide`) for diffuse `skySide` irradiance so narrow 5° solar
-  // aureole Mie spikes never turn shadowed walls nuclear orange at sunset.
+  // Sample both solar-side (`horizonSunWide`) and anti-solar (`horizonAntiWide`) at the EXACT same elevation band
+  // (viewY = 0.14, ~8° above horizon, +-50° azimuth) so optical airmass is identical and solar-side ambient is
+  // strictly warmer/brighter than anti-solar across every solar elevation without narrow 5° Mie spikes!
+  const sunHoriz = Math.sqrt(Math.max(0, 1 - sunY * sunY));
   const zenith = samplePhysicalSky(1.0, sunY, Math.max(0, sunY), altitude, air, optics, eclipseSky);
-  const horizonSun = samplePhysicalSky(0.05, sunY, Math.sqrt(Math.max(0, 1 - sunY * sunY)) * 0.92, altitude, air, optics, eclipseSky);
-  const horizonSunWide = samplePhysicalSky(0.24, sunY, 0.55, altitude, air, optics, eclipseSky);
+  const horizonSun = samplePhysicalSky(0.05, sunY, sunHoriz * 0.92, altitude, air, optics, eclipseSky);
+  const horizonSunWide = samplePhysicalSky(0.14, sunY, sunHoriz * 0.62 + sunY * 0.14, altitude, air, optics, eclipseSky);
   const horizonSide = samplePhysicalSky(0.08, sunY, 0.0, altitude, air, optics, eclipseSky);
-  const horizonAnti = samplePhysicalSky(0.06, sunY, -Math.sqrt(Math.max(0, 1 - sunY * sunY)), altitude, air, optics, eclipseSky);
+  const horizonAntiWide = samplePhysicalSky(0.14, sunY, -sunHoriz * 0.62 + sunY * 0.14, altitude, air, optics, eclipseSky);
 
   light.skyZenith.value.setRGB(...zenith);
   // Mean horizon blends side + solar/anti-solar for aerial perspective and clouds.
   light.skyHorizon.value.setRGB(
-    horizonSide[0] * 0.68 + horizonSunWide[0] * 0.22 + horizonAnti[0] * 0.10,
-    horizonSide[1] * 0.68 + horizonSunWide[1] * 0.22 + horizonAnti[1] * 0.10,
-    horizonSide[2] * 0.68 + horizonSunWide[2] * 0.22 + horizonAnti[2] * 0.10,
+    horizonSide[0] * 0.68 + horizonSunWide[0] * 0.22 + horizonAntiWide[0] * 0.10,
+    horizonSide[1] * 0.68 + horizonSunWide[1] * 0.22 + horizonAntiWide[1] * 0.10,
+    horizonSide[2] * 0.68 + horizonSunWide[2] * 0.22 + horizonAntiWide[2] * 0.10,
   );
   // Excess warm forward-scattered glow on the Sun's side of the horizon (capped so SkyLut stays rich, never clipped white).
   light.skyGlow.value.setRGB(
@@ -210,13 +209,11 @@ export function setSkyLight(
     Math.min(diffB * 1.45, Math.max(horizonSunWide[2] * Math.PI * 0.78, diffB * 0.82)) + NightIrradianceFloor[2] * 0.1 * floorFade,
   );
   light.skyAnti.value.setRGB(
-    Math.min(diffR * 1.15, Math.max(horizonAnti[0] * Math.PI * 0.68, diffR * 0.70)) + NightIrradianceFloor[0] * 0.08 * floorFade,
-    Math.min(diffG * 1.15, Math.max(horizonAnti[1] * Math.PI * 0.68, diffG * 0.70)) + NightIrradianceFloor[1] * 0.08 * floorFade,
-    Math.min(diffB * 1.15, Math.max(horizonAnti[2] * Math.PI * 0.68, diffB * 0.70)) + NightIrradianceFloor[2] * 0.08 * floorFade,
+    Math.min(diffR * 1.15, Math.max(horizonAntiWide[0] * Math.PI * 0.72, diffR * 0.70)) + NightIrradianceFloor[0] * 0.08 * floorFade,
+    Math.min(diffG * 1.15, Math.max(horizonAntiWide[1] * Math.PI * 0.72, diffG * 0.70)) + NightIrradianceFloor[1] * 0.08 * floorFade,
+    Math.min(diffB * 1.15, Math.max(horizonAntiWide[2] * Math.PI * 0.72, diffB * 0.70)) + NightIrradianceFloor[2] * 0.08 * floorFade,
   );
 
-  // Clouds take the dome's own integrated radiance.
-  light.domeLight.value.copy(light.skyZenith.value).lerp(scratch.copy(light.skyHorizon.value), 0.52).multiplyScalar(1.35);
   const lum = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
   light.skyLuminance = lum(light.skyZenith.value) * 0.5 + lum(light.skyHorizon.value) * 0.5;
 }

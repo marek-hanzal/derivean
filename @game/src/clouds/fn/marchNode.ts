@@ -154,8 +154,10 @@ fn cloudMarch(
   let moonPowderMix = smoothstep(-0.25, 0.45, cosMoon);
   let groundLuma = dot(groundAmbient, vec3f(0.2126, 0.7152, 0.0722));
   let cleanGround = mix(vec3f(groundLuma), groundAmbient, 0.35);
-  // Directional horizontal sky ambient along this view ray (aligned to active celestial source: Sun by day, Moon at night).
-  let azCos = select(cosMoon, cosSun, sun.y > 0.005);
+  // Directional horizontal sky ambient along this view ray (smoothly cross-fades from Sun to Moon only when lit).
+  let moonEnergy = moonLight.r + moonLight.g + moonLight.b;
+  let azNightBlend = smoothstep(0.02, -0.04, sun.y) * smoothstep(0.0004, 0.02, moonEnergy);
+  let azCos = mix(cosSun, cosMoon, azNightBlend);
   let sideSky = mix(skyAnti, skySide, azCos * 0.5 + 0.5);
   let auGlow = auroraUnder.rgb * auroraUnder.w;
 
@@ -401,8 +403,11 @@ fn cloudMarch(
       }
 
       // Physically grounded ambient in consistent Radiance units (E / pi): tops face sky zenith, bases face ground
-      // bounce, and optically thick storm cores darken smoothly under whichever directional light is active.
-      let ambShade = max(shade, mShade);
+      // bounce, and optically thick storm cores darken smoothly weighted by each source's radiance envelope (zero
+      // 1-frame moonrise pop or twilight dome contour step!).
+      let sunAoW = smoothstep(0.002, 0.12, sunEnergy);
+      let moonAoW = smoothstep(0.0004, 0.03, moonEnergy) * moonFade;
+      let ambShade = max(shade * sunAoW, mShade * moonAoW);
       let skyVis = mix(0.28, 1.0, pow(height, 0.68)) * (0.38 + 0.62 * exp(-ambShade * 0.22));
       let domeMix = mix(sideSky, skyAmbient, smoothstep(0.0, 0.80, height));
       let groundVis = (1.0 - height) * (0.45 + 0.55 * exp(-ambShade * 0.16));

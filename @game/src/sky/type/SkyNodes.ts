@@ -13,8 +13,6 @@ export interface SkyNodes {
   skyHorizon: UniformNode<"color", Color>;
   skyGlow: UniformNode<"color", Color>;
   sunDisc: UniformNode<"color", Color>;
-  // The dome's own light, before any cloud: what lights the clouds themselves (SkyLight.domeLight).
-  clearSky: UniformNode<"color", Color>;
   // Active primary directional light (Sun by day; Moon, brightest Venus, or bright fireball by night under one rule).
   sunDirection: UniformNode<"vec3", Vector3>;
   sunLight: UniformNode<"color", Color>;

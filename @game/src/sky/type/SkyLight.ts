@@ -15,8 +15,6 @@ export interface SkyLight {
   // Directional horizon sky irradiance towards and away from the solar azimuth.
   skySide: { value: Color };
   skyAnti: { value: Color };
-  // Light from the dome as it is drawn (its zenith and horizon colours), which the clouds seen against it take.
-  domeLight: { value: Color };
   // Mean sky dome luminance (drives star / Milky Way / planet / meteor contrast threshold).
   skyLuminance: number;
 }

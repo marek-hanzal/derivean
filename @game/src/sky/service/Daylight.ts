@@ -47,7 +47,6 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     skyHorizon: uniform(light.skyHorizon.value),
     skyGlow: uniform(light.skyGlow.value),
     sunDisc: uniform(light.sunLight.value),
-    clearSky: uniform(light.domeLight.value),
     sunDirection: uniform(new Vector3(0, 1, 0)),
     sunLight: uniform(new Color()),
     moonLight: uniform(new Color()),
@@ -182,9 +181,9 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     let bestLum = luminance(nodes.sunLight.value) * Math.max(light.skySun.value.y, 0);
     let secondLum = 0;
 
-    // Eye dark adaptation ramps smoothly from 0 at Golden Hour (+3.5°) to 1 in twilight (-2.5°),
-    // preventing the Full Moon from stealing direct shadows from a still-visible Sun.
-    const darkAdapt = smoothstep(0.06, -0.04, light.skySun.value.y);
+    // Eye dark adaptation stays 0 while the Sun is visibly above the setting horizon (>= +0.7°), then ramps
+    // smoothly to 1 through civil twilight (-3.4°), so a high Full Moon NEVER steals Golden-Hour shadows!
+    const darkAdapt = smoothstep(0.012, -0.06, light.skySun.value.y);
 
     // 2. Unified sky-light rule: evaluate Moon, brightest Venus, and any active fireball.
     //    Whichever sky body delivers the most irradiance above the horizon lights the ground and casts shadows!

@@ -1,4 +1,4 @@
-import { clamp, dot, float, max, mix, normalize, select, vec3 } from "three/tsl";
+import { clamp, dot, float, length, max, mix, normalize, smoothstep, vec3 } from "three/tsl";
 import type { Node } from "three/webgpu";
 import type { SkyNodes } from "../type/SkyNodes";
 
@@ -11,10 +11,16 @@ type Float = Node<"float"> | number;
 //    shadowed by cascaded soft PCF maps + cloud shadows; circumsolar aureole dip scales with real direct light so
 //    moonless nights & twilight never cast phantom zenith shadows.
 export function faceLight(sky: SkyNodes, normal: Node<"vec3">, open: Float, sunlit: Float, ground?: Node<"vec3">) {
-  // Align side-vs-anti sky azimuth with the active directional source (Sun by day, Moon at night).
-  const azSource = select(sky.skySun.y.greaterThan(0.005), sky.skySun, sky.sunDirection);
-  const sunHoriz = normalize(vec3(azSource.x, 0.0001, azSource.z));
-  const sideShare = clamp(dot(normal, sunHoriz).mul(0.5).add(0.5), 0, 1);
+  // Smoothly align side-vs-anti sky azimuth from Sun to Moon ONLY when the Sun sets AND the Moon is visibly up,
+  // avoiding any 1-frame twilight snap or degenerate (0, 1, 0) fallback on moonless nights.
+  const sunHoriz = normalize(vec3(sky.skySun.x, float(0), sky.skySun.z).add(vec3(1e-5, 0, 0)));
+  const moonLen = length(sky.skyMoon.xz);
+  const moonHoriz = vec3(sky.skyMoon.x, float(0), sky.skyMoon.z).div(max(moonLen, float(1e-4)));
+  const moonActive = smoothstep(0.015, 0.06, sky.skyMoon.y).mul(smoothstep(0.001, 0.01, moonLen));
+  const azNightBlend = smoothstep(0.02, -0.04, sky.skySun.y).mul(moonActive);
+  const sunSide = dot(normal, sunHoriz).mul(0.5).add(0.5);
+  const moonSide = dot(normal, moonHoriz).mul(0.5).add(0.5);
+  const sideShare = clamp(mix(sunSide, moonSide, azNightBlend), 0, 1);
   const horizSky = mix(sky.skyAntiLight, sky.skySideLight, sideShare);
 
   // Upper hemisphere blends horizon sky at N.y = 0 to zenith sky at N.y = 1; overhangs cap ground-bounce share at 0.88.
