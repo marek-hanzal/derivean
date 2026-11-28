@@ -432,6 +432,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
           lightningFlash: lightning.fogFlash,
           cloudFlashPos: lightning.cloudFlashPos,
           rainbow,
+          sunStare,
         },
       );
     },

@@ -85,6 +85,7 @@ export function createCloudPass(
   const aoSize = uniform(new Vector2(1, 1));
   const aoTexel = uniform(new Vector2(1, 1));
   const sunScreen = uniform(new Vector4(0.5, 0.5, -1, 0));
+  const ocularState = uniform(new Vector4(0, 0, 0.5, 0.5));
   const viewAspect = uniform(1);
   const overSpread = uniform(1 / Math.log2(1000));
   const camRight = uniform(new Vector3(1, 0, 0));
@@ -365,7 +366,8 @@ export function createCloudPass(
       sceneDist,
       rainbowParams,
     }) as Node<"vec3">;
-    const glare = solarGlareNode({
+    const airColor = solarGlareNode({
+      baseColor: rainbowed,
       at,
       depthTex: depthNode,
       cloudTex: shownNode,
@@ -373,12 +375,12 @@ export function createCloudPass(
       linear: sampler(shownNode),
       fullSize,
       sunScreen,
+      ocularState,
       sunColor: sky.sunDisc,
       aspect: viewAspect,
       hasClouds: float(withClouds ? 1 : 0),
       hasFog: fogPass.activeNode,
     }) as Node<"vec3">;
-    const airColor = rainbowed.add(glare);
     if (!withExtras) return vec4(airColor, 1);
 
     // Only sample LevelHeights when actually straddling the ocean waterline (`waterMode == 1 && eyeDepth <= 0.65`).
@@ -473,6 +475,10 @@ export function createCloudPass(
   let lastFlashStrength = 0;
   let uwSunInit = false;
   let uwRayGain = 1;
+  let ocularSquint = 0;
+  let ocularBleach = 0;
+  let ocularBleachX = 0.5;
+  let ocularBleachY = 0.5;
   const uwTargetCol = new Vector3();
 
   function draw(renderer: WebGPURenderer, material: NodeMaterial, target: RenderTarget | null) {
@@ -525,6 +531,7 @@ export function createCloudPass(
         lightningFlash?: number;
         cloudFlashPos?: readonly [number, number, number, number];
         rainbow?: readonly [number, number, number, number];
+        sunStare?: number;
       },
     ) {
       near.value = camera.near;
@@ -630,6 +637,36 @@ export function createCloudPass(
       } else {
         sunScreen.value.set(0.5, 0.5, -1, 0);
       }
+
+      // Physiological eyelid squint + retinal photobleaching afterimage when staring into a bright high Sun.
+      // Low red sunrises/sunsets (sunDir.y <= 0.10), heavy clouds, eclipses, caves, and plain mode stay comfortable.
+      const stareRaw = fog?.sunStare ?? 0;
+      const highSunGate = Math.min(1, Math.max(0, (sunDir.y - 0.10) / 0.18));
+      const directGate = Math.min(1, Math.max(0, (cosForward - 0.90) / 0.085));
+      const lumGate = Math.min(1, Math.max(0, (sunLum - 0.55) / 0.85));
+      const stareDrive = deepSubmerged || sky.plain.value > 0.5
+        ? 0
+        : Math.min(1, stareRaw * 1.25) * highSunGate * directGate * lumGate;
+      const squintTarget = stareDrive;
+      const squintRate = squintTarget > ocularSquint ? (1 / 0.55) : (1 / 0.35);
+      ocularSquint += (squintTarget - ocularSquint) * (1 - Math.exp(-stepDt * squintRate));
+      if (ocularSquint < 1e-4) ocularSquint = 0;
+
+      if (stareDrive > 0.12) {
+        const bleachTarget = Math.min(0.85, stareDrive * 0.92);
+        if (bleachTarget > ocularBleach) {
+          ocularBleach += (bleachTarget - ocularBleach) * (1 - Math.exp(-stepDt / 1.45));
+        }
+        const sx = Math.max(0.22, Math.min(0.78, sunScreen.value.x));
+        const sy = Math.max(0.22, Math.min(0.78, sunScreen.value.y));
+        const track = 1 - Math.exp(-stepDt * 6.0);
+        ocularBleachX += (sx - ocularBleachX) * track;
+        ocularBleachY += (sy - ocularBleachY) * track;
+      } else {
+        ocularBleach *= Math.exp(-stepDt / 5.2);
+        if (ocularBleach < 0.002) ocularBleach = 0;
+      }
+      ocularState.value.set(ocularSquint, ocularBleach, ocularBleachX, ocularBleachY);
 
       // Extract shared half-res linear depth ONCE, then run half-res GTAO + 1-bounce SSGI and bilateral denoise.
       draw(renderer, depthDownPass, depthHalf);
