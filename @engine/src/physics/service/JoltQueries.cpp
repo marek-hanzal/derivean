@@ -30,11 +30,37 @@ std::optional<RayHit> JoltRuntime::aim(Position direction) const {
     const auto contact = ray.GetPointOnRay(hit.mFraction);
     const auto normal = body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, contact);
     const auto inside = contact - JPH::RVec3(normal) * 0.001;
-    const Cell voxel{int(std::floor(inside.GetX() / VoxelSize)), int(std::floor(inside.GetY() / VoxelSize)),
-                     int(std::floor(inside.GetZ() / VoxelSize))};
-    const JPH::RVec3 outside = contact + JPH::RVec3(normal) * 0.001;
-    const Cell adjacent = cellAt(asPosition(outside));
-    return RayHit{voxel, body.GetObjectLayer() == TerrainLayer, adjacent - voxel};
+    Cell voxel{int(std::floor(inside.GetX() / VoxelSize)), int(std::floor(inside.GetY() / VoxelSize)),
+               int(std::floor(inside.GetZ() / VoxelSize))};
+    const bool isTerrain = body.GetObjectLayer() == TerrainLayer;
+    Cell face{};
+    if (isTerrain) {
+        // Clamp reconstructed voxel strictly inside the exact solid BoxShape hit by the ray so rays grazing
+        // a corner/edge with Jolt's convex radius never spill into adjacent Air (DREV-049).
+        JPH::SubShapeID remainder;
+        const JPH::AABox box = body.GetTransformedShape()
+            .GetSubShapeTransformedShape(hit.mSubShapeID2, remainder)
+            .GetWorldSpaceBounds();
+        const int minX = int(std::round(double(box.mMin.GetX()) / double(VoxelSize)));
+        const int minY = int(std::round(double(box.mMin.GetY()) / double(VoxelSize)));
+        const int minZ = int(std::round(double(box.mMin.GetZ()) / double(VoxelSize)));
+        const int maxX = std::max(minX, int(std::round(double(box.mMax.GetX()) / double(VoxelSize))) - 1);
+        const int maxY = std::max(minY, int(std::round(double(box.mMax.GetY()) / double(VoxelSize))) - 1);
+        const int maxZ = std::max(minZ, int(std::round(double(box.mMax.GetZ()) / double(VoxelSize))) - 1);
+        voxel.x = std::clamp(voxel.x, minX, maxX);
+        voxel.y = std::clamp(voxel.y, minY, maxY);
+        voxel.z = std::clamp(voxel.z, minZ, maxZ);
+
+        // Deterministic unit face normal from dominant surface normal axis (tie-break: y > x > z).
+        const float ax = std::abs(normal.GetX()), ay = std::abs(normal.GetY()), az = std::abs(normal.GetZ());
+        if (ay >= ax && ay >= az) face = {0, normal.GetY() >= 0.0f ? 1 : -1, 0};
+        else if (ax >= az) face = {normal.GetX() >= 0.0f ? 1 : -1, 0, 0};
+        else face = {0, 0, normal.GetZ() >= 0.0f ? 1 : -1};
+    } else {
+        const JPH::RVec3 outside = contact + JPH::RVec3(normal) * 0.001;
+        face = cellAt(asPosition(outside)) - voxel;
+    }
+    return RayHit{voxel, isTerrain, face};
 }
 
 std::optional<std::pair<Position, Position>> JoltRuntime::aimContact(Position direction, float maxDistance) const {

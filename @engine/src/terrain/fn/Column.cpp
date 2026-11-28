@@ -135,7 +135,7 @@ ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest
     result.surface = request.surface;
 
     std::map<int, Slab> slabs;
-    const int floor = WorldFloorLevel;
+    const int floor = request.floorLevel;
     const auto untouched = [&](int level) {
         return sample(planet, request.anchor, chunkBounds({request.x, level, request.z}));
     };

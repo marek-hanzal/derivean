@@ -172,7 +172,7 @@ std::vector<Cell> carve(VoxelWorld& world, Cell center, int radius, BrushShape s
                 const Cell point = center + Cell{x, y, z};
                 if (allow && !allow(point)) continue;
                 const Material material = storedAt(world, point);
-                if (material == Material::Air) continue;
+                if (material == Material::Air || materialInfo(material).matter == Matter::Liquid) continue;
                 if (excavatedKg) *excavatedKg += materialInfo(material).density * double(VoxelVolume);
                 setVoxel(world, point, Material::Air);
                 changed.push_back(point);

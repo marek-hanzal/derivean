@@ -78,7 +78,13 @@ BitRows rowsAlongX(const Voxels& voxels, Bounds box) {
         for (int z = 0; z < size.z; ++z) {
             const Material* cell = &voxels[box.min + Cell{0, y, z}];
             uint64_t* bits = row(rows, z, y);
-            for (int x = 0; x < size.x; ++x) bits[x >> 6] |= uint64_t(cell[x] != Material::Air) << (x & 63);
+            for (int x = 0; x < size.x; ++x) {
+                const Material m = cell[x];
+                // Liquid voxels (e.g. molten Magma) render visibly via solidRows/meshFaces, but do not form
+                // solid rigid collision boxes (DREV-039).
+                const bool solid = m != Material::Air && materialInfo(m).matter != Matter::Liquid;
+                bits[x >> 6] |= uint64_t(solid) << (x & 63);
+            }
         }
     return rows;
 }

@@ -12,9 +12,10 @@ namespace {
 
 constexpr float GrainSize = VoxelSize;
 
-std::optional<Cell> fallDirection(const VoxelWorld& world, Cell voxel) {
+std::optional<Cell> fallDirection(const VoxelWorld& world, Cell voxel, Material material) {
     if (materialAt(world, voxel + Cell{0, -1, 0}) == Material::Air) return Cell{};
-    static const float minimum = std::tan(materialInfo(Material::Sand).angleOfRepose * (std::numbers::pi_v<float> / 180.0f));
+    const float reposeDeg = std::clamp(materialInfo(material).angleOfRepose, 5.0f, 85.0f);
+    const float minimum = std::tan(reposeDeg * (std::numbers::pi_v<float> / 180.0f));
     const size_t first = CellHash{}(voxel);
     for (size_t i = 0; i < Neighbors.size(); ++i) {
         const Cell side = Neighbors[(i + first) % Neighbors.size()];
@@ -57,14 +58,16 @@ void releaseSand(SandState& sand, VoxelWorld& world, std::vector<Cell>& changed)
     for (Cell hole : changed) neighborsAbove(candidates, hole);
     for (size_t i = 0; i < candidates.size(); ++i) {
         const Cell point = candidates[i];
-        if (materialAt(world, point) != Material::Sand) continue;
-        const auto direction = fallDirection(world, point);
+        const Material mat = materialAt(world, point);
+        // Release any granular material (Sand, Gravel, Till, ...) using its own repose angle and preserving identity (DREV-038).
+        if (mat == Material::Air || mat == Unloaded || materialInfo(mat).matter != Matter::Granular) continue;
+        const auto direction = fallDirection(world, point, mat);
         if (!direction) continue;
         removeVoxel(world, point);
         changed.push_back(point);
         neighborsAbove(candidates, point);
 
-        addGrain(sand, point, *direction, Material::Sand);
+        addGrain(sand, point, *direction, mat);
     }
 }
 

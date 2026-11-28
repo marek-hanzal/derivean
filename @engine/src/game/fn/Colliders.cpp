@@ -21,7 +21,9 @@ void collectShapes(Game& game) {
         if (pending == queue.pending.end() || pending->second != result.ticket) continue;
         queue.pending.erase(pending);
         if (game.terrain.contains(result.key) || !game.world.chunks.contains(result.key)) continue;
-        game.terrain.emplace(result.key, game.physics.addTerrain(result.shape, chunkBounds(result.key).min));
+        if (!result.shape) continue;
+        const JPH::BodyID body = game.physics.addTerrain(result.shape, chunkBounds(result.key).min);
+        if (!body.IsInvalid()) game.terrain.emplace(result.key, body);
     }
 }
 
@@ -72,8 +74,10 @@ void streamColliders(Game& game) {
                     // Streamed ground arrives ahead of whoever walks onto it, so its collider can be
                     // built off the game thread. An edit or a body in motion needs the collider now.
                     const bool background = !game.dirtyColliders.contains(key) && !within(debris, key, DebrisUrgency);
-                    if (!background) game.terrain.emplace(key, game.physics.addTerrain(sampleWorld(game.world, chunkBounds(key))));
-                    else if (!game.colliders.pending.contains(key)) requestShape(game, key);
+                    if (!background) {
+                        const JPH::BodyID body = game.physics.addTerrain(sampleWorld(game.world, chunkBounds(key)));
+                        if (!body.IsInvalid()) game.terrain.emplace(key, body);
+                    } else if (!game.colliders.pending.contains(key)) requestShape(game, key);
                 }
     game.dirtyColliders.clear();
 }

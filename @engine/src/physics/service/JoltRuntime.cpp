@@ -35,9 +35,11 @@ private:
 } // namespace
 
 TerrainShape terrainShape(const Voxels& voxels) {
+    const std::vector<Bounds> boxes = mergeSolids(voxels);
+    if (boxes.empty()) return {};
     const Cell origin = voxels.bounds.min;
     JPH::StaticCompoundShapeSettings settings;
-    for (const Bounds box : mergeSolids(voxels)) {
+    for (const Bounds box : boxes) {
         const Cell extent = box.size();
         const Cell minimum = box.min - origin;
         const JPH::Vec3 half = JPH::Vec3(float(extent.x), float(extent.y), float(extent.z)) * (0.5f * VoxelSize);
@@ -64,6 +66,7 @@ JPH::BodyID JoltRuntime::addTerrain(const Voxels& voxels) {
 }
 
 JPH::BodyID JoltRuntime::addTerrain(const TerrainShape& shape, Cell origin) {
+    if (!shape) return {};
     JPH::BodyCreationSettings settings(shape, meters(origin), JPH::Quat::sIdentity(), JPH::EMotionType::Static, TerrainLayer);
     settings.mFriction = 0.83f;
     return resources_->addBody(settings, JPH::EActivation::DontActivate);

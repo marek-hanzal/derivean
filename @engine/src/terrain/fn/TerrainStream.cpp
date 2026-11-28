@@ -61,8 +61,8 @@ void commit(TerrainStream& stream, VoxelWorld& world, ColumnResult&& result) {
 }
 
 void submit(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits,
-            Cell column, StreamColumn& state, bool surface, int low, int high) {
-    ColumnRequest request{column.x, column.z, ++stream.tickets, stream.epoch, anchor, surface, low, high, true, {}};
+            Cell column, StreamColumn& state, bool surface, int low, int high, int floorLevel) {
+    ColumnRequest request{column.x, column.z, ++stream.tickets, stream.epoch, anchor, surface, low, high, floorLevel, true, {}};
     for (int z = -1; z <= 1; ++z)
         for (int x = -1; x <= 1; ++x)
             if (x || z) request.mesh &= !edits.levels.contains(column + Cell{x, 0, z});
@@ -108,7 +108,8 @@ void trim(TerrainStream& stream, VoxelWorld& world, const EditStore& edits, Cell
 
 size_t capacity(const Nature& nature) { return 2 * size_t(nature.crew->threads()) + 2; }
 
-void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits, Cell here) {
+void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits,
+           Cell here, int floorLevel) {
     int32_t hint = -1;
     while (!stream.backlog.empty() && stream.flying < capacity(nature)) {
         const Cell column = stream.backlog.back();
@@ -117,7 +118,7 @@ void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anch
         StreamColumn& state = stream.columns[column];
         state.ground = float(groundAtColumn(nature.sphere.planet, anchor, column, hint));
         const bool reach = chebyshev(column, here) <= ReachRadius;
-        submit(stream, nature, anchor, edits, column, state, true, reach ? here.y - ReachRadius : 0, reach ? here.y + ReachRadius : -1);
+        submit(stream, nature, anchor, edits, column, state, true, reach ? here.y - ReachRadius : 0, reach ? here.y + ReachRadius : -1, floorLevel);
     }
 }
 
@@ -149,7 +150,7 @@ void plan(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& ancho
                 int low, high;
                 if (!found->second.ticket && chebyshev(column, here) <= ReachRadius && stream.flying < capacity(nature) &&
                     reachMissing(world, column, here, low, high))
-                    submit(stream, nature, anchor, edits, column, found->second, false, low, high);
+                    submit(stream, nature, anchor, edits, column, found->second, false, low, high, world.voidLevel);
                 continue;
             }
             const double ground = groundAtColumn(nature.sphere.planet, anchor, column, hint);
@@ -185,7 +186,7 @@ void advanceStream(TerrainStream& stream, Nature& nature, const sim::TangentAnch
         stream.center = here;
         plan(stream, nature, anchor, world, edits, feet, here, speed);
     }
-    order(stream, nature, anchor, edits, here);
+    order(stream, nature, anchor, edits, here, world.voidLevel);
 }
 
 void resetStream(TerrainStream& stream, VoxelWorld& world, uint64_t newEpoch) {

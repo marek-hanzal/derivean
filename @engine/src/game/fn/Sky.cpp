@@ -76,7 +76,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
             }
         }
         if (latest) {
-            applyCloudProjection(game, frame, std::move(latest->projection), latest->feet, latest->calendar);
+            // Sample completed cloud field at the player's current feet rather than dispatch-time feet (DREV-050).
+            applyCloudProjection(game, frame, std::move(latest->projection), game.physics.feet(), latest->calendar);
         }
     }
 

@@ -18,6 +18,8 @@ struct DebrisBody {
     JPH::BodyID id;
     float mass;
     bool suspended{};
+    double prevBottom{1e30};
+    bool hasPrevBottom{};
 };
 
 struct ShapeResult {

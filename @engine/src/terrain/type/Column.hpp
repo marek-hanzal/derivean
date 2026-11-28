@@ -16,6 +16,7 @@ struct ColumnRequest {
     sim::TangentAnchor anchor;
     bool surface{};
     int low{}, high{-1};
+    int floorLevel{WorldFloorLevel};
     bool mesh{};
     std::vector<std::pair<int, ChunkEdits>> edits;
 };

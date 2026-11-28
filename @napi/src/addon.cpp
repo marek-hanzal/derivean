@@ -60,7 +60,7 @@ private:
         output["seed"] = double(planet_.seed);
         output["age"] = planet_.age;
         output["seaLevel"] = world.nature.sphere.planet.seaLevel;
-        output["worldFloor"] = sim::WorldFloor;
+        output["worldFloor"] = double(world.world.voidLevel) * ChunkMeters;
         output["planetSpan"] = sim::PlanetSpan;
         output["faceWords"] = FaceWords;
 

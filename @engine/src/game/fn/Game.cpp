@@ -50,19 +50,36 @@ void suspendStrays(Game& game) {
 
 void move(Game& game, const Command& command, double scale, const Footing& footing) {
     streamColliders(game);
+    // Keep stray suspension coupled to every 120 Hz substep so chunk-boundary behavior never depends on batching (DREV-040).
+    suspendStrays(game);
     game.physics.movePlayer(float(FixedStep), playerMove(game, command, scale, footing));
+    suspendStrays(game);
     game.jumpQueued = false;
 
     double lowestMoving = game.physics.feet()[1] + 0.035;
     const double splashLevel = game.waves.seaLevel + game.waves.tideHeight;
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
-    for (const auto& body : game.bodies) {
+    for (auto& body : game.bodies) {
         const auto [bottom, top] = game.physics.verticalExtent(body.id);
         lowestMoving = std::min(lowestMoving, bottom);
+        const double prevBottom = body.prevBottom;
+        const bool hadPrev = body.hasPrevBottom;
+        body.prevBottom = bottom;
+        body.hasPrevBottom = true;
+        if (body.suspended || !hadPrev) continue;
+        // Require actual downward crossing of a real local water surface with physical impact speed (DREV-051).
+        const double impactSpeed = (prevBottom - bottom) / FixedStep;
+        if (prevBottom <= splashLevel || bottom > splashLevel || impactSpeed < 0.5) continue;
+        const Position pos = game.physics.pose(body.id).position;
+        bool hasLocalWater = waterAt(game.water, cellAt({pos[0], splashLevel - 0.5 * VoxelSize, pos[2]})) > 0;
+        if (!hasLocalWater && hasOcean) {
+            const sim::Vec3 uBody = sim::normalized(sim::localToEcef(game.anchor, pos[0], splashLevel, pos[2]));
+            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, uBody);
+            hasLocalWater = col.oceanConnected && col.ground < splashLevel;
+        }
         const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
-        if (hasOcean && bottom <= splashLevel && top >= splashLevel - 4.0 && game.splashedBodies.insert(bodyKey).second) {
-            const Position pos = game.physics.pose(body.id).position;
-            const double energy = std::max(250.0, double(body.mass) * 24.0);
+        const double energy = 0.5 * double(body.mass) * impactSpeed * impactSpeed;
+        if (hasLocalWater && energy >= 20.0 && game.splashedBodies.insert(bodyKey).second) {
             emitWaveImpulse(game, {pos[0], splashLevel, pos[2]}, energy, sim::WaveImpulseKind::Splash);
             for (int f = 0; f < 10 && game.water.foam.size() < 384; ++f) {
                 const double ang = double(f) * 0.62831853;
@@ -213,7 +230,13 @@ Game::Game(const PlanetOptions& options)
     cubes.finished = std::make_shared<Mailbox<CubeColumn>>();
     colliders.finished = std::make_shared<Mailbox<ShapeResult>>();
     cloudJobs.finished = std::make_shared<Mailbox<CloudJobResult>>();
-    const SphereStart start = findSphereStart(nature.sphere, options.spawn);
+    // Share one playable floor across spawn, column voxel streaming, void recovery, and WorldInfo:
+    // keep WorldFloor (-8192 m) on mature worlds and extend smoothly when young Hadean surfaces sit deeper (DREV-036).
+    const SphereStart rawStart = findSphereStart(nature.sphere, options.spawn, -1e9);
+    world.voidLevel = rawStart.feet[1] < sim::WorldFloor + 256.0
+        ? std::min(WorldFloorLevel, int(std::floor((rawStart.feet[1] - 512.0) / ChunkMeters)))
+        : WorldFloorLevel;
+    const SphereStart start = findSphereStart(nature.sphere, options.spawn, double(world.voidLevel) * ChunkMeters);
     anchor = start.anchor;
     spawn = start.feet;
     waves.seaLevel = nature.sphere.planet.seaLevel;
@@ -231,6 +254,9 @@ Frame advance(Game& game, const Command& command) {
         const double surface = col.oceanConnected
             ? std::max(col.ground, col.seaLevel)
             : col.ground;
+        if (surface < double(game.world.voidLevel) * ChunkMeters + 256.0) {
+            game.world.voidLevel = std::min(game.world.voidLevel, int(std::floor((surface - 512.0) / ChunkMeters)));
+        }
         const double feetY = surface + (game.flying ? 60.0 : 2.5);
         game.anchor = sim::anchorAt(u);
         ++game.anchorEpoch;
