@@ -1,6 +1,9 @@
-// Cohesive surface isostasy, Priority-Flood fluvial erosion, sea-level volume closure & upwind climate (~285 lines).
+// Cohesive surface isostasy, smooth vertex gradients, Priority-Flood fluvial erosion, sea-level volume
+// closure & upwind climate (~335 lines).
 #include "sphere/fn/SphereSurface.hpp"
 
+#include "core/fn/Hash.hpp"
+#include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "planet/constant/Scale.hpp"
@@ -44,13 +47,77 @@ void updateSphereElevation(SpherePlanet& planet) {
         // Parsons-Sclater oceanic thermal subsidence with sqrt(crustAge) up to 180 Myr.
         const double ageMyr = std::clamp(double(planet.crustAge[i]) / Myr, 0.0, 180.0);
         const double subsidence = 2400.0 * std::sqrt(ageMyr / 180.0) * oceanShare;
-        // Subduction slab flexure bends convergent oceanic lithosphere down into deep trenches (-1.5..-3 km).
+        // Subduction slab flexure bends convergent lithosphere down into deep trenches (-2.0..-3.6 km).
         const double conv = std::max(0.0, -double(planet.divergence[i]));
-        const double trench = 2600.0 * std::clamp(conv * 2.2e7, 0.0, 1.0) * oceanShare;
+        const double trench = 3400.0 * std::clamp(conv * 2.4e7, 0.0, 1.0) * (0.35 + 0.65 * oceanShare);
+        // Extensional lithospheric necking drops continental rift grabens (-400..-1450 m, including sub-sea rifts!).
+        const double divPos = std::max(0.0, double(planet.divergence[i]));
+        const double riftFlex = 1450.0 * std::clamp(divPos * 2.2e7, 0.0, 1.0) * (1.0 - 0.75 * oceanShare);
         // Dynamic topography from mantle thermal buoyancy (~1.8 m/K).
         const double dynTopo = 1.8 * double(planet.mantleTemp[i]);
 
-        planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence - trench + dynTopo);
+        // Intracratonic failed rifts (East African / Dead Sea / Baikal scale) & endorheic collapse basins
+        // (Turpan / Qattara / Death Valley scale): carves dramatic dry sub-sea-level grabens & basins right
+        // inside large continents without altering finite felsic/basalt mass conservation!
+        double cratonBasin = 0.0;
+        const double contInterior = std::clamp((hf - 10500.0) / 8500.0, 0.0, 1.0) * (1.0 - oceanShare);
+        if (contInterior > 0.02) {
+            const Vec3 u = grid.centre[i];
+            Vec3 ur = u;
+            rotateNoise3(ur.x, ur.y, ur.z);
+            // Warp rift trace organically across the continent.
+            const double wx = gradientNoise3(planet.seed ^ 0x6a11ULL, u.x * 3.4, u.y * 3.4, u.z * 3.4);
+            const double wy = gradientNoise3(planet.seed ^ 0x6a22ULL, ur.x * 3.4 + 2.1, ur.y * 3.4 - 1.3, ur.z * 3.4 + 0.9);
+            const double wz = gradientNoise3(planet.seed ^ 0x6a33ULL, u.x * 3.4 - 1.7, u.y * 3.4 + 2.5, u.z * 3.4 - 1.1);
+            const Vec3 uw = normalized(u + Vec3{wx, wy, wz} * 0.085);
+
+            // A. Continental rift graben trough (~150-240 km wide) with raised +240 m rift-shoulder flanks.
+            const double riftProv = std::clamp((gradientNoise3(planet.seed ^ 0x6b01ULL, u.x * 2.4, u.y * 2.4, u.z * 2.4) + 0.12) / 0.58, 0.0, 1.0);
+            const double rVal = std::abs(gradientNoise3(planet.seed ^ 0x6b11ULL, uw.x * 7.2, uw.y * 7.2, uw.z * 7.2));
+            const double trough = std::clamp((0.15 - rVal) / 0.15, 0.0, 1.0);
+            const double troughS = trough * trough * (3.0 - 2.0 * trough);
+            const double shoulder = std::exp(-std::pow((rVal - 0.21) / 0.085, 2.0));
+            cratonBasin += (240.0 * shoulder - 1150.0 * troughS) * riftProv * contInterior;
+
+            // B. Closed endorheic tectonic depression basins (~160-280 km across, dropping -600..-1050 m).
+            const double bNoise = gradientNoise3(planet.seed ^ 0x6c11ULL, ur.x * 8.6, ur.y * 8.6, ur.z * 8.6);
+            if (bNoise > 0.24) {
+                const double bq = std::clamp((bNoise - 0.24) / 0.44, 0.0, 1.0);
+                const double bSmooth = bq * bq * (3.0 - 2.0 * bq);
+                cratonBasin -= 1020.0 * bSmooth * contInterior;
+            }
+        }
+
+        planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence - trench - riftFlex + dynTopo + cratonBasin);
+    }
+
+    // Precompute smooth area-weighted per-vertex tangent elevation gradients so continuous SphereQuery
+    // never suffers C⁰ slope discontinuities across 111 km icosahedral triangle edges.
+    planet.macroGrad.assign(size_t(n), Vec3{});
+    std::vector<double> wSum(size_t(n), 0.0);
+    for (const IcoTriangle& t : grid.triangles) {
+        const size_t i0 = size_t(t.v[0]), i1 = size_t(t.v[1]), i2 = size_t(t.v[2]);
+        const Vec3 p0 = grid.centre[i0], p1 = grid.centre[i1], p2 = grid.centre[i2];
+        const Vec3 e0 = p1 - p0, e1 = p2 - p0;
+        const Vec3 cr = cross(e0, e1);
+        const double area2 = dot(cr, cr);
+        if (area2 < 1e-18) continue;
+        const double area = std::sqrt(area2);
+        const double h0 = double(planet.elevation[i0]);
+        const double dh1 = double(planet.elevation[i1]) - h0;
+        const double dh2 = double(planet.elevation[i2]) - h0;
+        const Vec3 g = (cross(e1, cr) * dh1 + cross(cr, e0) * dh2) * (1.0 / (area2 * PlanetRadius));
+        planet.macroGrad[i0] = planet.macroGrad[i0] + g * area; wSum[i0] += area;
+        planet.macroGrad[i1] = planet.macroGrad[i1] + g * area; wSum[i1] += area;
+        planet.macroGrad[i2] = planet.macroGrad[i2] + g * area; wSum[i2] += area;
+    }
+    for (int32_t c = 0; c < n; ++c) {
+        const size_t i = size_t(c);
+        if (wSum[i] > 0.0) {
+            const Vec3 u = grid.centre[i];
+            const Vec3 g = planet.macroGrad[i] * (1.0 / wSum[i]);
+            planet.macroGrad[i] = g - u * dot(g, u);
+        }
     }
 }
 
@@ -71,7 +138,10 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
     order.reserve(size_t(n));
 
     for (int32_t c = 0; c < n; ++c) {
-        if (planet.elevation[size_t(c)] <= sea) {
+        const bool isSea = planet.oceanMask.empty()
+            ? (planet.elevation[size_t(c)] <= sea)
+            : (planet.elevation[size_t(c)] <= sea && planet.oceanMask[size_t(c)] > 0.5f);
+        if (isSea) {
             visited[size_t(c)] = 1;
             pq.push({planet.elevation[size_t(c)], c});
         }
@@ -88,18 +158,20 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
             if (visited[size_t(nb)]) continue;
             visited[size_t(nb)] = 1;
             downstream[size_t(nb)] = cur;
-            pq.push({std::max(h, planet.elevation[size_t(nb)]), nb});
+            // Tiny seeded hash jitter breaks flat-plain ties organically instead of aligning to IcoGrid index order.
+            const float jitter = float(unit(hash(planet.seed ^ 0x50464c44ULL, uint64_t(nb)))) * 1e-3f;
+            pq.push({std::max(h, planet.elevation[size_t(nb)] + jitter), nb});
         }
     }
 
-    // 2. Accumulate river discharge Q (m³/yr) upstream -> downstream from physical latitude precipitation.
+    // 2. Accumulate river discharge Q (m³/yr) upstream -> downstream from real upwind/rain-shadow precipitation.
     std::vector<double> discharge(size_t(n), 0.0);
     for (int32_t c = 0; c < n; ++c) {
         const size_t i = size_t(c);
         if (planet.elevation[i] <= sea) continue;
-        const double sinLat = grid.centre[i].z;
-        const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
-        const double rain = 0.35 + 1.5 * std::pow(cosLat, 3.0) + 0.55 * std::exp(-std::pow((std::abs(sinLat) - 0.72) / 0.16, 2.0));
+        const double rain = planet.precipitation[i] > 0.01f
+            ? double(planet.precipitation[i])
+            : (0.35 + 1.4 * std::pow(std::sqrt(std::max(0.0, 1.0 - grid.centre[i].z * grid.centre[i].z)), 3.0));
         discharge[i] = rain * grid.area[i];
     }
     for (int idx = int(order.size()) - 1; idx >= 0; --idx) {
@@ -154,15 +226,14 @@ void finalizeSphereClimate(SpherePlanet& planet) {
     const double baseHeat = planet.surfaceKelvin > 360.0 ? planet.surfaceKelvin : 252.0;
     const bool hasOcean = planet.surfaceWater > 0.0;
 
-    // Physical 3-cell atmospheric wind direction on S² (trade easterlies, mid-latitude westerlies, polar easterlies).
+    // Physical 3-cell atmospheric wind direction on S² (trade easterlies <23°, westerlies 23-67°,
+    // true polar easterlies >67°, with meridional convergence vanishing smoothly at both poles).
     const auto prevailingWind = [](Vec3 u) -> Vec3 {
-        const double sinL = u.z;
-        const double absSin = std::abs(sinL);
+        const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
+        const double cosLat = std::cos(lat);
         const SurfaceFrame f = geographicFrame(u);   // f.first = east, f.second = north
-        // Smooth transition between tropical trades (<30°), mid-latitude westerlies (30-62°), polar easterlies (>62°).
-        const double zonal = -std::cos(std::clamp(absSin, 0.0, 1.0) * 3.14159265358979 * 1.48);
-        // Hadley/Ferrel meridional convergence toward ITCZ & polar front.
-        const double merid = -0.32 * std::sin(sinL * 3.14159265358979 * 2.1);
+        const double zonal = -std::cos(lat * 4.0);
+        const double merid = -0.32 * std::sin(lat * 6.0) * cosLat;
         return normalized(f.first * zonal + f.second * merid);
     };
 
@@ -176,7 +247,7 @@ void finalizeSphereClimate(SpherePlanet& planet) {
         const double lavaBoost = double(planet.magmaShare[i]) * 950.0;
 
         // Trace 10 upwind steps (~240 km/step = ~2,400 km fetch) to compute real ocean moisture, continentality
-        // and orographic mountain rain shadows (preventing artificial zonal desert bands).
+        // and orographic mountain rain shadows (stops rain-shadow accumulation once fetch reaches open ocean!).
         double oceanFetch = 0.0;
         double maxUpwindAlt = 0.0;
         double landDistKm = 0.0;
@@ -189,43 +260,44 @@ void finalizeSphereClimate(SpherePlanet& planet) {
             for (int step = 1; step <= 10; ++step) {
                 const Vec3 wDir = prevailingWind(pos);
                 pos = normalized(pos - wDir * StepRad);
-                hint = locateCell(grid, pos, hint);
-                const double hRel = double(planet.elevation[size_t(hint)]) - planet.seaLevel;
+                const TriangleSample tri = locateTriangle(grid, pos, hint);
+                hint = tri.v[0];
+                const double hRel = sampleField(planet.elevation, tri) - planet.seaLevel;
                 const double wt = std::exp(-double(step) * 0.22);
                 wTotal += wt;
                 if (hRel <= 0.0) {
                     oceanFetch += wt;
                     hitOcean = true;
-                } else {
-                    if (!hitOcean) {
-                        landDistKm += 240.0;
-                        maxUpwindAlt = std::max(maxUpwindAlt, hRel);
-                    } else {
-                        maxUpwindAlt = std::max(maxUpwindAlt, hRel * 0.65);
-                    }
+                } else if (!hitOcean) {
+                    landDistKm += 240.0;
+                    maxUpwindAlt = std::max(maxUpwindAlt, hRel);
                 }
             }
             if (wTotal > 0.0) oceanFetch /= wTotal;
         }
 
-        // Maritime thermal moderation: onshore ocean winds warm temperate coasts (+4.5 K) while deep interiors cool.
-        const double maritimeShift = hasOcean ? (oceanFetch - 0.45) * (6.0 * absSin - 2.0) : 0.0;
+        // Planetary ocean-gyre / stationary-Rossby thermal wave (±6.5 K) + stronger maritime western-boundary
+        // moderation so polar snowlines & climate zones undulate naturally instead of forming straight latitude circles.
+        const double thermalWave = hasOcean
+            ? 6.5 * fractalNoise3(planet.seed ^ 0x54484552ULL, u.x * 2.1, u.y * 2.1, u.z * 2.1, 2, 0.45)
+            : 0.0;
+        const double maritimeShift = hasOcean ? (oceanFetch - 0.45) * (9.5 * absSin - 2.5) : 0.0;
         // Real Earth surface air temperature + physical -6.5 K/km atmospheric lapse rate!
-        planet.temperature[i] = float(baseHeat + 51.0 * cosLat + maritimeShift - 0.0065 * alt + lavaBoost);
+        planet.temperature[i] = float(baseHeat + 51.0 * cosLat + maritimeShift + thermalWave - 0.0065 * alt + lavaBoost);
 
         if (hasOcean) {
-            // Moist windward coasts & islands stay lush green even at 25° latitude (China/India/Florida/Brazil);
-            // leeward mountain rain shadows (Atacama/Gobi) & deep continental interiors (Sahara/Outback) dry out!
-            const double itcz = 1.45 * std::exp(-std::pow(absSin / 0.22, 2.0));
-            const double stormTrack = 0.72 * std::exp(-std::pow((absSin - 0.74) / 0.20, 2.0));
-            const double subtropSubside = std::exp(-std::pow((absSin - 0.43) / 0.16, 2.0));
+            // Moist windward coasts & islands stay lush green; leeward rain shadows & continental interiors dry out.
+            // Strong rotated 2-octave jet-stream/Hadley warp (±0.145 in sin(lat)) eliminates horizontal desert stripes!
+            const double latWarp = 0.145 * fractalNoise3(planet.seed ^ 0x434c494dULL, u.x * 2.6, u.y * 2.6, u.z * 2.6, 2, 0.48);
+            const double effAbsSin = std::clamp(absSin + latWarp, 0.0, 1.0);
+            const double itcz = 1.45 * std::exp(-std::pow(effAbsSin / 0.23, 2.0));
+            const double stormTrack = 0.72 * std::exp(-std::pow((effAbsSin - 0.74) / 0.21, 2.0));
+            const double subtropSubside = std::exp(-std::pow((effAbsSin - 0.43) / 0.17, 2.0));
             const double continentality = std::exp(-landDistKm / 1850.0);
             const double rainShadow = std::exp(-std::max(0.0, maxUpwindAlt - 850.0) / 1250.0);
             const double moistureSupply = (0.28 + 0.86 * oceanFetch * (0.45 + 0.55 * continentality)) * rainShadow;
             const double orographicLift = 0.46 * std::clamp(alt / 1800.0, 0.0, 1.0) * rainShadow * oceanFetch;
-            // Subtropical subsidence strongly dries leeward/interior continents (Sahara/Outback/Atacama) while
-            // maritime windward coasts & islands stay lush green!
-            const double dryPenalty = subtropSubside * (0.10 + 0.58 * (1.0 - oceanFetch * continentality));
+            const double dryPenalty = subtropSubside * (0.08 + 0.62 * (1.0 - oceanFetch * continentality));
             const double rain = (0.50 + itcz + stormTrack + orographicLift) * moistureSupply - dryPenalty;
             planet.precipitation[i] = float(std::clamp(rain, 0.05, 3.0));
         } else {
@@ -241,6 +313,21 @@ void finalizeSphereClimate(SpherePlanet& planet) {
         const double surfT = std::min(580.0, double(planet.temperature[i]));
         planet.digFloor[i] = float(std::clamp((creepTemp - surfT) / std::max(0.01, g), 500.0, 38000.0));
     }
+
+    // Smooth precipitation over IcoGrid neighbors (2 light diffusive passes) to remove discrete upwind-step
+    // hex checkerboarding while preserving sharp orographic rain shadows & coastal gradients.
+    if (hasOcean) {
+        std::vector<float> tmp(size_t(grid.cells));
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int32_t c = 0; c < grid.cells; ++c) {
+                const uint8_t deg = grid.degree[size_t(c)];
+                double sum = 0.0;
+                for (uint8_t k = 0; k < deg; ++k) sum += double(planet.precipitation[size_t(grid.neighbors[size_t(c)][k])]);
+                tmp[size_t(c)] = float(0.58 * double(planet.precipitation[size_t(c)]) + 0.42 * (sum / double(deg)));
+            }
+            planet.precipitation.swap(tmp);
+        }
+    }
 }
 
 void solveSphereSeaLevel(SpherePlanet& planet) {
@@ -248,6 +335,7 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
     const size_t n = size_t(grid.cells);
     if (planet.surfaceWater <= 0.0 || n == 0) {
         planet.seaLevel = -1e5;
+        planet.oceanMask.assign(n, 0.0f);
         return;
     }
     std::vector<int32_t> order(n);
@@ -256,16 +344,86 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
         const float ha = planet.elevation[size_t(a)], hb = planet.elevation[size_t(b)];
         return ha != hb ? ha < hb : a < b;
     });
-    double areaBelow = 0, weighted = 0;
-    planet.seaLevel = planet.elevation[size_t(order[0])];
+
+    auto solveOver = [&](const std::vector<uint8_t>* mask) {
+        double areaBelow = 0.0, weighted = 0.0;
+        double level = double(planet.elevation[size_t(order[0])]);
+        for (size_t i = 0; i < n; ++i) {
+            const int32_t c = order[i];
+            if (mask && !(*mask)[size_t(c)]) continue;
+            const double h = double(planet.elevation[size_t(c)]), a = grid.area[size_t(c)];
+            areaBelow += a;
+            weighted += a * h;
+            double nextH = 1e30;
+            for (size_t j = i + 1; j < n; ++j) {
+                if (!mask || (*mask)[size_t(order[j])]) {
+                    nextH = double(planet.elevation[size_t(order[j])]);
+                    break;
+                }
+            }
+            if (areaBelow * nextH - weighted >= planet.surfaceWater) {
+                level = (planet.surfaceWater + weighted) / areaBelow;
+                return level;
+            }
+        }
+        return level;
+    };
+
+    auto floodConnected = [&](double sea, std::vector<uint8_t>& flooded) {
+        flooded.assign(n, 0);
+        std::vector<int32_t> q;
+        q.reserve(n);
+        // Seed ocean BFS from all true oceanic-crust basins (felsic thickness < 9 km) plus deepest cell so
+        // enclosed oceanic seas flood naturally while landlocked continental rift valleys & basins stay DRY!
+        for (size_t i = 0; i < n; ++i) {
+            const double hf = planet.felsic[i] / grid.area[i];
+            if (hf < 9000.0 && double(planet.elevation[i]) <= sea + 1e-3) {
+                flooded[i] = 1;
+                q.push_back(int32_t(i));
+            }
+        }
+        if (q.empty()) {
+            const int32_t seedCell = order[0];
+            if (double(planet.elevation[size_t(seedCell)]) <= sea + 1e-3) {
+                flooded[size_t(seedCell)] = 1;
+                q.push_back(seedCell);
+            }
+        }
+        for (size_t head = 0; head < q.size(); ++head) {
+            const int32_t cur = q[head];
+            const uint8_t deg = grid.degree[size_t(cur)];
+            for (uint8_t k = 0; k < deg; ++k) {
+                const int32_t nb = grid.neighbors[size_t(cur)][k];
+                if (!flooded[size_t(nb)] && double(planet.elevation[size_t(nb)]) <= sea + 1e-3) {
+                    flooded[size_t(nb)] = 1;
+                    q.push_back(nb);
+                }
+            }
+        }
+    };
+
+    // Pass 1: global hypsometric sea level -> Pass 2: BFS hydrological ocean connectivity -> re-solve sea level
+    // strictly over connected ocean basins so dry endorheic sub-0 basins never steal ocean water volume!
+    planet.seaLevel = solveOver(nullptr);
+    std::vector<uint8_t> flooded;
+    floodConnected(planet.seaLevel, flooded);
+    planet.seaLevel = solveOver(&flooded);
+    floodConnected(planet.seaLevel, flooded);
+
+    // Dilate oceanMask by 1 ring onto immediate shoreline cells touching open ocean so coastal coves, beaches &
+    // fjords flood naturally, while landlocked continental basins & rifts behind dry land stay 100% DRY below 0 m!
+    planet.oceanMask.assign(n, 0.0f);
     for (size_t i = 0; i < n; ++i) {
-        const double h = planet.elevation[size_t(order[i])], a = grid.area[size_t(order[i])];
-        areaBelow += a;
-        weighted += a * h;
-        const double nextH = i + 1 < n ? double(planet.elevation[size_t(order[i + 1])]) : 1e30;
-        if (areaBelow * nextH - weighted >= planet.surfaceWater) {
-            planet.seaLevel = (planet.surfaceWater + weighted) / areaBelow;
-            return;
+        if (flooded[i]) {
+            planet.oceanMask[i] = 1.0f;
+            continue;
+        }
+        const uint8_t deg = grid.degree[i];
+        for (uint8_t k = 0; k < deg; ++k) {
+            if (flooded[size_t(grid.neighbors[i][k])]) {
+                planet.oceanMask[i] = 1.0f;
+                break;
+            }
         }
     }
 }

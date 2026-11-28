@@ -60,6 +60,8 @@ struct SpherePlanet {
 
     // Derived surface, climate and thermal fields per cell.
     std::vector<float> elevation;     // m above PlanetRadius
+    std::vector<float> oceanMask;     // 1.0 = hydrologically ocean-connected (or shoreline), 0.0 = landlocked interior (dry < 0 m)
+    std::vector<Vec3> macroGrad;      // m/m smooth per-vertex tangent-plane elevation gradient (zero triangle seams)
     std::vector<float> crust;         // m total crust thickness (felsic + basalt + sediment) / area
     std::vector<float> temperature;   // K annual mean surface temperature
     std::vector<float> precipitation; // m/yr baseline precipitation

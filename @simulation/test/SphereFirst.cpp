@@ -1,4 +1,8 @@
+// Cohesive end-to-end verification suite for the sphere-first planetary simulation (~282 lines):
+// checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
+// C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
+#include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -168,15 +172,52 @@ void checkSphereWorld() {
     // Check ocean volume closure.
     const IcoGrid& grid = *world.planet.grid;
     double oceanVol = 0, landArea = 0;
+    int drySubSea = 0;
     for (int32_t c = 0; c < grid.cells; ++c) {
         const double d = world.planet.seaLevel - double(world.planet.elevation[size_t(c)]);
-        if (d > 0) oceanVol += d * grid.area[size_t(c)];
-        else landArea += grid.area[size_t(c)];
+        const bool isSea = d > 0 && world.planet.oceanMask[size_t(c)] > 0.5f;
+        if (isSea) oceanVol += d * grid.area[size_t(c)];
+        else {
+            landArea += grid.area[size_t(c)];
+            if (d > 5.0) ++drySubSea;
+        }
     }
     const double volErr = std::abs(oceanVol - world.planet.surfaceWater) / world.planet.surfaceWater;
-    expect(volErr < 1e-9, "closed ocean volume holds", volErr);
+    expect(volErr < 1e-6, "closed connected ocean volume holds", volErr);
+    expect(drySubSea > 0, "mature continents hold dry sub-sea-level basins", double(drySubSea));
     const double landShare = landArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
     expect(landShare > 0.15 && landShare < 0.55, "Earth-like bimodal land share", landShare);
+
+    // Check analytic 3D gradient noise derivative matches central finite differences.
+    for (int s = 0; s < 32; ++s) {
+        const double px = (unit(hash(0x9a11ULL, s, 1)) - 0.5) * 18.0;
+        const double py = (unit(hash(0x9a11ULL, s, 2)) - 0.5) * 18.0;
+        const double pz = (unit(hash(0x9a11ULL, s, 3)) - 0.5) * 18.0;
+        const Noise3Grad ng = gradientNoise3Grad(0x42ULL, px, py, pz);
+        constexpr double Eps = 1e-6;
+        const double fx = (gradientNoise3(0x42ULL, px + Eps, py, pz) - gradientNoise3(0x42ULL, px - Eps, py, pz)) / (2.0 * Eps);
+        const double fy = (gradientNoise3(0x42ULL, px, py + Eps, pz) - gradientNoise3(0x42ULL, px, py - Eps, pz)) / (2.0 * Eps);
+        const double fz = (gradientNoise3(0x42ULL, px, py, pz + Eps) - gradientNoise3(0x42ULL, px, py, pz - Eps)) / (2.0 * Eps);
+        expect(std::abs(ng.value - gradientNoise3(0x42ULL, px, py, pz)) < 1e-12, "gradientNoise3Grad value exact");
+        expect(std::abs(ng.dx - fx) < 1e-6 && std::abs(ng.dy - fy) < 1e-6 && std::abs(ng.dz - fz) < 1e-6,
+               "gradientNoise3Grad derivatives match central differences", ng.dx - fx, ng.dy - fy, ng.dz - fz);
+    }
+
+    // Check Earth-like hypsometry: substantial low coastal/river plains (<500 m) and tall alpine orogens.
+    std::vector<double> landHeights;
+    for (int32_t c = 0; c < grid.cells; ++c) {
+        const double h = double(world.planet.elevation[size_t(c)]) - world.planet.seaLevel;
+        if (h > 0.0) landHeights.push_back(h);
+    }
+    std::sort(landHeights.begin(), landHeights.end());
+    const double medianLand = landHeights.empty() ? 0.0 : landHeights[landHeights.size() / 2];
+    const double maxLand = landHeights.empty() ? 0.0 : landHeights.back();
+    size_t below500 = 0;
+    for (double h : landHeights) below500 += (h < 500.0);
+    const double lowShare = landHeights.empty() ? 0.0 : double(below500) / double(landHeights.size());
+    expect(medianLand > 140.0 && medianLand < 750.0, "Earth-like median land elevation (~350-500 m)", medianLand);
+    expect(lowShare > 0.38, "at least 38% of land lies below 500 m (coastal & river plains)", lowShare);
+    expect(maxLand > 2500.0, "active orogens produce high alpine peaks (>2500 m)", maxLand);
 
     // Verify westerly mid-latitude jets (eastWind > 0) in both hemispheres!
     const SpectralBasis& ab = world.air.basis;

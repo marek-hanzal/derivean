@@ -1,0 +1,320 @@
+// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~245 lines).
+#include "sphere/fn/StormSystems.hpp"
+
+#include "core/fn/Noise.hpp"
+#include "core/type/Vec.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::sim {
+namespace {
+
+constexpr int TargetHurricanes = 4;
+constexpr int TargetExtratropical = 6;
+constexpr int TargetSupercells = 6;
+
+uint64_t splitMix64(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
+double nextUnit(uint64_t& rng) {
+    rng = splitMix64(rng);
+    return double(rng >> 11) * (1.0 / 9007199254740992.0);
+}
+
+// Fast nearest-grid lookup on SpectralBasis for storm genesis & steering checks.
+size_t nearestGridIdx(const SpectralBasis& b, Vec3 u) {
+    const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
+    double lon = std::atan2(u.y, u.x);
+    if (lon < 0.0) lon += 2.0 * std::numbers::pi;
+    const int i = int(std::floor(lon * double(b.nLon) / (2.0 * std::numbers::pi))) % b.nLon;
+    int lo = 0, hi = b.nLat - 1;
+    while (hi - lo > 1) {
+        const int mid = (lo + hi) >> 1;
+        if (b.lat[size_t(mid)] >= lat) lo = mid;
+        else hi = mid;
+    }
+    const int j = std::abs(b.lat[size_t(lo)] - lat) <= std::abs(b.lat[size_t(hi)] - lat) ? lo : hi;
+    return size_t(j) * size_t(b.nLon) + size_t(i);
+}
+
+bool farFromStorms(const std::vector<StormCell>& storms, Vec3 cand, double minDistKm) {
+    const double cosLimit = std::cos((minDistKm * 1000.0) / PlanetRadius);
+    for (const auto& s : storms) {
+        if (dot(s.center, cand) > cosLimit) return false;
+    }
+    return true;
+}
+
+bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind, bool mature) {
+    if (planet.surfaceWater <= 0.0) return false;
+    const SpectralBasis& b = air.basis;
+    const double minSepKm = kind == StormKind::Extratropical ? 2600.0 : (kind == StormKind::Hurricane ? 2200.0 : 1400.0);
+
+    for (int attempt = 0; attempt < 96; ++attempt) {
+        const double lon = nextUnit(air.stormRng) * 2.0 * std::numbers::pi;
+        double lat = 0.0;
+        if (kind == StormKind::Hurricane) {
+            const double hemi = nextUnit(air.stormRng) < 0.5 ? 1.0 : -1.0;
+            lat = hemi * (0.16 + 0.30 * nextUnit(air.stormRng)); // 9°..26° tropical genesis belt
+        } else if (kind == StormKind::Extratropical) {
+            const double hemi = nextUnit(air.stormRng) < 0.5 ? 1.0 : -1.0;
+            lat = hemi * (0.58 + 0.46 * nextUnit(air.stormRng)); // 33°..60° baroclinic storm tracks
+        } else {
+            lat = (nextUnit(air.stormRng) * 2.0 - 1.0) * 0.85; // -48°..+48° warm unstable continents
+        }
+        const double cosL = std::cos(lat);
+        const Vec3 u{cosL * std::cos(lon), cosL * std::sin(lon), std::sin(lat)};
+        if (!farFromStorms(air.storms, u, minSepKm)) continue;
+
+        const size_t idx = nearestGridIdx(b, u);
+        const double land = air.landMask[idx];
+        const double tempC = air.temperature[idx] - 273.15;
+        if (kind == StormKind::Hurricane && (land > 0.25 || tempC < 18.5)) continue;
+        if (kind == StormKind::Supercell && (land < 0.50 || tempC < 10.0)) continue;
+
+        StormCell c;
+        c.kind = kind;
+        c.center = u;
+        c.seed = splitMix64(air.stormRng ^ 0x53544F524DULL);
+        c.spinPhase = nextUnit(air.stormRng) * 2.0 * std::numbers::pi;
+        if (kind == StormKind::Hurricane) {
+            c.radiusMax = 135000.0 + 55000.0 * nextUnit(air.stormRng);      // 135..190 km eyewall (clear eye visible from orbit!)
+            c.radiusOuter = 1050000.0 + 420000.0 * nextUnit(air.stormRng);  // 1050..1470 km sweeping spiral rainbands
+            c.maxWind = 44.0 + 22.0 * nextUnit(air.stormRng);               // Cat 2..5 (44..66 m/s)
+            c.coreDropPa = 4800.0 + 2800.0 * nextUnit(air.stormRng);        // -48..-76 hPa (938..966 hPa)
+            c.lifetime = (5.5 + 4.5 * nextUnit(air.stormRng)) * 86400.0;
+            c.arms = nextUnit(air.stormRng) < 0.55 ? 2 : 3;
+            c.frontAngle = 0.0;
+        } else if (kind == StormKind::Extratropical) {
+            c.radiusMax = 280000.0 + 140000.0 * nextUnit(air.stormRng);
+            c.radiusOuter = 1550000.0 + 520000.0 * nextUnit(air.stormRng);  // 1550..2070 km comma + sweeping cold front
+            c.maxWind = 22.0 + 13.0 * nextUnit(air.stormRng);               // 22..35 m/s extratropical gale
+            c.coreDropPa = 2400.0 + 1800.0 * nextUnit(air.stormRng);        // -24..-42 hPa (971..989 hPa)
+            c.lifetime = (4.5 + 3.5 * nextUnit(air.stormRng)) * 86400.0;
+            c.arms = 1;
+            c.frontAngle = (nextUnit(air.stormRng) - 0.5) * 0.55;
+        } else {
+            c.radiusMax = 75000.0 + 40000.0 * nextUnit(air.stormRng);
+            c.radiusOuter = 360000.0 + 180000.0 * nextUnit(air.stormRng);   // severe supercell + downwind anvil plume
+            c.maxWind = 26.0 + 18.0 * nextUnit(air.stormRng);               // 26..44 m/s mesocyclone / tornado gust
+            c.coreDropPa = 1200.0 + 1100.0 * nextUnit(air.stormRng);        // -12..-23 hPa mesolow
+            c.lifetime = (0.8 + 1.2 * nextUnit(air.stormRng)) * 86400.0;
+            c.arms = 1;
+            c.frontAngle = std::atan2(air.northWind[idx], air.eastWind[idx]);
+        }
+        c.age = mature ? c.lifetime * (0.20 + 0.35 * nextUnit(air.stormRng)) : 0.0;
+        c.intensity = mature ? (0.76 + 0.24 * nextUnit(air.stormRng)) : 0.18;
+        air.storms.push_back(c);
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+void initStormSystems(SpectralAir& air, const SpherePlanet& planet) {
+    air.storms.clear();
+    air.stormRng = splitMix64(planet.seed ^ 0x485552524943414EULL);
+    if (planet.surfaceWater <= 0.0) return;
+    for (int i = 0; i < TargetHurricanes; ++i) trySpawnStorm(air, planet, StormKind::Hurricane, true);
+    for (int i = 0; i < TargetExtratropical; ++i) trySpawnStorm(air, planet, StormKind::Extratropical, true);
+    for (int i = 0; i < TargetSupercells; ++i) trySpawnStorm(air, planet, StormKind::Supercell, true);
+}
+
+void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt) {
+    if (planet.surfaceWater <= 0.0 || dt <= 0.0) return;
+    const SpectralBasis& b = air.basis;
+
+    for (auto& s : air.storms) {
+        const size_t idx = nearestGridIdx(b, s.center);
+        const double land = air.landMask[idx];
+        const double tempC = air.temperature[idx] - 273.15;
+        const double hemi = s.center.z >= 0.0 ? 1.0 : -1.0;
+
+        // Steer storm smoothly on S² using T42 environmental wind + physical Coriolis beta-drift.
+        double steerE = air.eastWind[idx] * 0.72;
+        double steerN = air.northWind[idx] * 0.72;
+        if (s.kind == StormKind::Hurricane) {
+            const double absLat = std::abs(std::asin(std::clamp(s.center.z, -1.0, 1.0)));
+            // Trade-wind westward drift in tropics transitioning to poleward-eastward recurvature past 28°.
+            const double recurve = smoothstep(0.36, 0.56, absLat);
+            steerE += (-4.6 * (1.0 - recurve) + 7.2 * recurve);
+            steerN += hemi * (1.9 + 1.4 * recurve);
+        } else if (s.kind == StormKind::Extratropical) {
+            steerE += 8.5;
+            steerN += hemi * 1.1;
+        } else {
+            steerE += 4.5;
+        }
+        const SurfaceFrame frame = geographicFrame(s.center);
+        s.center = normalized(s.center + (frame.first * steerE + frame.second * steerN) * (dt / PlanetRadius));
+        s.age += dt;
+        const double spinRate = s.kind == StormKind::Hurricane ? 1.6e-4 : (s.kind == StormKind::Supercell ? 2.2e-4 : 5.5e-5);
+        s.spinPhase = std::fmod(s.spinPhase + hemi * spinRate * (0.4 + 0.6 * s.intensity) * dt, 2.0 * std::numbers::pi);
+
+        // Thermodynamic lifecycle: WISHE warm-ocean strengthening vs landfall/cold-water decay.
+        const double lifeFrac = s.age / std::max(1.0, s.lifetime);
+        double targetI = 0.0;
+        double rate = 1.0 / (1.8 * 86400.0);
+        if (s.kind == StormKind::Hurricane) {
+            const bool warmOcean = (land < 0.35 && tempC > 19.0 && std::abs(s.center.z) < 0.62);
+            if (warmOcean && lifeFrac < 0.80) {
+                targetI = std::clamp(0.68 + 0.09 * (tempC - 19.0), 0.68, 1.0);
+                rate = 1.0 / (1.2 * 86400.0);
+            } else {
+                targetI = 0.0;
+                rate = land > 0.45 ? (1.0 / (0.85 * 86400.0)) : (1.0 / (1.6 * 86400.0));
+            }
+        } else if (s.kind == StormKind::Extratropical) {
+            targetI = lifeFrac < 0.70 ? std::sin(std::clamp(lifeFrac / 0.70, 0.0, 1.0) * std::numbers::pi * 0.82 + 0.18) : 0.0;
+            rate = 1.0 / (1.2 * 86400.0);
+        } else {
+            targetI = (land > 0.4 && tempC > 10.0 && lifeFrac < 0.74) ? 0.98 : 0.0;
+            rate = 1.0 / (0.25 * 86400.0);
+            s.frontAngle = std::atan2(air.northWind[idx] + 1.0, air.eastWind[idx] + 3.0);
+        }
+        s.intensity += (targetI - s.intensity) * (1.0 - std::exp(-dt * rate));
+    }
+
+    air.storms.erase(
+        std::remove_if(air.storms.begin(), air.storms.end(), [](const StormCell& s) {
+            return s.age > s.lifetime * 1.15 || (s.age > 21600.0 && s.intensity < 0.07);
+        }),
+        air.storms.end());
+
+    int nHurr = 0, nExtra = 0, nSuper = 0;
+    for (const auto& s : air.storms) {
+        if (s.kind == StormKind::Hurricane) ++nHurr;
+        else if (s.kind == StormKind::Extratropical) ++nExtra;
+        else ++nSuper;
+    }
+    if (nHurr < TargetHurricanes) trySpawnStorm(air, planet, StormKind::Hurricane, false);
+    if (nExtra < TargetExtratropical) trySpawnStorm(air, planet, StormKind::Extratropical, false);
+    if (nSuper < TargetSupercells) trySpawnStorm(air, planet, StormKind::Supercell, false);
+}
+
+StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u) {
+    StormContribution out;
+    if (air.storms.empty()) return out;
+
+    double cloudNum = 0.0;
+    double cloudDen = 0.0;
+
+    for (const auto& s : air.storms) {
+        if (s.intensity < 0.05) continue;
+        const double cDot = dot(u, s.center);
+        const double maxAng = s.radiusOuter / PlanetRadius;
+        if (cDot < std::cos(maxAng)) continue;
+
+        const double ang = std::acos(std::clamp(cDot, -1.0, 1.0));
+        const double r = ang * PlanetRadius;
+        if (r >= s.radiusOuter) continue;
+
+        const SurfaceFrame cf = geographicFrame(s.center);
+        const Vec3 delta = u - s.center * cDot;
+        const double dx = dot(delta, cf.first) * PlanetRadius;  // East from storm center (m)
+        const double dy = dot(delta, cf.second) * PlanetRadius; // North from storm center (m)
+        const double rSafe = std::max(r, 1000.0);
+        const double theta = std::atan2(dy, dx);
+        const double hemi = s.center.z >= 0.0 ? 1.0 : -1.0; // +1 NH (CCW), -1 SH (CW)
+        const double outerFade = 1.0 - smoothstep(0.68 * s.radiusOuter, s.radiusOuter, r);
+        const double rn = r / s.radiusMax;
+
+        // Smooth Holland-like radial wind & pressure core profile.
+        const double vMag = s.maxWind * s.intensity * (2.0 * rn / (1.0 + std::pow(rn, 2.15))) * outerFade;
+        const double pDrop = s.coreDropPa * s.intensity * std::exp(-std::pow(rn * 0.72, 1.15)) * outerFade;
+        const double rx = dx / rSafe, ry = dy / rSafe;
+        // Cyclonic tangential + 18° boundary-layer inward spiral convergence.
+        const double tx = -hemi * ry, ty = hemi * rx;
+        const double ux = tx * 0.95 - rx * 0.31;
+        const double uy = ty * 0.95 - ry * 0.31;
+        out.dEast += vMag * ux;
+        out.dNorth += vMag * uy;
+        out.dPressurePa -= pDrop;
+        out.vorticity += hemi * (vMag / std::max(s.radiusMax, 30000.0)) * std::exp(-rn * 0.65);
+
+        // Organic 3D spherical domain warp breaks mathematical symmetry so spiral arms & cold fronts look like
+        // real GOES/Himawari satellite imagery instead of clean geometric pinwheels or boomerangs!
+        const double wA = gradientNoise3(s.seed ^ 0x57415250ULL, u.x * 16.0, u.y * 16.0, u.z * 16.0);
+        const double wB = gradientNoise3(s.seed ^ 0x57415251ULL, u.x * 34.0, u.y * 34.0, u.z * 34.0);
+        const double wC = gradientNoise3(s.seed ^ 0x57415252ULL, u.x * 22.0 + 4.1, u.y * 22.0 - 2.7, u.z * 22.0 + 1.3);
+        const double warpAng = 0.72 * wA + 0.34 * wB;
+        const double warpRad = 1.0 + 0.28 * wC + 0.14 * wB;
+
+        if (s.kind == StormKind::Hurricane) {
+            // Asymmetric Central Dense Overcast (CDO) + clear sinking pinhole eye + ragged broken logarithmic feeder bands!
+            const double rnW = rn * warpRad;
+            const double eyeOpen = smoothstep(0.50, 0.82, s.intensity) * (1.0 - smoothstep(0.28, 0.65, rn));
+            const double cdo = std::exp(-std::pow(rnW / 2.25, 1.85));
+            const double eyewall = std::exp(-std::pow((rn - 1.05) / 0.58, 2.0));
+            const double logR = std::log(std::max(rnW, 0.40));
+            const double spiralArg = double(s.arms) * (theta + hemi * 2.15 * logR - s.spinPhase + warpAng * 0.85);
+            const double armMask = smoothstep(0.18, 0.88, 0.5 + 0.5 * std::cos(spiralArg) + 0.32 * wA);
+            const double outerShield = (0.28 * cdo + 0.78 * armMask) * (1.0 - smoothstep(1.4, s.radiusOuter / s.radiusMax, rnW));
+            const double cVal = std::clamp(std::max({cdo * 0.96, eyewall * 1.05, outerShield}) * (1.0 - 0.92 * eyeOpen), 0.0, 1.0);
+            const double cW = std::clamp(std::max({eyeOpen * 0.96, cdo * 0.92, outerShield * 0.88}) * outerFade * s.intensity, 0.0, 0.98);
+            cloudNum += cVal * cW;
+            cloudDen += cW;
+            const double rainPatch = std::clamp(0.55 + 0.65 * wB + 0.40 * wA, 0.0, 1.35);
+            const double rainCore = eyewall * 28.0 * (0.75 + 0.35 * wB)
+                                  + armMask * outerFade * std::exp(-rn * 0.28) * 11.0 * rainPatch;
+            out.precipMmH += rainCore * s.intensity * (1.0 - 0.96 * eyeOpen);
+        } else if (s.kind == StormKind::Extratropical) {
+            // Organic mid-latitude satellite comma: swirling comma head + warped trailing cold front + clear dry slot!
+            const double eqY = -hemi * dy;
+            const double rotC = std::cos(s.frontAngle), rotS = std::sin(s.frontAngle);
+            const double fx = (dx * rotC - eqY * rotS) + (0.38 * wA + 0.18 * wB) * s.radiusMax;
+            const double fy = (dx * rotS + eqY * rotC) + (0.32 * wC + 0.14 * wB) * s.radiusMax;
+            const double commaHead = std::exp(-std::pow((r * warpRad) / (s.radiusMax * 2.15), 1.9));
+            // Swirling hook at the head + bent arcing cold front extending equatorward & westward.
+            const double frontCurveX = -0.32 * fy - 0.16 * (fy * fy) / std::max(1.0, s.radiusOuter);
+            const double dFront = (fx - frontCurveX) / (s.radiusMax * (0.78 + 0.25 * wC));
+            const double coldFront = smoothstep(-0.10 * s.radiusOuter, 0.18 * s.radiusOuter, fy)
+                                   * (1.0 - smoothstep(0.58 * s.radiusOuter, 0.98 * s.radiusOuter, fy))
+                                   * std::exp(-dFront * dFront) * std::clamp(0.72 + 0.45 * wA, 0.2, 1.15);
+            const double warmFront = smoothstep(-0.08 * s.radiusOuter, 0.20 * s.radiusOuter, fx)
+                                   * (1.0 - smoothstep(0.32 * s.radiusOuter, 0.66 * s.radiusOuter, fx))
+                                   * std::exp(-std::pow((fy + 0.14 * fx) / (s.radiusMax * 0.95), 2.0));
+            const double drySlot = smoothstep(0.06 * s.radiusOuter, 0.26 * s.radiusOuter, fy)
+                                 * (1.0 - smoothstep(0.52 * s.radiusOuter, 0.88 * s.radiusOuter, fy))
+                                 * std::exp(-std::pow((fx - frontCurveX + s.radiusMax * 1.25) / (s.radiusMax * 0.95), 2.0));
+            const double cCloud = std::clamp(std::max({commaHead * 0.96, coldFront * 0.92, warmFront * 0.84}), 0.0, 1.0);
+            const double cW = std::clamp(std::max({commaHead * 0.88, coldFront * 0.84, warmFront * 0.72, drySlot * 0.76}) * outerFade * s.intensity, 0.0, 0.95);
+            const double target = drySlot > cCloud ? 0.05 : cCloud;
+            cloudNum += target * cW;
+            cloudDen += cW;
+            const double rainPatch = std::clamp(0.45 + 0.75 * wB + 0.45 * wC, 0.0, 1.3);
+            out.precipMmH += (coldFront * 10.5 + commaHead * 5.2 + warmFront * 4.0) * rainPatch * s.intensity * outerFade;
+        } else {
+            // Continental severe supercell / tornado-capable mesocyclone + organic feathered downwind anvil!
+            const double ca = std::cos(s.frontAngle), sa = std::sin(s.frontAngle);
+            const double along = dx * ca + dy * sa + 0.28 * wA * s.radiusMax;
+            const double across = -dx * sa + dy * ca + 0.34 * wC * s.radiusMax;
+            const double core = std::exp(-std::pow((r * warpRad) / (s.radiusMax * 1.20), 2.0));
+            const double anvil = smoothstep(-s.radiusMax * 0.5, s.radiusMax * 0.7, along)
+                               * (1.0 - smoothstep(s.radiusOuter * 0.52, s.radiusOuter, along))
+                               * std::exp(-std::pow(across / (s.radiusMax * (1.05 + 0.95 * std::max(0.0, along) / s.radiusOuter)), 2.0));
+            const double cVal = std::clamp(std::max(core, anvil * (0.78 + 0.25 * wB)), 0.0, 1.0);
+            const double cW = std::clamp(cVal * outerFade * s.intensity * 0.95, 0.0, 0.96);
+            cloudNum += cVal * cW;
+            cloudDen += cW;
+            out.precipMmH += core * 30.0 * (0.75 + 0.45 * wB) * s.intensity;
+        }
+    }
+
+    if (cloudDen > 1e-4) {
+        out.cloudTarget = std::clamp(cloudNum / cloudDen, 0.0, 1.0);
+        out.cloudWeight = std::clamp(cloudDen, 0.0, 0.98);
+    }
+    return out;
+}
+
+} // namespace derivean::sim

@@ -15,8 +15,7 @@ Kasten, F., Young, A. T. (1989). Revised optical air mass tables and approximati
 
 ### Hapke 1981: diffusive reflectance
 Hapke, B. (1981). Bidirectional reflectance spectroscopy: 1. Theory. *Journal of Geophysical Research* 86(B4), 3039–3054. doi:10.1029/JB086iB04p03039
-- **Model:** (1 − γ)/(1 + γ) with γ = √(1 − albedo), the light a surface returns to the sky.
-- **Used in:** `@game/src/sky/fn/skyLight.ts:78`.
+- **Model:** (1 − γ)/(1 + γ) with γ = √(1 − albedo), the light a surface returns to the sky (used in the earlier palette horizon whitening before the physical Rayleigh/Mie/Ozone sky model replaced it in `@game/src/sky/fn/skyLight.ts`).
 
 ### Koschmieder 1924: how far one sees through the air
 Koschmieder, H. (1924). Theorie der horizontalen Sichtweite. *Beiträge zur Physik der freien Atmosphäre* 12, 33–53.
@@ -35,6 +34,16 @@ The exponential loss of the direct beam with optical depth (Bouguer 1729, Lamber
 Schlick, C. (1994). An inexpensive BRDF model for physically-based rendering. *Computer Graphics Forum* 13(3), 233–246. doi:10.1111/1467-8659.1330233
 - **Model:** a mirror of the sky at grazing angles, clear when looked into.
 - **Used in:** `@game/src/water/fn/sheetSurface.ts:36` (cited by name only).
+
+### Pope and Fry 1997: pure-water spectral absorption
+Pope, R. M., Fry, E. S. (1997). Absorption spectrum (380–700 nm) of pure water. II. Integrating cavity measurements. *Applied Optics* 36(33), 8710–8723. doi:10.1364/AO.36.008710
+- **Model:** red/green/blue water extinction coefficients (`0.42`, `0.068`, `0.019 m⁻¹`) for underwater depth-color absorption and clarity.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp:85` (`waterOptics`).
+
+### Quilez: analytic gradient noise and derivative-weighted mountain erosion
+Quilez, I. *Value/Gradient Noise Derivatives* and *Elevated / Rainforest* procedural terrain notes (iquilezles.org/articles/morenoise/).
+- **Model:** single-pass analytic 3D noise derivatives combined with accumulated-slope damping `1 / (1 + k · |∇h|)` so alpine ridges stay sharp while lower flanks smooth into aprons.
+- **Used in:** `@simulation/src/core/fn/Noise.cpp` (`gradientNoise3Grad`), `@simulation/src/sphere/fn/SphereRelief.cpp` (`sampleSphereRelief`).
 
 ### Perlin 1985, 2002; Worley 1996: noise for cloud structure
 Perlin, K. (1985). An image synthesizer. *ACM SIGGRAPH Computer Graphics* 19(3), 287–296. doi:10.1145/325165.325247
@@ -75,3 +84,44 @@ cgerikj (2020–). *Binary Greedy Meshing* (v2), GitHub, MIT licence. https://gi
 - **Model:** solid cells as 64-bit words, faces as a solid bit whose neighbour bit is clear (`solid & ~next`), whole rows tested or cleared a word at a time and set bits walked with a count of trailing zeros.
 - **Used in:** `@engine/src/voxel/fn/Mesh.cpp:7` (`meshFaces`, `mergeSolids`). No code is taken; the faces still go through `mergeMask`, so the quads and their order are those of the cell-by-cell walk.
 - **Checked by:** `@engine/test/Mesh.cpp` (`testMesh`): the same quads and collider boxes in the same order as a cell-by-cell walk over chunks of every kind of ground.
+
+### ESO / S. Brunier (2009): GigaGalaxy Zoom all-sky Milky Way panorama (`eso0932a`)
+Brunier, S. / European Southern Observatory (2009). *The Milky Way panorama* (`eso0932a`, 6000 × 3000 Galactic equirectangular all-sky mosaic). Licensed under CC-BY 4.0 (Credit: ESO / S. Brunier). https://www.eso.org/public/images/eso0932a/
+- **Data:** 360° × 180° Galactic equirectangular Milky Way panorama (`milkyway.webp`), transformed from J2000 equatorial to Galactic coordinates via the exact IAU 1958 / Hipparcos rotation matrix so dust rifts, nebulae, and Magellanic Clouds align with the Yale BSC5 star catalogue.
+- **Used in:** `@game/src/sky/asset/milkyway.webp`, `@game/src/sky/fn/radiance.ts`, `@game/src/map/fn/globeShader.ts`.
+
+### NASA/GSFC SVS #4720 (Wright 2019) & LROC: CGI Moon Kit albedo
+Wright, E. (2019). *CGI Moon Kit* (SVS #4720, LROC WAC global colour mosaic). NASA Goddard Space Flight Center Scientific Visualization Studio / Lunar Reconnaissance Orbiter Camera.
+- **Data:** global lunar surface reflectance (`moon.jpg`), shaded in 3D with Lommel–Seeliger lunar regolith reflectance, Earthshine, and S2 penumbral/umbral eclipses.
+- **Used in:** `@game/src/sky/asset/moon.jpg`, `@game/src/sky/service/MoonMesh.ts`.
+
+### Jimenez 2014: Interleaved Gradient Noise & Vogel-disk PCF
+Jimenez, J. (2014). *Next Generation Post Processing in Call of Duty: Advanced Warfare*. ACM SIGGRAPH 2014 Advances in Real-Time Rendering course.
+- **Model:** per-pixel Interleaved Gradient Noise (IGN) rotating a tiered 8/4/1/1-tap Vogel-disk PCF shadow filter (`sunlit.ts`) and GTAO/SSGI horizon slices (`gtaoSsgi.ts`).
+- **Used in:** `@game/src/shadow/fn/sunlit.ts`, `@game/src/sky/fn/gtaoSsgi.ts`.
+
+### Jimenez et al. 2016 & Mayaux 2018: Ground-Truth Ambient Occlusion (GTAO), Multi-Bounce AO & Horizon-Based SSGI
+Jimenez, J., Wu, X., Pesce, A., Jarabo, A. (2016). *Practical Real-Time Strategies for Accurate Indirect Occlusion*. ACM SIGGRAPH 2016 Physically Based Shading in Theory and Practice course.
+
+Mayaux, B. (2018). *Horizon-Based Indirect Lighting (HBIL)*.
+- **Model:** half-resolution analytic cosine-weighted horizon occlusion integral (GTAO) from reversed Float32 depth, cubic multi-bounce AO albedo compensation, and 1-bounce screen-space indirect radiance integrated over the same horizon rays, denoised with a depth-aware cross-bilateral filter.
+- **Used in:** `@game/src/sky/fn/gtaoSsgi.ts`, `@game/src/clouds/service/CloudPass.ts`.
+
+### Spencer et al. 1995 & Stiles–Holladay: ocular veiling glare and ciliary corona
+Spencer, G., Shirley, P., Zimmerman, K., Greenberg, D. P. (1995). Physically-based glare effects for digital images. *Proceedings of SIGGRAPH 95*, ACM, 325–334. doi:10.1145/218380.218466
+- **Model:** ocular veiling luminance and fine radial ciliary corona gated by 9-tap Gaussian Vogel-disk MSAA depth-buffer solar disc visibility and paired with asymmetric physiological iris exposure adaptation.
+- **Used in:** `@game/src/sky/fn/solarGlare.ts`, `@game/src/clouds/service/CloudPass.ts`, `@game/src/sky/service/Daylight.ts`, `@game/src/scene/service/CubeScene.ts`.
+
+### Gerstner 1802, Pierson & Moskowitz 1964, Cox & Munk 1954, Bruneton et al. 2010, Green 1837 & McCowan 1894: ocean and lake waves
+Gerstner, F. J. (1802). *Theorie der Wellen*. Abhandlungen der Königlichen Böhmischen Gesellschaft der Wissenschaften.
+Pierson, W. J., Moskowitz, L. (1964). A proposed spectral form for fully developed wind seas based on the similarity theory of S. A. Kitaigorodskii. *Journal of Geophysical Research* 69(24), 5181–5190.
+Bruneton, E., Neyret, F., Holzschuch, N. (2010). Real-time Realistic Ocean Lighting using Seamless Transitions from Geometry to BRDF. *Computer Graphics Forum (Eurographics)* 29(2), 487–496.
+- **Model:** 6-train directional Gerstner trochoidal wave spectrum driven by S2 local wind, lunar spring-neap tides (`Tide.cpp`), and inverse-barometer storm surge; depth-limited shoaling/breaking (Green's law & McCowan $H/d \le 0.78$); radial dispersive impulses for splashes/landslides/earthquakes/volcanoes; coastal voxel swash with porous infiltration & aerodynamic evaporation; concentric raindrop impact ripples; anisotropic pixel-footprint Nyquist normal filtering & Cox–Munk microfacet roughness transition; per-pixel 3D near-plane waterline meniscus + underwater volumetric optics; and universal cellular Voronoi aerated whitewater foam across oceans, lakes, rivers, and vertical cascades.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@engine/src/water/fn/CoastalWaves.cpp`, `@game/src/water/fn/waveSurface.ts`, `@game/src/water/service/WaveField.ts`, `@game/src/water/fn/waterFoam.ts`, `@game/src/water/fn/sheetSurface.ts`, `@game/src/water/fn/voxelWaterSurface.ts`, `@game/src/water/fn/underwater.ts`.
+
+### Wrenninge 2013, Schneider 2015 & Hillaire 2016: physically-based volumetric clouds
+Wrenninge, M. (2013). *Art-Directable Volumetric Cloud Lighting (Oz: The Great and Powerful)*. Sony Pictures Imageworks / SIGGRAPH Course.
+Schneider, A., Vos, N. (2015). *The Real-Time Volumetric Cloudscapes of Horizon: Zero Dawn*. ACM SIGGRAPH 2015 Advances in Real-Time Rendering course.
+Hillaire, S. (2016). *Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite*. ACM SIGGRAPH 2016.
+- **Model:** 3-band WMO Earth-curved spherical volumetric cloud march with 4-octave Oz multi-scattering, Schneider Beer–Powder dark-edge sculpting, dual-lobe Mie silver-lining phase function, altitude-dependent twilight/Earth-shadow solar transmittance, moonlit silver linings, polar aurora underglow, single-band local shadow + 2D upper-band cast shadow, and IGN temporal reprojection.
+- **Used in:** `@game/src/clouds/fn/marchNode.ts`, `@game/src/clouds/constant/density.ts`, `@game/src/clouds/service/CloudPass.ts`, `@game/src/clouds/service/CloudShadow.ts`.

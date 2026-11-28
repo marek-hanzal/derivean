@@ -310,87 +310,15 @@ bool crackBlockAlongRift(SpherePlanet& planet, size_t blockIdx, bool marginalMic
     return true;
 }
 
-// Populates emergent oceanic volcanic island arcs (Japan/Indonesia/Aleutians) & mantle-plume hotspot trails (Hawaii).
+// Populates emergent decompression-melting mantle-plume hotspot trails globally across BOTH hemispheres.
+// (Subduction volcanic island arcs emerge directly along convergent seams in SphereRasterize.)
 void refreshOceanicArcs(SpherePlanet& planet) {
     SphereTectonics& tec = planet.tectonics;
     tec.arcs.clear();
     const uint64_t aSeed = stream(planet.seed, 0x41524353);   // "ARCS"
 
-    // 1. Curved volcanic island arcs offshore of fast-moving leading continental edges (subduction back-arc chains).
-    for (const CrustBlock& b : tec.blocks) {
-        if (b.isMicro || b.areaFrac < 0.025) continue;
-        const Vec3 wCenter = mulMat(b.rot, b.restCenter);
-        const Vec3 vCenter = cross(b.omega, wCenter) * PlanetRadius;
-        if (length(vCenter) < 0.007) continue;
-        const Vec3 leadDir = normalized(vCenter);
-        // Find actual leading edge of block `b` along `leadDir`.
-        Vec3 edgePt = wCenter;
-        double bestProj = -2.0;
-        for (int i = 0; i < 120; ++i) {
-            const Vec3 u0 = fibonacciDir(i, 120);
-            if (dot(u0, b.restCenter) < std::cos(b.restBoundRad)) continue;
-            if (evalBlockSignedDist(b, u0) <= 0.0) continue;
-            const Vec3 uw = mulMat(b.rot, u0);
-            const double proj = dot(uw, leadDir);
-            if (proj > bestProj) bestProj = proj, edgePt = uw;
-        }
-        const Vec3 arcCenter = normalized(edgePt + leadDir * 0.095);
-        Vec3 fallbackN, fallbackE;
-        tangentBasis(arcCenter, fallbackN, fallbackE);
-        const Vec3 rawTang = cross(arcCenter, leadDir);
-        const Vec3 arcTang = length(rawTang) > 1e-6 ? normalized(rawTang) : fallbackN;
-        OceanicArc arc;
-        arc.center = arcCenter;
-        arc.dir = arcTang;
-        arc.lengthRad = ranged(hash(aSeed, uint64_t(b.id), 1), 0.18, 0.36);
-        arc.curvature = ranged(hash(aSeed, uint64_t(b.id), 2), 0.14, 0.28);
-        arc.widthRad = ranged(hash(aSeed, uint64_t(b.id), 3), 0.018, 0.028);
-        arc.strength = ranged(hash(aSeed, uint64_t(b.id), 4), 0.85, 1.15);
-        arc.arcSeed = hash(aSeed, uint64_t(b.id), 5);
-        arc.isHotspot = false;
-        tec.arcs.push_back(arc);
-    }
-
-    // 2. Mid-ocean subduction island arcs (New Zealand / Tonga / Marianas / Aleutians / Indonesia in open oceans!).
-    std::vector<Vec3> midArcPts;
-    for (int i = 0; i < 360; ++i) {
-        const Vec3 u = fibonacciDir(i, 360);
-        const MantleSample ms = sampleMantleAt(planet.mantle, u);
-        if (ms.temp > -26.0) continue;   // cold oceanic slab sinking in open ocean!
-        bool nearLand = false;
-        for (const CrustBlock& b : tec.blocks) {
-            const Vec3 wc = mulMat(b.rot, b.restCenter);
-            if (dot(u, wc) > std::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.055) {
-                nearLand = true;
-                break;
-            }
-        }
-        if (nearLand) continue;
-        bool tooClose = false;
-        for (const Vec3& prev : midArcPts) {
-            if (dot(u, prev) > std::cos(0.45)) { tooClose = true; break; }
-        }
-        if (tooClose) continue;
-        midArcPts.push_back(u);
-        Vec3 fbN, fbE;
-        tangentBasis(u, fbN, fbE);
-        const Vec3 vel = length(ms.velocity) > 1e-6 ? normalized(ms.velocity) : fbN;
-        const Vec3 rawDir = cross(u, vel);
-        OceanicArc arc;
-        arc.center = u;
-        arc.dir = length(rawDir) > 1e-6 ? normalized(rawDir) : fbE;
-        arc.lengthRad = ranged(hash(aSeed, uint64_t(midArcPts.size()), 41), 0.22, 0.44);
-        arc.curvature = ranged(hash(aSeed, uint64_t(midArcPts.size()), 42), 0.18, 0.34);
-        arc.widthRad = ranged(hash(aSeed, uint64_t(midArcPts.size()), 43), 0.022, 0.036);
-        arc.strength = ranged(hash(aSeed, uint64_t(midArcPts.size()), 44), 0.95, 1.25);
-        arc.arcSeed = hash(aSeed, uint64_t(midArcPts.size()), 45);
-        arc.isHotspot = false;
-        tec.arcs.push_back(arc);
-        if (midArcPts.size() >= 6) break;
-    }
-
-    // 3. Emergent decompression-melting mantle-plume hotspot trails in open oceans (Hawaii / Azores / Polynesia!).
-    std::vector<Vec3> plumePts;
+    struct PlumeCand { Vec3 u; Vec3 vel; double temp; };
+    std::vector<PlumeCand> cands;
     for (int i = 0; i < 420; ++i) {
         const Vec3 u = fibonacciDir(i, 420);
         const MantleSample ms = sampleMantleAt(planet.mantle, u);
@@ -403,23 +331,29 @@ void refreshOceanicArcs(SpherePlanet& planet) {
                 break;
             }
         }
-        if (underLand) continue;
+        if (!underLand) cands.push_back({u, ms.velocity, ms.temp});
+    }
+    // Sort globally by strongest plume temperature (eliminates North-to-South Fibonacci hemisphere bias!).
+    std::sort(cands.begin(), cands.end(), [](const PlumeCand& a, const PlumeCand& b) { return a.temp > b.temp; });
+
+    std::vector<Vec3> plumePts;
+    for (const PlumeCand& c : cands) {
         bool tooClose = false;
         for (const Vec3& prev : plumePts) {
-            if (dot(u, prev) > std::cos(0.28)) { tooClose = true; break; }
+            if (dot(c.u, prev) > std::cos(0.28)) { tooClose = true; break; }
         }
         if (tooClose) continue;
-        plumePts.push_back(u);
+        plumePts.push_back(c.u);
         Vec3 fbN, fbE;
-        tangentBasis(u, fbN, fbE);
-        const Vec3 vel = length(ms.velocity) > 1e-6 ? normalized(ms.velocity) : fbN;
+        tangentBasis(c.u, fbN, fbE);
+        const Vec3 vel = length(c.vel) > 1e-6 ? normalized(c.vel) : fbN;
         OceanicArc hs;
-        hs.center = u;
+        hs.center = c.u;
         hs.dir = vel;
         hs.lengthRad = ranged(hash(aSeed, uint64_t(plumePts.size()), 21), 0.14, 0.28);
         hs.curvature = ranged(hash(aSeed, uint64_t(plumePts.size()), 22), -0.10, 0.10);
-        hs.widthRad = ranged(hash(aSeed, uint64_t(plumePts.size()), 24), 0.016, 0.024);
-        hs.strength = std::clamp((ms.temp - 35.0) / 85.0, 0.72, 1.30);
+        hs.widthRad = ranged(hash(aSeed, uint64_t(plumePts.size()), 24), 0.022, 0.030);
+        hs.strength = std::clamp((c.temp - 35.0) / 85.0, 0.72, 1.30);
         hs.arcSeed = hash(aSeed, uint64_t(plumePts.size()), 23);
         hs.isHotspot = true;
         tec.arcs.push_back(hs);
@@ -506,21 +440,34 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
         }
     }
 
-    // 2. Compute rigid Euler rotation poles from basal mantle convection torque + cooling ridge push.
+    // 2. Compute rigid Euler rotation poles from basal mantle convection torque inside each block's local cap
+    //    (so both large cratons and small microcontinents experience accurate basal mantle drag).
     const double drag = std::exp(-dtYears / (220.0 * Myr));
     for (CrustBlock& b : tec.blocks) {
         Vec3 torque{};
         int count = 0;
-        for (int i = 0; i < 64; ++i) {
-            const Vec3 u0 = fibonacciDir(i, 64);
-            if (dot(u0, b.restCenter) < std::cos(b.restBoundRad)) continue;
+        Vec3 bn, be;
+        tangentBasis(b.restCenter, bn, be);
+        const double capR = std::min(1.4, b.restBoundRad);
+        constexpr int CapSamples = 24;
+        for (int i = 0; i < CapSamples; ++i) {
+            const double frac = (double(i) + 0.5) / double(CapSamples);
+            const double rAng = capR * std::sqrt(frac);
+            const double phi = 2.39996322972865332 * double(i);
+            const Vec3 u0 = normalized(b.restCenter * std::cos(rAng) + (bn * std::cos(phi) + be * std::sin(phi)) * std::sin(rAng));
             if (evalBlockSignedDist(b, u0) <= 0.0) continue;
             const Vec3 uw = mulMat(b.rot, u0);
             const Vec3 vm = sampleMantleAt(planet.mantle, uw).velocity;
             torque = torque + cross(uw, vm) * (1.0 / PlanetRadius);
             ++count;
         }
-        const Vec3 basalOmega = count > 0 ? (torque * (1.0 / double(count))) : Vec3{};
+        if (count == 0) {
+            const Vec3 uw = mulMat(b.rot, b.restCenter);
+            const Vec3 vm = sampleMantleAt(planet.mantle, uw).velocity;
+            torque = cross(uw, vm) * (1.0 / PlanetRadius);
+            count = 1;
+        }
+        const Vec3 basalOmega = torque * (1.0 / double(count));
         const double speedScale = b.isMicro ? 0.45 : 0.92;
         b.omega = b.omega * drag + basalOmega * ((1.0 - drag) * speedScale);
         const double maxOm = b.isMicro ? (MaxPlateOmega * 0.42) : MaxPlateOmega;
@@ -528,7 +475,8 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
         if (sp > maxOm) b.omega = b.omega * (maxOm / sp);
     }
 
-    // 3. Continental collision coupling: closing blocks damp approach speed and suture together.
+    // 3. Continental collision coupling: timestep-invariant damping when closing blocks suture together.
+    const double dampFrac = 1.0 - std::exp(-dtYears / (50.0 * Myr));
     for (size_t i = 0; i < tec.blocks.size(); ++i) {
         const Vec3 ci = mulMat(tec.blocks[i].rot, tec.blocks[i].restCenter);
         for (size_t j = i + 1; j < tec.blocks.size(); ++j) {
@@ -545,7 +493,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
             const Vec3 rawPole = cross(ci, dirIJ);
             if (length(rawPole) < 1e-9) continue;
             const Vec3 dampPole = normalized(rawPole);
-            const double damp = closing * 0.65;
+            const double damp = closing * dampFrac;
             tec.blocks[i].omega = tec.blocks[i].omega - dampPole * (damp * 0.5);
             tec.blocks[j].omega = tec.blocks[j].omega + dampPole * (damp * 0.5);
         }

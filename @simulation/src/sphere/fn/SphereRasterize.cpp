@@ -1,5 +1,5 @@
-// Cohesive parallel rasterization of Lagrangian rigid plates, jigsaw rift coastlines, leading-edge
-// cordilleras, collision sutures, mid-ocean ridges & volcanic island arcs onto IcoGrid (~322 lines).
+// Cohesive parallel rasterization of Lagrangian rigid plates, jigsaw rift coastlines, segmented
+// cordilleras, collision sutures, mid-ocean ridges & volcanic island arcs onto IcoGrid (~350 lines).
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include "core/fn/Hash.hpp"
@@ -8,6 +8,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SpherePlates.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,72 +17,17 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double BaseCratonFelsic = 21600.0;   // m equilibrium craton felsic (+6.8 km mafic base -> lush green lowlands +550..+950 m!)
-constexpr double MaxOrogenFelsic = 54000.0;    // m Himalayan/Andean peak crust ceiling (~+6.8 km peaks)
+constexpr double BaseCratonFelsic = 17500.0;   // m equilibrium low craton platform (+6.8 km mafic base -> Earth-like +50..+450 m plains!)
+constexpr double MaxOrogenFelsic = 64000.0;    // m Himalayan/Andean peak crust ceiling (~+6.8..+7.5 km peaks)
 constexpr double RidgeBasaltThick = 6800.0;    // m equilibrium oceanic basalt thickness
 
-// 3D ridged fold noise in [0, 1] for crisp linear mountain chains (Andes, Himalayas, Alps).
+// Rotated 2-octave 3D ridged fold noise in [0, 1] for organic non-axis-aligned mountain chains.
 double ridgedFold3(uint64_t seed, Vec3 u, double freq) {
+    Vec3 u2 = u;
+    rotateNoise3(u2.x, u2.y, u2.z);
     const double n1 = 1.0 - std::abs(gradientNoise3(seed, u.x * freq, u.y * freq, u.z * freq));
-    const double n2 = 1.0 - std::abs(gradientNoise3(seed ^ 0x51ed27ULL, u.x * freq * 2.1, u.y * freq * 2.1, u.z * freq * 2.1));
+    const double n2 = 1.0 - std::abs(gradientNoise3(seed ^ 0x51ed27ULL, u2.x * freq * 2.03, u2.y * freq * 2.03, u2.z * freq * 2.03));
     return std::clamp(0.65 * n1 * n1 + 0.35 * n2 * n2, 0.0, 1.0);
-}
-
-struct RidgeSeg {
-    Vec3 a, b;
-    double halfSpread;   // angular half-separation between the two rifted continents (rad)
-};
-
-// Shortest angular distance on S² from unit point `u` to geodesic segment (a, b) (continuous smooth Mid-Ocean Ridge!).
-double distToSegment(Vec3 u, Vec3 a, Vec3 b) {
-    const Vec3 ab = b - a;
-    const double ab2 = dot(ab, ab);
-    const double t = ab2 > 1e-12 ? std::clamp(dot(u - a, ab) / ab2, 0.0, 1.0) : 0.0;
-    const Vec3 p = normalized(a + ab * t);
-    return std::acos(std::clamp(dot(u, p), -1.0, 1.0));
-}
-
-// Precomputes continuous world-space mid-ocean ridge polylines mirroring the exact centerline of drifted jigsaw siblings!
-std::vector<RidgeSeg> buildWorldRidgeSegments(const SphereTectonics& tec) {
-    std::vector<RidgeSeg> segs;
-    for (const RiftSeam& seam : tec.seams) {
-        if (seam.blockA < 0 || seam.blockB < 0
-            || size_t(seam.blockA) >= tec.blocks.size()
-            || size_t(seam.blockB) >= tec.blocks.size()) continue;
-        const CrustBlock& bA = tec.blocks[size_t(seam.blockA)];
-        const CrustBlock& bB = tec.blocks[size_t(seam.blockB)];
-        const RiftCut& c = seam.cut;
-        constexpr int Steps = 48;
-        bool hasPrev = false;
-        Vec3 prevMid{};
-        double prevHalf = 0.0;
-        for (int s = 0; s <= Steps; ++s) {
-            const double phi = -std::numbers::pi + (2.0 * std::numbers::pi) * double(s) / double(Steps);
-            const Vec3 base = normalized(c.north * std::cos(phi) + c.east * std::sin(phi));
-            const double d0 = evalRiftSignedDist(c, base);
-            const Vec3 p0 = normalized(base - c.axis * d0);
-            if (std::acos(std::clamp(dot(p0, seam.spanCenter), -1.0, 1.0)) > seam.spanRadius) {
-                hasPrev = false;
-                continue;
-            }
-            const Vec3 pA = mulMat(bA.rot, p0);
-            const Vec3 pB = mulMat(bB.rot, p0);
-            const double sep = std::acos(std::clamp(dot(pA, pB), -1.0, 1.0));
-            const Vec3 midSum = pA + pB;
-            if (sep < 0.015 || sep > 2.4 || length(midSum) < 1e-6) {
-                hasPrev = false;
-                continue;
-            }
-            const Vec3 mid = normalized(midSum);
-            if (hasPrev && dot(prevMid, mid) > std::cos(0.35)) {
-                segs.push_back({prevMid, mid, 0.5 * (prevHalf + 0.5 * sep)});
-            }
-            prevMid = mid;
-            prevHalf = 0.5 * sep;
-            hasPrev = true;
-        }
-    }
-    return segs;
 }
 
 } // namespace
@@ -118,7 +64,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
         worldCenter[b] = mulMat(tec.blocks[b].rot, tec.blocks[b].restCenter);
         cosBound[b] = std::cos(std::min(std::numbers::pi, tec.blocks[b].restBoundRad));
     }
-    const std::vector<RidgeSeg> ridgeSegs = buildWorldRidgeSegments(tec);
+    const std::vector<GlobalPlate> globalPlates = buildGlobalPlates(planet);
 
     // Differentiation maturity grows smoothly from 0 at ocean condensation (0.28 Ga) to 1.0 by ~1.5 Ga.
     const double diffMaturity = std::clamp((planet.time - 2.6e8) / 1.25e9, 0.08, 1.0);
@@ -152,13 +98,16 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
 
             double hf = 0.0;
             double hb = RidgeBasaltThick;
-            double div = ms.divergence * 0.25;
+            double div = ms.divergence * 0.05;
             double strain = 1e-10;
             double ageYr = 95.0 * Myr;
             Basement base = Basement::Oceanic;
-            Vec3 vel = ms.velocity * 0.55;
+            const PlateBoundarySample pb = sampleGlobalPlate(planet, globalPlates, u);
+            Vec3 vel = (pb.plateA >= 0 && size_t(pb.plateA) < globalPlates.size())
+                ? cross(globalPlates[size_t(pb.plateA)].omega, u) * PlanetRadius
+                : (ms.velocity * 0.55);
 
-            if (bestB >= 0 && bestSd > -0.068) {
+            if (bestB >= 0 && bestSd > -0.14) {
                 const CrustBlock& blk = tec.blocks[size_t(bestB)];
                 vel = cross(blk.omega, u) * PlanetRadius;
 
@@ -173,18 +122,19 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                 const Vec3 nOutWorld = length(nInRest) > 1e-6 ? normalized(mulMat(blk.rot, -nInRest)) : Vec3{};
                 const double leadSpeed = dot(vel, nOutWorld);   // >0 leading subduction coast, <0 trailing passive coast!
 
-                // Continental shelf & coast transition + shallow flooded coastal lowland undulation
-                // (creates ragged fjords, peninsulas, shallow turquoise shelves & coastal archipelagos like Europe/Canada!).
-                const double shelfWidth = (leadSpeed > 0.004) ? 0.026 : 0.072;
-                const double coastalFault = 0.044 * fractalNoise3(relSeed ^ 0x3333ULL, bestU0.x * 11.5, bestU0.y * 11.5, bestU0.z * 11.5, 5, 0.58);
+                // Smooth continental shelf width transition (zero jump at leadSpeed == 0.004) and L6-Nyquist-safe
+                // coastal & craton shield frequencies (fine jaggedness belongs in continuous SphereRelief).
+                const double shelfWidth = 0.084 - 0.062 * smoothstep(-0.002, 0.012, leadSpeed);
+                const double coastalFault = 0.042 * fractalNoise3(relSeed ^ 0x3333ULL, bestU0.x * 8.8, bestU0.y * 8.8, bestU0.z * 8.8, 2, 0.56);
                 const double landMask = smoothstep(-shelfWidth, 0.046, bestSd + coastalFault);
-                // Natural craton topography: lush coastal plains (+100..+500 m) rising gently to rolling interior shields (+600..+1400 m).
-                const double inlandRise = 0.84 + 0.24 * smoothstep(0.0, 0.22, bestSd);
-                const double cratonRelief = inlandRise + 0.24 * fractalNoise3(relSeed, bestU0.x * 6.5, bestU0.y * 6.5, bestU0.z * 6.5, 5, 0.54);
+                // Earth-like bimodal continental hypsometry: ~55-60% broad low plains (+20..+450 m ASL)
+                // alternating with localized craton shields & worn highlands (+500..+1500 m).
+                const double inland = smoothstep(0.025, 0.28, bestSd);
+                const double shieldRaw = fractalNoise3(relSeed, bestU0.x * 5.2, bestU0.y * 5.2, bestU0.z * 5.2, 3, 0.54);
+                const double shieldHigh = std::pow(std::max(0.0, shieldRaw + 0.04), 1.55);
+                const double cratonRelief = 0.90 + 0.05 * inland + 0.055 * shieldRaw + 0.58 * shieldHigh * (0.35 + 0.65 * inland);
                 const double basin = evalBlockBasin(blk, bestU0);
-                // Genuine inland seas & epicontinental basins (Mediterranean / Black Sea / Baltic / Hudson Bay!)
-                // dip cleanly below sea level inside continental cratons with realistic shallow turquoise margins.
-                hf = BaseCratonFelsic * landMask * cratonRelief - basin * 17200.0 * smoothstep(0.0, 0.035, bestSd);
+                hf = BaseCratonFelsic * landMask * cratonRelief - basin * 14000.0 * smoothstep(0.0, 0.035, bestSd);
                 hf = std::max(0.0, hf);
 
                 if (bestSd > -0.004) {
@@ -192,67 +142,157 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                     ageYr = 1.6e9;
                 }
 
-                // 2. Active leading-edge subduction cordillera (Andes / Rockies!) + deep offshore Peru-Chile trench!
-                if (leadSpeed > 0.0035) {
-                    const double leadFactor = std::clamp((leadSpeed - 0.0035) / 0.017, 0.0, 1.0);
-                    if (bestSd > -0.005 && bestSd < 0.095) {
-                        // Sharp coastal cordillera ridge peaking ~160 km inland behind the leading coast!
-                        const double belt = std::exp(-std::pow((bestSd - 0.026) / 0.032, 2.0));
-                        const double fold = ridgedFold3(foldSeed, bestU0, 11.0) * (0.45 + 0.55 * ridgedFold3(foldSeed ^ 0x6162ULL, bestU0, 24.0));
-                        const double uplift = 28500.0 * leadFactor * belt * (0.28 + 0.72 * fold);
-                        hf += uplift;
-                        if (uplift > 6500.0) base = Basement::Orogen;
-                        div = -4.5e-8 * leadFactor * belt;
-                        strain = 6.0e-8 * leadFactor * belt;
-                    } else if (bestSd <= -0.005 && bestSd > -0.062) {
-                        // Deep oceanic subduction trench parallel to leading coast!
-                        const double trenchBelt = std::exp(-std::pow((bestSd + 0.026) / 0.017, 2.0));
-                        div = -6.5e-8 * leadFactor * trenchBelt;
-                        strain = 8.0e-8 * leadFactor * trenchBelt;
+                // 1b. Ancient worn craton weld hills (Appalachians / Urals foothills — segmented along strike).
+                const double oldSuture = evalBlockSuture(blk, bestU0);
+                if (oldSuture > 0.005 && bestSd > 0.015) {
+                    const double sFold = ridgedFold3(foldSeed ^ 0x3a5cULL, bestU0, 6.2);
+                    hf += 5200.0 * oldSuture * smoothstep(0.015, 0.045, bestSd) * (0.30 + 0.70 * sFold);
+                }
+
+                // 2. Direct, C¹-continuous & organically segmented cause-and-effect from global plate boundary `pb`!
+                //    Along-strike width, offset and en-echelon massif modulation break constant-width "railroad
+                //    tracks" into realistic Alpine/Andean massifs, passes, rift grabens and restraining-bend ridges,
+                //    with signed distance across `pb.margin == 0` so there is ZERO fault-line cliff.
+                if (pb.plateA >= 0 && pb.margin < 0.26) {
+                    const double fold = ridgedFold3(foldSeed, u, 6.6)
+                                      * (0.48 + 0.52 * ridgedFold3(foldSeed ^ 0x6162ULL, u, 11.2));
+                    const double strikeEnv = smoothstep(0.14, 0.84,
+                        0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x9999ULL, u.x * 5.2, u.y * 5.2, u.z * 5.2));
+                    const double strikeEnv2 = smoothstep(0.20, 0.85,
+                        0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x999aULL, u.x * 6.8 + 2.1, u.y * 6.8 - 1.4, u.z * 6.8 + 0.9));
+                    const double widthMod = 0.74 + 0.52 * (0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x999bULL, u.x * 4.3, u.y * 4.3, u.z * 4.3));
+                    const double offsetShift = 0.014 * gradientNoise3(foldSeed ^ 0x999cULL, u.x * 5.6, u.y * 5.6, u.z * 5.6);
+                    const double sSigned = pb.overriding ? pb.margin : -pb.margin;
+
+                    // Continuous overlapping kinematic weights (zero step cliffs at |pb.kind| == 0.15!).
+                    const double convW = smoothstep(-0.04, -0.62, pb.kind);
+                    const double divW = smoothstep(0.04, 0.62, pb.kind);
+                    const double shearW = smoothstep(0.34, 0.0, std::abs(pb.kind));
+
+                    if (convW > 0.002) {
+                        const double c1 = 0.024 + offsetShift;
+                        const double w1 = 0.028 * widthMod;
+                        const double spine1 = std::exp(-std::pow((sSigned - c1) / w1, 2.0)) * (0.12 + 0.88 * strikeEnv);
+                        const double c2 = 0.066 + offsetShift * 1.15;
+                        const double w2 = 0.032 * widthMod;
+                        const double spine2 = std::exp(-std::pow((sSigned - c2) / w2, 2.0)) * (0.08 + 0.92 * strikeEnv2);
+                        // Smooth union (no C⁰ parallel groove from `max(spine1, spine2)`).
+                        const double belt = std::clamp(spine1 + 0.62 * spine2 * (1.0 - 0.55 * spine1), 0.0, 1.15);
+                        const double uplift = 43000.0 * convW * belt * (0.20 + 0.80 * fold);
+                        // Subduction foreland trench & coastal trough on the subducting flank (`sSigned < 0.01`).
+                        const double foreTrough = std::exp(-std::pow((sSigned + 0.014 - offsetShift * 0.5) / (0.020 * widthMod), 2.0))
+                            * (0.35 + 0.65 * strikeEnv);
+                        // Localized Tibetan/Altiplano high plateaus (never an unmodulated concentric ribbon!).
+                        const double platPatch = smoothstep(0.38, 0.78,
+                            0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x999dULL, u.x * 3.8, u.y * 3.8, u.z * 3.8));
+                        const double plateau = 8200.0 * convW * platPatch
+                            * std::exp(-std::pow((sSigned - (0.095 + offsetShift)) / (0.044 * widthMod), 2.0));
+                        hf = std::clamp(hf + uplift + plateau - 12500.0 * convW * foreTrough, 0.0, MaxOrogenFelsic);
+                        if (uplift > 5500.0) base = Basement::Orogen;
+                        div = std::min(div, -8.5e-8 * convW * std::max(foreTrough, std::exp(-std::pow(pb.margin / (0.024 * widthMod), 2.0))));
+                        strain = std::max(strain, 9.0e-8 * convW * std::max(belt, foreTrough));
+                    }
+                    if (divW > 0.002) {
+                        // Deep East-African / Red-Sea style continental rift graben (carves sub-sea rift valleys!)
+                        // framed by steep upturned rift-shoulder escarpments.
+                        const double riftEnv = 0.30 + 0.70 * strikeEnv;
+                        const double trough = std::exp(-std::pow((pb.margin - offsetShift * 0.4) / (0.024 * widthMod), 2.0)) * riftEnv;
+                        const double shOff = (pb.overriding ? 0.045 : 0.039) + offsetShift * 0.7;
+                        const double shoulder = std::exp(-std::pow((pb.margin - shOff) / (0.025 * widthMod), 2.0))
+                            * (0.20 + 0.80 * strikeEnv2);
+                        hf = std::max(0.0, hf - 18500.0 * divW * trough + 15000.0 * divW * shoulder * (0.28 + 0.72 * fold));
+                        if (shoulder * divW > 0.38) base = Basement::Orogen;
+                        div = std::max(div, 8.5e-8 * divW * trough);
+                        strain = std::max(strain, 8.0e-8 * divW * std::max(trough, shoulder));
+                    }
+                    if (shearW > 0.002) {
+                        // Transform shear zone: releasing bends carve deep Dead-Sea-style sub-sea pull-apart basins
+                        // while restraining bends push up steep transpressional ridges along strike!
+                        const double bendSign = gradientNoise3(foldSeed ^ 0x999eULL, u.x * 6.4, u.y * 6.4, u.z * 6.4);
+                        const double fault = std::exp(-std::pow(pb.margin / (0.023 * widthMod), 2.0));
+                        const double ridgeSide = std::exp(-std::pow((pb.margin - (0.029 + offsetShift * 0.5)) / (0.024 * widthMod), 2.0));
+                        const double sag = std::max(0.0, -bendSign + 0.12) * 13500.0 * fault;
+                        const double transp = std::max(0.0, bendSign + 0.22) * 11000.0 * ridgeSide * (0.25 + 0.75 * fold);
+                        hf = std::max(0.0, hf - shearW * sag + shearW * transp);
+                        if (sag * shearW > 3200.0) div = std::max(div, 4.5e-8 * shearW * fault);
+                        strain = std::max(strain, 9.0e-8 * shearW * fault);
                     }
                 }
 
-                // 3. Continent-Continent Collision Suture (Himalayas / Alps / Urals!):
-                // where two drifting blocks overlap/dock, fold crust up to 48-54 km alpine peaks right on the seam!
-                if (secondB >= 0 && secondSd > -0.022 && bestSd > -0.022) {
-                    const double overlap = smoothstep(-0.022, 0.028, std::min(bestSd, secondSd));
-                    const double fold = ridgedFold3(foldSeed ^ 0x7777ULL, u, 11.0) * (0.45 + 0.55 * ridgedFold3(foldSeed ^ 0x8888ULL, u, 24.0));
-                    const double suture = 32000.0 * overlap * (0.30 + 0.70 * fold);
+                // 3. Continent-Continent Collision Suture peaked along `seamDist` (zero flat overlap slab!).
+                if (secondB >= 0 && secondSd > -0.028 && bestSd > -0.028) {
+                    const double seamDist = std::abs(bestSd - secondSd);
+                    const double overlap = smoothstep(-0.024, 0.022, std::min(bestSd, secondSd));
+                    const double seamW = 0.026 + 0.014 * (0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x7778ULL, u.x * 4.6, u.y * 4.6, u.z * 4.6));
+                    const double seamEnv = std::exp(-std::pow(seamDist / seamW, 2.0))
+                        * (0.22 + 0.78 * smoothstep(0.15, 0.85, 0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x7779ULL, u.x * 5.8, u.y * 5.8, u.z * 5.8)));
+                    const double fold = ridgedFold3(foldSeed ^ 0x7777ULL, u, 6.6)
+                                      * (0.50 + 0.50 * ridgedFold3(foldSeed ^ 0x8888ULL, u, 11.2));
+                    const double suture = 34000.0 * overlap * seamEnv * (0.28 + 0.72 * fold);
                     hf = std::min(MaxOrogenFelsic, hf + suture);
-                    if (overlap > 0.25) {
+                    if (overlap * seamEnv > 0.18) {
                         base = Basement::Orogen;
-                        div = -7.0e-8 * overlap;
-                        strain = 9.0e-8 * overlap;
+                        div = std::min(div, -8.0e-8 * overlap * seamEnv);
+                        strain = std::max(strain, 9.5e-8 * overlap * seamEnv);
                     }
                 }
             }
 
-            // 4. Open Ocean: Continuous Mid-Ocean Ridges (Parsons-Sclater bathymetry) + Volcanic Island Arcs + Hotspots!
+            // 4. Open Ocean: Single unified Mid-Ocean Ridge system (from globalPlates) + Trenches + Volcanic Arcs + Hotspots!
             if (hf < 14000.0) {
-                double minRidgeD = 10.0;
-                double matchedHalfSep = 0.3;
-                for (const RidgeSeg& seg : ridgeSegs) {
-                    const double d = distToSegment(u, seg.a, seg.b);
-                    if (d < minRidgeD) {
-                        minRidgeD = d;
-                        matchedHalfSep = seg.halfSpread;
+                ageYr = std::clamp((115.0 - 0.35 * ms.temp) * Myr, 12.0 * Myr, 180.0 * Myr);
+
+                if (pb.plateA >= 0) {
+                    const double convW = smoothstep(-0.04, -0.58, pb.kind);
+                    const double divW = smoothstep(0.04, 0.58, pb.kind);
+                    const double sSigned = pb.overriding ? pb.margin : -pb.margin;
+                    const double widthMod = 0.78 + 0.44 * (0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x4a51ULL, u.x * 4.5, u.y * 4.5, u.z * 4.5));
+
+                    if (divW > 0.002 && pb.margin < 0.90) {
+                        const double spreadAge = std::clamp((pb.margin * PlanetRadius) / 0.020, 1.0 * Myr, 180.0 * Myr);
+                        ageYr = std::min(ageYr, mix(ageYr, spreadAge, divW));
+                        if (pb.margin < 0.055) {
+                            const double rf = std::exp(-std::pow(pb.margin / (0.024 * widthMod), 2.0)) * divW;
+                            div = std::max(div, 7.0e-8 * rf);
+                            strain = std::max(strain, 6.0e-8 * rf);
+                            if (ms.temp > 28.0) {
+                                const double iceland = smoothstep(28.0, 75.0, ms.temp) * rf;
+                                const double cone = smoothstep(0.32, 0.72, 0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x1ce1ULL, u.x * 14.0, u.y * 14.0, u.z * 14.0));
+                                hb = std::max(hb, RidgeBasaltThick + 21000.0 * iceland * cone);
+                                hf = std::max(hf, 17500.0 * iceland * cone);
+                                if (iceland * cone > 0.35) base = Basement::Arc;
+                            }
+                        }
                     }
-                }
-                if (minRidgeD < 1.5) {
-                    const double spreadRate = 0.020;   // m/yr half-spreading rate
-                    ageYr = std::clamp((minRidgeD * PlanetRadius) / spreadRate, 1.0 * Myr, 180.0 * Myr);
-                    if (minRidgeD < 0.026 && minRidgeD < matchedHalfSep + 0.03) {
-                        const double ridgeFactor = 1.0 - minRidgeD / 0.026;
-                        div = std::max(div, 5.0e-8 * ridgeFactor);
-                        strain = std::max(strain, 5.0e-8 * ridgeFactor);
+                    if (convW > 0.002) {
+                        const double trenchMod = 0.45 + 0.55 * smoothstep(0.15, 0.85,
+                            0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x4a52ULL, u.x * 5.8, u.y * 5.8, u.z * 5.8));
+                        if (pb.margin < 0.065) {
+                            const double cf = std::exp(-std::pow(pb.margin / (0.022 * widthMod), 2.0)) * convW * trenchMod;
+                            div = std::min(div, -8.0e-8 * cf);
+                            strain = std::max(strain, 8.5e-8 * cf);
+                        }
+                        // Continuous signed-distance volcanic island arc on overriding oceanic plate (zero hard clip at 0.016!).
+                        if (sSigned > -0.02 && sSigned < 0.11) {
+                            const double arcBelt = std::exp(-std::pow((sSigned - 0.044) / (0.020 * widthMod), 2.0)) * convW;
+                            const double beads = smoothstep(0.30, 0.72, 0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x4a50ULL, u.x * 16.0, u.y * 16.0, u.z * 16.0));
+                            const double island = arcBelt * beads;
+                            if (island > 0.01) {
+                                hb = std::max(hb, RidgeBasaltThick + 19500.0 * island);
+                                hf = std::max(hf, 24500.0 * island);
+                                if (island > 0.25) {
+                                    base = Basement::Arc;
+                                    ageYr = std::min(ageYr, 16.0 * Myr);
+                                }
+                            }
+                        }
                     }
-                } else {
-                    // Older outer ocean basin modulated gently by mantle upwelling/downwelling age.
-                    ageYr = std::clamp((115.0 - 0.35 * ms.temp) * Myr, 12.0 * Myr, 180.0 * Myr);
                 }
 
-                // Segmented curved volcanic island arcs (Japan / Indonesia / Aleutians) & hotspot chains (Hawaii!).
+                // Intraplate mantle-plume hotspot volcanic trails (Hawaii / Galapagos / Azores);
+                // beads kept below L6 Nyquist (freq = 16).
                 for (const OceanicArc& arc : tec.arcs) {
+                    if (!arc.isHotspot) continue;
                     const double dc = std::acos(std::clamp(dot(u, arc.center), -1.0, 1.0));
                     if (dc > arc.lengthRad * 0.72 + arc.widthRad * 2.5) continue;
                     const Vec3 perp = cross(arc.center, arc.dir);
@@ -260,16 +300,15 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                     const double across = dot(u - arc.center, perp);
                     const double halfL = arc.lengthRad * 0.5;
                     if (std::abs(along) > halfL) continue;
-                    const double normAlong = along / halfL;   // [-1..1]
+                    const double normAlong = along / halfL;
                     const double curvedAcross = across - arc.curvature * (normAlong * normAlong - 0.33) * halfL;
-                    const double crossMask = std::exp(-0.5 * std::pow(curvedAcross / arc.widthRad, 2.0));
+                    const double crossMask = std::exp(-0.5 * std::pow(curvedAcross / std::max(0.022, arc.widthRad), 2.0));
                     const double endMask = 1.0 - normAlong * normAlong;
-                    // Discrete volcanic cones / islands along the curved arc (New Zealand / Japan / Indonesia / Hawaii!).
-                    const double beads = 0.5 + 0.5 * gradientNoise3(arc.arcSeed, u.x * 28.0, u.y * 28.0, u.z * 28.0);
+                    const double beads = 0.5 + 0.5 * gradientNoise3(arc.arcSeed, u.x * 16.0, u.y * 16.0, u.z * 16.0);
                     const double islandMask = smoothstep(0.24, 0.66, beads) * crossMask * std::sqrt(std::max(0.0, endMask));
-                    if (islandMask > 0.02) {
-                        const double addB = (arc.isHotspot ? 23000.0 : 19500.0) * arc.strength * islandMask;
-                        const double addF = (arc.isHotspot ? 22500.0 : 28000.0) * arc.strength * islandMask;
+                    if (islandMask > 0.01) {
+                        const double addB = 23000.0 * arc.strength * islandMask;
+                        const double addF = 22500.0 * arc.strength * islandMask;
                         hb = std::max(hb, RidgeBasaltThick + addB);
                         hf = std::max(hf, addF);
                         if (islandMask > 0.28) {

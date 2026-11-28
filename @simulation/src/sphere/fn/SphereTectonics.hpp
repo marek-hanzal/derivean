@@ -22,6 +22,9 @@ Mat3 orthonormalizeMat(const Mat3& m);
 double evalRiftSignedDist(const RiftCut& cut, Vec3 u0);
 double evalBlockSignedDist(const CrustBlock& block, Vec3 u0);
 double evalBlockBasin(const CrustBlock& block, Vec3 u0);
+// 0..1 ancient intracontinental terrane-accretion suture belt (Urals / Appalachians / Carpathians)
+// along the curved weld seams between distinct accreted craton lobes inside a continent.
+double evalBlockSuture(const CrustBlock& block, Vec3 u0);
 
 // Projects continental thermal blanketing & cold margin cooling onto the spectral mantle grid.
 void projectTectonicFeedbackToMantle(const SpherePlanet& planet,

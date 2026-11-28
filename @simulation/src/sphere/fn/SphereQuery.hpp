@@ -17,8 +17,19 @@ struct SphereTerrainColumn {
     double digFloor{};
     Material surface{Material::Bedrock};
     Basement basement{Basement::Oceanic};
+    double orogenWeight{};
+    double arcWeight{};
+    double cratonWeight{};
     double strataWarp{};
+    double slope{};    // dimensionless tangent slope |∇h| in m/m (= tan(angle))
+    double valley{};   // 0..1 fluvial valley floor index
+    double ridge{};    // 0..1 sharp crest / alpine arête index
+    bool oceanConnected{true}; // false inside landlocked continental interiors (dry sub-0 basins & canyons)
 };
+
+// Unified snow cover fraction [0..1] shared identically by SphereQuery (3D terrain cover & Snow/Ice),
+// GlobeMesh (3D globe map), and SphereClouds (snowline parity).
+double sphereSnowCover(double tempK, double aboveSea, double slope, double precip);
 
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
@@ -31,7 +42,9 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds);
 Vec3 findSphereSpawn(const SphereWorld& world);
 
 // Lock-free terrain column evaluation on S² (reads immutable SpherePlanet only).
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint = nullptr);
+// `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint = nullptr,
+                                        double filterMeters = 0.0);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir, double altitude);

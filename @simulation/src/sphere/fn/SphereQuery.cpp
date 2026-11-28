@@ -1,4 +1,4 @@
-// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~288 lines).
+// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~355 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "astronomy/fn/Sky.hpp"
@@ -9,6 +9,7 @@
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereRelief.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,104 +20,58 @@ namespace {
 
 constexpr double GravityAccel = 9.81;
 
-// Multi-octave 3D ridged + smooth spherical relief in ℝ³ (completely seam-free across all of S²).
-// Scales gently at coastlines so bays, peninsulas & nearshore islets match between 3D globe and surface voxels.
-double detailRelief(uint64_t seed, Vec3 unitDir, double macroAboveSea, double orogenWeight) {
-    const double coastalBand = std::exp(-std::pow(macroAboveSea / 950.0, 2.0));
-    const double landFactor = std::clamp((macroAboveSea + 260.0) / 480.0, 0.0, 1.0);
-    const double mtnFactor = std::clamp(macroAboveSea / 1400.0, 0.0, 1.5) * (0.85 + 0.50 * orogenWeight);
-    const auto n3 = [&](uint64_t s, double freq) {
-        return gradientNoise3(s, unitDir.x * freq, unitDir.y * freq, unitDir.z * freq);
-    };
-    // Regional coastal & tectonic indentation (wavelengths ~180 km -> ~45 km) breaks up 110 km mesh linearity!
-    const double c0 = n3(seed ^ 0x0a1bULL, 42.0);
-    const double c1 = n3(seed ^ 0x0c3dULL, 96.0);
-    const double coastIndent = (c0 * 240.0 + c1 * 115.0) * std::max(coastalBand, 0.45 * landFactor);
-
-    const double r1 = 1.0 - std::abs(n3(seed ^ 0x1111ULL, 160.0));
-    const double r2 = 1.0 - std::abs(n3(seed ^ 0x2222ULL, 520.0));
-    const double h3 = n3(seed ^ 0x3333ULL, 2100.0);
-    const double h4 = n3(seed ^ 0x4444ULL, 10500.0);
-    const double h5 = n3(seed ^ 0x5555ULL, 52000.0);
-    const double h6 = n3(seed ^ 0x6666ULL, 220000.0);
-    const double ridges = (r1 * r1 * 380.0 + r2 * r2 * 140.0) * mtnFactor;
-    const double hills = (h3 * 65.0 + h4 * 18.0 + h5 * 4.2 + h6 * 0.9) * (0.15 + 0.85 * landFactor);
-    return coastIndent + ridges + hills;
+double posMod(double x, double period) {
+    return x - period * std::floor(x / period);
 }
 
-} // namespace
-
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint) {
-    const Vec3 u = normalized(unitDir);
+// Smoothly interpolated per-vertex tangent elevation gradient (falls back to triangle gradient if unpopulated).
+Vec3 sampleMacroGrad(const SpherePlanet& planet, const TriangleSample& tri, Vec3 u) {
+    if (planet.macroGrad.size() == size_t(planet.grid->cells)) {
+        const Vec3 g = planet.macroGrad[size_t(tri.v[0])] * tri.w[0]
+                     + planet.macroGrad[size_t(tri.v[1])] * tri.w[1]
+                     + planet.macroGrad[size_t(tri.v[2])] * tri.w[2];
+        return g - u * dot(g, u);
+    }
     const IcoGrid& grid = *planet.grid;
-    const TriangleSample tri = locateTriangle(grid, u, cellHint ? *cellHint : -1);
-    if (cellHint) *cellHint = tri.v[0];
+    const Vec3 p0 = grid.centre[size_t(tri.v[0])];
+    const Vec3 e0 = grid.centre[size_t(tri.v[1])] - p0;
+    const Vec3 e1 = grid.centre[size_t(tri.v[2])] - p0;
+    const Vec3 n = cross(e0, e1);
+    const double area2 = dot(n, n);
+    if (area2 < 1e-18) return {};
+    const double h0 = double(planet.elevation[size_t(tri.v[0])]);
+    const Vec3 g = (cross(e1, n) * (double(planet.elevation[size_t(tri.v[1])]) - h0)
+                  + cross(n, e0) * (double(planet.elevation[size_t(tri.v[2])]) - h0)) * (1.0 / (area2 * PlanetRadius));
+    return g - u * dot(g, u);
+}
 
-    const double macroElev = sampleField(planet.elevation, tri);
-    const double geotherm = sampleField(planet.geotherm, tri);
-    const double digFloor = sampleField(planet.digFloor, tri);
-    const double meanTemp = sampleField(planet.temperature, tri);
-    const double meanPrec = sampleField(planet.precipitation, tri);
-    const double magma = sampleField(planet.magmaShare, tri);
-
-    const Basement base = planet.basement[size_t(tri.v[0])];
-    const auto isOrogen = [&](int32_t v) {
-        const Basement b = planet.basement[size_t(v)];
-        return (b == Basement::Orogen || b == Basement::Arc) ? 1.0 : 0.0;
-    };
-    const double orogenWeight = tri.w[0] * isOrogen(tri.v[0]) + tri.w[1] * isOrogen(tri.v[1]) + tri.w[2] * isOrogen(tri.v[2]);
-    const double aboveSea = planet.surfaceWater > 0.0 ? (macroElev - planet.seaLevel) : (macroElev + 4000.0);
-    const double relief = detailRelief(planet.seed, u, aboveSea, orogenWeight);
-
-    const double ground = macroElev + relief;
-    const double relSea = planet.surfaceWater > 0.0 ? (ground - planet.seaLevel) : (ground + 4000.0);
-    const double localTemp = meanTemp - 0.0065 * std::max(0.0, relief);
-    const double warp = 35.0 * gradientNoise3(planet.seed ^ 0x7777ULL, u.x * 16000.0, u.y * 16000.0, u.z * 16000.0);
-    const double cover = magma > 0.35 ? 1.2
-                       : relSea < -2.0 ? 1.5
-                       : relSea < 4.5  ? 2.2
-                       : (localTemp < 271.0 ? 1.8 : std::clamp(2.4 - relSea / 1600.0, 0.3, 2.5));
-
-    Material surf = Material::Soil;
-    if (magma > 0.35) {
-        // Molten Hadean magma ocean & active rifts: glowing Magma lakes & fissures amid dark cooling Basalt crust.
-        const double fissure = std::abs(gradientNoise3(planet.seed ^ 0x1a7aULL, u.x * 14000.0, u.y * 14000.0, u.z * 14000.0));
-        const double lake = gradientNoise3(planet.seed ^ 0x2b8bULL, u.x * 2200.0, u.y * 2200.0, u.z * 2200.0);
-        const double moltenThreshold = 0.25 + 0.55 * std::clamp((magma - 0.35) / 0.65, 0.0, 1.0);
-        surf = (fissure < 0.24 * moltenThreshold || lake < (moltenThreshold * 1.15 - 0.55)) ? Material::Magma : Material::Basalt;
-    } else if (relSea <= 0.0) {
-        surf = relSea > -18.0 ? Material::Sand : Material::Silt;
-    } else if (localTemp < 267.0 || (localTemp < 273.5 && relSea > 1800.0)) {
-        surf = relSea > 2600.0 ? Material::Ice : Material::Snow;
-    } else if (relSea < 4.0) {
-        surf = Material::Sand;
-    } else if (meanPrec < 0.42) {
-        surf = Material::Sand;
-    } else if (relSea > 1500.0) {
-        surf = Material::Gravel;
-    } else if (meanPrec > 0.95) {
-        surf = Material::Moss;
+// Stratified geological rock at `(depth, altitude)` driven by continuous barycentric basement weights
+// (zero discrete 111 km Voronoi cell rock seams!) and true floor-modulo bedding locked to `sphereStrataWarp`.
+Material stratifiedRock(const SpherePlanet& planet, Basement basement, double orogenW, double arcW, double cratonW,
+                        double strataWarp, Vec3 u, double depth, double altitude, double seaLevel,
+                        bool allowCaves, bool coastalCliff) {
+    const double bedDepth = depth + strataWarp;
+    if (basement == Basement::Primordial) return depth < 4.0 ? Material::Basalt : Material::Magma;
+    const double dither = 0.14 * gradientNoise3(planet.seed ^ 0x524f434bULL, u.x * 1400.0, u.y * 1400.0, u.z * 1400.0);
+    if (cratonW + orogenW + arcW + dither < 0.28) return bedDepth < 40.0 ? Material::PillowLava : Material::Basalt;
+    if (arcW + dither > 0.48 && arcW >= orogenW) {
+        const double band = posMod(altitude + strataWarp, 48.0);
+        return band < 15.0 ? Material::Tuff : (band < 34.0 ? Material::Andesite : Material::Basalt);
     }
 
-    return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base, warp};
-}
+    if (orogenW + dither > 0.48 && altitude > seaLevel + 900.0) {
+        const double band = posMod(altitude + strataWarp * 1.35, 90.0);
+        if (band < 32.0) return Material::Gneiss;
+        if (band < 58.0) return Material::Granite;
+        return band < 74.0 ? Material::Quartzite : Material::Schist;
+    }
 
-Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
-    if (altitude > col.ground) return Material::Air;
-    const double depth = col.ground - altitude;
-    if (depth >= col.digFloor) return Material::Peridotite;
-    if (depth < col.cover) return col.surface;
-
-    const double bedDepth = depth + col.strataWarp;
-    if (col.basement == Basement::Primordial) return depth < 4.0 ? Material::Basalt : Material::Magma;
-    if (col.basement == Basement::Oceanic) return bedDepth < 40.0 ? Material::PillowLava : Material::Basalt;
-    if (col.basement == Basement::Arc) return std::fmod(std::abs(bedDepth), 45.0) < 16.0 ? Material::Tuff : Material::Andesite;
-
-    if (bedDepth < 140.0) {
-        const double band = std::fmod(std::abs(bedDepth), 48.0);
-        if (band < 16.0) return Material::Sandstone;
-        if (band < 34.0) {
-            if (altitude > col.seaLevel + 4.0 && depth > 5.0) {
+    if (bedDepth < 165.0) {
+        const double strataY = posMod(altitude + strataWarp, 54.0);
+        if (coastalCliff && strataY > 14.0 && strataY < 34.0) return Material::Chalk;
+        if (strataY < 18.0) return Material::Sandstone;
+        if (strataY < 38.0) {
+            if (allowCaves && altitude > seaLevel + 4.0 && depth > 5.0) {
                 const double cave = gradientNoise3(planet.seed ^ 0xca7eULL, u.x * 180000.0, u.y * 180000.0, u.z * 180000.0 + altitude * 0.045);
                 if (cave > 0.58) return Material::Air;
             }
@@ -126,7 +81,129 @@ Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& co
     }
     const double vein = gradientNoise3(planet.seed ^ 0x0e5eULL, u.x * 240000.0, u.y * 240000.0, u.z * 240000.0 + altitude * 0.08);
     if (vein > 0.68) return Material::OreVein;
-    return col.basement == Basement::Orogen ? Material::Gneiss : Material::Granite;
+    return (orogenW + dither > 0.45) ? Material::Gneiss : Material::Granite;
+}
+
+} // namespace
+
+double sphereSnowCover(double tempK, double aboveSea, double slope, double precip) {
+    if (aboveSea <= 0.0) return 0.0;
+    const double coldSnow = std::clamp((272.65 - tempK) / 4.2, 0.0, 1.0);
+    const double highSnow = std::clamp((273.65 - tempK) / 3.2, 0.0, 1.0)
+                          * std::clamp((aboveSea - 1650.0) / 500.0, 0.0, 1.0);
+    const double dryLimit = std::clamp((precip - 0.03) / 0.10, 0.35, 1.0);
+    const double slopeShed = std::clamp((0.90 - slope) / 0.28, 0.0, 1.0);
+    return std::max(coldSnow, highSnow) * dryLimit * slopeShed;
+}
+
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint, double filterMeters) {
+    const Vec3 u = normalized(unitDir);
+    const IcoGrid& grid = *planet.grid;
+    const TriangleSample tri = locateTriangle(grid, u, cellHint ? *cellHint : -1);
+    if (cellHint) *cellHint = tri.v[0];
+
+    const double macroElev = sampleField(planet.elevation, tri);
+    const double geotherm = sampleField(planet.geotherm, tri);
+    const double digFloor = sampleField(planet.digFloor, tri);
+    const double meanTemp = sampleField(planet.temperature, tri);
+    const double rawPrec = sampleField(planet.precipitation, tri);
+    // Organic sub-110 km precipitation breakup (shared identically with GlobeMesh so desert/forest borders
+    // never align with icosahedral lattice rows and ground & map match 1:1).
+    const double precVar = 0.11 * gradientNoise3(planet.seed ^ 0x50524543ULL, u.x * 26.0, u.y * 26.0, u.z * 26.0)
+                         + 0.05 * gradientNoise3(planet.seed ^ 0x50524544ULL, u.x * 68.0, u.y * 68.0, u.z * 68.0);
+    const double meanPrec = std::clamp(rawPrec + precVar, 0.03, 3.0);
+    const double magma = sampleField(planet.magmaShare, tri);
+
+    // Pick dominant barycentric vertex for discrete telemetry `base`, while all rock/cliff transitions use continuous weights.
+    const int dom = (tri.w[1] > tri.w[0] && tri.w[1] >= tri.w[2]) ? 1 : (tri.w[2] > tri.w[0] ? 2 : 0);
+    const Basement base = planet.basement[size_t(tri.v[dom])];
+    const auto basementWeight = [&](Basement target) {
+        return tri.w[0] * (planet.basement[size_t(tri.v[0])] == target ? 1.0 : 0.0)
+             + tri.w[1] * (planet.basement[size_t(tri.v[1])] == target ? 1.0 : 0.0)
+             + tri.w[2] * (planet.basement[size_t(tri.v[2])] == target ? 1.0 : 0.0);
+    };
+    const double orogenWeight = basementWeight(Basement::Orogen);
+    const double arcWeight = basementWeight(Basement::Arc);
+    const double cratonWeight = basementWeight(Basement::Craton);
+    const double aboveSea = planet.surfaceWater > 0.0 ? (macroElev - planet.seaLevel) : (macroElev + 4000.0);
+    const Vec3 macroGrad = sampleMacroGrad(planet, tri, u);
+    const double divergence = sampleField(planet.divergence, tri);
+    const double strainRate = sampleField(planet.strainRate, tri);
+    const double felsicThick = tri.w[0] * (planet.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
+                             + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
+                             + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
+    const bool oceanConnected = planet.surfaceWater > 0.0
+        && (planet.oceanMask.empty() ? true : sampleField(planet.oceanMask, tri) > 0.30);
+
+    const SphereReliefSample relief = sampleSphereRelief({
+        planet.seed, u, aboveSea, macroGrad, orogenWeight, arcWeight, cratonWeight, meanPrec, meanTemp, filterMeters,
+        divergence, strainRate, felsicThick, oceanConnected,
+    });
+
+    const double ground = macroElev + relief.offset;
+    const double relSea = planet.surfaceWater > 0.0 ? (ground - planet.seaLevel) : (ground + 4000.0);
+    // Full signed lapse rate so carved valleys warm naturally & match GlobeMesh 1:1.
+    const double localTemp = meanTemp - 0.0065 * relief.offset;
+    const double warp = sphereStrataWarp(planet.seed, u);
+
+    // Slope-aware surface cover & stratigraphy: steep cliffs expose bedrock; alpine walls shed snow.
+    const double rockSlope = relSea > 1100.0 ? 0.56 : 0.70;
+    const bool bareRock = relief.slope > rockSlope;
+    const bool coastalCliff = oceanConnected && relSea > 1.5 && relSea < 130.0 && relief.slope > 0.52 && cratonWeight > 0.45;
+    const double snowW = (magma <= 0.35 && (!oceanConnected || relSea > 0.0))
+        ? sphereSnowCover(localTemp, std::max(0.0, relSea), relief.slope, meanPrec) : 0.0;
+
+    double cover = magma > 0.35 ? 1.2
+                 : (oceanConnected && relSea < -2.0) ? 1.5
+                 : bareRock ? 0.0
+                 : (oceanConnected && relSea < 4.5 && relief.slope < 0.38) ? 2.2
+                 : std::clamp(2.5 - std::max(0.0, relSea) / 1800.0 - relief.slope * 2.1, 0.25, 2.5);
+    if (snowW > 0.45) cover = std::max(cover, 1.4 * snowW);
+
+    Material surf = Material::Soil;
+    if (magma > 0.35) {
+        const double fissure = std::abs(gradientNoise3(planet.seed ^ 0x1a7aULL, u.x * 14000.0, u.y * 14000.0, u.z * 14000.0));
+        const double lake = gradientNoise3(planet.seed ^ 0x2b8bULL, u.x * 2200.0, u.y * 2200.0, u.z * 2200.0);
+        const double moltenThreshold = 0.25 + 0.55 * std::clamp((magma - 0.35) / 0.65, 0.0, 1.0);
+        surf = (fissure < 0.24 * moltenThreshold || lake < (moltenThreshold * 1.15 - 0.55)) ? Material::Magma : Material::Basalt;
+    } else if (oceanConnected && relSea <= 0.0) {
+        surf = (relief.slope > 0.65)
+            ? stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 1.0, ground, planet.seaLevel, false, false)
+            : (relSea > -18.0 ? Material::Sand : Material::Silt);
+    } else if (snowW > 0.45) {
+        surf = (relSea > 2650.0 && relief.slope < 0.55) ? Material::Ice : Material::Snow;
+    } else if (bareRock || coastalCliff) {
+        cover = 0.0;
+        surf = stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 0.5, ground, planet.seaLevel, false, coastalCliff);
+    } else if (oceanConnected && relSea < 4.5 && relief.slope < 0.36) {
+        surf = Material::Sand;
+    } else if (!oceanConnected && relSea < -12.0 && meanPrec < 0.72) {
+        // Dry sub-sea endorheic salt-pan / desert basin floor (Dead Sea / Afar / Badwater aesthetic).
+        surf = relief.slope > 0.42 ? Material::Regolith : Material::Sand;
+    } else if (relief.dune > 0.15 || meanPrec < 0.40) {
+        surf = relief.slope > 0.45 ? Material::Regolith : Material::Sand;
+    } else if (relSea > 1350.0 || (relSea > 650.0 && relief.slope > 0.42)) {
+        surf = relief.slope > 0.48 ? Material::Gravel : Material::Till;
+    } else if (relief.valley > 0.48 && relief.slope < 0.28 && meanPrec > 0.38) {
+        surf = meanPrec > 0.72 ? Material::Moss : Material::Soil;
+    } else if (meanPrec > 0.92) {
+        surf = Material::Moss;
+    }
+
+    return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
+            orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge, oceanConnected};
+}
+
+Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
+    if (altitude > col.ground) return Material::Air;
+    const double depth = col.ground - altitude;
+    if (depth >= col.digFloor) return Material::Peridotite;
+    if (depth < col.cover) return col.surface;
+    const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
+                           && col.slope > 0.52 && col.cratonWeight > 0.45;
+    const double caveFloor = col.oceanConnected ? col.seaLevel : -1e5;
+    return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
+                          col.strataWarp, u, depth, altitude, caveFloor, true, coastalCliff);
 }
 
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, Workers* workers) {
@@ -135,9 +212,10 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     world.air = makeSpectralAir(world.planet, spectralT);
     world.instant = Instant{ageYears, 86400.0 * 172.0};
     world.sky = skyAt(world.instant);
-    for (int s = 0; s < 8; ++s) {
-        stepSpectralAir(world.air, world.planet, world.instant, 6.0 * 3600.0);
-        world.instant.seconds += 6.0 * 3600.0;
+    // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
+    for (int s = 0; s < 36; ++s) {
+        stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0);
+        world.instant.seconds += 2.0 * 3600.0;
     }
     world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
@@ -186,7 +264,7 @@ Vec3 findSphereSpawn(const SphereWorld& world) {
             continue;
         }
         const double h = double(planet.elevation[size_t(c)]) - planet.seaLevel;
-        if (h < 35.0 || h > 900.0) continue;
+        if (h < -140.0 || h > 420.0) continue;
         bool nearSea = false;
         double maxDiff = 0;
         const uint8_t deg = grid.degree[size_t(c)];
@@ -196,8 +274,27 @@ Vec3 findSphereSpawn(const SphereWorld& world) {
             if (nh <= 0) nearSea = true;
             maxDiff = std::max(maxDiff, std::abs(nh - h));
         }
-        const double score = (nearSea ? 600.0 : 0.0) + std::min(maxDiff, 900.0) - std::abs(lat - 0.55) * 800.0;
+        int32_t hint = c;
+        const SphereTerrainColumn col = sampleSphereTerrain(planet, grid.centre[size_t(c)], &hint);
+        const double realH = col.ground - planet.seaLevel;
+        if (realH < 8.0 || realH > 380.0 || col.slope > 0.32) continue;
+        const double prec = double(planet.precipitation[size_t(c)]);
+        const double temp = double(planet.temperature[size_t(c)]);
+        const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
+        const double mild = std::exp(-std::pow((temp - 289.0) / 14.0, 2.0));
+        const double lowBonus = std::exp(-std::pow((realH - 75.0) / 120.0, 2.0));
+        const double flatBonus = std::max(0.0, 1.0 - col.slope * 3.0) * 140.0;
+        const double score = (nearSea ? 650.0 : 0.0) + std::min(maxDiff, 850.0) * 0.75
+                           + lush * 320.0 + mild * 240.0 + lowBonus * 180.0 + flatBonus
+                           - std::abs(lat - 0.52) * 700.0;
         if (score > bestScore) bestScore = score, best = c;
+    }
+    if (bestScore < -1e29 && hasOcean) {
+        double bestH = -1e30;
+        for (int32_t c = 0; c < grid.cells; ++c) {
+            const double h = double(planet.elevation[size_t(c)]) - planet.seaLevel;
+            if (h > bestH) bestH = h, best = c;
+        }
     }
     return grid.centre[size_t(best)];
 }
@@ -228,19 +325,20 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.groundHeight = col.ground;
     s.rockHeight = col.rock;
     s.seaLevel = world.planet.seaLevel;
-    s.waterDepth = std::max(0.0, world.planet.seaLevel - col.ground);
+    s.waterDepth = col.oceanConnected ? std::max(0.0, world.planet.seaLevel - col.ground) : 0.0;
     s.geotherm = col.geotherm;
     s.digFloor = col.digFloor;
     s.surface = col.surface;
     s.basement = col.basement;
-    const int32_t cell = locateCell(*world.planet.grid, u, cellHint ? *cellHint : -1);
+    const TriangleSample tri = locateTriangle(*world.planet.grid, u, cellHint ? *cellHint : -1);
+    const int32_t cell = tri.v[0];
     s.plateVelocity = world.planet.velocity[size_t(cell)];
-    s.divergence = double(world.planet.divergence[size_t(cell)]);
+    s.divergence = sampleField(world.planet.divergence, tri);
     s.mantleTemp = sampleMantleAt(world.planet.mantle, u).temp;
-    s.magmaShare = double(world.planet.magmaShare[size_t(cell)]);
+    s.magmaShare = sampleField(world.planet.magmaShare, tri);
     s.dayHours = world.planet.mantle.dayHours;
     s.material = altitude > col.ground
-        ? (altitude <= world.planet.seaLevel ? Material::Water : Material::Air)
+        ? ((col.oceanConnected && altitude <= world.planet.seaLevel) ? Material::Water : Material::Air)
         : sphereSolidAt(world.planet, col, u, altitude);
 
     s.wind = air.wind;
@@ -251,7 +349,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.snowShare = air.snowShare;
     s.cloudCover = air.cloudCover;
     s.dust = air.dust;
-    s.salinity = altitude <= world.planet.seaLevel ? world.planet.salinity : 0.0;
+    s.salinity = (col.oceanConnected && altitude <= world.planet.seaLevel) ? world.planet.salinity : 0.0;
 
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;

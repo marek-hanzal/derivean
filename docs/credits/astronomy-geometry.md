@@ -236,3 +236,52 @@ Sutherland, I. E., Hodgman, G. W. (1974). Reentrant polygon clipping. *Communica
 Sobel, I., Feldman, G. (1968). A 3 × 3 isotropic gradient operator for image processing. Talk at the Stanford Artificial Intelligence Project; printed in Duda, R. O., Hart, P. E. (1973), *Pattern Classification and Scene Analysis*, Wiley, 271–272. ISBN 0-471-22361-1.
 - **Model:** the direction of a field's gradient from the 1-2-1 weighted differences over a cell's 3 × 3 block, here the elevation over a cube face's grid, so the angle of a shore against the grid lines is measured without the bias of a two-cell difference.
 - **Used in (S3b):** the shore-grain metric of `terra globe`, `@simulation/tool/GlobeRocks.cpp:52` (S3-design.md §11 test 12).
+
+### Hoffleit and Warren 1991: Yale Bright Star Catalogue (5th Revised Edition, BSC5)
+Hoffleit, D., Warren, W. H. Jr. (1991). *The Bright Star Catalogue, 5th Revised Edition (Preliminary Version)*. Astronomical Data Center, NSSDC/ADC, CDS V/50 (public domain).
+- **Data:** 9,096 real J2000 equatorial star positions (RA, Dec), apparent visual magnitudes $V$, and Johnson $B-V$ colour indices down to magnitude ~6.5.
+- **Used in:** `@game/src/sky/constant/bsc5Data.ts`, `@game/src/sky/fn/bsc5.ts`, `@game/src/sky/service/CelestialVault.ts`, `@game/src/map/service/GlobeSurface.ts`.
+- **Checked by:** `@game/test/nightSky.test.ts`.
+
+### Standish 1992: Approximate Positions of the Major Planets (JPL)
+Standish, E. M. (1992). *Keplerian Elements for Approximate Positions of the Major Planets* (Table 1, 1800–2050 AD, J2000 ecliptic). Jet Propulsion Laboratory, NASA.
+- **Model:** heliocentric Keplerian elements for Mercury through Neptune held fixed in deep time, solved in the same J2000 ecliptic frame as S2's Earth orbit.
+- **Used in:** `@simulation/src/astronomy/constant/NightSky.hpp`, `@simulation/src/astronomy/fn/NightSky.cpp`.
+- **Checked by:** `@simulation/test/NightSky.cpp`.
+
+### Mallama and Hilton 2018: visual magnitudes of the major planets
+Mallama, A., Hilton, J. L. (2018). Computing apparent planetary magnitudes for The Astronomical Almanac. *Astronomy and Computing* 25, 10–24. doi:10.1016/j.ascom.2018.08.002
+- **Model:** apparent visual magnitude $V$ from heliocentric distance $r$, geocentric distance $\Delta$, and phase angle polynomials for Mercury through Neptune.
+- **Used in:** `@simulation/src/astronomy/fn/NightSky.cpp` (`planetMagnitude`).
+- **Checked by:** `@simulation/test/NightSky.cpp`.
+
+### International Meteor Organization (IMO) Visual Meteor Shower Calendar
+International Meteor Organization (IMO). *Working List of Visual Meteor Showers* (Quadrantids, Lyrids, Eta Aquariids, Southern Delta Aquariids, Perseids, Draconids, Orionids, Taurids, Leonids, Geminids).
+- **Data:** peak J2000 solar longitudes, half-peak widths, J2000 radiants, zenithal hourly rates (ZHR), atmospheric entry speeds $v_\infty$, and population indices $r$.
+- **Used in:** `@simulation/src/astronomy/constant/NightSky.hpp`, `@simulation/src/astronomy/fn/NightSky.cpp`, `@game/src/sky/service/MeteorVault.ts`.
+- **Checked by:** `@simulation/test/NightSky.cpp`.
+
+### JPL Small-Body Database: periodic comet osculating elements
+NASA Jet Propulsion Laboratory Small-Body Database (1P/Halley, 2P/Encke, 109P/Swift–Tuttle, 17P/Holmes) and Barker's parabolic equation for statistical long-period comet arrivals, with the standard comet magnitude law $m = H_0 + 5\log_{10}\Delta + 2.5\,n\log_{10}r$.
+- **Used in:** `@simulation/src/astronomy/constant/NightSky.hpp`, `@simulation/src/astronomy/fn/NightSky.cpp`, `@game/src/sky/service/CometVault.ts`.
+- **Checked by:** `@simulation/test/NightSky.cpp`.
+
+### Bennett 1982: atmospheric refraction near the horizon
+Bennett, G. G. (1982). The calculation of astronomical refraction in marine navigation. *Journal of Navigation* 35(2), 255–259. doi:10.1017/S0373463300022037
+- **Model:** apparent altitude lift near the horizon (~0.57° at 0°), scaled exponentially with atmospheric density to zero in space.
+- **Used in:** `@game/src/sky/fn/starColor.ts` (`bennettRefractionRad`), `@game/src/sky/fn/skyLight.ts`.
+- **Checked by:** `@game/test/nightSky.test.ts`.
+
+### Ballesteros 2012: B−V colour index to effective blackbody temperature
+Ballesteros, F. J. (2012). New insights into black bodies. *EPL (Europhysics Letters)* 97(3), 34008. doi:10.1209/0295-5075/97/34008
+- **Model:** converts stellar and planetary Johnson $B-V$ colour indices into effective blackbody temperature and linear sRGB radiance.
+- **Used in:** `@game/src/sky/fn/starColor.ts` (`bvToLinearRgb`).
+- **Checked by:** `@game/test/nightSky.test.ts`.
+
+### Newell et al. 2007, 2009: OVATION Prime auroral precipitation & solar-wind coupling
+Newell, P. T., Sotirelis, T., Liou, K., Meng, C.-I., Rich, F. J. (2007). A nearly universal solar wind–magnetosphere coupling function inferred from 10 magnetospheric state variables. *Journal of Geophysical Research* 112, A01206. doi:10.1029/2006JA012015
+
+Newell, P. T., Sotirelis, T., Wing, S. (2009). Diffuse, monoenergetic, and broadband aurora: The global precipitation budget. *Journal of Geophysical Research* 114, A09207. doi:10.1029/2009JA014326
+- **Model:** solar-wind coupling $d\Phi_{\mathrm{MP}}/dt = v_{\mathrm{sw}}^{4/3} B_T^{2/3} \sin^{8/3}(\theta_c/2)$ driving geomagnetic storm index $K_p$, midnight-shifted auroral oval latitude/width, precipitating electron energy, and altitude-dependent $O(^1S)/O(^1D)/N_2$ emission curtains along dipole $L$-shells (modulated by deep-time atmospheric $O_2$ oxygenation).
+- **Used in:** `@simulation/src/astronomy/fn/Aurora.cpp`, `@game/src/sky/service/AuroraVault.ts`, `@game/src/map/fn/globeShader.ts`.
+- **Checked by:** `@simulation/test/NightSky.cpp`.

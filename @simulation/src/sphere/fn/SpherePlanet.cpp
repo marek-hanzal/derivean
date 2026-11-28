@@ -24,11 +24,27 @@ namespace {
 
 constexpr double StepYears = 50.0 * Myr;             // geological integration step from Hadean to target age
 constexpr double LiveStepThreshold = 1.0e5;          // yr accumulated in live play before geological update
-constexpr double EarthOceanVolume = 1.02e18;         // m³ finite global water inventory (~36-42% emergent land!)
+constexpr double EarthOceanVolume = 1.04e18;         // m³ finite global water inventory (~27-32% emergent land!)
 constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 constexpr double MatureSalinity = 35.0;              // kg/m³
 constexpr double SalinityTime = 1.5e9;               // yr
+
+int erosionPassesFor(double time) {
+    return std::clamp(int(time / (450.0 * Myr)), 1, 10);
+}
+
+void runFluvialErosion(SpherePlanet& planet) {
+    if (planet.surfaceWater <= 0.0) return;
+    // Compute initial climate first so Priority-Flood stream-power incision respects real rain shadows & oceans.
+    finalizeSphereClimate(planet);
+    const int passes = erosionPassesFor(planet.time);
+    for (int ep = 0; ep < passes; ++ep) {
+        erodeSphereSurface(planet, 45.0 * Myr);
+        updateSphereElevation(planet);
+        if (ep % 3 == 2 || ep + 1 == passes) solveSphereSeaLevel(planet);
+    }
+}
 
 void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Workers* workers) {
     planet.surfaceKelvin = coolingSurface(planet.time);
@@ -71,13 +87,7 @@ bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
     planet.mantle.dayHours = secondsPerDay / 3600.0;
     planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
     solveSphereSeaLevel(planet);
-    if (planet.surfaceWater > 0.0) {
-        for (int ep = 0; ep < 3; ++ep) {
-            erodeSphereSurface(planet, 45.0 * Myr);
-            updateSphereElevation(planet);
-        }
-        solveSphereSeaLevel(planet);
-    }
+    runFluvialErosion(planet);
     finalizeSphereClimate(planet);
     return true;
 }
@@ -108,6 +118,8 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.mantleTemp.assign(n, 0.0f);
     planet.basement.assign(n, Basement::Primordial);
     planet.elevation.assign(n, 0.0f);
+    planet.oceanMask.assign(n, 1.0f);
+    planet.macroGrad.assign(n, Vec3{});
     planet.crust.assign(n, 0.0f);
     planet.temperature.assign(n, 1800.0f);
     planet.precipitation.assign(n, 0.0f);
@@ -147,14 +159,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     rasterizeTectonicsToPlanet(planet, workers);
     updateSphereElevation(planet);
     solveSphereSeaLevel(planet);
-    if (planet.surfaceWater > 0.0) {
-        const int erosionPasses = std::clamp(int(time / (450.0 * Myr)), 1, 10);
-        for (int ep = 0; ep < erosionPasses; ++ep) {
-            erodeSphereSurface(planet, 45.0 * Myr);
-            updateSphereElevation(planet);
-            if (ep % 3 == 2 || ep + 1 == erosionPasses) solveSphereSeaLevel(planet);
-        }
-    }
+    runFluvialErosion(planet);
     finalizeSphereClimate(planet);
     return planet;
 }

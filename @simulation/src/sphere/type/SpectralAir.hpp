@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "sphere/type/StormCell.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -62,6 +63,10 @@ struct SpectralAir {
     std::vector<double> precipitation; // m/s
     std::vector<double> cloudCover;    // 0..1
     std::vector<double> dust;          // kg/m³
+
+    // Living Lagrangian mesoscale/synoptic storm vortices (hurricanes, comma cyclones, supercells).
+    std::vector<StormCell> storms;
+    uint64_t stormRng{};
 };
 
 inline int spectralMode(int truncation, int l, int m) {

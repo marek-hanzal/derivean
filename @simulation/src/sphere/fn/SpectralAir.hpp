@@ -4,7 +4,18 @@
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
+#include <cstdint>
+#include <vector>
+
 namespace derivean::sim {
+
+// Live global weather atlas (width = 256 lon, height = 256 = 128 top [cloud, precip, pressure, rh]
+// + 128 bottom [windEast, windNorth, temp, cyclonicVorticity]) for crisp hurricane eyes, comma fronts & supercells.
+constexpr int GlobalWeatherWidth = 256;
+constexpr int GlobalWeatherLatRows = 128;
+constexpr int GlobalWeatherHeight = GlobalWeatherLatRows * 2;
+
+std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air);
 
 // Initialises the spectral atmosphere from the evolved sphere planet (orography, land mask,
 // baseline zonal jets and climatological temperature/moisture).

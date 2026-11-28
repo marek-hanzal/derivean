@@ -15,9 +15,25 @@ double valueNoise3(uint64_t seed, double x, double y, double z);
 
 // Gradient noise in three dimensions (Perlin 2002: quintic fade, twelve edge gradients), for patterns
 // that live on the sphere or in the 3D material space: no lattice axis of a face, no seam. Values
-// about in [-1, 1]; fractalNoise3 sums octaves like fractalNoise.
+// about in [-1, 1]; fractalNoise3 sums orthonormal-rotated octaves (zero Cartesian axis alignment).
 double gradientNoise3(uint64_t seed, double x, double y, double z);
 double fractalNoise3(uint64_t seed, double x, double y, double z, int octaves, double gain = 0.5);
+
+// Exact orthonormal 3×3 rotation (det = +1) & its transpose for breaking cubic-lattice alignment
+// between multi-octave 3D noise layers while preserving exact analytic derivatives via R^T.
+void rotateNoise3(double& x, double& y, double& z);
+void unrotateNoise3(double& x, double& y, double& z);
+
+struct Noise3Grad {
+    double value{};
+    double dx{};
+    double dy{};
+    double dz{};
+};
+
+// Analytic value and partial derivatives (∂n/∂x, ∂n/∂y, ∂n/∂z) of Perlin 2002 3D gradient noise
+// computed in a single 8-corner hash pass (zero finite-difference overhead).
+Noise3Grad gradientNoise3Grad(uint64_t seed, double x, double y, double z);
 
 struct CellularSite {
     double nearest{}, second{};   // distances in lattice units

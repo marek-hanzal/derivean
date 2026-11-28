@@ -85,8 +85,8 @@ double evalRiftSignedDist(const RiftCut& cut, Vec3 u0) {
     const Vec3 uw{u0.x + wx, u0.y + wy, u0.z + wz};
 
     const double macro = (cut.bendAmp * 1.85) * gradientNoise3(s ^ 0x4444444ULL, uw.x * 1.9, uw.y * 1.9, uw.z * 1.9);
-    const double meso  = (cut.stepAmp * 2.25) * fractalNoise3(s ^ 0x5555555ULL, uw.x * 4.2, uw.y * 4.2, uw.z * 4.2, 3, 0.58);
-    const double micro = (cut.roughAmp * 1.15) * fractalNoise3(s ^ 0x9e3779b9ULL, uw.x * 9.5, uw.y * 9.5, uw.z * 9.5, 4, 0.56);
+    const double meso  = (cut.stepAmp * 2.25) * fractalNoise3(s ^ 0x5555555ULL, uw.x * 4.2, uw.y * 4.2, uw.z * 4.2, 2, 0.56);
+    const double micro = (cut.roughAmp * 1.05) * fractalNoise3(s ^ 0x9e3779b9ULL, uw.x * 8.6, uw.y * 8.6, uw.z * 8.6, 2, 0.54);
     const double base = std::asin(std::clamp(dot(u0, cut.axis), -1.0, 1.0)) - cut.offset;
     return cut.sign * (base - (macro + meso + micro));
 }
@@ -106,8 +106,11 @@ double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
             const double ry = lobe.radius / std::sqrt(lobe.aspect);
             effR = 1.0 / std::hypot(ca / rx, sa / ry);
         }
-        const double w = 0.38 * fractalNoise3(lobe.lobeSeed ^ 0xabcdULL, u0.x * 3.2, u0.y * 3.2, u0.z * 3.2, 3, 0.55);
-        const double jag = 0.145 * fractalNoise3(lobe.lobeSeed, u0.x * 5.5 + w, u0.y * 5.5 - w, u0.z * 5.5 + 0.6 * w, 6, 0.58);
+        // Independent 3-axis domain warp (eliminates single-scalar diagonal shear) capped below L6 Nyquist.
+        const double wx = 0.36 * fractalNoise3(lobe.lobeSeed ^ 0xabcdULL, u0.x * 3.1, u0.y * 3.1, u0.z * 3.1, 2, 0.54);
+        const double wy = 0.36 * fractalNoise3(lobe.lobeSeed ^ 0xbcdeULL, u0.x * 3.1 + 4.3, u0.y * 3.1 - 2.1, u0.z * 3.1 + 1.7, 2, 0.54);
+        const double wz = 0.36 * fractalNoise3(lobe.lobeSeed ^ 0xcdefULL, u0.x * 3.1 - 1.9, u0.y * 3.1 + 3.7, u0.z * 3.1 - 2.9, 2, 0.54);
+        const double jag = 0.145 * fractalNoise3(lobe.lobeSeed, u0.x * 5.2 + wx, u0.y * 5.2 + wy, u0.z * 5.2 + wz, 3, 0.56);
         const double lobeSd = effR + jag - d;
         sd = (sd < -3.0) ? lobeSd : smoothMax(sd, lobeSd, 0.050);
     }
@@ -137,6 +140,45 @@ double evalBlockBasin(const CrustBlock& block, Vec3 u0) {
         depth = std::max(depth, inside * inside * (3.0 - 2.0 * inside));
     }
     return depth;
+}
+
+double evalBlockSuture(const CrustBlock& block, Vec3 u0) {
+    // Traces curved intracontinental welding seams between distinct accreted craton terranes
+    // (Urals, Appalachians, Carpathians, Caledonides) where two separated lobes meet inside land.
+    double top1 = -10.0, top2 = -10.0;
+    Vec3 c1{}, c2{};
+    for (const CratonLobe& lobe : block.lobes) {
+        if (lobe.isBasin) continue;
+        const double d = std::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
+        if (d > lobe.radius * 1.65) continue;
+        const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
+        const double tLen = length(tang);
+        double effR = lobe.radius;
+        if (tLen > 1e-8) {
+            const double ca = dot(tang * (1.0 / tLen), lobe.majorAxis);
+            const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
+            const double rx = lobe.radius * std::sqrt(lobe.aspect);
+            const double ry = lobe.radius / std::sqrt(lobe.aspect);
+            effR = 1.0 / std::hypot(ca / rx, sa / ry);
+        }
+        const double jag = 0.065 * gradientNoise3(lobe.lobeSeed ^ 0x507eULL, u0.x * 7.5, u0.y * 7.5, u0.z * 7.5);
+        const double sd = effR + jag - d;
+        if (sd > top1) {
+            top2 = top1; c2 = c1;
+            top1 = sd; c1 = lobe.center;
+        } else if (sd > top2) {
+            top2 = sd; c2 = lobe.center;
+        }
+    }
+    if (top2 <= 0.005) return 0.0;
+    const double sep = std::acos(std::clamp(dot(c1, c2), -1.0, 1.0));
+    if (sep < 0.34) return 0.0;
+    const double widthVar = 0.018 + 0.014 * (0.5 + 0.5 * gradientNoise3(block.id * 0x9e37ULL ^ 0x507fULL, u0.x * 4.8, u0.y * 4.8, u0.z * 4.8));
+    const double alongMod = 0.22 + 0.78 * std::clamp(0.5 + 0.65 * gradientNoise3(block.id * 0x85ebULL ^ 0x5080ULL, u0.x * 5.6, u0.y * 5.6, u0.z * 5.6), 0.0, 1.0);
+    const double seam = std::exp(-std::pow((top1 - top2) / widthVar, 2.0)) * alongMod;
+    const double depthIn = std::clamp((top2 - 0.005) / 0.055, 0.0, 1.0);
+    const double sepW = std::clamp((sep - 0.34) / 0.16, 0.0, 1.0);
+    return seam * depthIn * depthIn * (3.0 - 2.0 * depthIn) * sepW;
 }
 
 } // namespace derivean::sim
