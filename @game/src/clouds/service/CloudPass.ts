@@ -371,6 +371,7 @@ export function createCloudPass(
   let diveBlur = 0;
   let emergeBlur = 0;
   let lastFinishMs = 0;
+  let lastFlashStrength = 0;
 
   function draw(renderer: WebGPURenderer, material: NodeMaterial, target: RenderTarget | null) {
     quad.material = material;
@@ -516,7 +517,13 @@ export function createCloudPass(
       }
       const moved = pastMoved.value.set(eye.x - lastEye.x, eye.y - lastEye.y, eye.z - lastEye.z, 0);
       lastEye.copy(eye);
-      persistence.value = frames === 0 ? 0 : Persistence;
+      // Drop temporal history cleanly when a lightning flash spikes or extinguishes so turning the camera
+      // never leaves stepped bright rectangles trailing across the viewport border!
+      const flashNow = cloudFlashPos.value.w;
+      const flashDelta = Math.abs(flashNow - lastFlashStrength);
+      lastFlashStrength = flashNow;
+      const flashDrop = flashDelta > 0.02 ? Math.min(1, flashDelta * 5.0) : 0;
+      persistence.value = frames === 0 ? 0 : Persistence * (1 - flashDrop);
       turned.copy(camera.matrixWorldInverse).setPosition(0, 0, 0);
       const lensNow = turned.premultiply(camera.projectionMatrix);
       pastClip.value.copy(frames === 0 ? lensNow : clip);

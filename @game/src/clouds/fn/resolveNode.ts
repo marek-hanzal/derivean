@@ -39,9 +39,12 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
       most = max(most, beside);
     }
   }
-  // One frame's march is noisy by design, so the bounds are generous: they are there to stop trails across the
-  // sky, not to chase single-frame dither noise during camera turns.
-  let slack = (most - least) * mix(0.75, 0.25, fast) + mix(0.06, 0.01, fast);
+  // Scale RGB slack with local cloud radiance so dark night skies never ghost bright lightning flash rectangles
+  // across viewport borders when turning the camera, while keeping transmittance (alpha) smooth!
+  let peakLum = max(max(most.r, max(most.g, most.b)), 0.004);
+  let baseSlack = mix(0.06, 0.01, fast);
+  let rgbSlack = peakLum * mix(0.08, 0.015, fast);
+  let slack = (most - least) * mix(0.75, 0.25, fast) + vec4f(rgbSlack, rgbSlack, rgbSlack, baseSlack);
   let before = clamp(textureSampleLevel(remembered, linear, past, 0.0), least - slack, most + slack);
   return mix(now, before, persistence);
 }
