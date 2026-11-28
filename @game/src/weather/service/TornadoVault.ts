@@ -22,6 +22,8 @@ export function createTornadoVault(parent: Object3D, sky: SkyNodes) {
   const basePos = uniform(new Vector3());
   const funnelMeta = uniform(new Vector4(BoundR, FunnelHeight, 0.075, 0));
   const spinMeta = uniform(new Vector4(0, 1, 0, 0.3));
+  // x = touchdown (0..1 condensation descent from wall cloud), y = ropeOut (0..1 late thinning/bend/dissipation), z = groundContact, w = 0
+  const lifeMeta = uniform(new Vector4(1, 0, 1, 0));
   // For marchNode: x = torRenderX, y = timeSec, z = torRenderZ, w = strength * spinSign
   const cloudVortex = uniform(new Vector4(0, 0, 0, 0));
 
@@ -46,7 +48,8 @@ export function createTornadoVault(parent: Object3D, sky: SkyNodes) {
   const yLocal = hEff.mul(FunnelHeight);
 
   // Match the exact flexing S-curve spine from tornadoMarch.ts so debris hugs the twisting funnel!
-  const bend = sin(hEff.mul(3.14159)).mul(float(0.28).add(hEff.mul(0.72)));
+  const ropeFlex = float(1.0).add(lifeMeta.y.mul(0.95));
+  const bend = sin(hEff.mul(3.14159)).mul(float(0.28).add(hEff.mul(0.72))).mul(ropeFlex);
   const sxD = sin(tSec.mul(0.42).add(hEff.mul(4.4))).mul(BoundR * 0.19).mul(bend);
   const szD = cos(tSec.mul(0.37).add(hEff.mul(3.9)).add(1.2)).mul(BoundR * 0.19).mul(bend);
   const orbitR = mix(funnelMeta.z.mul(BoundR).mul(1.35), float(BoundR * 0.42), pow(hEff, float(0.78)))
@@ -84,7 +87,7 @@ export function createTornadoVault(parent: Object3D, sky: SkyNodes) {
   const dLit = dCol.mul(sky.skyLight.mul(0.44).add(sky.sunLight.mul(0.35)).add(vec3(0.72, 0.86, 1.45).mul(spinMeta.z.mul(0.95))));
   debrisMat.colorNode = airFade(sky, dLit, positionWorld.sub(cameraPosition));
   const baseAlpha = vChunk.greaterThan(0.62).select(float(0.72), float(0.42));
-  debrisMat.opacityNode = dShape.mul(funnelMeta.w).mul(smoothstep(0.0, 0.03, dH)).mul(smoothstep(0.68, 0.35, dH)).mul(baseAlpha);
+  debrisMat.opacityNode = dShape.mul(funnelMeta.w).mul(lifeMeta.z).mul(smoothstep(0.0, 0.03, dH)).mul(smoothstep(0.68, 0.35, dH)).mul(baseAlpha);
 
   const debrisMesh = new Mesh(debrisGeom, debrisMat);
   debrisMesh.frustumCulled = false;
@@ -95,7 +98,7 @@ export function createTornadoVault(parent: Object3D, sky: SkyNodes) {
   const inv2R = sky.sphereRadius.value > 1000 ? 0.5 / sky.sphereRadius.value : 0;
 
   return {
-    nodes: { basePos, funnelMeta, spinMeta, cloudVortex },
+    nodes: { basePos, funnelMeta, spinMeta, lifeMeta, cloudVortex },
     update(
       storm: StormFrame | undefined,
       eye: Vector3,
@@ -105,8 +108,9 @@ export function createTornadoVault(parent: Object3D, sky: SkyNodes) {
       lightningFlash: number,
     ) {
       const strength = shown && storm ? storm.tornadoStrength : 0;
-      if (strength <= 0.02 || !storm) {
+      if (strength <= 0.015 || !storm) {
         funnelMeta.value.w = 0;
+        lifeMeta.value.set(0, 0, 0, 0);
         cloudVortex.value.w = 0;
         debrisMesh.visible = false;
         return;
@@ -118,19 +122,24 @@ export function createTornadoVault(parent: Object3D, sky: SkyNodes) {
       const distSq = dx * dx + dz * dz;
       if (distSq > 20000 * 20000) {
         funnelMeta.value.w = 0;
+        lifeMeta.value.set(0, 0, 0, 0);
         cloudVortex.value.w = 0;
         debrisMesh.visible = false;
         return;
       }
       const ry = (storm.tornadoPos[1] - origin.y) - distSq * inv2R - 10;
       const spinSign = storm.vorticity >= 0 ? 1 : -1;
+      const touchdown = storm.tornadoTouchdown ?? 1;
+      const ropeOut = storm.tornadoRopeOut ?? 0;
+      const groundContact = Math.max(0, Math.min(1, (touchdown - 0.55) / 0.40)) * Math.max(0, 1 - Math.max(0, (ropeOut - 0.20) / 0.65));
       basePos.value.set(rx, ry, rz);
       debrisMesh.position.set(rx, ry, rz);
       debrisMesh.updateMatrix();
-      funnelMeta.value.set(BoundR, FunnelHeight, Math.max(0.055, Math.min(0.14, storm.tornadoRadius / BoundR)), strength);
+      funnelMeta.value.set(BoundR, FunnelHeight, Math.max(0.032, Math.min(0.14, storm.tornadoRadius / BoundR)), strength);
       spinMeta.value.set(seconds, spinSign, lightningFlash, Math.max(0.28, storm.dustStorm));
+      lifeMeta.value.set(touchdown, ropeOut, groundContact, 0);
       cloudVortex.value.set(rx, seconds, rz, strength * spinSign);
-      debrisMesh.visible = true;
+      debrisMesh.visible = groundContact > 0.02;
     },
     dispose() {
       parent.remove(debrisMesh);

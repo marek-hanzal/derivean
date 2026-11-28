@@ -13,6 +13,7 @@ fn volumetricTornado(
   basePos: vec3f,
   funnelMeta: vec4f,
   spinMeta: vec4f,
+  lifeMeta: vec4f,
   sunDir: vec3f,
   sunLight: vec3f,
   skyLight: vec3f,
@@ -66,6 +67,13 @@ fn volumetricTornado(
   let spinSign = spinMeta.y;
   let flash = spinMeta.z;
   let dustShare = spinMeta.w;
+  let touchdown = clamp(lifeMeta.x, 0.0, 1.0);
+  let ropeOut = clamp(lifeMeta.y, 0.0, 1.0);
+  let groundContact = clamp(lifeMeta.z, 0.0, 1.0);
+  // Condensation tip descends from wall cloud (h ~ 0.72) down to ground (h = 0) during genesis,
+  // and retracts back up into the wall cloud during rope-out dissipation!
+  let hFloor = (1.0 - touchdown) * 0.72;
+  let ropeFlex = 1.0 + ropeOut * 0.95;
 
   var scattered = vec3f(0.0);
   var trans = 1.0;
@@ -76,23 +84,30 @@ fn volumetricTornado(
     let p = o + d * t;
     let h = clamp(p.y, 0.0, 1.0);
 
-    // Aggressive flexing S-curve spine + twisting mesocyclone precession.
-    let bend = sin(h * 3.14159) * (0.28 + 0.72 * h);
+    // Aggressive flexing S-curve spine + twisting mesocyclone precession (becomes wild & sinuous in rope-out stage!).
+    let bend = sin(h * 3.14159) * (0.28 + 0.72 * h) * ropeFlex;
     let sx = sin(timeSec * 0.42 + h * 4.4) * 0.19 * bend + cos(timeSec * 0.95 - h * 7.0) * 0.035 * bend;
     let sz = cos(timeSec * 0.37 + h * 3.9 + 1.2) * 0.19 * bend + sin(timeSec * 0.88 - h * 6.5) * 0.035 * bend;
     let rel = vec2f(p.x - sx, p.z - sz);
     let r = length(rel);
 
-    // Three fused supercell structures:
-    // 1. Wide boiling ground debris wedge (0..0.18 h)
-    // 2. Muscular twisting wedge/stovepipe trunk (0.0..0.68 h)
-    // 3. Massive brooding rotating mesocyclone wall-cloud collar (0.58..1.0 h, flaring to ~430 m!)
-    let debrisSkirt = exp(-h * 9.0) * 0.34;
-    let trunkProfile = mix(tipNorm, 0.25, pow(h, 0.65));
+    // Three fused supercell structures driven smoothly by real lifecycle stages:
+    // 1. Wide boiling ground debris wedge (erupts at touchdown, settles down during rope-out)
+    // 2. Muscular twisting wedge/stovepipe trunk (descends from cloud base, thins into a rope when dying!)
+    // 3. Massive brooding rotating mesocyclone wall-cloud collar (lowers first at genesis, fades last at death!)
+    let debrisSkirt = exp(-h * 9.0) * 0.34 * groundContact;
+    let trunkThin = mix(1.0, 0.30, ropeOut);
+    let trunkProfile = mix(tipNorm, 0.25 * trunkThin, pow(h, 0.65));
     let wallCollar = pow(smoothstep(0.54, 0.96, h), 1.35) * 0.68;
     let outerR = trunkProfile + debrisSkirt + wallCollar;
 
-    if (r < outerR * 1.42) {
+    // Vertical visibility mask: wall cloud aloft is visible from genesis; trunk & ground debris follow touchdown!
+    let collarMask = smoothstep(0.50, 0.72, h);
+    let funnelMask = smoothstep(hFloor - 0.06, hFloor + 0.09, h);
+    let skirtMask = exp(-h * 6.5) * groundContact;
+    let stageMask = max(collarMask, max(funnelMask * mix(1.0, 0.42, ropeOut * ropeOut), skirtMask));
+
+    if (stageMask > 0.01 && r < outerR * 1.42) {
       let phi = atan2(rel.y, rel.x);
       // Violent cyclonic helical rotation (faster near tight core, massive brooding roll in upper wall cloud).
       let twistSpeed = mix(4.8, 1.4, smoothstep(0.0, 0.85, h));
@@ -115,7 +130,7 @@ fn volumetricTornado(
       let coreMass = 0.78 + 0.22 * smoothstep(0.0, turbR * 0.40, r);
       let topBlend = 1.0 - smoothstep(0.90, 1.0, h);
       let softContact = smoothstep(0.0, 14.0, sceneDist - t);
-      let dens = radial * coreMass * topBlend * softContact * (0.52 + 0.85 * n1.g + 0.35 * n2.r) * strength;
+      let dens = radial * coreMass * topBlend * softContact * stageMask * (0.52 + 0.85 * n1.g + 0.35 * n2.r) * strength;
 
       if (dens > 0.004) {
         // High optical extinction makes the tornado look heavy, opaque, violent & threatening!

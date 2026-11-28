@@ -161,8 +161,10 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
             driftX += (wx / wSpd) * push;
             driftZ += (wz / wSpd) * push;
         }
-        // Tornado vortex: inward radial suction + violent cyclonic swirl + vertical updraft that rips you off the ground!
-        if (st.tornadoStrength > 0.12) {
+        // Tornado vortex: inward radial suction + violent cyclonic swirl + vertical updraft once funnel touches down!
+        const double torGround = st.tornadoStrength * std::clamp((st.tornadoTouchdown - 0.50) / 0.45, 0.0, 1.0)
+            * (1.0 - 0.70 * st.tornadoRopeOut);
+        if (torGround > 0.08) {
             const double dx = st.tornadoPos[0] - feet[0];
             const double dz = st.tornadoPos[2] - feet[2];
             const double dist = std::hypot(dx, dz);
@@ -172,7 +174,7 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
                 const double rWall = std::max(st.tornadoRadius * 1.6, 28.0);
                 // Rankine vortex radial profile: rises steeply toward funnel wall, remains violent inside core.
                 const double swirlProfile = dist >= rWall ? (rWall / dist) : (dist / rWall);
-                const double pullProfile = rNorm * rNorm * st.tornadoStrength;
+                const double pullProfile = rNorm * rNorm * torGround;
                 const double invD = 1.0 / dist;
                 const double rx = dx * invD;
                 const double rz = dz * invD;
@@ -181,14 +183,14 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
                 const double tx = spin * rz;
                 const double tz = -spin * rx;
                 const double suction = pullProfile * 15.0 * (dist > rWall * 0.45 ? 1.0 : 0.25);
-                const double tangential = std::min(1.0, swirlProfile * 1.35) * rNorm * st.tornadoStrength * 22.0;
+                const double tangential = std::min(1.0, swirlProfile * 1.35) * rNorm * torGround * 22.0;
                 driftX += rx * suction + tx * tangential;
                 driftZ += rz * suction + tz * tangential;
                 // Vertical updraft inside r < 145 m lifts player cleanly off the ground up to ~175 m AGL.
                 const double agl = footing.ground ? std::max(0.0, feet[1] - *footing.ground) : 0.0;
                 const double heightCap = std::clamp((185.0 - agl) / 70.0, 0.0, 1.0);
                 const double coreUp = std::clamp((145.0 - dist) / 105.0, 0.0, 1.0);
-                liftAcc = coreUp * coreUp * st.tornadoStrength * 26.0 * heightCap;
+                liftAcc = coreUp * coreUp * torGround * 26.0 * heightCap;
             }
         }
         move.externalDrift = {float(driftX), 0.0f, float(driftZ)};

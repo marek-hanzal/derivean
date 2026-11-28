@@ -222,6 +222,8 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     storm["tornadoStrength"] = st.tornadoStrength;
     storm["tornadoPos"] = numbers(env, st.tornadoPos);
     storm["tornadoRadius"] = st.tornadoRadius;
+    storm["tornadoTouchdown"] = st.tornadoTouchdown;
+    storm["tornadoRopeOut"] = st.tornadoRopeOut;
     output["storm"] = storm;
 }
 

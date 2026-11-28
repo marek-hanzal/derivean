@@ -95,9 +95,11 @@ export function createCloudPass(
   const fallbackBase = uniform(new Vector3());
   const fallbackMeta = uniform(new Vector4(460, 1750, 0.08, 0));
   const fallbackSpin = uniform(new Vector4(0, 1, 0, 0));
+  const fallbackLife = uniform(new Vector4(1, 0, 1, 0));
   const torBase = tornado ? tornado.basePos : fallbackBase;
   const torMeta = tornado ? tornado.funnelMeta : fallbackMeta;
   const torSpin = tornado ? tornado.spinMeta : fallbackSpin;
+  const torLife = tornado ? tornado.lifeMeta : fallbackLife;
   const torVortex = tornado ? tornado.cloudVortex : fallbackVortex;
 
   const sceneNode = texture(scene.texture);
@@ -276,6 +278,7 @@ export function createCloudPass(
       basePos: torBase,
       funnelMeta: torMeta,
       spinMeta: torSpin,
+      lifeMeta: torLife,
       sunDir: sky.sunDirection,
       sunLight: sky.sunLight,
       skyLight: sky.skyLight,

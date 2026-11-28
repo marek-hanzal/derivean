@@ -179,9 +179,11 @@ struct StormFrame {
     double dustStorm{};        // 0..1 physical desert dust/sandstorm intensity
     double lightningRate{};    // 0..1 convective electrical flash rate
     double hurricaneWind{};    // 0..1 hurricane eyewall fury (drops to 0 in calm eye)
-    double tornadoStrength{};  // 0..1 visible 3D tornado funnel intensity
-    Position tornadoPos{};     // world ENU metres of funnel ground contact
-    double tornadoRadius{20.0};// m funnel base radius
+    double tornadoStrength{};   // 0..1 visible 3D tornado funnel & wall-cloud intensity
+    Position tornadoPos{};      // world ENU metres of funnel ground contact
+    double tornadoRadius{20.0}; // m funnel base radius
+    double tornadoTouchdown{};  // 0..1 condensation descent from wall cloud (0) to ground touchdown (1)
+    double tornadoRopeOut{};    // 0..1 late-stage sinuous thinning & upward dissipation (rope-out death)
 };
 
 struct Frame {

@@ -319,6 +319,8 @@ export interface StormFrame {
   tornadoStrength: number;
   tornadoPos: Point;
   tornadoRadius: number;
+  tornadoTouchdown?: number;
+  tornadoRopeOut?: number;
 }
 
 export interface Frame {
