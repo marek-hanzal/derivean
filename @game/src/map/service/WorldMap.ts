@@ -2,7 +2,7 @@
 // single-click S² teleport, clean menu preview vs full 7-lens terrain/weather inspector, fixed-height telemetry
 // readout, central geodesic scale bar, and WebGPU globe surface lifecycle. Mode transitions are owned by index.ts.
 /// <reference types="@webgpu/types" />
-import type { Frame, GlobalWeatherMap, Point, WorldInfo } from "../../../contract/GameBridge";
+import type { Frame, GlobalStormMarker, GlobalWeatherMap, Point, WorldInfo } from "../../../contract/GameBridge";
 import { readClock } from "../../calendar/fn/readClock";
 import type { Pilot } from "../../control/type/Pilot";
 import { worldName } from "../../hud/fn/worldName";
@@ -90,6 +90,7 @@ function sampleGlobalWeather(gw: GlobalWeatherMap, lat: number, lon: number) {
   const precipNorm = gw.data[top + 1] / 255;
   const precipMmH = precipNorm * precipNorm * 24;
   const presHpa = Math.round(930 + (gw.data[top + 2] / 255) * 120);
+  const rhPct = Math.round((gw.data[top + 3] / 255) * 100);
   const windE = ((gw.data[bot + 0] / 255) - 0.5) * 130;
   const windN = ((gw.data[bot + 1] / 255) - 0.5) * 130;
   const speed = Math.hypot(windE, windN);
@@ -101,7 +102,55 @@ function sampleGlobalWeather(gw: GlobalWeatherMap, lat: number, lon: number) {
     : presHpa <= 1005 ? "L"
     : presHpa >= 1020 ? "H"
     : "M";
-  return { cloudPct, precipMmH, presHpa, speed, dir, system };
+  return { cloudPct, precipMmH, presHpa, rhPct, speed, dir, system };
+}
+
+// Summarizes live local weather phenomena & potential (storms, tornados, rainbows, dust, fog) at any point on the globe.
+function weatherOutlook(
+  gw: GlobalWeatherMap,
+  dir: Point,
+  sunEcef: Point,
+  radius: number,
+  w: NonNullable<ReturnType<typeof sampleGlobalWeather>>,
+  tempC: number,
+  isOcean: boolean,
+): string {
+  const storms = gw.storms ?? [];
+  let nearest: GlobalStormMarker | undefined;
+  let nearestDistKm = 1e9;
+  for (const s of storms) {
+    const km = greatCircleKm(dir, s.center, radius);
+    if (km < s.radiusOuterKm * 1.1 && km < nearestDistKm) {
+      nearestDistKm = km;
+      nearest = s;
+    }
+  }
+  if (nearest) {
+    if (nearest.kind === 1) {
+      if (nearestDistKm < nearest.radiusMaxKm * 0.34) return "Calm Hurricane Eye";
+      if (nearestDistKm < nearest.radiusMaxKm * 1.8) return "Hurricane Eyewall · lightning";
+      return "Hurricane outer bands";
+    }
+    if (nearest.kind === 3 && nearestDistKm < nearest.radiusOuterKm * 0.92) {
+      return "Supercell · Tornado & lightning";
+    }
+  }
+  const sunElev = dir[0] * sunEcef[0] + dir[1] * sunEcef[1] + dir[2] * sunEcef[2];
+  const aridLand = !isOcean && tempC > 2 && w.rhPct < 48 && w.precipMmH < 0.3;
+  if (aridLand && w.speed >= 4.2) return w.speed >= 7.5 ? "Dust / Sandstorm (Haboob)" : "Blowing desert dust";
+  if (w.precipMmH >= 0.25 && tempC <= 0.5) return w.speed >= 10 ? "Blizzard / Snow squall" : "Snowfall";
+  if (w.precipMmH >= 5.5 && tempC > 2) return "Thunderstorm · lightning";
+  if (w.precipMmH >= 0.2 && sunElev > 0.02 && sunElev < 0.78 && w.cloudPct < 82) {
+    return "Sun shower · Rainbow likely";
+  }
+  if (w.precipMmH >= 1.8) return "Steady rain";
+  if (w.precipMmH >= 0.2) return "Light showers";
+  if (!isOcean && w.rhPct >= 84 && w.speed < 5.5 && sunElev < 0.28) return "Valley fog / mist likely";
+  if (w.presHpa <= 1004 && w.cloudPct >= 62) return "Front · rain building";
+  if (w.speed >= 12) return "Strong gale winds";
+  if (w.cloudPct >= 75) return "Overcast";
+  if (w.cloudPct >= 30) return "Partly cloudy";
+  return "Clear & calm";
 }
 
 function sunInEcef(frame: Frame): Point {
@@ -248,6 +297,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
     let crustTxt = "—";
     let skyTxt = "—";
     let windTxt = "—";
+    let outlookTxt = "—";
     let surfTxt = "—";
     if (sample) {
       if (hasOcean) {
@@ -269,7 +319,8 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
         const w = sampleGlobalWeather(globalWeather, lat, lon);
         if (w) {
           skyTxt = `${w.presHpa} hPa (${w.system}) · ${w.cloudPct}%`;
-          windTxt = `${Math.round(w.speed)} m/s ${w.dir} · ${w.precipMmH >= 0.15 ? `${w.precipMmH.toFixed(1)} mm/h` : "dry"}`;
+          windTxt = `${Math.round(w.speed)} m/s ${w.dir} · ${w.precipMmH >= 0.15 ? `${w.precipMmH.toFixed(1)} mm/h` : `${w.rhPct}% RH`}`;
+          outlookTxt = weatherOutlook(globalWeather, dir, sunInEcef(frame), sphere.radius, w, sample.tempC, sample.isOcean);
         }
       }
       surfTxt = shortBiome(sample.biome);
@@ -290,6 +341,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
       ["Crust", crustTxt],
       ["Live Sky", skyTxt],
       ["Wind", windTxt],
+      ["Outlook", outlookTxt],
       ["Surface", surfTxt],
       [hitDir ? "Distance" : "Mode", distTxt],
     ];
@@ -511,6 +563,40 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
           }
         }
         chrome.player.style.transform = `translate(${marker.x.toFixed(1)}px, ${marker.y.toFixed(1)}px) rotate(${heading.toFixed(3)}rad)`;
+      }
+
+      // Project live Hurricane / Supercell Tornado / Storm pins directly onto the globe in Weather/Radar lens!
+      const stormPins = chrome.storms;
+      const showStorms = mode === "map" && lens === 6 && globalWeather?.storms && globalWeather.storms.length > 0;
+      if (!showStorms) {
+        if (stormPins.childElementCount > 0) stormPins.replaceChildren();
+      } else {
+        const active = globalWeather!.storms!.filter((s) => s.kind !== 2 || s.intensity >= 0.42);
+        while (stormPins.childElementCount < active.length) {
+          const el = document.createElement("span");
+          el.className = "map-storm-pin";
+          stormPins.appendChild(el);
+        }
+        while (stormPins.childElementCount > active.length) {
+          stormPins.lastElementChild?.remove();
+        }
+        for (let i = 0; i < active.length; i++) {
+          const s = active[i];
+          const el = stormPins.children[i] as HTMLElement;
+          const proj = projectToScreen(view, extent, s.center);
+          if (!proj.visible) {
+            el.style.visibility = "hidden";
+            continue;
+          }
+          el.style.visibility = "visible";
+          el.dataset.kind = String(s.kind);
+          el.textContent = s.kind === 1
+            ? `HURR · ${Math.round(s.maxWind)} m/s`
+            : s.kind === 3
+              ? "TORNADO"
+              : "STORM";
+          el.style.transform = `translate(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px) translate(-50%, -50%)`;
+        }
       }
 
       if (mode === "map" && time - texted >= TextMs) {

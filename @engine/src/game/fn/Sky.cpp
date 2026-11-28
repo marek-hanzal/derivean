@@ -60,14 +60,30 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         game.cloudsEpoch = game.anchorEpoch;
     }
 
-    // Only repack and transmit the 65 KB global weather atlas when the T42 atmosphere actually stepped (or on boot).
+    // Only repack and transmit the 65 KB global weather atlas + active storm pins when the T42 atmosphere stepped.
     const double airTime = game.nature.sphere.air.timeSeconds;
     if (airTime != game.weatherMapAirTime) {
-        frame.globalWeather = {
+        GlobalWeatherMap gw{
             sim::GlobalWeatherWidth,
             sim::GlobalWeatherHeight,
             sim::packGlobalWeatherMap(game.nature.sphere.air),
+            {},
         };
+        gw.storms.reserve(game.nature.sphere.air.storms.size());
+        for (const auto& sc : game.nature.sphere.air.storms) {
+            if (sc.intensity < 0.18) continue;
+            const int kind = sc.kind == sim::StormKind::Hurricane ? 1
+                           : sc.kind == sim::StormKind::Extratropical ? 2 : 3;
+            gw.storms.push_back({
+                kind,
+                {sc.center.x, sc.center.y, sc.center.z},
+                sc.intensity,
+                sc.radiusMax * 0.001,
+                sc.radiusOuter * 0.001,
+                sc.maxWind,
+            });
+        }
+        frame.globalWeather = std::move(gw);
         game.weatherMapAirTime = airTime;
     }
 

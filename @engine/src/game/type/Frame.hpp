@@ -148,10 +148,20 @@ struct CloudProjection {
     std::vector<float> snowpack;
 };
 
+struct GlobalStormMarker {
+    int kind{};              // 1 = Hurricane, 2 = Extratropical cyclone, 3 = Supercell / Tornado
+    Position center{};       // unit ECEF direction on sphere
+    double intensity{};      // 0..1
+    double radiusMaxKm{};    // eyewall / core radius (km)
+    double radiusOuterKm{};  // outer influence radius (km)
+    double maxWind{};        // m/s peak storm wind
+};
+
 struct GlobalWeatherMap {
     int width{};
     int height{};
     std::vector<uint8_t> data;
+    std::vector<GlobalStormMarker> storms;
 };
 
 struct CubeLevelView {

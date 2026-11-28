@@ -8,6 +8,7 @@ const LensButtonsMarkup = GlobeLenses.map((lens) => (
 const Markup = `
   <div class="map-viewport" data-map="viewport">
     <canvas class="map-chart" aria-label="3D planet globe map"></canvas>
+    <div class="map-storms map-only" data-map="storms" aria-hidden="true"></div>
     <svg class="map-player" viewBox="-17 -17 34 34" aria-hidden="true"><circle r="14"/><path d="M0 -10.5 L7.5 9 L0 4.5 L-7.5 9 Z"/></svg>
     <div class="map-scale map-only" data-map="scale" aria-hidden="true">
       <div class="map-scale-bar" data-map="scaleBar">
@@ -75,6 +76,7 @@ export function buildMapChrome(root: HTMLElement) {
   return {
     viewport: part("viewport"),
     canvas: select<HTMLCanvasElement>(root, ".map-chart"),
+    storms: part("storms"),
     player: select(root, ".map-player"),
     world: part("world"),
     date: part("date"),

@@ -85,6 +85,16 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
         gw["width"] = frame.globalWeather->width;
         gw["height"] = frame.globalWeather->height;
         gw["data"] = packed(env, frame.globalWeather->data);
+        gw["storms"] = project(env, frame.globalWeather->storms, [](Napi::Env env, const GlobalStormMarker& s) {
+            auto obj = Napi::Object::New(env);
+            obj["kind"] = s.kind;
+            obj["center"] = numbers(env, s.center);
+            obj["intensity"] = s.intensity;
+            obj["radiusMaxKm"] = s.radiusMaxKm;
+            obj["radiusOuterKm"] = s.radiusOuterKm;
+            obj["maxWind"] = s.maxWind;
+            return obj;
+        });
         output["globalWeather"] = gw;
     } else {
         output["globalWeather"] = env.Null();

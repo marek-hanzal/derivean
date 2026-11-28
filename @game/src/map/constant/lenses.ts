@@ -62,9 +62,9 @@ export const GlobeLenses: readonly GlobeLensSpec[] = [
   {
     id: 6,
     key: "7",
-    label: "Weather / Wind",
-    hint: "Live clouds, isobars (4 hPa), rain fronts & animated wind streams",
-    gradient: "linear-gradient(90deg, #3c227a 0%, #1d5aa8 22%, #e6b85c 44%, #e8f1fa 70%, #24d6ff 86%, #ff3ca6 100%)",
-    ticks: ["Low / Cyclone", "Clear High", "Clouds / Storm"],
+    label: "Weather / Radar",
+    hint: "Live Doppler rain/storm radar, lightning, dust storms, wind streams & active HURR / TORNADO / STORM pins",
+    gradient: "linear-gradient(90deg, #1d5aa8 0%, #24d6ff 20%, #3de86b 38%, #ffc724 56%, #ff33ad 76%, #dc802e 100%)",
+    ticks: ["Drizzle / Rain", "Thunderstorm", "Dust / Storm"],
   },
 ];

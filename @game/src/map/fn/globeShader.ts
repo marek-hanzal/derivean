@@ -473,14 +473,25 @@ fn rotOctave(p: vec3f) -> vec3f {
     let cloudLit = srgbToLin(vec3f(0.92, 0.95, 0.99));
     col = mix(col, cloudLit, cloudMask * 0.84);
 
-    // Active precipitation / storm radar cores (cyan -> yellow -> magenta).
-    let rainCore = smoothstep(0.14, 0.85, wPrecip);
-    let radarCol = mix(
-      srgbToLin(vec3f(0.14, 0.84, 1.0)),
-      mix(srgbToLin(vec3f(1.0, 0.88, 0.20)), srgbToLin(vec3f(1.0, 0.24, 0.65)), smoothstep(0.45, 0.92, wPrecip)),
-      smoothstep(0.20, 0.68, wPrecip)
-    );
-    col = mix(col, radarCol, rainCore * 0.82);
+    // Active Doppler rain & thunderstorm radar reflectivity (cyan drizzle -> green rain -> amber/magenta thunderheads)
+    // plus pulsing electric-white lightning glint on severe convective cores & warm ochre desert dust plumes!
+    let wRh = wTop.a;
+    let dustRadar = (1.0 - isWater) * smoothstep(0.52, 0.28, wRh) * smoothstep(3.4, 9.5, wSpd) * smoothstep(2.0, 12.0, tempC) * (1.0 - smoothstep(0.05, 0.25, wPrecip));
+    col = mix(col, srgbToLin(vec3f(0.86, 0.50, 0.18)), dustRadar * 0.65);
+
+    let rainCore = smoothstep(0.08, 0.82, wPrecip);
+    let rDrizzle = srgbToLin(vec3f(0.14, 0.84, 1.00));
+    let rSteady  = srgbToLin(vec3f(0.24, 0.92, 0.42));
+    let rHeavy   = srgbToLin(vec3f(1.00, 0.78, 0.14));
+    let rStorm   = srgbToLin(vec3f(1.00, 0.20, 0.68));
+    var radarCol = mix(rDrizzle, rSteady, smoothstep(0.10, 0.32, wPrecip));
+    radarCol = mix(radarCol, rHeavy, smoothstep(0.32, 0.58, wPrecip));
+    radarCol = mix(radarCol, rStorm, smoothstep(0.58, 0.88, wPrecip));
+    col = mix(col, radarCol, rainCore * 0.88);
+
+    // Subtle crackling electric-white lightning shimmer inside active convective thunderstorm cores.
+    let stormCore = smoothstep(0.40, 0.78, wPrecip) * smoothstep(4.0, 16.0, tempC);
+    let boltSpark = pow(max(noise3(sphereN * 36.0 + vec3f(floor(u.auroraParams.w * 4.0) * 1.37)), 0.0), 6.0) * stormCore;
 
     // Fine high-aspect-ratio 11-tap dual-phase spherical LIC wind filaments (~5:1 slender streaks, zero polka dots,
     // separate per-phase ridge extraction so contrast stays constant across phase cross-fade).
@@ -507,7 +518,9 @@ fn rotOctave(p: vec3f) -> vec3f {
     let isoCol = mix(vec3f(0.42, 0.72, 1.0), vec3f(1.0, 0.80, 0.42), highW);
     diagEmissive += isoCol * isobarLine * 0.22 * (0.45 + 0.55 * dayMask);
     diagEmissive += vec3f(0.55, 0.92, 1.0) * windVis * (0.45 + 0.55 * dayMask);
-    diagEmissive += radarCol * rainCore * 0.28 * (0.45 + 0.55 * dayMask);
+    diagEmissive += radarCol * rainCore * 0.36 * (0.45 + 0.55 * dayMask);
+    diagEmissive += vec3f(0.95, 0.62, 0.22) * dustRadar * 0.24 * (0.45 + 0.55 * dayMask);
+    diagEmissive += vec3f(0.85, 0.92, 1.0) * boltSpark * 1.4;
   }
 
   // Incandescent Hadean magma ONLY on non-submerged volcanic crust (Natural lens or Hadean world).

@@ -405,10 +405,21 @@ export interface Frame {
   globalWeather?: GlobalWeatherMap | null;
 }
 
+export interface GlobalStormMarker {
+  // 1 = Hurricane, 2 = Extratropical cyclone, 3 = Supercell / Tornado.
+  kind: number;
+  center: Point;
+  intensity: number;
+  radiusMaxKm: number;
+  radiusOuterKm: number;
+  maxWind: number;
+}
+
 export interface GlobalWeatherMap {
   width: number;
   height: number;
   data: Uint8Array;
+  storms?: GlobalStormMarker[];
 }
 
 // The clouds of the whole planet on the weather grid. Entry z * cells + x of every array belongs to the column
