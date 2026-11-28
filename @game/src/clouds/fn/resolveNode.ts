@@ -6,7 +6,7 @@ import { wgslFn } from "three/tsl";
 // disocclusion halos along terrain/sky cliff silhouettes or adding grain to open-sky cumulus clouds.
 export const resolveNode = wgslFn(`
 fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembered: texture_2d<f32>, linear: sampler,
-    halfDepthTex: texture_2d<f32>, halfSize: vec2f,
+    halfDepthTex: texture_2d<f32>, halfSize: vec2f, fullSize: vec2f,
     pastClip: mat4x4f, pastMoved: vec4f, eye: vec3f, datum: f32, range0: vec4f, range1: vec4f, range2: vec4f,
     texel: vec2f, persistence: f32) -> vec4f {
   let now = textureSampleLevel(marched, linear, at, 0.0);
@@ -24,9 +24,14 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   let turned = pastClip * vec4f(direction * reach, 1.0);
   let clip = turned + pastMoved;
   let past = vec2f(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
-  let found = clip.w > 0.0 && all(past > vec2f(0.0)) && all(past < vec2f(1.0));
+  // Map reprojected full-res UV (where half-res texel h owns full-res pixel 2*h + 0.5) back into
+  // half-res texel-center UV space so stationary reprojection has zero -0.25 texel drift (DREV-042).
+  let pastHalfCoord = (past * fullSize - vec2f(0.5)) * 0.5;
+  let pastTex = (pastHalfCoord + vec2f(0.5)) / halfSize;
+  let found = clip.w > 0.0 && all(past > vec2f(0.0)) && all(past < vec2f(1.0))
+      && all(pastTex > vec2f(0.0)) && all(pastTex < vec2f(1.0));
   if (!found || persistence <= 0.0) { return now; }
-  let rawBefore = textureSampleLevel(remembered, linear, past, 0.0);
+  let rawBefore = textureSampleLevel(remembered, linear, pastTex, 0.0);
   // Zero-loss early-out on clear sky & foreground terrain pixels where both current & previous frames have zero cloud
   // (skips 10 half-res R32F loads + 8 marched loads + 10 log2 calls on ~40-60% of half-res pixels!).
   if (now.a > 0.9995 && rawBefore.a > 0.9995
@@ -63,7 +68,7 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
     }
   }
 
-  let zPast = textureLoad(halfDepthTex, clamp(vec2i(floor(past * halfSize)), vec2i(0), maxHalf), 0).x;
+  let zPast = textureLoad(halfDepthTex, clamp(vec2i(round(pastHalfCoord)), vec2i(0), maxHalf), 0).x;
   let crossedDepth = abs(log2(max(zPast, 0.1)) - logNow) > 0.35;
 
   // Scale RGB slack with local cloud radiance so dark night skies never ghost bright lightning flash rectangles

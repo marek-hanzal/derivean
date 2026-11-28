@@ -19,7 +19,7 @@ See [hydrology](hydrology.md#budyko-1974-the-mean-water-balance); used by the la
 ### Barnes, Lehman and Mulla 2014: priority flood
 Barnes, R., Lehman, C., Mulla, D. (2014). Priority-flood: an optimal depression-filling and watershed-labeling algorithm for digital elevation models. *Computers & Geosciences* 62, 117–127. doi:10.1016/j.cageo.2013.04.024
 - **Model:** cells taken in rising order of water level from the open rim, so every depression fills to its spill point and drains to its outlet; the bucket queue of the integer case.
-- **Used in:** `@simulation/src/landscape/fn/Flood.cpp:11`, `@simulation/src/landscape/fn/Drainage.cpp:58`, `@simulation/src/landscape/fn/TrunkFlow.hpp:19`; `docs/simulation.md:71`.
+- **Used in:** `@simulation/src/landscape/fn/Flood.cpp:11`, `@simulation/src/landscape/fn/Drainage.cpp:58`, `@simulation/src/landscape/fn/TrunkFlow.hpp:19`, `@simulation/src/sphere/fn/SphereSurface.cpp:344`; `docs/simulation.md:71`.
 - **Note:** the code names the method but cites no paper; this is the standard reference for it, added here, not a source the code's author named.
 
 ### Stream-power incision

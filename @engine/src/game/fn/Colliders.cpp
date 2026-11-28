@@ -21,9 +21,10 @@ void collectShapes(Game& game) {
         if (pending == queue.pending.end() || pending->second != result.ticket) continue;
         queue.pending.erase(pending);
         if (game.terrain.contains(result.key) || !game.world.chunks.contains(result.key)) continue;
-        if (!result.shape) continue;
-        const JPH::BodyID body = game.physics.addTerrain(result.shape, chunkBounds(result.key).min);
-        if (!body.IsInvalid()) game.terrain.emplace(result.key, body);
+        // Record settled chunks even when liquid-only (null Jolt shape) so awaitsGround()
+        // and streamColliders() treat them as settled instead of deadlocking or rebuilding (DREV-039).
+        const JPH::BodyID body = result.shape ? game.physics.addTerrain(result.shape, chunkBounds(result.key).min) : JPH::BodyID{};
+        game.terrain.emplace(result.key, body);
     }
 }
 
@@ -55,7 +56,7 @@ void streamColliders(Game& game) {
 
     for (auto it = game.terrain.begin(); it != game.terrain.end();) {
         if (game.dirtyColliders.contains(it->first) || !game.world.chunks.contains(it->first) || !within(centers, it->first, CollisionRadius)) {
-            game.physics.removeBody(it->second);
+            if (!it->second.IsInvalid()) game.physics.removeBody(it->second);
             it = game.terrain.erase(it);
         } else {
             ++it;
@@ -76,7 +77,7 @@ void streamColliders(Game& game) {
                     const bool background = !game.dirtyColliders.contains(key) && !within(debris, key, DebrisUrgency);
                     if (!background) {
                         const JPH::BodyID body = game.physics.addTerrain(sampleWorld(game.world, chunkBounds(key)));
-                        if (!body.IsInvalid()) game.terrain.emplace(key, body);
+                        game.terrain.emplace(key, body);
                     } else if (!game.colliders.pending.contains(key)) requestShape(game, key);
                 }
     game.dirtyColliders.clear();

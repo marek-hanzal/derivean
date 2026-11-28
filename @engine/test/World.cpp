@@ -135,6 +135,19 @@ void weakBearingFails() {
     expect(detached.pieces.size() == 1 && detached.pieces.front().mass > 100,
            "A leaf cannot support the slab after its timber brace is cut");
     expect(materialAt(world, {0, 6, 0}) == Material::Air, "Detached rock remained in the terrain");
+
+    // Multi-seed cut on opposite ends of a >256-voxel closed-world slab must not fracture the slab (DREV-037).
+    VoxelWorld slab;
+    fillBox(slab, {{-40, 0, -2}, {41, 1, 3}}, Material::Basalt);
+    std::vector<Cell> multiCut;
+    removeVoxel(slab, {-35, 0, 0});
+    multiCut.push_back({-35, 0, 0});
+    removeVoxel(slab, {35, 0, 0});
+    multiCut.push_back({35, 0, 0});
+    const auto slabDrop = collapse(slab, multiCut);
+    expect(slabDrop.pieces.empty() && materialAt(slab, {38, 0, 0}) == Material::Basalt
+               && materialAt(slab, {-38, 0, 0}) == Material::Basalt,
+           "Multi-seed cut must not fracture an anchored closed-world slab");
 }
 
 void contactsAndSediment() {

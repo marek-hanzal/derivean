@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~318 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~360 lines).
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -60,7 +60,7 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     const double splashLevel = game.waves.seaLevel + game.waves.tideHeight;
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
     for (auto& body : game.bodies) {
-        const auto [bottom, top] = game.physics.verticalExtent(body.id);
+        const double bottom = game.physics.verticalExtent(body.id).first;
         lowestMoving = std::min(lowestMoving, bottom);
         const double prevBottom = body.prevBottom;
         const bool hadPrev = body.hasPrevBottom;
@@ -125,7 +125,9 @@ void invalidateLoadedFrame(Game& game, Frame& frame) {
     game.splashedBodies.clear();
     game.sand = SandState{};
     game.view = StreamView{};
-    for (const auto& [key, body] : game.terrain) game.physics.removeBody(body);
+    for (const auto& [key, body] : game.terrain) {
+        if (!body.IsInvalid()) game.physics.removeBody(body);
+    }
     game.terrain.clear();
     game.colliders.pending.clear();
     game.colliders.stale = true;
@@ -138,6 +140,12 @@ void invalidateLoadedFrame(Game& game, Frame& frame) {
     resetCubes(game.cubes, game.anchorEpoch, frame.cubes);
 }
 
+void ensurePlayableFloor(VoxelWorld& world, double surfaceY) {
+    if (surfaceY < double(world.voidLevel) * ChunkMeters + 256.0) {
+        world.voidLevel = std::min(world.voidLevel, int(std::floor((surfaceY - 512.0) / ChunkMeters)));
+    }
+}
+
 // Re-anchors the local ENU tangent frame under the player when horizontal distance exceeds RecenterThreshold,
 // enabling seamless right-angle 0.25 m voxel travel anywhere across the entire 40,030 km sphere.
 bool maybeRecenter(Game& game, Frame& frame) {
@@ -148,6 +156,7 @@ bool maybeRecenter(Game& game, Frame& frame) {
     const sim::TangentAnchor next = sim::anchorAt(sim::normalized(ecefFeet));
     const sim::Vec3 localFeet = sim::ecefToLocal(next, ecefFeet);
 
+    ensurePlayableFloor(game.world, localFeet.y);
     game.anchor = next;
     ++game.anchorEpoch;
     game.physics.returnPlayer({localFeet.x, localFeet.y, localFeet.z});
@@ -254,9 +263,7 @@ Frame advance(Game& game, const Command& command) {
         const double surface = col.oceanConnected
             ? std::max(col.ground, col.seaLevel)
             : col.ground;
-        if (surface < double(game.world.voidLevel) * ChunkMeters + 256.0) {
-            game.world.voidLevel = std::min(game.world.voidLevel, int(std::floor((surface - 512.0) / ChunkMeters)));
-        }
+        ensurePlayableFloor(game.world, surface);
         const double feetY = surface + (game.flying ? 60.0 : 2.5);
         game.anchor = sim::anchorAt(u);
         ++game.anchorEpoch;
@@ -269,6 +276,7 @@ Frame advance(Game& game, const Command& command) {
     } else if (command.active && command.teleportAim) {
         if (const auto dest = resolveAimTeleport(game, command.direction)) {
             teleported = true;
+            ensurePlayableFloor(game.world, dest->localFeet[1]);
             if (dest->recenter) {
                 game.anchor = sim::anchorAt(dest->sphereDir);
                 ++game.anchorEpoch;

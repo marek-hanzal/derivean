@@ -86,17 +86,19 @@ bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
     constexpr double TectonicRasterCadence = 20.0 * Myr;
     while (planet.pendingYears >= LiveStepThreshold) {
         const double prevTime = planet.time;
+        const bool hadWater = planet.surfaceWater > 0.0;
         planet.pendingYears -= LiveStepThreshold;
         const bool rasterDue = std::floor((prevTime + LiveStepThreshold) / TectonicRasterCadence)
                             != std::floor(prevTime / TectonicRasterCadence);
         runGeologicalStep(planet, LiveStepThreshold, rasterDue, nullptr);
-        if (rasterDue) solveSphereSeaLevel(planet);
+        const bool waterAppeared = !hadWater && planet.surfaceWater > 0.0;
+        if (rasterDue || waterAppeared) solveSphereSeaLevel(planet);
         if (planet.surfaceWater > 0.0) {
             erodeSphereSurface(planet, LiveStepThreshold);
             updateSphereElevation(planet);
             solveSphereSeaLevel(planet);
         }
-        if (rasterDue) finalizeSphereClimate(planet);
+        if (rasterDue || waterAppeared) finalizeSphereClimate(planet);
     }
     const double liveTime = planet.time + planet.pendingYears;
     const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));

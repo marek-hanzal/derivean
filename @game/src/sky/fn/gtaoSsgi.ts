@@ -1,4 +1,4 @@
-// Cohesive GTAO + 1-bounce SSGI WGSL node suite (~265 lines): shares one reversed-depth reconstruction
+// Cohesive GTAO + 1-bounce SSGI WGSL node suite (~370 lines): shares one reversed-depth reconstruction
 // contract across the half-res horizon integrator, edge-stopping cross-bilateral filter, and full-res upsample.
 import { wgslFn } from "three/tsl";
 

@@ -275,6 +275,11 @@ NOAA National Ocean Service (2024). *How do hurricanes form?* https://oceanservi
 - **Model:** tropical cyclone genesis and maintenance require warm tropical ocean water, deep atmospheric moisture, and pre-existing wind/disturbance energy rather than dry or cool air.
 - **Used in:** `@simulation/src/sphere/fn/StormSystems.cpp` (DREV-024).
 
+### Emanuel 1986: air-sea thermodynamic maintenance of tropical cyclones (WISHE)
+Emanuel, K. A. (1986). An air-sea interaction theory for tropical cyclones. Part I: Steady-state maintenance. *Journal of the Atmospheric Sciences* 43(6), 585–604. doi:10.1175/1520-0469(1986)043<0585:AASITF>2.0.CO;2
+- **Model:** steady-state tropical cyclones are sustained by surface latent-heat flux from warm ocean water into moist tropical air (wind-induced surface heat exchange, WISHE), so they decay over land, cool seas, or dry air.
+- **Used in:** `@simulation/src/sphere/fn/StormSystems.cpp` (DREV-024).
+
 ### NOAA JetStream: sea-level vs. station air pressure
 NOAA National Weather Service. *JetStream – Air Pressure*. https://www.noaa.gov/jetstream/atmosphere/air-pressure
 - **Model:** synoptic pressure maps and inverse-barometer sea-level responses use pressure reduced to mean sea level rather than elevation-reduced local station pressure.

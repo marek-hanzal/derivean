@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~477 lines):
+// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~483 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, and supercell tornado telemetry into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -112,7 +112,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
             game.nature.crew->submit([ticket, epoch, calSec, anchor, feet, planetSnap = std::move(planetSnap),
                                       airSnap = std::move(airSnap), mailbox = std::move(mailbox)]() mutable {
                 mailbox->post(CloudJobResult{
-                    ticket, epoch, calSec, feet,
+                    ticket, epoch, calSec,
                     projectSphereClouds(*planetSnap, *airSnap, anchor, feet[0], feet[2], calSec),
                 });
             }, 0);

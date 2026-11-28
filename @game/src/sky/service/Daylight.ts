@@ -1,4 +1,4 @@
-// Cohesive unified sky-lighting & exposure owner (~335 lines): manages physical Rayleigh/Mie/Ozone uniforms,
+// Cohesive unified sky-lighting & exposure owner (~415 lines): manages physical Rayleigh/Mie/Ozone uniforms,
 // single-rule Sun/Moon/Venus/fireball irradiance & shadow-caster selection, cloud veil easing, and eye adaptation.
 import { Color, Vector2, Vector3, Vector4 } from "three/webgpu";
 import { renderGroup, uniform } from "three/tsl";

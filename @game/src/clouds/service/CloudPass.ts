@@ -1,4 +1,4 @@
-// Cohesive WebGPU post-processing & cloud output chain (~505 lines): owns the single-sampled HDR scene target,
+// Cohesive WebGPU post-processing & cloud output chain (~721 lines): owns the single-sampled HDR scene target,
 // half-res GTAO+SSGI + bilateral denoise passes, 0.25x volumetric fog & crepuscular god-rays, full-grid temporal
 // cloud march/resolve, physical Descartes+Airy multi-rainbow optics, Karis-weighted FXAA, and underwater compose.
 import {
@@ -225,7 +225,7 @@ export function createCloudPass(
     const rayAt = min(vec2(halfPx).mul(2), maxFull).add(0.5).div(fullSize);
     return resolveNode({
       at: uv(), direction: direction(rayAt), marched: marchedNode, remembered: rememberedNode, linear: sampler(marchedNode),
-      halfDepthTex: halfDepthNode, halfSize: aoSize, pastClip,
+      halfDepthTex: halfDepthNode, halfSize: aoSize, fullSize, pastClip,
       pastMoved, eye: clouds.eye, datum: clouds.datum, range0: clouds.ranges[0], range1: clouds.ranges[1], range2: clouds.ranges[2],
       texel, persistence,
     });

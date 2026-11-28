@@ -1,5 +1,5 @@
 // Cohesive surface isostasy, smooth vertex gradients, Priority-Flood fluvial erosion, sea-level volume
-// closure & upwind climate (~335 lines).
+// closure & upwind climate (~495 lines).
 #include "sphere/fn/SphereSurface.hpp"
 
 #include "core/fn/Hash.hpp"
@@ -392,7 +392,35 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
         const double nextSpill = gEnd < spillOrder.size() ? spillOrder[gEnd].first : 1e30;
         if (areaBelow * nextSpill - weighted >= planet.surfaceWater) {
             const double solved = (planet.surfaceWater + weighted) / areaBelow;
-            level = std::max(curSpill, solved);
+            if (solved >= curSpill) {
+                level = solved;
+            } else {
+                // Sill overflow into a sub-sill depression whose capacity up to curSpill exceeds remaining water:
+                // solve exact hydrostatic equilibrium over the breached cells [0, gEnd) without inventing volume (DREV-015).
+                std::vector<int32_t> reached;
+                reached.reserve(gEnd);
+                for (size_t k = 0; k < gEnd; ++k) reached.push_back(spillOrder[k].second);
+                std::sort(reached.begin(), reached.end(), [&](int32_t a, int32_t b) {
+                    return planet.elevation[size_t(a)] < planet.elevation[size_t(b)];
+                });
+                double subArea = 0.0, subWeighted = 0.0;
+                level = double(planet.elevation[size_t(reached[0])]);
+                for (size_t r = 0; r < reached.size();) {
+                    const double h = double(planet.elevation[size_t(reached[r])]);
+                    while (r < reached.size() && double(planet.elevation[size_t(reached[r])]) <= h + 1e-9) {
+                        const size_t c = size_t(reached[r]);
+                        const double a = grid.area[c];
+                        subArea += a;
+                        subWeighted += a * double(planet.elevation[c]);
+                        ++r;
+                    }
+                    const double nextH = r < reached.size() ? double(planet.elevation[size_t(reached[r])]) : curSpill;
+                    if (subArea * nextH - subWeighted >= planet.surfaceWater) {
+                        level = (planet.surfaceWater + subWeighted) / subArea;
+                        break;
+                    }
+                }
+            }
             wetEnd = gEnd;
             break;
         }

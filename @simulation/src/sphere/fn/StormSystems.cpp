@@ -1,4 +1,4 @@
-// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~245 lines).
+// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~339 lines).
 #include "sphere/fn/StormSystems.hpp"
 
 #include "core/fn/Noise.hpp"
@@ -87,7 +87,7 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
         const double moist = air.moisture[idx];
         const double rh = std::clamp(moist / std::max(0.1, vapourCapacity(tempK)), 0.0, 1.0);
         const double windSpd = std::hypot(air.eastWind[idx], air.northWind[idx]);
-        // Physical tropical cyclone genesis (NOAA, Emanuel WISHE): requires warm tropical ocean (>=24.5 C air),
+        // Physical tropical cyclone genesis (NOAA 2024, Emanuel 1986 WISHE): requires warm tropical ocean (>=24.5 C air),
         // deep column humidity (rh >= 0.56, >=14 kg/m²), and pre-existing disturbance/wind (DREV-024).
         if (kind == StormKind::Hurricane && (land > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0)) continue;
         if (kind == StormKind::Extratropical && (rh < 0.35 || moist < 3.0 || windSpd < 2.5)) continue;
@@ -173,7 +173,7 @@ void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt) {
         const double spinRate = s.kind == StormKind::Hurricane ? 1.6e-4 : (s.kind == StormKind::Supercell ? 2.2e-4 : 5.5e-5);
         s.spinPhase = std::fmod(s.spinPhase + hemi * spinRate * (0.4 + 0.6 * s.intensity) * dt, 2.0 * std::numbers::pi);
 
-        // Thermodynamic lifecycle: WISHE warm-ocean strengthening vs landfall/cold-water decay.
+        // Thermodynamic lifecycle (Emanuel 1986 WISHE): warm moist ocean strengthening vs landfall/cold/dry decay.
         const double lifeFrac = s.age / std::max(1.0, s.lifetime);
         double targetI = 0.0;
         double rate = 1.0 / (1.8 * 86400.0);

@@ -28,7 +28,8 @@ bool overlaps(const VoxelWorld& world, Position feet) {
     for (int y = min.y; y <= max.y; ++y)
         for (int z = min.z; z <= max.z; ++z)
             for (int x = min.x; x <= max.x; ++x) {
-                if (materialAt(world, {x, y, z}) == Material::Air) continue;
+                const Material m = materialAt(world, {x, y, z});
+                if (m == Material::Air || materialInfo(m).matter == Matter::Liquid) continue;
                 const double dx = std::max({x * double(VoxelSize) - feet[0], feet[0] - (x + 1) * double(VoxelSize), 0.0});
                 const double dz = std::max({z * double(VoxelSize) - feet[2], feet[2] - (z + 1) * double(VoxelSize), 0.0});
                 const double dy = std::max({y * double(VoxelSize) - top, bottom - (y + 1) * double(VoxelSize), 0.0});

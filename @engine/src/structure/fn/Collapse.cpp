@@ -43,26 +43,43 @@ void discover(const VoxelWorld& world, int anchorY, std::unordered_map<Cell, int
         const int id = int(islands.size());
         island.cells.push_back(seed);
         owners.emplace(seed, id);
-        bool anchored = seed.y <= anchorY;
-        for (size_t i = 0; i < island.cells.size(); ++i) {
+        bool anchored = !weak && seed.y <= anchorY;
+        for (size_t i = 0; i < island.cells.size() && !anchored; ++i) {
             const Cell point = island.cells[i];
             const Material mat = materialAt(world, point);
             const auto& material = materialInfo(mat);
             island.mass += material.density * VoxelVolume;
-            if (point.y <= anchorY) anchored = true;
+            if (!weak && point.y <= anchorY) {
+                anchored = true;
+                break;
+            }
             for (Cell delta : Neighbors) {
                 const Cell neighbor = point + delta;
                 const Material other = materialAt(world, neighbor);
                 if (!isStructural(other)) continue;
                 if (neighbor.y <= anchorY) {
-                    anchored = true;
+                    if (!weak) {
+                        anchored = true;
+                        break;
+                    }
+                    island.direct += std::min(material.support, materialInfo(other).support);
                     continue;
                 }
-                if (owners.contains(neighbor)) continue;
+                const auto it = owners.find(neighbor);
+                if (it != owners.end()) {
+                    // Inherit ground anchoring across same-class sub-islands so >MaxClosedAnchor
+                    // closed-world slabs cannot fracture when reached from multiple seeds (DREV-037).
+                    if (!weak && other != Material::Leaf && it->second != id
+                        && islands[size_t(it->second) - 1].direct > 0.0f) {
+                        anchored = true;
+                        break;
+                    }
+                    continue;
+                }
                 if ((other == Material::Leaf) == weak) {
                     if (!weak && island.cells.size() >= MaxClosedAnchor) {
                         anchored = true;
-                        continue;
+                        break;
                     }
                     owners.emplace(neighbor, id);
                     island.cells.push_back(neighbor);

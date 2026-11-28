@@ -374,6 +374,55 @@ void checkSphereWorld() {
         expect(dryHurr == 0, "zero hurricanes spawn in dry 19 C air", dryHurr);
     }
 
+    // DREV-015: coupled Priority-Flood sea level conserves volume exactly even across a sill into a sub-sill depression.
+    {
+        SpherePlanet sillPlanet;
+        sillPlanet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(1));
+        const IcoGrid& g1 = *sillPlanet.grid;
+        const auto isAdj = [&](int32_t a, int32_t b) {
+            return std::find(g1.neighbors[size_t(a)].begin(),
+                             g1.neighbors[size_t(a)].begin() + g1.degree[size_t(a)], b)
+                != g1.neighbors[size_t(a)].begin() + g1.degree[size_t(a)];
+        };
+        const int32_t ocean = 0;
+        const int32_t saddle = g1.neighbors[size_t(ocean)][0];
+        int32_t subBasin = -1;
+        for (int32_t c = 1; c < g1.cells; ++c) {
+            if (c != saddle && !isAdj(ocean, c) && isAdj(saddle, c)) {
+                subBasin = c;
+                break;
+            }
+        }
+        int32_t isolated = -1;
+        for (int32_t c = 1; c < g1.cells; ++c) {
+            if (c != saddle && c != subBasin && !isAdj(ocean, c) && !isAdj(saddle, c) && !isAdj(subBasin, c)) {
+                isolated = c;
+                break;
+            }
+        }
+        expect(subBasin >= 0 && isolated >= 0, "found sub-sill and isolated cells on L1 grid");
+        sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
+        sillPlanet.felsic.resize(size_t(g1.cells));
+        for (int32_t c = 0; c < g1.cells; ++c) sillPlanet.felsic[size_t(c)] = 10000.0 * g1.area[size_t(c)];
+        sillPlanet.felsic[size_t(ocean)] = 8000.0 * g1.area[size_t(ocean)];
+        sillPlanet.elevation[size_t(ocean)] = -10.0f;
+        sillPlanet.elevation[size_t(saddle)] = 0.0f;
+        sillPlanet.elevation[size_t(subBasin)] = -5.0f;
+        sillPlanet.elevation[size_t(isolated)] = -5.0f;
+        // Water falls strictly inside the [10a, 15a] sill-jump interval: must conserve volume to 1e-12 & keep isolated dry!
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        double wetVol = 0.0;
+        for (int32_t c = 0; c < g1.cells; ++c) {
+            if (sillPlanet.oceanWet[size_t(c)]) {
+                wetVol += std::max(0.0, sillPlanet.seaLevel - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
+            }
+        }
+        const double jumpErr = std::abs(wetVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
+        expect(jumpErr < 1e-12 && sillPlanet.oceanWet[size_t(isolated)] == 0 && sillPlanet.oceanMask[size_t(isolated)] == 0.0f,
+               "sub-sill overflow jump conserves volume exactly and keeps isolated basin dry", jumpErr, sillPlanet.seaLevel);
+    }
+
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!
     constexpr int side = 8;
     const double step = 0.5;

@@ -32,7 +32,6 @@ struct CloudJobResult {
     uint64_t ticket{};
     uint64_t epoch{};
     double calendar{};
-    Position feet{};
     CloudProjection projection;
 };
 
