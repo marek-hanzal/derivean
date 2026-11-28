@@ -3,7 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { CaptureFlag, readCapturePlan, serveCapture } from "./capture.mjs";
-import { startEngine } from "./engine.mjs";
+import { resolveAddonPath, startEngine } from "./engine.mjs";
 
 app.setName("DeRivean");
 
@@ -16,7 +16,7 @@ let quitting = false;
 function windowOrigin(capturing) {
   const stream = process.env.DERIVEAN_STREAM;
   if (!capturing && !stream) return undefined;
-  const addon = fileURLToPath(new URL("../../.out/addon/derivean.node", import.meta.url));
+  const addon = resolveAddonPath();
   const two = (value) => String(value).padStart(2, "0");
   const at = (time) => `${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())}`;
   let build;

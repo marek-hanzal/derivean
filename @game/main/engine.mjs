@@ -1,12 +1,28 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
+// Resolves derivean.node in all environments: explicit DERIVEAN_ADDON override, packaged Electron extraResources,
+// or the local dev build under .out/addon/.
+export function resolveAddonPath() {
+  if (process.env.DERIVEAN_ADDON) return process.env.DERIVEAN_ADDON;
+  if (process.resourcesPath) {
+    const packaged = join(process.resourcesPath, "addon", "derivean.node");
+    if (existsSync(packaged)) return packaged;
+  }
+  return fileURLToPath(new URL("../../.out/addon/derivean.node", import.meta.url));
+}
+
+const addonPath = resolveAddonPath();
 // Closing lets the world go without taking it down, and its threads run until the process ends. Loaded here as
 // well, the addon stays in memory when the worker that used it is gone.
-createRequire(import.meta.url)("../../.out/addon/derivean.node");
+createRequire(import.meta.url)(addonPath);
 
 export function startEngine() {
-  const worker = new Worker(new URL("engine-worker.cjs", import.meta.url));
+  const workerPath = fileURLToPath(new URL("engine-worker.cjs", import.meta.url)).replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+  const worker = new Worker(workerPath, { workerData: { addonPath } });
   const requests = new Map();
   let serial = 0;
   let advancing = false;

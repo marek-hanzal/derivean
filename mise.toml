@@ -30,3 +30,17 @@ run = [
   "mise -C @game run test",
   "mise -C @napi run test",
 ]
+
+[tasks.release]
+description = "Package standalone DeRivean desktop build (macos-arm64 or windows-x64)"
+usage = 'flag "--target <target>" required=#true help="Desktop target" { choices "macos-arm64" "windows-x64" }'
+run = [
+  "{% if usage.target == 'macos-arm64' %}mise -C @game run package-macos{% else %}mise -C @game run package-win{% endif %}",
+]
+
+[tasks.release-all]
+description = "Cross-build and package both macOS arm64 and Windows x64 desktop releases from macOS"
+run = [
+  "mise -C @game run package-macos",
+  "mise -C @game run package-win",
+]

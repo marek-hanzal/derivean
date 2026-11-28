@@ -1,5 +1,5 @@
-const { parentPort } = require("node:worker_threads");
-const { Session, world } = require("../../.out/addon/derivean.node");
+const { parentPort, workerData } = require("node:worker_threads");
+const { Session, world } = require(workerData?.addonPath ?? "../../.out/addon/derivean.node");
 
 let session;
 
