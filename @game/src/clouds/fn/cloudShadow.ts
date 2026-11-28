@@ -1,4 +1,4 @@
-import { Fn, float, max, min, mix, smoothstep, texture, vec2 } from "three/tsl";
+import { Fn, If, float, max, min, mix, smoothstep, texture, vec2 } from "three/tsl";
 import type { Node, Texture, UniformNode, Vector4 } from "three/webgpu";
 import { ShadowSize } from "../constant/shadow";
 import type { CloudShade } from "../type/CloudShade";
@@ -12,21 +12,41 @@ const Tap = 0.75 / ShadowSize;
 // the eye.
 export function cloudShadow(shade: CloudShade, position: Node<"vec3">): Node<"float"> {
   return Fn(() => {
+    const out = float(1).toVar();
     const towardsSun = shade.sun;
-    // What a map lets through at the point, and how much of the point the map holds: 1 inside, falling to 0 at
-    // its border.
-    const read = (map: Texture, place: UniformNode<"vec4", Vector4>) => {
-      const foot = position.xz.sub(towardsSun.xz.mul(position.y.sub(place.w).div(max(towardsSun.y, 0.12))));
-      const at = foot.sub(place.xy).div(max(place.z, 1)).add(0.5);
-      const edge = min(at, at.oneMinus());
-      // Four taps round the point, averaged: a shadow's edge is softer than a texel of the map.
-      const tap = (x: number, y: number) => texture(map, at.add(vec2(x, y))).level(float(0)).r;
-      const lit = tap(Tap, Tap).add(tap(-Tap, Tap)).add(tap(Tap, -Tap)).add(tap(-Tap, -Tap)).mul(0.25);
-      return { lit, held: smoothstep(0, 0.06, min(edge.x, edge.y)).mul(place.z.greaterThan(0).select(float(1), float(0))) };
-    };
-    const near = read(shade.maps[0], shade.places[0]);
-    const far = read(shade.maps[1], shade.places[1]);
-    const lit = mix(mix(shade.beyond, far.lit, far.held), near.lit, near.held);
-    return towardsSun.y.greaterThan(0).and(shade.places[1].z.greaterThan(0)).select(lit, float(1));
+    If(towardsSun.y.greaterThan(0).and(shade.places[1].z.greaterThan(0)), () => {
+      const invY = max(towardsSun.y, 0.12);
+      const place0 = shade.places[0];
+      const foot0 = position.xz.sub(towardsSun.xz.mul(position.y.sub(place0.w).div(invY)));
+      const at0 = foot0.sub(place0.xy).div(max(place0.z, 1)).add(0.5);
+      const edge0 = min(at0, at0.oneMinus());
+      const nearHeld = smoothstep(0, 0.06, min(edge0.x, edge0.y)).mul(place0.z.greaterThan(0).select(float(1), float(0)));
+
+      const sample4 = (map: Texture, at: Node<"vec2">) => {
+        const tap = (x: number, y: number) => texture(map, at.add(vec2(x, y))).level(float(0)).r;
+        return tap(Tap, Tap).add(tap(-Tap, Tap)).add(tap(Tap, -Tap)).add(tap(-Tap, -Tap)).mul(0.25);
+      };
+
+      const nearLit = float(1).toVar();
+      If(nearHeld.greaterThan(0.001), () => {
+        nearLit.assign(sample4(shade.maps[0], at0));
+      });
+
+      const farMix = shade.beyond.toVar();
+      // Skip all 4 far-map taps whenever the near cloud shadow map fully covers this pixel (~95% of pixels).
+      If(nearHeld.lessThan(0.999), () => {
+        const place1 = shade.places[1];
+        const foot1 = position.xz.sub(towardsSun.xz.mul(position.y.sub(place1.w).div(invY)));
+        const at1 = foot1.sub(place1.xy).div(max(place1.z, 1)).add(0.5);
+        const edge1 = min(at1, at1.oneMinus());
+        const farHeld = smoothstep(0, 0.06, min(edge1.x, edge1.y)).mul(place1.z.greaterThan(0).select(float(1), float(0)));
+        If(farHeld.greaterThan(0.001), () => {
+          farMix.assign(mix(shade.beyond, sample4(shade.maps[1], at1), farHeld));
+        });
+      });
+
+      out.assign(mix(farMix, nearLit, nearHeld));
+    });
+    return out;
   })();
 }

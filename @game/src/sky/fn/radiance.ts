@@ -1,7 +1,7 @@
 // Cohesive physically-based atmospheric sky, lunar Rayleigh/Mie dome, mesospheric airglow, spherical orbital limb,
 // dual-scale extinction, solar disc/corona, and J2000 Milky Way radiative transfer (~240 lines).
 import {
-  abs, asin, atan, clamp, dot, exp, float, fract, length, max, min, mix, positionWorldDirection, pow, select, smoothstep,
+  Fn, If, abs, asin, atan, clamp, dot, exp, float, fract, length, max, min, mix, positionWorldDirection, pow, select, smoothstep,
   sqrt, texture, vec2, vec3,
 } from "three/tsl";
 import type { Node, Texture } from "three/webgpu";
@@ -189,54 +189,62 @@ export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
   const sunTerm = sky.sunDisc.mul(sunDisc.mul(limbDark).mul(discGain).add(innerAureole).add(sunsetCrimson)).mul(sunVis)
     .add(vec3(0.92, 0.95, 1.0).mul(corona).mul(1.8));
 
-  // Physical atmospheric Mie moonlight aureole around the 3D Moon (stronger in humid/hazy air, fades cleanly in space).
-  const moonDist = length(direction.sub(sky.skyMoon));
+  // Physical atmospheric Mie moonlight aureole & J2000 Milky Way: skip all night-only texture/transcendental work
+  // during bright daytime (skyBrightness * atmosphereScale >= 0.18), saving ~1-1.5M Milky Way fetches/frame!
+  const skyBrightAtm = sky.skyBrightness.mul(sky.atmosphereScale);
   const moonIllum = sky.moonState.x;
   const moonUmbra = sky.moonState.y;
-  const moonHaloColor = mix(vec3(0.72, 0.82, 1.0), vec3(0.78, 0.18, 0.08), moonUmbra);
-  const moonTrans = skyTransmittance(sky, sky.skyMoon);
-  const moonNightVis = smoothstep(0.18, 0.008, sky.skyBrightness.mul(sky.atmosphereScale).sub(0.12).max(0));
+  const moonNightVis = smoothstep(0.18, 0.008, skyBrightAtm.sub(0.12).max(0));
   const moonAbove = smoothstep(dip.sub(0.015), dip.add(0.03), sky.skyMoon.y);
   const hazeScale = exp(max(sky.eyeAltitude, 0).div(-1800));
   const hazeBoost = float(1).add(sky.airHaze.x.mul(2200).mul(hazeScale).mul(2.5));
-  const moonHalo = moonHaloColor.mul(moonTrans)
-    .mul(exp(moonDist.mul(-52)).mul(0.095).add(exp(moonDist.mul(-13)).mul(0.022).mul(hazeBoost)))
-    .mul(pow(max(moonIllum, 0.01), 0.90))
-    .mul(float(1).sub(moonUmbra.mul(0.80)))
-    .mul(sky.atmosphereScale)
-    .mul(moonNightVis)
-    .mul(moonAbove)
-    .mul(aboveHorizon);
 
-  if (!milkyWay) return atm.add(sunTerm).add(moonHalo);
+  return Fn(() => {
+    const out = atm.add(sunTerm).toVar();
 
-  // Rotate local ENU view direction -> J2000 equatorial -> Galactic (IAU 1958 / Hipparcos J2000 rotation matrix).
-  const jVec = vec3(dot(direction, sky.celestialX), dot(direction, sky.celestialY), dot(direction, sky.celestialZ));
-  const gx = dot(jVec, vec3(-0.0548755604, -0.8734370902, -0.4838350155));
-  const gy = dot(jVec, vec3( 0.4941094279, -0.4448296300,  0.7469822445));
-  const gz = dot(jVec, vec3(-0.8676661490, -0.1980763734,  0.4559837762));
-  const glon = atan(gy, gx);
-  const u = fract(float(0.5).sub(glon.div(TwoPi)));
-  const v = asin(clamp(gz, -1, 1)).div(Math.PI).add(0.5);
+    If(moonNightVis.mul(moonAbove).greaterThan(0.001), () => {
+      const moonDist = length(direction.sub(sky.skyMoon));
+      const moonHaloColor = mix(vec3(0.72, 0.82, 1.0), vec3(0.78, 0.18, 0.08), moonUmbra);
+      const moonTrans = skyTransmittance(sky, sky.skyMoon);
+      const moonHalo = moonHaloColor.mul(moonTrans)
+        .mul(exp(moonDist.mul(-52)).mul(0.095).add(exp(moonDist.mul(-13)).mul(0.022).mul(hazeBoost)))
+        .mul(pow(max(moonIllum, 0.01), 0.90))
+        .mul(float(1).sub(moonUmbra.mul(0.80)))
+        .mul(sky.atmosphereScale)
+        .mul(moonNightVis)
+        .mul(moonAbove)
+        .mul(aboveHorizon);
+      out.addAssign(moonHalo);
+    });
 
-  const mwRaw = texture(milkyWay, vec2(u, v)).rgb;
-  // Preserve razor-sharp dark dust rifts, warm Sagittarius core, rosy H-alpha nebulae, and faint star clouds.
-  const mwPow = pow(max(mwRaw, vec3(0)), vec3(1.22));
-  const mwLum = dot(mwPow, vec3(0.2126, 0.7152, 0.0722));
-  // Altitude & dry-air clarity: climbing a 4 km mountain or entering space reveals vivid Bortle-1 dust lanes,
-  // while humid/dusty low-elevation air softens contrast and Full Moon Rayleigh scatter washes it out!
-  const dryClarity = float(1).sub(clamp(sky.airHaze.x.mul(2200).mul(hazeScale).mul(1.35), 0, 0.52));
-  const altClarity = mix(float(0.86), float(1.32), exp(max(sky.eyeAltitude, 0).div(-3500)).oneMinus());
-  const mwGlow = max(mix(vec3(mwLum), mwPow, 1.32), vec3(0)).mul(0.22).mul(dryClarity).mul(altClarity);
-  const trans = skyTransmittance(sky, direction);
+    if (milkyWay) {
+      If(skyBrightAtm.lessThan(0.18), () => {
+        // Rotate local ENU view direction -> J2000 equatorial -> Galactic (IAU 1958 / Hipparcos J2000 rotation matrix).
+        const jVec = vec3(dot(direction, sky.celestialX), dot(direction, sky.celestialY), dot(direction, sky.celestialZ));
+        const gx = dot(jVec, vec3(-0.0548755604, -0.8734370902, -0.4838350155));
+        const gy = dot(jVec, vec3( 0.4941094279, -0.4448296300,  0.7469822445));
+        const gz = dot(jVec, vec3(-0.8676661490, -0.1980763734,  0.4559837762));
+        const glon = atan(gy, gx);
+        const u = fract(float(0.5).sub(glon.div(TwoPi)));
+        const v = asin(clamp(gz, -1, 1)).div(Math.PI).add(0.5);
 
-  // Directional lunar washout + global sky brightness washout (Full Moon washes Milky Way nearly away;
-  // New Moon, Total Lunar Eclipse, high mountains, and orbit reveal it in full glory!).
-  const moonPhase = pow(max(moonIllum, 0), 1.35).mul(float(1).sub(moonUmbra.mul(0.95))).mul(moonAbove);
-  const moonGlare = pow(max(dot(direction, sky.skyMoon), 0), 2.6).mul(moonPhase).mul(hazeBoost).mul(sky.atmosphereScale).mul(0.14);
-  const effectiveSkyBright = sky.skyBrightness.mul(sky.atmosphereScale).add(moonGlare);
-  const darkSky = smoothstep(0.175, 0.008, effectiveSkyBright);
-  const mw = mwGlow.mul(trans).mul(darkSky).mul(aboveHorizon);
+        const mwRaw = texture(milkyWay, vec2(u, v)).level(float(0)).rgb;
+        // Preserve razor-sharp dark dust rifts, warm Sagittarius core, rosy H-alpha nebulae, and faint star clouds.
+        const mwPow = pow(max(mwRaw, vec3(0)), vec3(1.22));
+        const mwLum = dot(mwPow, vec3(0.2126, 0.7152, 0.0722));
+        const dryClarity = float(1).sub(clamp(sky.airHaze.x.mul(2200).mul(hazeScale).mul(1.35), 0, 0.52));
+        const altClarity = mix(float(0.86), float(1.32), exp(max(sky.eyeAltitude, 0).div(-3500)).oneMinus());
+        const mwGlow = max(mix(vec3(mwLum), mwPow, 1.32), vec3(0)).mul(0.22).mul(dryClarity).mul(altClarity);
+        const trans = skyTransmittance(sky, direction);
 
-  return atm.add(mw).add(moonHalo).add(sunTerm);
+        const moonPhase = pow(max(moonIllum, 0), 1.35).mul(float(1).sub(moonUmbra.mul(0.95))).mul(moonAbove);
+        const moonGlare = pow(max(dot(direction, sky.skyMoon), 0), 2.6).mul(moonPhase).mul(hazeBoost).mul(sky.atmosphereScale).mul(0.14);
+        const effectiveSkyBright = skyBrightAtm.add(moonGlare);
+        const darkSky = smoothstep(0.175, 0.008, effectiveSkyBright);
+        out.addAssign(mwGlow.mul(trans).mul(darkSky).mul(aboveHorizon));
+      });
+    }
+
+    return out;
+  })();
 }

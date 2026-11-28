@@ -63,10 +63,12 @@ export function landNormal(heights: LevelHeights["nodes"], table: LevelTable, le
         normal.assign(normalize(vec3(slope.x.negate(), 1, slope.y.negate())));
         share.assign(smoothstep(Math.log2(LandEdges[0]), Math.log2(LandEdges[1]), log2(edge))
           .mul(smoothstep(Steep[0], Steep[1], length(slope)).oneMinus()).mul(LandShare));
-        // The top of the column, a fiftieth of a cube up, in render space.
+        // The top of the column, a fiftieth of a cube up, in render space; skip full shadow lookup on steep cliffs (share == 0).
         If(top, () => { lit.assign(faceLit); }).Else(() => {
-          const middle = column.add(0.5).sub(place.xy).mul(span);
-          lit.assign(litAt(vec3(middle.x, own.add(0.02).mul(span).sub(heights.lift), middle.y)));
+          If(share.greaterThan(0.001), () => {
+            const middle = column.add(0.5).sub(place.xy).mul(span);
+            lit.assign(litAt(vec3(middle.x, own.add(0.02).mul(span).sub(heights.lift), middle.y)));
+          });
         });
       });
     });

@@ -283,13 +283,14 @@ export function createCubeTerrain(
             const castVis = !outVis && !inFinerCast;
             b.batch.setVisible(meshVis, castVis);
 
-            if (meshVis && surfaceSolid) {
+            if ((meshVis && surfaceSolid) || castVis) {
               const strictOwn = b.minX > own.min[0] + pad && b.maxX < own.max[0] - pad
                 && b.minZ > own.min[2] + pad && b.maxZ < own.max[2] - pad;
               const disjointFiner = !hasFiner
                 || b.maxX < finerGround.min[0] - pad || b.minX > finerGround.max[0] + pad
                 || b.maxZ < finerGround.min[2] - pad || b.minZ > finerGround.max[2] + pad;
-              b.batch.setMaterial(strictOwn && disjointFiner ? surfaceSolid : surface);
+              if (meshVis && surfaceSolid) b.batch.setMaterial(strictOwn && disjointFiner ? surfaceSolid : surface);
+              if (castVis) b.batch.setCasterSolid(strictOwn && (!clipCasterFiner || disjointFiner));
             }
             if (level > 0) {
               const touchesFiner = hasFiner && !inFinerCast

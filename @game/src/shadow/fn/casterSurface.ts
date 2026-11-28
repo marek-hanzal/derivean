@@ -9,7 +9,7 @@ import type { LevelTable } from "../../cubes/type/LevelTable";
 // of sunlight leaves solid ground only through such a face, so the nearest of them along a ray is where shadow
 // begins, and the faces the sun lights are not in the map to shadow themselves. Each level is drawn where it
 // owns the ground, as on screen, except that the finest level of the map fills its middle (levelClip).
-export function casterSurface(levels: LevelTable, finest: UniformNode<"float", number>) {
+export function casterSurface(levels: LevelTable, finest: UniformNode<"float", number>, solid = false) {
   const material = new MeshBasicNodeMaterial({ side: BackSide, fog: false });
   material.colorWrite = false;
   const face = faceNodes();
@@ -36,10 +36,13 @@ export function casterSurface(levels: LevelTable, finest: UniformNode<"float", n
     return out;
   })();
 
-  material.colorNode = Fn(() => {
-    const { row, edge, yEdge } = levelRows(levels, face);
-    levelClip(row, positionWorld.sub(face.normal.normalize().mul(vec3(edge, yEdge, edge).mul(0.01))), 2, row(1).w, finest);
-    return vec4(0, 0, 0, 1);
-  })();
+  // Interior shadow-caster buckets (`solid = true`) omit fragment `Discard()` to enable full hardware depth-only fast-Z!
+  material.colorNode = solid
+    ? vec4(0, 0, 0, 1)
+    : Fn(() => {
+        const { row, edge, yEdge } = levelRows(levels, face);
+        levelClip(row, positionWorld.sub(face.normal.normalize().mul(vec3(edge, yEdge, edge).mul(0.01))), 2, row(1).w, finest);
+        return vec4(0, 0, 0, 1);
+      })();
   return material;
 }

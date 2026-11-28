@@ -39,7 +39,8 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
   group.matrixAutoUpdate = false;
   casters.add(group);
   const finest = uniform(0);
-  const material = casterSurface(levels, finest);
+  const material = casterSurface(levels, finest, false);
+  const solidMaterial = casterSurface(levels, finest, true);
 
   const matrices = Array.from({ length: Cascades }, () => new Matrix4());
   const squares = Array.from({ length: Cascades }, () => new Vector4(1, 1, -1, -1));
@@ -116,7 +117,7 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
   return {
     nodes,
     // Where the cube batches put their second meshes, and what draws them.
-    casting: (level: number) => ({ group, material, layer: cascadeOf(level) }),
+    casting: (level: number) => ({ group, material, solidMaterial, layer: cascadeOf(level) }),
     // Draws the cascades that are due and places every map for this frame's render origin. Call it before the
     // view is drawn, once the levels are placed.
     cast(renderer: WebGPURenderer, state: ShadowView) {
@@ -163,6 +164,7 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
         depth.dispose();
       }
       material.dispose();
+      solidMaterial.dispose();
     },
   };
 }

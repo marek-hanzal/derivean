@@ -5,5 +5,6 @@ import type { Group, Material } from "three/webgpu";
 export interface Casting {
   group: Group;
   material: Material;
+  solidMaterial?: Material;
   layer: number;
 }

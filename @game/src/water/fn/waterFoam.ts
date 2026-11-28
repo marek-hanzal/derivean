@@ -2,8 +2,9 @@ import { wgsl, wgslFn } from "three/tsl";
 
 const foamHelpers = wgsl(`
 fn foamHash2(p: vec2f) -> vec2f {
-  let k = vec2f(dot(p, vec2f(127.1, 311.7)), dot(p, vec2f(269.5, 183.3)));
-  return fract(sin(k) * 43758.5453);
+  var p3 = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+  p3 += vec3f(dot(p3, p3.yzx + 33.33));
+  return fract((p3.xx + p3.yz) * p3.zy);
 }
 
 fn foamValue(p: vec2f) -> f32 {
@@ -61,18 +62,20 @@ fn waterFoam(
 ) -> vec2f {
   // 1. Cascade / waterfall vertical aeration (works identically for waterfalls, weir steps, and steep rapids).
   let steepFace = clamp((0.86 - max(normal.y, 0.0)) * 2.2, 0.0, 1.0);
-  // 2. Shoreline / riverbank / boulder shallow contact band with organic undulating edge.
-  let edgeJitter = (foamValue(worldPos.xz * 0.42 - flowDir * (time * 0.18)) - 0.5) * 0.34
-                 + (foamValue(worldPos.xz * 1.15 + time * 0.12) - 0.5) * 0.14;
-  let jitterAA = 1.0 - smoothstep(0.35, 2.4, foot);
-  let effDepth = max(depth + edgeJitter * jitterAA * min(depth * 2.4, 0.45), 0.0);
-
-  // Two natural coastal / riverbank foam zones (lacy & translucent — never an opaque white paint slab!):
-  // - Delicate lacy frothy waterline lip right where waves kiss sand/rock (0 .. 0.26 m smooth depth)
-  // - Secondary receding swash lace band slightly further out (0.20 .. 1.05 m) driven by incoming surf energy.
-  let contactLip = smoothstep(0.26, 0.01, effDepth) * smoothstep(0.0, 0.025, depth);
-  let swashBand = smoothstep(1.05, 0.10, effDepth) * smoothstep(0.0, 0.06, depth) * clamp(0.20 + turbulence * 1.15, 0.0, 1.0);
-  let shoreAeration = max(contactLip * 0.68, swashBand * 0.56);
+  // 2. Shoreline / riverbank / boulder shallow contact band (skip jitter noise completely on deep open ocean!).
+  var shoreAeration = 0.0;
+  if (depth < 1.65) {
+    let jitterAA = 1.0 - smoothstep(0.35, 2.4, foot);
+    var effDepth = depth;
+    if (jitterAA > 0.01) {
+      let edgeJitter = (foamValue(worldPos.xz * 0.42 - flowDir * (time * 0.18)) - 0.5) * 0.34
+                     + (foamValue(worldPos.xz * 1.15 + time * 0.12) - 0.5) * 0.14;
+      effDepth = max(depth + edgeJitter * jitterAA * min(depth * 2.4, 0.45), 0.0);
+    }
+    let contactLip = smoothstep(0.26, 0.01, effDepth) * smoothstep(0.0, 0.025, depth);
+    let swashBand = smoothstep(1.05, 0.10, effDepth) * smoothstep(0.0, 0.06, depth) * clamp(0.20 + turbulence * 1.15, 0.0, 1.0);
+    shoreAeration = max(contactLip * 0.68, swashBand * 0.56);
+  }
 
   // Combine shallow contact aeration, open-water breaking/rapids turbulence, and vertical cascade aeration.
   let aeration = clamp(max(max(shoreAeration, turbulence), steepFace * 0.92), 0.0, 1.0);
@@ -113,12 +116,15 @@ fn waterFoam(
     let web2 = 1.0 - smoothstep(0.015, 0.12 + aeration * 0.18, c2);
     let hLace = clamp(web1 * 0.68 + web2 * 0.52, 0.0, 1.0);
 
-    // Vertical cascade streaks: frothy whitewater ribbons pouring down steps & falls.
-    let streak1 = foamValue(fallUv * vec2f(1.5, 0.65));
-    let streak2 = foamValue(fallUv * vec2f(3.6, 1.4) + vec2f(0.0, time * 2.4));
-    let vLace = smoothstep(0.28, 0.82, streak1 * 0.65 + streak2 * 0.55);
-
-    lace = mix(hLace, vLace, steepFace);
+    // Vertical cascade streaks: only evaluate on tilted cascade/waterfall faces (zero cost on flat ocean!).
+    if (steepFace > 0.001) {
+      let streak1 = foamValue(fallUv * vec2f(1.5, 0.65));
+      let streak2 = foamValue(fallUv * vec2f(3.6, 1.4) + vec2f(0.0, time * 2.4));
+      let vLace = smoothstep(0.28, 0.82, streak1 * 0.65 + streak2 * 0.55);
+      lace = mix(hLace, vLace, steepFace);
+    } else {
+      lace = hLace;
+    }
   } else {
     let softN = foamValue(horizUv * 0.85) * 0.6 + foamValue(horizUv * 2.1 + vec2f(3.7, 1.9)) * 0.4;
     let softLace = smoothstep(0.32, 0.88, softN);

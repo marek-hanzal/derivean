@@ -42,6 +42,7 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
   let mesh: Mesh<InstancedBufferGeometry> | undefined;
   let caster: Mesh<InstancedBufferGeometry> | undefined;
   let activeMaterial = material;
+  let activeCasterMaterial = casting?.material;
   let meshVisible = true;
   let casterVisible = true;
   let renderOrder = 0;
@@ -70,7 +71,7 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
     place(mesh);
     content.add(mesh);
     if (!casting) return;
-    caster = new Mesh(geometry, casting.material);
+    caster = new Mesh(geometry, activeCasterMaterial ?? casting.material);
     caster.visible = casterVisible;
     caster.layers.set(casting.layer);
     place(caster);
@@ -218,12 +219,17 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
     // Closes the ground where a square of it is left to a finer level (capFaces): `low` and `high` are the
     // square's corners in world metres, on this batch's lattice. Without a square nothing is closed.
     cap(low?: readonly number[], high?: readonly number[]) {
-      const next = low && high && mesh ? {
-        x0: Math.round((low[0] - anchor[0]) / edge), x1: Math.round((high[0] - anchor[0]) / edge),
-        z0: Math.round((low[2] - anchor[2]) / edge), z1: Math.round((high[2] - anchor[2]) / edge),
-      } : undefined;
-      if (capped && next?.x0 === cut?.x0 && next?.x1 === cut?.x1 && next?.z0 === cut?.z0 && next?.z1 === cut?.z1) return;
-      cut = next;
+      if (!low || !high || !mesh) {
+        if (capped && !cut) return;
+        cut = undefined;
+      } else {
+        const x0 = Math.round((low[0] - anchor[0]) / edge);
+        const x1 = Math.round((high[0] - anchor[0]) / edge);
+        const z0 = Math.round((low[2] - anchor[2]) / edge);
+        const z1 = Math.round((high[2] - anchor[2]) / edge);
+        if (capped && cut && cut.x0 === x0 && cut.x1 === x1 && cut.z0 === z0 && cut.z1 === z1) return;
+        cut = { x0, x1, z0, z1 };
+      }
       capped = true;
       const capDepth = Math.max(8, Math.round((edge / yEdge) * 4));
       const faces = cut && cut.x1 > cut.x0 && cut.z1 > cut.z0 ? capFaces(packed, chunks(), cut, level, side, capDepth) : [];
@@ -252,6 +258,12 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
     setMaterial(next: Material) {
       activeMaterial = next;
       if (mesh && mesh.material !== next) mesh.material = next;
+    },
+    setCasterSolid(solid: boolean) {
+      if (!casting?.solidMaterial) return;
+      const next = solid ? casting.solidMaterial : casting.material;
+      activeCasterMaterial = next;
+      if (caster && caster.material !== next) caster.material = next;
     },
     setRenderOrder(order: number) {
       renderOrder = order;

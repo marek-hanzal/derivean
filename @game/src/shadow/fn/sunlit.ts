@@ -1,5 +1,5 @@
 import {
-  Fn, abs, float, max, min, samplerComparison, screenCoordinate, select, smoothstep, step, texture, vec2, vec4, wgslFn,
+  Fn, If, abs, float, max, min, samplerComparison, screenCoordinate, select, smoothstep, step, texture, vec2, vec4, wgslFn,
 } from "three/tsl";
 import type { Node } from "three/webgpu";
 import { cloudShadow } from "../../clouds/fn/cloudShadow";
@@ -63,30 +63,38 @@ export function sunlit(shadow: ShadowNodes, position: Node<"vec3">): Float {
     const answered = float(0).toVar();
     const px = screenCoordinate.xy;
     shadow.maps.forEach((map, index) => {
-      const ray = shadow.rays.element(index);
-      const square = shadow.squares.element(index);
-      const clip = shadow.matrices.element(index).mul(vec4(position, 1));
-      const within = step(square.x, position.x).mul(step(position.x, square.z)).mul(step(square.y, position.z)).mul(step(position.z, square.w));
-      const held = smoothstep(1 - EdgeFade, 1, max(abs(clip.x), abs(clip.y))).oneMinus().mul(step(0, clip.z)).mul(step(clip.z, 1)).mul(within);
-      const depth = clip.z.add(answered.mul(ray.w));
-      const at = vec2(clip.x.mul(0.5).add(0.5), clip.y.mul(-0.5).add(0.5));
-      if (index === 0) {
-        lit.mulAssign(mapLit5({
-          map: texture(map), compared: samplerComparison(map), at, depth, held, radius: float(2.1 / MapSizes[0]), px,
-        }) as Float);
-      } else if (index === 1) {
-        lit.mulAssign(mapLit4({
-          map: texture(map), compared: samplerComparison(map), at, depth, held, radius: float(2.0 / MapSizes[1]), px,
-        }) as Float);
-      } else {
-        lit.mulAssign(mapLit1({
-          map: texture(map), compared: samplerComparison(map), at, depth, held,
-        }) as Float);
-      }
-      const out = min(leaves(ray.x, square.x, square.z, position.x), leaves(ray.z, square.y, square.w, position.z));
-      answered.assign(max(answered, out.mul(held)));
+      const sampleCascade = () => {
+        const ray = shadow.rays.element(index);
+        const square = shadow.squares.element(index);
+        const clip = shadow.matrices.element(index).mul(vec4(position, 1));
+        const within = step(square.x, position.x).mul(step(position.x, square.z)).mul(step(square.y, position.z)).mul(step(position.z, square.w));
+        const held = smoothstep(1 - EdgeFade, 1, max(abs(clip.x), abs(clip.y))).oneMinus().mul(step(0, clip.z)).mul(step(clip.z, 1)).mul(within);
+        const depth = clip.z.add(answered.mul(ray.w));
+        const at = vec2(clip.x.mul(0.5).add(0.5), clip.y.mul(-0.5).add(0.5));
+        if (index === 0) {
+          lit.mulAssign(mapLit5({
+            map: texture(map), compared: samplerComparison(map), at, depth, held, radius: float(2.1 / MapSizes[0]), px,
+          }) as Float);
+        } else if (index === 1) {
+          lit.mulAssign(mapLit4({
+            map: texture(map), compared: samplerComparison(map), at, depth, held, radius: float(2.0 / MapSizes[1]), px,
+          }) as Float);
+        } else {
+          lit.mulAssign(mapLit1({
+            map: texture(map), compared: samplerComparison(map), at, depth, held,
+          }) as Float);
+        }
+        const out = min(leaves(ray.x, square.x, square.z, position.x), leaves(ray.z, square.y, square.w, position.z));
+        answered.assign(max(answered, out.mul(held)));
+      };
+      if (index === 0) sampleCascade();
+      else If(lit.greaterThan(0.001), sampleCascade);
     });
-    if (shadow.clouds) lit.mulAssign(cloudShadow(shadow.clouds, position));
+    if (shadow.clouds) {
+      If(lit.greaterThan(0.001), () => {
+        lit.mulAssign(cloudShadow(shadow.clouds!, position));
+      });
+    }
     return lit;
   })();
 }

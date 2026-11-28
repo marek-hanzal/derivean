@@ -121,11 +121,17 @@ export function sheetSurface(
     // Terrain/cliff shadow cascades + overhead cloud shadows gate surface glint, caustics & Snell's Window Sun disc.
     const sunShadow = sunlit(shadow, waveRender);
     const sun = sky.sunLight.mul(sunShadow);
-    // Tropospheric clouds sit far below the 92-340 km thermospheric aurora: solid overcast blocks mirror reflections!
-    const cloudVis = shadow.clouds ? cloudShadow(shadow.clouds, waveRender) : float(1);
-    const cloudOpen = clamp(sky.airVeil.w.oneMinus(), 0, 1);
-    const localGap = smoothstep(0.22, 0.92, cloudVis);
-    const auroraSkyOpen = mix(pow(cloudOpen, 1.6), cloudOpen.mul(localGap), 0.5);
+    // Tropospheric clouds sit far below the 92-340 km thermospheric aurora: only sample standalone cloudShadow
+    // when aurora is actually active (saves 4-8 cloud shadow fetches/pixel across 100% of daytime ocean!).
+    const auroraSkyOpen = float(0).toVar();
+    if (aurora) {
+      If(aurora.chemTime.w.greaterThan(0.002), () => {
+        const cloudVis = shadow.clouds ? cloudShadow(shadow.clouds, waveRender) : float(1);
+        const cloudOpen = clamp(sky.airVeil.w.oneMinus(), 0, 1);
+        const localGap = smoothstep(0.22, 0.92, cloudVis);
+        auroraSkyOpen.assign(mix(pow(cloudOpen, 1.6), cloudOpen.mul(localGap), 0.5));
+      });
+    }
 
     // Pre-sample refracted seabed colour in uniform control flow for WGSL textureSample uniformity,
     // then dynamically branch above-water vs underwater shading so each side pays ONLY its own ALU!
