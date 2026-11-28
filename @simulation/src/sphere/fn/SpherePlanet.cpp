@@ -24,8 +24,8 @@ namespace {
 
 constexpr double StepYears = 50.0 * Myr;             // geological integration step from Hadean to target age
 constexpr double LiveStepThreshold = 1.0e5;          // yr accumulated in live play before geological update
-constexpr double EarthOceanVolume = 1.18e18;         // m³ finite global water inventory (~35-42% emergent land, lush green lowlands!)
-constexpr double TotalFelsicInventory = 7.4e18;      // m³ finite felsic crust + sediment + interior mantle budget
+constexpr double EarthOceanVolume = 1.02e18;         // m³ finite global water inventory (~36-42% emergent land!)
+constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 constexpr double MatureSalinity = 35.0;              // kg/m³
 constexpr double SalinityTime = 1.5e9;               // yr

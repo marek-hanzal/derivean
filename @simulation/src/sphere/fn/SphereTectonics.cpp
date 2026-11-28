@@ -92,18 +92,18 @@ void nucleateSupercontinent(SpherePlanet& planet) {
     Vec3 n0, e0;
     tangentBasis(primaryCenter, n0, e0);
 
-    // 1. Primary Pangaea-like supercontinent (~38% of S²): 16 accreted angular craton shields + 4 sag basins.
+    // 1. Primary Pangaea-like supercontinent (~42% of S²): 18 accreted angular craton shields + 6 inland sea basins.
     CrustBlock pangaea;
     pangaea.id = 0;
     pangaea.formedTime = planet.time;
-    for (int k = 0; k < 16; ++k) {
-        const double ring = (k < 5) ? ranged(hash(s, k, 1), 0.05, 0.38)
-                          : (k < 11) ? ranged(hash(s, k, 1), 0.34, 0.78)
-                          : ranged(hash(s, k, 1), 0.62, 1.05);
+    for (int k = 0; k < 18; ++k) {
+        const double ring = (k < 5) ? ranged(hash(s, k, 1), 0.05, 0.40)
+                          : (k < 12) ? ranged(hash(s, k, 1), 0.36, 0.84)
+                          : ranged(hash(s, k, 1), 0.66, 1.12);
         const double az = (double(k) * GoldenAngle) + ranged(hash(s, k, 2), -0.35, 0.35);
         // Stretch supercontinent asymmetrically (like real C-shaped Pangaea wrapping a Tethys gulf!).
         const double stretch = 1.0 + 0.34 * std::cos(az * 2.0 + ranged(hash(s, 99, 1), 0.0, 6.28));
-        const double ang = std::min(1.28, ring * stretch);
+        const double ang = std::min(1.36, ring * stretch);
         const Vec3 dir = normalized(primaryCenter * std::cos(ang) + (n0 * std::cos(az) + e0 * std::sin(az)) * std::sin(ang));
         Vec3 ln, le;
         tangentBasis(dir, ln, le);
@@ -111,24 +111,25 @@ void nucleateSupercontinent(SpherePlanet& planet) {
         CratonLobe lobe;
         lobe.center = dir;
         lobe.majorAxis = normalized(ln * std::cos(rotA) + le * std::sin(rotA));
-        lobe.radius = ranged(hash(s, k, 4), 0.26, 0.45);
+        lobe.radius = ranged(hash(s, k, 4), 0.28, 0.47);
         lobe.aspect = ranged(hash(s, k, 5), 1.15, 1.80);
         lobe.height = ranged(hash(s, k, 6), 0.85, 1.15);
         lobe.lobeSeed = hash(s, k, 7);
         pangaea.lobes.push_back(lobe);
     }
-    // 4 shallow epicontinental craton sag basins (become Hudson Bay / Baltic / North Sea / Black Sea!).
-    for (int k = 0; k < 4; ++k) {
-        const double ang = ranged(hash(s, 40 + k, 1), 0.16, 0.75);
-        const double az = ranged(hash(s, 40 + k, 2), 0.0, 2.0 * std::numbers::pi);
+    // 6 irregular epicontinental craton sag basins & rifted inland seas (Mediterranean / Black / Baltic / Hudson Bay!).
+    for (int k = 0; k < 6; ++k) {
+        const double ang = ranged(hash(s, 40 + k, 1), 0.14, 0.85);
+        const double az = double(k) * GoldenAngle + ranged(hash(s, 40 + k, 2), -0.4, 0.4);
         const Vec3 dir = normalized(primaryCenter * std::cos(ang) + (n0 * std::cos(az) + e0 * std::sin(az)) * std::sin(ang));
         Vec3 ln, le;
         tangentBasis(dir, ln, le);
+        const double rotA = ranged(hash(s, 40 + k, 6), 0.0, std::numbers::pi);
         CratonLobe basin;
         basin.center = dir;
-        basin.majorAxis = ln;
-        basin.radius = ranged(hash(s, 40 + k, 3), 0.14, 0.26);
-        basin.aspect = ranged(hash(s, 40 + k, 4), 1.2, 2.1);
+        basin.majorAxis = normalized(ln * std::cos(rotA) + le * std::sin(rotA));
+        basin.radius = ranged(hash(s, 40 + k, 3), 0.14, 0.27);
+        basin.aspect = ranged(hash(s, 40 + k, 4), 1.35, 2.4);
         basin.lobeSeed = hash(s, 40 + k, 5);
         basin.isBasin = true;
         pangaea.lobes.push_back(basin);
@@ -136,7 +137,7 @@ void nucleateSupercontinent(SpherePlanet& planet) {
     refreshBlockBounds(pangaea);
     tec.blocks.push_back(std::move(pangaea));
 
-    // 2. Outlying secondary proto-continent (~11% of S², ~115-150° from Pangaea — e.g. ancestral Siberia/Australia).
+    // 2. Outlying secondary proto-continent (~13% of S², ~115-150° from Pangaea — e.g. ancestral Siberia/Australia).
     Vec3 secCenter = normalized(-primaryCenter * 0.72 + n0 * 0.55 + e0 * 0.42);
     double bestSecT = 1e9;
     for (int i = 0; i < 128; ++i) {
@@ -150,8 +151,8 @@ void nucleateSupercontinent(SpherePlanet& planet) {
     CrustBlock outlay;
     outlay.id = 1;
     outlay.formedTime = planet.time;
-    for (int k = 0; k < 6; ++k) {
-        const double ang = ranged(hash(s, 70 + k, 1), 0.05, 0.42);
+    for (int k = 0; k < 7; ++k) {
+        const double ang = ranged(hash(s, 70 + k, 1), 0.05, 0.46);
         const double az = double(k) * GoldenAngle;
         const Vec3 dir = normalized(secCenter * std::cos(ang) + (sn * std::cos(az) + se * std::sin(az)) * std::sin(ang));
         Vec3 ln, le;
@@ -160,11 +161,22 @@ void nucleateSupercontinent(SpherePlanet& planet) {
         CratonLobe lobe;
         lobe.center = dir;
         lobe.majorAxis = normalized(ln * std::cos(rotA) + le * std::sin(rotA));
-        lobe.radius = ranged(hash(s, 70 + k, 3), 0.21, 0.34);
+        lobe.radius = ranged(hash(s, 70 + k, 3), 0.22, 0.36);
         lobe.aspect = ranged(hash(s, 70 + k, 4), 1.15, 1.80);
         lobe.height = ranged(hash(s, 70 + k, 5), 0.88, 1.14);
         lobe.lobeSeed = hash(s, 70 + k, 6);
         outlay.lobes.push_back(lobe);
+    }
+    // 1 inland sea basin inside the secondary proto-continent too.
+    {
+        CratonLobe basin;
+        basin.center = normalized(secCenter * 0.94 + sn * 0.25 + se * 0.22);
+        basin.majorAxis = sn;
+        basin.radius = ranged(hash(s, 88, 1), 0.13, 0.21);
+        basin.aspect = 1.65;
+        basin.lobeSeed = hash(s, 88, 2);
+        basin.isBasin = true;
+        outlay.lobes.push_back(basin);
     }
     refreshBlockBounds(outlay);
     tec.blocks.push_back(std::move(outlay));
@@ -360,17 +372,51 @@ void refreshOceanicArcs(SpherePlanet& planet) {
         tec.arcs.push_back(arc);
     }
 
-    // 2. Emergent decompression-melting mantle-plume hotspot trails in open oceans (zero hardcoded plume positions!).
-    std::vector<Vec3> plumePts;
-    for (int i = 0; i < 320; ++i) {
-        const Vec3 u = fibonacciDir(i, 320);
+    // 2. Mid-ocean subduction island arcs (New Zealand / Tonga / Marianas / Aleutians / Indonesia in open oceans!).
+    std::vector<Vec3> midArcPts;
+    for (int i = 0; i < 360; ++i) {
+        const Vec3 u = fibonacciDir(i, 360);
         const MantleSample ms = sampleMantleAt(planet.mantle, u);
-        if (ms.temp < 78.0) continue;
-        // Strict local peak check in open ocean (not under a continental craton).
+        if (ms.temp > -26.0) continue;   // cold oceanic slab sinking in open ocean!
+        bool nearLand = false;
+        for (const CrustBlock& b : tec.blocks) {
+            const Vec3 wc = mulMat(b.rot, b.restCenter);
+            if (dot(u, wc) > std::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.055) {
+                nearLand = true;
+                break;
+            }
+        }
+        if (nearLand) continue;
+        bool tooClose = false;
+        for (const Vec3& prev : midArcPts) {
+            if (dot(u, prev) > std::cos(0.45)) { tooClose = true; break; }
+        }
+        if (tooClose) continue;
+        midArcPts.push_back(u);
+        const Vec3 vel = length(ms.velocity) > 1e-6 ? normalized(ms.velocity) : normalized(cross(u, Vec3{0.0, 0.0, 1.0}));
+        OceanicArc arc;
+        arc.center = u;
+        arc.dir = normalized(cross(u, vel));
+        arc.lengthRad = ranged(hash(aSeed, uint64_t(midArcPts.size()), 41), 0.22, 0.44);
+        arc.curvature = ranged(hash(aSeed, uint64_t(midArcPts.size()), 42), 0.18, 0.34);
+        arc.widthRad = ranged(hash(aSeed, uint64_t(midArcPts.size()), 43), 0.022, 0.036);
+        arc.strength = ranged(hash(aSeed, uint64_t(midArcPts.size()), 44), 0.95, 1.25);
+        arc.arcSeed = hash(aSeed, uint64_t(midArcPts.size()), 45);
+        arc.isHotspot = false;
+        tec.arcs.push_back(arc);
+        if (midArcPts.size() >= 6) break;
+    }
+
+    // 3. Emergent decompression-melting mantle-plume hotspot trails in open oceans (Hawaii / Azores / Polynesia!).
+    std::vector<Vec3> plumePts;
+    for (int i = 0; i < 420; ++i) {
+        const Vec3 u = fibonacciDir(i, 420);
+        const MantleSample ms = sampleMantleAt(planet.mantle, u);
+        if (ms.temp < 48.0) continue;
         bool underLand = false;
         for (const CrustBlock& b : tec.blocks) {
             const Vec3 wc = mulMat(b.rot, b.restCenter);
-            if (dot(u, wc) > std::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.02) {
+            if (dot(u, wc) > std::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.03) {
                 underLand = true;
                 break;
             }
@@ -378,7 +424,7 @@ void refreshOceanicArcs(SpherePlanet& planet) {
         if (underLand) continue;
         bool tooClose = false;
         for (const Vec3& prev : plumePts) {
-            if (dot(u, prev) > std::cos(0.32)) { tooClose = true; break; }
+            if (dot(u, prev) > std::cos(0.28)) { tooClose = true; break; }
         }
         if (tooClose) continue;
         plumePts.push_back(u);
@@ -386,14 +432,14 @@ void refreshOceanicArcs(SpherePlanet& planet) {
         OceanicArc hs;
         hs.center = u;
         hs.dir = vel;
-        hs.lengthRad = ranged(hash(aSeed, uint64_t(plumePts.size()), 21), 0.11, 0.22);
-        hs.curvature = ranged(hash(aSeed, uint64_t(plumePts.size()), 22), -0.08, 0.08);
-        hs.widthRad = 0.014;
-        hs.strength = std::clamp((ms.temp - 65.0) / 100.0, 0.55, 1.2);
+        hs.lengthRad = ranged(hash(aSeed, uint64_t(plumePts.size()), 21), 0.14, 0.28);
+        hs.curvature = ranged(hash(aSeed, uint64_t(plumePts.size()), 22), -0.10, 0.10);
+        hs.widthRad = ranged(hash(aSeed, uint64_t(plumePts.size()), 24), 0.016, 0.024);
+        hs.strength = std::clamp((ms.temp - 35.0) / 85.0, 0.72, 1.30);
         hs.arcSeed = hash(aSeed, uint64_t(plumePts.size()), 23);
         hs.isHotspot = true;
         tec.arcs.push_back(hs);
-        if (plumePts.size() >= 8) break;
+        if (plumePts.size() >= 14) break;
     }
 }
 
@@ -484,9 +530,19 @@ double evalBlockBasin(const CrustBlock& block, Vec3 u0) {
     for (const CratonLobe& lobe : block.lobes) {
         if (!lobe.isBasin) continue;
         const double d = std::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
-        const double jag = 0.045 * fractalNoise3(lobe.lobeSeed, u0.x * 6.5, u0.y * 6.5, u0.z * 6.5, 3, 0.55);
-        const double inside = std::clamp((lobe.radius + jag - d) / std::max(0.05, lobe.radius), 0.0, 1.0);
-        depth = std::max(depth, inside * inside);
+        const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
+        const double tLen = length(tang);
+        double effR = lobe.radius;
+        if (tLen > 1e-8) {
+            const double ca = dot(tang * (1.0 / tLen), lobe.majorAxis);
+            const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
+            const double rx = lobe.radius * std::sqrt(lobe.aspect);
+            const double ry = lobe.radius / std::sqrt(lobe.aspect);
+            effR = 1.0 / std::hypot(ca / rx, sa / ry);
+        }
+        const double jag = 0.085 * fractalNoise3(lobe.lobeSeed, u0.x * 6.5, u0.y * 6.5, u0.z * 6.5, 4, 0.56);
+        const double inside = std::clamp((effR + jag - d) / std::max(0.04, effR * 0.65), 0.0, 1.0);
+        depth = std::max(depth, inside * inside * (3.0 - 2.0 * inside));
     }
     return depth;
 }
@@ -543,7 +599,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
     if (!tec.nucleated) nucleateSupercontinent(planet);
 
     // 1. Brittle supercontinent breakup & marginal triple-junction rifting driven by thermal blanketing.
-    while (planet.time >= tec.nextRiftTime && (tec.majorRiftsDone < 5 || tec.microRiftsDone < 8)) {
+    while (planet.time >= tec.nextRiftTime && (tec.majorRiftsDone < 5 || tec.microRiftsDone < 11)) {
         const bool doMajor = (tec.majorRiftsDone < 5) && (planet.time < 3.45e9 || tec.microRiftsDone >= 3);
         if (doMajor) {
             size_t bestIdx = 0;
@@ -556,20 +612,20 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
             }
             if (crackBlockAlongRift(planet, bestIdx, false)) ++tec.majorRiftsDone;
             else tec.majorRiftsDone = 5;
-            tec.nextRiftTime += 340.0 * Myr;
+            tec.nextRiftTime += 320.0 * Myr;
         } else {
-            // Crack a marginal microcontinent / island (Greenland, Madagascar, Arabia, Britain, New Zealand style!).
+            // Crack a marginal microcontinent / island (Greenland, Madagascar, Britain, New Zealand, Cuba style!).
             const uint64_t pickH = hash(stream(planet.seed, 0x4d494352), uint64_t(tec.microRiftsDone));
             std::vector<size_t> cands;
             for (size_t i = 0; i < tec.blocks.size(); ++i) {
-                if (!tec.blocks[i].isMicro && tec.blocks[i].areaFrac > 0.032) cands.push_back(i);
+                if (!tec.blocks[i].isMicro && tec.blocks[i].areaFrac > 0.026) cands.push_back(i);
             }
             if (!cands.empty()) {
                 const size_t chosen = cands[size_t(pickH % cands.size())];
                 crackBlockAlongRift(planet, chosen, true);
             }
             ++tec.microRiftsDone;
-            tec.nextRiftTime += 175.0 * Myr;
+            tec.nextRiftTime += 135.0 * Myr;
         }
     }
 

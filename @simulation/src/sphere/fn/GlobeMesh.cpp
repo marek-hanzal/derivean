@@ -96,23 +96,30 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
             b = 0.04f + 0.06f * glow;
         } else if (!hasOcean) {
             r = 0.22f, g = 0.21f, b = 0.20f;
-        } else if (temp < 269.0 || above > 2800.0) {
-            r = 0.87f, g = 0.90f, b = 0.94f;
         } else {
-            const float lush = float(std::clamp((prec - 0.55) / 1.25, 0.0, 1.0));
-            const float arid = float(std::clamp((0.58 - prec) / 0.34, 0.0, 1.0));
-            const float high = float(std::clamp(std::max(0.0, above) / 1800.0, 0.0, 1.0));
-            const float rock = float(std::clamp((above - 1350.0) / 1400.0, 0.0, 1.0));
-            float gr = 0.30f - 0.14f * lush;
-            float gg = 0.43f - 0.05f * lush;
-            float gb = 0.19f - 0.07f * lush;
+            // Smooth physical biome coloring from air temperature (already includes -6.5 K/km altitude lapse rate!)
+            // and upwind-advected precipitation (windward forest vs rain-shadow/interior desert vs alpine/polar snow).
+            const float lush = float(std::clamp((prec - 0.42) / 1.15, 0.0, 1.0));
+            const float arid = float(std::clamp((0.46 - prec) / 0.32, 0.0, 1.0)) * float(std::clamp((temp - 274.0) / 16.0, 0.0, 1.0));
+            const float tundra = float(std::clamp((279.0 - temp) / 9.0, 0.0, 1.0));
+            const float snow = float(std::clamp((273.0 - temp) / 6.5, 0.0, 1.0));
+            const float rock = float(std::clamp((above - 1550.0) / 1600.0, 0.0, 1.0));
+            float gr = 0.29f - 0.14f * lush;
+            float gg = 0.42f - 0.06f * lush;
+            float gb = 0.18f - 0.07f * lush;
             gr = gr * (1.0f - arid) + 0.72f * arid;
             gg = gg * (1.0f - arid) + 0.61f * arid;
             gb = gb * (1.0f - arid) + 0.39f * arid;
-            const float rMix = std::clamp(0.20f * high + 0.72f * rock, 0.0f, 0.92f);
+            gr = gr * (1.0f - tundra) + 0.44f * tundra;
+            gg = gg * (1.0f - tundra) + 0.46f * tundra;
+            gb = gb * (1.0f - tundra) + 0.39f * tundra;
+            const float rMix = std::clamp(0.75f * rock, 0.0f, 0.85f);
             r = gr * (1.0f - rMix) + 0.48f * rMix;
             g = gg * (1.0f - rMix) + 0.44f * rMix;
             b = gb * (1.0f - rMix) + 0.38f * rMix;
+            r = r * (1.0f - snow) + 0.89f * snow;
+            g = g * (1.0f - snow) + 0.92f * snow;
+            b = b * (1.0f - snow) + 0.95f * snow;
         }
         mesh.colors[i * 3 + 0] = r;
         mesh.colors[i * 3 + 1] = g;

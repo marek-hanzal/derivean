@@ -137,11 +137,9 @@ fn contourLine(value: f32, stepSize: f32, widthPx: f32) -> f32 {
   waterColor = mix(waterColor, vec3f(0.18, 0.34, 0.36), subContinent * 0.34);
   waterColor = mix(waterColor, vec3f(0.55, 0.76, 0.78), marginLine * 0.32);
 
-  // Blend terrestrial biome with alpine rock & snow peaks per-pixel from physical elevation.
-  let rockMix = select(smoothstep(1450.0, 2650.0, aboveSea) * 0.55, 0.0, isHadean);
-  let snowMix = select(smoothstep(2550.0, 3450.0, aboveSea), 0.0, isHadean);
-  var landColor = mix(in.color, vec3f(0.46, 0.42, 0.37), rockMix);
-  landColor = mix(landColor, vec3f(0.90, 0.92, 0.95), snowMix);
+  // Blend terrestrial biome with alpine bare rock per-pixel; snow comes from physical air temperature in vertex color!
+  let rockMix = select(smoothstep(1850.0, 3200.0, aboveSea) * 0.38, 0.0, isHadean);
+  let landColor = mix(in.color, vec3f(0.47, 0.43, 0.39), rockMix * (1.0 - smoothstep(0.75, 0.90, in.color.b)));
   let baseAlbedo = mix(landColor, waterColor, isWater);
 
   // Detect incandescent Hadean magma ONLY on non-submerged volcanic crust.

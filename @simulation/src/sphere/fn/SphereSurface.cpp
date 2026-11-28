@@ -1,7 +1,10 @@
+// Cohesive surface isostasy, Priority-Flood fluvial erosion, sea-level volume closure & upwind climate (~322 lines).
 #include "sphere/fn/SphereSurface.hpp"
 
 #include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 
@@ -185,21 +188,85 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
 void finalizeSphereClimate(SpherePlanet& planet) {
     const IcoGrid& grid = *planet.grid;
     const double baseHeat = planet.surfaceKelvin > 360.0 ? planet.surfaceKelvin : 252.0;
+    const bool hasOcean = planet.surfaceWater > 0.0;
+
+    // Physical 3-cell atmospheric wind direction on S² (trade easterlies, mid-latitude westerlies, polar easterlies).
+    const auto prevailingWind = [](Vec3 u) -> Vec3 {
+        const double sinL = u.z;
+        const double absSin = std::abs(sinL);
+        const SurfaceFrame f = geographicFrame(u);   // f.first = east, f.second = north
+        // Smooth transition between tropical trades (<30°), mid-latitude westerlies (30-62°), polar easterlies (>62°).
+        const double zonal = -std::cos(std::clamp(absSin, 0.0, 1.0) * 3.14159265358979 * 1.48);
+        // Hadley/Ferrel meridional convergence toward ITCZ & polar front.
+        const double merid = -0.32 * std::sin(sinL * 3.14159265358979 * 2.1);
+        return normalized(f.first * zonal + f.second * merid);
+    };
+
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
-        const double sinLat = grid.centre[i].z;
+        const Vec3 u = grid.centre[i];
+        const double sinLat = u.z;
         const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
+        const double absSin = std::abs(sinLat);
         const double alt = std::max(0.0, double(planet.elevation[i]) - planet.seaLevel);
         const double lavaBoost = double(planet.magmaShare[i]) * 950.0;
-        planet.temperature[i] = float(baseHeat + 50.0 * cosLat - 0.0065 * alt + lavaBoost);
-        // Hadley-cell precipitation: wet equatorial ITCZ, dry subtropical desert belts (~20-32°), wet mid-latitudes!
-        const double absSin = std::abs(sinLat);
-        const double itcz = 1.65 * std::exp(-std::pow(absSin / 0.20, 2.0));
-        const double subtropDry = 0.65 * std::exp(-std::pow((absSin - 0.44) / 0.14, 2.0));
-        const double stormTrack = 0.85 * std::exp(-std::pow((absSin - 0.76) / 0.18, 2.0));
-        planet.precipitation[i] = planet.surfaceWater > 0.0
-            ? float(std::max(0.08, 0.45 + itcz + stormTrack - subtropDry))
-            : 0.0f;
+
+        // Trace 10 upwind steps (~240 km/step = ~2,400 km fetch) to compute real ocean moisture, continentality
+        // and orographic mountain rain shadows (zero horizontal "izolačka" desert bands!).
+        double oceanFetch = 0.0;
+        double maxUpwindAlt = 0.0;
+        double landDistKm = 0.0;
+        double wTotal = 0.0;
+        if (hasOcean) {
+            Vec3 pos = u;
+            int32_t hint = c;
+            bool hitOcean = false;
+            constexpr double StepRad = 240000.0 / PlanetRadius;
+            for (int step = 1; step <= 10; ++step) {
+                const Vec3 wDir = prevailingWind(pos);
+                pos = normalized(pos - wDir * StepRad);
+                hint = locateCell(grid, pos, hint);
+                const double hRel = double(planet.elevation[size_t(hint)]) - planet.seaLevel;
+                const double wt = std::exp(-double(step) * 0.22);
+                wTotal += wt;
+                if (hRel <= 0.0) {
+                    oceanFetch += wt;
+                    hitOcean = true;
+                } else {
+                    if (!hitOcean) {
+                        landDistKm += 240.0;
+                        maxUpwindAlt = std::max(maxUpwindAlt, hRel);
+                    } else {
+                        maxUpwindAlt = std::max(maxUpwindAlt, hRel * 0.65);
+                    }
+                }
+            }
+            if (wTotal > 0.0) oceanFetch /= wTotal;
+        }
+
+        // Maritime thermal moderation: onshore ocean winds warm temperate coasts (+4.5 K) while deep interiors cool.
+        const double maritimeShift = hasOcean ? (oceanFetch - 0.45) * (6.0 * absSin - 2.0) : 0.0;
+        // Real Earth surface air temperature + physical -6.5 K/km atmospheric lapse rate!
+        planet.temperature[i] = float(baseHeat + 51.0 * cosLat + maritimeShift - 0.0065 * alt + lavaBoost);
+
+        if (hasOcean) {
+            // Moist windward coasts & islands stay lush green even at 25° latitude (China/India/Florida/Brazil);
+            // leeward mountain rain shadows (Atacama/Gobi) & deep continental interiors (Sahara/Outback) dry out!
+            const double itcz = 1.45 * std::exp(-std::pow(absSin / 0.22, 2.0));
+            const double stormTrack = 0.72 * std::exp(-std::pow((absSin - 0.74) / 0.20, 2.0));
+            const double subtropSubside = std::exp(-std::pow((absSin - 0.43) / 0.16, 2.0));
+            const double continentality = std::exp(-landDistKm / 1850.0);
+            const double rainShadow = std::exp(-std::max(0.0, maxUpwindAlt - 850.0) / 1250.0);
+            const double moistureSupply = (0.28 + 0.86 * oceanFetch * (0.45 + 0.55 * continentality)) * rainShadow;
+            const double orographicLift = 0.46 * std::clamp(alt / 1800.0, 0.0, 1.0) * rainShadow * oceanFetch;
+            // Subtropical subsidence strongly dries leeward/interior continents (Sahara/Outback/Atacama) while
+            // maritime windward coasts & islands stay lush green!
+            const double dryPenalty = subtropSubside * (0.10 + 0.58 * (1.0 - oceanFetch * continentality));
+            const double rain = (0.50 + itcz + stormTrack + orographicLift) * moistureSupply - dryPenalty;
+            planet.precipitation[i] = float(std::clamp(rain, 0.05, 3.0));
+        } else {
+            planet.precipitation[i] = 0.0f;
+        }
 
         const double hf = planet.felsic[i] / grid.area[i];
         const bool cont = hf >= 12000.0;

@@ -16,7 +16,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double BaseCratonFelsic = 20400.0;   // m equilibrium craton felsic (+6.8 km mafic base -> lush green lowlands +500..+900 m!)
+constexpr double BaseCratonFelsic = 21600.0;   // m equilibrium craton felsic (+6.8 km mafic base -> lush green lowlands +550..+950 m!)
 constexpr double MaxOrogenFelsic = 54000.0;    // m Himalayan/Andean peak crust ceiling (~+6.8 km peaks)
 constexpr double RidgeBasaltThick = 6800.0;    // m equilibrium oceanic basalt thickness
 
@@ -181,8 +181,9 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                 const double inlandRise = 0.84 + 0.24 * smoothstep(0.0, 0.22, bestSd);
                 const double cratonRelief = inlandRise + 0.24 * fractalNoise3(relSeed, bestU0.x * 6.5, bestU0.y * 6.5, bestU0.z * 6.5, 5, 0.54);
                 const double basin = evalBlockBasin(blk, bestU0);
-                // Shallow epicontinental sag basins (Hudson Bay / Baltic Sea) dip gently below sea level inside continents!
-                hf = BaseCratonFelsic * landMask * cratonRelief - basin * 10000.0 * smoothstep(0.0, 0.04, bestSd);
+                // Genuine inland seas & epicontinental basins (Mediterranean / Black Sea / Baltic / Hudson Bay!)
+                // dip cleanly below sea level inside continental cratons with realistic shallow turquoise margins.
+                hf = BaseCratonFelsic * landMask * cratonRelief - basin * 17200.0 * smoothstep(0.0, 0.035, bestSd);
                 hf = std::max(0.0, hf);
 
                 if (bestSd > -0.004) {
@@ -262,15 +263,15 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                     const double curvedAcross = across - arc.curvature * (normAlong * normAlong - 0.33) * halfL;
                     const double crossMask = std::exp(-0.5 * std::pow(curvedAcross / arc.widthRad, 2.0));
                     const double endMask = 1.0 - normAlong * normAlong;
-                    // Discrete volcanic cones / islands along the curved arc (not a solid wall!).
-                    const double beads = 0.5 + 0.5 * gradientNoise3(arc.arcSeed, u.x * 34.0, u.y * 34.0, u.z * 34.0);
-                    const double islandMask = smoothstep(0.28, 0.72, beads) * crossMask * std::sqrt(std::max(0.0, endMask));
+                    // Discrete volcanic cones / islands along the curved arc (New Zealand / Japan / Indonesia / Hawaii!).
+                    const double beads = 0.5 + 0.5 * gradientNoise3(arc.arcSeed, u.x * 28.0, u.y * 28.0, u.z * 28.0);
+                    const double islandMask = smoothstep(0.24, 0.66, beads) * crossMask * std::sqrt(std::max(0.0, endMask));
                     if (islandMask > 0.02) {
-                        const double addB = (arc.isHotspot ? 20000.0 : 16000.0) * arc.strength * islandMask;
-                        const double addF = (arc.isHotspot ? 18500.0 : 25500.0) * arc.strength * islandMask;
+                        const double addB = (arc.isHotspot ? 23000.0 : 19500.0) * arc.strength * islandMask;
+                        const double addF = (arc.isHotspot ? 22500.0 : 28000.0) * arc.strength * islandMask;
                         hb = std::max(hb, RidgeBasaltThick + addB);
                         hf = std::max(hf, addF);
-                        if (islandMask > 0.30) {
+                        if (islandMask > 0.28) {
                             base = Basement::Arc;
                             ageYr = std::min(ageYr, 18.0 * Myr);
                         }
