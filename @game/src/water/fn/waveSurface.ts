@@ -492,9 +492,11 @@ fn waveNormal(
   dhdz += rainSlope.y;
 
   let n = normalize(vec3f(-dhdx, 1.0, -dhdz));
-  let windFactor = clamp((windSpd - 0.5) / 8.5, 0.0, 1.0);
-  let capAA = 1.0 - smoothstep(0.6, 5.5, foot);
-  let whitecap = clamp((crest - 0.22) * 3.4, 0.0, 1.0) * (0.38 + 0.62 * windFactor) * (0.28 + 0.72 * capAA);
+  // Only sharp breaking wave crests form whitecaps (never flooding entire wave flanks in white!).
+  let windFactor = smoothstep(2.2, 13.5, windSpd);
+  let capAA = 1.0 - smoothstep(0.45, 4.2, foot);
+  let crestBreak = smoothstep(0.58, 1.38, crest);
+  let whitecap = crestBreak * (0.20 + 0.80 * windFactor) * (0.22 + 0.78 * capAA);
   return vec4f(n, whitecap);
 }
 `, [waveHeightHelpers, waveHelpers]);

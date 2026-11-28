@@ -256,15 +256,16 @@ export function sheetSurface(
         normal,
         flowDir,
         depth: smoothFoamDepth,
-        turbulence: whitecap.mul(1.15),
+        turbulence: whitecap.mul(0.88),
         time: waves.waveMeta.x,
         range,
         foot,
       }) as Node<"vec2">;
       const foamFactor = foam.x;
       const flashIrr = flashlightIrradiance(sky, worldPos, normal);
-      const foamLit = mix(vec3(0.76, 0.88, 0.92), vec3(0.96, 0.98, 1.0), foam.y)
-        .mul(sky.skyLight.mul(0.54).add(sun.mul(max(dot(normal, sky.sunDirection), 0).mul(0.46).add(0.08))).add(flashIrr.mul(0.32)));
+      // Aerated translucent blue-grey sea-foam edges -> crisp frothy white only on dense breaking crests.
+      const foamLit = mix(vec3(0.46, 0.58, 0.64), vec3(0.88, 0.92, 0.95), foam.y)
+        .mul(sky.skyLight.mul(0.50).add(sun.mul(max(dot(normal, sky.sunDirection), 0).mul(0.44).add(0.08))).add(flashIrr.mul(0.32)));
       const waterFlash = waves.waterScatter.mul(0.95).add(vec3(0.06, 0.08, 0.09)).mul(flashIrr.mul(0.35));
       const aboveColor = mix(waterLit.add(waterFlash), foamLit, foamFactor);
 
