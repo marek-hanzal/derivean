@@ -108,15 +108,17 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   let plain = p.xz / effSize + effDrift.xy;
   let alongCoord = dot(p.xz, wind) / (effSize * ${literal(StreakStretch)});
   let acrossCoord = dot(p.xz, across) / effSize;
-  // Gentle organic wave curl bends cirrus fibres & anvil plumes (smoothly faded with detailFade, zero LOD pop).
-  let streakWave = select(0.0, sin(alongCoord * 9.5 + acrossCoord * 3.1) * 0.16 * effStreak * detailFade, detailFade > 0.005 && effStreak > 0.02);
-  let drawn = vec2f(alongCoord, acrossCoord + streakWave) + effDrift.zw;
+  // Physical vertical wind shear (fallstreaks): falling ice crystals trail gently behind the faster upper head.
+  let shearAlong = (h - 0.5) * 0.24 * effStreak;
+  let drawn = vec2f(alongCoord + shearAlong, acrossCoord) + effDrift.zw;
   // Natural 3D cauliflower proportions (0.76 vertical scale avoids tall streaky vertical barcode walls!).
   let upright = mix(1.0, 0.76, billow);
   let broad = vec3f(p.x / ${literal(BroadRepeat)} + c.steer.x, y / ${literal(BroadRepeat)} * upright, p.z / ${literal(BroadRepeat)} + c.steer.y);
   let wide = textureSampleLevel(shapes, repeat, broad, 0.0).rgb;
-  // The broad field pushes the small one about, which keeps its repeats from lining up into rows.
-  let placed = mix(plain, drawn, effStreak) + (wide.rg - 0.5) * 0.58;
+  // Broad field breaks up periodic cumulus rows; fibrous cirrus uses gentler warping so strands flow naturally
+  // with the jet stream instead of kinking into rhythmic S-waves.
+  let warpAmp = mix(vec2f(0.58, 0.58), vec2f(0.28, 0.22), effStreak);
+  let placed = mix(plain, drawn, effStreak) + (wide.rg - 0.5) * warpAmp;
   // On the far horizon (> 24 km), small 2.6-4.8 km cellular puffs drop below pixel/step Nyquist: smoothly
   // low-pass filter narrow into variance-preserved wide (and skip the 3D narrow fetch completely past 58 km!).
   var narrow = wide;
@@ -157,11 +159,14 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
     let curl = vec3f(wind.x, 0.0, wind.y) * (h * 0.14 * (0.35 + 0.65 * effStreak));
     let dCoord = (vec3f(placed.x, y / effSize, placed.y) + curl) * (effSize / ${literal(DetailRepeat)});
     let w1 = textureSampleLevel(details, repeat, dCoord, 0.0).rgb;
-    var erode = mix(1.0 - w1.r, 1.0 - w1.g, 0.35 + 0.45 * effStreak);
+    var erode = mix(1.0 - w1.r, 1.0 - w1.g, 0.35 + 0.35 * effStreak);
     if (microFade > 0.005) {
-      let w2 = textureSampleLevel(details, repeat, dCoord * 2.25 + vec3f(0.37, 0.19, 0.61), 0.0).rg;
+      // Gently rotated 2nd octave breaks combed parallel fibres into feathery, translucent ice wisps.
+      let r2 = vec2f(dCoord.x * 0.94 - dCoord.z * 0.34, dCoord.x * 0.34 + dCoord.z * 0.94);
+      let dCoord2 = mix(dCoord * 2.25, vec3f(r2.x * 1.65, dCoord.y * 2.1, r2.y * 2.35), effStreak) + vec3f(0.37, 0.19, 0.61);
+      let w2 = textureSampleLevel(details, repeat, dCoord2, 0.0).rg;
       let erode2 = 1.0 - mix(w2.r, w2.g, 0.45);
-      erode = mix(erode, erode * 0.68 + erode2 * 0.32, microFade);
+      erode = mix(erode, erode * 0.64 + erode2 * 0.36, microFade);
     }
     worn = mix(0.5, erode, detailFade);
   }
@@ -169,7 +174,7 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   body -= (worn - 0.5) * mix(0.14, 0.30, max(billow, effStreak)) * crownSculpt * mix(1.0, 0.58, breadth) * (1.0 - 0.40 * ice * (1.0 - effStreak));
   // Heaps have crisp sculpted cauliflower rims up close; soften edge gain slightly on the far horizon to prevent
   // binary 0/1 sub-pixel edge shimmer while preserving full visual density.
-  let edgeGain = mix(mix(1.6, mix(6.4, 2.8, farFilter), billow), 1.35, effStreak);
+  let edgeGain = mix(mix(1.6, mix(6.4, 2.8, farFilter), billow), 1.05, effStreak);
   var density = clamp(body / max(1.0 - level, 0.08) * edgeGain, 0.0, 1.0);
   if (density <= 0.0) { return vec2f(0.0, ice); }
 

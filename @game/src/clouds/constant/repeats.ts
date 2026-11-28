@@ -4,5 +4,5 @@
 export const BroadRepeat = 42000;
 export const SmallRepeats = [4800, 3600, 2600] as const;
 export const DetailRepeat = 420;
-// Gentle elongation for natural wind-feathered cirrus mares' tails (avoids straight laser speed-lines!).
-export const StreakStretch = 2.8;
+// Natural jet-stream elongation for feathery cirrus wisps & fallstreaks.
+export const StreakStretch = 3.2;
