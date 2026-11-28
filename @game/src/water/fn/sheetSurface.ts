@@ -3,7 +3,7 @@
 // (Snell's Window/TIR) fragment shading, and daytime-gated aurora reflections in one material graph.
 import { DoubleSide, MeshBasicNodeMaterial, type Node } from "three/webgpu";
 import {
-  Discard, Fn, If, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix,
+  Discard, Fn, If, PI, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraViewMatrix, cameraWorldMatrix,
   clamp, dot, exp, float, frontFacing, getViewPosition, length, max, min, mix, modelWorldMatrix, normalize, pow, reflect,
   screenUV, select, smoothstep, sqrt, texture, varying, vec2, vec3, vec4,
 } from "three/tsl";
@@ -120,7 +120,7 @@ export function sheetSurface(
     const toEye = normalize(fromEye.negate());
     // Terrain/cliff shadow cascades + overhead cloud shadows gate surface glint, caustics & Snell's Window Sun disc.
     const sunShadow = sunlit(shadow, waveRender);
-    const sun = sky.sunLight.mul(sunShadow);
+    const sun = sky.sunLight.rgb.mul(sunShadow);
     // Tropospheric clouds sit far below the 92-340 km thermospheric aurora: only sample standalone cloudShadow
     // when aurora is actually active (saves 4-8 cloud shadow fetches/pixel across 100% of daytime ocean!).
     const auroraSkyOpen = float(0).toVar();
@@ -172,31 +172,32 @@ export function sheetSurface(
       }
 
       const sunDot = max(dot(airDir, sky.sunDirection), 0);
-      const windowSun = sun.mul(pow(sunDot, 36).mul(0.68).add(pow(sunDot, 5).mul(0.14)));
+      const windowSun = sun.mul(pow(sunDot, 36).mul(0.56).add(pow(sunDot, 5).mul(0.11)));
       const skyThrough = airLight(sky, vec3(airDir.x, max(airDir.y, 0.05), airDir.z), float(60));
       const rippleShimmer = clamp(float(0.72).add(nDown.y.negate().oneMinus().mul(2.4)), 0.55, 1.25);
       const windowSky = skyThrough.mul(vec3(0.64, 0.90, 0.98)).mul(0.72)
         .add(windowSun.mul(vec3(0.78, 0.96, 1.0)))
         .mul(rippleShimmer)
-        .add(auroraRefl.mul(1.25));
+        .add(auroraRefl);
       const insideCone = smoothstep(0.56, 0.72, cosUnder);
       const fresnelAir = clamp(pow(float(1).sub(cosAir), 4.5).mul(0.98).add(0.02), 0.02, 1.0);
       const windowTransmit = insideCone.mul(fresnelAir.oneMinus());
       const tirRefl = reflect(toEye.negate(), nDown);
       const tirFacet = pow(max(dot(tirRefl, vec3(sky.sunDirection.x, sky.sunDirection.y.negate(), sky.sunDirection.z)), 0), 14).mul(0.38);
       const tirRipple = clamp(nDown.y.negate().oneMinus().mul(4.2), 0, 1);
-      const tirLiquid = mix(waves.waterScatter.mul(1.6), waves.waterScatter.mul(4.8).add(vec3(0.025, 0.085, 0.11)), tirRipple.mul(0.55).add(tirFacet));
-      const tirDepthCol = tirLiquid.mul(sky.skyLight.mul(0.60).add(sun.mul(max(sky.sunDirection.y, 0).mul(0.45).add(0.08)))).add(auroraRefl.mul(0.18));
+      // Match underwater TIR ceiling scale directly to underwater.ts waterFog (waterScatter * 5.6) without unlit cyan floor.
+      const tirLiquid = mix(waves.waterScatter.mul(4.6), waves.waterScatter.mul(7.4), tirRipple.mul(0.55).add(tirFacet));
+      const tirDepthCol = tirLiquid.mul(sky.skyLight.rgb.mul(0.50).add(sun.mul(max(sky.sunDirection.y, 0).mul(0.44)))).add(auroraRefl.mul(0.18));
       const grazingCalm = smoothstep(42.0, 12.0, range);
       const underRaw = mix(tirDepthCol, windowSky, windowTransmit);
       resultCol.assign(mix(tirDepthCol, underRaw, grazingCalm));
     }).Else(() => {
       // Above-water view: skips all Snell's Window & TIR calculations!
       const facing = clamp(dot(toEye, normal), 0.02, 1.0);
-      const effFacing = mix(facing, max(facing, microRough.mul(0.10).add(0.06)), microRough.mul(0.65));
-      const fresnel = min(pow(effFacing.oneMinus(), 5).mul(0.98).add(0.02), 0.82);
+      const effFacing = mix(facing, max(facing, microRough.mul(0.08).add(0.03)), microRough.mul(0.55).mul(smoothstep(0.02, 0.16, facing)));
+      const fresnel = min(pow(effFacing.oneMinus(), 5).mul(0.98).add(0.02), 0.95);
       const rawMirror = reflect(toEye.negate(), normal);
-      const mirror = normalize(vec3(rawMirror.x, max(rawMirror.y, microRough.mul(0.05).add(0.02)), rawMirror.z));
+      const mirror = normalize(vec3(rawMirror.x, max(rawMirror.y, microRough.mul(0.04).add(0.008)), rawMirror.z));
 
       const floorWorld = floor.xyz.add(waves.waveOrigin.xyz);
       const caustic = waterCausticsNode({
@@ -215,12 +216,14 @@ export function sheetSurface(
       const depthShade = mix(float(1.0), float(0.45), exp(depth.div(-18)).oneMinus());
       const deepScatter = waves.waterScatter
         .mul(depthShade)
-        .mul(sky.skyLight.mul(0.48).add(sun.mul(directLift.mul(0.38).add(0.14))));
+        .mul(sky.skyLight.rgb.mul(0.48).add(sun.mul(directLift.mul(0.38).add(0.14))));
 
       const crestLift = smoothstep(0.15, 1.45, worldPos.y.sub(waves.waveMeta.w.add(waves.waveMeta.y)));
-      const backLit = pow(max(dot(toEye, sky.skySun.negate()), 0), 4.0).mul(max(sky.skySun.y, 0));
+      // Active-source SSS (Sun by day, Moon by night) with smooth low-elevation curve & water-chemistry tint.
+      const backLit = pow(max(dot(toEye, sky.sunDirection.negate()), 0), 4.0).mul(smoothstep(0.0, 0.14, sky.sunDirection.y));
       const steepCrest = clamp(normal.y.oneMinus().mul(2.8).add(crestLift.mul(0.65)), 0, 1);
-      const sss = vec3(0.012, 0.24, 0.22).mul(sun).mul(backLit).mul(steepCrest).mul(0.55);
+      const sssTint = mix(vec3(0.012, 0.24, 0.22), waves.waterScatter.mul(14.0), 0.55);
+      const sss = sssTint.mul(sun).mul(backLit).mul(steepCrest).mul(0.32);
       const underwater = seabedLit.mul(transmittance).add(deepScatter.mul(transmittance.oneMinus())).add(sss);
 
       const auroraRefl = vec3(0).toVar();
@@ -242,11 +245,13 @@ export function sheetSurface(
         });
       }
 
+      // Energy-conserving Fresnel-weighted specular glint (roughness-normalized, single aurora reflection).
       const specExp = mix(float(260), float(22), microRough);
-      const specGain = mix(float(0.95), float(0.24), microRough);
-      const glint = sun.mul(pow(max(dot(mirror, sky.sunDirection), 0), specExp)).mul(specGain);
+      const specNorm = specExp.add(2).div(262);
+      const glintFresnel = mix(float(0.18), float(1.0), fresnel);
+      const glint = sun.mul(pow(max(dot(mirror, sky.sunDirection), 0), specExp)).mul(specNorm).mul(glintFresnel).mul(0.95);
       const reflectedSky = airLight(sky, mirror, range).add(auroraRefl);
-      const waterLit = mix(underwater, reflectedSky, fresnel).add(glint).add(auroraRefl.mul(0.12));
+      const waterLit = mix(underwater, reflectedSky, fresnel).add(glint);
 
       const windSpd = waves.waveMeta.z;
       const shoreGradLen = length(shoreVary.yz);
@@ -272,9 +277,12 @@ export function sheetSurface(
       }) as Node<"vec2">;
       const foamFactor = foam.x;
       const flashIrr = flashlightIrradiance(sky, worldPos, normal);
-      // Aerated translucent blue-grey sea-foam edges -> crisp frothy white only on dense breaking crests.
-      const foamLit = mix(vec3(0.46, 0.58, 0.64), vec3(0.88, 0.92, 0.95), foam.y)
-        .mul(sky.skyLight.mul(0.50).add(sun.mul(max(dot(normal, sky.sunDirection), 0).mul(0.44).add(0.08))).add(flashIrr.mul(0.32)));
+      // Physically-scaled Radiance foam (E / pi): never outshines 88% snow and never leaks sun onto back-facing waves.
+      const foamCos = dot(normal, sky.sunDirection);
+      const foamWrap = max(foamCos, 0).mul(0.88).add(smoothstep(-0.25, 0.25, foamCos).mul(0.12));
+      const foamLit = mix(vec3(0.46, 0.58, 0.64), vec3(0.84, 0.88, 0.91), foam.y)
+        .mul(sky.skyLight.rgb.mul(0.85).add(sun.mul(foamWrap)).add(flashIrr))
+        .div(PI);
       const waterFlash = waves.waterScatter.mul(0.95).add(vec3(0.06, 0.08, 0.09)).mul(flashIrr.mul(0.35));
       const aboveColor = mix(waterLit.add(waterFlash), foamLit, foamFactor);
 

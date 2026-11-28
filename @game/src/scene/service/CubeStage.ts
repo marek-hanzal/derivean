@@ -99,7 +99,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   const sheet = sheetSurface(sky, levels, shadow.nodes, waves.nodes, auroraVault.nodes, heights.nodes);
   const terrain = createCubeTerrain(content, world, levels, surface, sheet, shadow.casting, heights, surfaceSolid);
   const liquid = world.materials.find(({ matter }) => matter === "liquid")?.color ?? 0x2f939b;
-  const wet = voxelWaterSurface(sky, cloudShadow.shade, new Color(liquid), waves.nodes, auroraVault.nodes);
+  const wet = voxelWaterSurface(sky, shadow.nodes, new Color(liquid), waves.nodes, auroraVault.nodes);
   const water = createVoxelWater(content, world, wet);
   const particles = createParticleScene(content);
   const brush = createBrushIndicator(content, world);
@@ -242,10 +242,6 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
         camera.rotation.set(-0.05, 0.6 + Math.sin(time * 0.05) * 0.4, 0);
       }
       squares = terrain.place(origin, camera, sphereRadius);
-      ambient.color.copy(sky.skyLight.value);
-      ambient.groundColor.copy(sky.groundLight.value);
-      sun.color.copy(sky.sunLight.value).multiplyScalar(cloudShadow.shade.beyond.value);
-      sun.position.copy(sky.sunDirection.value);
     },
     // Draws the view: the shadow maps that are due, the scene, then the clouds over it onto the screen. `counted`
     // runs straight after the scene is drawn, while the renderer's counts are the scene's. Call after pose.
@@ -299,6 +295,11 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       cloudShadow.update(renderer, origin, eye, ground ?? eye.y, shown, now, overhead, sky.sunDirection.value);
       daylight.cover(overhead[0], overhead[1], dt);
       daylight.haze(clouds.field.air(eye.x, eye.z), dt);
+      // Sync Three.js built-in lights (particles & brush) AFTER daylight/cloudShadow finish updating so they are never 1 frame stale.
+      ambient.color.copy(sky.skyLight.value);
+      ambient.groundColor.copy(sky.groundLight.value);
+      sun.color.copy(sky.sunLight.value).multiplyScalar(cloudShadow.shade.beyond.value);
+      sun.position.copy(sky.sunDirection.value);
       skyLut.update(renderer);
       // Only evaluate full 6-component CPU wave surface height when within wave/dive reach of sea level.
       const oceanSurfaceY = waterLevel !== null && eye.y < waterLevel + 14

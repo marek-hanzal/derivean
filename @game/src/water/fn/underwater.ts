@@ -424,7 +424,7 @@ fn underwater(
     let hg = (1.0 - g * g) / pow(max(0.08, 1.0 + g * g - 2.0 * g * cosSun), 1.5);
     // Strict forward Mie cone around the refracted Sun overhead: zero shafts when looking down or away from the source.
     let fwdCone = smoothstep(0.05, 0.78, cosSun) * smoothstep(-0.18, 0.22, rayDir.y);
-    let phaseGain = min(hg, 14.0) * fwdCone * 0.018;
+    let phaseGain = min(hg, 10.0) * fwdCone * 0.0065;
     let auPhase = smoothstep(-0.08, 0.45, rayDir.y) * 0.055;
 
     var sunAccum = vec3f(0.0);
@@ -479,10 +479,11 @@ fn underwater(
   // - Horizontal visibility stays open and clear (long blue-cyan clarity along constant depth).
   // - Vertical visibility looking down darkens & fades noticeably faster into deep water, whereas looking up
   //   towards the brighter shallower layers keeps Snell's window & overhead glow visible from deep water.
-  let ambientSea = skyLight * 0.50 + sunColor * (sunElev * 0.44 * (0.25 + 0.75 * eyeSurfVis) + 0.04) + auCol * 0.45;
+  // Strictly shadowed direct downwelling + sky ambient (no unlit cyan floor so Snell's Window is never darker than the abyss!).
+  let ambientSea = skyLight * 0.50 + sunColor * (sunElev * 0.44 * eyeSurfVis) + auCol * 0.45;
   let fogDepth = max(0.0, pxDepth - rayDir.y * min(hitDist * 0.48, 45.0));
   let fogDepthLight = uwDownwelling(waterAbsorb, fogDepth);
-  let waterFog = (waterScatter * 5.6 * ambientSea + auCol * vec3f(0.015, 0.048, 0.040) + vec3f(0.0005, 0.0026, 0.0055)) * fogDepthLight;
+  let waterFog = (waterScatter * 5.6 * ambientSea + auCol * vec3f(0.015, 0.048, 0.040)) * fogDepthLight;
 
   // Horizontal beam extinction (longer clarity in clean open ocean ~60..140 m, shorter in turbid clay shelves ~25..40 m).
   let horizAbsorb = vec3f(
@@ -563,7 +564,7 @@ fn underwater(
   let menTrough = exp(-pow((signedDepth - 0.0005) / 0.0028, 2.0));
   let menGlint = exp(-pow((signedDepth + 0.0022) / 0.0016, 2.0));
   let menDark = waterFog * 0.55 + waterScatter * ambientSea;
-  let menEdge = (skyLight * 0.35 + sunColor * (sunElev * 0.28 + 0.04)) * vec3f(0.62, 0.88, 0.94);
+  let menEdge = (skyLight * 0.35 + sunColor * (sunElev * 0.28 * eyeSurfVis)) * vec3f(0.62, 0.88, 0.94);
   outCol = mix(outCol, menDark, menTrough * 0.42) + menEdge * (menGlint * 0.16);
   return outCol;
 }
