@@ -12,9 +12,8 @@ fn volumetricFog(
   direction: vec3f,
   rayLen: f32,
   camRender: vec3f,
-  depthTex: texture_depth_2d,
-  fullSize: vec2f,
-  near: f32,
+  halfDepthTex: texture_2d<f32>,
+  halfSize: vec2f,
   far: f32,
   dither: f32,
   sphereRadius: f32,
@@ -58,10 +57,10 @@ fn volumetricFog(
   let maxRange = fogDrift.w;
   if (valleySigma + airSigma <= 1e-7) { return vec4f(0.0, 0.0, 0.0, 1.0); }
 
-  let pxFull = clamp(vec2i(floor(at * fullSize)), vec2i(0), vec2i(fullSize) - vec2i(1));
-  let stored = textureLoad(depthTex, pxFull, 0);
-  let isSky = stored <= 1e-7;
-  let viewZ = select((near * far) / max(near + stored * (far - near), 1e-6), maxRange, isSky);
+  let hPx = clamp(vec2i(floor(at * halfSize)), vec2i(0), max(vec2i(halfSize) - vec2i(1), vec2i(0)));
+  let zLin = textureLoad(halfDepthTex, hPx, 0).x;
+  let isSky = zLin >= far * 0.99;
+  let viewZ = select(zLin, maxRange, isSky);
   let sceneDist = select(viewZ * rayLen, maxRange * 0.85, isSky);
   let marchEnd = min(sceneDist, maxRange);
   if (marchEnd <= 2.5) { return vec4f(0.0, 0.0, 0.0, 1.0); }
@@ -213,18 +212,17 @@ export const volumetricFogBlurNode = wgslFn(`
 fn volumetricFogBlur(
   at: vec2f,
   rawTex: texture_2d<f32>,
-  depthTex: texture_depth_2d,
+  halfDepthTex: texture_2d<f32>,
   linear: sampler,
-  near: f32,
   far: f32,
-  fullSize: vec2f,
+  halfSize: vec2f,
   texel: vec2f
 ) -> vec4f {
-  let maxPx = vec2i(fullSize) - vec2i(1);
-  let cPx = clamp(vec2i(floor(at * fullSize)), vec2i(0), maxPx);
-  let cStored = textureLoad(depthTex, cPx, 0);
-  let cSky = cStored <= 1e-7;
-  let cZ = select((near * far) / max(near + cStored * (far - near), 1e-6), far, cSky);
+  let maxHalf = max(vec2i(halfSize) - vec2i(1), vec2i(0));
+  let skyGate = far * 0.99;
+  let cPx = clamp(vec2i(floor(at * halfSize)), vec2i(0), maxHalf);
+  let cZ = textureLoad(halfDepthTex, cPx, 0).x;
+  let cSky = cZ >= skyGate;
   let cLog = log2(max(cZ, 0.05));
 
   var sum = textureSampleLevel(rawTex, linear, at, 0.0);
@@ -233,10 +231,9 @@ fn volumetricFogBlur(
     for (var ox = -1; ox <= 1; ox++) {
       if (ox == 0 && oy == 0) { continue; }
       let uvN = clamp(at + vec2f(f32(ox), f32(oy)) * (texel * 1.15), vec2f(0.0), vec2f(1.0));
-      let nPx = clamp(vec2i(floor(uvN * fullSize)), vec2i(0), maxPx);
-      let nStored = textureLoad(depthTex, nPx, 0);
-      let nSky = nStored <= 1e-7;
-      let nZ = select((near * far) / max(near + nStored * (far - near), 1e-6), far, nSky);
+      let nPx = clamp(vec2i(floor(uvN * halfSize)), vec2i(0), maxHalf);
+      let nZ = textureLoad(halfDepthTex, nPx, 0).x;
+      let nSky = nZ >= skyGate;
       let dLog = abs(log2(max(nZ, 0.05)) - cLog);
       let skyMismatch = select(1.0, 0.02, cSky != nSky);
       let spatial = select(0.55, 0.78, ox == 0 || oy == 0);

@@ -2,11 +2,11 @@
 // half-res GTAO+SSGI + bilateral denoise passes, 0.25x volumetric fog & crepuscular god-rays, full-grid temporal
 // cloud march/resolve, physical Descartes+Airy multi-rainbow optics, Karis-weighted FXAA, and underwater compose.
 import {
-  DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix4, type Node, NodeMaterial, type PerspectiveCamera, QuadMesh, RenderTarget,
+  DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix4, NearestFilter, type Node, NodeMaterial, type PerspectiveCamera, QuadMesh, RedFormat, RenderTarget,
   type Scene, Vector2, Vector3, Vector4, type WebGPURenderer,
 } from "three/webgpu";
 import {
-  Fn, If, abs, float, floor, fract, hash, log2, max, min, mix, perspectiveDepthToViewZ, sampler, samplerComparison, screenCoordinate, select, texture,
+  Fn, If, abs, clamp, float, floor, fract, hash, ivec2, log2, max, min, mix, perspectiveDepthToViewZ, sampler, samplerComparison, screenCoordinate, select, texture, textureLoad,
   uint, uniform, uv, vec2, vec3, vec4,
 } from "three/tsl";
 import type { LevelHeights } from "../../cubes/service/LevelHeights";
@@ -14,7 +14,7 @@ import type { LevelTable } from "../../cubes/type/LevelTable";
 import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
 import type { FogState } from "../../sky/fn/fogModel";
 import { fxaaHdrNode } from "../../sky/fn/fxaaHdr";
-import { gtaoApplyNode, gtaoBlurNode, gtaoCloudApplyNode, gtaoSsgiNode } from "../../sky/fn/gtaoSsgi";
+import { gtaoApplyNode, gtaoBlurNode, gtaoCloudApplyNode, gtaoSsgiNode, linearHalfDepthNode } from "../../sky/fn/gtaoSsgi";
 import { sampleSkyLut } from "../../sky/fn/radiance";
 import { rainbowNode } from "../../sky/fn/rainbow";
 import { solarGlareNode } from "../../sky/fn/solarGlare";
@@ -64,6 +64,11 @@ export function createCloudPass(
   const memory = [picture(), picture()];
   const aoRaw = picture();
   const aoBlur = picture();
+  // Shared half-res linear depth pyramid (r32float, NearestFilter — always read via textureLoad): eliminates ~35M
+  // scattered full-res D32F loads & perspective divisions across GTAO, GTAO blur, cloud march/resolve, and FogPass!
+  const depthHalf = new RenderTarget(1, 1, { format: RedFormat, type: FloatType, depthBuffer: false });
+  depthHalf.texture.minFilter = depthHalf.texture.magFilter = NearestFilter;
+  depthHalf.texture.generateMipmaps = false;
 
   const near = uniform(0.05);
   const far = uniform(1000);
@@ -112,17 +117,17 @@ export function createCloudPass(
   const shownNode = texture(memory[1].texture);
   const aoRawNode = texture(aoRaw.texture);
   const aoBlurNode = texture(aoBlur.texture);
+  const halfDepthNode = texture(depthHalf.texture);
 
   const fogPass = createFogPass({
     sky,
     clouds,
     shadow,
-    depthNode,
-    near,
+    halfDepthNode,
     far,
     lens,
     turn,
-    fullSize,
+    halfSize: aoSize,
     auroraUnder,
   });
 
@@ -133,17 +138,26 @@ export function createCloudPass(
     return select(stored.lessThanEqual(0), far, perspectiveDepthToViewZ(stored, near, far).negate());
   };
 
-  // Half-res GTAO + 1-bounce SSGI pass.
+  // Single half-res linear depth extraction pass (1 D32F load/half-res pixel) shared by all half/quarter-res passes.
+  const depthDownPass = new NodeMaterial();
+  depthDownPass.fragmentNode = linearHalfDepthNode({
+    px: screenCoordinate.xy,
+    depthTex: depthNode,
+    fullSize,
+    near,
+    far,
+  });
+
+  // Half-res GTAO + 1-bounce SSGI pass (reads shared L2-hot half-res linear depth).
   const gtaoPass = new NodeMaterial();
   gtaoPass.fragmentNode = gtaoSsgiNode({
-    at: uv(),
-    depthTex: depthNode,
+    halfDepthTex: halfDepthNode,
     sceneTex: sceneNode,
     linear: sampler(sceneNode),
-    near,
     far,
     lens,
     fullSize,
+    halfSize: aoSize,
     px: screenCoordinate.xy,
     refLum: sky.refLuminance,
   });
@@ -153,11 +167,10 @@ export function createCloudPass(
   gtaoFilter.fragmentNode = gtaoBlurNode({
     at: uv(),
     rawTex: aoRawNode,
-    depthTex: depthNode,
+    halfDepthTex: halfDepthNode,
     linear: sampler(aoRawNode),
-    near,
     far,
-    fullSize,
+    halfSize: aoSize,
     texel: aoTexel,
   });
 
@@ -166,7 +179,9 @@ export function createCloudPass(
     const at = uv();
     const ray = viewRay(at);
     const dir = direction(at);
-    const limit = min(float(Math.max(viewDistance * 2.2, 95000)), ahead(at).mul(ray.length()));
+    const halfPx = ivec2(clamp(floor(screenCoordinate.xy), vec2(0), max(aoSize.sub(1), vec2(0))));
+    const aheadHalf = textureLoad(depthHalf.texture, halfPx).x;
+    const limit = min(float(Math.max(viewDistance * 2.2, 95000)), aheadHalf.mul(ray.length()));
     // Each pixel starts the frames' golden-ratio sequence at a white-noise hash of its own: while turning, any
     // un-averaged frame shows isotropic grain instead of a slanted IGN hatch that strobes across thin clouds.
     const dither = fract(hash(uint(screenCoordinate.x).add(uint(screenCoordinate.y).mul(uint(65521)))).add(jitter));
@@ -202,7 +217,7 @@ export function createCloudPass(
   const resolve = new NodeMaterial();
   resolve.fragmentNode = resolveNode({
     at: uv(), direction: direction(uv()), marched: marchedNode, remembered: rememberedNode, linear: sampler(marchedNode),
-    depthTex: depthNode, fullSize, near, far, pastClip,
+    halfDepthTex: halfDepthNode, halfSize: aoSize, pastClip,
     pastMoved, eye: clouds.eye, datum: clouds.datum, range0: clouds.ranges[0], range1: clouds.ranges[1], range2: clouds.ranges[2],
     texel, persistence,
   });
@@ -481,6 +496,7 @@ export function createCloudPass(
 
         const aw = Math.max(1, Math.round(size.x * AoScale));
         const ah = Math.max(1, Math.round(size.y * AoScale));
+        depthHalf.setSize(aw, ah);
         aoRaw.setSize(aw, ah);
         aoBlur.setSize(aw, ah);
         aoSize.value.set(aw, ah);
@@ -615,7 +631,8 @@ export function createCloudPass(
         sunScreen.value.set(0.5, 0.5, -1, 0);
       }
 
-      // Always run half-res GTAO + 1-bounce SSGI and bilateral denoise on the rendered scene.
+      // Extract shared half-res linear depth ONCE, then run half-res GTAO + 1-bounce SSGI and bilateral denoise.
+      draw(renderer, depthDownPass, depthHalf);
       draw(renderer, gtaoPass, aoRaw);
       draw(renderer, gtaoFilter, aoBlur);
 
@@ -658,6 +675,7 @@ export function createCloudPass(
     },
     // Isolated per-pass submission helpers used ONLY by `CubeScene.bench` to profile GPU time per render pass.
     drawGtao(renderer: WebGPURenderer) {
+      draw(renderer, depthDownPass, depthHalf);
       draw(renderer, gtaoPass, aoRaw);
       draw(renderer, gtaoFilter, aoBlur);
     },
@@ -678,7 +696,7 @@ export function createCloudPass(
     dispose() {
       fogPass.dispose();
       for (const each of [
-        scene, marched, ...memory, aoRaw, aoBlur, gtaoPass, gtaoFilter, march, resolve,
+        scene, depthHalf, marched, ...memory, aoRaw, aoBlur, depthDownPass, gtaoPass, gtaoFilter, march, resolve,
         composeLean, composeFull, copyLean, copyFull, depth,
       ]) {
         each.dispose();

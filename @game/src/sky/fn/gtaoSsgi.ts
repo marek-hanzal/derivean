@@ -2,59 +2,75 @@
 // contract across the half-res horizon integrator, edge-stopping cross-bilateral filter, and full-res upsample.
 import { wgslFn } from "three/tsl";
 
+// Half-resolution linear view-space depth extraction (r32float): converts reversed Float32 depth ONCE per frame
+// at exact 2x full-res pixel centers so GTAO, GTAO blur, cloud resolve, cloud march, and volumetric fog all read
+// one L2-resident 4 MB buffer with zero redundant perspective divisions and zero averaging across cliff edges.
+export const linearHalfDepthNode = wgslFn(`
+fn linearHalfDepth(
+  px: vec2f,
+  depthTex: texture_depth_2d,
+  fullSize: vec2f,
+  near: f32,
+  far: f32,
+) -> vec4f {
+  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let cPix = clamp(vec2i(floor(px)) * 2, vec2i(0), maxPix);
+  let d = textureLoad(depthTex, cPix, 0);
+  let zLin = select((near * far) / max(d * (far - near) + near, 1e-6), far, d <= 1e-7);
+  return vec4f(zLin, 0.0, 0.0, 1.0);
+}
+`);
+
 // Half-resolution Ground-Truth Ambient Occlusion (GTAO, Jimenez et al. 2016) coupled with 1-bounce
-// Horizon-Based Screen-Space Global Illumination (SSGI / HBIL, Mayaux 2018) from the reversed Float32 depth
-// buffer (`texture_depth_2d`) and HDR scene radiance buffer.
+// Horizon-Based Screen-Space Global Illumination (SSGI / HBIL, Mayaux 2018) reading the shared L2-hot
+// half-res linear depth pyramid (`halfDepthTex`, r32float) and HDR scene radiance buffer.
 //
-// Invariant: every view-space position reconstructed from `textureLoad(depthTex, pix, 0)` MUST use the exact
-// integer pixel center `(vec2f(pix) + 0.5) * invFull` (never an unsnapped UV), eliminating grazing-angle
-// horizontal scanline aliasing / zebra striping on flat terrain.
+// Invariant: every view-space position reconstructed from `halfDepthTex` at `hPix` uses its exact underlying
+// full-res pixel center `(vec2f(min(hPix * 2, maxFull)) + 0.5) * invFull`, eliminating grazing-angle zebra striping.
 export const gtaoSsgiNode = wgslFn(`
 fn gtaoSsgi(
-  at: vec2f,
-  depthTex: texture_depth_2d,
+  halfDepthTex: texture_2d<f32>,
   sceneTex: texture_2d<f32>,
   linear: sampler,
-  near: f32,
   far: f32,
   lens: vec2f,
   fullSize: vec2f,
+  halfSize: vec2f,
   px: vec2f,
   refLum: f32,
 ) -> vec4f {
-  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let maxFull = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let maxHalf = max(vec2i(halfSize) - vec2i(1), vec2i(0));
   let invFull = 1.0 / max(fullSize, vec2f(1.0));
+  let skyGate = far * 0.99;
 
-  let cPix = clamp(vec2i(at * fullSize), vec2i(0), maxPix);
-  let dC = textureLoad(depthTex, cPix, 0);
-  if (dC <= 1e-7) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let hPix = clamp(vec2i(floor(px)), vec2i(0), maxHalf);
+  let zC = textureLoad(halfDepthTex, hPix, 0).x;
+  if (zC >= skyGate || zC > 850.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
 
-  let zC = (near * far) / max(dC * (far - near) + near, 1e-6);
-  if (zC > 850.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-
-  let cUv = (vec2f(cPix) + 0.5) * invFull;
+  let cUv = (vec2f(min(hPix * 2, maxFull)) + 0.5) * invFull;
   let pC = vec3f((cUv.x * 2.0 - 1.0) * lens.x * zC, (1.0 - cUv.y * 2.0) * lens.y * zC, -zC);
 
-  // Edge-preserving view-space normal reconstruction using exact integer pixel centers of 4 neighbors.
-  let pPixL = clamp(cPix + vec2i(-1, 0), vec2i(0), maxPix);
-  let pPixR = clamp(cPix + vec2i( 1, 0), vec2i(0), maxPix);
-  let pPixU = clamp(cPix + vec2i( 0,-1), vec2i(0), maxPix);
-  let pPixD = clamp(cPix + vec2i( 0, 1), vec2i(0), maxPix);
+  // Edge-preserving view-space normal reconstruction using exact underlying full-res pixel centers of 4 half-res neighbors.
+  let hPixL = clamp(hPix + vec2i(-1, 0), vec2i(0), maxHalf);
+  let hPixR = clamp(hPix + vec2i( 1, 0), vec2i(0), maxHalf);
+  let hPixU = clamp(hPix + vec2i( 0,-1), vec2i(0), maxHalf);
+  let hPixD = clamp(hPix + vec2i( 0, 1), vec2i(0), maxHalf);
 
-  let dL = textureLoad(depthTex, pPixL, 0);
-  let dR = textureLoad(depthTex, pPixR, 0);
-  let dU = textureLoad(depthTex, pPixU, 0);
-  let dD = textureLoad(depthTex, pPixD, 0);
+  let rawZL = textureLoad(halfDepthTex, hPixL, 0).x;
+  let rawZR = textureLoad(halfDepthTex, hPixR, 0).x;
+  let rawZU = textureLoad(halfDepthTex, hPixU, 0).x;
+  let rawZD = textureLoad(halfDepthTex, hPixD, 0).x;
 
-  let zL = select(zC, (near * far) / max(dL * (far - near) + near, 1e-6), dL > 1e-7);
-  let zR = select(zC, (near * far) / max(dR * (far - near) + near, 1e-6), dR > 1e-7);
-  let zU = select(zC, (near * far) / max(dU * (far - near) + near, 1e-6), dU > 1e-7);
-  let zD = select(zC, (near * far) / max(dD * (far - near) + near, 1e-6), dD > 1e-7);
+  let zL = select(zC, rawZL, rawZL < skyGate);
+  let zR = select(zC, rawZR, rawZR < skyGate);
+  let zU = select(zC, rawZU, rawZU < skyGate);
+  let zD = select(zC, rawZD, rawZD < skyGate);
 
-  let uvL = (vec2f(pPixL) + 0.5) * invFull;
-  let uvR = (vec2f(pPixR) + 0.5) * invFull;
-  let uvU = (vec2f(pPixU) + 0.5) * invFull;
-  let uvD = (vec2f(pPixD) + 0.5) * invFull;
+  let uvL = (vec2f(min(hPixL * 2, maxFull)) + 0.5) * invFull;
+  let uvR = (vec2f(min(hPixR * 2, maxFull)) + 0.5) * invFull;
+  let uvU = (vec2f(min(hPixU * 2, maxFull)) + 0.5) * invFull;
+  let uvD = (vec2f(min(hPixD * 2, maxFull)) + 0.5) * invFull;
 
   let pL = vec3f((uvL.x * 2.0 - 1.0) * lens.x * zL, (1.0 - uvL.y * 2.0) * lens.y * zL, -zL);
   let pR = vec3f((uvR.x * 2.0 - 1.0) * lens.x * zR, (1.0 - uvR.y * 2.0) * lens.y * zR, -zR);
@@ -70,10 +86,10 @@ fn gtaoSsgi(
   let V = normalize(-pC);
   if (dot(N, V) < 0.0) { N = -N; }
 
-  // Multi-scale world radius: captures both 0.25m voxel crevices up close and 12m cliff/valley occlusion in mid-field.
+  // Multi-scale world radius projected into half-res texels (0.5x fullSize.y -> max 14 half-res texels = 28 full px).
   let worldRadius = clamp(zC * 0.12, 0.70, 12.0);
-  let projScale = (0.5 * fullSize.y) / max(lens.y * zC, 1e-4);
-  let screenRadius = clamp(worldRadius * projScale, 3.0, 28.0);
+  let projScaleHalf = (0.5 * halfSize.y) / max(lens.y * zC, 1e-4);
+  let screenRadiusHalf = clamp(worldRadius * projScaleHalf, 1.5, 14.0);
 
   // Pure static spatial Interleaved Gradient Noise (no per-frame temporal jitter on an unaccumulated pass,
   // eliminating 60 Hz AO/SSGI shadow flickering on terrain from both ground and air!).
@@ -83,7 +99,7 @@ fn gtaoSsgi(
   var visibility = 0.0;
   var giAccum = vec3f(0.0);
 
-  // 2 IGN-rotated horizon slices x 2 directions x 3 steps = 12 depth taps.
+  // 2 IGN-rotated horizon slices x 2 directions x 3 steps = 12 L2-hot half-res linear depth taps.
   for (var slice = 0; slice < 2; slice++) {
     let phi = (f32(slice) + ign) * (3.14159265 * 0.5);
     let omega = vec2f(cos(phi), sin(phi));
@@ -111,14 +127,13 @@ fn gtaoSsgi(
 
       for (var stepIdx = 0; stepIdx < 3; stepIdx++) {
         let t = (f32(stepIdx) + 0.35 + 0.65 * stepNoise) * (1.0 / 3.0);
-        let pixOff = omega * (sgn * max(1.5, t * t * screenRadius));
-        let sPix = vec2i(round(vec2f(cPix) + pixOff));
-        if (any(sPix < vec2i(0)) || any(sPix > maxPix)) { continue; }
+        let hOff = omega * (sgn * max(1.0, t * t * screenRadiusHalf));
+        let sHPix = vec2i(round(vec2f(hPix) + hOff));
+        if (any(sHPix < vec2i(0)) || any(sHPix > maxHalf)) { continue; }
 
-        let dS = textureLoad(depthTex, sPix, 0);
-        if (dS <= 1e-7) { continue; }
-        let zS = (near * far) / max(dS * (far - near) + near, 1e-6);
-        let sUv = (vec2f(sPix) + 0.5) * invFull;
+        let zS = textureLoad(halfDepthTex, sHPix, 0).x;
+        if (zS >= skyGate) { continue; }
+        let sUv = (vec2f(min(sHPix * 2, maxFull)) + 0.5) * invFull;
         let pS = vec3f((sUv.x * 2.0 - 1.0) * lens.x * zS, (1.0 - sUv.y * 2.0) * lens.y * zS, -zS);
         let delta = pS - pC;
         let dist2 = dot(delta, delta);
@@ -167,24 +182,23 @@ fn gtaoSsgi(
 }
 `);
 
-// Edge-preserving 3x3 cross-bilateral filter at half resolution: cleanly erases static spatial IGN dither
-// (including diagonal pairs) into silky-smooth, zero-flicker AO/SSGI while keeping voxel & cliff edges razor sharp.
+// Edge-preserving 3x3 cross-bilateral filter at half resolution reading shared L2-hot half-res linear depth:
+// cleanly erases static spatial IGN dither while keeping voxel & cliff edges razor sharp.
 export const gtaoBlurNode = wgslFn(`
 fn gtaoBlur(
   at: vec2f,
   rawTex: texture_2d<f32>,
-  depthTex: texture_depth_2d,
+  halfDepthTex: texture_2d<f32>,
   linear: sampler,
-  near: f32,
   far: f32,
-  fullSize: vec2f,
+  halfSize: vec2f,
   texel: vec2f,
 ) -> vec4f {
-  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
-  let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
-  if (dC <= 1e-7) { return vec4f(0.0, 0.0, 0.0, 1.0); }
-  let zLin = (near * far) / max(dC * (far - near) + near, 1e-6);
-  if (zLin > 850.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let maxHalf = max(vec2i(halfSize) - vec2i(1), vec2i(0));
+  let skyGate = far * 0.99;
+  let hPix = clamp(vec2i(floor(at * halfSize)), vec2i(0), maxHalf);
+  let zLin = textureLoad(halfDepthTex, hPix, 0).x;
+  if (zLin >= skyGate || zLin > 850.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let zC = log2(zLin);
 
   var sum = textureSampleLevel(rawTex, linear, at, 0.0);
@@ -192,9 +206,10 @@ fn gtaoBlur(
   for (var oy = -1; oy <= 1; oy++) {
     for (var ox = -1; ox <= 1; ox++) {
       if (ox == 0 && oy == 0) { continue; }
+      let nHPix = clamp(hPix + vec2i(ox, oy), vec2i(0), maxHalf);
       let uvS = clamp(at + vec2f(f32(ox), f32(oy)) * texel, vec2f(0.0), vec2f(1.0));
-      let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
-      let zS = select(zC + 10.0, log2((near * far) / max(dS * (far - near) + near, 1e-6)), dS > 1e-7);
+      let zSLin = textureLoad(halfDepthTex, nHPix, 0).x;
+      let zS = select(zC + 10.0, log2(max(zSLin, 0.01)), zSLin < skyGate);
       let dz = abs(zS - zC);
       let spatial = select(0.55, 0.78, ox == 0 || oy == 0);
       let w = spatial * exp(-dz * dz * 140.0);

@@ -6,7 +6,7 @@ import { wgslFn } from "three/tsl";
 // disocclusion halos along terrain/sky cliff silhouettes or adding grain to open-sky cumulus clouds.
 export const resolveNode = wgslFn(`
 fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembered: texture_2d<f32>, linear: sampler,
-    depthTex: texture_depth_2d, fullSize: vec2f, near: f32, far: f32,
+    halfDepthTex: texture_2d<f32>, halfSize: vec2f,
     pastClip: mat4x4f, pastMoved: vec4f, eye: vec3f, datum: f32, range0: vec4f, range1: vec4f, range2: vec4f,
     texel: vec2f, persistence: f32) -> vec4f {
   let now = textureSampleLevel(marched, linear, at, 0.0);
@@ -28,7 +28,7 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   if (!found || persistence <= 0.0) { return now; }
   let rawBefore = textureSampleLevel(remembered, linear, past, 0.0);
   // Zero-loss early-out on clear sky & foreground terrain pixels where both current & previous frames have zero cloud
-  // (skips 10 full-res D32F loads + 8 marched loads + 10 log2 calls on ~40-60% of half-res pixels!).
+  // (skips 10 half-res R32F loads + 8 marched loads + 10 log2 calls on ~40-60% of half-res pixels!).
   if (now.a > 0.9995 && rawBefore.a > 0.9995
       && max(now.r, max(now.g, now.b)) < 1e-4
       && max(rawBefore.r, max(rawBefore.g, rawBefore.b)) < 1e-4) {
@@ -38,9 +38,9 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   let parallax = select(1000.0, length((past - unmoved - vec2f(0.5)) / texel), clip.w > 0.0 && turned.w > 0.0);
   let fast = smoothstep(1.0, 4.0, parallax);
 
-  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
-  let dNow = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
-  let zNow = select((near * far) / max(dNow * (far - near) + near, 1e-6), far, dNow <= 1e-7);
+  let maxHalf = max(vec2i(halfSize) - vec2i(1), vec2i(0));
+  let hPix = clamp(vec2i(floor(at * halfSize)), vec2i(0), maxHalf);
+  let zNow = textureLoad(halfDepthTex, hPix, 0).x;
   let logNow = log2(max(zNow, 0.1));
 
   var least = now;
@@ -49,9 +49,9 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       if (x == 0 && y == 0) { continue; }
+      let nHPix = clamp(hPix + vec2i(x, y), vec2i(0), maxHalf);
       let nUv = clamp(at + vec2f(f32(x), f32(y)) * texel, vec2f(0.001), vec2f(0.999));
-      let dN = textureLoad(depthTex, clamp(vec2i(nUv * fullSize), vec2i(0), maxPix), 0);
-      let zN = select((near * far) / max(dN * (far - near) + near, 1e-6), far, dN <= 1e-7);
+      let zN = textureLoad(halfDepthTex, nHPix, 0).x;
       // Never expand the clamp box across real terrain/sky depth silhouettes (keeps open-sky clouds 100% smooth!).
       if (abs(log2(max(zN, 0.1)) - logNow) > 0.35) {
         onSilhouette = true;
@@ -63,8 +63,7 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
     }
   }
 
-  let dPast = textureLoad(depthTex, clamp(vec2i(past * fullSize), vec2i(0), maxPix), 0);
-  let zPast = select((near * far) / max(dPast * (far - near) + near, 1e-6), far, dPast <= 1e-7);
+  let zPast = textureLoad(halfDepthTex, clamp(vec2i(floor(past * halfSize)), vec2i(0), maxHalf), 0).x;
   let crossedDepth = abs(log2(max(zPast, 0.1)) - logNow) > 0.35;
 
   // Scale RGB slack with local cloud radiance so dark night skies never ghost bright lightning flash rectangles

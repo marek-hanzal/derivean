@@ -26,17 +26,16 @@ export interface FogPassInputs {
   sky: SkyNodes;
   clouds: CloudNodes;
   shadow: ShadowNodes;
-  depthNode: ReturnType<typeof texture>;
-  near: Node<"float">;
+  halfDepthNode: ReturnType<typeof texture>;
   far: Node<"float">;
   lens: Node<"vec2">;
   turn: Node<"mat4">;
-  fullSize: Node<"vec2">;
+  halfSize: Node<"vec2">;
   auroraUnder: Node<"vec4">;
 }
 
 export function createFogPass(inputs: FogPassInputs) {
-  const { sky, clouds, shadow, depthNode, near, far, lens, turn, fullSize, auroraUnder } = inputs;
+  const { sky, clouds, shadow, halfDepthNode, far, lens, turn, halfSize, auroraUnder } = inputs;
   const raw = fogTarget();
   const blur = fogTarget();
   const rawNode = texture(raw.texture);
@@ -72,9 +71,8 @@ export function createFogPass(inputs: FogPassInputs) {
       direction: dir,
       rayLen: ray.length(),
       camRender,
-      depthTex: depthNode,
-      fullSize,
-      near,
+      halfDepthTex: halfDepthNode,
+      halfSize,
       far,
       dither,
       sphereRadius: sky.sphereRadius,
@@ -117,11 +115,10 @@ export function createFogPass(inputs: FogPassInputs) {
   blurMat.fragmentNode = volumetricFogBlurNode({
     at: uv(),
     rawTex: rawNode,
-    depthTex: depthNode,
+    halfDepthTex: halfDepthNode,
     linear: sampler(rawNode),
-    near,
     far,
-    fullSize,
+    halfSize,
     texel: fogTexel,
   });
 

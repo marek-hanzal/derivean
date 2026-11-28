@@ -6,8 +6,9 @@
 export const LevelsPerCascade = 4;
 export const Cascades = 4;
 
-// Texels along the edge of each cascade's map. The last holds the two coarsest levels over the whole view.
-export const MapSizes = [4096, 4096, 4096, 2048] as const;
+// Texels along the edge of each cascade's map: full 4096² for crisp near voxel/cliff shadows around the eye,
+// 2048² for mid-to-far cascades (saves 96 MB VRAM & 4x mid-cascade fillrate with zero near-field quality loss).
+export const MapSizes = [4096, 2048, 2048, 2048] as const;
 
 // Half the width of a cascade's map over half the width of its coarsest level's box: room for the box seen
 // corner-on from the sun and for ground that lies higher or lower than the ground under the eye. The last
