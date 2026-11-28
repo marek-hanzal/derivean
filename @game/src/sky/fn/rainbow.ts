@@ -71,10 +71,10 @@ fn atmosphericRainbow(
   let alexMask = smoothstep(42.2, 43.8, deg) * (1.0 - smoothstep(49.2, 51.0, deg));
   let alexFactor = 1.0 - alexMask * 0.11 * strength * rainbowParams.z * depthVis;
 
-  // Normalize sun tint so sunset rainbows turn rich crimson/gold naturally without overblowing exposure.
+  // Preserve sunset red/gold chromaticity and sub-linear energy so low-sun crimson rainbows stay vivid.
   let sunLum = max(dot(sunColor, vec3f(0.2126, 0.7152, 0.0722)), 0.001);
-  let sunTint = sunColor / max(sunLum, 0.35);
-  let sunEnergy = min(sunLum, 2.2) * 0.28;
+  let sunTint = sunColor / max(sunLum, 0.05);
+  let sunEnergy = pow(clamp(sunLum / 1.8, 0.0, 1.0), 0.45) * 0.32;
   let totalBow = (primaryRgb + secondaryRgb + superRgb + vec3f(insideGlow)) * sunTint * sunEnergy * strength * depthVis;
   return baseColor * alexFactor + totalBow;
 }

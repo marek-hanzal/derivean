@@ -48,7 +48,7 @@ fn cloudMultiScatterFast(phases: vec4f, deepPhase: f32, powderMix: f32, shade: f
   let t2 = exp(-shade * 0.2304);
   let t3 = exp(-shade * 0.110592);
   let energy = phases.x * t0 * powderFactor + phases.y * t1 + phases.z * t2 + phases.w * t3;
-  let deepFloor = exp(-shade * 0.075) * deepPhase;
+  let deepFloor = exp(-shade * 0.16) * deepPhase * 0.55;
   return energy + deepFloor;
 }
 
@@ -56,7 +56,7 @@ fn cloudMultiScatterFast(phases: vec4f, deepPhase: f32, powderMix: f32, shade: f
 // - Soft 4.2° Earth-shadow penumbra so dawn/dusk sweeps organically from East to West across the cloud deck
 //   instead of flipping the whole sky from dark to bright in one second!
 // - Physical Chapman tangent Rayleigh+Ozone+Mie attenuation keeps twilight clouds rich amber/coral/rose
-//   (~0.15..0.65 linear radiance) so night/twilight auto-exposure NEVER blows them out to nuclear white!
+//   (~0.12..0.55 linear radiance) so night/twilight auto-exposure NEVER blows them out to nuclear white!
 fn cloudSunAtAltitude(localSunY: f32, altM: f32, groundSun: vec3f, radius: f32, eclipse: f32) -> vec3f {
   if (localSunY >= 0.14) { return groundSun; }
 
@@ -68,11 +68,11 @@ fn cloudSunAtAltitude(localSunY: f32, altM: f32, groundSun: vec3f, radius: f32, 
 
   let densAlt = exp(-max(altM, 0.0) / 8400.0);
   // True grazing optical airmass through Rayleigh + Ozone + Mie (~18..30 at 0° elevation, thinning gently aloft).
-  let mTang = (1.0 / (max(cloudElev, 0.0) + 0.042)) * (0.22 + 0.78 * densAlt);
+  let mTang = (1.0 / (max(cloudElev, 0.0) + 0.042)) * (0.38 + 0.62 * densAlt);
   let tau = vec3f(0.11, 0.24, 0.46) * (mTang * 0.48);
   // Calibrated twilight intensity (scales gently from 0 at shadow edge -> soft coral/gold -> groundSun by +8°).
-  let riseGain = mix(0.28, 0.95, smoothstep(-0.01, 0.10, cloudElev));
-  let twiCol = vec3f(1.45, 1.18, 0.96) * exp(-tau) * earthLit * riseGain * (1.0 - eclipse * 0.98);
+  let riseGain = mix(0.24, 0.88, smoothstep(-0.01, 0.10, cloudElev));
+  let twiCol = vec3f(0.78, 0.52, 0.36) * exp(-tau) * earthLit * riseGain * (1.0 - eclipse * 0.98);
   let dayBlend = smoothstep(0.015, 0.14, localSunY);
   return mix(twiCol, groundSun, dayBlend);
 }
@@ -154,8 +154,9 @@ fn cloudMarch(
   let moonPowderMix = smoothstep(-0.25, 0.45, cosMoon);
   let groundLuma = dot(groundAmbient, vec3f(0.2126, 0.7152, 0.0722));
   let cleanGround = mix(vec3f(groundLuma), groundAmbient, 0.35);
-  // Directional horizontal sky ambient along this view ray (warm golden on solar flank, cool azure opposite).
-  let sideSky = mix(skyAnti, skySide, cosSun * 0.5 + 0.5);
+  // Directional horizontal sky ambient along this view ray (aligned to active celestial source: Sun by day, Moon at night).
+  let azCos = select(cosMoon, cosSun, sun.y > 0.005);
+  let sideSky = mix(skyAnti, skySide, azCos * 0.5 + 0.5);
   let auGlow = auroraUnder.rgb * auroraUnder.w;
 
   var scattered = vec3f(0.0);
@@ -174,6 +175,7 @@ fn cloudMarch(
     }
     if (rainLeave > 320.0) {
       let rainSunVis = smoothstep(-0.02, 0.08, sun.y) * select(0.0, 1.0, solarEclipse < 0.995);
+      let rainMoonVis = select(0.0, smoothstep(0.015, 0.08, moon.y) * (1.0 - rainSunVis), canMoonLit);
       var rt = 220.0;
       var rStep = max((rainLeave - 220.0) * 0.032, 160.0);
       for (var ri = 0; ri < 12; ri++) {
@@ -207,18 +209,21 @@ fn cloudMarch(
           let rSigma = shaft * 0.00052;
           if (rSigma > 1e-6) {
             let rPass = exp(-rSigma * stepNow);
-            // Heavy overcast clouds shadow their own rain core; broken sun-showers catch silver backlit Mie sheen!
-            let coreDark = mix(0.42, 0.76, belowFrac);
-            let cloudShade = 1.0 - 0.72 * smoothstep(0.35, 0.95, rShape.x);
+            // Unified radiance lighting: shadowed under heavy cumulonimbus base, brightening smoothly below into
+            // horizon skylight, with both solar & lunar backlit Mie sheen so moonlit rain curtains never turn black!
+            let coreDark = mix(0.60, 0.84, belowFrac);
+            let cloudShade = 1.0 - 0.90 * smoothstep(0.25, 0.92, rShape.x);
             let mieBack = (pow(max(cosSun, 0.0), 5.0) * 0.32 + 0.05) * cloudShade * rainSunVis;
+            let moonBack = (pow(max(cosMoon, 0.0), 4.0) * 0.36 + 0.12) * cloudShade * rainMoonVis;
             let rFlashD = length(rp - cloudFlashPos.xyz);
             let rFlash = cloudFlashPos.w / (1.0 + pow(rFlashD / 3600.0, 2.0));
-            let rLit = (mix(sideSky, skyAmbient, 0.30) * (0.36 * coreDark)
+            let rLit = (mix(sideSky, skyAmbient, 0.35) * (0.78 * coreDark)
               + sunLight * mieBack
-              + vec3f(0.74, 0.86, 1.42) * (rFlash * 0.62));
+              + moonLight * moonBack
+              + vec3f(0.74, 0.86, 1.42) * (rFlash * 0.30));
             let rAirK = haze * exp(-max(rAlt - airSea, 0.0) / 8800.0);
             let rAerial = 1.0 - exp(-rAirK * tSample);
-            scattered += through * (1.0 - rPass) * mix(rLit * vec3f(0.66, 0.72, 0.80), skyDirCol, rAerial);
+            scattered += through * (1.0 - rPass) * mix(rLit * vec3f(0.80, 0.84, 0.88), skyDirCol, rAerial);
             through *= rPass;
           }
         }
@@ -345,7 +350,8 @@ fn cloudMarch(
       let sunEnergy = sunCol.r + sunCol.g + sunCol.b;
       let sunActive = sunEnergy > 0.002;
 
-      // Fast 4-step exponential self-shadow (coarse-only, early-exit at shade > 5.5) + 2D upper-band cast shadow.
+      // Fast 4-step exponential self-shadow (coarse-only, early-exit at shade > 14.0 so deep storm cores
+      // genuinely darken) + 2D upper-band cast shadow.
       var shade = 0.0;
       var localDepth = sigma * stepNow;
       if (sunActive) {
@@ -362,7 +368,7 @@ fn cloudMarch(
           let sDens = max(bandCloudOf(c, ${CloudTextures}, band, range, size, wind, drift, psSph, cloudCell(c, psSph), 0.0, 0.0, sFilter).x, 0.0);
           shade += sDens * reach;
           if (j == 0) { localDepth = max(localDepth, sDens * reach * 1.4); }
-          if (shade > 5.5) { break; }
+          if (shade > 14.0) { break; }
           gone += reach;
           reach *= 2.15;
         }
@@ -371,36 +377,12 @@ fn cloudMarch(
         }
       }
 
-      // Physically grounded ambient: cool slate-blue/white sky dome lighting + subtle neutralised ground bounce
-      // (prevents muddy brown dirt tint from turning overcast ocean skies sepia!) + dramatic dark storm cores.
-      let skyVis = mix(0.28, 1.0, pow(height, 0.68)) * (0.38 + 0.62 * exp(-shade * 0.22));
-      let domeMix = mix(sideSky, skyAmbient, smoothstep(0.0, 0.80, height));
-      let groundVis = (1.0 - height) * (0.45 + 0.55 * exp(-shade * 0.16));
-      // Thermospheric aurora shines from ABOVE clouds; 3D point-light lightning radiates outward from the actual bolt!
-      let auTopVis = smoothstep(0.20, 1.0, height) * exp(-localDepth * 0.65);
-      var flashLit = vec3f(0.0);
-      if (cloudFlashPos.w > 0.01) {
-        let dFlash = length(p - cloudFlashPos.xyz);
-        let flashAtt = cloudFlashPos.w / (1.0 + pow(dFlash / 3800.0, 2.0));
-        // Thick storm bellies scatter flash light warmly from within; nearby high clouds catch electric rim glow.
-        let flashScatter = (1.0 - height * 0.35) * (0.55 + 0.45 * exp(-localDepth * 0.25));
-        flashLit = vec3f(0.74, 0.86, 1.42) * (flashAtt * 0.92 * flashScatter);
-      }
-      var light = (domeMix * skyVis + cleanGround * groundVis * 0.18) * (0.42 * (1.0 - mesoDark))
-                + auGlow * (0.045 * auTopVis)
-                + flashLit;
-
-      if (sunActive) {
-        // Gentle solar-scatter gain at low twilight elevation keeps sunrise clouds luminous coral/gold instead of clipping white.
-        let sunGain = mix(3.4, 6.2, smoothstep(0.0, 0.14, localSunY));
-        let sunPhases = mix(sunPhasesW, sunPhasesI, ice);
-        light += sunCol * cloudMultiScatterFast(sunPhases, sunDeepPhase, sunPowderMix, shade, localDepth) * sunGain;
-      }
-
-      // Smooth moonlight fadeout as sunlight rises (never snaps off in 1 frame when sunActive flips!).
+      // Smooth moonlight self-shadowing + upper-band cast shadow (evaluated before ambient so night storm cores
+      // darken properly via ambient occlusion just like daytime clouds!).
       let moonFade = 1.0 - smoothstep(0.02, 0.35, sunEnergy);
-      if (canMoonLit && moonFade > 0.02) {
-        var mShade = 0.0;
+      var mShade = 0.0;
+      let doMoon = canMoonLit && moonFade > 0.02;
+      if (doMoon) {
         var mReach = sunStep[band] * 0.85;
         var mGone = 0.0;
         let spot = fract(dither * 5.17 + 0.29);
@@ -413,8 +395,41 @@ fn cloudMarch(
           mGone += mReach;
           mReach *= 2.4;
         }
+        if (band < 2) {
+          mShade += upperBandCast(c, bands, bandSampler, pSph, moon, band);
+        }
+      }
+
+      // Physically grounded ambient in consistent Radiance units (E / pi): tops face sky zenith, bases face ground
+      // bounce, and optically thick storm cores darken smoothly under whichever directional light is active.
+      let ambShade = max(shade, mShade);
+      let skyVis = mix(0.28, 1.0, pow(height, 0.68)) * (0.38 + 0.62 * exp(-ambShade * 0.22));
+      let domeMix = mix(sideSky, skyAmbient, smoothstep(0.0, 0.80, height));
+      let groundVis = (1.0 - height) * (0.45 + 0.55 * exp(-ambShade * 0.16));
+      // Thermospheric aurora shines from ABOVE clouds; 3D point-light lightning radiates outward from the actual bolt!
+      let auTopVis = smoothstep(0.20, 1.0, height) * exp(-localDepth * 0.65);
+      var flashLit = vec3f(0.0);
+      if (cloudFlashPos.w > 0.01) {
+        let dFlash = length(p - cloudFlashPos.xyz);
+        let flashAtt = cloudFlashPos.w / (1.0 + pow(dFlash / 3800.0, 2.0));
+        // Thick storm bellies scatter flash light warmly from within; nearby high clouds catch electric rim glow.
+        let flashScatter = (1.0 - height * 0.35) * (0.55 + 0.45 * exp(-localDepth * 0.25));
+        flashLit = vec3f(0.74, 0.86, 1.42) * (flashAtt * 0.52 * flashScatter);
+      }
+      var light = (domeMix * skyVis + cleanGround * groundVis * 0.22) * (0.92 * (1.0 - mesoDark))
+                + auGlow * (0.045 * auTopVis)
+                + flashLit;
+
+      if (sunActive) {
+        // Gentle solar-scatter gain at low twilight elevation keeps sunrise clouds luminous coral/gold instead of clipping white.
+        let sunGain = mix(2.2, 4.2, smoothstep(0.0, 0.14, localSunY));
+        let sunPhases = mix(sunPhasesW, sunPhasesI, ice);
+        light += sunCol * cloudMultiScatterFast(sunPhases, sunDeepPhase, sunPowderMix, shade, localDepth) * sunGain;
+      }
+
+      if (doMoon) {
         let moonPhases = mix(moonPhasesW, moonPhasesI, ice);
-        light += moonLight * cloudMultiScatterFast(moonPhases, moonDeepPhase, moonPowderMix, mShade, localDepth) * (6.4 * moonFade);
+        light += moonLight * cloudMultiScatterFast(moonPhases, moonDeepPhase, moonPowderMix, mShade, localDepth) * (1.65 * moonFade);
       }
 
       let passed = exp(-sigma * stepNow);

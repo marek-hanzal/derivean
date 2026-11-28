@@ -15,7 +15,7 @@ import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
 import type { FogState } from "../../sky/fn/fogModel";
 import { fxaaHdrNode } from "../../sky/fn/fxaaHdr";
 import { gtaoApplyNode, gtaoBlurNode, gtaoCloudApplyNode, gtaoSsgiNode } from "../../sky/fn/gtaoSsgi";
-import { sampleSkyLut, skyTransmittance } from "../../sky/fn/radiance";
+import { sampleSkyLut } from "../../sky/fn/radiance";
 import { rainbowNode } from "../../sky/fn/rainbow";
 import { solarGlareNode } from "../../sky/fn/solarGlare";
 import { createFogPass } from "../../sky/service/FogPass";
@@ -172,16 +172,10 @@ export function createCloudPass(
     // Each pixel starts the frames' golden-ratio sequence at a white-noise hash of its own: while turning, any
     // un-averaged frame shows isotropic grain instead of a slanted IGN hatch that strobes across thin clouds.
     const dither = fract(hash(uint(screenCoordinate.x).add(uint(screenCoordinate.y).mul(uint(65521)))).add(jitter));
-    // Physical lunar radiance for delicate silver-lined moonlit night clouds (calibrated against night exposure ~4x
-    // so moonlit clouds stay moody silver-navy rather than glowing like bright daytime overcast).
-    const moonPhase = sky.moonState.x;
-    const umbra = sky.moonState.y;
-    const moonTint = mix(vec3(0.68, 0.78, 1.0), vec3(0.78, 0.18, 0.06), umbra);
-    const moonElev = max(sky.skyMoon.y.add(0.03), 0).div(0.08).clamp(0, 1);
-    const moonLight = moonTint
-      .mul(skyTransmittance(sky, sky.skyMoon))
-      .mul(moonPhase.max(0).pow(1.25).mul(umbra.mul(0.82).oneMinus()).mul(moonElev).mul(0.022));
-    const skyDirCol = sampleSkyLut(sky, dir);
+    // Unified photometric radiance inputs (E / pi) for clouds & rain curtains + shared Daylight moonlight +
+    // overcast-matched horizon sky so distant clouds, rain curtains, and terrain dissolve into the exact same air!
+    const invPi = float(1 / Math.PI);
+    const skyDirCol = mix(sampleSkyLut(sky, dir), sky.airVeil.xyz, sky.airVeil.w.mul(0.85));
     return marchNode({
       direction: dir,
       limit,
@@ -190,11 +184,11 @@ export function createCloudPass(
       sun: sky.skySun,
       sunLight: sky.sunDisc,
       moon: sky.skyMoon,
-      moonLight,
-      skyAmbient: sky.clearSky,
-      skySide: sky.skySideLight,
-      skyAnti: sky.skyAntiLight,
-      groundAmbient: sky.groundLight,
+      moonLight: sky.moonLight,
+      skyAmbient: sky.skyLight.rgb.mul(invPi),
+      skySide: sky.skySideLight.rgb.mul(invPi),
+      skyAnti: sky.skyAntiLight.rgb.mul(invPi),
+      groundAmbient: sky.groundLight.rgb.mul(invPi),
       skyDirCol,
       auroraUnder,
       cloudFlashPos,
@@ -235,7 +229,6 @@ export function createCloudPass(
     }) as Node<"vec3">;
 
     let sceneWithClouds: Node<"vec3">;
-    let cloudAlpha: Node<"float"> = float(1);
     let shadedForWater: Node<"vec3"> = rawColor;
     if (withClouds) {
       if (withExtras) {
@@ -268,7 +261,6 @@ export function createCloudPass(
           total.addAssign(weight);
         }
         const over = cloud.div(max(total, 1e-6));
-        cloudAlpha = over.a;
         sceneWithClouds = shadedForWater.mul(over.a).add(over.rgb);
       } else {
         // Dry cloudy frames: fused GTAO + cloud bilateral upsample shares 5 D32F loads (-17.5M loads/frame!).
@@ -288,7 +280,6 @@ export function createCloudPass(
           refLum: sky.refLuminance,
         }) as Node<"vec4">;
         sceneWithClouds = merged.rgb;
-        cloudAlpha = merged.a;
       }
     } else {
       shadedForWater = gtaoApplyNode({
@@ -324,6 +315,7 @@ export function createCloudPass(
           skyLight: sky.skyLight,
           skySide: sky.skySideLight,
           groundLight: sky.groundLight,
+          airVeil: sky.airVeil,
           shapes: clouds.shapes,
           repeatSamp: sampler(clouds.shapes),
         }) as Node<"vec3">)
@@ -361,7 +353,17 @@ export function createCloudPass(
       rainbowParams,
     }) as Node<"vec3">;
     const glare = solarGlareNode({
-      at, depthTex: depthNode, fullSize, sunScreen, sunColor: sky.sunDisc, aspect: viewAspect, cloudAlpha: cloudAlpha.mul(fogOut.a),
+      at,
+      depthTex: depthNode,
+      cloudTex: shownNode,
+      fogTex: fogPass.textureNode,
+      linear: sampler(shownNode),
+      fullSize,
+      sunScreen,
+      sunColor: sky.sunDisc,
+      aspect: viewAspect,
+      hasClouds: float(withClouds ? 1 : 0),
+      hasFog: fogPass.activeNode,
     }) as Node<"vec3">;
     const airColor = rainbowed.add(glare);
     if (!withExtras) return vec4(airColor, 1);

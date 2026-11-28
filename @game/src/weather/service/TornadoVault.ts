@@ -84,7 +84,11 @@ export function createTornadoVault(parent: Object3D, sky: SkyNodes) {
     vec3(0.08, 0.07, 0.06),
     mix(vec3(0.18, 0.21, 0.25), vec3(0.46, 0.32, 0.19), dDust.mul(float(0.62).add(spinMeta.w.mul(0.38)))),
   );
-  const dLit = dCol.mul(sky.skyLight.mul(0.44).add(sky.sunLight.mul(0.35)).add(vec3(0.72, 0.86, 1.45).mul(spinMeta.z.mul(0.95))));
+  const directPass = sky.airVeil.w.mul(0.82).oneMinus();
+  const dLit = dCol.mul(
+    sky.skyLight.rgb.mul(0.88).add(sky.sunLight.rgb.mul(0.65).mul(directPass)).div(Math.PI)
+      .add(vec3(0.72, 0.86, 1.45).mul(spinMeta.z.mul(0.45))),
+  );
   debrisMat.colorNode = airFade(sky, dLit, positionWorld.sub(cameraPosition));
   const baseAlpha = vChunk.greaterThan(0.62).select(float(0.72), float(0.42));
   debrisMat.opacityNode = dShape.mul(funnelMeta.w).mul(lifeMeta.z).mul(smoothstep(0.0, 0.03, dH)).mul(smoothstep(0.68, 0.35, dH)).mul(baseAlpha);

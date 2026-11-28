@@ -19,6 +19,7 @@ fn volumetricTornado(
   skyLight: vec3f,
   skySide: vec3f,
   groundLight: vec3f,
+  airVeil: vec4f,
   shapes: texture_3d<f32>,
   repeatSamp: sampler
 ) -> vec3f {
@@ -147,15 +148,18 @@ fn volumetricTornado(
         albedo = mix(albedo, debrisCol, skirtW);
 
         // Strong directional 3D cylinder self-shading + dramatic rim light + internal mesocyclone lightning pulse!
+        // Consistent Radiance units (E / pi) + overcast cloud attenuation on direct sunlight.
         let wallN = normalize(vec3f(rel.x, 0.22 * (h - 0.45), rel.y) + vec3f(1e-4, 0.0, 0.0));
         let sunSide = max(dot(wallN, sunDir), 0.0);
         let rim = pow(clamp(1.0 - abs(dot(wallN, direction)), 0.0, 1.0), 2.2);
         let coreFlash = exp(-r * r / max(outerR * outerR * 0.45, 0.02)) * (0.45 + 0.55 * collarW);
-        let internalBolt = vec3f(0.68, 0.82, 1.50) * (flash * (0.45 + 1.45 * coreFlash));
+        let internalBolt = vec3f(0.68, 0.82, 1.45) * (flash * (0.28 + 0.72 * coreFlash));
+        let directPass = 1.0 - 0.82 * airVeil.w;
+        let invPi = 0.31831;
 
-        let lit = albedo * (skyLight * (0.34 + 0.35 * rim) + skySide * (0.28 + 0.40 * rim)
-                + groundLight * (0.22 * skirtW) + sunLight * (0.14 + 0.72 * sunSide))
-                + internalBolt * (0.28 + 0.72 * n1.g);
+        let lit = albedo * ((skyLight * (0.55 + 0.45 * rim) + skySide * (0.45 + 0.55 * rim)
+                + groundLight * (0.40 * skirtW) + sunLight * (0.95 * sunSide * directPass)) * invPi)
+                + internalBolt * (0.25 + 0.65 * n1.g);
 
         scattered += trans * (1.0 - passT) * lit;
         trans *= passT;
@@ -163,9 +167,10 @@ fn volumetricTornado(
     }
   }
 
-  // Distance atmospheric fade so far 12 km tornados sit naturally in storm haze while close ones loom razor-dramatic.
+  // Distance atmospheric fade matching the unified overcast veil so far tornados dissolve into storm air.
   let farHaze = 1.0 - exp(-t0 * 0.000045);
-  let hazed = mix(scattered, skySide * 0.25 * (1.0 - trans), farHaze * 0.65);
+  let hazeCol = mix(skySide * 0.31831, airVeil.xyz, airVeil.w * 0.85);
+  let hazed = mix(scattered, hazeCol * (1.0 - trans), farHaze * 0.65);
   return baseColor * trans + hazed;
 }
 `);

@@ -51,8 +51,11 @@ export function fallMaterial(fall: Fall, sky: SkyNodes) {
   const nearFade = smoothstep(1.0, 2.8, range);
   const farFade = smoothstep(box * 0.28, box * 0.5, range).oneMinus();
   const fade = varying(nearFade.mul(farFade));
-  const cosSun = varying(dot(normalize(swayed.add(vec3(0, 1e-5, 0))), sky.skySun));
+  // Align Mie backscatter with the active celestial light (Sun by day, Moon at night).
+  const cosSun = varying(dot(normalize(swayed.add(vec3(0, 1e-5, 0))), sky.sunDirection));
   const beamLit = varying(flashlightIrradiance(sky, cameraPosition.add(swayed)));
+  const directPass = sky.airVeil.w.mul(0.82).oneMinus();
+  const invPi = float(1 / Math.PI);
 
   const qUv = uv().mul(2).sub(1); // -1..1 across quad
   let shapeAlpha: Node<"float">;
@@ -62,22 +65,26 @@ export function fallMaterial(fall: Fall, sky: SkyNodes) {
     const across = exp(qUv.x.mul(qUv.x).mul(-11.0));
     const along = pow(max(float(0), float(1).sub(abs(qUv.y))), float(1.45)).mul(float(0.62).add(qUv.y.mul(0.38)));
     shapeAlpha = across.mul(along);
-    // Backlit Mie specular sparkle toward Sun + crisp lightning flash glint!
-    const glint = pow(max(cosSun, float(0)), float(6.0)).mul(0.85).add(0.12);
-    const flash = vec3(0.75, 0.88, 1.35).mul(flashBoost.mul(1.8));
-    baseCol = sky.skyLight.mul(0.36).add(sky.skySideLight.mul(0.22)).add(sky.sunLight.mul(glint.mul(0.38))).add(flash);
+    // Backlit Mie specular sparkle toward active light + crisp lightning flash glint (in consistent Radiance units).
+    const glint = pow(max(cosSun, float(0)), float(6.0)).mul(0.85).add(0.10);
+    const flash = vec3(0.75, 0.88, 1.35).mul(flashBoost.mul(0.95));
+    baseCol = sky.skyLight.rgb.mul(0.58)
+      .add(sky.skySideLight.rgb.mul(0.35))
+      .add(sky.sunLight.rgb.mul(glint.mul(0.75).mul(directPass)))
+      .mul(invPi)
+      .add(flash);
   } else if (fall.style === 3) {
-    // Soft swirling desert sand/dust wisp tinted warm Saharan amber/ochre.
+    // Soft swirling desert sand/dust wisp tinted warm Saharan amber/ochre (energy-conserving albedo <= 0.78).
     const r2 = dot(qUv, qUv);
     shapeAlpha = exp(r2.mul(-3.8)).mul(smoothstep(1.0, 0.2, r2));
-    const dustAlb = vec3(1.18, 0.78, 0.46);
-    const mie = pow(max(cosSun, float(0)), float(3.0)).mul(0.45).add(0.18);
-    baseCol = sky.skyLight.mul(0.38).add(sky.sunLight.mul(mie.mul(0.55))).mul(dustAlb);
+    const dustAlb = vec3(0.78, 0.54, 0.34);
+    const mie = pow(max(cosSun, float(0)), float(3.0)).mul(0.50).add(0.18);
+    baseCol = sky.skyLight.rgb.mul(0.75).add(sky.sunLight.rgb.mul(mie.mul(0.85).mul(directPass))).mul(invPi).mul(dustAlb);
   } else {
     // Soft radial snowflake.
     const r2 = dot(qUv, qUv);
     shapeAlpha = exp(r2.mul(-5.0)).mul(smoothstep(1.0, 0.2, r2));
-    baseCol = sky.skyLight.mul(0.55).add(sky.sunLight.mul(0.32));
+    baseCol = sky.skyLight.rgb.mul(0.88).add(sky.sunLight.rgb.mul(0.65).mul(directPass)).mul(invPi);
   }
 
   material.colorNode = baseCol.add(beamLit.mul(fall.style === 3 ? vec3(0.28, 0.19, 0.11) : vec3(0.24)));
