@@ -434,24 +434,22 @@ Mat3 orthonormalizeMat(const Mat3& m) {
 }
 
 double evalRiftSignedDist(const RiftCut& cut, Vec3 u0) {
-    const double phi = std::atan2(dot(u0, cut.east), dot(u0, cut.north));
-    const double c = std::cos(phi), s = std::sin(phi);
-    const double p1 = ranged(hash(cut.crackSeed, 1), 0.0, 6.2831853);
-    const double p2 = ranged(hash(cut.crackSeed, 2), 0.0, 6.2831853);
-    const double p3 = ranged(hash(cut.crackSeed, 3), 0.0, 6.2831853);
-    // Macro tectonic bends + sharp orthogonal transform-fault stair-steps + 6-octave fractal brittle rock roughness!
-    // Uses exact material-space `u0` so both rifted siblings remain 100% EXACT jigsaw complements!
-    const double bend = cut.bendAmp * (0.55 * std::sin(2.0 * phi + p1) + 0.45 * std::sin(3.0 * phi + p2));
-    const double steps = cut.stepAmp * (0.55 * std::tanh(5.5 * std::sin(2.0 * phi + p2))
-                                      + 0.45 * std::tanh(5.0 * std::sin(5.0 * phi + p3)));
-    const double w = 0.35 * fractalNoise3(cut.crackSeed ^ 0x1234567ULL, u0.x * 3.5, u0.y * 3.5, u0.z * 3.5, 3, 0.55);
-    const double rough = cut.roughAmp * fractalNoise3(
-        cut.crackSeed ^ 0x9e3779b9ULL,
-        u0.x * 5.0 + w, u0.y * 5.0 - w, u0.z * 5.0 + 0.5 * w,
-        6, 0.58);
-    const double fine = 0.018 * fractalNoise3(cut.crackSeed ^ 0x7f4a7c15ULL, c * 11.0, s * 11.0, 0.31, 4, 0.55);
+    // Multi-scale domain-warped 3D brittle fracture path on S² (100% pure function of material-space `u0`,
+    // so rifted siblings with sign = +1 / -1 remain EXACT jigsaw complements while NEVER forming straight lines!):
+    // - Scale 1 (~1,800 km): sweeping continental gulfs & promontories (Gulf of Guinea / Brazil / Red Sea bends)
+    // - Scale 2 (~750 km): bold peninsulas, capes & transform offsets (Iberia / Horn of Africa / Labrador)
+    // - Scale 3 (~350..90 km): jagged rocky bays, inlets & fjords.
+    const uint64_t s = cut.crackSeed;
+    const double wx = 0.55 * fractalNoise3(s ^ 0x1111111ULL, u0.x * 2.1, u0.y * 2.1, u0.z * 2.1, 3, 0.55);
+    const double wy = 0.55 * fractalNoise3(s ^ 0x2222222ULL, u0.x * 2.1 + 3.7, u0.y * 2.1 - 1.9, u0.z * 2.1 + 2.3, 3, 0.55);
+    const double wz = 0.55 * fractalNoise3(s ^ 0x3333333ULL, u0.x * 2.1 - 2.5, u0.y * 2.1 + 4.1, u0.z * 2.1 - 1.3, 3, 0.55);
+    const Vec3 uw{u0.x + wx, u0.y + wy, u0.z + wz};
+
+    const double macro = (cut.bendAmp * 1.85) * gradientNoise3(s ^ 0x4444444ULL, uw.x * 1.9, uw.y * 1.9, uw.z * 1.9);
+    const double meso  = (cut.stepAmp * 2.25) * fractalNoise3(s ^ 0x5555555ULL, uw.x * 4.2, uw.y * 4.2, uw.z * 4.2, 3, 0.58);
+    const double micro = (cut.roughAmp * 1.15) * fractalNoise3(s ^ 0x9e3779b9ULL, uw.x * 9.5, uw.y * 9.5, uw.z * 9.5, 4, 0.56);
     const double base = std::asin(std::clamp(dot(u0, cut.axis), -1.0, 1.0)) - cut.offset;
-    return cut.sign * (base - (bend + steps + rough + fine));
+    return cut.sign * (base - (macro + meso + micro));
 }
 
 double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {

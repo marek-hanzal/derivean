@@ -174,9 +174,9 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
 
                 // Continental shelf & coast transition + shallow flooded coastal lowland undulation
                 // (creates ragged fjords, peninsulas, shallow turquoise shelves & coastal archipelagos like Europe/Canada!).
-                const double shelfWidth = (leadSpeed > 0.004) ? 0.024 : 0.068;
-                const double coastalFault = 0.026 * fractalNoise3(relSeed ^ 0x3333ULL, bestU0.x * 13.0, bestU0.y * 13.0, bestU0.z * 13.0, 5, 0.58);
-                const double landMask = smoothstep(-shelfWidth, 0.042, bestSd + coastalFault);
+                const double shelfWidth = (leadSpeed > 0.004) ? 0.026 : 0.072;
+                const double coastalFault = 0.044 * fractalNoise3(relSeed ^ 0x3333ULL, bestU0.x * 11.5, bestU0.y * 11.5, bestU0.z * 11.5, 5, 0.58);
+                const double landMask = smoothstep(-shelfWidth, 0.046, bestSd + coastalFault);
                 // Natural craton topography: lush coastal plains (+100..+500 m) rising gently to rolling interior shields (+600..+1400 m).
                 const double inlandRise = 0.84 + 0.24 * smoothstep(0.0, 0.22, bestSd);
                 const double cratonRelief = inlandRise + 0.24 * fractalNoise3(relSeed, bestU0.x * 6.5, bestU0.y * 6.5, bestU0.z * 6.5, 5, 0.54);
@@ -196,8 +196,8 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                     if (bestSd > -0.005 && bestSd < 0.095) {
                         // Sharp coastal cordillera ridge peaking ~160 km inland behind the leading coast!
                         const double belt = std::exp(-std::pow((bestSd - 0.026) / 0.032, 2.0));
-                        const double fold = 0.42 + 0.58 * ridgedFold3(foldSeed, bestU0, 14.0);
-                        const double uplift = 26500.0 * leadFactor * belt * fold;
+                        const double fold = ridgedFold3(foldSeed, bestU0, 11.0) * (0.45 + 0.55 * ridgedFold3(foldSeed ^ 0x6162ULL, bestU0, 24.0));
+                        const double uplift = 28500.0 * leadFactor * belt * (0.28 + 0.72 * fold);
                         hf += uplift;
                         if (uplift > 6500.0) base = Basement::Orogen;
                         div = -4.5e-8 * leadFactor * belt;
@@ -214,8 +214,8 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                 // where two drifting blocks overlap/dock, fold crust up to 48-54 km alpine peaks right on the seam!
                 if (secondB >= 0 && secondSd > -0.022 && bestSd > -0.022) {
                     const double overlap = smoothstep(-0.022, 0.028, std::min(bestSd, secondSd));
-                    const double fold = 0.48 + 0.52 * ridgedFold3(foldSeed ^ 0x7777ULL, u, 16.0);
-                    const double suture = 30000.0 * overlap * fold;
+                    const double fold = ridgedFold3(foldSeed ^ 0x7777ULL, u, 11.0) * (0.45 + 0.55 * ridgedFold3(foldSeed ^ 0x8888ULL, u, 24.0));
+                    const double suture = 32000.0 * overlap * (0.30 + 0.70 * fold);
                     hf = std::min(MaxOrogenFelsic, hf + suture);
                     if (overlap > 0.25) {
                         base = Basement::Orogen;
