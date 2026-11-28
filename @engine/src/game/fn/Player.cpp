@@ -1,4 +1,5 @@
 #include "game/type/Player.hpp"
+#include "water/fn/Waves.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,10 +8,10 @@ namespace derivean {
 namespace {
 
 constexpr float WalkSpeed = 4.6f, SprintSpeed = 7.2f;
-constexpr float BoostOnFoot = 2.5f;
-constexpr float FlySpeed = 12.0f, BoostFlySpeed = 25000.0f;
-constexpr double BoostHeight = 40000.0;
-constexpr double BoostLimit = 5.0;    // 25 km/s at surface, up to 125 km/s at orbital altitude
+constexpr float BoostOnFoot = 2.0f;
+constexpr float FlySpeed = 12.0f, BoostFlySpeed = 75.0f;
+constexpr double BoostHeight = 1000.0;
+constexpr double BoostLimit = 3.5;    // 75 m/s (270 km/h) near surface, up to ~260 m/s (945 km/h) at high altitude
 constexpr double FloatDepth = 1.0;
 constexpr double FloatRange = 0.4;
 constexpr float MaxLift = 1.6f;
@@ -69,7 +70,12 @@ Footing footingAt(const Game& game, Position point) {
     const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * point[0] + game.anchor.south * point[2]);
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
     footing.ground = col.ground;
-    if (col.seaLevel > col.ground) footing.water = col.seaLevel;
+    if (col.oceanConnected && col.seaLevel > -50000.0) {
+        const double bedDepth = std::max(0.05, col.seaLevel + game.waves.tideHeight - col.ground);
+        const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true);
+        const double surfaceY = col.seaLevel + ws.height;
+        if (surfaceY > col.ground) footing.water = surfaceY;
+    }
     return footing;
 }
 
@@ -99,14 +105,95 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     if (game.held) move.mode = PlayerMove::Mode::Hold;
     const Position wading{feet[0], feet[1] + 0.035, feet[2]};
     double depth = waterDepth(game.water, wading).value_or(0);
-    if (footing.water && feet[1] > *footing.ground - BedDepth) {
-        const double natural = std::max(0.0, *footing.water - feet[1]);
-        depth = std::max(depth, natural);
-        move.lift = float(std::clamp((natural - FloatDepth) / FloatRange, 0.0, double(MaxLift)));
+    if (footing.water) {
+        const bool aboveBed = feet[1] > *footing.ground - BedDepth;
+        const bool openToSea = materialAt(game.world, cellAt({feet[0], feet[1] + PlayerHeight + 0.25, feet[2]})) == Material::Air;
+        if (aboveBed || openToSea) {
+            const double natural = std::max(0.0, *footing.water - feet[1]);
+            depth = std::max(depth, natural);
+        }
     }
-    const float drag = std::max(0.4f, 1 - 0.5f * float(depth));
+    if (depth > 0.0) {
+        move.lift = float(std::clamp((depth - FloatDepth) / FloatRange, 0.0, double(MaxLift)));
+    }
+    const float drag = std::max(0.45f, 1 - 0.45f * float(std::min(depth, 1.4)));
     const float speed = (command.sprint ? SprintSpeed : WalkSpeed) * (command.boost ? BoostOnFoot : 1.0f);
-    move.velocity = {float(command.x / scale) * drag * speed, 0, float(command.z / scale) * drag * speed};
+    float vy = 0.0f;
+    // Full 3D swimming & diving once chest-deep: look down + W or hold C to dive underwater,
+    // Space or look up + W to swim back up toward the sunlit surface!
+    if (depth > FloatDepth * 0.92 && move.lift > 0.05f) {
+        const Position look = command.direction;
+        const double lookLen = std::hypot(look[0], look[1], look[2]);
+        const double flat = std::hypot(look[0], look[2]);
+        double pitchSwim = 0.0;
+        if (lookLen > 1e-6 && flat > 1e-6) {
+            const double ahead = (command.x * look[0] + command.z * look[2]) / (scale * flat);
+            if (ahead > 0.15) pitchSwim = ahead * (look[1] / lookLen);
+        }
+        const double verticalInput = std::clamp(double(command.ascend) + pitchSwim * 1.15, -1.0, 1.0);
+        const bool diving = verticalInput < -0.12 || (depth > 1.55 && verticalInput < 0.12);
+        if (diving || std::abs(verticalInput) > 0.12) {
+            // Neutral buoyancy underwater so the player glides smoothly to any depth instead of bobbing back up!
+            move.lift = 1.0f;
+            const float swimVert = float(verticalInput) * (command.sprint ? 4.4f : 3.1f);
+            // Gentle natural lung buoyancy (+0.18 m/s) when hovering idle underwater; responsive dive/climb on input.
+            vy = std::abs(verticalInput) > 0.12 ? swimVert : 0.18f;
+        }
+    }
+    move.velocity = {float(command.x / scale) * drag * speed, vy, float(command.z / scale) * drag * speed};
+
+    // Physical wind, hurricane & tornado vortex forces when NOT flying (flight returns early above, exempting you!).
+    // Sheltered underground caves or deep underwater diving shield the player from surface winds.
+    const bool aboveGround = !footing.ground || feet[1] > *footing.ground - 3.0;
+    const bool exposedAir = aboveGround && depth < 0.85;
+    if (exposedAir && !game.held) {
+        const StormFrame& st = game.lastStorm;
+        const double gust = 1.0 + 0.32 * std::sin(game.clock * 1.9) * std::sin(game.clock * 4.3 + 0.7);
+        const double hurrMult = 1.0 + 1.65 * st.hurricaneWind;
+        const double wx = game.windX * hurrMult * gust;
+        const double wz = game.windZ * hurrMult * gust;
+        const double wSpd = std::hypot(wx, wz);
+        // Shoes grip calm/light breezes (< 5.2 m/s); gales & hurricanes visibly shove you downwind!
+        double driftX = 0.0, driftZ = 0.0, liftAcc = 0.0;
+        if (wSpd > 5.2) {
+            const double excess = (wSpd - 5.2) / 22.0;
+            const double push = std::min(11.5, excess * excess * 18.0 + st.hurricaneWind * 4.2);
+            driftX += (wx / wSpd) * push;
+            driftZ += (wz / wSpd) * push;
+        }
+        // Tornado vortex: inward radial suction + violent cyclonic swirl + vertical updraft that rips you off the ground!
+        if (st.tornadoStrength > 0.12) {
+            const double dx = st.tornadoPos[0] - feet[0];
+            const double dz = st.tornadoPos[2] - feet[2];
+            const double dist = std::hypot(dx, dz);
+            const double reach = 340.0;
+            if (dist < reach && dist > 1e-3) {
+                const double rNorm = 1.0 - dist / reach;
+                const double rWall = std::max(st.tornadoRadius * 1.6, 28.0);
+                // Rankine vortex radial profile: rises steeply toward funnel wall, remains violent inside core.
+                const double swirlProfile = dist >= rWall ? (rWall / dist) : (dist / rWall);
+                const double pullProfile = rNorm * rNorm * st.tornadoStrength;
+                const double invD = 1.0 / dist;
+                const double rx = dx * invD;
+                const double rz = dz * invD;
+                // Cyclonic tangent matching visual funnel spin (-ang in +X=East, +Z=South).
+                const double spin = st.vorticity >= 0.0 ? 1.0 : -1.0;
+                const double tx = spin * rz;
+                const double tz = -spin * rx;
+                const double suction = pullProfile * 15.0 * (dist > rWall * 0.45 ? 1.0 : 0.25);
+                const double tangential = std::min(1.0, swirlProfile * 1.35) * rNorm * st.tornadoStrength * 22.0;
+                driftX += rx * suction + tx * tangential;
+                driftZ += rz * suction + tz * tangential;
+                // Vertical updraft inside r < 145 m lifts player cleanly off the ground up to ~175 m AGL.
+                const double agl = footing.ground ? std::max(0.0, feet[1] - *footing.ground) : 0.0;
+                const double heightCap = std::clamp((185.0 - agl) / 70.0, 0.0, 1.0);
+                const double coreUp = std::clamp((145.0 - dist) / 105.0, 0.0, 1.0);
+                liftAcc = coreUp * coreUp * st.tornadoStrength * 26.0 * heightCap;
+            }
+        }
+        move.externalDrift = {float(driftX), 0.0f, float(driftZ)};
+        move.externalLift = float(liftAcc);
+    }
     return move;
 }
 

@@ -26,6 +26,8 @@ struct MaterialInfo {
     float angleOfRepose{};       // degrees, for loose grains
     float dynamicViscosity{};    // Pa·s, for liquids
     float surfaceTension{};      // N/m, for liquids
+    float porosity{};            // 0..1 void fraction for groundwater infiltration
+    float conductivity{};        // m/s saturated hydraulic conductivity
 };
 
 constexpr Matter matterOf(sim::Phase phase) {
@@ -52,6 +54,8 @@ constexpr MaterialInfo materialInfoOf(const sim::MaterialDefinition& definition)
         matter == Matter::Granular ? definition.frictionAngle : 0.0f,
         definition.dynamicViscosity,
         definition.surfaceTension,
+        definition.porosity,
+        definition.conductivity,
     };
 }
 

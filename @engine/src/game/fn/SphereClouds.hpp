@@ -1,0 +1,19 @@
+#pragma once
+
+#include "game/type/Frame.hpp"
+#include "sphere/fn/TangentAnchor.hpp"
+#include "sphere/type/SphereWorld.hpp"
+
+namespace derivean {
+
+// Projects the live S² spectral atmosphere around `anchor` into a 3-band WMO CloudField snapshot
+// (16x16 tangent grid spanning 256 km) with real lifting condensation levels, lapse-rate ice share,
+// Ekman-veered winds, snowlines, and dust/humidity haze for volumetric cloud rendering and shadows.
+CloudProjection projectSphereClouds(
+    const sim::SphereWorld& sphere,
+    const sim::TangentAnchor& anchor,
+    double centerX,
+    double centerZ,
+    double calendarSeconds);
+
+} // namespace derivean

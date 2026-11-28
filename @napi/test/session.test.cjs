@@ -163,7 +163,7 @@ test("flight leaves the ground behind, and the voxels it left come back", { time
   for (let i = 0; i < 120; i++) frame = step({ ascend: 1 });
   assert.ok(frame.eye[1] - low > 20 && frame.eye[1] - low < 28, "flight climbs at about 12 m/s");
   for (let i = 0; i < 120; i++) frame = step({ ascend: 1, boost: true });
-  assert.ok(frame.eye[1] - low > 500, "boosted flight leaves the ground behind");
+  assert.ok(frame.eye[1] - low > 150, "boosted flight leaves the ground behind");
   frame = await until((next) => next.visibleChunks === 0);
   assert.equal(frame.voxelBox, null, "voxels far below the player are dropped");
 
@@ -183,10 +183,11 @@ test("the calendar drives the sun, moon and spectral weather", { timeout: 300_00
   assert.equal(frame.weather.lag, 0, "the spectral atmosphere steps directly with zero lag");
   assert.equal(step({ time: { rate: 0, jump: 0 } }).calendar.seconds, seconds + 86400, "at rate zero the calendar stands still");
 
-  const height = frame.sun[1];
+  const sunBefore = frame.sun.slice();
   for (let i = 0; i < 360; i++) frame = step({ time: { rate: 3600, jump: 0 } });
   assert.ok(Math.abs(frame.calendar.seconds - seconds - 86400 - 6 * 3600) < 1e-6, "six seconds at an hour a second");
-  assert.ok(Math.abs(frame.sun[1] - height) > 0.2, "six hours move the sun");
+  const sunArc = Math.hypot(frame.sun[0] - sunBefore[0], frame.sun[1] - sunBefore[1], frame.sun[2] - sunBefore[2]);
+  assert.ok(sunArc > 0.35, `six hours must sweep the sun across the sky (arc=${sunArc.toFixed(3)})`);
 
   const record = session.inspect(frame.eye[0], frame.eye[2]);
   assert.ok(Number.isFinite(record["Weather / Air temperature °C"]) && record["Weather / Pressure Pa"] > 30000);
@@ -205,6 +206,27 @@ test("teleportSphere moves the player anywhere across the globe including the an
   const dot = (ax / aLen) * antipode[0] + (ay / aLen) * antipode[1] + (az / aLen) * antipode[2];
   assert.ok(dot > 0.99999, `antipode teleport must land on opposite hemisphere (dot=${dot})`);
   assert.ok(Math.hypot(after.eye[0], after.eye[2]) < 1, "global teleport resets local ENU horizontal offset to origin");
+});
+
+test("teleportAim raycasts along the view direction onto terrain and ignores open sky", () => {
+  const start = step();
+  const sky = step({ direction: [0, 1, 0], teleportAim: true });
+  assert.ok(Math.hypot(sky.eye[0] - start.eye[0], sky.eye[2] - start.eye[2]) < 1, "aiming at open sky must not teleport");
+
+  const highY = Math.max(start.ground ?? start.eye[1], start.eye[1]) + 280;
+  const aloft = step({ teleport: [start.eye[0], highY, start.eye[2]], direction: [0, -0.25, -0.9682458], teleportAim: false });
+  const landed = step({ direction: [0, -0.25, -0.9682458], teleportAim: true });
+  const movedForward = aloft.eye[2] - landed.eye[2];
+  assert.ok(movedForward > 25 || landed.sphere.recentered, `aim raycast must move player forward along -Z (moved=${movedForward})`);
+});
+
+test("frame exports finite local severe-weather storm telemetry", () => {
+  const f = session.advance({ ...controls, dt: 1 / 60 });
+  assert.ok(f.storm && typeof f.storm === "object", "frame.storm must be exported");
+  for (const key of ["kind", "intensity", "distance", "radiusMax", "vorticity", "dustStorm", "lightningRate", "hurricaneWind", "tornadoStrength", "tornadoRadius"]) {
+    assert.ok(Number.isFinite(f.storm[key]), `frame.storm.${key} must be finite (got ${f.storm[key]})`);
+  }
+  assert.ok(Array.isArray(f.storm.tornadoPos) && f.storm.tornadoPos.length === 3 && f.storm.tornadoPos.every(Number.isFinite));
 });
 
 test("malformed input is refused before it reaches the world", () => {

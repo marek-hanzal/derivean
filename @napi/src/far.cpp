@@ -27,11 +27,13 @@ Napi::Value levelBox(Napi::Env env, const std::optional<LevelBox>& value) {
 
 Napi::Object cubeChunk(Napi::Env env, const CubeChunk& value) {
     auto chunk = Napi::Object::New(env);
-    const double edge = edgeOf(value.level), size = CubeSide * edge;
+    const double edge = edgeOf(value.level), yEdge = yEdgeOf(value.level);
+    const double size = CubeSide * edge, sizeY = CubeSide * yEdge;
     chunk["id"] = value.id;
     chunk["level"] = value.level;
     chunk["edge"] = edge;
-    chunk["origin"] = numbers(env, Position{value.at.x * size, value.at.y * size, value.at.z * size});
+    chunk["yEdge"] = yEdge;
+    chunk["origin"] = numbers(env, Position{value.at.x * size, value.at.y * sizeY, value.at.z * size});
     chunk["quads"] = quads(env, value.faces);
     chunk["water"] = project(env, value.water, [](Napi::Env env, const WaterSheet& value) {
         auto sheet = Napi::Object::New(env);
@@ -55,6 +57,7 @@ Napi::Object farCubes(Napi::Env env, const Frame& frame) {
         auto level = Napi::Object::New(env);
         level["level"] = value.level;
         level["edge"] = edgeOf(value.level);
+        level["yEdge"] = yEdgeOf(value.level);
         level["wanted"] = double(value.wanted);
         level["shown"] = double(value.shown);
         level["settled"] = double(value.settled);

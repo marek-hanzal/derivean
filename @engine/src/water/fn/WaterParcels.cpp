@@ -86,8 +86,8 @@ bool advanceParcel(WaterState& state, const VoxelWorld& world, WaterParcel& parc
         }
         if (solid || poolContact(state, sample, half)) {
             if (receive(state, world, parcel, lastFree)) {
-                if (parcel.velocity[1] < -1.4 && state.foam.size() < 768)
-                    state.foam.push_back({lastFree, 0.27});
+                if (parcel.velocity[1] < -1.4 && state.foam.size() < 384)
+                    state.foam.push_back({lastFree, {0.0, 0.35, 0.0}, 0.036f, 0.28, 0.28});
                 return true;
             }
             if (solid) {
@@ -110,7 +110,17 @@ bool advanceParcel(WaterState& state, const VoxelWorld& world, WaterParcel& parc
 
 void moveWaterParcels(WaterState& state, const VoxelWorld& world, double step,
                       const JoltRuntime* physics, double lowestMoving) {
-    for (auto& foam : state.foam) foam.life -= step;
+    const double drag = std::exp(-2.4 * step);
+    for (auto& foam : state.foam) {
+        foam.life -= step;
+        foam.position[0] += foam.velocity[0] * step;
+        foam.position[1] += foam.velocity[1] * step;
+        foam.position[2] += foam.velocity[2] * step;
+        foam.velocity[0] *= drag;
+        foam.velocity[2] *= drag;
+        // Gentle splash arc for spray cubes, settling softly onto the water surface.
+        foam.velocity[1] = (foam.velocity[1] - 1.6 * step) * drag;
+    }
     std::erase_if(state.foam, [](const WaterFoam& foam) { return foam.life <= 0; });
     std::erase_if(state.parcels, [&](WaterParcel& parcel) {
         return advanceParcel(state, world, parcel, step, physics, lowestMoving);
@@ -125,9 +135,11 @@ void projectWaterParticles(ParticleProjection& output, const WaterState& state, 
     }
     for (const auto& foam : state.foam) {
         if (!visible.contains(cellAt(foam.position))) continue;
-        const double lift = 0.10 * (0.27 - foam.life);
-        appendParticle(output, float(foam.position[0] - origin[0]), float(foam.position[1] + lift - origin[1]),
-                       float(foam.position[2] - origin[2]), float(0.034 + foam.life * 0.21), ParticleKind::Foam);
+        const double frac = std::clamp(foam.life / std::max(0.05, foam.maxLife), 0.0, 1.0);
+        // Pop in swiftly, linger as crisp 3D foam cube, then shrink cleanly as bubbles burst.
+        const double scale = double(foam.size) * (0.28 + 0.72 * std::sqrt(frac));
+        appendParticle(output, float(foam.position[0] - origin[0]), float(foam.position[1] - origin[1]),
+                       float(foam.position[2] - origin[2]), float(scale), ParticleKind::Foam);
     }
 }
 

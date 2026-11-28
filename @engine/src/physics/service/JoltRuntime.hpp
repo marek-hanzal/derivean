@@ -35,9 +35,11 @@ struct RayHit {
 struct PlayerMove {
     enum class Mode { Walk, Fly, Hold };
     Mode mode{Mode::Walk};
-    std::array<float, 3> velocity{};   // m/s asked for: along the ground on foot, in any direction in flight
+    std::array<float, 3> velocity{};      // m/s asked for: along the ground on foot, in any direction in flight
+    std::array<float, 3> externalDrift{}; // m/s wind / hurricane / tornado horizontal & vertical pull (ignored in Fly!)
+    float externalLift{};                 // m/s² vertical tornado updraft acceleration (> 9.81 lifts off ground!)
     bool jump{};
-    float lift{};                      // share of gravity standing water carries; above one it pushes up
+    float lift{};                         // share of gravity standing water carries; above one it pushes up
 };
 
 // Collider of a block of voxels, relative to its minimum corner. Safe on any thread once a
@@ -72,6 +74,7 @@ public:
     bool overlapsMovingVoxel(Cell point) const;
     void movePlayer(float dt, const PlayerMove& move);
     std::optional<RayHit> aim(Position direction) const;
+    std::optional<std::pair<Position, Position>> aimContact(Position direction, float maxDistance) const;
 
 private:
     struct Resources;

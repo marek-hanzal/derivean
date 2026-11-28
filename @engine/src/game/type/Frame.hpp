@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atmosphere/type/Cloud.hpp"
 #include "chronology/type/Calendar.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "horizon/type/FarCubes.hpp"
@@ -7,6 +8,7 @@
 #include "physics/service/JoltRuntime.hpp"
 #include "voxel/type/Mesh.hpp"
 #include "water/type/Water.hpp"
+#include "water/type/WaveState.hpp"
 
 #include <array>
 #include <optional>
@@ -67,10 +69,109 @@ struct SphereFrame {
     bool recentered{};        // true on frames where floating-origin anchor recentered
 };
 
+struct CelestialPlanet {
+    uint8_t id{};
+    Position dir{};           // unit vector in local ENU
+    Position ecefDir{};       // unit vector in ECEF (for 3D globe map)
+    double magnitude{};       // visual magnitude V
+    double bv{};              // B-V colour index
+};
+
+struct CelestialComet {
+    uint8_t id{};
+    Position dir{};           // coma direction in local ENU
+    Position ionTail{};       // straight anti-solar ion tail direction in local ENU
+    Position dustTail{};      // curved orbital-lag dust tail direction in local ENU
+    double magnitude{};
+    double tailRad{};
+};
+
+struct CelestialShower {
+    uint8_t id{};
+    Position radiant{};       // radiant unit vector in local ENU
+    double zhr{};
+    double speedKmS{};
+    double popIndex{};
+};
+
+struct CelestialAurora {
+    Position dipoleNorthEcef{0, 0, 1};
+    double kp{};
+    double ovalLatRad{};
+    double ovalWidthRad{};
+    double intensity{};
+    double electronEnergyKeV{};
+    double oxygenShare{1.0};
+    double nitrogenShare{0.5};
+    double localIntensity{};
+};
+
+// Authoritative S2 night-sky & celestial geometry projected into the active local ENU and ECEF frames.
+struct CelestialFrame {
+    // J2000 equatorial axes (+X, +Y, +Z) expressed in local ENU (columns of J2000 -> ENU rotation).
+    Position j2000X{1, 0, 0}, j2000Y{0, 1, 0}, j2000Z{0, 0, 1};
+    // J2000 equatorial axes expressed in ECEF (for 3D orbital globe backdrop).
+    Position j2000EcefX{1, 0, 0}, j2000EcefY{0, 1, 0}, j2000EcefZ{0, 0, 1};
+    Position earthApex{0, 1, 0};   // Earth orbital apex direction in local ENU (sporadic meteor peak)
+    Position moonSunward{1, 0, 0}; // unit vector from Moon toward Sun in local ENU
+    double moonIllumination{};
+    double moonAngularRadius{0.0045};
+    double lunarEclipsePenumbra{};
+    double lunarEclipseUmbra{};
+    double solarEclipseCoverage{};
+    std::array<CelestialPlanet, 7> planets{};
+    std::vector<CelestialComet> comets;
+    std::vector<CelestialShower> showers;
+    CelestialAurora aurora;
+};
+
+struct WaveFrame {
+    double tideHeight{};
+    double barometricSurge{};
+    double rainIntensity{};
+    double springNeap{0.5};
+    double windSpeed{};
+    double waveEnergy{};
+    double significantHeight{};
+    double time{};
+    double seaLevel{};
+    std::array<double, 3> absorption{0.36, 0.055, 0.018};
+    std::array<double, 3> scatter{0.0016, 0.014, 0.032};
+    std::array<sim::WaveComponent, sim::WaveComponentCount> components{};
+    std::vector<sim::WaveImpulse> impulses;
+};
+
+struct CloudProjection {
+    sim::CloudField field;
+    std::array<double, 2> origin{};
+    double time{};
+    std::vector<float> snowpack;
+};
+
+struct GlobalWeatherMap {
+    int width{};
+    int height{};
+    std::vector<uint8_t> data;
+};
+
 struct CubeLevelView {
     int level{};
     size_t wanted{}, shown{}, settled{};
     std::optional<LevelBox> box;
+};
+
+struct StormFrame {
+    uint8_t kind{};            // 0 = none, 1 = hurricane, 2 = extratropical, 3 = supercell
+    double intensity{};        // 0..1 active local storm strength
+    double distance{1e9};      // m to nearest storm core
+    double radiusMax{};        // m eyewall / mesocyclone core radius
+    double vorticity{};        // signed 1/s cyclonic spin
+    double dustStorm{};        // 0..1 physical desert dust/sandstorm intensity
+    double lightningRate{};    // 0..1 convective electrical flash rate
+    double hurricaneWind{};    // 0..1 hurricane eyewall fury (drops to 0 in calm eye)
+    double tornadoStrength{};  // 0..1 visible 3D tornado funnel intensity
+    Position tornadoPos{};     // world ENU metres of funnel ground contact
+    double tornadoRadius{20.0};// m funnel base radius
 };
 
 struct Frame {
@@ -111,7 +212,12 @@ struct Frame {
     Position sun{};    // unit vector towards S2 Sun in local ENU frame
     Position moon{};   // unit vector towards S2 Moon in local ENU frame
     LocalWeather weather;
+    std::optional<CloudProjection> clouds;
+    std::optional<GlobalWeatherMap> globalWeather;
     SphereFrame sphere;
+    CelestialFrame celestial;
+    WaveFrame waves;
+    StormFrame storm;
 };
 
 } // namespace derivean

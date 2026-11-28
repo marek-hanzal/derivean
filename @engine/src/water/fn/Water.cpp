@@ -139,11 +139,12 @@ bool displaceWater(WaterState& state, const VoxelWorld& world, Cell point) {
 }
 
 void advanceWater(WaterState& state, const VoxelWorld& world, double step,
-                  const JoltRuntime* physics, double lowestMoving) {
+                  const JoltRuntime* physics, double lowestMoving,
+                  const WaterEnvironment& env) {
     state.accumulator += step;
     while (state.accumulator + 1e-9 >= WaterTick) {
         state.accumulator -= WaterTick;
-        tickWater(state, world);
+        tickWater(state, world, env);
     }
     moveWaterParcels(state, world, step, physics, lowestMoving);
 }

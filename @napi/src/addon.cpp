@@ -79,8 +79,12 @@ private:
         sphere["seaLevel"] = globe.seaLevel;
         auto mesh = Napi::Object::New(env);
         mesh["positions"] = packed(env, globe.positions);
+        mesh["normals"] = packed(env, globe.normals);
         mesh["elevations"] = packed(env, globe.elevations);
+        mesh["ocean"] = packed(env, globe.ocean);
         mesh["crust"] = packed(env, globe.crust);
+        mesh["tectonics"] = packed(env, globe.tectonics);
+        mesh["diagnostics"] = packed(env, globe.diagnostics);
         mesh["colors"] = packed(env, globe.colors);
         mesh["indices"] = packed(env, globe.indices);
         sphere["globe"] = mesh;

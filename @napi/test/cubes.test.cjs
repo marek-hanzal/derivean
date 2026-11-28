@@ -49,11 +49,13 @@ function apply(frame) {
   for (const chunk of cubes.added) assert.ok(!places.has(`${chunk.level}/${chunk.origin[0] / (info.cubes.side * chunk.edge)}/${chunk.origin[2] / (info.cubes.side * chunk.edge)}`), "two builds of one square of ground are held at once");
   for (const chunk of cubes.added) {
     const size = info.cubes.side * chunk.edge;
+    const sizeY = info.cubes.side * (chunk.yEdge ?? chunk.edge);
     const place = `${chunk.level}/${chunk.origin[0] / size}/${chunk.origin[2] / size}`;
     assert.ok(!held.has(chunk.id), `cube chunk ${chunk.id} arrived twice`);
     assert.equal(chunk.edge, info.voxelSize * 2 ** chunk.level);
     assert.ok(chunk.level >= info.cubes.finestLevel && chunk.level <= info.cubes.coarsestLevel);
-    assert.ok(chunk.origin.every((value) => Number.isInteger(value / size)), "a chunk lies on the lattice of its level");
+    assert.ok(Number.isInteger(chunk.origin[0] / size) && Number.isInteger(chunk.origin[1] / sizeY) && Number.isInteger(chunk.origin[2] / size),
+      "a chunk lies on the lattice of its level");
     assert.ok(chunk.dataLevel >= 0 && chunk.dataLevel <= chunk.wantedLevel && chunk.wantedLevel <= 4);
     assert.ok(chunk.quads.length > 0, "a chunk without a face is not sent");
     quads(chunk.quads, ({ plane, u, v, width, height, axis, material }) => {
@@ -114,8 +116,8 @@ async function until(done, seconds, command = controls) {
 
 test("a world of cubes describes its levels", () => {
   assert.equal(info.faceWords, 9);
-  assert.ok(info.cubes.reach === 128 && info.cubes.side === 32 && info.cubes.band > 0 && info.cubes.viewDistance >= 250e3);
-  assert.equal(info.voxelSize * 2 ** info.cubes.coarsestLevel, 1024);
+  assert.ok(info.cubes.reach === 192 && info.cubes.side === 32 && info.cubes.band > 0 && info.cubes.viewDistance >= 250e3);
+  assert.equal(info.voxelSize * 2 ** info.cubes.coarsestLevel, 2048);
 });
 
 test("the levels of cubes fill from the coarsest and stay whole inside their boxes", { timeout: 900_000 }, async () => {
@@ -125,7 +127,7 @@ test("the levels of cubes fill from the coarsest and stay whole inside their box
   const frame = await until(whole, 300);
   assert.ok(far(frame).box.max[0] - frame.eye[0] >= info.cubes.viewDistance - 1e-6, "the coarsest level reaches the view distance");
   assert.ok(Math.abs(frame.cubes.levels[0].box.max[0] - frame.eye[0] - info.cubes.reach * frame.cubes.levels[0].edge) < 1e-6);
-  assert.ok(places.size > 1000 && places.size < 2500 && held.size >= places.size, `${held.size} cube chunks held over ${places.size} squares`);
+  assert.ok(places.size > 1500 && places.size < 4500 && held.size >= places.size, `${held.size} cube chunks held over ${places.size} squares`);
 });
 
 test("voxel chunks carry the occlusion word in a world of cubes", { timeout: 900_000 }, async () => {

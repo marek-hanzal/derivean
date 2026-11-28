@@ -1,3 +1,5 @@
+// Cohesive N-API Frame serializer (~302 lines): marshals authoritative C++ Frame snapshots (player, sky,
+// celestial/aurora, weather, wave spectrum + impulses, and chunk diffs) into JS objects without allocation churn.
 #include "convert.hpp"
 
 #include <algorithm>
@@ -37,7 +39,56 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     weather["snowpack"] = frame.weather.snowpack;
     weather["lag"] = frame.weather.lag;
     output["weather"] = weather;
-    output["clouds"] = env.Null();
+    if (frame.clouds) {
+        const auto& src = *frame.clouds;
+        const auto& cf = src.field;
+        auto clouds = Napi::Object::New(env);
+        clouds["origin"] = numbers(env, src.origin);
+        clouds["cell"] = cf.cell;
+        clouds["cells"] = cf.size;
+        clouds["time"] = src.time;
+        auto bands = Napi::Array::New(env, cf.band.size());
+        for (size_t b = 0; b < cf.band.size(); ++b) {
+            const auto& ch = cf.band[b];
+            auto band = Napi::Object::New(env);
+            band["cover"] = packed(env, ch.cover);
+            band["base"] = packed(env, ch.base);
+            band["top"] = packed(env, ch.top);
+            band["depth"] = packed(env, ch.opticalDepth);
+            band["ice"] = packed(env, ch.iceShare);
+            band["windX"] = packed(env, ch.windX);
+            band["windZ"] = packed(env, ch.windZ);
+            band["genus"] = packed(env, ch.genus);
+            bands[uint32_t(b)] = band;
+        }
+        clouds["bands"] = bands;
+        clouds["heaping"] = packed(env, cf.heaping);
+        clouds["rain"] = packed(env, cf.rain);
+        clouds["snow"] = packed(env, cf.snow);
+        clouds["snowpack"] = packed(env, src.snowpack);
+        clouds["snowLadder"] = packed(env, cf.snowLadder);
+        clouds["snowLine"] = packed(env, cf.snowLine);
+        clouds["seaLevel"] = cf.seaLevel;
+        clouds["aerosolDepth"] = packed(env, cf.aerosolDepth);
+        clouds["hazeDepth"] = packed(env, cf.hazeDepth);
+        clouds["hazeTop"] = packed(env, cf.hazeTop);
+        clouds["hazeThickness"] = cf.hazeThickness;
+        clouds["hazeColour"] = packed(env, cf.hazeColour);
+        clouds["ashAloft"] = packed(env, cf.ashAloft);
+        clouds["ashLevel"] = packed(env, cf.ashLevel);
+        output["clouds"] = clouds;
+    } else {
+        output["clouds"] = env.Null();
+    }
+    if (frame.globalWeather) {
+        auto gw = Napi::Object::New(env);
+        gw["width"] = frame.globalWeather->width;
+        gw["height"] = frame.globalWeather->height;
+        gw["data"] = packed(env, frame.globalWeather->data);
+        output["globalWeather"] = gw;
+    } else {
+        output["globalWeather"] = env.Null();
+    }
 
     auto sphere = Napi::Object::New(env);
     sphere["radius"] = frame.sphere.radius;
@@ -54,6 +105,114 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     sphere["solarIrradiance"] = frame.sphere.solarIrradiance;
     sphere["recentered"] = frame.sphere.recentered;
     output["sphere"] = sphere;
+
+    const auto& c = frame.celestial;
+    auto celestial = Napi::Object::New(env);
+    celestial["j2000X"] = numbers(env, c.j2000X);
+    celestial["j2000Y"] = numbers(env, c.j2000Y);
+    celestial["j2000Z"] = numbers(env, c.j2000Z);
+    celestial["j2000EcefX"] = numbers(env, c.j2000EcefX);
+    celestial["j2000EcefY"] = numbers(env, c.j2000EcefY);
+    celestial["j2000EcefZ"] = numbers(env, c.j2000EcefZ);
+    celestial["earthApex"] = numbers(env, c.earthApex);
+    celestial["moonSunward"] = numbers(env, c.moonSunward);
+    celestial["moonIllumination"] = c.moonIllumination;
+    celestial["moonAngularRadius"] = c.moonAngularRadius;
+    celestial["lunarEclipsePenumbra"] = c.lunarEclipsePenumbra;
+    celestial["lunarEclipseUmbra"] = c.lunarEclipseUmbra;
+    celestial["solarEclipseCoverage"] = c.solarEclipseCoverage;
+    celestial["planets"] = project(env, c.planets, [](Napi::Env env, const CelestialPlanet& p) {
+        auto obj = Napi::Object::New(env);
+        obj["id"] = p.id;
+        obj["dir"] = numbers(env, p.dir);
+        obj["ecefDir"] = numbers(env, p.ecefDir);
+        obj["magnitude"] = p.magnitude;
+        obj["bv"] = p.bv;
+        return obj;
+    });
+    celestial["comets"] = project(env, c.comets, [](Napi::Env env, const CelestialComet& cm) {
+        auto obj = Napi::Object::New(env);
+        obj["id"] = cm.id;
+        obj["dir"] = numbers(env, cm.dir);
+        obj["ionTail"] = numbers(env, cm.ionTail);
+        obj["dustTail"] = numbers(env, cm.dustTail);
+        obj["magnitude"] = cm.magnitude;
+        obj["tailRad"] = cm.tailRad;
+        return obj;
+    });
+    celestial["showers"] = project(env, c.showers, [](Napi::Env env, const CelestialShower& sh) {
+        auto obj = Napi::Object::New(env);
+        obj["id"] = sh.id;
+        obj["radiant"] = numbers(env, sh.radiant);
+        obj["zhr"] = sh.zhr;
+        obj["speedKmS"] = sh.speedKmS;
+        obj["popIndex"] = sh.popIndex;
+        return obj;
+    });
+    auto aurora = Napi::Object::New(env);
+    aurora["dipoleNorthEcef"] = numbers(env, c.aurora.dipoleNorthEcef);
+    aurora["kp"] = c.aurora.kp;
+    aurora["ovalLatRad"] = c.aurora.ovalLatRad;
+    aurora["ovalWidthRad"] = c.aurora.ovalWidthRad;
+    aurora["intensity"] = c.aurora.intensity;
+    aurora["electronEnergyKeV"] = c.aurora.electronEnergyKeV;
+    aurora["oxygenShare"] = c.aurora.oxygenShare;
+    aurora["nitrogenShare"] = c.aurora.nitrogenShare;
+    aurora["localIntensity"] = c.aurora.localIntensity;
+    celestial["aurora"] = aurora;
+    output["celestial"] = celestial;
+
+    const auto& w = frame.waves;
+    auto waves = Napi::Object::New(env);
+    waves["tideHeight"] = w.tideHeight;
+    waves["barometricSurge"] = w.barometricSurge;
+    waves["rainIntensity"] = w.rainIntensity;
+    waves["springNeap"] = w.springNeap;
+    waves["windSpeed"] = w.windSpeed;
+    waves["waveEnergy"] = w.waveEnergy;
+    waves["significantHeight"] = w.significantHeight;
+    waves["time"] = w.time;
+    waves["seaLevel"] = w.seaLevel;
+    waves["absorption"] = numbers(env, w.absorption);
+    waves["scatter"] = numbers(env, w.scatter);
+    waves["components"] = project(env, w.components, [](Napi::Env env, const sim::WaveComponent& c) {
+        auto obj = Napi::Object::New(env);
+        obj["dirX"] = c.dirX;
+        obj["dirZ"] = c.dirZ;
+        obj["amplitude"] = c.amplitude;
+        obj["wavelength"] = c.wavelength;
+        obj["speed"] = c.speed;
+        obj["steepness"] = c.steepness;
+        obj["phase"] = c.phase;
+        return obj;
+    });
+    waves["impulses"] = project(env, w.impulses, [](Napi::Env env, const sim::WaveImpulse& imp) {
+        auto obj = Napi::Object::New(env);
+        obj["origin"] = numbers(env, std::array{imp.origin.x, imp.origin.y, imp.origin.z});
+        obj["startTime"] = imp.startTime;
+        obj["amplitude"] = imp.amplitude;
+        obj["wavelength"] = imp.wavelength;
+        obj["speed"] = imp.speed;
+        obj["damping"] = imp.damping;
+        obj["kind"] = uint8_t(imp.kind);
+        return obj;
+    });
+    output["waves"] = waves;
+
+    const auto& st = frame.storm;
+    auto storm = Napi::Object::New(env);
+    storm["kind"] = st.kind;
+    storm["intensity"] = st.intensity;
+    storm["distance"] = st.distance;
+    storm["radiusMax"] = st.radiusMax;
+    storm["vorticity"] = st.vorticity;
+    storm["dustStorm"] = st.dustStorm;
+    storm["lightningRate"] = st.lightningRate;
+    storm["hurricaneWind"] = st.hurricaneWind;
+    storm["tornadoStrength"] = st.tornadoStrength;
+    storm["tornadoPos"] = numbers(env, st.tornadoPos);
+    storm["tornadoRadius"] = st.tornadoRadius;
+    output["storm"] = storm;
 }
 
 Napi::Object natural(Napi::Env env, const Frame& frame, Napi::Object output) {
@@ -157,6 +316,8 @@ Napi::Object renderFrame(Napi::Env env, const Frame& frame) {
     water["bulk"] = double(frame.water.bulk);
     water["airborne"] = double(frame.water.airborne);
     water["escaped"] = double(frame.water.escaped);
+    water["infiltrated"] = double(frame.water.infiltrated);
+    water["evaporated"] = double(frame.water.evaporated);
     output["water"] = water;
     output["waterDepth"] = optional(env, frame.waterDepth);
     return natural(env, frame, output);

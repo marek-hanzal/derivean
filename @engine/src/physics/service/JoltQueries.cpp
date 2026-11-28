@@ -37,6 +37,22 @@ std::optional<RayHit> JoltRuntime::aim(Position direction) const {
     return RayHit{voxel, body.GetObjectLayer() == TerrainLayer, adjacent - voxel};
 }
 
+std::optional<std::pair<Position, Position>> JoltRuntime::aimContact(Position direction, float maxDistance) const {
+    auto& physics = resources_->system;
+    const Position from = eye();
+    const JPH::Vec3 vector{float(direction[0]), float(direction[1]), float(direction[2])};
+    if (vector.IsNearZero() || maxDistance <= 0.0f) return std::nullopt;
+    const JPH::RRayCast ray(JPH::RVec3(from[0], from[1], from[2]), vector.Normalized() * maxDistance);
+    JPH::RayCastResult hit;
+    if (!physics.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {},
+            JPH::IgnoreSingleBodyFilter(resources_->walker->GetInnerBodyID()))) return std::nullopt;
+    const JPH::BodyLockRead lock(physics.GetBodyLockInterface(), hit.mBodyID);
+    if (!lock.Succeeded()) return std::nullopt;
+    const auto contact = ray.GetPointOnRay(hit.mFraction);
+    const auto normal = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, contact);
+    return std::pair<Position, Position>{asPosition(contact), {double(normal.GetX()), double(normal.GetY()), double(normal.GetZ())}};
+}
+
 std::optional<MovingContact> JoltRuntime::sweepMoving(Position from, Position to, double half) const {
     const JPH::Vec3 delta(float(to[0] - from[0]), float(to[1] - from[1]), float(to[2] - from[2]));
     if (delta.LengthSq() < 1e-12f) return std::nullopt;

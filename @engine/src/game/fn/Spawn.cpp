@@ -22,7 +22,9 @@ SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<
         lx = lz = 0;
     }
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(sphere.planet, anchor.up);
-    const double feet = col.seaLevel > col.ground ? std::max(col.ground, col.seaLevel - FloatingFeet) : col.ground;
+    const double feet = (col.oceanConnected && col.seaLevel > col.ground)
+        ? std::max(col.ground, col.seaLevel - FloatingFeet)
+        : col.ground;
     return {anchor, {lx, feet + StandOff, lz}};
 }
 

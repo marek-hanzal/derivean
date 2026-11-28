@@ -82,6 +82,7 @@ Command parseCommand(const Napi::CallbackInfo& info) {
         .ascend = float(readNumber(input.Get("ascend"), -1.0, 1.0)),
         .teleport = readTeleport(input.Get("teleport")),
         .teleportSphere = readTeleportSphere(input.Get("teleportSphere")),
+        .teleportAim = absent(input.Get("teleportAim")) ? false : readFlag(input.Get("teleportAim")),
         .timeRate = time.IsUndefined() ? 1.0 : readNumber(time.As<Napi::Object>().Get("rate"), 0.0, MaxTimeRate),
         .timeJump = time.IsUndefined() ? 0.0 : readNumber(time.As<Napi::Object>().Get("jump"), 0.0, MaxTimeJump),
     };

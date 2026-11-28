@@ -6,12 +6,18 @@
 namespace derivean {
 
 inline constexpr int CubeSide = 32;          // cubes along every edge of a chunk
-inline constexpr int FinestCubes = 2;        // 0.5 m; the levels below are the voxels themselves
-inline constexpr int CoarsestCubes = 13;     // 1024 m cubes reaching across the horizon
+inline constexpr int FinestCubes = 1;        // 0.25 m; gentle 2x step from 0.125 m voxels
+inline constexpr int CoarsestCubes = 14;     // 2048 m cubes reaching 260 km horizon within HeightBlocks = 16 ring
 inline constexpr int CubeLevelCount = CoarsestCubes - FinestCubes + 1;
 inline constexpr size_t FarDataLevels = 5;   // 0..4 compatibility bucket array for Frame/HUD
 
 inline constexpr double edgeOf(int level) { return double(VoxelSize) * double(1 << level); }
+// Anisotropic Distant-Horizons vertical resolution: keeps fine vertical terrain steps (2x-8x finer than
+// horizontal cube width on coarse levels) so distant hills never hop vertically across LOD boundaries.
+inline constexpr double yEdgeOf(int level) {
+    const int drop = level <= 1 ? 0 : (level <= 2 ? 1 : (level <= 4 ? 2 : 3));
+    return edgeOf(level - drop);
+}
 
 struct CubeKey {
     int level{};

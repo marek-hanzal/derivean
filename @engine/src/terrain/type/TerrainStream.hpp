@@ -9,8 +9,8 @@ namespace derivean {
 
 class Nature;
 
-inline constexpr int LoadRadius = 13;        // chunk columns materialised around the player
-inline constexpr int KeepRadius = 15;        // columns farther than this are dropped
+inline constexpr int LoadRadius = 9;         // chunk columns materialised around the player (36 m full voxels; hands off cleanly to 0.25 m LOD1 at 48 m)
+inline constexpr int KeepRadius = 11;        // columns farther than this are dropped
 inline constexpr double LoadHeight = 64.0;   // m above a column's ground within which its voxels matter
 inline constexpr double KeepHeight = 96.0;
 inline constexpr int ReachRadius = 2;        // chunks around the player kept materialised at any depth

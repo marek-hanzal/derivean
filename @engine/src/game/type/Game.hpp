@@ -79,9 +79,33 @@ struct Game {
     FarCubes cubes;
     ColliderQueue colliders;
     StreamView view;
+
+    // Authoritative ocean/lake wave field, extensible impulse sources (splashes, landslides, earthquakes, volcanoes),
+    // and coastal weather environment for porous infiltration and evaporation.
+    sim::WaveField waves;
+    std::vector<sim::WaveImpulse> waveImpulses;
+    WaterEnvironment waterEnv;
+    uint64_t coastalCursor{};
+    uint64_t lastCoastalTick{};
+    std::unordered_set<uint32_t> splashedBodies;
+    double cloudsClock{-1e9};
+    double cloudsCalendar{-1e9};
+    double weatherMapAirTime{-1e18};
+    uint64_t cloudsEpoch{0};
+    double mesoRain{};
+    double mesoSnow{};
+    double mesoCloudCover{};
+    bool mesoValid{};
+    double windX{};
+    double windZ{};
+    StormFrame lastStorm{};
 };
 
 Frame advance(Game& game, const Command& command);
+
+// Injects a radial wave impulse (splash, landslide, earthquake, volcanic eruption) into the active
+// wave field so oceans and lakes respond physically with propagating wave packets and coastal run-up.
+void emitWaveImpulse(Game& game, Position origin, double energyJoules, sim::WaveImpulseKind kind);
 
 std::vector<Edit> takeEdits(Game& game);
 

@@ -13,7 +13,7 @@ namespace derivean {
 
 class Nature;
 
-inline constexpr double CubeView = 260e3;   // m, how far the coarsest cube level reaches before globe shell
+inline constexpr double CubeView = 260e3;   // m, coarsest horizon (fits cleanly inside HeightBlocks = 16 ring at CoarsestCubes = 14)
 inline constexpr int CubeBand = 4;          // overlap cubes beyond a level's box
 
 struct CubeSlot {
@@ -44,7 +44,7 @@ struct CubeLevel {
 };
 
 struct FarCubes {
-    int reach{128};
+    int reach{192};
     std::array<CubeLevel, CubeLevelCount> levels;
     std::shared_ptr<Mailbox<CubeColumn>> finished;
     std::vector<CubeKey> ready;

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <utility>
 
 namespace derivean {
@@ -63,7 +64,7 @@ std::vector<Cell> takeAwake(WaterState& state) {
 
 } // namespace
 
-void tickWater(WaterState& state, const VoxelWorld& world) {
+void tickWater(WaterState& state, const VoxelWorld& world, const WaterEnvironment& env) {
     const size_t rotation = size_t(state.ticks++ % Lateral.size());
     if (state.rousing.empty()) return;
     std::vector<Cell> active = takeAwake(state);
@@ -90,6 +91,56 @@ void tickWater(WaterState& state, const VoxelWorld& world) {
         }
     }
     applyBackwater(state, world, active);
+
+    // Physical porous infiltration (vsakovani) and aerodynamic solar/wind evaporation (odparovani)
+    // on coastal swash and surface films when environmental forcing is enabled.
+    if (!env.active) return;
+    const double dryAir = std::clamp(1.0 - env.humidity, 0.05, 1.0);
+    const double thermal = std::clamp((env.temperatureC + 4.0) / 24.0, 0.0, 2.2);
+    const double solar = 0.55 + std::clamp(env.solarIrradiance / 700.0, 0.0, 1.4);
+    const double wind = 0.45 + 0.14 * std::min(env.windSpeed, 25.0);
+    // Expected evaporated units per 30 Hz tick for an exposed thin water film.
+    const double evapRate = thermal * dryAir * solar * wind * 0.18;
+
+    for (Cell from : active) {
+        int held = waterAt(state, from);
+        if (held <= 0) continue;
+
+        // Deterministic per-cell phase hash so fractional unit losses stay smooth without RNG overhead.
+        const uint64_t h = (uint64_t(uint32_t(from.x)) * 0x9e3779b185ebca87ULL)
+                         ^ (uint64_t(uint32_t(from.z)) * 0xc2b2ae3d27d4eb4fULL)
+                         ^ (state.ticks * 0x165667b19e3779f9ULL);
+        const double u = double((h ^ (h >> 32)) & 0xFFFFU) / 65536.0;
+
+        // 1. Infiltration into porous permeable ground directly beneath (Sand, Gravel, Soil, Regolith, etc.).
+        const Material below = materialAt(world, from + Down);
+        if (below != Material::Air) {
+            const MaterialInfo& info = materialInfo(below);
+            if (info.conductivity > 1e-7f && info.porosity > 0.05f) {
+                // Hydraulic infiltration rate scaled by sqrt(conductivity) * porosity so beach sand soaks
+                // thin swash films in ~3..8 s while low-permeability bedrock/clay holds tidal rockpools.
+                const double soakRate = std::min(6.0, std::sqrt(double(info.conductivity)) * double(info.porosity) * 58.0);
+                const int soak = std::min(held, int(std::floor(soakRate + u)));
+                if (soak > 0) {
+                    addWater(state, from, -soak);
+                    state.budget.infiltrated += uint64_t(soak);
+                    held -= soak;
+                }
+            }
+        }
+        if (held <= 0) continue;
+
+        // 2. Evaporation from open-air top surface cells (strongest on thin warm films & sunlit beaches).
+        const Cell above = from - Down;
+        if (materialAt(world, above) == Material::Air && waterAt(state, above) == 0 && held < WaterUnits) {
+            const double thinBoost = held < WaterUnits / 4 ? 1.8 : 1.0;
+            const int evap = std::min(held, int(std::floor(evapRate * thinBoost + u)));
+            if (evap > 0) {
+                addWater(state, from, -evap);
+                state.budget.evaporated += uint64_t(evap);
+            }
+        }
+    }
 }
 
 } // namespace derivean

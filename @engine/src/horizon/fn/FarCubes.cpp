@@ -9,8 +9,8 @@ namespace {
 
 constexpr int Margin = 1;
 constexpr double KeepFactor = 1.25;
-constexpr double Foresight = 2.0;
-constexpr size_t MaxAddedPerFrame = 32;
+constexpr double Foresight = 0.70;
+constexpr size_t MaxAddedPerFrame = 64;
 constexpr int BelowVoxels = 64;
 
 double reachOf(const FarCubes& far, int level) { return level == CoarsestCubes ? CubeView : far.reach * edgeOf(level); }

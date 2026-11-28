@@ -1,8 +1,10 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~270 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~318 lines).
+#include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "water/fn/CoastalWaves.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -52,8 +54,34 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     game.jumpQueued = false;
 
     double lowestMoving = game.physics.feet()[1] + 0.035;
-    for (const auto& body : game.bodies) lowestMoving = std::min(lowestMoving, game.physics.verticalExtent(body.id).first);
-    advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving);
+    const double splashLevel = game.waves.seaLevel + game.waves.tideHeight;
+    const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
+    for (const auto& body : game.bodies) {
+        const auto [bottom, top] = game.physics.verticalExtent(body.id);
+        lowestMoving = std::min(lowestMoving, bottom);
+        const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
+        if (hasOcean && bottom <= splashLevel && top >= splashLevel - 4.0 && game.splashedBodies.insert(bodyKey).second) {
+            const Position pos = game.physics.pose(body.id).position;
+            const double energy = std::max(250.0, double(body.mass) * 24.0);
+            emitWaveImpulse(game, {pos[0], splashLevel, pos[2]}, energy, sim::WaveImpulseKind::Splash);
+            for (int f = 0; f < 10 && game.water.foam.size() < 384; ++f) {
+                const double ang = double(f) * 0.62831853;
+                const double spd = 1.1 + 0.35 * double(f % 3);
+                game.water.foam.push_back({
+                    {pos[0] + std::cos(ang) * 0.2, splashLevel + 0.08, pos[2] + std::sin(ang) * 0.2},
+                    {std::cos(ang) * spd, 1.3 + 0.25 * double(f % 4), std::sin(ang) * spd},
+                    float(0.028 + 0.008 * double(f % 4)),
+                    0.55,
+                    0.55,
+                });
+            }
+        }
+    }
+    advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving, game.waterEnv);
+    if (hasOcean && game.water.ticks != game.lastCoastalTick) {
+        game.lastCoastalTick = game.water.ticks;
+        stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor);
+    }
     stepSand(game.sand, game.world, game.water, FixedStep, game.landed, &game.physics, lowestMoving);
     if (!game.landed.empty()) {
         markTerrainChanged(game, game.landed);
@@ -75,6 +103,9 @@ void invalidateLoadedFrame(Game& game, Frame& frame) {
     game.edits = EditStore{};
     game.water = WaterState{};
     game.lastWaterProjection = 0;
+    game.lastCoastalTick = 0;
+    game.waveImpulses.clear();
+    game.splashedBodies.clear();
     game.sand = SandState{};
     game.view = StreamView{};
     for (const auto& [key, body] : game.terrain) game.physics.removeBody(body);
@@ -142,7 +173,11 @@ void projectNature(Game& game, Frame& frame, bool recentered) {
     frame.streamingMs += millisecondsSince(start);
 
     frame.ground = footing.ground;
-    frame.waterLevel = footing.water;
+    // Clear ocean waterLevel only when player is actually beneath a solid cave roof below the natural bed.
+    const Position feetNow = game.physics.feet();
+    const bool inRoofedCave = footing.ground && feetNow[1] <= *footing.ground - 1.0
+        && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
+    frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
     frame.siteReady = frame.localReady = frame.regionReady = true;
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();
     frame.pendingCubes = game.cubes.missing;
@@ -180,6 +215,7 @@ Game::Game(const PlanetOptions& options)
     const SphereStart start = findSphereStart(nature.sphere, options.spawn);
     anchor = start.anchor;
     spawn = start.feet;
+    waves.seaLevel = nature.sphere.planet.seaLevel;
     physics.returnPlayer(spawn);
 }
 
@@ -187,10 +223,11 @@ Frame advance(Game& game, const Command& command) {
     const auto start = Clock::now();
     Frame frame{};
     bool recentered = false;
+    bool teleported = command.teleport.has_value();
     if (command.teleportSphere) {
         const sim::Vec3 u = sim::normalized(*command.teleportSphere);
         const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
-        const double surface = game.nature.sphere.planet.surfaceWater > 0.0
+        const double surface = col.oceanConnected
             ? std::max(col.ground, col.seaLevel)
             : col.ground;
         const double feetY = surface + (game.flying ? 60.0 : 2.5);
@@ -202,6 +239,20 @@ Frame advance(Game& game, const Command& command) {
         recentered = true;
     } else if (command.teleport) {
         game.physics.returnPlayer(*command.teleport);
+    } else if (command.active && command.teleportAim) {
+        if (const auto dest = resolveAimTeleport(game, command.direction)) {
+            teleported = true;
+            if (dest->recenter) {
+                game.anchor = sim::anchorAt(dest->sphereDir);
+                ++game.anchorEpoch;
+                game.spawn = dest->localFeet;
+                game.physics.returnPlayer(game.spawn);
+                invalidateLoadedFrame(game, frame);
+                recentered = true;
+            } else {
+                game.physics.returnPlayer(dest->localFeet);
+            }
+        }
     }
     turnCalendar(game, command);
     const bool geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
@@ -215,7 +266,7 @@ Frame advance(Game& game, const Command& command) {
         if (!game.flying) game.physics.returnPlayer(game.physics.feet());
     }
     recentered = maybeRecenter(game, frame) || recentered;
-    streamTerrain(game, frame, command.teleport.has_value() || recentered);
+    streamTerrain(game, frame, teleported || recentered);
     streamColliders(game);
     game.held = awaitsGround(game);
     if (command.active) {
@@ -261,6 +312,10 @@ Frame advance(Game& game, const Command& command) {
     frame.buildStock = game.buildStock;
     frame.nativeMs = millisecondsSince(start);
     return frame;
+}
+
+void emitWaveImpulse(Game& game, Position origin, double energyJoules, sim::WaveImpulseKind kind) {
+    pushWaveImpulse(game.waveImpulses, origin, game.clock, energyJoules, kind);
 }
 
 std::vector<Edit> takeEdits(Game& game) { return takeEdits(game.edits); }

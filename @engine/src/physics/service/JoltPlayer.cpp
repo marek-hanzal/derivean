@@ -49,13 +49,24 @@ void JoltRuntime::movePlayer(float dt, const PlayerMove& move) {
         JPH::Vec3 velocity = grounded ? floor : JPH::Vec3(0, previous.GetY(), 0);
         if (move.lift > 0) {
             velocity.SetY(velocity.GetY() * std::max(0.0f, 1 - WaterDamping * move.lift * dt));
-            if (move.jump && move.lift >= 1) velocity.SetY(std::max(velocity.GetY(), SwimStroke));
+            if (std::abs(asked.GetY()) > 0.01f) {
+                const float blend = std::min(1.0f, 5.5f * dt);
+                velocity.SetY(velocity.GetY() + (asked.GetY() - velocity.GetY()) * blend);
+            }
+            if (move.jump && move.lift >= 1 && asked.GetY() >= 0.0f) velocity.SetY(std::max(velocity.GetY(), SwimStroke));
         }
         if (grounded && move.jump) velocity += JPH::Vec3(0, JumpSpeed, 0);
-        walker.SetLinearVelocity(velocity + JPH::Vec3(asked.GetX(), 0, asked.GetZ()) + gravity * (dt * (1 - move.lift)));
+        // Authoritative atmospheric wind, hurricane gale & tornado vortex forces (exempt in Fly/Hold!).
+        const float airGain = grounded ? 0.65f : 1.15f;
+        const JPH::Vec3 windPush(move.externalDrift[0] * airGain, 0.0f, move.externalDrift[2] * airGain);
+        if (move.externalLift > 0.05f) {
+            velocity.SetY(std::min(22.0f, velocity.GetY() + move.externalLift * dt));
+        }
+        const bool liftingOff = move.externalLift > 9.6f || velocity.GetY() > 0.4f;
+        walker.SetLinearVelocity(velocity + JPH::Vec3(asked.GetX(), 0, asked.GetZ()) + windPush + gravity * (dt * (1 - move.lift)));
         JPH::CharacterVirtual::ExtendedUpdateSettings settings;
         settings.mWalkStairsStepUp = JPH::Vec3(0, 0.27f, 0);
-        settings.mStickToFloorStepDown = JPH::Vec3(0, -0.28f, 0);
+        settings.mStickToFloorStepDown = liftingOff ? JPH::Vec3::sZero() : JPH::Vec3(0, -0.28f, 0);
         walker.ExtendedUpdate(dt, gravity, settings, broadPhase, layers, self, {}, simulation.arena);
     }
     simulation.system.Update(dt, 1, &simulation.arena, &simulation.jobs);

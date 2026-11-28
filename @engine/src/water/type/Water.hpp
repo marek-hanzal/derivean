@@ -21,11 +21,24 @@ struct WaterParcel {
 
 struct WaterFoam {
     Position position;
-    double life;
+    Position velocity{};
+    float size{0.08f};
+    double life{0.27};
+    double maxLife{0.27};
+};
+
+// Local atmospheric & ground environment driving physical infiltration (vsakovani) and evaporation (odparovani).
+// Off by default so closed-box unit tests keep exact bulk+airborne+escaped conservation.
+struct WaterEnvironment {
+    bool active{};
+    double temperatureC{15.0};
+    double humidity{0.5};
+    double windSpeed{3.0};
+    double solarIrradiance{300.0};
 };
 
 struct WaterBudget {
-    uint64_t initial{}, bulk{}, airborne{}, escaped{};
+    uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{};
 };
 
 // The water of one tile's cells, and which of them are awake. A cell that dries keeps its wake until
@@ -70,7 +83,8 @@ void wakeWater(WaterState& state, Cell point);
 void wakeWater(WaterState& state, std::span<const Cell> changed);
 bool displaceWater(WaterState& state, const VoxelWorld& world, Cell point);
 void advanceWater(WaterState& state, const VoxelWorld& world, double step,
-                  const JoltRuntime* physics = nullptr, double lowestMoving = 1e100);
+                  const JoltRuntime* physics = nullptr, double lowestMoving = 1e100,
+                  const WaterEnvironment& env = {});
 FaceMesh meshWater(const WaterState& state, const VoxelWorld& world, Cell chunk);
 void projectWaterParticles(ParticleProjection& output, const WaterState& state, Bounds visible, Position origin);
 std::optional<float> waterDepth(const WaterState& state, Position point);
