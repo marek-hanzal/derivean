@@ -13,6 +13,9 @@
 #include "sphere/fn/SpectralBasis.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/SphereSurface.hpp"
+#include "sphere/fn/SphereTectonics.hpp"
+#include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
 
 #include <chrono>
@@ -330,6 +333,46 @@ void checkSphereWorld() {
     expect(std::abs(lowP.seaLevelPressure - highP.seaLevelPressure) < 1e-6,
            "seaLevelPressure is invariant with altitude", lowP.seaLevelPressure, highP.seaLevelPressure);
     expect(highP.pressure < lowP.pressure * 0.86, "station pressure drops physically with altitude", lowP.pressure, highP.pressure);
+
+    // DREV-016 & DREV-035: live geological steps are batch-invariant and tectonic remapping preserves sediment.
+    {
+        SpherePlanet grouped = world.planet, split = world.planet;
+        expect(stepSpherePlanet(grouped, 500000.0), "grouped 500 kyr step executes");
+        for (int s = 0; s < 5; ++s) expect(stepSpherePlanet(split, 100000.0), "split 100 kyr step executes");
+        expect(std::abs(grouped.ledger.eroded - split.ledger.eroded) < 1e-3,
+               "500 kyr grouped vs 5x100 kyr split erode identical volume", grouped.ledger.eroded, split.ledger.eroded);
+        double maxElevDiff = 0.0;
+        for (size_t i = 0; i < grouped.elevation.size(); ++i)
+            maxElevDiff = std::max(maxElevDiff, std::abs(double(grouped.elevation[i]) - double(split.elevation[i])));
+        expect(maxElevDiff < 1e-6, "500 kyr grouped vs split have identical elevation", maxElevDiff);
+
+        SpherePlanet remap = world.planet;
+        double sedBefore = 0.0, sedAfter = 0.0;
+        for (double v : remap.sediment) sedBefore += v;
+        rasterizeTectonicsToPlanet(remap, nullptr);
+        updateSphereElevation(remap);
+        for (double v : remap.sediment) sedAfter += v;
+        expect(sedBefore > 1e15 && std::abs(sedAfter - sedBefore) < 1e-3,
+               "unchanged tectonic remapping preserves sediment", sedBefore, sedAfter);
+        double maxRemapDiff = 0.0;
+        for (size_t i = 0; i < remap.elevation.size(); ++i)
+            maxRemapDiff = std::max(maxRemapDiff, std::abs(double(remap.elevation[i]) - double(world.planet.elevation[i])));
+        expect(maxRemapDiff < 1e-6, "unchanged tectonic remapping preserves elevation", maxRemapDiff);
+    }
+
+    // DREV-024: dry cool air spawns zero hurricanes.
+    {
+        SpectralAir dryAir = world.air;
+        std::fill(dryAir.temperature.begin(), dryAir.temperature.end(), 292.15);
+        std::fill(dryAir.moisture.begin(), dryAir.moisture.end(), 0.0);
+        std::fill(dryAir.cloudCover.begin(), dryAir.cloudCover.end(), 0.0);
+        std::fill(dryAir.eastWind.begin(), dryAir.eastWind.end(), 0.0);
+        std::fill(dryAir.northWind.begin(), dryAir.northWind.end(), 0.0);
+        initStormSystems(dryAir, world.planet);
+        int dryHurr = 0;
+        for (const auto& sc : dryAir.storms) if (sc.kind == StormKind::Hurricane) ++dryHurr;
+        expect(dryHurr == 0, "zero hurricanes spawn in dry 19 C air", dryHurr);
+    }
 
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!
     constexpr int side = 8;

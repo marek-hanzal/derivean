@@ -17,6 +17,12 @@ constexpr int TargetHurricanes = 4;
 constexpr int TargetExtratropical = 6;
 constexpr int TargetSupercells = 6;
 
+// Clausius-Clapeyron column moisture capacity (kg/m²) matching SpectralAir.cpp.
+double vapourCapacity(double kelvin) {
+    const double c = std::clamp(kelvin - 273.15, -50.0, 45.0);
+    return 4.5 * std::exp(17.67 * c / (c + 243.5));
+}
+
 uint64_t splitMix64(uint64_t x) {
     x += 0x9E3779B97F4A7C15ULL;
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
@@ -76,9 +82,16 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
 
         const size_t idx = nearestGridIdx(b, u);
         const double land = air.landMask[idx];
-        const double tempC = air.temperature[idx] - 273.15;
-        if (kind == StormKind::Hurricane && (land > 0.25 || tempC < 18.5)) continue;
-        if (kind == StormKind::Supercell && (land < 0.50 || tempC < 10.0)) continue;
+        const double tempK = air.temperature[idx];
+        const double tempC = tempK - 273.15;
+        const double moist = air.moisture[idx];
+        const double rh = std::clamp(moist / std::max(0.1, vapourCapacity(tempK)), 0.0, 1.0);
+        const double windSpd = std::hypot(air.eastWind[idx], air.northWind[idx]);
+        // Physical tropical cyclone genesis (NOAA, Emanuel WISHE): requires warm tropical ocean (>=24.5 C air),
+        // deep column humidity (rh >= 0.56, >=14 kg/m²), and pre-existing disturbance/wind (DREV-024).
+        if (kind == StormKind::Hurricane && (land > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0)) continue;
+        if (kind == StormKind::Extratropical && (rh < 0.35 || moist < 3.0 || windSpd < 2.5)) continue;
+        if (kind == StormKind::Supercell && (land < 0.50 || tempC < 12.0 || rh < 0.45 || moist < 6.0)) continue;
 
         StormCell c;
         c.kind = kind;
@@ -165,19 +178,25 @@ void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt) {
         double targetI = 0.0;
         double rate = 1.0 / (1.8 * 86400.0);
         if (s.kind == StormKind::Hurricane) {
-            const bool warmOcean = (land < 0.35 && tempC > 19.0 && std::abs(s.center.z) < 0.62);
-            if (warmOcean && lifeFrac < 0.80) {
-                targetI = std::clamp(0.68 + 0.09 * (tempC - 19.0), 0.68, 1.0);
+            const double cap = vapourCapacity(air.temperature[idx]);
+            const double rh = std::clamp(air.moisture[idx] / std::max(0.1, cap), 0.0, 1.0);
+            const double tempFuel = std::clamp((tempC - 23.5) / 5.5, 0.0, 1.0);
+            const double moistFuel = std::clamp((rh - 0.50) / 0.30, 0.0, 1.0);
+            const double fuel = tempFuel * moistFuel;
+            const bool warmMoistOcean = (land < 0.35 && fuel > 0.12 && std::abs(s.center.z) < 0.58);
+            if (warmMoistOcean && lifeFrac < 0.80) {
+                targetI = std::clamp(0.45 + 0.55 * fuel, 0.45, 1.0);
                 rate = 1.0 / (1.2 * 86400.0);
             } else {
                 targetI = 0.0;
-                rate = land > 0.45 ? (1.0 / (0.85 * 86400.0)) : (1.0 / (1.6 * 86400.0));
+                rate = land > 0.45 ? (1.0 / (0.85 * 86400.0)) : (1.0 / (1.5 * 86400.0));
             }
         } else if (s.kind == StormKind::Extratropical) {
             targetI = lifeFrac < 0.70 ? std::sin(std::clamp(lifeFrac / 0.70, 0.0, 1.0) * std::numbers::pi * 0.82 + 0.18) : 0.0;
             rate = 1.0 / (1.2 * 86400.0);
         } else {
-            targetI = (land > 0.4 && tempC > 10.0 && lifeFrac < 0.74) ? 0.98 : 0.0;
+            const double rh = std::clamp(air.moisture[idx] / std::max(0.1, vapourCapacity(air.temperature[idx])), 0.0, 1.0);
+            targetI = (land > 0.4 && tempC > 12.0 && rh > 0.42 && lifeFrac < 0.74) ? 0.98 : 0.0;
             rate = 1.0 / (0.25 * 86400.0);
             s.frontAngle = std::atan2(air.northWind[idx] + 1.0, air.eastWind[idx] + 3.0);
         }

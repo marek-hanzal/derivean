@@ -202,14 +202,16 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
 
-    // 1. Exact spectral Poisson inversion: ψ_lm = -R² / (l(l+1)) · ζ_lm (0 CG iterations!).
+    // 1. Reuse streamfunction & winds already synced by makeSpectralAir / end of prior step (DREV-026).
     std::vector<double> psiRe(static_cast<size_t>(b.modes)), psiIm(static_cast<size_t>(b.modes));
-    for (int k = 0; k < b.modes; ++k) {
-        psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
-        psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
+    if (air.stream.size() != total || air.eastWind.size() != total || air.northWind.size() != total) {
+        for (int k = 0; k < b.modes; ++k) {
+            psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
+            psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
+        }
+        toGrid(b, psiRe, psiIm, air.stream);
+        windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind);
     }
-    toGrid(b, psiRe, psiIm, air.stream);
-    windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind);
 
     // 2. Real S2 solar geometry & TOA irradiance (W/m², L / 4πr²) at `instant`.
     const Sky sky = skyAt(instant);

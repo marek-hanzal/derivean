@@ -270,4 +270,14 @@ Sturm, M., Holmgren, J., Liston, G. E. (1995). A seasonal snow cover classificat
 - **Model:** the snow class from the climate.
 - **Used in:** planned, `docs/handoff/engine.md:131`.
 
+### NOAA National Ocean Service: tropical cyclone genesis conditions
+NOAA National Ocean Service (2024). *How do hurricanes form?* https://oceanservice.noaa.gov/facts/how-hurricanes-form.html
+- **Model:** tropical cyclone genesis and maintenance require warm tropical ocean water, deep atmospheric moisture, and pre-existing wind/disturbance energy rather than dry or cool air.
+- **Used in:** `@simulation/src/sphere/fn/StormSystems.cpp` (DREV-024).
+
+### NOAA JetStream: sea-level vs. station air pressure
+NOAA National Weather Service. *JetStream – Air Pressure*. https://www.noaa.gov/jetstream/atmosphere/air-pressure
+- **Model:** synoptic pressure maps and inverse-barometer sea-level responses use pressure reduced to mean sea level rather than elevation-reduced local station pressure.
+- **Used in:** `@simulation/src/sphere/fn/SpectralAir.cpp`, `@engine/src/game/fn/SphereClouds.cpp`, `@engine/src/game/fn/Sky.cpp` (DREV-020).
+
 Firn densification (Herron and Langway 1980) is under [ice](ice.md).

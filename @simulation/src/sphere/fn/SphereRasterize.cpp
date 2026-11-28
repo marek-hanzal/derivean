@@ -335,11 +335,8 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     if (workers && nCells >= 4096) workers->parallelFor(nCells, body, 4096);
     else body(0, nCells);
 
-    // Recycle prior Eulerian sediment back into the finite felsic budget before re-projecting drifted plates
-    // (prevents stranded ocean deltas and runaway felsic depletion across repeated live `stepSpherePlanet` calls).
-    planet.sediment.assign(n, 0.0);
-
-    // Strictly close the finite felsic & basalt planetary mass ledger (budgetError < 1e-13 exact).
+    // Strictly close the finite felsic & basalt planetary mass ledger (budgetError < 1e-13 exact) while
+    // preserving existing eroded bedrock depletion and deposited sediment across remappings (DREV-035).
     double rawFelsicVol = 0.0, rawBasaltVol = 0.0;
     for (size_t i = 0; i < n; ++i) {
         rawFelsicVol += hfRaw[i] * grid.area[i];
@@ -350,11 +347,67 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     const double targetBasalt = std::min(planet.ledger.initialBasalt * 0.85, rawBasaltVol);
     const double bScale = rawBasaltVol > 1.0 ? targetBasalt / rawBasaltVol : 0.0;
 
+    std::vector<double> newTectF(n), newTectB(n);
+    for (size_t i = 0; i < n; ++i) {
+        newTectF[i] = hfRaw[i] * grid.area[i] * fScale;
+        newTectB[i] = hbRaw[i] * grid.area[i] * bScale;
+    }
+
+    if (planet.tectonicFelsic.size() != n || planet.tectonicBasalt.size() != n) {
+        planet.sediment.assign(n, 0.0);
+        planet.felsic = newTectF;
+        planet.basalt = newTectB;
+        planet.tectonicFelsic = std::move(newTectF);
+        planet.tectonicBasalt = std::move(newTectB);
+    } else {
+        double maxDiff = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            maxDiff = std::max(maxDiff, std::abs(newTectF[i] - planet.tectonicFelsic[i]));
+            maxDiff = std::max(maxDiff, std::abs(newTectB[i] - planet.tectonicBasalt[i]));
+        }
+        if (maxDiff > 0.0) {
+            double posF = 0.0, posB = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                const double dF = newTectF[i] - planet.tectonicFelsic[i];
+                if (dF < 0.0) {
+                    const double cut = -dF;
+                    const double fromFels = std::min(planet.felsic[i], cut);
+                    planet.felsic[i] -= fromFels;
+                    const double fromSed = std::min(planet.sediment[i], cut - fromFels);
+                    planet.sediment[i] -= fromSed;
+                } else {
+                    posF += dF;
+                }
+                const double dB = newTectB[i] - planet.tectonicBasalt[i];
+                if (dB < 0.0) {
+                    planet.basalt[i] = std::max(0.0, planet.basalt[i] + dB);
+                } else {
+                    posB += dB;
+                }
+            }
+            double curF = 0.0, curB = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                curF += planet.felsic[i] + planet.sediment[i];
+                curB += planet.basalt[i];
+            }
+            const double availF = std::max(0.0, planet.ledger.initialFelsic - curF);
+            const double addScaleF = posF > 0.0 ? std::min(1.0, availF / posF) : 0.0;
+            const double availB = std::max(0.0, planet.ledger.initialBasalt - curB);
+            const double addScaleB = posB > 0.0 ? std::min(1.0, availB / posB) : 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                const double dF = newTectF[i] - planet.tectonicFelsic[i];
+                if (dF > 0.0) planet.felsic[i] += dF * addScaleF;
+                const double dB = newTectB[i] - planet.tectonicBasalt[i];
+                if (dB > 0.0) planet.basalt[i] += dB * addScaleB;
+            }
+            planet.tectonicFelsic = std::move(newTectF);
+            planet.tectonicBasalt = std::move(newTectB);
+        }
+    }
+
     double placedF = 0.0, placedB = 0.0;
     for (size_t i = 0; i < n; ++i) {
-        planet.felsic[i] = hfRaw[i] * grid.area[i] * fScale;
-        planet.basalt[i] = hbRaw[i] * grid.area[i] * bScale;
-        placedF += planet.felsic[i];
+        placedF += planet.felsic[i] + planet.sediment[i];
         placedB += planet.basalt[i];
     }
     planet.ledger.interiorFelsic = std::max(0.0, planet.ledger.initialFelsic - placedF);

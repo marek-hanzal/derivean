@@ -47,6 +47,10 @@ struct SpherePlanet {
     std::vector<double> felsic;    // m³ buoyant continental crust (0 everywhere at t = 0)
     std::vector<double> basalt;    // m³ dense mafic oceanic crust
     std::vector<double> sediment;  // m³ weathered & transported cover
+    // Last rasterized tectonic baseline per cell (m³) so subsequent tectonic remappings apply incremental
+    // deltas and preserve accumulated fluvial erosion & deposited sediment (DREV-035).
+    std::vector<double> tectonicFelsic;
+    std::vector<double> tectonicBasalt;
 
     // Continuous physical state fields per cell.
     std::vector<float> crustAge;      // yr since ridge/magma resurfacing

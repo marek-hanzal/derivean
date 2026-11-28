@@ -78,17 +78,30 @@ bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
         planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
         return false;
     }
-    const double totalDt = planet.pendingYears;
-    planet.pendingYears = 0.0;
-    const int steps = std::max(1, int(std::ceil(totalDt / StepYears)));
-    const double subDt = totalDt / double(steps);
-    for (int s = 0; s < steps; ++s) runGeologicalStep(planet, subDt, s + 1 == steps, nullptr);
-    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(planet.time).siderealDay));
+
+    // Advance live geology in fixed `LiveStepThreshold` (100 kyr) quanta so live fluvial erosion integrates
+    // actual elapsed time and produces identical results regardless of command batching (DREV-016).
+    // Expensive plate rasterization & climate re-fetch run on a fixed planet-time cadence (20 Myr), strictly
+    // independent of how calls are batched, while mantle/tectonics/erosion/elevation/sea level advance every 100 kyr.
+    constexpr double TectonicRasterCadence = 20.0 * Myr;
+    while (planet.pendingYears >= LiveStepThreshold) {
+        const double prevTime = planet.time;
+        planet.pendingYears -= LiveStepThreshold;
+        const bool rasterDue = std::floor((prevTime + LiveStepThreshold) / TectonicRasterCadence)
+                            != std::floor(prevTime / TectonicRasterCadence);
+        runGeologicalStep(planet, LiveStepThreshold, rasterDue, nullptr);
+        if (rasterDue) solveSphereSeaLevel(planet);
+        if (planet.surfaceWater > 0.0) {
+            erodeSphereSurface(planet, LiveStepThreshold);
+            updateSphereElevation(planet);
+            solveSphereSeaLevel(planet);
+        }
+        if (rasterDue) finalizeSphereClimate(planet);
+    }
+    const double liveTime = planet.time + planet.pendingYears;
+    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
     planet.mantle.dayHours = secondsPerDay / 3600.0;
     planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
-    solveSphereSeaLevel(planet);
-    runFluvialErosion(planet);
-    finalizeSphereClimate(planet);
     return true;
 }
 
