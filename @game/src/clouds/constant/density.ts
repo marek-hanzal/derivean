@@ -118,19 +118,19 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   let upright = mix(1.0, 0.76, billow);
   let broad = vec3f(p.x / ${literal(BroadRepeat)} + c.steer.x, y / ${literal(BroadRepeat)} * upright, p.z / ${literal(BroadRepeat)} + c.steer.y);
   let wide = textureSampleLevel(shapes, repeat, broad, 0.0).rgb;
-  // Integer-matrix rotated mid-scale sample (33.7 deg, sqrt(13) scale -> ~11.65 km repeat; integer wrap on
-  // c.steer guarantees zero seams) breaks periodic lattice rows of SmallRepeats towards the horizon!
-  let midCoord = vec3f(broad.x * 3.0 - broad.z * 2.0 + 0.17, broad.y * 3.6 + 0.31, broad.x * 2.0 + broad.z * 3.0 + 0.53);
+  // Integer-matrix rotated mid-scale sample (33.7 deg, sqrt(13) scale -> ~15.5 km) domain-warped by wide so even
+  // the distant horizon shows organic curving cloud bands instead of a regular perspective checkerboard!
+  let midWarp = (wide.rg - 0.5) * 0.90;
+  let midCoord = vec3f(broad.x * 3.0 - broad.z * 2.0 + 0.17 + midWarp.x, broad.y * 3.6 + 0.31, broad.x * 2.0 + broad.z * 3.0 + 0.53 + midWarp.y);
   let mid = textureSampleLevel(shapes, repeat, midCoord, 0.0).rgb;
-  // Combined broad + rotated mid-scale warp breaks periodic cumulus rows and gives cirrus gentle cross-wind meander.
-  // Never mix(plain, drawn, effStreak) in UV space: blending unrotated and rotated/scaled coordinates collapses the
-  // Jacobian (det -> 0) under westward/southward winds and smears textures across effStreak cell gradients!
-  let warpField = (wide.rg - 0.5) * 0.52 + (mid.rg - 0.5) * 0.44;
+  // Multi-scale domain warp bends straight repeat rows (> 1 full puff shift across wide + mid scales) while keeping
+  // Jacobian distortion < 30%. Never mix(plain, drawn, effStreak) in UV space!
+  let warpField = (wide.rg - 0.5) * 1.15 + (mid.rg - 0.5) * 0.65;
   let plainPos = plain + warpField;
-  let drawnPos = drawn + warpField * vec2f(0.38, 0.58);
-  // On the far horizon (> 24 km), low-pass filter sub-Nyquist small puffs into the aperiodic rotated mid+wide field
-  // (and skip the 3D narrow fetch completely past 58 km!).
-  let farBase = clamp((mix(wide, mid, 0.58) - 0.5) * 1.32 + 0.5, vec3f(0.0), vec3f(1.0));
+  let drawnPos = drawn + warpField * vec2f(0.32, 0.52);
+  // On the far horizon (> 18 km), low-pass filter sub-Nyquist small puffs into the warped aperiodic wide+mid field
+  // (and skip the 3D narrow fetch completely past 48 km!).
+  let farBase = clamp((mix(wide, mid, 0.46) - 0.5) * 1.28 + 0.5, vec3f(0.0), vec3f(1.0));
   var narrow = farBase;
   if (farFilter < 0.995) {
     let sampleY = y / effSize * upright;
@@ -146,8 +146,8 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
       let sNorm = 1.0 / sqrt(effStreak * effStreak + (1.0 - effStreak) * (1.0 - effStreak));
       rawNarrow = clamp((mix(nPlain, nDrawn, effStreak) - 0.5) * sNorm + 0.5, vec3f(0.0), vec3f(1.0));
     }
-    // Variance-preserving blend with rotated mid-scale prevents identical clouds repeating in perspective rows.
-    let midShare = mix(0.30, 0.14, effStreak);
+    // Variance-preserving blend with warped rotated mid-scale breaks any residual repeat across perspective rows.
+    let midShare = mix(0.36, 0.16, effStreak);
     let midNorm = 0.96 / sqrt(midShare * midShare + (1.0 - midShare) * (1.0 - midShare));
     let aperiodic = clamp((mix(rawNarrow, mid, midShare) - 0.5) * midNorm + 0.5, vec3f(0.0), vec3f(1.0));
     if (farFilter > 0.005) {
@@ -160,11 +160,10 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   // Broad cloud keeps generous small-scale cauliflower relief so storm walls look organically billowing, never boxy!
   let characters = mix(narrow, wide * 0.78 + narrow * 0.42 - 0.10, breadth * 0.82);
 
-  // Small elements gather and thin out organically across both 42 km and rotated 11.65 km scales; the mean stays the
-  // simulated cover. Cumulus narrows into domes; Cumulonimbus narrows organically through Band 1 into a
-  // sculpted billowing turret and spreads softly in Band 2 into a feathered wind-sheared ice anvil!
-  let fieldMod = wide.g * 0.52 + mid.g * 0.48;
-  var cover = shape.x * mix(1.0, 0.42 + 1.16 * fieldMod, (1.0 - breadth) * (1.0 - shape.x));
+  // Small elements gather and thin out organically across both 56 km and warped 15.5 km scales; the mean stays the
+  // simulated cover (0.22 + 1.56 * 0.5 = 1.00) while carving realistic sky openings & irregular cloud patches!
+  let fieldMod = wide.g * 0.58 + mid.g * 0.42;
+  var cover = shape.x * mix(1.0, 0.22 + 1.56 * fieldMod, (1.0 - breadth * 0.72) * (1.0 - shape.x * 0.85));
   cover *= 1.0 - 0.72 * billow * (1.0 - breadth) * smoothstep(0.12, 1.0, h);
   if (band == 2) {
     // Organic wind-feathered ice anvil: tapers softly at bottom & top so it never looks like a flat floating board.

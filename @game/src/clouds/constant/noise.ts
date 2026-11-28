@@ -57,15 +57,17 @@ fn perlins(p: vec3f, period: f32) -> f32 {
   return clamp(sum * 0.85 + 0.5, 0.0, 1.0);
 }
 
-// Three characters at four features a repeat: r heaped (Perlin swollen and then bitten by Worley, which gives
-// domes), g smooth (Perlin), b cellular (Worley); a is fine Worley.
+// Three characters with coprime integer periods (3, 4, 7) so they tile seamlessly on [0, 1]^3 with zero shared
+// sub-lattice checkerboard harmonic: r heaped (Perlin-Worley domes), g smooth (Perlin), b cellular (organic
+// Perlin-Worley billows for stratocumulus/altocumulus instead of a regular 4x4 Worley grid); a is fine Worley.
 fn shapeNoise(p: vec3f) -> vec4f {
-  let soft = perlins(p, 4.0);
-  let cells = worleys(p, 4.0);
-  let swollen = cells + soft * (1.0 - cells);
-  let bite = (1.0 - worleys(p, 8.0)) * 0.5;
+  let soft = perlins(p, 3.0);
+  let cellBase = worleys(p, 4.0);
+  let cells = clamp(mix(soft, cellBase, 0.52) + (worley(p, 7.0) - 0.5) * 0.16, 0.0, 1.0);
+  let swollen = cellBase + soft * (1.0 - cellBase);
+  let bite = (1.0 - worleys(p, 7.0)) * 0.48;
   let heaped = clamp((swollen - bite) / (1.0 - bite), 0.0, 1.0);
-  return vec4f(heaped, soft, cells, worleys(p, 12.0));
+  return vec4f(heaped, soft, cells, worleys(p, 11.0));
 }
 
 // Fine Worley at two sizes for wisps, and smooth Perlin.

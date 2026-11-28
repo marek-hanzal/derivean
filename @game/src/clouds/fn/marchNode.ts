@@ -7,6 +7,7 @@
 import { wgsl, wgslFn } from "three/tsl";
 import { DensityWgsl } from "../constant/density";
 import { ClearStride, MarchSteps, StepGrowth, StepLengths, SunSteps, WispReach } from "../constant/march";
+import { SmallRepeats } from "../constant/repeats";
 import { CloudParams, CloudSkyOf, CloudTextures } from "./cloudArgs";
 
 const list = (values: readonly number[]) => values.map((value) => value.toFixed(1)).join(", ");
@@ -199,10 +200,10 @@ fn cloudMarch(
           let dropH = max(rShape.y - rAlt, 0.0);
           let belowFrac = clamp(dropH / 3800.0, 0.0, 1.0);
           // Wind-sheared rain curtains slant organically downwind as they fall from the cloud base.
-          // Integer multiples of c.drift0.xy match SmallRepeats[0] (4800 m) so mod-1 wrapping is seamless!
+          // Integer multiples of c.drift0.xy match SmallRepeats[0] so mod-1 wrapping is seamless!
           let windSlant = rpSph.xz - c.wind01.xy * (dropH * 0.28);
-          let streakCoarse = vec3f(windSlant / 4800.0 + c.drift0.xy, rAlt / 12000.0);
-          let streakFine = vec3f(windSlant / 1600.0 + c.drift0.xy * 3.0, rAlt / 5200.0);
+          let streakCoarse = vec3f(windSlant / ${SmallRepeats[0].toFixed(1)} + c.drift0.xy, rAlt / 12000.0);
+          let streakFine = vec3f(windSlant / ${(SmallRepeats[0] / 3).toFixed(1)} + c.drift0.xy * 3.0, rAlt / 5200.0);
           let sA = textureSampleLevel(shapes, repeat, streakCoarse, 0.0).g;
           let sB = textureSampleLevel(shapes, repeat, streakFine, 0.0).r;
           let curtain = mix(0.55, 1.0, smoothstep(0.22, 0.78, sA * 0.65 + sB * 0.35));
