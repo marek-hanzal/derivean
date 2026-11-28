@@ -7,7 +7,14 @@ if os.scriptdir() == os.projectdir() then
     set_languages("cxx20")
     set_exceptions("cxx")
     add_rules("mode.release", "mode.debug")
-    if is_plat("windows") then set_toolchains("clang-cl") end
+    if is_plat("windows") then
+        if is_host("windows") then
+            set_toolchains("clang-cl")
+        else
+            set_toolchains("llvm")
+            set_runtimes("MT")
+        end
+    end
 end
 
 -- Correctly rounded maths (CORE-MATH, docs/credits/libraries.md) behind core/fn/Exact.hpp: one
@@ -32,6 +39,14 @@ package("core-math")
         end
         io.writefile("xmake.lua", [[
 add_rules("mode.release")
+if is_plat("windows") then
+    if is_host("windows") then
+        set_toolchains("clang-cl")
+    else
+        set_toolchains("llvm")
+        set_runtimes("MT")
+    end
+end
 target("core-math")
     set_kind("static")
     set_warnings("none")
@@ -40,8 +55,11 @@ target("core-math")
     -- contraction off or on, never fast. Clang on both platforms, and on x86-64 the FMA3 of AVX2.
     if is_plat("macosx") then add_cflags("-O3", "-ffp-contract=on", {force = true}) end
     if is_plat("windows") then
-        set_toolchains("clang-cl")
-        add_cflags("/O2", "/arch:AVX2", "/clang:-O3", "/clang:-ffp-contract=on", {force = true})
+        if is_host("windows") then
+            add_cflags("/O2", "/arch:AVX2", "/clang:-O3", "/clang:-ffp-contract=on", {force = true})
+        else
+            add_cflags("-O3", "-mavx2", "-mfma", "-ffp-contract=on", {force = true})
+        end
     end
 ]])
         import("package.tools.xmake").install(package)
@@ -65,14 +83,18 @@ target("derivean-simulation")
     -- simulation's inline code the same way.
     if is_plat("macosx") then add_cxflags("-ffp-contract=on", {public = true, force = true}) end
     if is_plat("windows") then
-        add_cxflags("/clang:-ffp-contract=on", "/arch:AVX2", {public = true, force = true})
+        if is_host("windows") then
+            add_cxflags("/clang:-ffp-contract=on", "/arch:AVX2", {public = true, force = true})
+        else
+            add_cxflags("-ffp-contract=on", "-mavx2", "-mfma", {public = true, force = true})
+        end
         -- M_PI and friends, <windows.h> without min/max macros, and the standard C library without
         -- the deprecation warnings that only the Microsoft runtime raises.
         add_defines("_USE_MATH_DEFINES", "NOMINMAX", "WIN32_LEAN_AND_MEAN", "_CRT_SECURE_NO_WARNINGS", {public = true})
         on_config(function (target)
             local _, compiler = target:tool("cxx")
-            if compiler ~= "clang_cl" then
-                raise("derivean-simulation is compiled with clang-cl on Windows, not " .. tostring(compiler) .. ": MSVC fuses and rounds differently from clang on macOS")
+            if compiler ~= "clang_cl" and compiler ~= "clangxx" then
+                raise("derivean-simulation must be compiled with clang-cl or clang++ on Windows, not " .. tostring(compiler) .. ": MSVC fuses and rounds differently from clang on macOS")
             end
         end)
     end

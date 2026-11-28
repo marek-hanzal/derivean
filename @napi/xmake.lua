@@ -1,17 +1,30 @@
 set_xmakever("3.1.2")
 set_project("derivean")
 set_allowedplats("macosx", "windows")
-set_allowedarchs("windows|x64")
+set_allowedarchs("macosx|arm64", "windows|x64")
 set_languages("cxx20")
 set_exceptions("cxx")
 add_rules("mode.release", "mode.debug")
-if is_plat("windows") then set_toolchains("clang-cl") end
+if is_plat("windows") then
+    if is_host("windows") then
+        set_toolchains("clang-cl")
+    else
+        set_toolchains("llvm")
+        set_runtimes("MT")
+    end
+end
 includes("../@simulation")
 includes("../@engine")
 
 target("derivean")
-    add_rules("nodejs.module")
-    set_targetdir("../.out/addon")
+    if is_plat("windows") and not is_host("windows") then
+        -- Cross-compiling with llvm/clang++: nodejs.module passes raw MSVC linker flags; configure shared .node directly.
+        set_kind("shared")
+        set_filename("derivean.node")
+    else
+        add_rules("nodejs.module")
+    end
+    set_targetdir(is_plat("windows") and (not is_host("windows")) and "../.out/addon/win32-x64" or "../.out/addon")
     add_deps("derivean-engine")
     add_files("src/*.cpp")
     add_includedirs("node_modules/node-addon-api", "node_modules/node-api-headers/include")
@@ -23,7 +36,12 @@ target("derivean")
         -- built from node-api-headers' export list. It names node.exe; the import is delayed and
         -- src/windows/HostImports.cpp binds it to the executable that loads the addon.
         add_files("src/windows/*.cpp")
-        add_shflags("/DELAYLOAD:node.exe", {force = true})
+        add_defines("BUILDING_NODE_EXTENSION")
+        if is_host("windows") then
+            add_shflags("/DELAYLOAD:node.exe", {force = true})
+        else
+            add_shflags("-Wl,/DELAYLOAD:node.exe", {force = true})
+        end
         add_syslinks("delayimp")
         on_config(function (target)
             target:add("linkdirs", target:autogendir())
