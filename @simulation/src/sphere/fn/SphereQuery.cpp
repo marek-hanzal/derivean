@@ -1,6 +1,7 @@
 // Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~389 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
+#include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
@@ -315,10 +316,9 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         : sampleSphereTerrain(world.planet, u, cellHint);
     const double airBase = world.planet.surfaceWater > 0.0 ? world.planet.seaLevel : -4000.0;
     const AirSample air = sampleSpectralAir(world.air, u, std::max(0.0, altitude - airBase));
-    const Vec3 sunDir = normalized(world.sky.sun);
-    const Vec3 moonDir = normalized(world.sky.moon);
-    const double sunDistAU = length(world.sky.sun) / 1.495978707e11;
-    const double cosZ = std::max(0.0, dot(u, sunDir));
+    // Topocentric Sun and Moon directions from ecefPos match sunCoverage() and moonAngularRadius() exactly (DREV-030).
+    const Vec3 sunDir = normalized(world.sky.sun - ecefPos);
+    const Vec3 moonDir = moonDirection(world.sky, ecefPos);
 
     SphereSample s;
     s.unitDir = u;
@@ -357,7 +357,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;
     s.moonDir = moonDir;
-    s.solarIrradiance = 1361.0 * world.sky.deep.luminosity * cosZ / std::max(0.5, sunDistAU * sunDistAU);
+    s.solarIrradiance = insolation(world.sky, u);
     return s;
 }
 

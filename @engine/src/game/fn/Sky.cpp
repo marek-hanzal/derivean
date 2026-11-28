@@ -54,8 +54,11 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
     const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
 
-    const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, sample.sunDir);
-    const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, sample.moonDir);
+    // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
+    const sim::Vec3 eyeSunDir = sim::normalized(sw.sky.sun - ecefEye);
+    const sim::Vec3 eyeMoonDir = sim::moonDirection(sw.sky, ecefEye);
+    const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
+    const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
     const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
 
     frame.sun = toPos(sunLocal);

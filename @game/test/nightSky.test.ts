@@ -96,4 +96,19 @@ test("skySide stays warmer/brighter than skyAnti across elevations and Full Moon
   daylight.turn([Math.cos(-0.35), -0.35, 0], 100);
   daylight.turnCelestial(fullMoonCelestial, 100, 1);
   assert.ok(daylight.nodes.sunDirection.value.y > 0.65 && lum(daylight.nodes.moonLight.value) > 0.05, "Full Moon should light midnight terrain & clouds");
+
+  // DREV-030: partial solar eclipse dims direct irradiance linearly (1 - cov) once while keeping un-eclipsed photosphere
+  // radiance (`sunDisc`) constant for geometric disc masking, and refracts Moon identically to Sun near the horizon.
+  const lowSun: [number, number, number] = [Math.cos(0.05), Math.sin(0.05), 0];
+  setSkyLight(light, lowSun, 100, air, optics, 0);
+  const fullDiscLum = lum(light.sunDisc.value);
+  const fullDirectLum = lum(light.sunLight.value);
+  setSkyLight(light, lowSun, 100, air, optics, 0.5);
+  assert.ok(Math.abs(lum(light.sunDisc.value) - fullDiscLum) < 1e-6, "un-eclipsed photosphere sunDisc must not dim uniformly during partial eclipse");
+  assert.ok(Math.abs(lum(light.sunLight.value) - fullDirectLum * 0.5) < 1e-5, "direct solar irradiance must scale linearly with (1 - coverage) once");
+  daylight.turn(lowSun, 100);
+  daylight.turnMoon(lowSun);
+  daylight.turnCelestial({ ...fullMoonCelestial, solarEclipseCoverage: 1.0, moonAngularRadius: 0.0049 }, 100, 2);
+  assert.ok(daylight.nodes.skySun.value.distanceTo(daylight.nodes.skyMoon.value) < 1e-6, "co-aligned low-horizon Sun & Moon must receive identical Bennett refraction");
+  assert.ok(Math.abs(daylight.nodes.moonState.value.z - 0.0049) < 1e-6, "moonState.z must carry angular radius for geometric eclipse mask");
 });

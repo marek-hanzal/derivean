@@ -2,6 +2,7 @@
 #include "sphere/fn/SpectralAir.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
+#include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -22,7 +23,6 @@ constexpr double ScaleHeight = 8400.0;     // m, atmospheric scale height
 constexpr double LapseRate = 0.0065;       // K/m, tropospheric lapse rate
 constexpr double SeaPressure = 101325.0;   // Pa
 constexpr double AirDensity = 1.225;       // kg/m³
-constexpr double SolarConstant = 1361.0;   // W/m² at 1 AU (scaled by deep-time luminosity)
 constexpr double AlbedoOcean = 0.08;
 constexpr double AlbedoLand = 0.25;
 constexpr double HyperViscosity = 6.0e15;  // m⁴/s biharmonic damping (analytic exp(-ν k⁴ dt))
@@ -198,11 +198,10 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     toGrid(b, psiRe, psiIm, air.stream);
     windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind);
 
-    // 2. Real S2 solar geometry at `instant`.
+    // 2. Real S2 solar geometry & TOA irradiance (W/m², L / 4πr²) at `instant`.
     const Sky sky = skyAt(instant);
-    const Vec3 sunDir = normalized(sky.sun);
-    const double sunDistAU = length(sky.sun) / 1.495978707e11;
-    const double toaFlux = SolarConstant * sky.deep.luminosity / std::max(0.5, sunDistAU * sunDistAU);
+    const Vec3 sunDir = sunDirection(sky);
+    const double toaFlux = irradiance(sky);
 
     // 3. Semi-Lagrangian advection on S² + exact analytic β-effect, baroclinic eddies, fronts & moisture.
     std::vector<double> seaTemp(total);

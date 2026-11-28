@@ -197,7 +197,7 @@ export function createCloudPass(
       dither,
       eye: clouds.eye,
       sun: sky.skySun,
-      sunLight: sky.sunDisc,
+      sunLight: sky.sunDirect,
       moon: sky.skyMoon,
       moonLight: sky.moonLight,
       skyAmbient: sky.skyLight.rgb.mul(invPi),

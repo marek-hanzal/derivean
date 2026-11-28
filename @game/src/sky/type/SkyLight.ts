@@ -8,7 +8,9 @@ export interface SkyLight {
   skyHorizon: { value: Color };
   // Warm Mie/Rayleigh forward-scatter light around the low sun.
   skyGlow: { value: Color };
-  // Direct sunlight after its path through the air, times its strength; black at night.
+  // Un-eclipsed solar photosphere radiance after atmospheric extinction; black at night.
+  sunDisc: { value: Color };
+  // Direct sunlight after atmospheric extinction and solar eclipse coverage, times its strength; black at night.
   sunLight: { value: Color };
   // Light from the clear sky onto level ground (zenith-weighted), from the air's own scattering.
   skyAmbient: { value: Color };

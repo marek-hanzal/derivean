@@ -2,10 +2,9 @@ import type { Frame } from "../../../contract/GameBridge";
 import { select } from "../../dom/fn/select";
 import { ClockRates, DaySeconds, SeasonSeconds } from "../constant/rates";
 import { readRate, readZonedClock } from "../fn/readClock";
-import { zoneTransitionText, zonedClockAt } from "../fn/timeZone";
+import { solarDaySecondsOf, zoneTransitionText, zonedClockAt } from "../fn/timeZone";
 import type { WorldClock } from "./WorldClock";
 
-const HourSeconds = 3600;
 const ToastDurationMs = 3200;
 const PulseDurationMs = 1500;
 
@@ -60,6 +59,7 @@ export function createClockControls(els: ClockControlElements, clock: WorldClock
   const label = dial.querySelector<SVGTextElement>('[data-dial="label"]')!;
 
   let currentHour = 12;
+  let currentDaySeconds = DaySeconds;
   let dragging = false;
   let lastPickedHour = -1;
 
@@ -89,10 +89,10 @@ export function createClockControls(els: ClockControlElements, clock: WorldClock
     const targetHour = Math.round(rawHour) % 24;
     if (targetHour === lastPickedHour) return;
     lastPickedHour = targetHour;
-    // Forward jump in [0, 24) hours rotates the planet cleanly to the chosen local solar hour at the player's longitude.
+    // Forward jump in [0, 24) solar hours rotates the planet cleanly to the chosen local solar hour at the player's era.
     const deltaHours = ((targetHour - currentHour) % 24 + 24) % 24;
     if (deltaHours > 0.02) {
-      clock.skip(deltaHours * HourSeconds);
+      clock.skip(deltaHours * (currentDaySeconds / 24));
       currentHour = targetHour;
       renderDial(targetHour);
     }
@@ -117,12 +117,13 @@ export function createClockControls(els: ClockControlElements, clock: WorldClock
     });
   }
   dial.addEventListener("keydown", (event) => {
+    const solarHourSec = currentDaySeconds / 24;
     if (event.key === "ArrowRight" || event.key === "ArrowUp") {
       event.preventDefault();
-      clock.skip(HourSeconds);
+      clock.skip(solarHourSec);
     } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
       event.preventDefault();
-      clock.skip(23 * HourSeconds);
+      clock.skip(23 * solarHourSec);
     }
   });
 
@@ -135,7 +136,7 @@ export function createClockControls(els: ClockControlElements, clock: WorldClock
     return made;
   }
   const rateButtons = ClockRates.map((rate) => ({ rate, made: button(rates, rate === 0 ? "Hold" : readRate(rate), () => { clock.rate = rate; }) }));
-  button(skips, "+1 day", () => clock.skip(DaySeconds));
+  button(skips, "+1 day", () => clock.skip(currentDaySeconds));
   button(skips, "+1 season", () => clock.skip(SeasonSeconds));
 
   let lastDialKey = -1;
@@ -143,6 +144,7 @@ export function createClockControls(els: ClockControlElements, clock: WorldClock
 
   return {
     paint(frame: Frame) {
+      currentDaySeconds = solarDaySecondsOf(frame);
       const z = zonedClockAt(frame);
       const compact = readZonedClock(frame, true);
       if (date.textContent !== compact) date.textContent = compact;

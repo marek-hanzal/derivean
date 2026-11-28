@@ -180,6 +180,16 @@ export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
   const sunDisc = smoothstep(sunRad.mul(1.06), sunRad.mul(0.86), oblateDist).mul(aboveHorizon);
   const limbDark = float(0.45).add(sqrt(max(float(0), float(1).sub(discFrac.mul(discFrac)))).mul(0.55));
   const sunVis = sky.solarEclipse.oneMinus();
+  // Geometric Moon silhouette mask across the solar photosphere so partial eclipses carve out the overlapped
+  // region while keeping the uncovered solar crescent at true photospheric radiance (DREV-030).
+  const moonOffset = direction.sub(sky.skyMoon);
+  const moonOblate = length(vec3(moonOffset.x, moonOffset.y.mul(flatScale), moonOffset.z));
+  const moonRad = max(sky.moonState.z, 0.0001);
+  const moonOcc = select(
+    sky.solarEclipse.greaterThan(0.0005),
+    smoothstep(moonRad.mul(0.96), moonRad.mul(1.03), moonOblate),
+    float(1),
+  );
 
   const discGain = mix(float(14.0), float(4.2), lowSun);
   const innerAureole = exp(oblateDist.div(sunRad.mul(4.5)).negate()).mul(mix(0.42, 0.85, lowSun)).mul(aboveHorizon);
@@ -188,7 +198,9 @@ export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
   const sunDot = dot(direction, sky.skySun);
   const totality = smoothstep(0.92, 0.995, sky.solarEclipse);
   const corona = exp(max(float(0), float(1).sub(sunDot)).mul(2200).negate()).mul(totality).mul(aboveHorizon);
-  const sunTerm = sky.sunDisc.mul(sunDisc.mul(limbDark).mul(discGain).add(innerAureole).add(sunsetCrimson)).mul(sunVis)
+  const discPart = sunDisc.mul(limbDark).mul(discGain).mul(moonOcc);
+  const scatterPart = innerAureole.add(sunsetCrimson).mul(sunVis);
+  const sunTerm = sky.sunDisc.mul(discPart.add(scatterPart))
     .add(vec3(0.92, 0.95, 1.0).mul(corona).mul(1.8));
 
   // Physical atmospheric Mie moonlight aureole & J2000 Milky Way: skip all night-only texture/transcendental work

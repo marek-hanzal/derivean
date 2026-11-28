@@ -109,6 +109,12 @@ export function utcHourOf(frame: Frame): number {
   return wrap24((-sunLon / (Math.PI * 2)) * 24 + 12);
 }
 
+// Length of the planet's mean solar day in SI seconds (historical rotation rate from S2, 86400 s today; DREV-031).
+export function solarDaySecondsOf(frame: Frame): number {
+  const ds = frame.calendar.solarDay;
+  return typeof ds === "number" && Number.isFinite(ds) && ds >= 3600 ? ds : DaySeconds;
+}
+
 // Player's current ECEF longitude in radians [-π, π], or 0 when no sphere pose is present.
 export function playerLongitudeRad(frame: Frame): number {
   const s = frame.sphere;

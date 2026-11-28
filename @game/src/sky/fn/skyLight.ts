@@ -30,6 +30,7 @@ export function createSkyLight(): SkyLight {
     skyZenith: { value: new Color() },
     skyHorizon: { value: new Color() },
     skyGlow: { value: new Color() },
+    sunDisc: { value: new Color() },
     sunLight: { value: new Color() },
     skyAmbient: { value: new Color() },
     skySide: { value: new Color() },
@@ -193,11 +194,11 @@ export function setSkyLight(
   const discR = Math.exp(-(optics.cleanAir[0] * optics.cleanAirHeight * density + hazeCol * air.spectrum[0] * (1 - 0.18 * horizonRed) + OzoneOpticalDepth[0] * density * o3Tangent) * sunMass) * discSmooth;
   const discG = Math.exp(-(optics.cleanAir[1] * optics.cleanAirHeight * density + hazeCol * air.spectrum[1] * (1 + 0.12 * horizonRed) + OzoneOpticalDepth[1] * density * o3Tangent) * sunMass) * discSmooth;
   const discB = Math.exp(-(optics.cleanAir[2] * optics.cleanAirHeight * density + hazeCol * air.spectrum[2] * (1 + 0.45 * horizonRed) + OzoneOpticalDepth[2] * density * o3Tangent) * sunMass) * discSmooth;
-  light.sunLight.value.setRGB(
-    Math.max(sky.direct[0] * discSmooth, discR) * SunStrength * eclipseDirect,
-    Math.max(sky.direct[1] * Math.exp(-OzoneOpticalDepth[1] * o3Tangent * sunMass) * discSmooth, discG) * SunStrength * eclipseDirect,
-    Math.max(sky.direct[2] * Math.exp(-OzoneOpticalDepth[2] * o3Tangent * sunMass) * discSmooth, discB) * SunStrength * eclipseDirect,
-  );
+  const sunR = Math.max(sky.direct[0] * discSmooth, discR) * SunStrength;
+  const sunG = Math.max(sky.direct[1] * Math.exp(-OzoneOpticalDepth[1] * o3Tangent * sunMass) * discSmooth, discG) * SunStrength;
+  const sunB = Math.max(sky.direct[2] * Math.exp(-OzoneOpticalDepth[2] * o3Tangent * sunMass) * discSmooth, discB) * SunStrength;
+  light.sunDisc.value.setRGB(sunR, sunG, sunB);
+  light.sunLight.value.setRGB(sunR * eclipseDirect, sunG * eclipseDirect, sunB * eclipseDirect);
 
   // Physical Lambertian hemisphere irradiance from the visible sky dome: E = pi * L_dome.
   // Smooth luminance-aware night floor avoids per-channel green clipping (magenta twilight snow),

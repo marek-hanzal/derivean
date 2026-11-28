@@ -3,6 +3,8 @@
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
+#include "astronomy/fn/Place.hpp"
+#include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -257,6 +259,20 @@ void checkSphereWorld() {
     expect(dot(surf.gravity, surf.unitDir) < -9.8, "gravity points toward centre");
     expect(surf.digFloor >= 2500.0 && surf.digFloor <= 38000.0, "physical dig floor in range", surf.digFloor);
     expect(surf.pressure > 50000.0 && surf.pressure < 110000.0, "realistic surface pressure", surf.pressure);
+
+    // DREV-028/029/030: canonical Instant{J2000, sec, age}, physical W/m² irradiance & topocentric Moon direction.
+    expect(std::abs(world.instant.epoch - J2000) < 1e-6 && std::abs(world.instant.age - 4.6e9) < 1.0,
+           "world.instant keeps J2000 epoch and planet age separate", world.instant.epoch, world.instant.age);
+    const Vec3 subsolar = sunDirection(world.sky);
+    const SphereSample noonSample = sampleSphere(world, subsolar * PlanetRadius);
+    const SphereSample nightSample = sampleSphere(world, subsolar * (-PlanetRadius));
+    const double authIrr = irradiance(world.sky);
+    expect(std::abs(noonSample.solarIrradiance - authIrr) < 1e-6 && authIrr > 1200.0 && authIrr < 1500.0,
+           "subsolar irradiance matches authority W/m²", noonSample.solarIrradiance, authIrr);
+    expect(nightSample.solarIrradiance == 0.0, "antisolar irradiance is zero", nightSample.solarIrradiance);
+    const Vec3 ecefSurf = surf.unitDir * (PlanetRadius + surf.groundHeight);
+    const Vec3 wantMoon = moonDirection(world.sky, ecefSurf);
+    expect(length(surf.moonDir - wantMoon) < 1e-12, "sampleSphere returns topocentric Moon direction", length(surf.moonDir - wantMoon));
 
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!
     constexpr int side = 8;

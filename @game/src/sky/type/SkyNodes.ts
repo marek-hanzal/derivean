@@ -8,11 +8,12 @@ export interface SkyNodes {
   skyMoon: UniformNode<"vec3", Vector3>;
   // Planet radius in metres (0 disables spherical horizon curvature).
   sphereRadius: UniformNode<"float", number>;
-  // Physically computed clear-sky zenith, horizon, solar glow and sun disc colours (also read by clouds & aerial fade).
+  // Physically computed clear-sky zenith, horizon, solar glow, un-eclipsed sun disc & eclipsed direct solar irradiance.
   skyZenith: UniformNode<"color", Color>;
   skyHorizon: UniformNode<"color", Color>;
   skyGlow: UniformNode<"color", Color>;
   sunDisc: UniformNode<"color", Color>;
+  sunDirect: UniformNode<"color", Color>;
   // Active primary directional light (Sun by day; Moon, brightest Venus, or bright fireball by night under one rule).
   sunDirection: UniformNode<"vec3", Vector3>;
   sunLight: UniformNode<"color", Color>;
@@ -39,12 +40,12 @@ export interface SkyNodes {
   celestialY: UniformNode<"vec3", Vector3>;
   celestialZ: UniformNode<"vec3", Vector3>;
   // Eye altitude above sea/planet (m), atmospheric density scale exp(-alt/H_R), sky dome luminance (for star contrast),
-  // S2 solar eclipse disc coverage [0,1], Moon state (x=illumination, y=umbralCoverage), and wall-clock time (s).
+  // S2 solar eclipse disc coverage [0,1], Moon state (x=illumination, y=umbralCoverage, z=angularRadiusRad), and wall-clock time (s).
   eyeAltitude: UniformNode<"float", number>;
   atmosphereScale: UniformNode<"float", number>;
   skyBrightness: UniformNode<"float", number>;
   solarEclipse: UniformNode<"float", number>;
-  moonState: UniformNode<"vec2", Vector2>;
+  moonState: UniformNode<"vec3", Vector3>;
   skyTime: UniformNode<"float", number>;
   // 1 for plain relief shading.
   plain: UniformNode<"float", number>;

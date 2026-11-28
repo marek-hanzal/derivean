@@ -7,7 +7,7 @@ import { Adaptation, AirEnd, ExposedLight, Exposure, ExposureRange, GroundBounce
 import { sunThrough } from "../../clouds/fn/sunThrough";
 import { eyeAir } from "../fn/aerial";
 import { createSkyLight, NightIrradianceFloor, setSkyLight, SunStrength } from "../fn/skyLight";
-import { bvToLinearRgb, irradianceRatioFromMag, opticalAirMass } from "../fn/starColor";
+import { bennettRefractionRad, bvToLinearRgb, irradianceRatioFromMag, opticalAirMass } from "../fn/starColor";
 import type { AirOptics } from "../type/AirOptics";
 import type { HazeAir } from "../type/HazeAir";
 import type { SeenAir } from "../type/SeenAir";
@@ -36,9 +36,10 @@ export interface TransientSkyLight {
 // direct lighting and cast shadows.
 export function createDaylight(viewDistance: number, optics: AirOptics, sphereRadius = 0) {
   const light = createSkyLight();
-  // Unrefracted true Sun direction from S2 (kept separate so Bennett refraction never accumulates across relights).
+  // Unrefracted true Sun & Moon directions from S2 (kept separate so Bennett refraction never accumulates).
   const rawSun: Point = [0, 1, 0];
   const rawSunVec = new Vector3(0, 1, 0);
+  const rawMoonVec = new Vector3(0, -1, 0);
   const nodes: SkyNodes = {
     skySun: uniform(light.skySun.value),
     skyMoon: uniform(new Vector3(0, -1, 0)),
@@ -46,7 +47,8 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     skyZenith: uniform(light.skyZenith.value),
     skyHorizon: uniform(light.skyHorizon.value),
     skyGlow: uniform(light.skyGlow.value),
-    sunDisc: uniform(light.sunLight.value),
+    sunDisc: uniform(light.sunDisc.value),
+    sunDirect: uniform(light.sunLight.value),
     sunDirection: uniform(new Vector3(0, 1, 0)),
     sunLight: uniform(new Color()),
     moonLight: uniform(new Color()),
@@ -70,7 +72,7 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     atmosphereScale: uniform(1),
     skyBrightness: uniform(0),
     solarEclipse: uniform(0),
-    moonState: uniform(new Vector2(0.5, 0)),
+    moonState: uniform(new Vector3(0.5, 0, 0.0045)),
     skyTime: uniform(0),
     plain: uniform(0),
     flashOrigin: uniform(new Vector4(0, 0, 0, 1)),
@@ -312,6 +314,20 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
   breathe();
   relight();
 
+  function refractMoon() {
+    const m = nodes.skyMoon.value.copy(rawMoonVec);
+    const trueElev = Math.asin(Math.max(-1, Math.min(1, m.y)));
+    const refr = bennettRefractionRad(trueElev, Math.max(0, altitude));
+    if (refr > 1e-6) {
+      const appElev = Math.min(Math.PI * 0.5 - 1e-5, trueElev + refr);
+      const horiz = Math.hypot(m.x, m.z);
+      if (horiz > 1e-6) {
+        const s = Math.cos(appElev) / horiz;
+        m.set(m.x * s, Math.sin(appElev), m.z * s);
+      }
+    }
+  }
+
   return {
     nodes,
     get exposure() { return exposure; },
@@ -322,12 +338,15 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
       rawSunVec.set(...direction).normalize();
       rawSun[0] = rawSunVec.x; rawSun[1] = rawSunVec.y; rawSun[2] = rawSunVec.z;
       if (ground !== null) altitude = ground;
+      refractMoon();
       nodes.solarEclipse.value = eclipsing;
       setSkyLight(light, rawSun, altitude, drawn(), optics, eclipsing);
       relight();
     },
     turnMoon(direction: Point | undefined) {
-      if (direction) nodes.skyMoon.value.set(...direction).normalize();
+      if (!direction) return;
+      rawMoonVec.set(...direction).normalize();
+      refractMoon();
     },
     turnCelestial(nextCelestial: CelestialFrame | undefined, eyeAlt: number, timeSeconds: number, fireball?: TransientSkyLight, stare = 0) {
       nodes.skyTime.value = timeSeconds;
@@ -345,7 +364,7 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
         nodes.celestialX.value.set(...nextCelestial.j2000X);
         nodes.celestialY.value.set(...nextCelestial.j2000Y);
         nodes.celestialZ.value.set(...nextCelestial.j2000Z);
-        nodes.moonState.value.set(nextCelestial.moonIllumination, nextCelestial.lunarEclipseUmbra);
+        nodes.moonState.value.set(nextCelestial.moonIllumination, nextCelestial.lunarEclipseUmbra, nextCelestial.moonAngularRadius);
         if (Math.abs(nextCelestial.solarEclipseCoverage - nodes.solarEclipse.value) > 1e-3) {
           eclipseChanged = true;
           nodes.solarEclipse.value = nextCelestial.solarEclipseCoverage;
