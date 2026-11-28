@@ -50,7 +50,7 @@ export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">) {
     material.fragmentNode = vec4(throughNode({ at: uv(), place: drawn, sun, ...args }) as Node<"float">, 0, 0, 1);
     return {
       span, texel: span / ShadowSize, target, drawn, material, quad: new QuadMesh(material), place: uniform(new Vector4()), centre: new Vector3(),
-      last: -Infinity,
+      last: -Infinity, lastSun: new Vector3(0, 1, 0),
     };
   });
   const shade: CloudShade = {
@@ -58,10 +58,13 @@ export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">) {
   };
   return {
     shade,
+    invalidate() {
+      for (const map of maps) map.last = -Infinity;
+    },
     // Redraws the maps when they are due. `origin` and `eye` are world metres, `ground` the height to lay the plane
     // at; `overhead` is the share of the sky the cloud over the eye covers and its optical depth.
     update(renderer: WebGPURenderer, origin: Vector3, eye: Vector3, ground: number, lit: boolean, now: number,
-      overhead: readonly [number, number]) {
+      overhead: readonly [number, number], sunDir?: Vector3) {
       if (!lit) {
         for (const map of maps) {
           map.place.value.setScalar(0);
@@ -71,6 +74,12 @@ export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">) {
         return;
       }
       shade.beyond.value = 1 - overhead[0] * (1 - sunThrough(overhead[1]));
+      // Immediately invalidate stale cloud shadows if the active sky light jumped (e.g. +1 season / sunset->moonrise).
+      if (sunDir) {
+        for (const map of maps) {
+          if (map.last !== -Infinity && map.lastSun.angleTo(sunDir) > 0.08) map.last = -Infinity;
+        }
+      }
       // A map that has never been drawn is drawn at once; otherwise at most one map a frame, the one longest due,
       // so two draws never fall in one frame and neither map waits on the other however slow the frames are.
       const due = maps.filter((map) => now - map.last >= ShadowMs);
@@ -79,6 +88,7 @@ export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">) {
         const { span, texel, target, drawn, quad, place, centre } = map;
         if (map === next || map.last === -Infinity) {
           map.last = now;
+          if (sunDir) map.lastSun.copy(sunDir);
           centre.set(Math.round(eye.x / texel) * texel, Math.round(ground / 50) * 50, Math.round(eye.z / texel) * texel);
           drawn.value.set(centre.x - origin.x, centre.z - origin.z, span, centre.y - origin.y);
           const previous = renderer.getRenderTarget();

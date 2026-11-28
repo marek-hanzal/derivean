@@ -1,15 +1,15 @@
 import { int, screenCoordinate, texture, uniform, wgslFn } from "three/tsl";
 import {
-  DataArrayTexture, FloatType, LinearFilter, NodeMaterial, QuadMesh, RenderTarget, RepeatWrapping, RGBAFormat, type Texture,
-  type WebGPURenderer,
+  ClampToEdgeWrapping, DataArrayTexture, FloatType, LinearFilter, NodeMaterial, QuadMesh, RenderTarget, RGBAFormat,
+  type Texture, type WebGPURenderer,
 } from "three/webgpu";
 import type { CloudField } from "../../../contract/GameBridge";
 import type { HazeAir } from "../../sky/type/HazeAir";
 import { BandLayers, Bands, encodeClouds } from "../fn/encodeClouds";
 import { weatherHaze } from "../fn/weatherHaze";
 
-// Cells around the eye whose clouds bound what a ray can meet before the haze takes it.
-const Reach = 3;
+// Cells around the eye whose clouds bound what a ray can meet before the haze takes it (8 * 12 km = 96 km radius).
+const Reach = 8;
 // Milliseconds between blends drawn.
 const BlendMs = 100;
 
@@ -28,7 +28,7 @@ const layered = <Made extends Texture>(texture: Made) => {
   texture.format = RGBAFormat;
   texture.type = FloatType;
   texture.minFilter = texture.magFilter = LinearFilter;
-  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
   texture.generateMipmaps = false;
   return texture;
 };
@@ -107,8 +107,13 @@ export function createCloudField() {
     // `now` is real milliseconds.
     ingest(field: CloudField, now: number) {
       const layers = encodeClouds(field);
-      if (!shown || field.cells !== cells) {
-        resize(field.cells);
+      // If the cloud grid's world origin shifted (player crossed a 12 km cell or teleported), snap directly
+      // to the new aligned grid instead of blending old cells with spatially shifted new cells!
+      const originChanged = !latest
+        || Math.abs(field.origin[0] - latest.origin[0]) > 1
+        || Math.abs(field.origin[1] - latest.origin[1]) > 1;
+      if (!shown || field.cells !== cells || originChanged) {
+        if (field.cells !== cells) resize(field.cells);
         uploads[0].image.data = layers;
         uploads[0].needsUpdate = true;
         start = end = shown = uploads[0];
@@ -159,8 +164,10 @@ export function createCloudField() {
         range.high = -Infinity;
         range.active = false;
         for (let dz = -Reach; dz <= Reach; dz++) {
+          const rz = Math.max(0, Math.min(cells - 1, cz + dz));
           for (let dx = -Reach; dx <= Reach; dx++) {
-            const i = layer + ((((cz + dz) % cells) + cells) % cells * cells + (((cx + dx) % cells) + cells) % cells) * 4;
+            const rx = Math.max(0, Math.min(cells - 1, cx + dx));
+            const i = layer + (rz * cells + rx) * 4;
             for (let source = 0; source < 2; source++) {
               const values = source ? to : from;
               if (values[i] < 0.01) continue;
@@ -177,8 +184,8 @@ export function createCloudField() {
     wind(band: number, x: number, z: number): [number, number] {
       if (!latest) return [0, 0];
       const { cells, cell, origin } = latest;
-      const cx = ((Math.floor((x - origin[0]) / cell) % cells) + cells) % cells;
-      const cz = ((Math.floor((z - origin[1]) / cell) % cells) + cells) % cells;
+      const cx = Math.max(0, Math.min(cells - 1, Math.floor((x - origin[0]) / cell)));
+      const cz = Math.max(0, Math.min(cells - 1, Math.floor((z - origin[1]) / cell)));
       return [latest.bands[band].windX[cz * cells + cx], latest.bands[band].windZ[cz * cells + cx]];
     },
     // The haze of the weather over a world position (weatherHaze); the haze returned is this field's own, valid
@@ -191,8 +198,8 @@ export function createCloudField() {
     overcast(x: number, z: number): [number, number] {
       if (!latest) return [0, 0];
       const { cells, cell, origin } = latest;
-      const cx = ((Math.floor((x - origin[0]) / cell) % cells) + cells) % cells;
-      const cz = ((Math.floor((z - origin[1]) / cell) % cells) + cells) % cells;
+      const cx = Math.max(0, Math.min(cells - 1, Math.floor((x - origin[0]) / cell)));
+      const cz = Math.max(0, Math.min(cells - 1, Math.floor((z - origin[1]) / cell)));
       let clear = 1;
       let depth = 0;
       for (const band of latest.bands) {

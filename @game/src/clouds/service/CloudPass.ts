@@ -1,17 +1,37 @@
+// Cohesive WebGPU post-processing & cloud output chain (~505 lines): owns the single-sampled HDR scene target,
+// half-res GTAO+SSGI + bilateral denoise passes, 0.25x volumetric fog & crepuscular god-rays, full-grid temporal
+// cloud march/resolve, physical Descartes+Airy multi-rainbow optics, Karis-weighted FXAA, and underwater compose.
 import {
   DepthTexture, FloatType, HalfFloatType, LinearFilter, Matrix4, type Node, NodeMaterial, type PerspectiveCamera, QuadMesh, RenderTarget,
   type Scene, Vector2, Vector3, Vector4, type WebGPURenderer,
 } from "three/webgpu";
 import {
-  Fn, abs, float, floor, fract, hash, log2, max, min, mix, perspectiveDepthToViewZ, sampler, screenCoordinate, select, texture, uint,
-  uniform, uv, vec2, vec3, vec4,
+  Fn, If, abs, float, floor, fract, hash, log2, max, min, mix, perspectiveDepthToViewZ, sampler, screenCoordinate, select, texture,
+  uint, uniform, uv, vec2, vec3, vec4,
 } from "three/tsl";
+import type { LevelHeights } from "../../cubes/service/LevelHeights";
+import type { LevelTable } from "../../cubes/type/LevelTable";
+import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
+import type { FogState } from "../../sky/fn/fogModel";
+import { fxaaHdrNode } from "../../sky/fn/fxaaHdr";
+import { gtaoApplyNode, gtaoBlurNode, gtaoSsgiNode } from "../../sky/fn/gtaoSsgi";
+import { sampleSkyLut, skyTransmittance } from "../../sky/fn/radiance";
+import { rainbowNode } from "../../sky/fn/rainbow";
+import { solarGlareNode } from "../../sky/fn/solarGlare";
+import { createFogPass } from "../../sky/service/FogPass";
 import type { SkyNodes } from "../../sky/type/SkyNodes";
+import { sampleShoreField } from "../../water/fn/shoreField";
+import { underwaterNode } from "../../water/fn/underwater";
+import type { WaveNodes } from "../../water/type/WaveNodes";
+import { tornadoMarchNode } from "../../weather/fn/tornadoMarch";
+import type { TornadoNodes } from "../../weather/service/TornadoVault";
 import { HazeDepth, MarchScale, Persistence } from "../constant/march";
 import { cloudArgs } from "../fn/cloudArgs";
 import { marchNode } from "../fn/marchNode";
 import { resolveNode } from "../fn/resolveNode";
 import type { CloudNodes } from "../type/CloudNodes";
+
+const AoScale = 0.5;
 
 function picture() {
   const made = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false });
@@ -19,15 +39,32 @@ function picture() {
   return made;
 }
 
-// The renderer's output chain. The scene is drawn into a multisampled half-float target whose colour and depth the
-// clouds read; the clouds are marched at reduced size, built up over frames, and laid over the scene by depth on
-// the way to the screen, where tone mapping happens once. Clouds draw after the whole scene, so no far plane can
-// clip one.
-export function createCloudPass(clouds: CloudNodes, sky: SkyNodes, viewDistance: number) {
+// The renderer's output chain:
+// 1. Draws the 3D scene into a single-sampled HDR half-float target (`scene`) with reversed Float32 `depth`.
+// 2. Computes half-resolution Ground-Truth Ambient Occlusion (GTAO) + 1-bounce Screen-Space Global Illumination
+//    (SSGI / HBIL) directly from `depth` + `scene`, denoised with an edge-stopping cross-bilateral filter.
+// 3. Marches and temporally resolves volumetric clouds, then composites GTAO + SSGI + clouds onto the screen
+//    where ACES Filmic tone mapping runs once.
+export function createCloudPass(
+  clouds: CloudNodes,
+  sky: SkyNodes,
+  waves: WaveNodes,
+  shadow: ShadowNodes,
+  levels: LevelTable,
+  land: LevelHeights["nodes"] | undefined,
+  viewDistance: number,
+  tornado?: TornadoNodes,
+) {
   const depth = new DepthTexture(1, 1, FloatType);
-  const scene = new RenderTarget(1, 1, { type: HalfFloatType, samples: 4, depthTexture: depth });
+  // Single-sampled HDR target + perceptual-luma FXAA avoids 4x MSAA tile spills (48 -> 12 B/px on TBDR GPUs)
+  // and 4x MSAA depth/color water copies while keeping Retina 1.5x edges silky smooth.
+  const scene = new RenderTarget(1, 1, { type: HalfFloatType, samples: 0, depthTexture: depth });
+  scene.texture.minFilter = scene.texture.magFilter = LinearFilter;
   const marched = picture();
   const memory = [picture(), picture()];
+  const aoRaw = picture();
+  const aoBlur = picture();
+
   const near = uniform(0.05);
   const far = uniform(1000);
   const turn = uniform(new Matrix4());
@@ -38,74 +75,302 @@ export function createCloudPass(clouds: CloudNodes, sky: SkyNodes, viewDistance:
   const texel = uniform(new Vector2(1, 1));
   const persistence = uniform(0);
   const marchSize = uniform(new Vector2(1, 1));
-  // 1 / log2(far): depths are compared by their logarithm, as a share of the far plane's.
+  const fullSize = uniform(new Vector2(1, 1));
+  const invFullSize = uniform(new Vector2(1, 1));
+  const aoSize = uniform(new Vector2(1, 1));
+  const aoTexel = uniform(new Vector2(1, 1));
+  const sunScreen = uniform(new Vector4(0.5, 0.5, -1, 0));
+  const viewAspect = uniform(1);
   const overSpread = uniform(1 / Math.log2(1000));
+  const camRight = uniform(new Vector3(1, 0, 0));
+  const camUp = uniform(new Vector3(0, 1, 0));
+  const camForward = uniform(new Vector3(0, 0, -1));
+  const eyeWorld = uniform(new Vector3());
+  const waterMeta = uniform(new Vector4(0, 0, 0, 0));
+  const blurMeta = uniform(new Vector4(0, 0, 1, 0));
+  const auroraUnder = uniform(new Vector4(0, 0, 0, 0));
+  const cloudFlashPos = uniform(new Vector4(0, 0, 0, 0));
+  const rainbowParams = uniform(new Vector4(0, 0, 1, 0));
+  const fallbackVortex = uniform(new Vector4(0, 0, 0, 0));
+  const fallbackBase = uniform(new Vector3());
+  const fallbackMeta = uniform(new Vector4(460, 1750, 0.08, 0));
+  const fallbackSpin = uniform(new Vector4(0, 1, 0, 0));
+  const torBase = tornado ? tornado.basePos : fallbackBase;
+  const torMeta = tornado ? tornado.funnelMeta : fallbackMeta;
+  const torSpin = tornado ? tornado.spinMeta : fallbackSpin;
+  const torVortex = tornado ? tornado.cloudVortex : fallbackVortex;
+
+  const sceneNode = texture(scene.texture);
+  const depthNode = texture(depth);
+  const waveTex = texture(waves.waveTable);
   const marchedNode = texture(marched.texture);
   const rememberedNode = texture(memory[0].texture);
   const shownNode = texture(memory[1].texture);
+  const aoRawNode = texture(aoRaw.texture);
+  const aoBlurNode = texture(aoBlur.texture);
 
-  // Texture coordinates run down the screen; a ray's direction in render space.
+  const fogPass = createFogPass({
+    sky,
+    clouds,
+    shadow,
+    depthNode,
+    near,
+    far,
+    lens,
+    turn,
+    fullSize,
+    jitter,
+    auroraUnder,
+  });
+
   const viewRay = (at: Node<"vec2">) => vec3(at.x.mul(2).sub(1).mul(lens.x), at.y.mul(-2).add(1).mul(lens.y), -1);
   const direction = (at: Node<"vec2">) => turn.mul(vec4(viewRay(at).normalize(), 0)).xyz;
-  // Metres from the eye to the scene along the view axis; the far plane where nothing was drawn.
   const ahead = (at: Node<"vec2">) => {
     const stored = texture(depth, at).x;
     return select(stored.lessThanEqual(0), far, perspectiveDepthToViewZ(stored, near, far).negate());
   };
 
+  // Half-res GTAO + 1-bounce SSGI pass.
+  const gtaoPass = new NodeMaterial();
+  gtaoPass.fragmentNode = gtaoSsgiNode({
+    at: uv(),
+    depthTex: depthNode,
+    sceneTex: sceneNode,
+    linear: sampler(sceneNode),
+    near,
+    far,
+    lens,
+    fullSize,
+    px: screenCoordinate.xy,
+    jitter,
+  });
+
+  // Edge-stopping 3x3 cross-bilateral filter for half-res GTAO + SSGI.
+  const gtaoFilter = new NodeMaterial();
+  gtaoFilter.fragmentNode = gtaoBlurNode({
+    at: uv(),
+    rawTex: aoRawNode,
+    depthTex: depthNode,
+    linear: sampler(aoRawNode),
+    near,
+    far,
+    fullSize,
+    texel: aoTexel,
+  });
+
   const march = new NodeMaterial();
   march.fragmentNode = Fn(() => {
     const at = uv();
     const ray = viewRay(at);
-    const limit = min(float(viewDistance * 1.6), ahead(at).mul(ray.length()));
-    // Each pixel starts the frames' golden-ratio sequence at a number of its own, white across the screen: a frame
-    // that is not averaged away (while turning) then shows grain with no direction. A gradient pattern over the
-    // screen drew a slanted hatch there.
+    const dir = direction(at);
+    const limit = min(float(Math.max(viewDistance * 2.2, 95000)), ahead(at).mul(ray.length()));
+    // Each pixel starts the frames' golden-ratio sequence at a white-noise hash of its own: while turning, any
+    // un-averaged frame shows isotropic grain instead of a slanted IGN hatch that strobes across thin clouds.
     const dither = fract(hash(uint(screenCoordinate.x).add(uint(screenCoordinate.y).mul(uint(65521)))).add(jitter));
+    // Physical lunar radiance for delicate silver-lined moonlit night clouds (calibrated against night exposure ~4x
+    // so moonlit clouds stay moody silver-navy rather than glowing like bright daytime overcast).
+    const moonPhase = sky.moonState.x;
+    const umbra = sky.moonState.y;
+    const moonTint = mix(vec3(0.68, 0.78, 1.0), vec3(0.78, 0.18, 0.06), umbra);
+    const moonElev = max(sky.skyMoon.y.add(0.03), 0).div(0.08).clamp(0, 1);
+    const moonLight = moonTint
+      .mul(skyTransmittance(sky, sky.skyMoon))
+      .mul(moonPhase.max(0).pow(1.25).mul(umbra.mul(0.82).oneMinus()).mul(moonElev).mul(0.022));
+    const skyDirCol = sampleSkyLut(sky, dir);
     return marchNode({
-      direction: direction(at), limit, dither, eye: clouds.eye, sun: sky.skySun, sunLight: sky.sunDisc, skyAmbient: sky.clearSky,
-      groundAmbient: sky.groundLight, horizon: sky.skyHorizon, haze: float(HazeDepth / viewDistance), ...cloudArgs(clouds),
+      direction: dir,
+      limit,
+      dither,
+      eye: clouds.eye,
+      sun: sky.skySun,
+      sunLight: sky.sunDisc,
+      moon: sky.skyMoon,
+      moonLight,
+      skyAmbient: sky.clearSky,
+      skySide: sky.skySideLight,
+      skyAnti: sky.skyAntiLight,
+      groundAmbient: sky.groundLight,
+      skyDirCol,
+      auroraUnder,
+      cloudFlashPos,
+      tornadoVortex: torVortex,
+      haze: float(HazeDepth / Math.max(viewDistance, 15000)),
+      sphereRadius: sky.sphereRadius,
+      airSea: sky.airSea,
+      solarEclipse: sky.solarEclipse,
+      ...cloudArgs(clouds),
     });
   })();
+
   const resolve = new NodeMaterial();
   resolve.fragmentNode = resolveNode({
     at: uv(), direction: direction(uv()), marched: marchedNode, remembered: rememberedNode, linear: sampler(marchedNode), pastClip,
     pastMoved, eye: clouds.eye, datum: clouds.datum, range0: clouds.ranges[0], range1: clouds.ranges[1], range2: clouds.ranges[2],
     texel, persistence,
   });
-  // Each pixel weighs the four cloud texels around it by how close their scene depth is to its own, so a ridge in
-  // front of a cloud keeps a clean edge.
-  const compose = new NodeMaterial();
-  compose.fragmentNode = Fn(() => {
+
+  // Shared finalization path: applies GTAO + 1-bounce SSGI, optional cloud composite, ocular solar glare,
+  // and underwater volumetric optics without duplicating the post-processing graph between cloudy & clear passes.
+  const buildOutput = (withClouds: boolean) => Fn(() => {
     const at = uv();
-    const color = texture(scene.texture, at);
-    const own = log2(ahead(at));
-    const place = at.mul(marchSize).sub(0.5);
-    const corner = floor(place);
-    const part = place.sub(corner);
-    const cloud = vec4(0).toVar();
-    const total = float(0).toVar();
-    for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-      const offset = vec2(x, y);
-      const there = corner.add(offset).add(0.5).div(marchSize);
-      const share = mix(part.oneMinus(), part, offset);
-      const weight = share.x.mul(share.y).div(abs(log2(ahead(there)).sub(own)).mul(overSpread).add(0.0005));
-      cloud.addAssign(shownNode.sample(there).level(float(0)).mul(weight));
-      total.addAssign(weight);
+    const rawColor = fxaaHdrNode({
+      sceneTex: sceneNode,
+      linear: sampler(sceneNode),
+      at,
+      invFull: invFullSize,
+    }) as Node<"vec3">;
+    const shaded = gtaoApplyNode({
+      color: rawColor,
+      at,
+      gtaoTex: aoBlurNode,
+      depthTex: depthNode,
+      linear: sampler(aoBlurNode),
+      near,
+      far,
+      fullSize,
+      aoSize,
+      plain: sky.plain,
+    }) as Node<"vec3">;
+
+    let sceneWithClouds: Node<"vec3">;
+    let cloudAlpha: Node<"float"> = float(1);
+    if (withClouds) {
+      const own = log2(ahead(at));
+      const place = at.mul(marchSize).sub(0.5);
+      const corner = floor(place);
+      const part = place.sub(corner);
+      const cloud = vec4(0).toVar();
+      const total = float(0).toVar();
+      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const offset = vec2(x, y);
+        const there = corner.add(offset).add(0.5).div(marchSize);
+        const share = mix(part.oneMinus(), part, offset);
+        const weight = share.x.mul(share.y).div(abs(log2(ahead(there)).sub(own)).mul(overSpread).add(0.0005));
+        cloud.addAssign(shownNode.sample(there).level(float(0)).mul(weight));
+        total.addAssign(weight);
+      }
+      const over = cloud.div(max(total, 1e-6));
+      cloudAlpha = over.a;
+      sceneWithClouds = shaded.mul(over.a).add(over.rgb);
+    } else {
+      sceneWithClouds = shaded;
     }
-    const over = cloud.div(max(total, 1e-6));
-    return vec4(color.rgb.mul(over.a).add(over.rgb), 1);
+
+    // Exact depth-occluded 3D volumetric Supercell Tornado & Rotating Wall Cloud composited AFTER clouds
+    // (so distant horizon clouds NEVER bleed across the foreground funnel, while foreground terrain clips it cleanly!).
+    const rayDir = direction(at);
+    const sceneDist = ahead(at).mul(viewRay(at).length());
+    const withTornado = tornadoMarchNode({
+      baseColor: sceneWithClouds,
+      camWorld: clouds.eye,
+      direction: rayDir,
+      sceneDist,
+      basePos: torBase,
+      funnelMeta: torMeta,
+      spinMeta: torSpin,
+      sunDir: sky.sunDirection,
+      sunLight: sky.sunLight,
+      skyLight: sky.skyLight,
+      skySide: sky.skySideLight,
+      groundLight: sky.groundLight,
+      shapes: clouds.shapes,
+      repeatSamp: sampler(clouds.shapes),
+    }) as Node<"vec3">;
+
+    // Fast depth-aware bilateral upsample of 0.25x volumetric fog & crepuscular god-rays (reuses raw reversed-Z
+    // depth comparison without 4x perspectiveDepthToViewZ + log2 calls in compose!).
+    const fogOut = vec4(0, 0, 0, 1).toVar();
+    If(fogPass.activeNode.greaterThan(0.5), () => {
+      const ownD = texture(depth, at).x;
+      const fPlace = at.mul(fogPass.sizeNode).sub(0.5);
+      const fCorner = floor(fPlace);
+      const fPart = fPlace.sub(fCorner);
+      const fSum = vec4(0).toVar();
+      const fWeight = float(0).toVar();
+      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const offset = vec2(x, y);
+        const there = fCorner.add(offset).add(0.5).div(fogPass.sizeNode);
+        const share = mix(fPart.oneMinus(), fPart, offset);
+        const nD = texture(depth, there).x;
+        const relDiff = abs(nD.sub(ownD)).div(max(min(ownD, nD), 1e-5));
+        const w = share.x.mul(share.y).div(relDiff.mul(1.8).add(0.02));
+        fSum.addAssign(fogPass.textureNode.sample(there).level(float(0)).mul(w));
+        fWeight.addAssign(w);
+      }
+      fogOut.assign(fSum.div(max(fWeight, 1e-6)));
+    });
+    const foggedColor = withTornado.mul(fogOut.a).add(fogOut.rgb);
+    const rainbowed = rainbowNode({
+      baseColor: foggedColor,
+      direction: rayDir,
+      sunDir: sky.skySun,
+      sunColor: sky.sunDisc,
+      sceneDist,
+      rainbowParams,
+    }) as Node<"vec3">;
+    const glare = solarGlareNode({
+      at, depthTex: depthNode, fullSize, sunScreen, sunColor: sky.sunDisc, aspect: viewAspect, cloudAlpha: cloudAlpha.mul(fogOut.a),
+    }) as Node<"vec3">;
+    const airColor = rainbowed.add(glare);
+
+    // Only sample LevelHeights when actually straddling the ocean waterline (`waterMode == 1 && eyeDepth <= 0.65`).
+    const shoreInfo = vec4(80, 0, 0, 0).toVar();
+    If(waterMeta.w.greaterThan(0.5).and(waterMeta.w.lessThan(1.5)).and(waterMeta.y.lessThanEqual(0.65)), () => {
+      const vRay = viewRay(at);
+      const nearWorldXZ = eyeWorld.xz.add(camForward.xz.add(camRight.xz.mul(vRay.x)).add(camUp.xz.mul(vRay.y)).mul(near.mul(1.06)));
+      const nearRenderXZ = nearWorldXZ.sub(waves.waveOrigin.xz);
+      shoreInfo.assign(sampleShoreField(land, levels, nearRenderXZ, waves.waveMeta.w.add(waves.waveMeta.y)));
+    });
+    const submergedColor = underwaterNode({
+      airColor,
+      waterColor: shaded,
+      sceneTex: sceneNode,
+      linear: sampler(sceneNode),
+      at,
+      depthTex: depthNode,
+      fullSize,
+      near,
+      far,
+      lens,
+      camRight,
+      camUp,
+      camForward,
+      eyeWorld,
+      waterMeta,
+      blurMeta,
+      shoreInfo,
+      waveTex,
+      waveMeta: waves.waveMeta,
+      waveStats: waves.waveStats,
+      waterAbsorb: waves.waterAbsorb,
+      waterScatter: waves.waterScatter,
+      sunDir: sky.sunDirection,
+      sunColor: sky.sunLight,
+      skyLight: sky.skyLight,
+      auroraUnder,
+      px: screenCoordinate.xy,
+    }) as Node<"vec3">;
+    return vec4(submergedColor, 1);
   })();
-  // Without clouds the scene goes to the screen as it is.
+
+  const compose = new NodeMaterial();
+  compose.fragmentNode = buildOutput(true);
   const copy = new NodeMaterial();
-  copy.fragmentNode = vec4(texture(scene.texture, uv()).rgb, 1);
+  copy.fragmentNode = buildOutput(false);
+
   const quad = new QuadMesh(march);
   const size = new Vector2();
   const turned = new Matrix4();
   const clip = new Matrix4();
   const lastEye = new Vector3();
+  const sunView = new Vector3();
+  const sunClip = new Vector4();
   let frames = 0;
   let current = 0;
+  let wasSubmerged = false;
+  let diveBlur = 0;
+  let emergeBlur = 0;
+  let lastFinishMs = 0;
 
   function draw(renderer: WebGPURenderer, material: NodeMaterial, target: RenderTarget | null) {
     quad.material = material;
@@ -114,41 +379,144 @@ export function createCloudPass(clouds: CloudNodes, sky: SkyNodes, viewDistance:
   }
 
   return {
-    // Draws the scene into the pass's own target; the caller reads the renderer's counts straight after.
     scene(renderer: WebGPURenderer, view: Scene, camera: PerspectiveCamera) {
       renderer.getDrawingBufferSize(size);
       if (scene.width !== size.x || scene.height !== size.y) {
         scene.setSize(size.x, size.y);
-        const w = Math.max(1, Math.round(size.x * MarchScale));
-        const h = Math.max(1, Math.round(size.y * MarchScale));
-        for (const each of [marched, ...memory]) each.setSize(w, h);
-        texel.value.set(1 / w, 1 / h);
-        marchSize.value.set(w, h);
+        fullSize.value.set(size.x, size.y);
+        invFullSize.value.set(1 / Math.max(1, size.x), 1 / Math.max(1, size.y));
+        const mw = Math.max(1, Math.round(size.x * MarchScale));
+        const mh = Math.max(1, Math.round(size.y * MarchScale));
+        for (const each of [marched, ...memory]) each.setSize(mw, mh);
+        texel.value.set(1 / mw, 1 / mh);
+        marchSize.value.set(mw, mh);
+
+        const aw = Math.max(1, Math.round(size.x * AoScale));
+        const ah = Math.max(1, Math.round(size.y * AoScale));
+        aoRaw.setSize(aw, ah);
+        aoBlur.setSize(aw, ah);
+        aoSize.value.set(aw, ah);
+        aoTexel.value.set(1 / aw, 1 / ah);
+        fogPass.resize(size.x, size.y);
         frames = 0;
       }
       renderer.setRenderTarget(scene);
       renderer.render(view, camera);
     },
-    // Marches, resolves and lays the clouds over the scene onto the screen; with `cloudy` false only the scene
-    // goes there. `eye` is the camera's world position.
-    finish(renderer: WebGPURenderer, camera: PerspectiveCamera, eye: Vector3, cloudy: boolean) {
+    finish(
+      renderer: WebGPURenderer,
+      camera: PerspectiveCamera,
+      eye: Vector3,
+      cloudy: boolean,
+      waterMode = 0,
+      flatWaterY = -1e9,
+      eyeDepthCenter = -10,
+      waveTime = 0,
+      auroraGlow: readonly [number, number, number, number] = [0, 0, 0, 0],
+      fog?: {
+        state: FogState;
+        origin: Vector3;
+        windX: number;
+        windZ: number;
+        lightningFlash?: number;
+        cloudFlashPos?: readonly [number, number, number, number];
+        rainbow?: readonly [number, number, number, number];
+      },
+    ) {
       near.value = camera.near;
       far.value = camera.far;
       overSpread.value = 1 / Math.log2(camera.far);
-      if (!cloudy) {
+      const tangent = Math.tan(camera.fov * Math.PI / 360);
+      camera.updateMatrixWorld();
+      turn.value.copy(camera.matrixWorld);
+      const m = camera.matrixWorld.elements;
+      camRight.value.set(m[0], m[1], m[2]).normalize();
+      camUp.value.set(m[4], m[5], m[6]).normalize();
+      camForward.value.set(-m[8], -m[9], -m[10]).normalize();
+      eyeWorld.value.copy(eye);
+      lens.value.set(tangent * camera.aspect, tangent);
+      viewAspect.value = camera.aspect;
+      jitter.value = (frames * 0.61803398875) % 1;
+
+      const activeWater = sky.plain.value < 0.5 ? waterMode : 0;
+      const nowMs = performance.now();
+      const stepDt = lastFinishMs > 0 ? Math.min(0.1, Math.max(0.001, (nowMs - lastFinishMs) / 1000)) : 0.016;
+      lastFinishMs = nowMs;
+
+      // Bidirectional vision transition blur: crossing the surface IN blurs the submerged view (~0.55 s focus),
+      // crossing OUT leaves a thin water film sheeting smoothly off your eyes (~0.85 s clear).
+      const nowSubmerged = activeWater > 0 && eyeDepthCenter > 0.01;
+      if (nowSubmerged && !wasSubmerged) {
+        diveBlur = Math.max(diveBlur, 0.95);
+      } else if (!nowSubmerged && wasSubmerged) {
+        emergeBlur = Math.max(emergeBlur, 0.95);
+      }
+      wasSubmerged = nowSubmerged;
+      if (activeWater > 0 && Math.abs(eyeDepthCenter) < 0.16) {
+        // Gentle continuous partial blur while bobbing right on the wave line.
+        diveBlur = Math.max(diveBlur, 0.45);
+      }
+      diveBlur *= Math.exp(-stepDt * 3.1);
+      emergeBlur *= Math.exp(-stepDt * 2.0);
+      if (diveBlur < 0.004) diveBlur = 0;
+      if (emergeBlur < 0.004) emergeBlur = 0;
+
+      // Only skip clouds & solar glare globally once the entire near plane is deeply submerged (> 65 cm below waves);
+      // when straddling the waterline, clouds & glare run for the air half while underwater pixels mask them out!
+      const deepSubmerged = activeWater > 0 && eyeDepthCenter > 0.65;
+      waterMeta.value.set(flatWaterY, Math.max(0, eyeDepthCenter), waveTime, activeWater);
+      blurMeta.value.set(diveBlur, emergeBlur, camera.aspect, 0);
+      auroraUnder.value.set(auroraGlow[0], auroraGlow[1], auroraGlow[2], auroraGlow[3]);
+      const fp = fog?.cloudFlashPos;
+      if (fp && !deepSubmerged && sky.plain.value < 0.5) {
+        cloudFlashPos.value.set(fp[0], fp[1], fp[2], fp[3]);
+      } else {
+        cloudFlashPos.value.set(0, 0, 0, 0);
+      }
+      const rb = fog?.rainbow;
+      if (rb && !deepSubmerged && sky.plain.value < 0.5) {
+        rainbowParams.value.set(rb[0], rb[1], rb[2], rb[3]);
+      } else {
+        rainbowParams.value.set(0, 0, 1, 0);
+      }
+
+      // Project the Sun direction into screen UV for depth-occluded ocular veiling glare (disabled when deeply underwater).
+      const sunDir = sky.skySun.value;
+      sunView.copy(sunDir).transformDirection(camera.matrixWorldInverse);
+      const cosForward = -sunView.z;
+      const sunLum = 0.2126 * sky.sunDisc.value.r + 0.7152 * sky.sunDisc.value.g + 0.0722 * sky.sunDisc.value.b;
+      const glareStrength = deepSubmerged || sky.plain.value > 0.5 || sunDir.y <= -0.015
+        ? 0
+        : Math.min(1.6, sunLum * 0.58) * Math.max(0, 1 - sky.solarEclipse.value) * Math.min(1, Math.max(0, (sunDir.y + 0.015) / 0.06));
+      if (cosForward > 0.1 && glareStrength > 0.001) {
+        sunClip.set(sunView.x, sunView.y, sunView.z, 1).applyMatrix4(camera.projectionMatrix);
+        const invW = 1 / Math.max(sunClip.w, 1e-5);
+        sunScreen.value.set(sunClip.x * invW * 0.5 + 0.5, 0.5 - sunClip.y * invW * 0.5, cosForward, glareStrength);
+      } else {
+        sunScreen.value.set(0.5, 0.5, -1, 0);
+      }
+
+      // Always run half-res GTAO + 1-bounce SSGI and bilateral denoise on the rendered scene.
+      draw(renderer, gtaoPass, aoRaw);
+      draw(renderer, gtaoFilter, aoBlur);
+
+      // Update & render 0.25x physically-driven volumetric valley/dust fog & crepuscular god-rays (skips when inactive).
+      if (fog) {
+        fogPass.update(
+          camera.matrixWorld, fog.origin, fog.state, fog.windX, fog.windZ, stepDt, deepSubmerged,
+          fog.lightningFlash ?? 0,
+        );
+        fogPass.render(renderer);
+      }
+
+      if (!cloudy || deepSubmerged) {
         frames = 0;
         draw(renderer, copy, null);
         return;
       }
-      const tangent = Math.tan(camera.fov * Math.PI / 360);
-      camera.updateMatrixWorld();
-      turn.value.copy(camera.matrixWorld);
-      lens.value.set(tangent * camera.aspect, tangent);
       const moved = pastMoved.value.set(eye.x - lastEye.x, eye.y - lastEye.y, eye.z - lastEye.z, 0);
       lastEye.copy(eye);
-      jitter.value = (frames * 0.61803398875) % 1;
       persistence.value = frames === 0 ? 0 : Persistence;
-      // This frame looks the last frame's picture up through the last frame's lens, turned but not moved.
       turned.copy(camera.matrixWorldInverse).setPosition(0, 0, 0);
       const lensNow = turned.premultiply(camera.projectionMatrix);
       pastClip.value.copy(frames === 0 ? lensNow : clip);
@@ -162,10 +530,30 @@ export function createCloudPass(clouds: CloudNodes, sky: SkyNodes, viewDistance:
       frames++;
       draw(renderer, compose, null);
     },
-    // Forgets the picture built so far, for a cut such as a teleport.
-    forget() { frames = 0; },
+    // Isolated per-pass submission helpers used ONLY by `CubeScene.bench` to profile GPU time per render pass.
+    drawGtao(renderer: WebGPURenderer) {
+      draw(renderer, gtaoPass, aoRaw);
+      draw(renderer, gtaoFilter, aoBlur);
+    },
+    drawFog(renderer: WebGPURenderer) {
+      fogPass.render(renderer);
+    },
+    drawCloudMarch(renderer: WebGPURenderer) {
+      draw(renderer, march, marched);
+      draw(renderer, resolve, memory[current]);
+    },
+    drawCompose(renderer: WebGPURenderer, cloudy: boolean) {
+      draw(renderer, cloudy ? compose : copy, null);
+    },
+    forget() {
+      frames = 0;
+      fogPass.forget();
+    },
     dispose() {
-      for (const each of [scene, marched, ...memory, march, resolve, compose, copy, depth]) each.dispose();
+      fogPass.dispose();
+      for (const each of [scene, marched, ...memory, aoRaw, aoBlur, gtaoPass, gtaoFilter, march, resolve, compose, copy, depth]) {
+        each.dispose();
+      }
     },
   };
 }

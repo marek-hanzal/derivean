@@ -1,6 +1,6 @@
 import {
-  Data3DTexture, DataArrayTexture, DataTexture, FloatType, LinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType, Vector2, Vector3, Vector4,
-  type WebGPURenderer,
+  ClampToEdgeWrapping, Data3DTexture, DataArrayTexture, DataTexture, FloatType, LinearFilter, RepeatWrapping, RGBAFormat,
+  UnsignedByteType, Vector2, Vector3, Vector4, type WebGPURenderer,
 } from "three/webgpu";
 import { texture, texture3D, uniform } from "three/tsl";
 import type { Frame } from "../../../contract/GameBridge";
@@ -29,7 +29,7 @@ export function createClouds() {
   empty.format = RGBAFormat;
   empty.type = FloatType;
   empty.minFilter = empty.magFilter = LinearFilter;
-  empty.wrapS = empty.wrapT = RepeatWrapping;
+  empty.wrapS = empty.wrapT = ClampToEdgeWrapping;
   empty.needsUpdate = true;
   const flat = new DataTexture(new Uint8Array(4), 1, 1, RGBAFormat, UnsignedByteType);
   flat.minFilter = flat.magFilter = LinearFilter;
@@ -92,7 +92,7 @@ export function createClouds() {
       field.update(renderer, now);
       if (field.texture && nodes.bands.value !== field.texture) nodes.bands.value = field.texture;
       const span = latest.cell * latest.cells;
-      nodes.grid.value.set(fract((origin.x - latest.origin[0]) / span), fract((origin.z - latest.origin[1]) / span), 1 / span, latest.cells);
+      nodes.grid.value.set((origin.x - latest.origin[0]) / span, (origin.z - latest.origin[1]) / span, 1 / span, latest.cells);
       nodes.datum.value = origin.y;
 
       const ranges = field.ranges(eye.x, eye.z);

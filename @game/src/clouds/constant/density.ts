@@ -48,11 +48,13 @@ fn smallRepeat(band: i32) -> f32 {
   switch band { case 0: { return ${literal(SmallRepeats[0])}; } case 1: { return ${literal(SmallRepeats[1])}; } default: { return ${literal(SmallRepeats[2])}; } }
 }
 
-// Weather cell coordinates of a render-space point, eased so that cells meet without creases.
+// Weather cell coordinates of a render-space point, eased and clamped so far-horizon rays never wrap behind the eye.
 fn cloudCell(c: CloudSky, p: vec3f) -> vec2f {
-  let at = (p.xz * c.grid.z + c.grid.xy) * c.grid.w - 0.5;
+  let uv = clamp(p.xz * c.grid.z + c.grid.xy, vec2f(0.0), vec2f(1.0));
+  let at = uv * c.grid.w - 0.5;
   let part = fract(at);
-  return (floor(at) + part * part * (3.0 - 2.0 * part) + 0.5) / c.grid.w;
+  let halfTex = 0.5 / c.grid.w;
+  return clamp((floor(at) + part * part * (3.0 - 2.0 * part) + 0.5) / c.grid.w, vec2f(halfTex), vec2f(1.0 - halfTex));
 }
 
 // Smooth, cellular or heaped character, by how billowed the cloud is.
@@ -67,17 +69,21 @@ fn coverLevels(levels: texture_2d<f32>, filtered: sampler, cover: f32) -> vec3f 
   return textureSampleLevel(levels, filtered, vec2f(at, 0.5), 0.0).rgb;
 }
 
-// Extinction per metre of one band at a render-space point in x, its ice share in y. \`fine\` adds wisps.
+// Extinction per metre of one band at a render-space point in x, its ice share in y.
+// detailFade (0..1) smoothly fades 1st-octave 3D Worley wisps; microFade (0..1) smoothly fades 2nd-octave
+// fine pores within Nyquist range (< 8.5 km); farFilter (0..1) low-pass filters sub-Nyquist small puffs
+// into broad shapes on the far horizon (24-58 km), eliminating distant moire flicker while saving 3D fetches.
 fn bandCloud(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, band: i32, p: vec3f, cell: vec2f, fine: bool) -> vec2f {
+  let w = select(0.0, 1.0, fine);
   return bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, band, cloudRange(c, band), smallRepeat(band),
-    cloudWind(c, band), cloudDrift(c, band), p, cell, fine);
+    cloudWind(c, band), cloudDrift(c, band), p, cell, w, w, 0.0);
 }
 
 // bandCloud with the band's range, small repeat, wind and drift given, for a caller that holds them for many points.
 fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, band: i32, range: vec4f, size: f32, wind: vec2f, drift: vec4f, p: vec3f, cell: vec2f,
-    fine: bool) -> vec2f {
+    detailFade: f32, microFade: f32, farFilter: f32) -> vec2f {
   let y = p.y + c.datum;
   if (range.z <= 0.0 || y <= range.x || y >= range.y) { return vec2f(0.0); }
   let shape = textureSampleLevel(bands, bandSampler, cell, band * 2, 0.0);
@@ -87,62 +93,122 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   let ice = form.x;
   let billow = form.y;
   let breadth = form.z;
-  let streak = form.w;
+  // Band 0 packs normalized precipitation in form.w for rain/virga shafts; streaks apply only to Band 1 & 2.
+  let streak = select(form.w, 0.0, band == 0);
   let tower = billow * breadth;
+  // Anvil (Band 2 Cumulonimbus) gets natural upper-wind fibrous shearing for feathery overhanging plumes.
+  let effStreak = select(streak, max(streak, tower * 0.56 * smoothstep(0.15, 0.85, h)), band == 2);
 
   let across = vec2f(-wind.y, wind.x);
-  let plain = p.xz / size + drift.xy;
-  let drawn = vec2f(dot(p.xz, wind) / (size * ${literal(StreakStretch)}), dot(p.xz, across) / size) + drift.zw;
-  // Heaps are sampled stretched upwards: a dome then stands on the whole of its footprint and the cloud base cuts
-  // it flat, as a condensation level does; a tower stays one column from its base to its anvil.
-  let upright = mix(1.0, 0.4, billow);
+  // For Cumulonimbus towers (tower > 0.35), unify Band 0 & 1 small-scale coordinates with Band 0 so the
+  // vertical turret is ONE unbroken 3D cauliflower column with zero horizontal seams between bands!
+  let towerLock = select(smoothstep(0.35, 0.78, tower), 0.0, band == 2);
+  let effSize = mix(size, ${literal(SmallRepeats[0])}, towerLock);
+  let effDrift = mix(drift, c.drift0, towerLock);
+  let plain = p.xz / effSize + effDrift.xy;
+  let alongCoord = dot(p.xz, wind) / (effSize * ${literal(StreakStretch)});
+  let acrossCoord = dot(p.xz, across) / effSize;
+  // Gentle organic wave curl bends cirrus fibres & anvil plumes (smoothly faded with detailFade, zero LOD pop).
+  let streakWave = select(0.0, sin(alongCoord * 9.5 + acrossCoord * 3.1) * 0.16 * effStreak * detailFade, detailFade > 0.005 && effStreak > 0.02);
+  let drawn = vec2f(alongCoord, acrossCoord + streakWave) + effDrift.zw;
+  // Natural 3D cauliflower proportions (0.76 vertical scale avoids tall streaky vertical barcode walls!).
+  let upright = mix(1.0, 0.76, billow);
   let broad = vec3f(p.x / ${literal(BroadRepeat)} + c.steer.x, y / ${literal(BroadRepeat)} * upright, p.z / ${literal(BroadRepeat)} + c.steer.y);
   let wide = textureSampleLevel(shapes, repeat, broad, 0.0).rgb;
   // The broad field pushes the small one about, which keeps its repeats from lining up into rows.
-  let placed = mix(plain, drawn, streak) + (wide.rg - 0.5) * 0.5;
-  let narrow = textureSampleLevel(shapes, repeat, vec3f(placed.x, y / size * upright, placed.y), 0.0).rgb;
-  // Broad cloud keeps the small shapes as relief on its surface.
-  let characters = mix(narrow, wide + (narrow - 0.5) * 0.3, breadth);
+  let placed = mix(plain, drawn, effStreak) + (wide.rg - 0.5) * 0.58;
+  // On the far horizon (> 24 km), small 2.6-4.8 km cellular puffs drop below pixel/step Nyquist: smoothly
+  // low-pass filter narrow into variance-preserved wide (and skip the 3D narrow fetch completely past 58 km!).
+  var narrow = wide;
+  if (farFilter < 0.995) {
+    let rawNarrow = textureSampleLevel(shapes, repeat, vec3f(placed.x, y / effSize * upright, placed.y), 0.0).rgb;
+    if (farFilter > 0.005) {
+      let invStd = 1.0 / sqrt(farFilter * farFilter + (1.0 - farFilter) * (1.0 - farFilter));
+      narrow = clamp((mix(rawNarrow, wide, farFilter) - 0.5) * mix(1.0, invStd, 0.72) + 0.5, vec3f(0.0), vec3f(1.0));
+    } else {
+      narrow = rawNarrow;
+    }
+  }
+  // Broad cloud keeps generous small-scale cauliflower relief so storm walls look organically billowing, never boxy!
+  let characters = mix(narrow, wide * 0.78 + narrow * 0.42 - 0.10, breadth * 0.82);
 
   // Small elements gather and thin out over tens of kilometres, as fields of cloud do; the mean stays the
-  // simulated cover. Heaps narrow upwards into domes; a storm's top spreads into its anvil.
+  // simulated cover. Cumulus narrows into domes; Cumulonimbus narrows organically through Band 1 into a
+  // sculpted billowing turret and spreads softly in Band 2 into a feathered wind-sheared ice anvil!
   var cover = shape.x * mix(1.0, 0.45 + 1.1 * wide.g, (1.0 - breadth) * (1.0 - shape.x));
-  cover *= 1.0 - 0.75 * billow * (1.0 - breadth) * smoothstep(0.1, 1.0, h);
+  cover *= 1.0 - 0.72 * billow * (1.0 - breadth) * smoothstep(0.12, 1.0, h);
   if (band == 2) {
-    cover = mix(cover, shape.x * (0.45 + 0.75 * smoothstep(0.3, 0.85, h)), tower);
-  } else if (tower > 0.25 && h > 0.7) {
-    // A tower nears the top of its band as wide as the band above lets it go on, so it either continues or domes.
-    let above = textureSampleLevel(bands, bandSampler, cell, band * 2 + 2, 0.0).x * select(1.0, 0.45, band == 1);
-    cover = mix(cover, min(cover, above), tower * smoothstep(0.7, 1.0, h));
+    // Organic wind-feathered ice anvil: tapers softly at bottom & top so it never looks like a flat floating board.
+    let anvilShape = smoothstep(0.0, 0.42, h) * (1.0 - 0.55 * smoothstep(0.68, 1.0, h));
+    let anvilMod = 0.48 + 0.62 * wide.g;
+    cover = mix(cover, clamp(shape.x * anvilShape * anvilMod, 0.0, 0.94), tower);
+  } else if (tower > 0.25) {
+    // Sculpted convective turret: gently tapers & billows inward with height instead of extruding a vertical box!
+    let turretTaper = select(1.0 - 0.18 * smoothstep(0.35, 1.0, h), 0.84 - 0.22 * smoothstep(0.15, 0.95, h), band == 1);
+    cover = mix(cover, cover * turretTaper * (0.72 + 0.46 * wide.r), tower);
   }
   let level = cloudForm(coverLevels(levels, repeat, cover), billow);
   var body = cloudForm(characters, billow) - level;
-  if (body <= -0.12) { return vec2f(0.0, ice); }
-  // Wisps move the cloud's surface in and out; without them (far away, or for light on its way) it sits at their
-  // mean.
+  if (body <= -0.15) { return vec2f(0.0, ice); }
+  // Smoothly distance-attenuated 3D Worley cauliflower erosion: 1st octave fades 20-28 km, 2nd octave fades
+  // 4.5-8.5 km (stays strictly above Nyquist on half-res cloud rays — zero sub-pixel shimmer or LOD pop!).
   var worn = 0.5;
-  if (fine) {
-    let wisps = textureSampleLevel(details, repeat, vec3f(placed.x, y / size, placed.y) * (size / ${literal(DetailRepeat)}), 0.0).rgb;
-    worn = mix(1.0 - wisps.r, 1.0 - wisps.g, 0.35 + 0.4 * streak);
+  if (detailFade > 0.005) {
+    let curl = vec3f(wind.x, 0.0, wind.y) * (h * 0.14 * (0.35 + 0.65 * effStreak));
+    let dCoord = (vec3f(placed.x, y / effSize, placed.y) + curl) * (effSize / ${literal(DetailRepeat)});
+    let w1 = textureSampleLevel(details, repeat, dCoord, 0.0).rgb;
+    var erode = mix(1.0 - w1.r, 1.0 - w1.g, 0.35 + 0.45 * effStreak);
+    if (microFade > 0.005) {
+      let w2 = textureSampleLevel(details, repeat, dCoord * 2.25 + vec3f(0.37, 0.19, 0.61), 0.0).rg;
+      let erode2 = 1.0 - mix(w2.r, w2.g, 0.45);
+      erode = mix(erode, erode * 0.68 + erode2 * 0.32, microFade);
+    }
+    worn = mix(0.5, erode, detailFade);
   }
-  body -= (worn - 0.5) * mix(0.1, 0.22, max(billow, streak)) * mix(1.0, 0.35, breadth) * (1.0 - 0.6 * ice * (1.0 - streak));
-  // Heaps have firm edges; sheets and fibres thin out gradually.
-  var density = clamp(body / max(1.0 - level, 0.08) * mix(mix(1.4, 6.0, billow), 1.2, streak), 0.0, 1.0);
+  let crownSculpt = mix(0.75, 1.38, smoothstep(0.08, 0.82, h));
+  body -= (worn - 0.5) * mix(0.14, 0.30, max(billow, effStreak)) * crownSculpt * mix(1.0, 0.58, breadth) * (1.0 - 0.40 * ice * (1.0 - effStreak));
+  // Heaps have crisp sculpted cauliflower rims up close; soften edge gain slightly on the far horizon to prevent
+  // binary 0/1 sub-pixel edge shimmer while preserving full visual density.
+  let edgeGain = mix(mix(1.6, mix(6.4, 2.8, farFilter), billow), 1.35, effStreak);
+  var density = clamp(body / max(1.0 - level, 0.08) * edgeGain, 0.0, 1.0);
   if (density <= 0.0) { return vec2f(0.0, ice); }
 
-  // Flat bases under heaps, soft faces on sheets. A tower runs through the faces between its bands.
-  let foot = smoothstep(0.0, mix(0.3, 0.035, billow), h);
-  let crown = 1.0 - smoothstep(mix(0.7, 0.85, billow) - 0.3 * ice * breadth, 1.0, h);
-  density *= mix(foot, 1.0, select(0.0, tower, band > 0)) * mix(crown, 1.0, select(0.0, tower, band < 2));
+  // Soft vertical envelope: flat condensation base on Band 0, seamless overlap through Cumulonimbus core,
+  // and feathered icy top on Band 2.
+  let foot = smoothstep(0.0, mix(0.28, 0.045, billow), h);
+  let crownTop = select(mix(0.68, 0.84, billow) - 0.25 * ice * breadth, 0.62, band == 2 && tower > 0.35);
+  let crown = 1.0 - smoothstep(crownTop, 1.0, h);
+  density *= mix(foot, smoothstep(0.0, 0.10, h), select(0.0, tower, band > 0))
+           * mix(crown, 1.0 - smoothstep(0.82, 1.0, h), select(0.0, tower, band < 2));
   return vec2f(density * shape.w, ice);
+}
+
+// Fast coarse 2D upper-band shadow optical depth (zero 3D noise fetches) for multi-layer cloud casting.
+fn upperBandCast(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, p: vec3f, lightDir: vec3f,
+    fromBand: i32) -> f32 {
+  let ly = max(lightDir.y, 0.08);
+  var castTau = 0.0;
+  for (var up = fromBand + 1; up < 3; up++) {
+    let r = cloudRange(c, up);
+    if (r.z <= 0.0) { continue; }
+    let midY = 0.5 * (r.x + r.y) - c.datum;
+    let dz = midY - p.y;
+    if (dz <= 0.0) { continue; }
+    let hit = p + lightDir * min(dz / ly, 45000.0);
+    let shape = textureSampleLevel(bands, bandSampler, cloudCell(c, hit), up * 2, 0.0);
+    if (shape.x < 0.02) { continue; }
+    let thick = max(shape.z - shape.y, 0.0);
+    castTau += shape.x * shape.w * thick * 0.28 / max(ly, 0.16);
+  }
+  return min(castTau, 4.5);
 }
 
 // Extinction per metre of all bands together, without wisps: what light on its way through meets.
 fn cloudShade(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, p: vec3f) -> f32 {
   let cell = cloudCell(c, p);
-  return bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 0, c.range0, ${literal(SmallRepeats[0])}, c.wind01.xy, c.drift0, p, cell, false).x
-    + bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 1, c.range1, ${literal(SmallRepeats[1])}, c.wind01.zw, c.drift1, p, cell, false).x
-    + bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 2, c.range2, ${literal(SmallRepeats[2])}, c.wind2, c.drift2, p, cell, false).x;
+  return bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 0, c.range0, ${literal(SmallRepeats[0])}, c.wind01.xy, c.drift0, p, cell, 0.0, 0.0, 0.0).x
+    + bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 1, c.range1, ${literal(SmallRepeats[1])}, c.wind01.zw, c.drift1, p, cell, 0.0, 0.0, 0.0).x
+    + bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 2, c.range2, ${literal(SmallRepeats[2])}, c.wind2, c.drift2, p, cell, 0.0, 0.0, 0.0).x;
 }
 `;

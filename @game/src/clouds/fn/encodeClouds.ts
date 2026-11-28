@@ -28,7 +28,12 @@ export function encodeClouds(field: CloudField) {
       // Heaped low cloud is as heaped as the column's updrafts make it; the genus alone would switch, not grow.
       layers[form + i * 4 + 1] = band === 0 && billow >= 0.5 ? Math.max(0.5, billow * (0.55 + 0.45 * field.heaping[i])) : billow;
       layers[form + i * 4 + 2] = breadth;
-      layers[form + i * 4 + 3] = streak * source.ice[i];
+      // Band 0 has streak = 0 for all low-cloud genera; reuse form.w on Band 0 to carry normalized local precipitation
+      // intensity (rain + snow mm/h) so the volumetric raymarcher draws visible rain/virga curtains under storm cores!
+      const precipMmH = (field.rain[i] + field.snow[i]) * 3600;
+      layers[form + i * 4 + 3] = band === 0
+        ? Math.min(1, Math.sqrt(Math.max(0, precipMmH) / 14))
+        : streak * source.ice[i];
     }
   }
   return layers;
