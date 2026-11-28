@@ -12,6 +12,8 @@ export interface FogInputs {
   hurricaneWind?: number;  // 0..1 hurricane eyewall spray fury
   airHaze: number;         // atmospheric haze optical depth
   sunY: number;            // sin(solar elevation)
+  activeLightY?: number;   // sin(active primary celestial light elevation: Sun by day, Moon by night)
+  activeLightLum?: number; // linear luminance of active directional light (gates lunar god-rays cleanly)
   cloudCover: number;      // 0..1 overhead cloud cover
   seaLevel: number;        // world Y of sea level (m)
   groundY: number | null;  // world Y of ground under eye (m)
@@ -100,7 +102,9 @@ export function computeFogState(input: FogInputs): FogState {
 
   const altAtten = smooth(11500, 4500, input.eyeAltAboveSea);
   const finalValley = valleySigma * altAtten;
-  const lightUp = smooth(-0.04, 0.02, input.sunY);
+  const lightY = input.activeLightY ?? input.sunY;
+  const lightPower = input.activeLightLum === undefined ? 1 : smooth(0.01, 0.06, input.activeLightLum);
+  const lightUp = smooth(-0.04, 0.02, lightY) * lightPower;
   const finalAir = airSigma * altAtten * lightUp;
   const active = (finalValley + finalAir) > 1e-6;
 

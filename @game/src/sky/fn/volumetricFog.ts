@@ -23,6 +23,7 @@ fn volumetricFog(
   fogDrift: vec4f,
   fogTint: vec4f,
   sunDir: vec3f,
+  skySunY: f32,
   sunLight: vec3f,
   skyAmbient: vec3f,
   skySide: vec3f,
@@ -40,6 +41,9 @@ fn volumetricFog(
   shadowSq1: vec4f,
   shadowSq2: vec4f,
   shadowSq3: vec4f,
+  shadowRay1: vec4f,
+  shadowRay2: vec4f,
+  shadowRay3: vec4f,
   cloudMap0: texture_2d<f32>,
   cloudMap1: texture_2d<f32>,
   cloudSamp: sampler,
@@ -68,17 +72,22 @@ fn volumetricFog(
   let dBrd = max(0.02, 1.0676 - 0.52 * cosSun);
   let phaseFwd = 0.0383245 / (dFwd * sqrt(dFwd));
   let phaseBrd = 0.0741985 / (dBrd * sqrt(dBrd));
-  let miePhase = min(mix(phaseBrd, phaseFwd, 0.65), 1.95);
+  let miePhase = min(mix(phaseBrd, phaseFwd, 0.65), 1.45);
 
   let sunLuma = sunLight.r + sunLight.g + sunLight.b;
-  let sunActive = sunDir.y > -0.02 && sunLuma > 0.002;
+  let directFactor = smoothstep(-0.02, 0.03, sunDir.y) * smoothstep(0.002, 0.04, sunLuma);
+  let sunActive = directFactor > 0.005;
   let hasValley = valleySigma > 1e-6;
   if (!hasValley && !sunActive) { return vec4f(0.0, 0.0, 0.0, 1.0); }
 
-  let directCol = sunLight * (miePhase * 1.90) * fogTint.rgb;
+  // Calibrated Mie gain: full daytime sunbeams + delicate silver-blue lunar mist under Full Moon (never whiteout!).
+  let dayShare = smoothstep(-0.02, 0.08, skySunY);
+  let directGain = mix(0.28, 0.82, dayShare);
+  let directCol = sunLight * (miePhase * directGain) * fogTint.rgb;
   let horizSky = mix(skyAnti, skySide, cosSun * 0.5 + 0.5);
-  let flashGlow = vec3f(0.68, 0.84, 1.35) * fogTint.w;
-  let ambCol = (mix(horizSky, skyAmbient, 0.42) * 0.24 + flashGlow) * fogTint.rgb + auroraUnder.rgb * (auroraUnder.w * 0.035);
+  let flashGlow = vec3f(0.68, 0.84, 1.35) * (fogTint.w * 0.35);
+  // Radiance-matched ambient (E / pi = 0.31831) so dense overcast/twilight fog seamlessly converges to airVeil.
+  let ambCol = (mix(horizSky, skyAmbient, 0.48) * 0.31831 + flashGlow) * fogTint.rgb + auroraUnder.rgb * (auroraUnder.w * 0.035);
   let inv2R = select(0.0, 0.5 / sphereRadius, sphereRadius > 1000.0);
   let dirHorizSq = dot(direction.xz, direction.xz) * inv2R;
   let useClouds = cloudPlace1.z > 0.0 && sunDir.y > 0.01;
@@ -134,26 +143,36 @@ fn volumetricFog(
 
     var vis = 1.0;
     if (sunActive) {
-      let in1 = pScr.x >= shadowSq1.x && pScr.x <= shadowSq1.z && pScr.z >= shadowSq1.y && pScr.z <= shadowSq1.w;
-      let in2 = !in1 && pScr.x >= shadowSq2.x && pScr.x <= shadowSq2.z && pScr.z >= shadowSq2.y && pScr.z <= shadowSq2.w;
-      let in3 = !in1 && !in2 && pScr.x >= shadowSq3.x && pScr.x <= shadowSq3.z && pScr.z >= shadowSq3.y && pScr.z <= shadowSq3.w;
-      if (in1) {
+      // Evaluate overlapping shadow cascades independently with ray-exit answered offset (matching sunlit.ts),
+      // so distant mountains rendered in coarse cascades properly shadow foreground valley fog!
+      var answered = 0.0;
+      if (pScr.x >= shadowSq1.x && pScr.x <= shadowSq1.z && pScr.z >= shadowSq1.y && pScr.z <= shadowSq1.w) {
         let clip = sBase1 + sStep1 * t;
         let uvS = vec2f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
         if (all(uvS > vec2f(0.02)) && all(uvS < vec2f(0.98)) && clip.z > 0.0 && clip.z < 1.0) {
           vis *= textureSampleCompareLevel(shadowMap1, shadowCmp, uvS, clip.z);
+          let outX = select((shadowSq1.x - pScr.x) / min(shadowRay1.x, -1e-4), (shadowSq1.z - pScr.x) / max(shadowRay1.x, 1e-4), shadowRay1.x >= 0.0);
+          let outZ = select((shadowSq1.y - pScr.z) / min(shadowRay1.z, -1e-4), (shadowSq1.w - pScr.z) / max(shadowRay1.z, 1e-4), shadowRay1.z >= 0.0);
+          answered = max(answered, min(outX, outZ));
         }
-      } else if (in2) {
+      }
+      if (vis > 0.01 && pScr.x >= shadowSq2.x && pScr.x <= shadowSq2.z && pScr.z >= shadowSq2.y && pScr.z <= shadowSq2.w) {
         let clip = sBase2 + sStep2 * t;
         let uvS = vec2f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
-        if (all(uvS > vec2f(0.02)) && all(uvS < vec2f(0.98)) && clip.z > 0.0 && clip.z < 1.0) {
-          vis *= textureSampleCompareLevel(shadowMap2, shadowCmp, uvS, clip.z);
+        let d2 = clip.z + answered * shadowRay2.w;
+        if (all(uvS > vec2f(0.02)) && all(uvS < vec2f(0.98)) && d2 > 0.0 && d2 < 1.0) {
+          vis *= textureSampleCompareLevel(shadowMap2, shadowCmp, uvS, d2);
+          let outX = select((shadowSq2.x - pScr.x) / min(shadowRay2.x, -1e-4), (shadowSq2.z - pScr.x) / max(shadowRay2.x, 1e-4), shadowRay2.x >= 0.0);
+          let outZ = select((shadowSq2.y - pScr.z) / min(shadowRay2.z, -1e-4), (shadowSq2.w - pScr.z) / max(shadowRay2.z, 1e-4), shadowRay2.z >= 0.0);
+          answered = max(answered, min(outX, outZ));
         }
-      } else if (in3) {
+      }
+      if (vis > 0.01 && pScr.x >= shadowSq3.x && pScr.x <= shadowSq3.z && pScr.z >= shadowSq3.y && pScr.z <= shadowSq3.w) {
         let clip = sBase3 + sStep3 * t;
         let uvS = vec2f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
-        if (all(uvS > vec2f(0.02)) && all(uvS < vec2f(0.98)) && clip.z > 0.0 && clip.z < 1.0) {
-          vis *= textureSampleCompareLevel(shadowMap3, shadowCmp, uvS, clip.z);
+        let d3 = clip.z + answered * shadowRay3.w;
+        if (all(uvS > vec2f(0.02)) && all(uvS < vec2f(0.98)) && d3 > 0.0 && d3 < 1.0) {
+          vis *= textureSampleCompareLevel(shadowMap3, shadowCmp, uvS, d3);
         }
       }
       if (useClouds && vis > 0.01) {
@@ -175,9 +194,10 @@ fn volumetricFog(
 
     let stepExt = exp(-sigmaValley * dt);
     let valleyScat = 1.0 - stepExt;
-    let airShaft = (1.0 - exp(-sigmaAir * dt)) * vis;
+    let airShaft = (1.0 - exp(-sigmaAir * dt)) * (vis * directFactor);
     let skySoft = select(1.0, 1.0 - smoothstep(marchEnd * 0.55, marchEnd, t), isSky);
-    let valleyLit = ambCol * (0.58 + 0.42 * vis) + directCol * vis;
+    let skyOpen = mix(1.0, 0.78 + 0.22 * vis, directFactor);
+    let valleyLit = ambCol * skyOpen + directCol * (vis * directFactor);
     let stepIn = valleyLit * valleyScat + directCol * (airShaft * 0.85);
     inScatter += transmittance * stepIn * skySoft;
     transmittance *= mix(1.0, stepExt, skySoft);

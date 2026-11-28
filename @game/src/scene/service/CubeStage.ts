@@ -401,6 +401,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       const supernumerary = Math.max(0, Math.min(1, (12 - effectiveRain) / 11.5)) * (0.45 + 0.55 * (1 - hurricaneWind));
       const rainbow: readonly [number, number, number, number] = [rainbowStrength, supernumerary, 1, 0];
 
+      const activeLightLum = 0.2126 * sky.sunLight.value.r + 0.7152 * sky.sunLight.value.g + 0.0722 * sky.sunLight.value.b;
       const fogState = computeFogState({
         temperatureC: w?.temperature ?? 15,
         humidity: w?.humidity ?? 0.55,
@@ -412,6 +413,8 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
         hurricaneWind,
         airHaze: daylight.air?.haze.haze ?? 0.08,
         sunY,
+        activeLightY: sky.sunDirection.value.y,
+        activeLightLum,
         cloudCover: overhead[0],
         seaLevel: airSeaLevel,
         groundY: ground,

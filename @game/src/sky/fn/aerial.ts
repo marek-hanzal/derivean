@@ -41,10 +41,13 @@ function bandMean(start: Float, within: Float, from: Float, to: Float, top: Floa
   return select(level, within, inside);
 }
 
-// What the sky sends from a direction to something `range` metres off: the clear sky's radiance, or near the eye
-// under cloud that cloud's grey.
+// What the sky sends from a direction to something `range` metres off: the clear sky's radiance, or under cloud
+// that cloud's overcast veil (keeping a smooth distant overcast floor so far mountains never revert to bright blue
+// behind dark storm clouds, matching CloudPass's skyDirCol).
 export function airLight(sky: SkyNodes, direction: Vec3, range: Float) {
-  return mix(sampleSkyLut(sky, direction), sky.airVeil.xyz, sky.airVeil.w.mul(smoothstep(VeilReach[0], VeilReach[1], range).oneMinus()));
+  const veil = sky.airVeil.w;
+  const veilWeight = max(veil.mul(smoothstep(VeilReach[0], VeilReach[1], range).oneMinus()), veil.mul(veil).mul(0.85));
+  return mix(sampleSkyLut(sky, direction), sky.airVeil.xyz, veilWeight);
 }
 
 // Aerial perspective: what distance does to a colour seen through the air. Light is lost along the way and the
