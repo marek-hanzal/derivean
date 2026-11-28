@@ -85,7 +85,8 @@ export function createCloudPass(
   const aoSize = uniform(new Vector2(1, 1));
   const aoTexel = uniform(new Vector2(1, 1));
   const sunScreen = uniform(new Vector4(0.5, 0.5, -1, 0));
-  const ocularState = uniform(new Vector4(0, 0, 0.5, 0.5));
+  const ocularState = uniform(new Vector4(0, 0, 0, 0));
+  const bleachSpots = Array.from({ length: 6 }, () => uniform(new Vector4(0.5, 0.5, 0, 0)));
   const viewAspect = uniform(1);
   const overSpread = uniform(1 / Math.log2(1000));
   const camRight = uniform(new Vector3(1, 0, 0));
@@ -376,6 +377,12 @@ export function createCloudPass(
       fullSize,
       sunScreen,
       ocularState,
+      bleach0: bleachSpots[0],
+      bleach1: bleachSpots[1],
+      bleach2: bleachSpots[2],
+      bleach3: bleachSpots[3],
+      bleach4: bleachSpots[4],
+      bleach5: bleachSpots[5],
       sunColor: sky.sunDisc,
       aspect: viewAspect,
       hasClouds: float(withClouds ? 1 : 0),
@@ -476,9 +483,7 @@ export function createCloudPass(
   let uwSunInit = false;
   let uwRayGain = 1;
   let ocularSquint = 0;
-  let ocularBleach = 0;
-  let ocularBleachX = 0.5;
-  let ocularBleachY = 0.5;
+  const retinaPool = Array.from({ length: 6 }, () => ({ x: 0.5, y: 0.5, strength: 0, age: 0 }));
   const uwTargetCol = new Vector3();
 
   function draw(renderer: WebGPURenderer, material: NodeMaterial, target: RenderTarget | null) {
@@ -531,7 +536,7 @@ export function createCloudPass(
         lightningFlash?: number;
         cloudFlashPos?: readonly [number, number, number, number];
         rainbow?: readonly [number, number, number, number];
-        sunStare?: number;
+        sunOpen?: number;
       },
     ) {
       near.value = camera.near;
@@ -638,35 +643,70 @@ export function createCloudPass(
         sunScreen.value.set(0.5, 0.5, -1, 0);
       }
 
-      // Physiological eyelid squint + retinal photobleaching afterimage when staring into a bright high Sun.
-      // Low red sunrises/sunsets (sunDir.y <= 0.10), heavy clouds, eclipses, caves, and plain mode stay comfortable.
-      const stareRaw = fog?.sunStare ?? 0;
-      const highSunGate = Math.min(1, Math.max(0, (sunDir.y - 0.10) / 0.18));
-      const directGate = Math.min(1, Math.max(0, (cosForward - 0.90) / 0.085));
-      const lumGate = Math.min(1, Math.max(0, (sunLum - 0.55) / 0.85));
+      // Physiological eyelid squint + 6-spot multi-dot retinal photobleaching pool when staring into a bright high Sun.
+      // Low red sunrises/sunsets (sunDir.y <= 0.08), heavy clouds, eclipses, caves, and plain mode stay comfortable.
+      const sunOpen = fog?.sunOpen ?? 0;
+      const highSunGate = Math.min(1, Math.max(0, (sunDir.y - 0.08) / 0.14));
+      const directGate = Math.min(1, Math.max(0, (cosForward - 0.86) / 0.11));
+      const lumGate = Math.min(1, Math.max(0, (sunLum - 0.35) / 0.65));
       const stareDrive = deepSubmerged || sky.plain.value > 0.5
         ? 0
-        : Math.min(1, stareRaw * 1.25) * highSunGate * directGate * lumGate;
-      const squintTarget = stareDrive;
-      const squintRate = squintTarget > ocularSquint ? (1 / 0.55) : (1 / 0.35);
-      ocularSquint += (squintTarget - ocularSquint) * (1 - Math.exp(-stepDt * squintRate));
+        : sunOpen * highSunGate * directGate * lumGate;
+      const squintRate = stareDrive > ocularSquint ? (1 / 0.45) : (1 / 0.32);
+      ocularSquint += (stareDrive - ocularSquint) * (1 - Math.exp(-stepDt * squintRate));
       if (ocularSquint < 1e-4) ocularSquint = 0;
 
-      if (stareDrive > 0.12) {
-        const bleachTarget = Math.min(0.85, stareDrive * 0.92);
-        if (bleachTarget > ocularBleach) {
-          ocularBleach += (bleachTarget - ocularBleach) * (1 - Math.exp(-stepDt / 1.45));
+      // Stamp & charge independent retinal spots so repeated glances across the Sun accumulate multiple floating dots!
+      const sx = sunScreen.value.x;
+      const sy = sunScreen.value.y;
+      const sunOnRetina = stareDrive > 0.16 && sx > 0.06 && sx < 0.94 && sy > 0.06 && sy < 0.94;
+      let activeIdx = -1;
+      if (sunOnRetina) {
+        let bestDist = 0.055;
+        for (let i = 0; i < retinaPool.length; i++) {
+          const sp = retinaPool[i];
+          if (sp.strength <= 0.04) continue;
+          const d = Math.hypot((sp.x - sx) * camera.aspect, sp.y - sy);
+          if (d < bestDist) {
+            bestDist = d;
+            activeIdx = i;
+          }
         }
-        const sx = Math.max(0.22, Math.min(0.78, sunScreen.value.x));
-        const sy = Math.max(0.22, Math.min(0.78, sunScreen.value.y));
-        const track = 1 - Math.exp(-stepDt * 6.0);
-        ocularBleachX += (sx - ocularBleachX) * track;
-        ocularBleachY += (sy - ocularBleachY) * track;
-      } else {
-        ocularBleach *= Math.exp(-stepDt / 5.2);
-        if (ocularBleach < 0.002) ocularBleach = 0;
+        if (activeIdx < 0) {
+          let weakest = Infinity;
+          for (let i = 0; i < retinaPool.length; i++) {
+            if (retinaPool[i].strength < weakest) {
+              weakest = retinaPool[i].strength;
+              activeIdx = i;
+            }
+          }
+          retinaPool[activeIdx].x = sx;
+          retinaPool[activeIdx].y = sy;
+          retinaPool[activeIdx].strength = 0;
+          retinaPool[activeIdx].age = 0;
+        }
       }
-      ocularState.value.set(ocularSquint, ocularBleach, ocularBleachX, ocularBleachY);
+      let maxBleach = 0;
+      for (let i = 0; i < retinaPool.length; i++) {
+        const sp = retinaPool[i];
+        if (i === activeIdx) {
+          const target = Math.min(0.95, stareDrive * 0.98);
+          if (target > sp.strength) {
+            sp.strength += (target - sp.strength) * (1 - Math.exp(-stepDt / 0.65));
+          }
+          sp.age = Math.max(0, sp.age - stepDt * 2.5);
+        } else if (sp.strength > 0) {
+          sp.strength *= Math.exp(-stepDt / 7.2);
+          sp.age += stepDt;
+          if (sp.strength < 0.003) {
+            sp.strength = 0;
+            sp.age = 0;
+          }
+        }
+        if (sp.strength > maxBleach) maxBleach = sp.strength;
+        bleachSpots[i].value.set(sp.x, sp.y, sp.strength, sp.age);
+      }
+      ocularState.value.set(ocularSquint, maxBleach, 0, 0);
 
       // Extract shared half-res linear depth ONCE, then run half-res GTAO + 1-bounce SSGI and bilateral denoise.
       draw(renderer, depthDownPass, depthHalf);

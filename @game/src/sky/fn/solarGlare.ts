@@ -3,11 +3,13 @@ import { wgslFn } from "three/tsl";
 // Physically-based human ocular response to solar luminance (Spencer et al. 1995 / Ritschel et al. 2009):
 // - Circular core bloom, Stiles-Holladay veiling glare, non-harmonic ciliary micro-fibres, and chromatic lenticular halo.
 // - Depth-, cloud-, and fog-occluded 5-tap Vogel-disk visibility probe over the 0.53° solar disc.
-// - Physiological high-Sun staring response: progressive blinding whiteout veil, soft upper/lower eyelid squint vignette
-//   with vertical eyelash diffraction shimmer, and a fading complementary retinal afterimage (photobleaching scotoma)
-//   that persists on the retina for several seconds after looking away.
+// - Physiological high-Sun staring response: progressive blinding whiteout veil, anatomical upper/lower eyelid squint
+//   (applied AFTER glare so eyelids physically shadow the top/bottom of vision) with vertical eyelash diffraction, and
+//   a 6-spot multi-dot retinal photobleaching pool with "flight of colors" decay so repeated glances leave multiple
+//   independent floating afterimage dots on the retina.
 // sunScreen:   xy = sun UV [0..1], z = cos(angle to camForward), w = glareStrength (0 at night/eclipse/plain).
-// ocularState: x = squint [0..1], y = retinal bleach [0..0.85], zw = retinal afterimage UV [0..1].
+// ocularState: x = squint [0..1], y = max retinal bleach across pool [0..1], zw = unused.
+// bleach0..5:  xy = retinal UV [0..1], z = strength [0..1], w = age in seconds.
 export const solarGlareNode = wgslFn(`
 fn solarGlare(
   baseColor: vec3f,
@@ -19,6 +21,12 @@ fn solarGlare(
   fullSize: vec2f,
   sunScreen: vec4f,
   ocularState: vec4f,
+  bleach0: vec4f,
+  bleach1: vec4f,
+  bleach2: vec4f,
+  bleach3: vec4f,
+  bleach4: vec4f,
+  bleach5: vec4f,
   sunColor: vec3f,
   aspect: f32,
   hasClouds: f32,
@@ -44,8 +52,6 @@ fn solarGlare(
 
     if (edgeFade > 0.001 && (rSun <= 1.25 || needSquint)) {
       // 5-tap Gaussian-weighted Vogel-disk visibility test over the 0.53° solar disc (uniform across screen -> L1 hit).
-      // Samples terrain depth AND cloud transmittance AT the Sun's disc (never at the current pixel!), so clouds passing
-      // in front of the Sun smoothly dim the glare while foreground clouds elsewhere never carve holes in the halo.
       let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
       let probeCenter = clamp(sunScreen.xy, vec2f(0.003), vec2f(0.997));
       let discStep = vec2f(0.009 / max(aspect, 0.5), 0.009);
@@ -109,41 +115,62 @@ fn solarGlare(
 
         if (squintVis > 0.002) {
           // 5. Progressive blinding whiteout veil when staring directly into a high unoccluded Sun.
-          let dazzle = (exp(-rSun * 4.0) * 1.85 + exp(-rSun * 1.35) * 0.42) * squintVis * glareScale;
-          // 6. Vertical eyelash diffraction shimmer (horizontal eyelashes diffract point sunlight vertically).
-          let lashX = exp(-pow(delta.x / 0.024, 2.0));
-          let lashY = exp(-abs(delta.y) * 5.0) * smoothstep(0.01, 0.05, abs(delta.y));
-          let lashFibre = 0.65 + 0.35 * sin(delta.x * 260.0 + delta.y * 18.0);
-          let lashes = lashX * lashY * lashFibre * 0.44 * squintVis * glareScale;
+          let dazzle = (exp(-rSun * 3.6) * 2.1 + exp(-rSun * 1.25) * 0.48) * squintVis * glareScale;
+          // 6. Vertical eyelash diffraction streaks (horizontal eyelashes diffract point sunlight vertically!).
+          let lashX = exp(-pow(delta.x / 0.022, 2.0));
+          let lashY = exp(-abs(delta.y) * 4.2) * smoothstep(0.008, 0.045, abs(delta.y));
+          let lashFibre = 0.55 + 0.45 * sin(delta.x * 290.0 + delta.y * 14.0);
+          let lashes = lashX * lashY * lashFibre * 0.68 * squintVis * glareScale;
           glareRgb += tint * (dazzle + lashes);
-
-          // 7. Soft anatomical upper & lower eyelid squint vignette (silky curved peripheral narrowing).
-          let dyEdge = abs(at.y - 0.5) * 2.0;
-          let arch = dyEdge + 0.14 * pow((at.x - 0.5) * 2.0, 2.0);
-          let lidMask = smoothstep(0.64 - 0.24 * squintVis, 1.04 - 0.16 * squintVis, arch);
-          color *= 1.0 - lidMask * squintVis * 0.72;
         }
 
         color += glareRgb;
+
+        if (squintVis > 0.002) {
+          // 7. Anatomical upper & lower squinting eyelids (applied AFTER glare so lids physically occlude both scene
+          //    and corneal glare at top/bottom, with a subtle warm dark-amber backlit skin-scatter edge!).
+          let dyEdge = abs(at.y - 0.5) * 2.0;
+          let arch = dyEdge + 0.18 * pow((at.x - 0.5) * 2.0, 2.0);
+          let innerEdge = mix(0.86, 0.28, squintVis);
+          let outerEdge = mix(1.06, 0.78, squintVis);
+          let lidMask = smoothstep(innerEdge, outerEdge, arch);
+          let lidDark = 1.0 - lidMask * (0.35 + 0.60 * squintVis);
+          let backlitEdge = lidMask * (1.0 - lidMask) * 4.0 * squintVis;
+          color = color * lidDark + vec3f(0.055, 0.016, 0.006) * backlitEdge * glareScale;
+        }
       }
     }
   }
 
-  // 8. Fading complementary retinal afterimage (photobleaching scotoma): hidden inside the active blinding core,
-  //    then floats fixed on the retina for several seconds after looking away as cone photopigment regenerates.
+  // 8. Multi-spot retinal photobleaching afterimages (6 independent dots, "flight of colors" recovery):
+  //    Each glance at the bright Sun stamps an independent spot on your retina that floats with your gaze and
+  //    evolves from dark violet-magenta + cyan rim -> indigo-teal -> faint dark green over ~7 seconds!
   if (hasBleach) {
-    let afterVis = ocularState.y * (1.0 - 0.85 * squintVis) * smoothstep(0.03, 0.14, rSun);
-    let rRet = length(vec2f((at.x - ocularState.z) * aspect, at.y - ocularState.w));
-    if (afterVis > 0.002 && rRet < 0.14) {
-      let coreBleach = exp(-pow(rRet / 0.026, 2.0));
-      let ringBleach = exp(-pow((rRet - 0.038) / 0.015, 2.0));
-      let atten = 1.0 - coreBleach * afterVis * 0.58;
-      let compTint = mix(vec3f(1.0), vec3f(0.84, 0.72, 1.12), coreBleach * afterVis * 0.65);
-      let ringTint = mix(vec3f(1.0), vec3f(0.76, 1.06, 1.04), ringBleach * afterVis * 0.35);
-      color = color * atten * compTint * ringTint;
-      // Subtle complementary dark-adaptation glow ("eigengrau") so the spot stays visible even on shadowed ground.
-      color += vec3f(0.016, 0.007, 0.028) * coreBleach * afterVis + vec3f(0.005, 0.018, 0.017) * ringBleach * afterVis;
+    var spots = array<vec4f, 6>(bleach0, bleach1, bleach2, bleach3, bleach4, bleach5);
+    var totalAtten = 1.0;
+    var totalTint = vec3f(1.0);
+    var eigenGlow = vec3f(0.0);
+    let sunMask = smoothstep(0.025, 0.11, rSun);
+    for (var k = 0; k < 6; k++) {
+      let sp = spots[k];
+      if (sp.z <= 0.003) { continue; }
+      let rRet = length(vec2f((at.x - sp.x) * aspect, at.y - sp.y));
+      if (rRet >= 0.13) { continue; }
+      let spotVis = sp.z * (1.0 - 0.65 * squintVis) * sunMask;
+      if (spotVis <= 0.002) { continue; }
+      let agePhase = clamp(sp.w / 4.5, 0.0, 1.0);
+      let coreBleach = exp(-pow(rRet / 0.024, 2.0));
+      let ringBleach = exp(-pow((rRet - 0.036) / 0.014, 2.0));
+      // Flight of colors: fresh violet-magenta core -> mid indigo-teal -> late dark emerald-slate.
+      let coreHue = mix(vec3f(0.76, 0.56, 1.18), vec3f(0.62, 0.96, 0.90), agePhase);
+      let ringHue = mix(vec3f(0.68, 1.14, 1.12), vec3f(0.78, 1.08, 0.82), agePhase);
+      let eigenCore = mix(vec3f(0.024, 0.008, 0.040), vec3f(0.006, 0.022, 0.018), agePhase);
+      let eigenRing = mix(vec3f(0.006, 0.026, 0.024), vec3f(0.005, 0.016, 0.010), agePhase);
+      totalAtten *= 1.0 - coreBleach * spotVis * 0.72;
+      totalTint *= mix(vec3f(1.0), coreHue, coreBleach * spotVis * 0.78) * mix(vec3f(1.0), ringHue, ringBleach * spotVis * 0.45);
+      eigenGlow += eigenCore * (coreBleach * spotVis) + eigenRing * (ringBleach * spotVis);
     }
+    color = color * max(totalAtten, 0.18) * totalTint + eigenGlow;
   }
 
   return color;
