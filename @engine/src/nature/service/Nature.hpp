@@ -1,8 +1,10 @@
 #pragma once
 
-#include "nature/type/TileRequests.hpp"
-#include "simulation/type/World.hpp"
+#include "core/service/Workers.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "sphere/type/SphereWorld.hpp"
 
+#include <cstdint>
 #include <optional>
 
 namespace derivean {
@@ -10,29 +12,27 @@ namespace derivean {
 struct NatureOptions {
     uint64_t seed{42};
     double age{4.6e9};      // yr
-    unsigned threads{};     // 0 lets each pool size itself
+    unsigned threads{};     // 0 sizes the worker pool from the machine
+    int icoLevel{6};        // icosahedral Voronoi level (L6 = 40,962 cells, ~110 km physical resolution)
+    int spectralT{42};      // triangular spherical-harmonic truncation for global air
 };
 
-// The simulated world as the engine holds it. The engine's own short tasks (voxel columns, far
-// terrain, collider shapes) run on `crew`, never on the simulation's pool: a task there cannot be
-// interrupted, so the chunk under the player would wait for a tile build that takes seconds,
-// whatever its priority. Two pools the size of the machine share its cores by the scheduler
-// instead, and the thread that advances the game is favoured over both (threads/type/Threads.hpp).
-// The atmosphere steps on `air`: a calendar far ahead of it owes hours of stepping, which must not
-// push in front of the crew's work.
-struct Nature {
+// The simulated sphere-first planet as the engine holds it.
+// `planetSnapshot` is an immutable copy-on-write snapshot captured by value by worker tasks on `crew`
+// and by libuv `ChartWork`, guaranteeing 100% lock-free, race-free concurrent reads even when
+// `sphere.planet` advances continuously on the game thread via `advanceSphereWorld`.
+class Nature {
+public:
     explicit Nature(NatureOptions options);
-    // Join the engine pools before releasing the World they use. The World stops its own pool
-    // before destroying the atlas and aquifers.
     ~Nature();
     Nature(const Nature&) = delete;
     Nature& operator=(const Nature&) = delete;
 
-    sim::World world;
+    void publishPlanetSnapshot();
+
+    sim::SphereWorld sphere;
+    std::shared_ptr<const sim::SpherePlanet> planetSnapshot;
     std::optional<sim::Workers> crew;
-    std::optional<sim::Workers> air;
-    unsigned startThreads{};   // of the pool the first weather spins up on (nature/type/Weather.hpp)
-    TileRequests tiles;
 };
 
 } // namespace derivean

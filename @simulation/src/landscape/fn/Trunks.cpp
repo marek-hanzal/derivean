@@ -3,7 +3,6 @@
 #include "core/service/Workers.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "landscape/fn/Process.hpp"
-#include "landscape/fn/StreamPower.hpp"
 #include "landscape/fn/TrunkFlow.hpp"
 #include "planet/fn/Sample.hpp"
 
@@ -148,7 +147,7 @@ Trunks routeTrunks(const Setting& setting, Workers* workers) {
             if (to > 7 || routing.sea[cell]) continue;
             const float floor = std::max(out.ground[trunkNeighbour(cell, to)], sea);
             if (out.ground[cell] <= floor) continue;
-            const float f = TrunkErodibility * quality[cell] * streamPower(out.discharge[cell]) * float(dt) / float(Trunks::Cell * NeighborReach[to]);
+            const float f = TrunkErodibility * quality[cell] * std::pow(out.discharge[cell], float(StreamExponent)) * float(dt) / float(Trunks::Cell * NeighborReach[to]);
             const float lowered = floor + (out.ground[cell] - floor) / (1 + f);
             cut[cell] = out.ground[cell] - lowered;
             out.ground[cell] = lowered;

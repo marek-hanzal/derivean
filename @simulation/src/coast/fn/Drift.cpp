@@ -3,7 +3,6 @@
 #include "coast/fn/Coast.hpp"
 
 #include "chronology/type/Calendar.hpp"
-#include "core/fn/Power.hpp"
 
 #include <utility>
 
@@ -83,7 +82,7 @@ struct Sweep {
     // surf zone of its breakers, out to where the shoreface lies at closure depth under them.
     float capacityOf(float energy) const {
         const float wide = std::max(float(domain.cell), shorefaceReach(Sand, Closure * surge));
-        return DriftRate * fiveQuarterPower(energy) * years / (wide * float(domain.cell));
+        return DriftRate * std::pow(energy, 1.25f) * years / (wide * float(domain.cell));
     }
 
     // Loose ground ahead that stands over the reach of the swash is undercut at the rate of wave

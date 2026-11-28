@@ -4,7 +4,6 @@
 #include "aeolian/fn/Regime.hpp"
 #include "climate/constant/Moisture.hpp"
 #include "climate/type/Climate.hpp"
-#include "core/fn/Magnitude.hpp"
 #include "planet/type/Planet.hpp"
 
 namespace derivean::sim {
@@ -56,7 +55,7 @@ template <typename Of> double gusty(double speed, double spread, Of of) {
         for (int a = -Reach; a <= Reach; ++a) {
             const double share = std::exp(-0.125 * (a * a + b * b));
             all += share;
-            total += share * of(magnitude(speed + 0.5 * spread * a, 0.5 * spread * b));
+            total += share * of(std::hypot(speed + 0.5 * spread * a, 0.5 * spread * b));
         }
     return total / all;
 }
@@ -165,7 +164,7 @@ void raiseHaze(Atmosphere& atmosphere, int begin, int end, std::array<double, Ha
         for (int x = 0; x < AirCells; ++x) {
             const size_t cell = atmosphere.ground.index(x, z);
             const double water = atmosphere.openWater.cells[cell], land = 1.0 - water;
-            const double speed = magnitude(atmosphere.windX.cells[cell], atmosphere.windZ.cells[cell]);
+            const double speed = std::hypot(atmosphere.windX.cells[cell], atmosphere.windZ.cells[cell]);
             const double sea = atmosphere.surfaceTemperature.cells[cell];
             std::array<double, HazeKinds> rate{};   // kg/m²/s of cell area
             if (water > 0 && sea > FrozenSea) {

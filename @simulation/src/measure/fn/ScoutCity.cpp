@@ -1,6 +1,5 @@
 #include "measure/fn/Scout.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "material/constant/Materials.hpp"
 #include "measure/constant/Angle.hpp"
@@ -75,7 +74,7 @@ std::vector<ScoutSite> findRockCities(const Mosaic& mosaic, const Planet& planet
                 if (here.thickness < CityThickness) continue;
                 // Dip from the height of the run's base a hundred metres to the east and to the south.
                 const SandstoneRun east = under(x + apart, z), south = under(x, z + apart);
-                const double dip = east.thickness > 0 && south.thickness > 0 ? magnitude(east.base - here.base, south.base - here.base) / (apart * mosaic.cell) : 1.0;
+                const double dip = east.thickness > 0 && south.thickness > 0 ? std::hypot(east.base - here.base, south.base - here.base) / (apart * mosaic.cell) : 1.0;
                 if (dip > CityDip) continue;
                 site.score = here.thickness / CityThickness - dip / CityDip - mosaic.cover.at(x, z) / 5.0;
                 site.reason = formatText("sandstone %.0f m thick from %.0f m below the rock surface, beds dipping %.1f deg, %.0f m of relief within 1 km, %.1f m of cover",

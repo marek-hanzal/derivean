@@ -16,8 +16,28 @@ void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece) {
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
 }
 
+// Physical brittle-ductile digging limit: rock deeper than `digFloor` below local ground cannot be dug.
+bool belowDigFloor(const Game& game, Cell point) {
+    const double lx = (point.x + 0.5) * double(VoxelSize);
+    const double ly = (point.y + 0.5) * double(VoxelSize);
+    const double lz = (point.z + 0.5) * double(VoxelSize);
+    const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
+    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
+    return (col.ground - ly) >= col.digFloor;
+}
+
 void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
-    auto changed = carve(game.world, center, radius, shape, &game.excavatedKg);
+    // Fast check at center: only invoke per-voxel digFloor guard when brush reaches near the brittle-ductile floor.
+    const double cx = (center.x + 0.5) * double(VoxelSize);
+    const double cy = (center.y + 0.5) * double(VoxelSize);
+    const double cz = (center.z + 0.5) * double(VoxelSize);
+    const sim::Vec3 cu = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
+    const sim::SphereTerrainColumn ccol = sim::sampleSphereTerrain(game.nature.sphere.planet, cu);
+    const double margin = double(radius) * double(VoxelSize) + 16.0;
+    const bool nearFloor = (ccol.ground - cy) + margin >= ccol.digFloor;
+    auto changed = nearFloor
+        ? carve(game.world, center, radius, shape, &game.excavatedKg, [&](Cell p) { return !belowDigFloor(game, p); })
+        : carve(game.world, center, radius, shape, &game.excavatedKg);
     if (changed.empty()) return;
     releaseSand(game.sand, game.world, changed);
     auto detached = collapse(game.world, changed);

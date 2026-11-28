@@ -1,7 +1,6 @@
 // 264 lines, kept whole: one plume, from its sources through the air to the ground and the snow.
 #include "atmosphere/fn/Kernels.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "core/service/Workers.hpp"
 
 #include <atomic>
@@ -82,7 +81,7 @@ void emit(Atmosphere& atmosphere, const AirSource& source, double seconds) {
         bool merged = false;
         for (size_t back = 0; back < 256 && back < plume.patches.size() && !merged; ++back) {
             AshPatch& patch = plume.patches[plume.patches.size() - 1 - back];
-            const double apart = magnitude(wrapDelta(landed.centre.x - patch.centre.x, PlanetSpan), wrapDelta(landed.centre.z - patch.centre.z, PlanetSpan));
+            const double apart = std::hypot(wrapDelta(landed.centre.x - patch.centre.x, PlanetSpan), wrapDelta(landed.centre.z - patch.centre.z, PlanetSpan));
             if (patch.source != landed.source || patch.grain != grain || apart > 0.25 * std::min(patch.spread, landed.spread)) continue;
             const double share = mass / (patch.mass + mass);
             patch.centre = patch.centre + Vec2{wrapDelta(landed.centre.x - patch.centre.x, PlanetSpan), wrapDelta(landed.centre.z - patch.centre.z, PlanetSpan)} * share;

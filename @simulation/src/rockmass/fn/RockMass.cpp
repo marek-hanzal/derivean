@@ -31,11 +31,8 @@ float distanceIn(uint64_t seed, const RockMass& mass, int set, int order, const 
     float spacing = joints.spacing;
     for (int k = 0; k < order; ++k) spacing *= OrderStep;
     const uint64_t base = hash(stream(seed, DomainStream) + 17, int64_t(mass.domain), set * JointOrders + order);
-    // Wider orders are broken through more completely: a zone runs on where single joints end. Each
-    // order leaves 0.45 of the unbroken share of the one below.
-    constexpr double Unbroken[JointOrders] = {1.0, 0.45, 0.45 * 0.45};
-    static_assert(JointOrders == 3);
-    const double through = 1.0 - (1.0 - joints.persistence) * Unbroken[order];
+    // Wider orders are broken through more completely: a zone runs on where single joints end.
+    const double through = 1.0 - (1.0 - joints.persistence) * std::pow(0.45, order);
     const int64_t nearest = int64_t(std::floor(frame.across / spacing));
     float best = 1e9f;
     for (int64_t plane = nearest - 1; plane <= nearest + 1; ++plane) {

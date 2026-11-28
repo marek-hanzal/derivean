@@ -1,8 +1,6 @@
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
-#include "core/fn/Magnitude.hpp"
 
-#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -89,36 +87,9 @@ uint64_t digest() {
     return d.state;
 }
 
-// Units in the last place between two finite values of one sign.
-int64_t ulps(double a, double b) { return std::llabs(int64_t(std::bit_cast<uint64_t>(a)) - int64_t(std::bit_cast<uint64_t>(b))); }
-int64_t ulps(float a, float b) { return std::llabs(int64_t(std::bit_cast<uint32_t>(a)) - int64_t(std::bit_cast<uint32_t>(b))); }
-
-// magnitude() against the correctly rounded hypot, over components of any sign from 1e-150 to 1e150
-// in double and over the whole range of normal floats. The three-component form is held against
-// hypot of a two-component hypot and the third, one ulp looser for the rounding of the inner one.
-void expectMagnitude() {
-    int64_t worst = 0, worstFloat = 0;
-    for (int i = 0; i < 1 << 16; ++i) {
-        const auto component = [&](int k, double low, double high) {
-            const double size = exact::exp2(argument(0x3a9, 8 * i + k, low, high));
-            return hash(0x3a9, i, k) & 1 ? -size : size;
-        };
-        const double a = component(0, -498, 498), b = component(1, -498, 498);
-        worst = std::max(worst, ulps(magnitude(a, b), exact::hypot(a, b)));
-        const double c = component(2, -498, 498), d = component(3, -498, 498), e = component(4, -498, 498);
-        worst = std::max(worst, ulps(magnitude(c, d, e), exact::hypot(exact::hypot(c, d), e)) - 1);
-        const float af = float(component(5, -126, 127)), bf = float(component(6, -126, 127));
-        worstFloat = std::max(worstFloat, ulps(magnitude(af, bf), exact::hypot(af, bf)));
-    }
-    std::printf("exact: magnitude within %lld ulp of hypot in double, %lld in float\n", (long long)worst, (long long)worstFloat);
-    expect(worst <= 1 && worstFloat <= 1, "magnitude within one ulp of the correctly rounded hypot");
-    expect(magnitude(3.0, 4.0) == 5.0 && magnitude(3.0f, 4.0f) == 5.0f && magnitude(2.0, 3.0, 6.0) == 7.0, "magnitude of whole lengths");
-}
-
 } // namespace
 
 void testExact() {
-    expectMagnitude();
     // Results that are exact numbers, so their correct rounding is the number itself.
     expect(exact::exp(0.0) == 1.0 && exact::exp(0.0f) == 1.0f, "exp(0) = 1");
     expect(exact::log(1.0) == 0.0 && exact::log(1.0f) == 0.0f, "log(1) = 0");

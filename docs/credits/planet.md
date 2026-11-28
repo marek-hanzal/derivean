@@ -8,8 +8,18 @@ Plate motion, crust growth at arcs and hotspots and the planet's history (`@simu
 
 ### Airy 1855: crust floating on the mantle
 Airy, G. B. (1855). On the computation of the effect of the attraction of mountain-masses, as disturbing the apparent astronomical latitude of stations in geodetic surveys. *Philosophical Transactions of the Royal Society of London* 145, 101. doi:10.1098/rstl.1855.0003
-- **Model:** Airy isostasy: felsic crust (2800 kg/m³) floating on the mantle (3300 kg/m³), its roots below its mountains.
-- **Used in:** `@simulation/src/planet/constant/Scale.hpp:18`–`20` (cited by name only).
+- **Model:** Airy isostasy: felsic crust floating on the mantle (3300 kg/m³), its roots below its mountains.
+- **Used in:** `@simulation/src/planet/constant/Scale.hpp:18`–`20`, `@simulation/src/sphere/fn/SphereSurface.cpp`.
+
+### Christensen and Mooney 1995: average continental crust density
+Christensen, N. I., Mooney, W. D. (1995). Seismic velocity structure and composition of the continental crust: A global view. *Journal of Geophysical Research: Solid Earth* 100(B6), 9761–9788. doi:10.1029/95JB00259
+- **Reference data:** global whole-crust continental density averages 2835 kg/m³ (upper granite + lower mafic granulite).
+- **Used in:** `@simulation/src/sphere/fn/SphereSurface.cpp` (`FelsicDensity`).
+
+### Parsons and Sclater 1977: thermal subsidence of ageing oceanic lithosphere
+Parsons, B., Sclater, J. G. (1977). An analysis of the variation of ocean floor bathymetry and heat flow with age. *Journal of Geophysical Research* 82(5), 803–827. doi:10.1029/JB082i005p00803
+- **Model:** seafloor depth increases proportionally to √age away from mid-ocean spreading ridges as oceanic lithosphere cools and thickens.
+- **Used in:** `@simulation/src/sphere/fn/SphereSurface.cpp` (`updateSphereElevation`), `@simulation/src/sphere/fn/SphereRasterize.cpp` (mid-ocean ridge seafloor age).
 
 ## Plates on the sphere (S3b)
 

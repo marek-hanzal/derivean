@@ -21,6 +21,7 @@ import type { LevelTable } from "../type/LevelTable";
 import { faceNodes } from "./faceNodes";
 import { landNormal } from "./landNormal";
 import { levelClip, levelRows } from "./levelClip";
+import { curveHorizonVertex } from "../../sphere/fn/curveHorizon";
 
 export interface CubeLook {
   sky: SkyNodes;
@@ -34,6 +35,8 @@ export interface CubeLook {
   snow?: SnowNodes;
   // The far levels' ground heights (LevelHeights). Without them faces take only their own light and risers no snow.
   land?: LevelHeights["nodes"];
+  // Material id of incandescent Magma (-1 if absent) for self-lit volcanic emission.
+  magmaId?: number;
 }
 
 // How much of the sky's light a corner keeps with one, two and three of its neighbours solid.
@@ -52,10 +55,11 @@ const SnowMean = 1;
 // cube is whole or bare, and the share of such cubes it covers is its share of the ground; the top of a cube a
 // metre or more across stands for that much ground, so it takes the mean of it, the snow's share of its colour.
 // That is what the small cubes average to, and it does not scatter the far view with white flecks.
-export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land }: CubeLook) {
+export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, magmaId = -1 }: CubeLook) {
   const material = new MeshBasicNodeMaterial({ fog: false });
   const face = faceNodes();
   material.positionNode = face.corner;
+  material.vertexNode = curveHorizonVertex(face.corner, sky.sphereRadius);
   // Snow changes little across a quad, so it is read at the corners of the tops.
   const snowed = snow && varying(Fn(() => {
     const mass = float(0).toVar();
@@ -133,7 +137,11 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land }
     const below = snow && around ? mix(sky.groundLight, vec3(fallen).mul(snow.color), clamp(around.div(CoverMass), 0, 1).mul(sky.plain.oneMinus())) : undefined;
     const itself = faceLight(sky, normal, open, lit, below);
     const light = stands ? mix(itself, faceLight(sky, stands.normal, open, stands.lit, below), stands.share) : itself;
-    return vec4(airFade(sky, albedo.mul(light).div(PI), fromEye, range), 1);
+    const isMagma = magmaId >= 0 ? select(face.field(Face.material).equal(uint(magmaId)), float(1), float(0)) : float(0);
+    const heat = clamp(own.mul(0.75).add(0.25), 0.25, 1.0);
+    const magmaGlow = mix(vec3(1.15, 0.16, 0.02), vec3(3.2, 1.05, 0.16), heat).mul(isMagma);
+    const radiance = mix(albedo.mul(light).div(PI), magmaGlow, isMagma);
+    return vec4(airFade(sky, radiance, fromEye, range), 1);
   })();
   return material;
 }

@@ -18,8 +18,7 @@ Rheology looseAt(float reposeTan) { return {reposeTan * 0.3f, reposeTan * 0.3f, 
 FallLaw fallLaw(const Fall& fall) {
     const double lean = dot(fall.stretch, fall.stretch);
     FallLaw law;
-    const double upright = 1.0 - lean;   // its 3/2 power as upright · √upright
-    law.peak = upright * std::sqrt(upright) / (2.0 * Pi * fall.length * fall.length);
+    law.peak = std::pow(1.0 - lean, 1.5) / (2.0 * Pi * fall.length * fall.length);
     if (fall.hole > 0) {
         const double inner = fall.length * fall.hole / (fall.length + fall.hole);
         law.whole = fall.length * fall.length - inner * inner;

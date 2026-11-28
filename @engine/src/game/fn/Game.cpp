@@ -1,9 +1,10 @@
-#include "core/fn/Magnitude.hpp"
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~270 lines).
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -11,6 +12,7 @@ namespace derivean {
 namespace {
 
 constexpr double FixedStep = 1.0 / 120.0;
+constexpr double RecenterThreshold = 98304.0;   // m horizontal offset (~0.88° arc) before floating-origin ENU anchor shifts
 
 using Clock = std::chrono::steady_clock;
 
@@ -30,9 +32,6 @@ void retireDebris(Game& game, Frame& frame) {
     });
 }
 
-// A body that reaches into space whose voxels are not loaded has nothing to rest on there. It
-// waits as it is and resumes, with the motion it had, when the ground around it is back; it has
-// not left the world.
 void suspendStrays(Game& game) {
     for (DebrisBody& body : game.bodies) {
         const auto [low, high] = game.physics.extent(body.id);
@@ -64,21 +63,49 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     game.clock += FixedStep;
 }
 
-// The footing under a point, read again only where the point stands elsewhere or a tile has
-// finished since. footingAt reads x and z alone, from the atlas and the session's overlay and sea;
-// the game writes neither within a frame, and the atlas only gains tiles and counts each. The count
-// is taken before the read, so a tile finishing during it makes the next call read again.
-struct FootingMemo {
-    double x{NAN}, z{NAN};
-    size_t tiles{};
-    Footing footing;
-};
+void invalidateLoadedFrame(Game& game, Frame& frame) {
+    resetStream(game.stream, game.world, game.anchorEpoch);
+    for (Cell key : game.visible) frame.unloaded.push_back(key);
+    for (Cell key : game.view.water)
+        frame.waterMeshes.push_back({key, {key.x * ChunkMeters, key.y * ChunkMeters, key.z * ChunkMeters}, {}});
+    game.visible.clear();
+    game.dirtyTerrain.clear();
+    game.dirtyColliders.clear();
+    game.editedTiles.clear();
+    game.edits = EditStore{};
+    game.water = WaterState{};
+    game.lastWaterProjection = 0;
+    game.sand = SandState{};
+    game.view = StreamView{};
+    for (const auto& [key, body] : game.terrain) game.physics.removeBody(body);
+    game.terrain.clear();
+    game.colliders.pending.clear();
+    game.colliders.stale = true;
+    game.colliderCenters.clear();
+    for (const DebrisBody& body : game.bodies) {
+        frame.retired.push_back(body.id.GetIndexAndSequenceNumber());
+        game.physics.removeBody(body.id);
+    }
+    game.bodies.clear();
+    resetCubes(game.cubes, game.anchorEpoch, frame.cubes);
+}
 
-Footing footingOnce(const Game& game, FootingMemo& memo, Position point) {
-    const size_t tiles = game.nature.world.atlas.finished();
-    if (point[0] == memo.x && point[2] == memo.z && tiles == memo.tiles) return memo.footing;
-    memo = {point[0], point[2], tiles, footingAt(game, point)};
-    return memo.footing;
+// Re-anchors the local ENU tangent frame under the player when horizontal distance exceeds RecenterThreshold,
+// enabling seamless right-angle 0.25 m voxel travel anywhere across the entire 40,030 km sphere.
+bool maybeRecenter(Game& game, Frame& frame) {
+    const Position feet = game.physics.feet();
+    if (std::hypot(feet[0], feet[2]) <= RecenterThreshold) return false;
+
+    const sim::Vec3 ecefFeet = sim::localToEcef(game.anchor, feet[0], feet[1], feet[2]);
+    const sim::TangentAnchor next = sim::anchorAt(sim::normalized(ecefFeet));
+    const sim::Vec3 localFeet = sim::ecefToLocal(next, ecefFeet);
+
+    game.anchor = next;
+    ++game.anchorEpoch;
+    game.physics.returnPlayer({localFeet.x, localFeet.y, localFeet.z});
+    game.spawn = {0.0, localFeet.y, 0.0};
+    invalidateLoadedFrame(game, frame);
+    return true;
 }
 
 Bounds particleView(Position eye) {
@@ -87,29 +114,27 @@ Bounds particleView(Position eye) {
     return {chunkBounds(center - spread).min, chunkBounds(center + spread).max};
 }
 
-void streamTerrain(Game& game, Frame& frame, bool moved, FootingMemo& memo) {
+void streamTerrain(Game& game, Frame& frame, bool moved) {
     const auto start = Clock::now();
-    Nature& nature = game.nature;
     const Position feet = game.physics.feet(), velocity = game.physics.velocity();
-    const Footing footing = footingOnce(game, memo, feet);
-    requestTiles(nature, feet, velocity, footing.ground ? feet[1] - *footing.ground : 0.0);
-    advanceStream(game.stream, nature, game.world, game.edits, feet, sim::magnitude(velocity[0], velocity[1], velocity[2]));
+    advanceStream(game.stream, game.nature, game.anchor, game.anchorEpoch, game.world, game.edits,
+                  feet, std::hypot(velocity[0], velocity[1], velocity[2]));
     const bool changed = !game.stream.loaded.empty() || !game.stream.dropped.empty();
     if (changed) game.colliders.stale = true;
     suspendStrays(game);
-    // Only voxels arriving around a body can newly overlap it; on foot the colliders keep it out.
     if (changed || moved || game.flying) resolveOverlap(game);
     frame.generationMs = game.stream.generationMs;
     frame.streamingMs += millisecondsSince(start);
 }
 
-void projectNature(Game& game, Frame& frame, FootingMemo& memo) {
+void projectNature(Game& game, Frame& frame, bool recentered) {
     const auto start = Clock::now();
     projectScene(game, frame);
-    const Footing footing = footingOnce(game, memo, frame.eye);
+    const Footing footing = footingAt(game, frame.eye);
     const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
     const Position velocity = game.physics.velocity();
-    advanceCubes(game.cubes, game.nature, frame.eye, clearance, sim::magnitude(velocity[0], velocity[1], velocity[2]), frame.cubes);
+    advanceCubes(game.cubes, game.nature, game.anchor, game.anchorEpoch, frame.eye, clearance,
+                 std::hypot(velocity[0], velocity[1], velocity[2]), frame.cubes);
     for (int level = FinestCubes; level <= CoarsestCubes; ++level) {
         const CubeLevel& held = game.cubes.levels[size_t(level - FinestCubes)];
         frame.cubeLevels.push_back({level, held.wanted, held.held, held.settled, held.box});
@@ -118,33 +143,20 @@ void projectNature(Game& game, Frame& frame, FootingMemo& memo) {
 
     frame.ground = footing.ground;
     frame.waterLevel = footing.water;
-    const auto& ready = game.nature.tiles.ready;
-    frame.siteReady = ready[size_t(sim::Level::Site)];
-    frame.localReady = ready[size_t(sim::Level::Local)];
-    frame.regionReady = ready[size_t(sim::Level::Region)];
-    frame.tilesWanted = game.nature.tiles.wanted;
-    frame.tilesFinished = game.nature.tiles.finished;
+    frame.siteReady = frame.localReady = frame.regionReady = true;
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();
     frame.pendingCubes = game.cubes.missing;
     frame.farReady = game.cubes.whole;
     frame.farData = game.cubes.shownByData;
     frame.streamingReady = !game.held;
-    projectSky(game, frame, footing.ground);
+    projectSky(game, frame, footing.ground, recentered);
 }
 
-// The one place the natural world is moved to a date. The weather follows the calendar here;
-// whatever else lives on calendar time joins it on the next line.
-void advanceNature(Game& game) {
-    advanceWeather(game.weather, game.nature, game.calendar);
-}
-
-// Play runs in real time whatever the calendar does; the rate only says how much calendar passes with it.
 void turnCalendar(Game& game, const Command& command) {
     game.calendar.seconds += std::max(0.0, command.timeJump);
     if (command.active) game.calendar.seconds += std::clamp(command.timeRate, 0.0, MaxTimeRate) * std::clamp(command.elapsed, 0.0, 0.1);
 }
 
-// The world floor is the only way out of the world; a player under it starts over.
 void recoverPlayer(Game& game) {
     const double eyeY = game.physics.eye()[1];
     bool lost = inVoid(game.world, eyeY + 2);
@@ -157,50 +169,64 @@ void recoverPlayer(Game& game) {
 
 } // namespace
 
-Game::Game(const PlanetOptions& options) : nature(NatureOptions{options.seed, options.age, options.threads}), calendar{options.age, 0} {
-    startWeather(weather, nature, calendar);
+Game::Game(const PlanetOptions& options)
+    : nature(NatureOptions{options.seed, options.age, options.threads}), calendar{options.age, 0} {
+    calendar.seconds = nature.sphere.instant.seconds;
     world.streamed.emplace();
     stream.finished = std::make_shared<Mailbox<ColumnResult>>();
     cubes.reach = std::clamp(options.cubeReach, 64, 256);
     cubes.finished = std::make_shared<Mailbox<CubeColumn>>();
-    // The tiles the view wants are the ones its levels read; the ground level also feeds the voxels.
-    for (const sim::Level level : {sim::Level::Local, sim::Level::Site}) {
-        nature.tiles.reach[size_t(level)] = cubeDataReach(cubes, level);
-        nature.tiles.ceiling[size_t(level)] = cubeCeiling(cubes, level);
-    }
-    nature.tiles.reach[size_t(sim::Level::Region)] = cubeDataReach(cubes, sim::Level::Region);
-    nature.tiles.reach[size_t(sim::Level::Ground)] = std::max(GroundReach, cubeDataReach(cubes, sim::Level::Ground));
-    nature.tiles.ceiling[size_t(sim::Level::Ground)] = std::max(GroundCeiling, cubeCeiling(cubes, sim::Level::Ground));
     colliders.finished = std::make_shared<Mailbox<ShapeResult>>();
-    spawn = findSpawn(nature.world, options.spawn);
+    const SphereStart start = findSphereStart(nature.sphere, options.spawn);
+    anchor = start.anchor;
+    spawn = start.feet;
     physics.returnPlayer(spawn);
-    awaitWeather(weather);
 }
 
 Frame advance(Game& game, const Command& command) {
     const auto start = Clock::now();
     Frame frame{};
-    if (command.teleport) game.physics.returnPlayer(*command.teleport);
+    bool recentered = false;
+    if (command.teleportSphere) {
+        const sim::Vec3 u = sim::normalized(*command.teleportSphere);
+        const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
+        const double surface = game.nature.sphere.planet.surfaceWater > 0.0
+            ? std::max(col.ground, col.seaLevel)
+            : col.ground;
+        const double feetY = surface + (game.flying ? 60.0 : 2.5);
+        game.anchor = sim::anchorAt(u);
+        ++game.anchorEpoch;
+        game.spawn = {0.0, feetY, 0.0};
+        game.physics.returnPlayer(game.spawn);
+        invalidateLoadedFrame(game, frame);
+        recentered = true;
+    } else if (command.teleport) {
+        game.physics.returnPlayer(*command.teleport);
+    }
     turnCalendar(game, command);
-    advanceNature(game);
+    const bool geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+    if (geologyChanged) {
+        game.nature.publishPlanetSnapshot();
+        ++game.anchorEpoch;
+        invalidateLoadedFrame(game, frame);
+    }
     if (command.active && command.fly) {
         game.flying = !game.flying;
-        // Flight speed must not carry over into a fall.
         if (!game.flying) game.physics.returnPlayer(game.physics.feet());
     }
-    FootingMemo memo;
-    streamTerrain(game, frame, command.teleport.has_value(), memo);
+    recentered = maybeRecenter(game, frame) || recentered;
+    streamTerrain(game, frame, command.teleport.has_value() || recentered);
     streamColliders(game);
     game.held = awaitsGround(game);
     if (command.active) {
-        if ((command.dig || command.place)) {
+        if (command.dig || command.place) {
             if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
             streamColliders(game);
         }
         game.jumpQueued |= command.jump;
         game.accumulator += std::clamp(command.elapsed, 0.0, 0.1);
-        const double scale = std::max(1.0, sim::magnitude(double(command.x), double(command.z)));
-        const Footing footing = footingOnce(game, memo, game.physics.feet());
+        const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
+        const Footing footing = footingAt(game, game.physics.feet());
         while (game.accumulator + 1e-9 >= FixedStep) move(game, command, scale, footing);
         recoverPlayer(game);
         retireDebris(game, frame);
@@ -213,10 +239,10 @@ Frame advance(Game& game, const Command& command) {
     }
 
     frame.eye = game.physics.eye();
-    projectNature(game, frame, memo);
+    projectNature(game, frame, recentered);
     const Bounds view = particleView(frame.eye);
-    const Cell anchor = chunkBounds(chunkOf(cellAt(frame.eye))).min;
-    frame.particleOrigin = {anchor.x * double(VoxelSize), anchor.y * double(VoxelSize), anchor.z * double(VoxelSize)};
+    const Cell pAnchor = chunkBounds(chunkOf(cellAt(frame.eye))).min;
+    frame.particleOrigin = {pAnchor.x * double(VoxelSize), pAnchor.y * double(VoxelSize), pAnchor.z * double(VoxelSize)};
     projectWaterParticles(frame.particles, game.water, view, frame.particleOrigin);
     projectSand(frame.particles, game.sand, view, frame.particleOrigin);
     frame.water = game.water.budget;

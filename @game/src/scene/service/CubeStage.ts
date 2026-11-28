@@ -16,6 +16,7 @@ import { createSunShadow, type ShadowView } from "../../shadow/service/SunShadow
 import { skyBackground } from "../../sky/fn/radiance";
 import { createDaylight } from "../../sky/service/Daylight";
 import { createSnowField } from "../../snow/service/SnowField";
+import { createGlobeShell } from "../../sphere/service/GlobeShell";
 import { sheetSurface } from "../../water/fn/sheetSurface";
 import { voxelWaterSurface } from "../../water/fn/voxelWaterSurface";
 import { createVoxelWater } from "../../water/service/VoxelWater";
@@ -37,14 +38,19 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   content.matrixAutoUpdate = false;
   scene.add(content);
   const viewDistance = world.cubes?.viewDistance ?? world.far.viewDistance;
-  camera.far = viewDistance * 2;
+  const sphereRadius = world.sphere?.radius ?? 0;
+  // Reversed float depth keeps sub-millimetre precision at 0.055 m while reaching across the 6,371 km globe.
+  camera.far = sphereRadius > 0 ? Math.max(viewDistance * 2, sphereRadius * 4) : viewDistance * 2;
   camera.updateProjectionMatrix();
 
   // A recording made before the clean air was part of the world cannot be drawn in it.
   if (!world.air) throw new Error("This world has no clean air (WorldInfo.air): its addon or recording predates it");
-  const daylight = createDaylight(viewDistance, world.air);
-  daylight.rebase(world.seaLevel);
+  // Oceanless Hadean worlds set seaLevel to -1e5; anchor atmospheric optics to mean crust height (-4 km) instead.
+  const airSeaLevel = world.seaLevel > -50000 ? world.seaLevel : -4000;
+  const daylight = createDaylight(viewDistance, world.air, sphereRadius);
+  daylight.rebase(airSeaLevel);
   const sky = daylight.nodes;
+  const globeShell = world.sphere ? createGlobeShell(scene, world.sphere, sky) : undefined;
   scene.backgroundNode = skyBackground(sky);
   // three.js's own materials, which the particles and the brush use, are lit by these two; their sun takes the cloud
   // over the eye.
@@ -61,7 +67,8 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   const cloudPass = createCloudPass(clouds.nodes, sky, viewDistance);
   const snow = createSnowField(world);
   const heights = createLevelHeights(world);
-  const surface = cubeSurface({ sky, levels, palette, anchor, shadow: shadow.nodes, snow: snow.nodes, land: heights.nodes });
+  const magmaId = world.materials.findIndex(({ name }) => name === "Magma");
+  const surface = cubeSurface({ sky, levels, palette, anchor, shadow: shadow.nodes, snow: snow.nodes, land: heights.nodes, magmaId });
   const sheet = sheetSurface(sky, levels, cloudShadow.shade);
   const terrain = createCubeTerrain(content, world, levels, surface, sheet, shadow.casting, heights);
   const liquid = world.materials.find(({ matter }) => matter === "liquid")?.color ?? 0x2f939b;
@@ -75,6 +82,8 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   const eyeTarget = new Vector3();
   const eye = new Vector3();
   let field: CloudField | undefined;
+  let lastSphere: Frame["sphere"] | undefined;
+  let recentered = false;
   let ground: number | null = null;
   let plain = false;
   let cloudy = true;
@@ -96,7 +105,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
     content.updateMatrix();
     const within = (value: number) => value - Math.floor(value / GroundRepeat) * GroundRepeat;
     anchor.value.set(within(origin.x), within(origin.y), within(origin.z));
-    daylight.rebase(world.seaLevel - origin.y);
+    daylight.rebase(airSeaLevel - origin.y);
     snow.rebase(origin);
   }
 
@@ -120,7 +129,12 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       water.apply(frame);
       particles.apply(frame.particles, frame.particleOrigin);
       eyeTarget.set(...frame.eye);
-      daylight.turn(frame.sun, frame.ground === null ? null : frame.ground - world.seaLevel);
+      daylight.turn(frame.sun, frame.ground === null ? null : frame.ground - airSeaLevel);
+      daylight.turnMoon(frame.moon);
+      if (frame.sphere) {
+        lastSphere = frame.sphere;
+        if (frame.sphere.recentered) recentered = true;
+      }
       ground = frame.ground;
       clouds.apply(frame, performance.now());
       precipitation.apply(frame);
@@ -137,13 +151,15 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
     // where they stand.
     pose(entered: boolean, yaw: number, pitch: number, elapsed: number, time: number) {
       dt = elapsed;
-      if (!placed || eye.distanceTo(eyeTarget) > CutDistance) {
+      if (!placed || recentered || eye.distanceTo(eyeTarget) > CutDistance) {
         eye.copy(eyeTarget);
         cloudPass.forget();
+        recentered = false;
       } else eye.lerp(eyeTarget, 1 - Math.exp(-32 * dt));
       placed = true;
       rebase(eye);
       camera.position.copy(eye).sub(origin);
+      if (lastSphere) globeShell?.pose(lastSphere, origin, camera.position);
       if (entered) camera.rotation.set(pitch, yaw, 0);
       else camera.rotation.set(-0.05, 0.6 + Math.sin(time * 0.05) * 0.4, 0);
       squares = terrain.place(origin);
@@ -176,6 +192,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
         part.dispose();
       }
       heights.dispose();
+      globeShell?.dispose();
       scene.backgroundNode = null;
       scene.remove(content, ambient, sun);
     },

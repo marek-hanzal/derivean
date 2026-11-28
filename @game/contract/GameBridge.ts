@@ -1,4 +1,4 @@
-// The whole contract between the native engine (through the preload) and the renderer, about 350 lines.
+// The whole contract between the native engine (through the preload) and the renderer, about 405 lines.
 // It stays one file because it is one boundary: every type here crosses it in the same structured clone, a
 // change to it is agreed between the engine and renderer streams as one change, and either side reads it
 // whole to know what the other promises.
@@ -19,6 +19,36 @@ export interface WorldOptions {
   // level's box is 1 / cubeReach radians wide: pixels per cube there = focal length in pixels / cubeReach, and
   // twice that at the box of the next finer level.
   cubeReach?: number;
+}
+
+export interface GlobeMesh {
+  positions: Float32Array;
+  elevations: Float32Array;
+  crust?: Float32Array;
+  colors: Float32Array;
+  indices: Uint32Array;
+}
+
+export interface SphereWorldInfo {
+  radius: number;
+  seaLevel: number;
+  globe: GlobeMesh;
+}
+
+export interface SphereFrame {
+  radius: number;
+  seaLevel: number;
+  ecefEye: Point;
+  latitude: number;
+  longitude: number;
+  altitude: number;
+  up: Point;
+  east: Point;
+  south: Point;
+  digFloor: number;
+  dust: number;
+  solarIrradiance: number;
+  recentered: boolean;
 }
 
 export interface WorldInfo {
@@ -60,6 +90,8 @@ export interface WorldInfo {
   // a voxel chunk is. The box of a level reaches `reach` cubes from the eye and that of the coarsest level
   // `viewDistance` metres; a level's chunks cover at least `band` of its cubes beyond its box.
   cubes: { reach: number; side: number; band: number; finestLevel: number; coarsestLevel: number; viewDistance: number };
+  // Real 3D planet sphere geometry for curved-horizon and orbital rendering.
+  sphere?: SphereWorldInfo;
   // What drew the window, set by the desktop shell: the mode (LIVE, CAPTURE, or REPLAY with the recording's date),
   // the engine addon's build time and commit, and the launching stream. Shown in the HUD line so that a screenshot
   // names its build.
@@ -84,8 +116,10 @@ export interface Command {
   boost: boolean;
   // -1…1, vertical thrust in flight.
   ascend: number;
-  // Where to put the player's feet, in metres.
+  // Where to put the player's feet, in local ENU metres.
   teleport: Point | null;
+  // Unit ECEF direction on the planet sphere for global globe teleport; re-anchors ENU cleanly on the surface.
+  teleportSphere?: Point | null;
   // The world clock. `rate` is calendar seconds per second of play: 0 holds it still, 1 is real time, up to a
   // year per second. `jump` skips that many calendar seconds at once; 0 normally. Play itself always runs in
   // real time. Omitted, the clock runs in real time.
@@ -230,6 +264,10 @@ export interface Frame {
   calendar: { era: number; seconds: number; dayOfYear: number; hour: number };
   // Unit vector towards the sun at the player; y is negative at night.
   sun: Point;
+  // Unit vector towards the S2 Moon in the local ENU frame.
+  moon?: Point;
+  // Spherical pose and telemetry of the active floating-origin ENU tangent frame.
+  sphere?: SphereFrame;
   // Weather at the player from the simulated atmosphere: °C at the ground, rain and snow in mm/h of water, wind in
   // m/s along x and z, cloud cover and relative humidity as shares, pressure in Pa, snowpack in kg/m² (mm of
   // water) lying on ground of the player's height there. `lag` is the calendar seconds the atmosphere is behind the clock, above

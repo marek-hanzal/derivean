@@ -1,6 +1,5 @@
 #include "groundwater/fn/Sinking.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "groundwater/fn/Conductivity.hpp"
 #include "groundwater/fn/Recharge.hpp"
 #include "groundwater/fn/Swallow.hpp"
@@ -94,7 +93,7 @@ void prepareSinks(Domain& domain) {
             work.soak[i] = 0;
             if (work.rate[i] <= 0) continue;
             const auto at = [&](int ox, int oz) { return domain.surface[domain.index(std::clamp(x + ox, 0, size - 1), std::clamp(z + oz, 0, size - 1))]; };
-            const float slope = float(magnitude(at(1, 0) - at(-1, 0), at(0, 1) - at(0, -1)) / (2 * domain.cell));
+            const float slope = float(std::hypot(at(1, 0) - at(-1, 0), at(0, 1) - at(0, -1)) / (2 * domain.cell));
             const Soak soak{domain.rain[i], domain.warmthNow[i], slope,
                             {domain.ground.sediment[Coarse][i], domain.ground.sediment[Sand][i], domain.ground.sediment[Fines][i]}, domain.ice[i], domain.unit[i].traits.dominant};
             work.soak[i] = infiltrationShare(soak);

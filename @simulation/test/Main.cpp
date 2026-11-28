@@ -11,27 +11,11 @@
 #include <vector>
 
 void testBuildGraph();
+void testSphereFirst();
 void testMaterials();
-void testTables();
-void testGeometry();
 void testAeolian();
 void testClimate();
 void testAstronomy();
-void testAtmosphereSphere();
-void testGeometrySphere();
-void testGlobeKinematics();
-void testGlobeCoupling();
-void testGlobeUnion();
-void testGlobePlan();
-void testGlobeBoundary();
-void testGlobeBalance();
-void testGlobeDeterminism();
-void testGlobeBridge();
-void testGlobeEpochs();
-void testGlobeCohesion();
-void testGlobeCover();
-void testGlobeReal();
-void testGlobeOwner();
 void testClouds();
 void testAtmosphere();
 void testSnow();
@@ -99,27 +83,11 @@ struct Test {
 // In the order they run.
 constexpr Test Tests[] = {
     {"testBuildGraph", testBuildGraph, "unit"},
+    {"testSphereFirst", testSphereFirst, "unit"},
     {"testMaterials", testMaterials, "unit"},
-    {"testTables", testTables, "unit"},
-    {"testGeometry", testGeometry, "unit"},
     {"testAeolian", testAeolian, "unit"},
     {"testClimate", testClimate, "weather"},
     {"testAstronomy", testAstronomy, "unit"},
-    {"testAtmosphereSphere", testAtmosphereSphere, "unit"},
-    {"testGeometrySphere", testGeometrySphere, "unit"},
-    {"testGlobeKinematics", testGlobeKinematics, "unit"},
-    {"testGlobeCoupling", testGlobeCoupling, "unit"},
-    {"testGlobeUnion", testGlobeUnion, "unit"},
-    {"testGlobePlan", testGlobePlan, "unit"},
-    {"testGlobeBoundary", testGlobeBoundary, "unit"},
-    {"testGlobeBalance", testGlobeBalance, "unit"},
-    {"testGlobeDeterminism", testGlobeDeterminism, "unit"},
-    {"testGlobeBridge", testGlobeBridge, "unit"},
-    {"testGlobeEpochs", testGlobeEpochs, "unit"},
-    {"testGlobeCohesion", testGlobeCohesion, "unit"},
-    {"testGlobeCover", testGlobeCover, "unit"},
-    {"testGlobeReal", testGlobeReal, "unit"},
-    {"testGlobeOwner", testGlobeOwner, "unit"},
     {"testClouds", testClouds, "weather"},
     {"testAtmosphere", testAtmosphere, "weather"},
     {"testSnow", testSnow, "weather"},

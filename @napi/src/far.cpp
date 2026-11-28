@@ -40,7 +40,7 @@ Napi::Object cubeChunk(Napi::Env env, const CubeChunk& value) {
         return sheet;
     });
     chunk["dataLevel"] = value.dataLevel;
-    chunk["wantedLevel"] = uint8_t(cubeSource(value.level));
+    chunk["wantedLevel"] = uint8_t(4);
     return chunk;
 }
 

@@ -2,7 +2,6 @@
 
 #include "atmosphere/constant/Light.hpp"
 #include "climate/constant/Moisture.hpp"
-#include "core/fn/Magnitude.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 
@@ -76,7 +75,7 @@ void depositHaze(Atmosphere& atmosphere, int begin, int end, std::array<double, 
             const double humidity = humidityOf(column);
             const double rain = (atmosphere.rainRate.cells[cell] + atmosphere.snowRate.cells[cell]) * AirStep;
             const double washed = rain / (column.vapour[Low] + column.liquid[Low] + column.ice[Low] + rain + 1e-12);
-            const double speed = magnitude(atmosphere.windX.cells[cell], atmosphere.windZ.cells[cell], Gustiness);
+            const double speed = std::hypot(std::hypot(atmosphere.windX.cells[cell], atmosphere.windZ.cells[cell]), Gustiness);
             const double roughness = mix(LandRoughness, SeaRoughness, atmosphere.openWater.cells[cell]);
             const double friction = 0.4 * speed / std::log(10.0 / roughness);
             double depth = 0;

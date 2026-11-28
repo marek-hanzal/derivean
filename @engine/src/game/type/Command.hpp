@@ -1,5 +1,6 @@
 #pragma once
 
+#include "geometry/type/Vec3.hpp"
 #include "world/type/VoxelWorld.hpp"
 
 #include <optional>
@@ -20,7 +21,8 @@ struct Command {
     bool fly{};                          // toggles flight on the frame it is set
     bool boost{};                        // a sprint on foot, long-distance speed in flight
     float ascend{};                      // -1…1, vertical thrust in flight
-    std::optional<Position> teleport;    // where to put the player's feet, m
+    std::optional<Position> teleport;        // where to put the player's feet in local ENU, m
+    std::optional<sim::Vec3> teleportSphere; // unit ECEF direction on S² for global globe teleport
     double timeRate{1};                  // calendar seconds per second of play; 0 holds the calendar still
     double timeJump{};                   // calendar seconds to skip at once
 };

@@ -1,7 +1,5 @@
 #include "aeolian/fn/Measure.hpp"
 
-#include "core/fn/Magnitude.hpp"
-
 #include <algorithm>
 #include <cstdint>
 
@@ -56,7 +54,7 @@ DuneStats measureDunes(int size, double cell, const std::vector<float>& top, con
             stats.meanSand += sand[i];
             if (sand[i] < Sandy) continue;
             const double dx = (top[at(x + 1, z)] - top[at(x - 1, z)]) / (2 * cell), dz = (top[at(x, z + 1)] - top[at(x, z - 1)]) / (2 * cell);
-            const double slope = magnitude(dx, dz), along = dx * heading.x + dz * heading.z;
+            const double slope = std::hypot(dx, dz), along = dx * heading.x + dz * heading.z;
             sandy += 1;
             stats.steepest = std::max(stats.steepest, slope);
             gxx += dx * dx, gzz += dz * dz, gxz += dx * dz;
@@ -73,7 +71,7 @@ DuneStats measureDunes(int size, double cell, const std::vector<float>& top, con
     stats.windward = upCount > 0 ? up / upCount : 0.0, stats.lee = downCount > 0 ? down / downCount : 0.0;
     // The axis most slopes fall along lies across the crests.
     const double axis = 0.5 * std::atan2(2 * gxz, gxx - gzz);
-    stats.order = gxx + gzz > 0 ? magnitude(gxx - gzz, 2 * gxz) / (gxx + gzz) : 0.0;
+    stats.order = gxx + gzz > 0 ? std::hypot(gxx - gzz, 2 * gxz) / (gxx + gzz) : 0.0;
     const Vec2 across{std::cos(axis), std::sin(axis)};
     stats.crestAngle = 90.0 - std::acos(std::min(1.0, std::abs(dot(across, heading)))) * 57.29577951;
 

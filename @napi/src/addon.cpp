@@ -25,13 +25,12 @@ public:
 private:
     std::unique_ptr<Game> game_;
     PlanetOptions planet_;
-    ChartGate charts_;   // declared after game_: destroyed first, which waits for charts still reading that world
+    ChartGate charts_;
 
-    // A planet takes seconds to minutes to evolve and blocks the calling thread for that long.
     void start(const Napi::CallbackInfo& info) {
         try {
             planet_ = parseWorld(info[0]);
-            favourCallingThread();   // this thread advances the game from now on
+            favourCallingThread();
             charts_.wait();
             game_.reset();
             game_ = std::make_unique<Game>(planet_);
@@ -44,31 +43,28 @@ private:
 
     void restart(const Napi::CallbackInfo& info) { start(info); }
 
-    // Lets go of the world without taking it down, for a process that is about to exit. Taking a
-    // world down waits for every tile build in flight, which can be most of a minute; an exiting
-    // process has no use for that. The world and its threads live on until the process ends, so
-    // the addon must stay loaded until then.
     void abandon(const Napi::CallbackInfo&) {
         charts_.wait();
         (void)game_.release();
     }
 
-    // A failed start leaves no world behind; every other call needs one.
     Game& game(Napi::Env env) {
         if (!game_) throw Napi::Error::New(env, "No world has been started");
         return *game_;
     }
 
     Napi::Value describe(const Napi::CallbackInfo& info) {
-        const Game& world = game(info.Env());
-        auto output = Napi::Object::New(info.Env());
+        const Napi::Env env = info.Env();
+        const Game& world = game(env);
+        auto output = Napi::Object::New(env);
         output["seed"] = double(planet_.seed);
         output["age"] = planet_.age;
-        output["seaLevel"] = world.nature.world.planet.seaLevel;
+        output["seaLevel"] = world.nature.sphere.planet.seaLevel;
         output["worldFloor"] = sim::WorldFloor;
         output["planetSpan"] = sim::PlanetSpan;
         output["faceWords"] = FaceWords;
-        auto cubes = Napi::Object::New(info.Env());
+
+        auto cubes = Napi::Object::New(env);
         cubes["reach"] = world.cubes.reach;
         cubes["side"] = CubeSide;
         cubes["band"] = CubeBand;
@@ -76,10 +72,23 @@ private:
         cubes["coarsestLevel"] = CoarsestCubes;
         cubes["viewDistance"] = CubeView;
         output["cubes"] = cubes;
+
+        const sim::GlobeMeshData globe = sim::buildGlobeMesh(world.nature.sphere);
+        auto sphere = Napi::Object::New(env);
+        sphere["radius"] = globe.radius;
+        sphere["seaLevel"] = globe.seaLevel;
+        auto mesh = Napi::Object::New(env);
+        mesh["positions"] = packed(env, globe.positions);
+        mesh["elevations"] = packed(env, globe.elevations);
+        mesh["crust"] = packed(env, globe.crust);
+        mesh["colors"] = packed(env, globe.colors);
+        mesh["indices"] = packed(env, globe.indices);
+        sphere["globe"] = mesh;
+        output["sphere"] = sphere;
         return output;
     }
 
-    Napi::Value chart(const Napi::CallbackInfo& info) { return requestChart(info, game(info.Env()).nature.world, charts_); }
+    Napi::Value chart(const Napi::CallbackInfo& info) { return requestChart(info, game(info.Env()), charts_); }
 
     Napi::Value inspect(const Napi::CallbackInfo& info) {
         const Napi::Env env = info.Env();
@@ -117,12 +126,10 @@ Napi::Object initialize(Napi::Env env, Napi::Object exports) {
     world["defaultBrushRadius"] = DefaultBrushRadius;
     world["maxBrushRadius"] = MaxBrushRadius;
     world["waterUnitsPerVoxel"] = WaterUnits;
-    // The far cubes' view distance, kept while the renderer still falls back on it (WorldInfo.far).
     auto far = Napi::Object::New(env);
     far["viewDistance"] = CubeView;
     world["far"] = far;
     world["snowLadder"] = numbers(env, sim::SnowLadder);
-    // Clean air by the colours the picture is drawn in (WorldInfo.air).
     auto air = Napi::Object::New(env);
     air["wavelengths"] = numbers(env, sim::Wavelengths);
     std::array<double, sim::Wavelengths.size()> clean{};

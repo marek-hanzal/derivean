@@ -1,11 +1,8 @@
 #include "terrain/type/TerrainStream.hpp"
 #include "nature/service/Nature.hpp"
-#include "nature/type/SurfaceReader.hpp"
 #include "particles/type/VoxelContact.hpp"
-#include "ground/type/Clast.hpp"
-#include "relief/type/Form.hpp"
-#include "simulation/fn/Query.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
@@ -14,25 +11,18 @@ namespace {
 
 constexpr double CommitBudgetMs = 0.6;
 constexpr int ReplanCalls = 8;
-constexpr int MaxDrops = 32;            // columns unloaded in one frame; leaving the ground must not unload it all at once
-constexpr double StreamSpeed = 100.0;   // m/s above which columns would be stale before they arrive
-// Metres of site and of ground surface generateColumn reads around a column: what sim::sampleBlock
-// asks for around a block, and a voxel more for the faces of the chunks next door. A column is
-// ordered only once those tiles are finished; otherwise the task would build them itself and hold
-// an engine worker for seconds.
-constexpr double SitePadding = sim::BlockSiteReach + 2 * VoxelSize;
-constexpr double GroundPadding = sim::BlockGroundReach + 2 * VoxelSize;
+constexpr int MaxDrops = 32;
+constexpr double StreamSpeed = 100.0;
 
 using Clock = std::chrono::steady_clock;
 
 int chebyshev(Cell a, Cell b) { return std::max(std::abs(a.x - b.x), std::abs(a.z - b.z)); }
-
 Cell columnOf(Cell chunk) { return {chunk.x, 0, chunk.z}; }
 
-bool tilesFinished(const sim::World& world, Cell column) {
-    const sim::Vec2 middle{(column.x + 0.5) * ChunkMeters, (column.z + 0.5) * ChunkMeters};
-    return sim::readyAround(world, middle, 0.5 * ChunkMeters + SitePadding, sim::Level::Site) &&
-           sim::readyAround(world, middle, 0.5 * ChunkMeters + GroundPadding, sim::Level::Ground);
+double groundAtColumn(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor, Cell column, int32_t& hint) {
+    const double lx = (column.x + 0.5) * ChunkMeters, lz = (column.z + 0.5) * ChunkMeters;
+    const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
+    return sim::sampleSphereTerrain(planet, u, &hint).ground;
 }
 
 void drop(TerrainStream& stream, VoxelWorld& world, Cell column, StreamColumn& state) {
@@ -45,7 +35,7 @@ void drop(TerrainStream& stream, VoxelWorld& world, Cell column, StreamColumn& s
 }
 
 void commit(TerrainStream& stream, VoxelWorld& world, ColumnResult&& result) {
-    --stream.flying;
+    if (result.epoch != stream.epoch) return;
     const Cell column{result.x, 0, result.z};
     const auto found = stream.columns.find(column);
     if (found == stream.columns.end() || found->second.ticket != result.ticket) return;
@@ -70,16 +60,14 @@ void commit(TerrainStream& stream, VoxelWorld& world, ColumnResult&& result) {
     stream.generationMs += result.milliseconds;
 }
 
-void submit(TerrainStream& stream, Nature& nature, const EditStore& edits, Cell column, StreamColumn& state,
-            bool surface, int low, int high) {
-    ColumnRequest request{column.x, column.z, ++stream.tickets, surface, low, high, true, {}};
-    // A face's occlusion reads the cells diagonally across an edge too.
+void submit(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits,
+            Cell column, StreamColumn& state, bool surface, int low, int high) {
+    ColumnRequest request{column.x, column.z, ++stream.tickets, stream.epoch, anchor, surface, low, high, true, {}};
     for (int z = -1; z <= 1; ++z)
         for (int x = -1; x <= 1; ++x)
             if (x || z) request.mesh &= !edits.levels.contains(column + Cell{x, 0, z});
     if (const auto levels = edits.levels.find(column); levels != edits.levels.end()) {
         for (int level : levels->second) {
-            // An edited level that is not part of this order still borders it; only the game thread sees both.
             if (!surface && (level == low - 1 || level == high + 1)) request.mesh = false;
             if (surface || (level >= low && level <= high))
                 request.edits.emplace_back(level, *edits.chunks.at({column.x, level, column.z}));
@@ -87,12 +75,11 @@ void submit(TerrainStream& stream, Nature& nature, const EditStore& edits, Cell 
     }
     state.ticket = request.ticket;
     ++stream.flying;
-    nature.crew->submit([&world = nature.world, box = stream.finished, request = std::move(request)] {
-        box->post(generateColumn(world, request));
+    nature.crew->submit([planet = nature.planetSnapshot, box = stream.finished, request = std::move(request)] {
+        box->post(generateColumn(*planet, request));
     });
 }
 
-// Levels inside the player's reach that the column does not hold yet and cannot assume to be air.
 bool reachMissing(const VoxelWorld& world, Cell column, Cell here, int& low, int& high) {
     low = here.y + ReachRadius + 1;
     high = here.y - ReachRadius - 1;
@@ -119,25 +106,23 @@ void trim(TerrainStream& stream, VoxelWorld& world, const EditStore& edits, Cell
     });
 }
 
-sim::Vec2 middleOf(Cell column) { return {(column.x + 0.5) * ChunkMeters, (column.z + 0.5) * ChunkMeters}; }
-
 size_t capacity(const Nature& nature) { return 2 * size_t(nature.crew->threads()) + 2; }
 
-// Orders columns from the backlog, nearest first, while the crew has room for them.
-void order(TerrainStream& stream, Nature& nature, const EditStore& edits, Cell here) {
-    SurfaceReader reader = surfaceReader(nature.world);
+void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits, Cell here) {
+    int32_t hint = -1;
     while (!stream.backlog.empty() && stream.flying < capacity(nature)) {
         const Cell column = stream.backlog.back();
         stream.backlog.pop_back();
-        if (stream.columns.contains(column) || !tilesFinished(nature.world, column)) continue;
+        if (stream.columns.contains(column)) continue;
         StreamColumn& state = stream.columns[column];
-        state.ground = surfaceAt(reader, middleOf(column)).ground;
+        state.ground = float(groundAtColumn(nature.sphere.planet, anchor, column, hint));
         const bool reach = chebyshev(column, here) <= ReachRadius;
-        submit(stream, nature, edits, column, state, true, reach ? here.y - ReachRadius : 0, reach ? here.y + ReachRadius : -1);
+        submit(stream, nature, anchor, edits, column, state, true, reach ? here.y - ReachRadius : 0, reach ? here.y + ReachRadius : -1);
     }
 }
 
-void plan(TerrainStream& stream, Nature& nature, VoxelWorld& world, const EditStore& edits, Position feet, Cell here, double speed) {
+void plan(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, VoxelWorld& world,
+          const EditStore& edits, Position feet, Cell here, double speed) {
     int drops = 0;
     for (auto it = stream.columns.begin(); it != stream.columns.end();) {
         StreamColumn& state = it->second;
@@ -153,9 +138,9 @@ void plan(TerrainStream& stream, Nature& nature, VoxelWorld& world, const EditSt
     }
     stream.planned = drops < MaxDrops;
 
-    SurfaceReader reader = surfaceReader(nature.world);
     std::vector<std::pair<int, Cell>> wanted;
     stream.missing = 0;
+    int32_t hint = -1;
     for (int dz = -LoadRadius; dz <= LoadRadius; ++dz)
         for (int dx = -LoadRadius; dx <= LoadRadius; ++dx) {
             const Cell column{here.x + dx, 0, here.z + dz};
@@ -164,13 +149,13 @@ void plan(TerrainStream& stream, Nature& nature, VoxelWorld& world, const EditSt
                 int low, high;
                 if (!found->second.ticket && chebyshev(column, here) <= ReachRadius && stream.flying < capacity(nature) &&
                     reachMissing(world, column, here, low, high))
-                    submit(stream, nature, edits, column, found->second, false, low, high);
+                    submit(stream, nature, anchor, edits, column, found->second, false, low, high);
                 continue;
             }
-            const sim::SurfaceSample ground = surfaceAt(reader, middleOf(column));
-            if (!ground.found || feet[1] - ground.ground > LoadHeight) continue;
+            const double ground = groundAtColumn(nature.sphere.planet, anchor, column, hint);
+            if (feet[1] - ground > LoadHeight) continue;
             ++stream.missing;
-            if (found == stream.columns.end() && ground.level == sim::Level::Site) wanted.emplace_back(dx * dx + dz * dz, column);
+            if (found == stream.columns.end()) wanted.emplace_back(dx * dx + dz * dz, column);
         }
     stream.backlog.clear();
     if (speed > StreamSpeed) return;
@@ -180,10 +165,14 @@ void plan(TerrainStream& stream, Nature& nature, VoxelWorld& world, const EditSt
 
 } // namespace
 
-void advanceStream(TerrainStream& stream, Nature& nature, VoxelWorld& world, const EditStore& edits,
-                   Position feet, double speed) {
+void advanceStream(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, uint64_t epoch,
+                   VoxelWorld& world, const EditStore& edits, Position feet, double speed) {
+    stream.epoch = epoch;
     stream.generationMs = 0;
-    for (ColumnResult& result : stream.finished->collect()) stream.arrived.push_back(std::move(result));
+    for (ColumnResult& result : stream.finished->collect()) {
+        --stream.flying;
+        if (result.epoch == stream.epoch) stream.arrived.push_back(std::move(result));
+    }
     const auto start = Clock::now();
     while (!stream.arrived.empty()) {
         commit(stream, world, std::move(stream.arrived.front()));
@@ -194,9 +183,19 @@ void advanceStream(TerrainStream& stream, Nature& nature, VoxelWorld& world, con
     const Cell here = chunkOf(cellAt(feet));
     if (!stream.planned || here != stream.center || ++stream.calls % ReplanCalls == 0) {
         stream.center = here;
-        plan(stream, nature, world, edits, feet, here, speed);
+        plan(stream, nature, anchor, world, edits, feet, here, speed);
     }
-    order(stream, nature, edits, here);
+    order(stream, nature, anchor, edits, here);
+}
+
+void resetStream(TerrainStream& stream, VoxelWorld& world, uint64_t newEpoch) {
+    for (auto& [column, state] : stream.columns) drop(stream, world, column, state);
+    stream.columns.clear();
+    stream.backlog.clear();
+    stream.arrived.clear();
+    stream.planned = false;
+    stream.missing = 0;
+    stream.epoch = newEpoch;
 }
 
 void noteEdited(TerrainStream& stream, Cell chunk) {

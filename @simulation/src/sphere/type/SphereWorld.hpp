@@ -1,0 +1,76 @@
+#pragma once
+
+#include "astronomy/type/Instant.hpp"
+#include "astronomy/type/Sky.hpp"
+#include "geometry/type/Vec3.hpp"
+#include "material/constant/Materials.hpp"
+#include "sphere/type/SpectralAir.hpp"
+#include "sphere/type/SpherePlanet.hpp"
+
+#include <cstdint>
+#include <vector>
+
+namespace derivean::sim {
+
+// Unified sphere-first world state: icosahedral dual Voronoi planet + pure spectral Y_lm atmosphere
+// + S2 astronomical Earth-Sun-Moon geometry. No flat planet, no cubed-sphere seams.
+struct SphereWorld {
+    SpherePlanet planet;
+    SpectralAir air;
+    Instant instant;
+    Sky sky;
+};
+
+// Complete physical answer at any 3D point in planet-centred Earth-fixed space (ECEF, metres).
+struct SphereSample {
+    Vec3 unitDir;            // unit radial direction on S²
+    double altitude{};       // m above PlanetRadius
+    double latitude{};       // rad [-π/2, π/2]
+    double longitude{};      // rad [-π, π]
+
+    // Ground & Geology
+    double groundHeight{};   // m above PlanetRadius
+    double rockHeight{};     // m above PlanetRadius
+    double seaLevel{};       // m above PlanetRadius
+    double waterDepth{};     // m (> 0 under ocean)
+    double geotherm{};       // K/m
+    double digFloor{};       // m below groundHeight (physical brittle-ductile limit)
+    Material surface{Material::Bedrock};
+    Material material{Material::Air};
+    Basement basement{Basement::Oceanic};
+    Vec3 plateVelocity;      // m/yr emergent viscoplastic plate motion (ECEF)
+    double divergence{};     // 1/yr (>0 ridge/rift, <0 subduction/orogeny)
+    double mantleTemp{};     // K mantle thermal anomaly beneath this column
+    double magmaShare{};     // 0..1 surface molten fraction (1.0 in Hadean magma ocean)
+    double dayHours{24.0};   // h current planetary rotation period
+
+    // Atmosphere, Weather & Chemistry (directly in ECEF ℝ³)
+    Vec3 wind;               // m/s tangent vector in ECEF
+    double temperature{};    // K
+    double pressure{};       // Pa
+    double humidity{};       // 0..1
+    double precipitation{};  // m/s
+    double snowShare{};      // 0..1
+    double cloudCover{};     // 0..1
+    double dust{};           // kg/m³
+    double salinity{};       // kg/m³
+
+    // Space & Gravity
+    Vec3 gravity;            // m/s² radial toward centre
+    Vec3 sunDir;             // unit vector toward Sun (ECEF)
+    Vec3 moonDir;            // unit vector toward Moon (ECEF)
+    double solarIrradiance{};// W/m²
+};
+
+// Ready-to-render 3D icosahedral sphere mesh of the whole planet (for orbital/horizon view).
+struct GlobeMeshData {
+    std::vector<float> positions;   // 3 * N floats, ECEF unit * (PlanetRadius + elevation) / PlanetRadius
+    std::vector<float> elevations;  // N floats, m above PlanetRadius
+    std::vector<float> crust;       // N floats, continental felsic thickness (m) for submerged shelf/craton overlay
+    std::vector<float> colors;      // 3 * N linear RGB floats
+    std::vector<uint32_t> indices;  // 3 * T triangle indices
+    double radius{PlanetRadius};
+    double seaLevel{};
+};
+
+} // namespace derivean::sim

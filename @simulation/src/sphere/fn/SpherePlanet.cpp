@@ -1,0 +1,162 @@
+// Continuous planetary evolution driver on S²: molten Hadean origin -> condensed ocean ->
+// Archean supercontinent assembly -> brittle rifting & rigid SO(3) Euler-pole continental drift ->
+// subduction cordilleras, collision sutures, mid-ocean ridges & Priority-Flood river erosion.
+#include "sphere/fn/SpherePlanet.hpp"
+
+#include "astronomy/fn/DeepTime.hpp"
+#include "climate/type/Climate.hpp"
+#include "core/fn/Hash.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "planet/constant/Scale.hpp"
+#include "planet/fn/Heat.hpp"
+#include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SphereSurface.hpp"
+#include "sphere/fn/SphereTectonics.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::sim {
+namespace {
+
+constexpr double StepYears = 50.0 * Myr;             // geological integration step from Hadean to target age
+constexpr double LiveStepThreshold = 1.0e5;          // yr accumulated in live play before geological update
+constexpr double EarthOceanVolume = 1.02e18;         // m³ finite global water inventory (~36-42% emergent land!)
+constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
+constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
+constexpr double MatureSalinity = 35.0;              // kg/m³
+constexpr double SalinityTime = 1.5e9;               // yr
+
+void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Workers* workers) {
+    planet.surfaceKelvin = coolingSurface(planet.time);
+    planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(planet.time));
+    const bool hasOcean = planet.surfaceWater > 0.0;
+
+    std::vector<double> blanketing, slabCooling, emptyTorque;
+    projectTectonicFeedbackToMantle(planet, blanketing, slabCooling);
+    stepSphereMantle(planet.mantle, blanketing, slabCooling, emptyTorque, planet.time, dtYears, hasOcean);
+    stepSphereTectonics(planet, dtYears);
+    if (rasterize) {
+        rasterizeTectonicsToPlanet(planet, workers);
+        updateSphereElevation(planet);
+    }
+    planet.time += dtYears;
+    planet.surfaceKelvin = coolingSurface(planet.time);
+    planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(planet.time));
+    planet.salinity = MatureSalinity * (1.0 - std::exp(-std::max(0.0, planet.time - RainStart) / SalinityTime));
+}
+
+} // namespace
+
+bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
+    if (dtYears <= 0.0) return false;
+    planet.pendingYears += dtYears;
+
+    if (planet.pendingYears < LiveStepThreshold) {
+        const double liveTime = planet.time + planet.pendingYears;
+        const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
+        planet.mantle.dayHours = secondsPerDay / 3600.0;
+        planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
+        return false;
+    }
+    const double totalDt = planet.pendingYears;
+    planet.pendingYears = 0.0;
+    const int steps = std::max(1, int(std::ceil(totalDt / StepYears)));
+    const double subDt = totalDt / double(steps);
+    for (int s = 0; s < steps; ++s) runGeologicalStep(planet, subDt, s + 1 == steps, nullptr);
+    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(planet.time).siderealDay));
+    planet.mantle.dayHours = secondsPerDay / 3600.0;
+    planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
+    solveSphereSeaLevel(planet);
+    if (planet.surfaceWater > 0.0) {
+        for (int ep = 0; ep < 3; ++ep) {
+            erodeSphereSurface(planet, 45.0 * Myr);
+            updateSphereElevation(planet);
+        }
+        solveSphereSeaLevel(planet);
+    }
+    finalizeSphereClimate(planet);
+    return true;
+}
+
+SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Workers* workers) {
+    SpherePlanet planet;
+    planet.seed = seed;
+    planet.time = 0.0;
+    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(icoLevel));
+    const IcoGrid& grid = *planet.grid;
+    const size_t n = size_t(grid.cells);
+
+    // Primordial molten Earth (t = 0): zero felsic continents, uniform thin primordial mafic skin,
+    // all finite felsic potential still undifferentiated inside the hot convecting magma mantle!
+    planet.mantle = makeSphereMantle(seed, 0.0, 21);
+    planet.tectonics = SphereTectonics{};
+    planet.tectonics.seed = seed;
+    planet.felsic.assign(n, 0.0);
+    planet.basalt.assign(n, 0.0);
+    planet.sediment.assign(n, 0.0);
+    planet.crustAge.assign(n, 0.0f);
+    planet.meltTime.assign(n, 0.0f);
+    planet.magmaShare.assign(n, 1.0f);
+    planet.viscosity.assign(n, 1.0f);
+    planet.velocity.assign(n, Vec3{});
+    planet.divergence.assign(n, 0.0f);
+    planet.strainRate.assign(n, 0.0f);
+    planet.mantleTemp.assign(n, 0.0f);
+    planet.basement.assign(n, Basement::Primordial);
+    planet.elevation.assign(n, 0.0f);
+    planet.crust.assign(n, 0.0f);
+    planet.temperature.assign(n, 1800.0f);
+    planet.precipitation.assign(n, 0.0f);
+    planet.geotherm.assign(n, 0.06f);
+    planet.digFloor.assign(n, 3000.0f);
+
+    planet.ledger.waterInventory = EarthOceanVolume * ranged(hash(stream(seed, 0x57415452), 1), 0.96, 1.04);
+    planet.ledger.initialFelsic = TotalFelsicInventory * ranged(hash(stream(seed, 0x46454c53), 1), 0.92, 1.08);
+    planet.ledger.interiorFelsic = planet.ledger.initialFelsic;
+    double surfaceBasalt = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        planet.basalt[i] = 4500.0 * grid.area[i];
+        surfaceBasalt += planet.basalt[i];
+    }
+    planet.ledger.initialBasalt = TotalBasaltInventory;
+    planet.ledger.interiorBasalt = TotalBasaltInventory - surfaceBasalt;
+
+    planet.surfaceKelvin = coolingSurface(0.0);
+    planet.surfaceWater = 0.0;
+    rasterizeTectonicsToPlanet(planet, workers);
+    updateSphereElevation(planet);
+
+    if (time > 0.0) {
+        const int steps = std::max(1, int(std::ceil(time / StepYears)));
+        const double dt = time / double(steps);
+        for (int s = 0; s < steps; ++s) {
+            const bool needRaster = (s % 6 == 0) || (s + 1 == steps);
+            runGeologicalStep(planet, dt, needRaster, workers);
+        }
+    }
+    planet.time = time;
+    planet.surfaceKelvin = coolingSurface(time);
+    planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(time));
+    planet.salinity = MatureSalinity * (1.0 - std::exp(-std::max(0.0, time - RainStart) / SalinityTime));
+
+    // Final high-precision rasterization + exact sea level + global Priority-Flood fluvial valley & delta erosion!
+    rasterizeTectonicsToPlanet(planet, workers);
+    updateSphereElevation(planet);
+    solveSphereSeaLevel(planet);
+    if (planet.surfaceWater > 0.0) {
+        const int erosionPasses = std::clamp(int(time / (450.0 * Myr)), 1, 10);
+        for (int ep = 0; ep < erosionPasses; ++ep) {
+            erodeSphereSurface(planet, 45.0 * Myr);
+            updateSphereElevation(planet);
+            if (ep % 3 == 2 || ep + 1 == erosionPasses) solveSphereSeaLevel(planet);
+        }
+    }
+    finalizeSphereClimate(planet);
+    return planet;
+}
+
+} // namespace derivean::sim

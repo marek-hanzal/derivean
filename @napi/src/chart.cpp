@@ -1,21 +1,21 @@
 #include "chart.hpp"
 
-#include "chart/fn/Chart.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/fn/SphereQuery.hpp"
 
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 
 namespace derivean {
 namespace {
 
-constexpr double MaxPosition = 1e12;                // m; site tile indices still fit 32 bits there, and the chart reads no ground tile so far out
-constexpr double MaxSpan = 64 * sim::PlanetSpan;    // m
-constexpr double MinSpan = 1.0;                     // m
-constexpr int MaxSize = 1024;                       // pixels per side
-// Rasters in the order they lie in the chart's one buffer: the 32-bit ones first, which keeps them aligned.
+constexpr double MaxPosition = 1e12;
+constexpr double MaxSpan = 64 * sim::PlanetSpan;
+constexpr double MinSpan = 1.0;
+constexpr int MaxSize = 1024;
 constexpr std::array FloatRasters{"ground", "water", "discharge", "ice", "warmth", "cover"};
 constexpr std::array ByteRasters{"bedrock", "waters", "level"};
 
@@ -39,21 +39,21 @@ struct Leaving {
     ~Leaving() { leave(*readers); }
 };
 
-// One chart: the result object and its buffer are made on the session thread, filled on a pool
-// thread, and handed to the promise back on the session thread, which never reads or copies a raster.
 class ChartWork final : public Napi::AsyncWorker {
 public:
-    ChartWork(Napi::Env env, const sim::World& world, sim::ChartRequest request, std::shared_ptr<ChartGate::Readers> readers)
-        : Napi::AsyncWorker(env), deferred_(Napi::Promise::Deferred::New(env)), world_(world), request_(request), readers_(std::move(readers)) {
-        const size_t pixels = size_t(request.size) * size_t(request.size);
+    ChartWork(Napi::Env env, std::shared_ptr<const sim::SpherePlanet> planet, sim::TangentAnchor anchor, uint64_t epoch,
+              double cx, double cz, double span, int size, std::shared_ptr<ChartGate::Readers> readers)
+        : Napi::AsyncWorker(env), deferred_(Napi::Promise::Deferred::New(env)),
+          planet_(std::move(planet)), anchor_(anchor), epoch_(epoch), cx_(cx), cz_(cz), span_(span), size_(size), readers_(std::move(readers)) {
+        const size_t pixels = size_t(size_) * size_t(size_);
         auto buffer = Napi::ArrayBuffer::New(env, pixels * (FloatRasters.size() * sizeof(float) + ByteRasters.size()));
         auto output = Napi::Object::New(env);
         auto origin = Napi::Array::New(env, 2);
-        origin[uint32_t(0)] = request.centre.x - 0.5 * request.span;
-        origin[uint32_t(1)] = request.centre.z - 0.5 * request.span;
+        origin[uint32_t(0)] = cx_ - 0.5 * span_;
+        origin[uint32_t(1)] = cz_ - 0.5 * span_;
         output["origin"] = origin;
-        output["pitch"] = request.span / request.size;
-        output["size"] = request.size;
+        output["pitch"] = span_ / size_;
+        output["size"] = size_;
         size_t offset = 0;
         for (const char* name : FloatRasters) {
             output[name] = Napi::Float32Array::New(env, pixels, buffer, offset);
@@ -69,7 +69,6 @@ public:
         ++readers_->count;
     }
 
-    // Work that was never run still has to leave.
     ~ChartWork() override {
         if (readers_) leave(*readers_);
     }
@@ -77,30 +76,48 @@ public:
     Napi::Promise promise() const { return deferred_.Promise(); }
 
 protected:
-    // On a pool thread. The buffer belongs to an object nobody else holds until the promise resolves.
     void Execute() override {
         const Leaving leaving{std::move(readers_)};
-        const sim::Chart chart = sim::chartOf(world_, request_);
-        tiles_ = chart.tiles;
-        finest_ = chart.finest;
-        uint8_t* to = memory_;
-        for (const std::vector<float>* raster : {&chart.ground, &chart.water, &chart.discharge, &chart.ice, &chart.warmth, &chart.cover}) {
-            std::memcpy(to, raster->data(), raster->size() * sizeof(float));
-            to += raster->size() * sizeof(float);
-        }
-        for (const std::vector<uint8_t>* raster : {&chart.bedrock, &chart.waters, &chart.level}) {
-            std::memcpy(to, raster->data(), raster->size());
-            to += raster->size();
+        const size_t pixels = size_t(size_) * size_t(size_);
+        float* ground = reinterpret_cast<float*>(memory_);
+        float* water = ground + pixels;
+        float* discharge = water + pixels;
+        float* ice = discharge + pixels;
+        float* warmth = ice + pixels;
+        float* cover = warmth + pixels;
+        uint8_t* bedrock = reinterpret_cast<uint8_t*>(cover + pixels);
+        uint8_t* waters = bedrock + pixels;
+        uint8_t* level = waters + pixels;
+
+        const double pitch = span_ / double(size_);
+        const double x0 = cx_ - 0.5 * span_, z0 = cz_ - 0.5 * span_;
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        int32_t hint = -1;
+        for (int j = 0; j < size_; ++j) {
+            const double lz = z0 + (j + 0.5) * pitch;
+            for (int i = 0; i < size_; ++i) {
+                const double lx = x0 + (i + 0.5) * pitch;
+                const size_t at = size_t(j) * size_t(size_) + size_t(i);
+                const sim::Vec3 u = sim::normalized(anchor_.up * anchor_.radius + anchor_.east * lx + anchor_.south * lz);
+                const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(*planet_, u, &hint);
+                ground[at] = float(col.ground);
+                const bool wet = col.ground < col.seaLevel;
+                water[at] = wet ? float(col.seaLevel) : nan;
+                discharge[at] = 0.0f;
+                ice[at] = col.surface == sim::Material::Ice ? 4.0f : 0.0f;
+                warmth[at] = float(15.0 - 0.0065 * std::max(0.0, col.ground - col.seaLevel));
+                cover[at] = float(col.cover);
+                bedrock[at] = uint8_t(col.surface);
+                waters[at] = wet ? 1 : 0;
+                level[at] = 4;
+            }
         }
     }
 
-    // A session thread that is terminated with a chart in flight still gets here, in an environment
-    // that no longer runs JavaScript. Node-API then refuses to settle the promise, and nobody is
-    // left to hear it; an exception let out of here would end the process.
     void OnOK() override try {
         Napi::Object output = output_.Value();
-        output["tiles"] = double(tiles_);
-        output["finest"] = finest_;
+        output["tiles"] = double(epoch_);
+        output["finest"] = 4;
         deferred_.Resolve(output);
     } catch (const Napi::Error&) {
     }
@@ -113,18 +130,18 @@ protected:
 private:
     Napi::Promise::Deferred deferred_;
     Napi::ObjectReference output_;
-    const sim::World& world_;
-    sim::ChartRequest request_;
+    std::shared_ptr<const sim::SpherePlanet> planet_;
+    sim::TangentAnchor anchor_;
+    uint64_t epoch_;
+    double cx_, cz_, span_;
+    int size_;
     std::shared_ptr<ChartGate::Readers> readers_;
     uint8_t* memory_{};
-    size_t tiles_{};
-    uint8_t finest_{};
 };
 
 } // namespace
 
 ChartGate::ChartGate() : readers_(std::make_shared<Readers>()) {}
-
 ChartGate::~ChartGate() { wait(); }
 
 void ChartGate::wait() {
@@ -132,24 +149,26 @@ void ChartGate::wait() {
     readers_->idle.wait(lock, [&] { return readers_->count == 0; });
 }
 
-Napi::Value requestChart(const Napi::CallbackInfo& info, const sim::World& world, ChartGate& gate) try {
+Napi::Value requestChart(const Napi::CallbackInfo& info, const Game& game, ChartGate& gate) try {
     const Napi::Env env = info.Env();
     if (!info[0].IsObject()) throw Napi::TypeError::New(env, "Missing chart request");
     const auto input = info[0].As<Napi::Object>();
-    const sim::ChartRequest request{{readNumber(input, "x", -MaxPosition, MaxPosition), readNumber(input, "z", -MaxPosition, MaxPosition)},
-                                    readNumber(input, "span", MinSpan, MaxSpan), int(std::floor(readNumber(input, "size", 1, MaxSize)))};
+    const double cx = readNumber(input, "x", -MaxPosition, MaxPosition);
+    const double cz = readNumber(input, "z", -MaxPosition, MaxPosition);
+    const double span = readNumber(input, "span", MinSpan, MaxSpan);
+    const int size = int(std::floor(readNumber(input, "size", 1, MaxSize)));
 
-    // Nothing has been built since the caller's chart: there is no sharper one to read.
-    if (const Napi::Value unless = input.Get("unless"); unless.IsNumber() && unless.As<Napi::Number>().DoubleValue() == double(world.atlas.finished())) {
+    if (const Napi::Value unless = input.Get("unless");
+        unless.IsNumber() && unless.As<Napi::Number>().DoubleValue() == double(game.anchorEpoch)) {
         auto same = Napi::Promise::Deferred::New(env);
         same.Resolve(env.Null());
         return same.Promise();
     }
 
-    auto work = std::make_unique<ChartWork>(env, world, request, gate.readers());
+    auto work = std::make_unique<ChartWork>(env, game.nature.planetSnapshot, game.anchor, game.anchorEpoch, cx, cz, span, size, gate.readers());
     const Napi::Promise promise = work->promise();
     work->Queue();
-    work.release();   // queued work deletes itself once it has settled its promise
+    work.release();
     return promise;
 } catch (const Napi::Error&) {
     throw;

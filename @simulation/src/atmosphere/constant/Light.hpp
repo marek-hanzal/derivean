@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 
 namespace derivean::sim {
 
@@ -14,9 +15,6 @@ inline constexpr double ReferenceWavelength = 550.0;
 // refractive index, which adds about 0.05 to the power, is left out.
 inline constexpr double RayleighExtinction = 1.16e-5;   // 1/m
 inline constexpr double RayleighHeight = 8000.0;        // m
-inline double cleanAirAt(double wavelength) {
-    const double ratio = ReferenceWavelength / wavelength;
-    return RayleighExtinction * (ratio * ratio) * (ratio * ratio);
-}
+inline double cleanAirAt(double wavelength) { return RayleighExtinction * std::pow(ReferenceWavelength / wavelength, 4.0); }
 
 } // namespace derivean::sim

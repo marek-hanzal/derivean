@@ -1,0 +1,58 @@
+#pragma once
+
+#include "sphere/fn/TangentAnchor.hpp"
+#include "sphere/type/SphereWorld.hpp"
+
+namespace derivean::sim {
+
+class Workers;
+
+// Thread-safe terrain column summary evaluated purely from the immutable SpherePlanet.
+struct SphereTerrainColumn {
+    double ground{};
+    double rock{};
+    double cover{};
+    double seaLevel{};
+    double geotherm{};
+    double digFloor{};
+    Material surface{Material::Bedrock};
+    Basement basement{Basement::Oceanic};
+    double strataWarp{};
+};
+
+// Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
+SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
+
+// Advances the astronomical clock, continuous planetary physics and spectral atmosphere to `calendarSeconds`.
+// Returns true if a geological surface step updated planet elevation / sea level.
+bool advanceSphereWorld(SphereWorld& world, double calendarSeconds);
+
+// Picks a habitable coastal/land spawn direction on S² for a given seed.
+Vec3 findSphereSpawn(const SphereWorld& world);
+
+// Lock-free terrain column evaluation on S² (reads immutable SpherePlanet only).
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint = nullptr);
+
+// Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
+Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir, double altitude);
+
+// Pure 3D ECEF query: answers geology, material (incl. ocean Water), wind, temperature, pressure,
+// humidity, precipitation, dust/chemistry, gravity and Sun/Moon at any 3D point `ecefPos` (m from centre).
+SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellHint = nullptr);
+
+// Fast surface-only query at unit direction `unitDir` (returns groundHeight, rockHeight, surface material, etc.).
+SphereSample sampleSphereSurface(const SphereWorld& world, Vec3 unitDir, int32_t* cellHint = nullptr);
+
+// Batched terrain voxel block sampler in a local orthonormal tangent frame (X=east, Y=up, Z=south).
+// Thread-safe: reads only immutable `planet`. Returns Air above ground (ocean is represented via `seaLevel`).
+void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
+                       double originX, double originY, double originZ, double step,
+                       int countX, int countY, int countZ, Material* out);
+void sampleSphereBlock(const SphereWorld& world, const TangentAnchor& anchor,
+                       double originX, double originY, double originZ, double step,
+                       int countX, int countY, int countZ, Material* out);
+
+// Builds the full 3D planet globe mesh from the icosahedral triangulation (for orbital/distant rendering).
+GlobeMeshData buildGlobeMesh(const SphereWorld& world);
+
+} // namespace derivean::sim

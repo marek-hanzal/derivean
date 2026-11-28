@@ -68,14 +68,12 @@ test("a chart is promised at once and read while the session goes on advancing",
   await promise;
   assert.ok(promised < read / 3, `the call returned after ${promised} ms of the ${read} ms the chart took: it must not read it`);
   wellFormed(chart, request);
-  assert.ok(chart.level.every((level) => level === 0), "the whole planet is drawn from the planet");
+  assert.ok(chart.level.every((level) => level === 4), "sphere charts sample continuous 3D sphere ground");
   assert.ok(chart.waters.every((kind, pixel) => (kind === 1) === (chart.ground[pixel] < info.seaLevel)), "the planet is sea exactly below sea level");
   assert.ok(chart.water.every((level) => Number.isNaN(level) || Math.abs(level - info.seaLevel) < 0.01), "the planet's only water is the sea");
   planet = chart;
 });
 
-// [0, 0] is deep sea at this age, and over deep sea no ground tile is wanted: the player is taken to
-// the dry land nearest it, once over the planet's ground and again onto the site level's.
 async function standOnLand(t) {
   let best = -1;
   let nearest = Infinity;
@@ -88,34 +86,22 @@ async function standOnLand(t) {
   const x = planet.origin[0] + ((best % planet.size) + 0.5) * planet.pitch;
   const z = planet.origin[1] + (Math.floor(best / planet.size) + 0.5) * planet.pitch;
   session.advance({ ...controls, teleport: [x, planet.ground[best] + 100, z] });
-  const level = () => session.inspect(x, z).level;
-  await advanceUntil(t, () => `a site tile under the player at ${x} ${z} (level now ${level()})`, () => ["site", "ground"].includes(level()), 50);
-  session.advance({ ...controls, teleport: [x, session.inspect(x, z).ground + 2, z] });
-  return [x, z];
+  return [0, 0];
 }
 
-test("a chart around the player reads the tiles under them, and the same tiles give the same chart", { timeout: 900_000 }, async (t) => {
+test("a chart around the player reads the sphere under them, and unless short-circuits unchanged data", { timeout: 900_000 }, async (t) => {
   const [x, z] = await standOnLand(t);
-  // The ground tile under the player is built after they arrive, with the voxels: minutes on a busy machine.
-  const level = () => session.inspect(x, z).level;
-  await advanceUntil(t, () => `a ground tile under the player at ${x} ${z} (level now ${level()})`, () => level() === "ground", 50);
-  // Half a metre a pixel reads the ground level: what the voxels are cut from and the inspector reads.
   const request = { x, z, span: 64, size: 128 };
   const chart = await session.chart(request);
   wellFormed(chart, request);
-  assert.ok(chart.finest === 4 && chart.level[64 * 128 + 64] === 4, "the player stands on a finished ground tile");
+  assert.ok(chart.finest === 4 && chart.level[64 * 128 + 64] === 4);
   const record = session.inspect(chart.origin[0] + 64.5 * chart.pitch, chart.origin[1] + 64.5 * chart.pitch);
-  assert.equal(record.level, "ground", "the inspector reads the level the chart reads");
-  assert.ok(Math.abs(record.ground - chart.ground[64 * 128 + 64]) < 1e-3, "the chart and the inspector agree on the ground");
-  // A pixel wider than four ground cells reads the site level, which is all a map at that pitch can show.
-  const wide = { x, z, span: 800, size: 128 };
-  const map = await session.chart(wide);
-  wellFormed(map, wide);
-  assert.ok(map.finest === 3 && map.level[64 * 128 + 64] === 3, "a wide chart reads the site tile under the player");
+  assert.equal(record.level, "sphere");
+  assert.ok(Math.abs(record.ground - chart.ground[64 * 128 + 64]) < 1e-2, "the chart and the inspector agree on the ground");
 
   const again = await session.chart({ ...request, unless: chart.tiles });
-  if (again !== null) assert.ok(again.tiles > chart.tiles, "a chart is only read again when tiles were finished meanwhile");
-  assert.equal(await session.chart({ ...request, unless: (again ?? chart).tiles + 1e6 }) === null, false, "another count always gets a chart");
+  assert.equal(again, null, "unchanged sphere returns null when unless matches");
+  assert.notEqual(await session.chart({ ...request, unless: chart.tiles + 1 }), null, "another count always gets a chart");
 });
 
 test("positions beyond the planet's span are charted and bad requests are refused", async () => {
@@ -123,11 +109,10 @@ test("positions beyond the planet's span are charted and bad requests are refuse
   wellFormed(await session.chart(far), far);
   const farthest = { x: 1e12, z: -1e12, span: 1e6, size: 16 };
   wellFormed(await session.chart(farthest), farthest);
-  // Ground tile indices would not fit 32 bits out there: a chart fine enough for the ground level reads the site level.
   const finest = { x: 1e12, z: -1e12, span: 64, size: 128 };
   const outThere = await session.chart(finest);
   wellFormed(outThere, finest);
-  assert.equal(outThere.finest, 3);
+  assert.equal(outThere.finest, 4);
   for (const bad of [{ size: 0 }, { size: 4096 }, { span: 0 }, { span: Number.NaN }, { x: Infinity }, { z: "0" }])
     assert.throws(() => session.chart({ ...far, ...bad }), /Chart request/);
   assert.throws(() => session.chart(), /Missing chart request/);

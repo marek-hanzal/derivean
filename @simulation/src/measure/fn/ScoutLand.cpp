@@ -1,6 +1,5 @@
 #include "measure/fn/Scout.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "material/constant/Materials.hpp"
 #include "measure/fn/Format.hpp"
 
@@ -106,7 +105,7 @@ std::vector<ScoutSite> findPlains(const Mosaic& mosaic, int limit) {
     std::vector<ScoutSite> sites;
     const int side = mosaic.side(), stride = cellsIn(mosaic, 2000);
     for (int axis = 0; axis < 4; ++axis) {
-        const double reachPerStep = mosaic.cell * magnitude(double(AxisX[axis]), double(AxisZ[axis]));
+        const double reachPerStep = mosaic.cell * std::hypot(AxisX[axis], AxisZ[axis]);
         const int count = int(PlainLength / reachPerStep);
         for (int z0 = 0; z0 < side; z0 += stride) {
             for (int x0 = 0; x0 < side; x0 += stride) {
@@ -153,7 +152,7 @@ std::vector<ScoutSite> findSaddles(const Mosaic& mosaic, int limit) {
             const float here = mosaic.ground.at(x, z);
             for (int axis = 0; axis < 4; ++axis) {
                 const int dx = AxisX[axis], dz = AxisZ[axis];
-                const double step = mosaic.cell * magnitude(double(dx), double(dz));
+                const double step = mosaic.cell * std::hypot(dx, dz);
                 const int reach = int(SummitReach / step), across = int(PassAcross / step);
                 const Climb a = climb(mosaic, x, z, dx, dz, reach), b = climb(mosaic, x, z, -dx, -dz, reach);
                 if (a.top - here < SummitRise || b.top - here < SummitRise) continue;

@@ -1,10 +1,8 @@
 import type { Frame, WorldInfo } from "../../../contract/GameBridge";
 import type { Pilot } from "../../control/type/Pilot";
 import { select } from "../../dom/fn/select";
-import { worldName } from "../fn/worldName";
+import { formatAge } from "../../units/fn/age";
 
-// The HUD is painted every frame and changes seldom: a text or a data attribute is written only when it differs, so
-// an unchanged HUD costs the page no style or layout work.
 function text(element: HTMLElement, value: string) {
   if (element.textContent !== value) element.textContent = value;
 }
@@ -16,24 +14,30 @@ export function createGameHud(hud: HTMLElement) {
   const crosshair = select(hud, ".crosshair");
   const worldTag = select(hud, "#world-tag");
   const materialName = select(hud, "#material");
-  const stock = select(hud, "#stock");
-  const brushSize = select(hud, "#brush-size");
-  const sphere = select(hud, "#sphere");
-  const cube = select(hud, "#cube");
+  let baseTag = "";
 
   return {
-    world(world: WorldInfo) { worldTag.textContent = worldName(world); },
-    paint(world: WorldInfo, frame: Frame, pilot: Pilot) {
+    world(world: WorldInfo) {
+      baseTag = `Seed ${world.seed} · ${formatAge(world.age)}`;
+      worldTag.textContent = baseTag;
+    },
+    paint(world: WorldInfo, frame: Frame, _pilot: Pilot) {
+      if (frame.sphere) {
+        const lat = frame.sphere.latitude * 180 / Math.PI;
+        const lon = frame.sphere.longitude * 180 / Math.PI;
+        const hasSea = frame.sphere.seaLevel > -50000;
+        const alt = hasSea ? frame.sphere.altitude - frame.sphere.seaLevel : frame.sphere.altitude - (frame.ground ?? frame.sphere.altitude);
+        const latS = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}`;
+        const lonS = `${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
+        const altS = Math.abs(alt) >= 1000 ? `${(alt / 1000).toFixed(1)} km` : `${Math.round(alt)} m`;
+        const mode = frame.flying ? "Fly" : "Walk";
+        text(worldTag, `${baseTag} · ${latS} ${lonS} · ${altS} · ${mode}`);
+      }
       const material = frame.target ? world.materials[frame.target.material] : undefined;
-      const strength = material?.matter === "granular" ? `${material.angleOfRepose}° repose` : `${material?.support} kg/face`;
-      const diameter = (2 * pilot.radius - Number(pilot.shape === "cube")) * world.voxelSize;
+      const tempC = `${Math.round(frame.weather.temperature)}°C`;
       data(hud, "flying", String(frame.flying));
       data(crosshair, "target", String(frame.target !== null));
-      text(stock, String(frame.buildStock));
-      text(materialName, material ? `${material.name} · ${material.density} kg/m³ · ${strength}` : "—");
-      text(brushSize, `${diameter.toFixed(2)} m`);
-      data(sphere, "selected", String(pilot.shape === "sphere"));
-      data(cube, "selected", String(pilot.shape === "cube"));
+      text(materialName, material ? `${material.name} · ${material.density} kg/m³ · ${tempC}` : tempC);
     },
   };
 }

@@ -1,6 +1,5 @@
 #include "measure/fn/ReliefStats.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "measure/constant/Angle.hpp"
 
 namespace derivean::sim {
@@ -22,7 +21,7 @@ Field<float> slopeField(const Mosaic& mosaic) {
             const auto h = [&](int dx, int dz) { return double(mosaic.ground.at(x + dx, z + dz)); };
             const double gx = (h(1, -1) + 2 * h(1, 0) + h(1, 1) - h(-1, -1) - 2 * h(-1, 0) - h(-1, 1)) / (8 * mosaic.cell);
             const double gz = (h(-1, 1) + 2 * h(0, 1) + h(1, 1) - h(-1, -1) - 2 * h(0, -1) - h(1, -1)) / (8 * mosaic.cell);
-            slope.at(x, z) = float(magnitude(gx, gz));
+            slope.at(x, z) = float(std::hypot(gx, gz));
         }
     }
     return slope;

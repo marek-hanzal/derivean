@@ -77,13 +77,6 @@ Pillco Zolá, R., Bengtsson, L., Berndtsson, R., et al. (2019). Modelling Lake T
 ### Lake Geneva and Great Salt Lake
 Hydrological Atlas of Switzerland (Geneva, 0.94–0.95 m/yr by mass balance) and USGS (Great Salt Lake, 1.0–1.15 m/yr), named in `Evaporation.cpp:20`–`21` (held) without a specific plate or report ([not yet identified](../credits.md#not-yet-identified)).
 
-## Glaciated valleys (`@simulation/test/Relief.cpp`)
-
-### Preusser, Reitner and Schlüchter 2010: overdeepened Alpine valleys
-Preusser, F., Reitner, J. M., Schlüchter, C. (2010). Distribution, geometry, age and origin of overdeepened valleys and basins in the Alps and their foreland. *Swiss Journal of Geosciences* 103(3), 407–426. doi:10.1007/s00015-010-0044-y
-- **Reference data:** Alpine valleys and basins carved by the ice hundreds of metres below their outlets and filled again with Quaternary sediment: loose cover a hundred metres and more thick is what a glaciated valley holds, in the hollows of its rock.
-- **Compared by:** `@simulation/test/Relief.cpp:115` (`columnLimit`), `:140` (`perchedShare`).
-
 ## Landscape catalogue
 
 `docs/reference-landscapes.md` links each landscape type to photographs on Wikimedia Commons and takes many dimensions from Wikipedia articles (Yosemite Valley, Lauterbrunnen Valley, Grand Canyon, fjords, drumlins, Skeiðarársandur and others). Those pages are linked where they are used and are not repeated here; figures marked † there were quoted from the literature without re-checking.

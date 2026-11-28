@@ -5,7 +5,6 @@
 #include "climate/constant/Moisture.hpp"
 #include "climate/fn/Seasons.hpp"
 #include "climate/type/Climate.hpp"
-#include "core/fn/Magnitude.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "landscape/fn/Forcing.hpp"
 
@@ -98,7 +97,7 @@ void closeRose(WindRegime& regime) {
 
 WindRegime regimeAtLatitude(double latitude, double northZ, double gradient) {
     WindRegime regime;
-    const double spread = magnitude(Gustiness, StormWind * storminess(gradient, latitude));
+    const double spread = std::hypot(Gustiness, StormWind * storminess(gradient, latitude));
     for (int month = 0; month < Months; ++month) addMonth(regime, monthWind(latitude, northZ, month), spread, 1.0 / Months);
     closeRose(regime);
     return regime;

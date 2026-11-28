@@ -1,7 +1,6 @@
 #include "ground/fn/Stones.hpp"
 
 #include "core/fn/Hash.hpp"
-#include "core/fn/Magnitude.hpp"
 #include "ground/fn/Partings.hpp"
 #include "ground/fn/Rockfall.hpp"
 #include "landscape/fn/Forcing.hpp"
@@ -55,7 +54,7 @@ void dropBlocks(StoneBed& bed, const SiteView& sites, const Setting& setting) {
                 if (sites.inside(x + NeighborX[k], z + NeighborZ[k])) highest = std::max(highest, sites.ground[sites.index(x + NeighborX[k], z + NeighborZ[k])]);
             if (highest < lowest) continue;
             const int awayX = std::max({first - x, x - last, 0}), awayZ = std::max({first - z, z - last, 0});
-            if (magnitude(double(awayX), double(awayZ)) * sites.cell > farthest + sites.cell) continue;
+            if (std::hypot(awayX, awayZ) * sites.cell > farthest + sites.cell) continue;
             const Material rock = Material(sites.rock[i]);
             const Vec2 at = sites.centre(x, z);
             const StrataColumn column = strataAt(*setting.planet, planetPoint(setting.seed, at));

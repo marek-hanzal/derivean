@@ -115,9 +115,11 @@ test("the world describes itself and arrives around a player who waits for it", 
   assert.equal(frame.water.initial, 0);
 
   const record = session.inspect(frame.eye[0], frame.eye[2]);
-  // Where the player stands the ground tile is finished: the inspector answers from the level the voxels are cut from.
-  assert.equal(record.level, "ground");
+  assert.equal(record.level, "sphere");
   assert.ok(Math.abs(record.ground - frame.ground) < 1e-3 && typeof record.bedrock === "string");
+  assert.ok(info.sphere && info.sphere.radius > 6e6 && info.sphere.globe.positions instanceof Float32Array && info.sphere.globe.indices instanceof Uint32Array);
+  assert.ok(Array.isArray(frame.moon) && Math.abs(Math.hypot(...frame.moon) - 1) < 1e-6);
+  assert.ok(frame.sphere && Number.isFinite(frame.sphere.latitude) && Number.isFinite(frame.sphere.longitude) && frame.sphere.digFloor >= 2500);
 });
 
 test("movement, destructive brush, and finite construction reach the native world", () => {
@@ -172,30 +174,37 @@ test("flight leaves the ground behind, and the voxels it left come back", { time
   assert.equal(frame.water.escaped + frame.sandEscaped + frame.debrisEscapedKg, 0, "nothing escaped while the ground was away");
 });
 
-test("the calendar drives the sun, the weather and the clouds", { timeout: 300_000 }, async () => {
+test("the calendar drives the sun, moon and spectral weather", { timeout: 300_000 }, async () => {
   let frame = step();
   const { seconds, dayOfYear } = frame.calendar;
   frame = step({ time: { rate: 0, jump: 86400 } });
   assert.equal(frame.calendar.seconds, seconds + 86400);
   assert.ok(Math.abs(((frame.calendar.dayOfYear - dayOfYear + 365) % 365) - 1) < 1e-6, "a day's jump turns the calendar a day");
-  assert.ok(frame.weather.lag > 0, "the atmosphere follows a jump in the background");
+  assert.equal(frame.weather.lag, 0, "the spectral atmosphere steps directly with zero lag");
   assert.equal(step({ time: { rate: 0, jump: 0 } }).calendar.seconds, seconds + 86400, "at rate zero the calendar stands still");
 
   const height = frame.sun[1];
-  let snapshots = 0;
-  for (let i = 0; i < 360; i++) {
-    frame = step({ time: { rate: 3600, jump: 0 } });
-    snapshots += frame.clouds !== null;
-    await sleep(5);
-  }
+  for (let i = 0; i < 360; i++) frame = step({ time: { rate: 3600, jump: 0 } });
   assert.ok(Math.abs(frame.calendar.seconds - seconds - 86400 - 6 * 3600) < 1e-6, "six seconds at an hour a second");
   assert.ok(Math.abs(frame.sun[1] - height) > 0.2, "six hours move the sun");
-  assert.ok(snapshots >= 1, "cloud snapshots arrive while the atmosphere steps");
-  frame = await until((next) => next.weather.lag === 0, { time: { rate: 0, jump: 0 } });
 
   const record = session.inspect(frame.eye[0], frame.eye[2]);
-  assert.equal(typeof record["Weather / Why"], "string");
-  assert.ok(record["Weather / Planet water kg"] > 0 && Number.isFinite(record["Weather / Air temperature °C"]));
+  assert.ok(Number.isFinite(record["Weather / Air temperature °C"]) && record["Weather / Pressure Pa"] > 30000);
+  assert.ok(Number.isFinite(record["Solar irradiance W/m²"]) && record["digFloor m"] >= 2500);
+});
+
+test("teleportSphere moves the player anywhere across the globe including the antipode", () => {
+  const before = step();
+  const [ex, ey, ez] = before.sphere.ecefEye;
+  const len = Math.hypot(ex, ey, ez);
+  const antipode = [-ex / len, -ey / len, -ez / len];
+  const after = step({ teleportSphere: antipode });
+  assert.equal(after.sphere.recentered, true);
+  const [ax, ay, az] = after.sphere.ecefEye;
+  const aLen = Math.hypot(ax, ay, az);
+  const dot = (ax / aLen) * antipode[0] + (ay / aLen) * antipode[1] + (az / aLen) * antipode[2];
+  assert.ok(dot > 0.99999, `antipode teleport must land on opposite hemisphere (dot=${dot})`);
+  assert.ok(Math.hypot(after.eye[0], after.eye[2]) < 1, "global teleport resets local ENU horizontal offset to origin");
 });
 
 test("malformed input is refused before it reaches the world", () => {

@@ -14,19 +14,18 @@ Bretschneider, C. L. (1952). The generation and decay of wind waves in deep wate
 ### U.S. Army Corps of Engineers 1984: Shore Protection Manual
 Coastal Engineering Research Center (1984). *Shore Protection Manual*, 4th ed., 2 vols. U.S. Army Engineer Waterways Experiment Station, Vicksburg, MS. U.S. Government Printing Office, Washington, DC.
 - **Model:** fetch-limited growth over water of any depth (eq. 3-39); the CERC longshore transport formula with K = 0.39 for the significant height.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:19`, `@simulation/src/coast/fn/Drift.cpp:25`; `docs/handoff/coast.md:15`.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:13`, `@simulation/src/coast/fn/Drift.cpp:24`; `docs/handoff/coast.md:15`.
 - **Checked by:** `@simulation/test/Coast.cpp:83`, wave growth against the manual's forecast.
 
 ### Fenton and McKee 1990: wavelength in any depth
 Fenton, J. D., McKee, W. D. (1990). On calculating the lengths of water waves. *Coastal Engineering* 14(6), 499–513. doi:10.1016/0378-3839(90)90032-R
 - **Model:** explicit kh from the deep-water k₀h, so energy travels at n·c.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:36`, tabulated by `@simulation/script/tables.mjs` into `@simulation/src/coast/constant/BedShareTable.hpp`.
-- **Checked by:** `testTables` (`@simulation/test/Tables.cpp`): the table is within 6.2e-7 of the double-precision share.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:30`.
 
 ### Sallenger 2000: overwash
 Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal of Coastal Research* 16(3), 890–895. https://pubs.usgs.gov/publication/70022487
 - **Model:** a barrier is overwashed where run-up exceeds its crest.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:59`.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:79`.
 
 ## Cliffs, beaches and banks
 
@@ -38,29 +37,29 @@ Sunamura, T. (1977). A relationship between wave-induced cliff erosion and erosi
 ### Sunamura 1984: beach-face slope
 Sunamura, T. (1984). Quantitative predictions of beach-face slopes. *Geological Society of America Bulletin* 95(2), 242. doi:10.1130/0016-7606(1984)95<242:QPOBS>2.0.CO;2
 - **Model:** tanβ = 0.12·(H/(√(gD)·T))^−½ from grain size and breaker height.
-- **Used in:** `@simulation/src/coast/fn/Beach.cpp:12`; `docs/simulation.md:101`; `docs/handoff/coast.md:17`, `:133`.
+- **Used in:** `@simulation/src/coast/fn/Beach.cpp:11`; `docs/simulation.md:101`; `docs/handoff/coast.md:17`, `:133`.
 
 ### Dean 1991: the equilibrium shoreface
 Dean, R. G. (1991). Equilibrium beach profiles: characteristics and applications. *Journal of Coastal Research* 7(1), 53–84. https://journals.flvc.org/jcr/article/view/78405
 - **Model:** h = A·y^⅔ with A = 0.067·w^0.44 below the step.
-- **Used in:** `@simulation/src/coast/fn/Beach.cpp:35`; `docs/handoff/coast.md:133`.
-- **Limits:** Dean fitted sand; for gravel it is an extrapolation (`Beach.cpp:35`).
+- **Used in:** `@simulation/src/coast/fn/Beach.cpp:34`; `docs/handoff/coast.md:133`.
+- **Limits:** Dean fitted sand; for gravel it is an extrapolation (`Beach.cpp:34`).
 
 ### Ferguson and Church 2004: settling velocity of a grain
 Ferguson, R. I., Church, M. (2004). A simple universal equation for grain settling velocity. *Journal of Sedimentary Research* 74(6), 933–937. doi:10.1306/051204740933
 - **Model:** fall velocity of natural grains, C1 = 18, C2 = 1, feeding Dean's A.
-- **Used in:** `@simulation/src/coast/fn/Beach.cpp:28`.
+- **Used in:** `@simulation/src/coast/fn/Beach.cpp:27`.
 
 ### Stockdon et al. 2006: wave run-up
 Stockdon, H. F., Holman, R. A., Howd, P. A., Sallenger, A. H. (2006). Empirical parameterization of setup, swash, and runup. *Coastal Engineering* 53(7), 573–588. doi:10.1016/j.coastaleng.2005.12.005
 - **Model:** the 2 % run-up R = 1.1·(0.35·β·√(H·L₀) + ½·√(H·L₀·(0.563·β² + 0.004))), setting the berm.
-- **Used in:** `@simulation/src/coast/fn/Beach.cpp:69`; `docs/simulation.md:101`.
+- **Used in:** `@simulation/src/coast/fn/Beach.cpp:68`; `docs/simulation.md:101`.
 - **Checked by:** `@simulation/test/CoastLake.cpp:55`, `:60`.
 
 ### Larson, Erikson and Hanson 2004: banks cut by wave impact
 Larson, M., Erikson, L., Hanson, H. (2004). An analytical model to predict dune erosion due to wave impact. *Coastal Engineering* 51(8–9), 675–696. doi:10.1016/j.coastaleng.2004.07.003
 - **Model:** a bank of loose ground goes back by 4·Cs·(R − z_toe)²/T per wave, Cs = 1.7 × 10⁻⁴.
-- **Used in:** `@simulation/src/coast/fn/Drift.cpp:29`, `:92`; `docs/handoff/coast.md:128`, `:188`.
+- **Used in:** `@simulation/src/coast/fn/Drift.cpp:28`, `:91`; `docs/handoff/coast.md:128`, `:188`.
 - **Checked by:** `@simulation/test/CoastLake.cpp:92`.
 - **Note:** `docs/handoff/coast.md:188` gives the venue as Marine Geology 211; the paper is in Coastal Engineering 51 ([gaps](../credits.md#gaps)).
 

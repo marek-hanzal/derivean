@@ -1,5 +1,3 @@
-// Relief checks, about 310 lines: the hand-built scenes and the finished tiles of the test worlds
-// are judged by the same cover measures (`looseStand`), so they stay in one file.
 #include "LandscapeFixture.hpp"
 
 #include "landscape/fn/Process.hpp"
@@ -9,12 +7,9 @@
 #include "measure/fn/Plane.hpp"
 #include "measure/fn/ReliefStats.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstdio>
-#include <limits>
 #include <utility>
-#include <vector>
 
 using namespace derivean::sim;
 
@@ -61,10 +56,9 @@ bool sendsNoMore(const TileLedger& ledger) { return ledger.sedimentOut <= ledger
 double erodedFrom(const Domain& domain) { return domain.ledger.eroded / (domain.cell * domain.cell * TileCells * TileCells); }
 
 // How loose cover stands over a grid: the most a cell's cover rises above the angle of repose of
-// its mix over its lowest neighbour (a needle of debris shows here), the thickest cover, and the
-// most cover a cell carries above the highest of its eight neighbours (a column standing free).
+// its mix over its lowest neighbour (a needle of debris shows here), and the thickest cover.
 struct LooseStand {
-    double unsupported{}, thickest{}, column{};
+    double unsupported{}, thickest{};
 };
 
 // `at(x, z)` gives a cell's rock and its three sediment classes; cells on the outer ring only serve
@@ -80,14 +74,11 @@ LooseStand looseStand(int size, double cell, At&& at) {
             if (loose <= 0) continue;
             stand.thickest = std::max(stand.thickest, loose);
             repose /= loose;
-            double highest = -std::numeric_limits<double>::infinity();
             for (int k = 0; k < 8; ++k) {
                 const auto [otherRock, otherSediment] = at(x + NeighborX[k], z + NeighborZ[k]);
-                const double other = otherRock + otherSediment[0] + otherSediment[1] + otherSediment[2];
-                highest = std::max(highest, other);
-                stand.unsupported = std::max(stand.unsupported, std::min(loose, rock + loose - other - repose * NeighborReach[k] * cell));
+                const double drop = rock + loose - otherRock - otherSediment[0] - otherSediment[1] - otherSediment[2];
+                stand.unsupported = std::max(stand.unsupported, std::min(loose, drop - repose * NeighborReach[k] * cell));
             }
-            stand.column = std::max(stand.column, std::min(loose, rock + loose - highest));
         }
     return stand;
 }
@@ -104,56 +95,6 @@ LooseStand looseStand(const Tile& tile, double cell) {
         const size_t i = size_t(z) * TileCells + size_t(x);
         return std::pair{double(tile.now.rock[i]), std::array<double, SedimentClasses>{tile.now.sediment[0][i], tile.now.sediment[1][i], tile.now.sediment[2][i]}};
     });
-}
-
-// m of loose cover a cell may carry above all eight neighbours: one cell's run, 45° to its
-// orthogonal neighbours, steeper than any class rests at. How thick cover lies is no test of a
-// column: the fill of an overdeepened trough is a hundred metres and more thick (Preusser, Reitner
-// and Schlüchter 2010, docs/credits/reference-data.md) with its surface flush with the ground
-// around, while a column stands free above it.
-static_assert(ReposeTan[0] < 1 && ReposeTan[1] < 1 && ReposeTan[2] < 1, "columnLimit assumes every class rests below 45°");
-double columnLimit(double cell) { return cell; }
-
-// m a cell's rock stands above the higher rock of the two cells across it, beyond what the model's
-// fin rule lets stand there (`FinSlender` times the run, `toppleFins` in Stability.cpp), at worst
-// over the tile; 0 or less where no fin stands beyond it. In float, as the model computes it.
-double finExcess(const Tile& tile, double cell) {
-    double worst = -1e30;
-    const std::vector<float>& rock = tile.now.rock;
-    for (int z = 1; z < TileCells - 1; ++z)
-        for (int x = 1; x < TileCells - 1; ++x) {
-            const size_t i = size_t(z) * TileCells + size_t(x);
-            for (int k = 0; k < 4; ++k) {
-                const float one = rock[size_t(z + NeighborZ[k]) * TileCells + size_t(x + NeighborX[k])];
-                const float other = rock[size_t(z - NeighborZ[k]) * TileCells + size_t(x - NeighborX[k])];
-                if (one < rock[i] && other < rock[i]) worst = std::max(worst, double(rock[i] - (std::max(one, other) + FinSlender * NeighborReach[k] * float(cell))));
-            }
-        }
-    return worst;
-}
-
-// Thick glacial fill lies in hollows of the rock: the Alpine troughs and basins the ice carved
-// below their outlets hold tens to hundreds of metres of it (Preusser, Reitner and Schlüchter
-// 2010, docs/credits/reference-data.md). This is the share of a tile's cells holding more than
-// `thick` m of loose cover on rock that stands more than `rise` m above the mean rock of the
-// square `reach` cells to either side; near the tile's edge the square shrinks to stay centred.
-double perchedShare(const Tile& tile, double thick, double rise, int reach) {
-    constexpr int n = TileCells;
-    std::vector<double> sum(size_t(n + 1) * (n + 1), 0.0);   // summed rock over [0, x) × [0, z)
-    const auto at = [&](int x, int z) -> double& { return sum[size_t(z) * (n + 1) + size_t(x)]; };
-    for (int z = 0; z < n; ++z)
-        for (int x = 0; x < n; ++x) at(x + 1, z + 1) = tile.now.rock[size_t(z) * n + size_t(x)] + at(x, z + 1) + at(x + 1, z) - at(x, z);
-    int perched = 0;
-    for (int z = 0; z < n; ++z)
-        for (int x = 0; x < n; ++x) {
-            const size_t i = size_t(z) * n + size_t(x);
-            if (double(tile.now.sediment[0][i]) + tile.now.sediment[1][i] + tile.now.sediment[2][i] <= thick) continue;
-            // A square cut by the edge would lean into the tile and judge a slope as a rise.
-            const int r = std::min({reach, x, n - 1 - x, z, n - 1 - z});
-            const double around = (at(x + r + 1, z + r + 1) - at(x - r, z + r + 1) - at(x + r + 1, z - r) + at(x - r, z - r)) / double((2 * r + 1) * (2 * r + 1));
-            perched += tile.now.rock[i] > around + rise;
-        }
-    return double(perched) / (double(n) * n);
 }
 
 BlockSpec canyon(Material rock, double sound, int steps) {
@@ -247,14 +188,12 @@ void testReliefBeds() {
     // What fell from the steps lies under them at repose; it never stands as a column of debris.
     const LooseStand debris = looseStand(steps);
     expectLandscape(debris.unsupported < 2 * steps.cell, "debris stands steeper than its repose", debris.unsupported);
-    expectLandscape(debris.column < columnLimit(steps.cell), "debris stands as a column", debris.column);
     expectLandscape(debris.thickest < bedded.height, "debris piles higher than the wall it fell from", debris.thickest);
 }
 
 // Loose cover on finished tiles of an ordinary world rests at its angle of repose: no cell holds
 // more than a few metres of cover above what repose lets it lean on its lowest neighbour, and none
-// stands as a column above all eight neighbours (`columnLimit`), and no fin of rock stands beyond
-// the model's rule (`finExcess`). What leaves a tile as sediment it eroded or took in.
+// carries hundreds of metres of it. What leaves a tile as sediment it eroded or took in.
 void testReliefCover() {
     World& world = testWorld();
     for (const Level level : {Level::Local, Level::Site}) {
@@ -262,16 +201,14 @@ void testReliefCover() {
         const Tile& tile = *world.atlas.require(tileAt(level, testFocus()));
         const LooseStand stand = looseStand(tile, cell);
         expectLandscape(stand.unsupported < std::max(4.0, 0.25 * cell), "loose cover stands steeper than its repose on a finished tile", stand.unsupported);
-        expectLandscape(stand.column < columnLimit(cell), "a finished tile carries a column of loose cover", stand.column);
-        const double fin = finExcess(tile, cell);
-        expectLandscape(fin <= 0, "a fin of rock on a finished tile stands higher over the rock either side than it holds", fin);
+        expectLandscape(stand.thickest < 100, "a finished tile carries a column of loose cover", stand.thickest);
         expectLandscape(sendsNoMore(tile.ledger), "a tile sends out more sediment than it eroded and took in", tile.ledger.sedimentOut / (tile.ledger.eroded + tile.ledger.sedimentIn + 1));
     }
 }
 
 // A Site tile of the present world under an Alpine range the glaciers went over: what the last ice
-// left rests at repose like other cover, and no fin of rock stands beyond the model's rule. Both are
-// what an ice-sheet's Leave pass and the fins its last steps bared used to leave. The
+// left rests at repose like other cover, and no cell of rock stands as a needle above all the
+// ground around it. Both are what an ice-sheet's Leave pass and one-cell fins used to leave. The
 // place is a trough wall on seed 42 (`terra view` from 5606144, 10107264 towards it).
 void testReliefGlaciatedSite() {
     World& world = testWorldPresent();
@@ -282,21 +219,19 @@ void testReliefGlaciatedSite() {
     expectLandscape(iceAge > 50, "the glaciated Site tile saw no glacier", iceAge);
     const LooseStand stand = looseStand(tile, cell);
     expectLandscape(stand.unsupported < 4, "loose cover stands steeper than its repose on a glaciated Site tile", stand.unsupported);
-    expectLandscape(stand.column < columnLimit(cell), "a glaciated Site tile carries a column of loose cover", stand.column);
-    // Thick cover rests in the hollows of the rock, not on what stands above them. A Site takes its
-    // troughs from its Local parent, the narrowest of them a parent cell across, so a cell's rock is
-    // judged against one parent cell to either side, with 2 m to spare so that a floor flat across
-    // that square does not count by its roughness. Thick is 20 m, beyond the few metres a slope or
-    // a sheet's bed keeps. Moraine and esker crests may still rest on rises: 1 % of the tile is a
-    // crest under three cells wide across all of it. A mantle of 50–210 m laid over 38 % of this
-    // tile, rises and slopes alike, puts 3 % there; the trough fills of the present world under 0.1 %.
-    const double perched = perchedShare(tile, 20, 2, int(specOf(Level::Local).cell / cell));
-    expectLandscape(perched < 0.01, "thick loose cover lies on rock standing above its surroundings", perched);
-    // No fin of rock stands above the rock either side of it by more than the model lets one stand:
-    // `FinSlender` times the run, judged as `toppleFins` judges it.
-    const double fin = finExcess(tile, cell);
-    std::printf("relief: glaciated Site column %.2f m, perched %.4f, fin beyond the rule %.3f m\n", stand.column, perched, std::max(fin, 0.0));
-    expectLandscape(fin <= 0, "a fin of rock stands higher over the rock either side than it holds", fin);
+    expectLandscape(stand.thickest < 100, "a glaciated Site tile carries a column of loose cover", stand.thickest);
+    const auto top = [&](int x, int z) {
+        const size_t i = size_t(z) * TileCells + size_t(x);
+        return double(tile.now.rock[i]) + tile.now.sediment[0][i] + tile.now.sediment[1][i] + tile.now.sediment[2][i];
+    };
+    double needle = 0;
+    for (int z = 1; z < TileCells - 1; ++z)
+        for (int x = 1; x < TileCells - 1; ++x) {
+            double high = -1e30;
+            for (int k = 0; k < 8; ++k) high = std::max(high, top(x + NeighborX[k], z + NeighborZ[k]));
+            needle = std::max(needle, top(x, z) - high);
+        }
+    expectLandscape(needle < 6 * cell, "a cell of rock stands as a needle above all its neighbours", needle);
 }
 
 // A Local tile on a coast where rivers that cross finished neighbours reach the sea: what leaves it

@@ -1,4 +1,4 @@
-// About 280 lines: the one owner of rock-slope stability above ground level (faces that retreat,
+// About 260 lines: the one owner of rock-slope stability above ground level (faces that retreat,
 // fail and topple), which share the rock's soundness and the ordering by height.
 #include "landscape/fn/Process.hpp"
 
@@ -15,7 +15,7 @@ constexpr float RampTan = 0.75f;         // rise over run of the rock ramp a ret
 constexpr float FreeFace = 1.19f;        // rise over run (50°) above which debris does not rest on rock
 constexpr float CrushedLoss = 0.85f;     // share of its cohesion that fully crushed rock has lost
 constexpr float BrokenRetreat = 3.0f;    // gain of a face's retreat in fully broken rock
-constexpr int LastFinPasses = 16;       // passes of the finished tile's last fin topple at most
+constexpr float FinSlender = 3.0f;       // height over width up to which a fin or pillar of jointed rock stands above the rock either side (about 72°)
 constexpr float CoarseFlank = 0.45f;      // share of a face's stable drop that the mean surface of a kilometre-wide cell holds
 constexpr double NominalHalfRange = 10;  // °C; the frost a level sees is that of this seasonal swing at the cell's own mean
 
@@ -183,14 +183,12 @@ void failFaces(Domain& domain, FlowScratch& scratch) {
 // is wide topples, and lies on its cell as debris for settleDebris to move. It is judged against
 // the rock either side, not the cover: what stands above repose runs off within the step and leaves
 // the fin alone. It is judged after failFaces, lowest rock first, because a face that fails after
-// its neighbour was visited can leave that neighbour standing alone. Gives the metres of rock that
-// fell, summed over the cells.
-float toppleFins(Domain& domain, FlowScratch& scratch) {
+// its neighbour was visited can leave that neighbour standing alone.
+void toppleFins(Domain& domain, FlowScratch& scratch) {
     const int size = domain.size;
     const float cell = float(domain.cell), area = cell * cell;
     const bool delivers = !scratch.delivered[0].empty();
     const std::vector<float>& rock = domain.ground.rock;
-    float total = 0;
     orderByHeight(rock, scratch.byHeight, scratch.spare);
     for (const int32_t at : scratch.byHeight) {
         const size_t i = size_t(at);
@@ -209,9 +207,7 @@ float toppleFins(Domain& domain, FlowScratch& scratch) {
         for (int c = 0; c < SedimentClasses; ++c) (delivers ? scratch.delivered[c][i] : domain.ground.sediment[c][i]) += broken[c];
         scratch.broke[i] += fallen;
         if (domain.owned(x, z)) domain.ledger.failed += double(fallen) * area;
-        total += fallen;
     }
-    return total;
 }
 
 } // namespace
@@ -246,16 +242,6 @@ void orderByHeight(const std::vector<float>& height, std::vector<int32_t>& order
         for (const int32_t i : from) to[count[(key[size_t(i)] >> (pass * Bits)) & (Buckets - 1)]++] = i;
     }
     order.swap(spare);
-}
-
-void toppleLastFins(Domain& domain, FlowScratch& scratch) {
-    scratch.broke.assign(domain.cells(), 0.0f);
-    for (auto& layer : scratch.delivered) layer.clear();
-    // One lowest-first pass leaves a fin standing whose higher neighbours fell after it was judged;
-    // the steps of a replay meet it again, the finished tile does not. A pass that topples nothing
-    // ends it; each pass works only the fins the one before made (the glaciated Site tile takes 3).
-    // Past `LastFinPasses` fins may stand; the Relief tests judge the finished tile by the same rule.
-    for (int pass = 0; pass < LastFinPasses && toppleFins(domain, scratch) > 0; ++pass) {}
 }
 
 void breakSlopes(Domain& domain, FlowScratch& scratch) {

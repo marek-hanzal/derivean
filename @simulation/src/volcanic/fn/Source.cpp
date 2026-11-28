@@ -124,9 +124,7 @@ void schedule(uint64_t seed, Vent& vent, const Budget& budget, double share, con
         held += filling.volume - filled;
         if (episode.volume <= 0) continue;
         const int64_t turn = (int64_t(std::llround(episode.time / RegionStep)) + shift) / cycle;
-        // A draw of the field's reach to the 3/2 power for basalt, squared otherwise.
-        const double draw = unit(base, turn, 5);
-        const double reach = FieldReach[size_t(vent.magma)] * draw * (vent.magma == Magma::Basalt ? std::sqrt(draw) : draw);
+        const double reach = FieldReach[size_t(vent.magma)] * std::pow(unit(base, turn, 5), vent.magma == Magma::Basalt ? 1.5 : 2.0);
         const double bearing = 6.283185307179586 * unit(base, turn, 6);
         episode.site = vent.centre + Vec2{std::cos(bearing), std::sin(bearing)} * reach;
         if (vent.feeders.empty() || length(vent.feeders.back().site - episode.site) > 1.0) vent.feeders.push_back({episode.site, 0.0f, episode.time, episode.time, 0.0});

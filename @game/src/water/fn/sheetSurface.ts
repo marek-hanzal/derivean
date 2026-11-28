@@ -1,7 +1,7 @@
 import { DoubleSide, MeshBasicNodeMaterial } from "three/webgpu";
 import {
   Fn, abs, cameraPosition, cameraProjectionMatrixInverse, cameraWorldMatrix, dot, exp, float, getViewPosition, length, max, min, mix,
-  normalize, positionWorld, pow, screenUV, vec3, vec4,
+  modelWorldMatrix, normalize, positionWorld, pow, screenUV, varying, vec3, vec4,
 } from "three/tsl";
 import { cloudShadow } from "../../clouds/fn/cloudShadow";
 import type { CloudShade } from "../../clouds/type/CloudShade";
@@ -10,6 +10,7 @@ import { levelClip, levelRows } from "../../cubes/fn/levelClip";
 import type { LevelTable } from "../../cubes/type/LevelTable";
 import { airFade, airLight } from "../../sky/fn/aerial";
 import type { SkyNodes } from "../../sky/type/SkyNodes";
+import { curveHorizonVertex, horizonDrop } from "../../sphere/fn/curveHorizon";
 import { bedDepth } from "./bedDepth";
 
 // Seas and lakes: the level sheets the engine sends with a level of cubes, drawn at the water's level whatever
@@ -22,13 +23,15 @@ export function sheetSurface(sky: SkyNodes, levels: LevelTable, clouds: CloudSha
   const face = faceNodes();
   const bed = bedDepth(material);
   material.positionNode = face.corner;
+  material.vertexNode = curveHorizonVertex(face.corner, sky.sphereRadius);
+  const drop = varying(horizonDrop(modelWorldMatrix.mul(vec4(face.corner, 1)).xyz, sky.sphereRadius), "vSheetDrop");
   material.colorNode = Fn(() => {
     // Sheets of two levels would blend twice where they overlapped, so a sheet ends at its square.
     levelClip(levelRows(levels, face).row, positionWorld, 4, 0);
     const fromEye = positionWorld.sub(cameraPosition);
     const range = length(fromEye);
     const floor = cameraWorldMatrix.mul(vec4(getViewPosition(screenUV, bed, cameraProjectionMatrixInverse), 1));
-    const depth = max(positionWorld.y.sub(floor.y), 0);
+    const depth = max(positionWorld.y.sub(drop).sub(floor.y), 0);
     const deepening = exp(depth.div(-14)).oneMinus();
     const toEye = normalize(fromEye.negate());
     const facing = abs(toEye.y);

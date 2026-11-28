@@ -1,0 +1,248 @@
+#include "core/fn/Hash.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/SpectralBasis.hpp"
+#include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/TangentAnchor.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <numbers>
+
+using namespace derivean::sim;
+
+namespace {
+
+void expect(bool ok, const char* msg, double a = 0, double b = 0, double c = 0) {
+    if (ok) return;
+    std::fprintf(stderr, "SphereFirst FAILED: %s (%.6g, %.6g, %.6g)\n", msg, a, b, c);
+    std::exit(1);
+}
+
+void checkIcoGrid() {
+    for (int level : {0, 2, 4, 5}) {
+        const IcoGrid grid = makeIcoGrid(level);
+        const int32_t expectedCells = 10 * (1 << (2 * level)) + 2;
+        expect(grid.cells == expectedCells, "ico cell count matches 10*4^L+2", level, grid.cells, expectedCells);
+        expect(int(grid.edges.size()) == 30 * (1 << (2 * level)), "ico edge count", level);
+        expect(int(grid.triangles.size()) == 20 * (1 << (2 * level)), "ico triangle count", level);
+
+        int pentagons = 0;
+        double totalArea = 0;
+        for (int32_t i = 0; i < grid.cells; ++i) {
+            expect(grid.degree[size_t(i)] == 5 || grid.degree[size_t(i)] == 6, "degree 5 or 6", i);
+            pentagons += grid.degree[size_t(i)] == 5;
+            expect(grid.area[size_t(i)] > 0, "positive Voronoi area", i);
+            totalArea += grid.area[size_t(i)];
+        }
+        expect(pentagons == 12, "exactly 12 pentagons", pentagons);
+        const double sphereArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        expect(std::abs(totalArea - sphereArea) / sphereArea < 1e-10, "Voronoi areas sum to 4piR^2", totalArea / sphereArea);
+
+        // Strict orthogonality: dual Voronoi edge (triB - triA) is perpendicular to primal chord (right - left).
+        double maxOrtho = 0;
+        for (const IcoEdge& e : grid.edges) {
+            const Vec3 primal = normalized(grid.centre[size_t(e.right)] - grid.centre[size_t(e.left)]);
+            const Vec3 dual = normalized(grid.triangles[size_t(e.triB)].circumcentre - grid.triangles[size_t(e.triA)].circumcentre);
+            maxOrtho = std::max(maxOrtho, std::abs(dot(primal, dual)));
+            expect(e.weight > 0, "positive edge conductance");
+        }
+        expect(maxOrtho < 1e-12, "primal and dual edges strictly orthogonal", maxOrtho);
+    }
+
+    // locateCell & locateTriangle exactness on 500 pseudo-random directions on S² at level 4 (2,562 cells).
+    const IcoGrid grid = makeIcoGrid(4);
+    for (int s = 0; s < 500; ++s) {
+        const double z = 2.0 * unit(hash(0x1234ULL, s, 1)) - 1.0;
+        const double phi = 2.0 * std::numbers::pi * unit(hash(0x1234ULL, s, 2));
+        const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+        const Vec3 dir{r * std::cos(phi), r * std::sin(phi), z};
+        const int32_t got = locateCell(grid, dir);
+        int32_t brute = 0;
+        double best = dot(dir, grid.centre[0]);
+        for (int32_t i = 1; i < grid.cells; ++i) {
+            const double d = dot(dir, grid.centre[size_t(i)]);
+            if (d > best) best = d, brute = i;
+        }
+        expect(got == brute, "locateCell matches global argmax", s, got, brute);
+
+        const TriangleSample tri = locateTriangle(grid, dir, got);
+        const double wSum = tri.w[0] + tri.w[1] + tri.w[2];
+        expect(std::abs(wSum - 1.0) < 1e-12, "barycentric sum = 1", wSum);
+        expect(tri.w[0] >= 0 && tri.w[1] >= 0 && tri.w[2] >= 0, "barycentric non-negative");
+        const Vec3 recon = normalized(grid.centre[size_t(tri.v[0])] * tri.w[0] +
+                                      grid.centre[size_t(tri.v[1])] * tri.w[1] +
+                                      grid.centre[size_t(tri.v[2])] * tri.w[2]);
+        expect(length(recon - dir) < 1e-10, "triangle barycentric reconstruction exact", length(recon - dir));
+    }
+}
+
+void checkSpectralBasis() {
+    const SpectralBasis b = makeSpectralBasis(21);
+    double wSum = 0;
+    for (double w : b.weight) wSum += w;
+    expect(std::abs(wSum - 2.0) < 1e-13, "Gauss-Legendre weights sum to 2", wSum);
+
+    // Round-trip test for a combination of spherical harmonics up to degree 15.
+    std::vector<double> specRe(size_t(b.modes), 0.0), specIm(size_t(b.modes), 0.0);
+    specRe[size_t(spectralMode(21, 0, 0))] = 1.5;
+    specRe[size_t(spectralMode(21, 1, 0))] = -2.0;
+    specRe[size_t(spectralMode(21, 4, 2))] = 0.7;
+    specIm[size_t(spectralMode(21, 4, 2))] = -0.35;
+    specRe[size_t(spectralMode(21, 15, 7))] = 0.12;
+    specIm[size_t(spectralMode(21, 15, 7))] = 0.28;
+
+    std::vector<double> grid, backRe, backIm;
+    toGrid(b, specRe, specIm, grid);
+    toSpectral(b, grid, backRe, backIm);
+    double maxErr = 0;
+    for (int k = 0; k < b.modes; ++k) {
+        maxErr = std::max(maxErr, std::abs(specRe[size_t(k)] - backRe[size_t(k)]));
+        maxErr = std::max(maxErr, std::abs(specIm[size_t(k)] - backIm[size_t(k)]));
+    }
+    expect(maxErr < 1e-12, "spectral round-trip exact to 1e-12", maxErr);
+
+    // Analytic curl check: ψ = -√3 * sin(lat) (mode l=1, m=0 with coeff -1.0) → u = +√3/R * cos(lat), v = 0.
+    std::vector<double> psiRe(size_t(b.modes), 0.0), psiIm(size_t(b.modes), 0.0);
+    psiRe[size_t(spectralMode(21, 1, 0))] = -1.0 * PlanetRadius;   // scale by R so u = √3 * cos(lat)
+    std::vector<double> u, v;
+    windFromStream(b, psiRe, psiIm, u, v);
+    double maxWindErr = 0;
+    for (int j = 0; j < b.nLat; ++j) {
+        const double wantU = std::sqrt(3.0) * b.cosLat[size_t(j)];
+        for (int i = 0; i < b.nLon; ++i) {
+            const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
+            maxWindErr = std::max(maxWindErr, std::abs(u[idx] - wantU));
+            maxWindErr = std::max(maxWindErr, std::abs(v[idx]));
+        }
+    }
+    expect(maxWindErr < 1e-12, "exact spectral curl wind for Y_10", maxWindErr);
+}
+
+void checkSphereWorld() {
+    // 1. Verify molten fast-spinning Hadean origin (t = 5 Myr): zero Voronoi, rapid rotation, magma ocean!
+    const SpherePlanet hadean = evolveSpherePlanet(42, 5.0e6, 5);
+    expect(hadean.mantle.dayHours < 18.0, "early Hadean Earth spins faster than present (<18 h/day)", hadean.mantle.dayHours);
+    expect(hadean.surfaceWater == 0.0, "early Hadean has no condensed liquid ocean yet", hadean.surfaceWater);
+    double meanMagma = 0;
+    for (float m : hadean.magmaShare) meanMagma += m;
+    meanMagma /= double(hadean.magmaShare.size());
+    expect(meanMagma > 0.5, "early Hadean is a molten magma sphere", meanMagma);
+    expect(budgetError(hadean) < 1e-12, "Hadean mass budget closed", budgetError(hadean));
+
+    // 2. Evolve continuously from molten Hadean (0 Ga) to present Earth (4.6 Ga) with ZERO Voronoi!
+    const auto t0 = std::chrono::steady_clock::now();
+    SphereWorld world = makeSphereWorld(42, 4.6e9, 5, 42);
+    const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+
+    const double err = budgetError(world.planet);
+    expect(err < 1e-12, "closed felsic/basalt/sediment finite mass budget holds", err);
+    expect(world.planet.ledger.differentiated > 1e18, "continents emerged via hydrated subduction from 0 initial felsic", world.planet.ledger.differentiated);
+    expect(world.planet.mantle.dayHours > 20.0 && world.planet.mantle.dayHours < 28.0, "tidal braking slowed Earth to ~24h/day", world.planet.mantle.dayHours);
+    double meanSpeed = 0;
+    for (const Vec3& v : world.planet.velocity) meanSpeed += length(v);
+    meanSpeed /= double(world.planet.velocity.size());
+    expect(meanSpeed > 0.005 && meanSpeed < 0.25, "emergent viscoplastic plate speeds are Earth-like (0.5..25 cm/yr)", meanSpeed * 100.0);
+
+    // 3. Verify continuous physical laws keep running across multiple live geological steps without
+    //    mutating immutable snapshots (value semantics) or draining continental felsic mass into sediment!
+    const double origRot00 = world.planet.tectonics.blocks.empty() ? 1.0 : world.planet.tectonics.blocks[0].rot.r0.x;
+    SpherePlanet liveCopy = world.planet;
+    bool allStepped = true;
+    for (int step = 0; step < 5; ++step) allStepped = allStepped && stepSpherePlanet(liveCopy, 40.0e6);
+    const double postRot00 = world.planet.tectonics.blocks.empty() ? 1.0 : world.planet.tectonics.blocks[0].rot.r0.x;
+    double liveLandArea = 0;
+    for (int32_t c = 0; c < liveCopy.grid->cells; ++c) {
+        if (double(liveCopy.elevation[size_t(c)]) >= liveCopy.seaLevel) liveLandArea += liveCopy.grid->area[size_t(c)];
+    }
+    const double liveLandShare = liveLandArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && budgetError(liveCopy) < 1e-12
+               && liveLandShare > 0.15 && origRot00 == postRot00,
+           "multi-step stepSpherePlanet preserves immutable copy isolation, closed budget and stable land share",
+           liveLandShare, budgetError(liveCopy));
+
+    // Check ocean volume closure.
+    const IcoGrid& grid = *world.planet.grid;
+    double oceanVol = 0, landArea = 0;
+    for (int32_t c = 0; c < grid.cells; ++c) {
+        const double d = world.planet.seaLevel - double(world.planet.elevation[size_t(c)]);
+        if (d > 0) oceanVol += d * grid.area[size_t(c)];
+        else landArea += grid.area[size_t(c)];
+    }
+    const double volErr = std::abs(oceanVol - world.planet.surfaceWater) / world.planet.surfaceWater;
+    expect(volErr < 1e-9, "closed ocean volume holds", volErr);
+    const double landShare = landArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    expect(landShare > 0.15 && landShare < 0.55, "Earth-like bimodal land share", landShare);
+
+    // Verify westerly mid-latitude jets (eastWind > 0) in both hemispheres!
+    const SpectralBasis& ab = world.air.basis;
+    double nhJet = 0, shJet = 0;
+    int nhN = 0, shN = 0;
+    for (int j = 0; j < ab.nLat; ++j) {
+        const double mu = ab.mu[size_t(j)];
+        if (mu > 0.55 && mu < 0.75) {
+            for (int i = 0; i < ab.nLon; ++i) nhJet += world.air.eastWind[size_t(j) * size_t(ab.nLon) + size_t(i)], ++nhN;
+        } else if (mu < -0.55 && mu > -0.75) {
+            for (int i = 0; i < ab.nLon; ++i) shJet += world.air.eastWind[size_t(j) * size_t(ab.nLon) + size_t(i)], ++shN;
+        }
+    }
+    expect(nhN > 0 && nhJet / nhN > 1.0, "NH mid-latitude jet must be westerly (u > 0)", nhN ? nhJet / nhN : 0);
+    expect(shN > 0 && shJet / shN > 1.0, "SH mid-latitude jet must be westerly (u > 0)", shN ? shJet / shN : 0);
+
+    // Verify incremental small steps advance SpectralAir once cumulative elapsed >= 900 s!
+    const double airT0 = world.air.timeSeconds;
+    for (int s = 0; s < 20; ++s) advanceSphereWorld(world, world.instant.seconds + 60.0);
+    expect(world.air.timeSeconds > airT0 + 899.0, "incremental 60s steps must advance spectral air", world.air.timeSeconds - airT0);
+
+    // Step spectral atmosphere 4 days and measure speed + stability.
+    const auto a0 = std::chrono::steady_clock::now();
+    advanceSphereWorld(world, world.instant.seconds + 4.0 * 86400.0);
+    const double airMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a0).count();
+
+    // Verify default TangentAnchor is right-handed (det = +1).
+    const TangentAnchor defAnchor{};
+    expect(dot(cross(defAnchor.east, defAnchor.up), defAnchor.south) > 0.999999, "default TangentAnchor is right-handed");
+
+    // Verify pure 3D ECEF query + TangentAnchor + batched sampleSphereBlock exact consistency!
+    const Vec3 spawnDir = findSphereSpawn(world);
+    const TangentAnchor anchor = anchorAt(spawnDir);
+    const SphereSample surf = sampleSphereSurface(world, spawnDir);
+    expect(std::isfinite(surf.groundHeight) && std::isfinite(surf.temperature), "finite sphere sample");
+    expect(std::abs(length(surf.gravity) - 9.81) < 1e-9, "radial gravity 9.81 m/s^2");
+    expect(dot(surf.gravity, surf.unitDir) < -9.8, "gravity points toward centre");
+    expect(surf.digFloor >= 2500.0 && surf.digFloor <= 38000.0, "physical dig floor in range", surf.digFloor);
+    expect(surf.pressure > 50000.0 && surf.pressure < 110000.0, "realistic surface pressure", surf.pressure);
+
+    // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!
+    constexpr int side = 8;
+    const double step = 0.5;
+    const double originY = surf.groundHeight - 2.0;
+    std::vector<Material> block(side * side * side);
+    sampleSphereBlock(world, anchor, -2.0, originY, -2.0, step, side, side, side, block.data());
+    for (int y = 0; y < side; ++y)
+        for (int z = 0; z < side; ++z)
+            for (int x = 0; x < side; ++x) {
+                const Vec3 ecef = localToEcef(anchor, -2.0 + (x + 0.5) * step, originY + (y + 0.5) * step, -2.0 + (z + 0.5) * step);
+                const Material one = sampleSphere(world, ecef).material;
+                const Material got = block[(size_t(y) * side + size_t(z)) * side + size_t(x)];
+                expect(got == one, "sampleSphereBlock matches sampleSphere voxel-for-voxel");
+            }
+
+    const GlobeMeshData mesh = buildGlobeMesh(world);
+    const size_t expectedTris = grid.level <= 6 ? grid.triangles.size() * 4 : grid.triangles.size();
+    expect(mesh.indices.size() == expectedTris * 3, "globe mesh index count");
+    std::printf("  [SphereFirst] L5 4.6 Gyr + T42 spin-up: %.1f ms (land %.1f%%, sea %.1f m, budgetErr %.1e) | +4d T42 air: %.1f ms\n",
+                buildMs, landShare * 100.0, world.planet.seaLevel, err, airMs);
+}
+
+} // namespace
+
+void testSphereFirst() {
+    checkIcoGrid();
+    checkSpectralBasis();
+    checkSphereWorld();
+}

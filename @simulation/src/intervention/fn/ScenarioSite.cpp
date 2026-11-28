@@ -1,6 +1,5 @@
 #include "intervention/fn/Scenario.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "hydrology/fn/Ocean.hpp"
 #include "hydrology/fn/Water.hpp"
 
@@ -104,7 +103,7 @@ int32_t streamAnchor(const LiveSet& set, int west, int east, int north, int sout
         for (int x = EditClear + west; x < grid.width - EditClear - east; ++x) {
             const size_t cell = size_t(z) * size_t(grid.width) + size_t(x);
             if (grid.discharge[cell] < StreamFlow || (dry && grid.depth[cell] > 0)) continue;
-            const double away = magnitude(x - 0.5 * grid.width, z - 0.5 * grid.height);
+            const double away = std::hypot(x - 0.5 * grid.width, z - 0.5 * grid.height);
             if (away >= nearest) continue;
             nearest = away;
             best = int32_t(cell);
@@ -182,7 +181,7 @@ WorksPlace cascadePlace(const LiveSet& set) {
     for (int z = EditClear + 12; z < set.grid.height - EditClear - 12; ++z) {
         for (int x = EditClear + 34; x < set.grid.width - EditClear - 34; ++x) {
             const int32_t cell = z * set.grid.width + x;
-            const double middle = magnitude(x - 0.5 * set.grid.width, z - 0.5 * set.grid.height);
+            const double middle = std::hypot(x - 0.5 * set.grid.width, z - 0.5 * set.grid.height);
             if (middle >= nearest || set.grid.depth[size_t(cell)] > 0 || set.grid.discharge[size_t(cell)] < StreamFlow) continue;
             const int side = arrivesFrom(set, cell).x > 0 ? -1 : 1;
             if (waterIn(set, x - 9 * side, x + 33 * side, z - 11, z + 11) > 100.0) continue;
@@ -201,7 +200,7 @@ IntakePlace diversionPlace(const LiveSet& set) {
     for (int z = 0; z < grid.height; ++z) {
         for (int x = 0; x < grid.width; ++x) {
             const int32_t cell = z * grid.width + x;
-            const double middle = magnitude(x - 0.5 * grid.width, z - 0.5 * grid.height);
+            const double middle = std::hypot(x - 0.5 * grid.width, z - 0.5 * grid.height);
             if (!inRange(x, z) || middle >= best || grid.depth[size_t(cell)] > 0 || grid.discharge[size_t(cell)] < StreamFlow) continue;
             const std::vector<int32_t> course = courseFrom(set, cell, 48);
             bool oneBed = course.size() >= 8;

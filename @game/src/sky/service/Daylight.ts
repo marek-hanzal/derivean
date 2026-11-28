@@ -21,12 +21,14 @@ const finite = (air: HazeAir) => Number.isFinite(air.haze) && Number.isFinite(ai
 
 // Sun, sky light, air and exposure, all following the simulated sun, as the uniforms node materials light
 // themselves from. Everything here lives in render space. `optics` is the simulation's clean air.
-export function createDaylight(viewDistance: number, optics: AirOptics) {
+export function createDaylight(viewDistance: number, optics: AirOptics, sphereRadius = 0) {
   const light = createSkyLight();
   // The sun's direction as the light last had it, for setting the light again under other air.
   const sunNow: Point = [0, 1, 0];
   const nodes: SkyNodes = {
     skySun: uniform(light.skySun.value),
+    skyMoon: uniform(new Vector3(0, -1, 0)),
+    sphereRadius: uniform(sphereRadius),
     skyZenith: uniform(light.skyZenith.value),
     skyHorizon: uniform(light.skyHorizon.value),
     skyGlow: uniform(light.skyGlow.value),
@@ -123,6 +125,9 @@ export function createDaylight(viewDistance: number, optics: AirOptics) {
       if (ground !== null) altitude = ground;
       setSkyLight(light, direction, altitude, drawn(), optics);
       relight();
+    },
+    turnMoon(direction: Point | undefined) {
+      if (direction) nodes.skyMoon.value.set(...direction);
     },
     // The weather's haze over the eye, eased over a second or two like the cloud.
     haze(seen: HazeAir | undefined, dt: number) {

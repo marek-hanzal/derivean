@@ -1,7 +1,6 @@
 #include "landscape/fn/Process.hpp"
 
 #include "aeolian/fn/Regime.hpp"
-#include "landscape/fn/StreamPower.hpp"
 
 #include <bit>
 
@@ -31,7 +30,7 @@ void measurePower(Sweep& sweep) {
     Domain& domain = sweep.domain;
     // `ground` here is every level that cuts with all the water of a cell (Process.hpp, gathersWater).
     const bool ground = !gathersWater(domain.key.level), drains = domain.key.level != Level::Ground;
-    const float head = streamPower(channelHeadOf(domain.key.level));
+    const float head = std::pow(channelHeadOf(domain.key.level), float(StreamExponent));
     const float hidden = HiddenStreams[size_t(domain.key.level)];
     // Within the width of a river every cell of the bed is worked by the whole river.
     const std::vector<float>& working = domain.stream.empty() ? domain.discharge : domain.stream;
@@ -55,8 +54,9 @@ void measurePower(Sweep& sweep) {
             // comes seldom. A stream the cell gathers is fed from the ground above, not from the
             // climate of the cell, and keeps its year-round pace; the larger of the two cuts.
             const float own = hidden * std::min(1.0f, domain.runoff[i]);
-            const float wash = ground ? std::max(0.0f, streamPower(working[i]) - head)
-                                      : std::max(streamPower(sweep.scratch.gathered[i]), streamPowerRest(runningShareOf(domain.rain[i], domain.warmthNow[i])) * streamPower(own));
+            const float running = std::pow(runningShareOf(domain.rain[i], domain.warmthNow[i]), 1.0f - float(StreamExponent));
+            const float wash = ground ? std::max(0.0f, std::pow(working[i], float(StreamExponent)) - head)
+                                      : std::max(std::pow(sweep.scratch.gathered[i], float(StreamExponent)), running * std::pow(own, float(StreamExponent)));
             if (wash > 0) {
                 // What is about to settle here is as easy to pick up again as what already lies here.
                 // Storms count for loose cover only: rock is cut by what runs over it year in, year out.

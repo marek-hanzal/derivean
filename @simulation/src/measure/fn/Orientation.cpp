@@ -1,6 +1,5 @@
 #include "measure/fn/Orientation.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "landscape/type/Terrain.hpp"
 #include "measure/constant/Angle.hpp"
 
@@ -50,7 +49,7 @@ std::vector<float> valleyAzimuths(const Mosaic& mosaic, double river, int chord)
                 x = nx, z = nz;
             }
             // A path that turns back on itself across a tile edge has no direction to give.
-            if (taken < chord || magnitude(double(x - x0), double(z - z0)) < 0.5 * chord) continue;
+            if (taken < chord || std::hypot(x - x0, z - z0) < 0.5 * chord) continue;
             angles.push_back(float(std::atan2(double(z - z0), double(x - x0)) * DegreesPerRadian));
         }
     }

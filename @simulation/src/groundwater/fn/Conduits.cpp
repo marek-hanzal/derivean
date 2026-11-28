@@ -1,5 +1,4 @@
 #include "core/fn/Hash.hpp"
-#include "core/fn/Magnitude.hpp"
 #include "groundwater/fn/Caves.hpp"
 #include "groundwater/fn/Karst.hpp"
 #include "groundwater/fn/Stages.hpp"
@@ -217,7 +216,7 @@ void growConduits(const WaterField& field, GroundwaterTile& tile) {
             continue;
         }
         addPassage(making, node, here.at, here.height, end, endHeight, here.radius, float(net.flux[size_t(node)]), 0, 0, here.order, spring, parent >= 0 ? 0 : 2);
-        out.passages += float(magnitude(length(end - here.at), double(endHeight - here.height)));
+        out.passages += float(std::hypot(length(end - here.at), double(endHeight - here.height)));
         out.grew = std::max(out.grew, tile.passages.back().grew);
         if ((node & 1) && parent >= 0 && columnOf(making, net.root[size_t(node)]).incision >= LeastIncision) addAbandoned(making, node, end, endHeight, spring);
 

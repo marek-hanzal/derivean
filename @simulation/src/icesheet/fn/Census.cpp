@@ -1,6 +1,5 @@
 #include "icesheet/fn/Census.hpp"
 
-#include "core/fn/Magnitude.hpp"
 #include "icesheet/constant/Ice.hpp"
 #include "icesheet/type/Sheet.hpp"
 #include "landscape/fn/Forcing.hpp"
@@ -45,7 +44,7 @@ SheetCensus censusOf(const std::vector<const Tile*>& tiles) {
             if (!record) continue;
             if (record->worn[i] > 0) worn += record->worn[i], ++wornCells, census.wornMost = std::max(census.wornMost, double(record->worn[i]));
             till.add(record->till[i]), moraine.add(record->moraine[i]), outwash.add(record->outwash[i]), esker.add(record->esker[i]);
-            const double speed = magnitude(record->slideX[i], record->slideZ[i]);
+            const double speed = std::hypot(record->slideX[i], record->slideZ[i]);
             if (speed > 0) slide += speed, ++slid, census.fastest = std::max(census.fastest, speed);
         }
     }
