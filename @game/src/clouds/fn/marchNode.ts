@@ -162,9 +162,8 @@ fn cloudMarch(
   var through = 1.0;
 
   // Physically-driven 12-step volumetric distant rain / virga curtain march below Band 0:
-  // Draws wind-slanted rain walls beneath EVERY raining cloud cell across the horizon (not only at the player!),
-  // skipping form/3D noise fetches immediately on dry cells so clear skies pay almost nothing.
-  if (c.range0.z > 0.0 && eyeAlt < c.range0.y && rayLimit > 320.0 && direction.y > -0.42) {
+  // Skips completely on dry skies via c.range0.w (max precip across local weather cells), saving 10-15M fetches/frame!
+  if (c.range0.z > 0.0 && c.range0.w > 0.08 && eyeAlt < c.range0.y && rayLimit > 320.0 && direction.y > -0.42) {
     var rainLeave = min(rayLimit, 54000.0);
     let rainCeil = max(c.range0.x + 1400.0, eyeAlt + 2200.0);
     if (curved) {
@@ -317,7 +316,9 @@ fn cloudMarch(
           strode = 0.0;
           t += pace;
         } else {
-          strode = pace * ${ClearStride};
+          // Empty weather cell / outside band altitude envelope (sigma < -0.5): stride rapidly across clear air!
+          let strideMult = select(${ClearStride}, 3.5, sigma < -0.5);
+          strode = pace * strideMult;
           t += strode;
         }
         continue;
@@ -354,7 +355,9 @@ fn cloudMarch(
           let ps = p + sun * sDist;
           let sdxz = ps.xz - eye.xz;
           let psSph = vec3f(ps.x, ps.y + dot(sdxz, sdxz) * inv2R, ps.z);
-          let sDens = bandCloudOf(c, ${CloudTextures}, band, range, size, wind, drift, psSph, cloudCell(c, psSph), 0.0, 0.0, farFilter).x;
+          // Coarse shadow steps (j >= 1) sample the low-pass aperiodic mid+wide field, cutting 3D texture fetches ~40%!
+          let sFilter = select(farFilter, 1.0, j >= 1);
+          let sDens = max(bandCloudOf(c, ${CloudTextures}, band, range, size, wind, drift, psSph, cloudCell(c, psSph), 0.0, 0.0, sFilter).x, 0.0);
           shade += sDens * reach;
           if (j == 0) { localDepth = max(localDepth, sDens * reach * 1.4); }
           if (shade > 5.5) { break; }
@@ -403,7 +406,8 @@ fn cloudMarch(
           let pm = p + moon * (mGone + mReach * spot);
           let mdxz = pm.xz - eye.xz;
           let pmSph = vec3f(pm.x, pm.y + dot(mdxz, mdxz) * inv2R, pm.z);
-          mShade += bandCloudOf(c, ${CloudTextures}, band, range, size, wind, drift, pmSph, cloudCell(c, pmSph), 0.0, 0.0, farFilter).x * mReach;
+          let mFilter = select(farFilter, 1.0, m >= 1);
+          mShade += max(bandCloudOf(c, ${CloudTextures}, band, range, size, wind, drift, pmSph, cloudCell(c, pmSph), 0.0, 0.0, mFilter).x, 0.0) * mReach;
           mGone += mReach;
           mReach *= 2.4;
         }

@@ -76,19 +76,21 @@ fn coverLevels(levels: texture_2d<f32>, filtered: sampler, cover: f32) -> vec3f 
 fn bandCloud(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, band: i32, p: vec3f, cell: vec2f, fine: bool) -> vec2f {
   let w = select(0.0, 1.0, fine);
-  return bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, band, cloudRange(c, band), smallRepeat(band),
+  let res = bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, band, cloudRange(c, band), smallRepeat(band),
     cloudWind(c, band), cloudDrift(c, band), p, cell, w, w, 0.0);
+  return vec2f(max(res.x, 0.0), res.y);
 }
 
 // bandCloud with the band's range, small repeat, wind and drift given, for a caller that holds them for many points.
+// Returns x = -1.0 sentinel when the cell/altitude holds zero cloud so raymarchers can stride empty air rapidly.
 fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, band: i32, range: vec4f, size: f32, wind: vec2f, drift: vec4f, p: vec3f, cell: vec2f,
     detailFade: f32, microFade: f32, farFilter: f32) -> vec2f {
   let y = p.y + c.datum;
-  if (range.z <= 0.0 || y <= range.x || y >= range.y) { return vec2f(0.0); }
+  if (range.z <= 0.0 || y <= range.x || y >= range.y) { return vec2f(-1.0, 0.0); }
   let shape = textureSampleLevel(bands, bandSampler, cell, band * 2, 0.0);
   let h = (y - shape.y) / (shape.z - shape.y);
-  if (shape.x < 0.01 || h <= 0.0 || h >= 1.0) { return vec2f(0.0); }
+  if (shape.x < 0.01 || h <= 0.0 || h >= 1.0) { return vec2f(-1.0, 0.0); }
   let form = textureSampleLevel(bands, bandSampler, cell, band * 2 + 1, 0.0);
   let ice = form.x;
   let billow = form.y;
@@ -222,8 +224,8 @@ fn upperBandCast(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler
 fn cloudShade(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, p: vec3f) -> f32 {
   let cell = cloudCell(c, p);
-  return bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 0, c.range0, ${literal(SmallRepeats[0])}, c.wind01.xy, c.drift0, p, cell, 0.0, 0.0, 0.0).x
-    + bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 1, c.range1, ${literal(SmallRepeats[1])}, c.wind01.zw, c.drift1, p, cell, 0.0, 0.0, 0.0).x
-    + bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 2, c.range2, ${literal(SmallRepeats[2])}, c.wind2, c.drift2, p, cell, 0.0, 0.0, 0.0).x;
+  return max(bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 0, c.range0, ${literal(SmallRepeats[0])}, c.wind01.xy, c.drift0, p, cell, 0.0, 0.0, 0.0).x, 0.0)
+    + max(bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 1, c.range1, ${literal(SmallRepeats[1])}, c.wind01.zw, c.drift1, p, cell, 0.0, 0.0, 0.0).x, 0.0)
+    + max(bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 2, c.range2, ${literal(SmallRepeats[2])}, c.wind2, c.drift2, p, cell, 0.0, 0.0, 0.0).x, 0.0);
 }
 `;

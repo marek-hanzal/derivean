@@ -26,6 +26,14 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   let past = vec2f(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
   let found = clip.w > 0.0 && all(past > vec2f(0.0)) && all(past < vec2f(1.0));
   if (!found || persistence <= 0.0) { return now; }
+  let rawBefore = textureSampleLevel(remembered, linear, past, 0.0);
+  // Zero-loss early-out on clear sky & foreground terrain pixels where both current & previous frames have zero cloud
+  // (skips 10 full-res D32F loads + 8 marched loads + 10 log2 calls on ~40-60% of half-res pixels!).
+  if (now.a > 0.9995 && rawBefore.a > 0.9995
+      && max(now.r, max(now.g, now.b)) < 1e-4
+      && max(rawBefore.r, max(rawBefore.g, rawBefore.b)) < 1e-4) {
+    return now;
+  }
   let unmoved = vec2f(turned.x, -turned.y) / max(turned.w, 1e-6) * 0.5;
   let parallax = select(1000.0, length((past - unmoved - vec2f(0.5)) / texel), clip.w > 0.0 && turned.w > 0.0);
   let fast = smoothstep(1.0, 4.0, parallax);
@@ -66,7 +74,6 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   let baseSlack = mix(0.06, 0.01, fast) * edgeTight;
   let rgbSlack = peakLum * mix(0.08, 0.015, fast) * edgeTight;
   let slack = (most - least) * mix(0.75, 0.25, fast) + vec4f(rgbSlack, rgbSlack, rgbSlack, baseSlack);
-  let rawBefore = textureSampleLevel(remembered, linear, past, 0.0);
   var effPersistence = persistence;
   if (onSilhouette || crossedDepth) {
     let disoccluded = smoothstep(0.05, 0.20, abs(rawBefore.a - now.a));

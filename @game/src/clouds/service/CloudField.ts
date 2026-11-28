@@ -13,7 +13,7 @@ const Reach = 8;
 // Milliseconds between blends drawn.
 const BlendMs = 100;
 
-export interface CloudRange { low: number; high: number; active: boolean }
+export interface CloudRange { low: number; high: number; active: boolean; maxPrecip: number }
 
 // One texel of one layer of the blend between two snapshots, from + (to − from) · share.
 const blendNode = wgslFn(`
@@ -97,9 +97,11 @@ export function createCloudField() {
     shown = target.texture;
   }
 
-  const ranges = Array.from({ length: Bands }, (): CloudRange => ({ low: Infinity, high: -Infinity, active: false }));
+  const ranges = Array.from({ length: Bands }, (): CloudRange => ({ low: Infinity, high: -Infinity, active: false, maxPrecip: 0 }));
   const ranged = { x: NaN, z: NaN, of: undefined as CloudField | undefined };
   const air: HazeAir = { haze: 0, top: 0, thickness: 0, veil: 0, spectrum: [0, 1, 0], albedo: [0, 0, 0] };
+  const windOut: [number, number] = [0, 0];
+  const overcastOut: [number, number] = [0, 0];
 
   return {
     get latest() { return latest; },
@@ -157,23 +159,29 @@ export function createCloudField() {
       const cz = Math.floor((z - origin[1]) / cell);
       if (cx === ranged.x && cz === ranged.z && latest === ranged.of) return ranges;
       [ranged.x, ranged.z, ranged.of] = [cx, cz, latest];
+      const layerStride = cells * cells * 4;
       for (let band = 0; band < Bands; band++) {
-        const layer = band * BandLayers * cells * cells * 4;
+        const layer = band * BandLayers * layerStride;
+        const formLayer = layer + layerStride;
         const range = ranges[band];
         range.low = Infinity;
         range.high = -Infinity;
         range.active = false;
+        range.maxPrecip = 0;
         for (let dz = -Reach; dz <= Reach; dz++) {
           const rz = Math.max(0, Math.min(cells - 1, cz + dz));
           for (let dx = -Reach; dx <= Reach; dx++) {
             const rx = Math.max(0, Math.min(cells - 1, cx + dx));
-            const i = layer + (rz * cells + rx) * 4;
+            const off = (rz * cells + rx) * 4;
+            const i = layer + off;
+            const f = formLayer + off + 3;
             for (let source = 0; source < 2; source++) {
               const values = source ? to : from;
               if (values[i] < 0.01) continue;
               range.low = Math.min(range.low, values[i + 1]);
               range.high = Math.max(range.high, values[i + 2]);
               range.active = true;
+              if (band === 0 && values[f] > range.maxPrecip) range.maxPrecip = values[f];
             }
           }
         }
@@ -181,12 +189,15 @@ export function createCloudField() {
       return ranges;
     },
     // Wind of a band over a world position in m/s, to carry its fine structure along.
-    wind(band: number, x: number, z: number): [number, number] {
-      if (!latest) return [0, 0];
+    wind(band: number, x: number, z: number): readonly [number, number] {
+      if (!latest) { windOut[0] = 0; windOut[1] = 0; return windOut; }
       const { cells, cell, origin } = latest;
       const cx = Math.max(0, Math.min(cells - 1, Math.floor((x - origin[0]) / cell)));
       const cz = Math.max(0, Math.min(cells - 1, Math.floor((z - origin[1]) / cell)));
-      return [latest.bands[band].windX[cz * cells + cx], latest.bands[band].windZ[cz * cells + cx]];
+      const idx = cz * cells + cx;
+      windOut[0] = latest.bands[band].windX[idx];
+      windOut[1] = latest.bands[band].windZ[idx];
+      return windOut;
     },
     // The haze of the weather over a world position (weatherHaze); the haze returned is this field's own, valid
     // until the next call.
@@ -195,19 +206,22 @@ export function createCloudField() {
     },
     // The cloud over a world position as the ground's light sees it: the share of the sky covered, and the optical
     // depth of what covers it.
-    overcast(x: number, z: number): [number, number] {
-      if (!latest) return [0, 0];
+    overcast(x: number, z: number): readonly [number, number] {
+      if (!latest) { overcastOut[0] = 0; overcastOut[1] = 0; return overcastOut; }
       const { cells, cell, origin } = latest;
       const cx = Math.max(0, Math.min(cells - 1, Math.floor((x - origin[0]) / cell)));
       const cz = Math.max(0, Math.min(cells - 1, Math.floor((z - origin[1]) / cell)));
       let clear = 1;
       let depth = 0;
+      const idx = cz * cells + cx;
       for (const band of latest.bands) {
-        clear *= 1 - Math.min(1, band.cover[cz * cells + cx]);
-        depth += band.depth[cz * cells + cx];
+        clear *= 1 - Math.min(1, band.cover[idx]);
+        depth += band.depth[idx];
       }
       const cover = 1 - clear;
-      return [cover, cover > 0 ? depth / cover : 0];
+      overcastOut[0] = cover;
+      overcastOut[1] = cover > 0 ? depth / cover : 0;
+      return overcastOut;
     },
     dispose() {
       for (const upload of uploads) upload.dispose();

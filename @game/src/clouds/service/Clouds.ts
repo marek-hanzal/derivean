@@ -99,7 +99,7 @@ export function createClouds() {
       let any = false;
       for (let band = 0; band < Bands; band++) {
         const range = ranges[band];
-        nodes.ranges[band].value.set(range.low, range.high, range.active ? 1 : 0, 0);
+        nodes.ranges[band].value.set(range.low, range.high, range.active ? 1 : 0, band === 0 ? range.maxPrecip : 0);
         any ||= range.active;
 
         const [windX, windZ] = field.wind(band, eye.x, eye.z);
