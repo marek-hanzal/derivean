@@ -165,6 +165,7 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     nodes.sunLight.value.copy(light.sunLight.value).multiplyScalar(sunFade);
     nodes.sunDirection.value.copy(light.skySun.value.y > Setting[0] ? light.skySun.value : next.set(0, 1, 0));
     let bestLum = luminance(nodes.sunLight.value) * Math.max(light.skySun.value.y, 0);
+    let secondLum = 0;
 
     // 2. Unified sky-light rule: evaluate Moon, brightest Venus, and any active fireball.
     //    Whichever sky body delivers the most irradiance above the horizon lights the ground and casts shadows!
@@ -203,9 +204,12 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
       nodes.skyAntiLight.value.b += candidateColor.b * moonBounce * 0.86;
       const candLum = luminance(candidateColor) * moonHeight;
       if (candLum > bestLum && candLum > 0.002) {
+        secondLum = Math.max(secondLum, bestLum);
         bestLum = candLum;
         nodes.sunLight.value.copy(candidateColor);
         nodes.sunDirection.value.copy(nodes.skyMoon.value);
+      } else if (candLum > 0.002) {
+        secondLum = Math.max(secondLum, candLum);
       }
     }
 
@@ -216,9 +220,12 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
         nightBodyRadiance(venus.magnitude, venus.dir[1], bvToLinearRgb(venus.bv), candidateColor);
         const candLum = luminance(candidateColor) * venus.dir[1];
         if (candLum > bestLum && candLum > 0.001) {
+          secondLum = Math.max(secondLum, bestLum);
           bestLum = candLum;
           nodes.sunLight.value.copy(candidateColor);
           nodes.sunDirection.value.set(...venus.dir);
+        } else if (candLum > 0.001) {
+          secondLum = Math.max(secondLum, candLum);
         }
       }
     }
@@ -228,15 +235,25 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
       nightBodyRadiance(transient.magnitude, transient.dir[1], transient.color, candidateColor);
       const candLum = luminance(candidateColor) * transient.dir[1];
       if (candLum > bestLum && candLum > 0.003) {
+        secondLum = Math.max(secondLum, bestLum);
         bestLum = candLum;
         nodes.sunLight.value.copy(candidateColor);
         nodes.sunDirection.value.set(...transient.dir);
       } else if (candLum > 0.002) {
+        secondLum = Math.max(secondLum, candLum);
         // Even if weaker than Sun/Moon, bright fireballs add a flash to the sky hemisphere.
         sky.r += candidateColor.r * 0.18;
         sky.g += candidateColor.g * 0.18;
         sky.b += candidateColor.b * 0.18;
       }
+    }
+
+    // Smoothly dissolve directional light across any celestial handover (Sun <-> Moon <-> Venus <-> fireball)
+    // so terrain shadows, Snell's window & underwater shafts cross-fade cleanly instead of popping in 1 frame.
+    if (bestLum > 1e-6 && secondLum > 0) {
+      const margin = Math.max(0, Math.min(1, (bestLum - secondLum) / (bestLum * 0.55)));
+      const handover = margin * margin * (3 - 2 * margin);
+      nodes.sunLight.value.multiplyScalar(handover);
     }
 
     // Active overhead geomagnetic aurora adds a gentle physical hemisphere glow onto snow & dark terrain,
@@ -279,7 +296,7 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     turn(direction: Point, ground: number | null) {
       const moved = ground !== null && Math.abs(ground - altitude) > AltitudeStep;
       const eclipsing = celestial ? celestial.solarEclipseCoverage : 0;
-      if (!moved && Math.abs(eclipsing - nodes.solarEclipse.value) < 1e-3 && rawSunVec.distanceToSquared(next.set(...direction)) < 2.5e-7) return;
+      if (!moved && Math.abs(eclipsing - nodes.solarEclipse.value) < 1e-3 && rawSunVec.distanceToSquared(next.set(...direction)) < 1e-9) return;
       rawSunVec.set(...direction).normalize();
       rawSun[0] = rawSunVec.x; rawSun[1] = rawSunVec.y; rawSun[2] = rawSunVec.z;
       if (ground !== null) altitude = ground;

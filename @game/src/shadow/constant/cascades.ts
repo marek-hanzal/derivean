@@ -20,11 +20,11 @@ export const MapDepth = 4;
 // Share of the half width of its coarsest level's box the eye may move before a cascade is drawn again, and the
 // radians the sun may.
 export const MoveShare = 1 / 8;
-export const SunTurn = 0.002;
+export const SunTurn = 0.0004;
 
 // Frames a cascade waits at least between two draws of itself. Only one cascade is drawn in a frame, except the
 // ones that have never been drawn.
-export const DrawEvery = [1, 4, 16, 64] as const;
+export const DrawEvery = [1, 2, 8, 32] as const;
 
 // Share of a map's half width over which its shadows fade out towards its border.
 export const EdgeFade = 0.1;

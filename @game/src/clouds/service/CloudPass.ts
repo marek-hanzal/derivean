@@ -87,7 +87,9 @@ export function createCloudPass(
   const camForward = uniform(new Vector3(0, 0, -1));
   const eyeWorld = uniform(new Vector3());
   const waterMeta = uniform(new Vector4(0, 0, 0, 0));
-  const blurMeta = uniform(new Vector4(0, 0, 1, 0));
+  const blurMeta = uniform(new Vector4(0, 0, 1, 1));
+  const uwSunDir = uniform(new Vector3(0, 1, 0));
+  const uwSunColor = uniform(new Vector3(0, 0, 0));
   const auroraUnder = uniform(new Vector4(0, 0, 0, 0));
   const cloudFlashPos = uniform(new Vector4(0, 0, 0, 0));
   const rainbowParams = uniform(new Vector4(0, 0, 1, 0));
@@ -356,8 +358,8 @@ export function createCloudPass(
       waveStats: waves.waveStats,
       waterAbsorb: waves.waterAbsorb,
       waterScatter: waves.waterScatter,
-      sunDir: sky.sunDirection,
-      sunColor: sky.sunLight,
+      sunDir: uwSunDir,
+      sunColor: uwSunColor,
       skyLight: sky.skyLight,
       auroraUnder,
       shadowMap0: texture(shadow.maps[0]),
@@ -407,6 +409,9 @@ export function createCloudPass(
   let emergeBlur = 0;
   let lastFinishMs = 0;
   let lastFlashStrength = 0;
+  let uwSunInit = false;
+  let uwRayGain = 1;
+  const uwTargetCol = new Vector3();
 
   function draw(renderer: WebGPURenderer, material: NodeMaterial, target: RenderTarget | null) {
     quad.material = material;
@@ -497,11 +502,42 @@ export function createCloudPass(
       if (diveBlur < 0.004) diveBlur = 0;
       if (emergeBlur < 0.004) emergeBlur = 0;
 
+      // Smoothly glide & cross-fade underwater light direction/intensity across time skips and celestial handovers:
+      // - Small/continuous changes (<= 17°, including ×1..×86400 timelapse and +1h dial steps): glide direction & color smoothly.
+      // - Large discrete jumps (> 17°, e.g., multi-hour clock click or instant teleport): snap direction to match the
+      //   re-rendered terrain/cloud shadow maps (zero cliff-shadow ghosts) and bloom shafts smoothly in from 0 -> 1.
+      const targetDir = sky.sunDirection.value;
+      uwTargetCol.set(sky.sunLight.value.r, sky.sunLight.value.g, sky.sunLight.value.b);
+      if (!uwSunInit) {
+        uwSunDir.value.copy(targetDir);
+        uwSunColor.value.copy(uwTargetCol);
+        uwRayGain = 1;
+        uwSunInit = true;
+      } else {
+        const ang = uwSunDir.value.angleTo(targetDir);
+        if (ang > 0.30) {
+          uwSunDir.value.copy(targetDir);
+          uwSunColor.value.copy(uwTargetCol);
+          uwRayGain = 0;
+        } else {
+          const dirBlend = 1 - Math.exp(-stepDt * 7.5);
+          const colBlend = 1 - Math.exp(-stepDt * 6.0);
+          if (ang > 1e-5) {
+            uwSunDir.value.lerp(targetDir, dirBlend).normalize();
+          } else {
+            uwSunDir.value.copy(targetDir);
+          }
+          uwSunColor.value.lerp(uwTargetCol, colBlend);
+          uwRayGain += (1 - uwRayGain) * (1 - Math.exp(-stepDt * 4.5));
+          if (uwRayGain > 0.996) uwRayGain = 1;
+        }
+      }
+
       // Only skip clouds & solar glare globally once the entire near plane is deeply submerged (> 65 cm below waves);
       // when straddling the waterline, clouds & glare run for the air half while underwater pixels mask them out!
       const deepSubmerged = activeWater > 0 && eyeDepthCenter > 0.65;
       waterMeta.value.set(flatWaterY, Math.max(0, eyeDepthCenter), waveTime, activeWater);
-      blurMeta.value.set(diveBlur, emergeBlur, camera.aspect, 0);
+      blurMeta.value.set(diveBlur, emergeBlur, camera.aspect, uwRayGain);
       auroraUnder.value.set(auroraGlow[0], auroraGlow[1], auroraGlow[2], auroraGlow[3]);
       const fp = fog?.cloudFlashPos;
       if (fp && !deepSubmerged && sky.plain.value < 0.5) {

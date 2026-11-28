@@ -118,7 +118,8 @@ fn uwLensBlur(sceneTex: texture_2d<f32>, linear: sampler, at: vec2f, radiusUv: v
 
 // waterMeta: x = flatVoxelWaterY (or -1e9), y = eyeDepthCenter (m), z = waveTime (s),
 //            w = waterMode (0 = dry/high air, 1 = ocean per-pixel 3D waterline, 2 = flat voxel pool).
-// blurMeta:  x = diveBlur (0..1 entering water), y = emergeBlur (0..1 emerging into air), z = aspect, w = 0.
+// blurMeta:  x = diveBlur (0..1 entering water), y = emergeBlur (0..1 emerging into air), z = aspect,
+//            w = rayGain (0..1 smooth cross-fade envelope for shafts & caustics across discrete light jumps).
 export const underwaterNode = wgslFn(`
 fn underwater(
   airColor: vec3f,
@@ -177,6 +178,7 @@ fn underwater(
   let diveBlur = blurMeta.x;
   let emergeBlur = blurMeta.y;
   let aspect = max(blurMeta.z, 0.5);
+  let rayGain = clamp(blurMeta.w, 0.0, 1.0);
   let ign = fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))));
 
   // Fast exit when completely dry and emerged vision has fully cleared.
@@ -291,7 +293,7 @@ fn underwater(
         let cDirect = cc0.x * cc1.x * cc2.x * cc3.x * smoothstep(0.14, 0.82, cCloud);
         if (cDirect > 0.01) {
           let web = uwCausticWeb(cUv, t);
-          shaded += baseWater * sunColor * (web * cFade * lightVis * cDirect * 0.42);
+          shaded += baseWater * sunColor * (web * cFade * lightVis * rayGain * cDirect * 0.42);
         }
       }
       if (auStr > 0.02) {
@@ -350,7 +352,7 @@ fn underwater(
       }
     }
     let shaftTint = mix(vec3f(0.28, 0.92, 0.96), vec3f(0.88, 0.98, 1.0), 0.45);
-    godRays = sunAccum * sunColor * shaftTint * (phaseGain * lightVis)
+    godRays = sunAccum * sunColor * shaftTint * (phaseGain * lightVis * rayGain)
             + auAccum * auCol * auPhase;
   }
 
