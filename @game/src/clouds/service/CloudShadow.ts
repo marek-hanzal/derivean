@@ -3,7 +3,7 @@ import {
 } from "three/webgpu";
 import { uniform, uv, vec4, wgsl, wgslFn } from "three/tsl";
 import { DensityWgsl } from "../constant/density";
-import { ForwardShare, ForwardThinning, LeastThrough, ShadowMs, ShadowSize, ShadowSpans } from "../constant/shadow";
+import { ForwardShare, ForwardThinning, LeastThrough, ShadowDepthGain, ShadowMs, ShadowSize, ShadowSpans } from "../constant/shadow";
 import { CloudParams, CloudSkyOf, CloudTextures, cloudArgs } from "../fn/cloudArgs";
 import { sunThrough } from "../fn/sunThrough";
 import type { CloudNodes } from "../type/CloudNodes";
@@ -32,7 +32,8 @@ fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, ${CloudParams}) -> f32 {
       depth += bandCloud(c, ${CloudTextures}, band, p, cloudCell(c, p), false).x * (shape.z - shape.y) / 3.0 * slant;
     }
   }
-  return ${literal(LeastThrough)} + ${literal(1 - LeastThrough)} * mix(exp(-depth), exp(-depth * ${literal(ForwardThinning)}), ${literal(ForwardShare)});
+  let tau = depth * ${literal(ShadowDepthGain)};
+  return ${literal(LeastThrough)} + ${literal(1 - LeastThrough)} * mix(exp(-tau), exp(-tau * ${literal(ForwardThinning)}), ${literal(ForwardShare)});
 }
 `, [wgsl(DensityWgsl)]);
 
@@ -80,13 +81,12 @@ export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">) {
           if (map.last !== -Infinity && map.lastSun.angleTo(sunDir) > 0.08) map.last = -Infinity;
         }
       }
-      // A map that has never been drawn is drawn at once; otherwise at most one map a frame, the one longest due,
-      // so two draws never fall in one frame and neither map waits on the other however slow the frames are.
-      const due = maps.filter((map) => now - map.last >= ShadowMs);
-      const next = due.reduce<(typeof maps)[number] | undefined>((oldest, map) => (oldest && oldest.last <= map.last ? oldest : map), undefined);
-      for (const map of maps) {
+      // Near map (maps[0]) redraws every frame (`ShadowMs[0] == 0`) so drifting shadows glide smoothly at full FPS;
+      // far map (maps[1]) refreshes smoothly on its own interval (`ShadowMs[1]`).
+      for (let i = 0; i < maps.length; i++) {
+        const map = maps[i];
         const { span, texel, target, drawn, quad, place, centre } = map;
-        if (map === next || map.last === -Infinity) {
+        if (map.last === -Infinity || now - map.last >= ShadowMs[i]) {
           map.last = now;
           if (sunDir) map.lastSun.copy(sunDir);
           centre.set(Math.round(eye.x / texel) * texel, Math.round(ground / 50) * 50, Math.round(eye.z / texel) * texel);

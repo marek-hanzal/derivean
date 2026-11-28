@@ -140,7 +140,10 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     }
 
     const sunHeight = Math.max(light.skySun.value.y, 0);
-    const through = sunHeight * 2 / (2 + 0.15 * veilDepth) * veil;
+    // Diffuse cloud-deck scattering scales quadratically with cover so partly cloudy skies keep crisp moving
+    // cloud-shadow contrast while solid overcast (veil -> 1) stays naturally bright and diffuse.
+    const overcastShare = veil * veil;
+    const through = sunHeight * 1.15 / (2 + 0.18 * veilDepth) * overcastShare;
     const sky = nodes.skyLight.value.copy(light.skyAmbient.value).multiplyScalar(1 - 0.65 * veil);
     sky.r += light.sunLight.value.r * through;
     sky.g += light.sunLight.value.g * through;

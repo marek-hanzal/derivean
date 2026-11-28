@@ -22,7 +22,10 @@ export function faceLight(sky: SkyNodes, normal: Node<"vec3">, open: Float, sunl
   const below = ground ?? sky.groundLight;
   const ambient = mix(skyDome, below, downShare.mul(0.85).add(normal.y.oneMinus().mul(0.22))).mul(open);
 
+  // Occluding the bright circumsolar Mie aureole (whether by a passing cloud or a cliff) softly deepens the
+  // diffuse sky fill by ~16%, giving shadows cool atmospheric depth even on snow and pale terrain.
+  const skyFill = ambient.mul(mix(0.84, 1.0, sunlit));
   const ndl = max(dot(normal, sky.sunDirection), 0);
   const direct = sky.sunLight.mul(ndl).mul(sunlit).mul(mix(1, open, 0.35));
-  return ambient.add(direct);
+  return skyFill.add(direct);
 }
