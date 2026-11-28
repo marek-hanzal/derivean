@@ -260,7 +260,8 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
         ? (lightning.transient.magnitude < fireball.magnitude ? lightning.transient : fireball)
         : (lightning.transient ?? fireball);
       const shown = clouds.update(renderer, origin, eye, now) && !plain && cloudy;
-      const overhead = shown ? clouds.field.overcast(eye.x, eye.z) : [0, 0] as const;
+      const overhead: [number, number] = [0, 0];
+      if (shown) clouds.field.overcast(eye.x, eye.z, overhead);
 
       // Estimate how directly the player is staring into the unoccluded bright Sun for iris adaptation.
       camera.updateMatrixWorld();

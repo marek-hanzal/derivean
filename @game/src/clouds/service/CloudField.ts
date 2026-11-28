@@ -205,9 +205,9 @@ export function createCloudField() {
       return latest && weatherHaze(latest, x, z, air);
     },
     // The cloud over a world position as the ground's light sees it: the share of the sky covered, and the optical
-    // depth of what covers it.
-    overcast(x: number, z: number): readonly [number, number] {
-      if (!latest) { overcastOut[0] = 0; overcastOut[1] = 0; return overcastOut; }
+    // depth of what covers it. Writes into caller-supplied `out` (or internal scratch) to avoid aliasing & allocations.
+    overcast(x: number, z: number, out: [number, number] = overcastOut): readonly [number, number] {
+      if (!latest) { out[0] = 0; out[1] = 0; return out; }
       const { cells, cell, origin } = latest;
       const cx = Math.max(0, Math.min(cells - 1, Math.floor((x - origin[0]) / cell)));
       const cz = Math.max(0, Math.min(cells - 1, Math.floor((z - origin[1]) / cell)));
@@ -219,9 +219,9 @@ export function createCloudField() {
         depth += band.depth[idx];
       }
       const cover = 1 - clear;
-      overcastOut[0] = cover;
-      overcastOut[1] = cover > 0 ? depth / cover : 0;
-      return overcastOut;
+      out[0] = cover;
+      out[1] = cover > 0 ? depth / cover : 0;
+      return out;
     },
     dispose() {
       for (const upload of uploads) upload.dispose();

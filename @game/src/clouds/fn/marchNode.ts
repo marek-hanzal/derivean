@@ -328,7 +328,7 @@ fn cloudMarch(
       if (strode > 0.0) {
         t -= strode - pace * 0.45;
         strode = 0.0;
-        fineSteps = 3;
+        fineSteps = 4;
         continue;
       }
       fineSteps = 0;

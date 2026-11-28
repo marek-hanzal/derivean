@@ -85,8 +85,8 @@ export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">) {
           if (map.last !== -Infinity && map.lastSun.angleTo(sunDir) > 0.08) map.last = -Infinity;
         }
       }
-      // Near map (maps[0]) redraws every frame (`ShadowMs[0] == 0`) so drifting shadows glide smoothly at full FPS;
-      // far map (maps[1]) refreshes smoothly on its own interval (`ShadowMs[1]`).
+      // Near map (maps[0]) refreshes up to ~60 Hz (`ShadowMs[0] = 14 ms`) so drifting shadows glide smoothly
+      // without beating on 60 Hz displays or over-rendering at 120-144 Hz; far map refreshes at `ShadowMs[1]`.
       for (let i = 0; i < maps.length; i++) {
         const map = maps[i];
         const { span, texel, target, drawn, quad, place, centre } = map;

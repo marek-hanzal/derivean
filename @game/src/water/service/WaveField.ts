@@ -92,8 +92,9 @@ export function createWaveField() {
           lastUploadedWaves = waves;
           let dirty = !tableInitialized;
           const set = (idx: number, val: number) => {
-            if (Math.abs(data[idx] - val) > 1e-5) {
-              data[idx] = val;
+            const f = Math.fround(val);
+            if (Math.abs(data[idx] - f) > 1e-5) {
+              data[idx] = f;
               dirty = true;
             }
           };

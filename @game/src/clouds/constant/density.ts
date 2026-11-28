@@ -89,8 +89,9 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   let y = p.y + c.datum;
   if (range.z <= 0.0 || y <= range.x || y >= range.y) { return vec2f(-1.0, 0.0); }
   let shape = textureSampleLevel(bands, bandSampler, cell, band * 2, 0.0);
+  if (shape.x < 0.01) { return vec2f(-1.0, 0.0); }
   let h = (y - shape.y) / (shape.z - shape.y);
-  if (shape.x < 0.01 || h <= 0.0 || h >= 1.0) { return vec2f(-1.0, 0.0); }
+  if (h <= 0.0 || h >= 1.0) { return vec2f(0.0); }
   let form = textureSampleLevel(bands, bandSampler, cell, band * 2 + 1, 0.0);
   let ice = form.x;
   let billow = form.y;
