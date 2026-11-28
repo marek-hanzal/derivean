@@ -1,5 +1,6 @@
-import { BackSide, MeshBasicNodeMaterial, type UniformNode } from "three/webgpu";
-import { Fn, positionWorld, vec4 } from "three/tsl";
+import { BackSide, MeshBasicNodeMaterial, type Node, type UniformNode } from "three/webgpu";
+import { Fn, If, cameraProjectionMatrix, cameraViewMatrix, int, max, min, modelWorldMatrix, positionWorld, vec3, vec4 } from "three/tsl";
+import { LevelRows } from "../../cubes/constant/levels";
 import { faceNodes } from "../../cubes/fn/faceNodes";
 import { levelClip, levelRows } from "../../cubes/fn/levelClip";
 import type { LevelTable } from "../../cubes/type/LevelTable";
@@ -13,9 +14,31 @@ export function casterSurface(levels: LevelTable, finest: UniformNode<"float", n
   material.colorWrite = false;
   const face = faceNodes();
   material.positionNode = face.corner;
+
+  // Vertex-stage LOD & hole culling removes out-of-box and inner-hole shadow casters before rasterization.
+  const vFirst = int(face.level).mul(LevelRows);
+  const vRow = (index: number): Node<"vec4"> => levels.node.element(vFirst.add(index));
+  const vEdge = vRow(0).w;
+  const vYEdge = vRow(3).w;
+  const vMidWorld = modelWorldMatrix.mul(vec4(face.middle, 1)).xyz;
+  const vPad = vec3(vEdge, vYEdge, vEdge).mul(face.halfSpan.add(0.55));
+  const vPast = max(vRow(0).xyz.sub(vMidWorld), vMidWorld.sub(vRow(1).xyz)).sub(vPad);
+  const vOutsideOwn = max(max(vPast.x, vPast.y), vPast.z).greaterThan(vRow(1).w);
+  const vWithin = vMidWorld.sub(vRow(2).xyz).min(vRow(3).xyz.sub(vMidWorld)).sub(vPad);
+  const vInsideFiner = vRow(2).w.greaterThanEqual(finest).and(min(min(vWithin.x, vWithin.y), vWithin.z).greaterThan(0));
+  const vAlive = face.held.and(vOutsideOwn.not()).and(vInsideFiner.not());
+  material.vertexNode = Fn(() => {
+    const out = vec4(2, 2, 2, 1).toVar();
+    If(vAlive, () => {
+      const world = modelWorldMatrix.mul(vec4(face.corner, 1)).xyz;
+      out.assign(cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(world, 1))));
+    });
+    return out;
+  })();
+
   material.colorNode = Fn(() => {
-    const { row, edge } = levelRows(levels, face);
-    levelClip(row, positionWorld.sub(face.normal.normalize().mul(edge.mul(0.01))), 2, row(1).w, finest);
+    const { row, edge, yEdge } = levelRows(levels, face);
+    levelClip(row, positionWorld.sub(face.normal.normalize().mul(vec3(edge, yEdge, edge).mul(0.01))), 2, row(1).w, finest);
     return vec4(0, 0, 0, 1);
   })();
   return material;

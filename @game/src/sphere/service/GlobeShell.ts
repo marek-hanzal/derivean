@@ -96,7 +96,11 @@ export function createGlobeShell(parent: Object3D, info: SphereWorldInfo, sky: S
       mesh.matrix.copy(basis);
       mesh.matrixWorld.copy(basis);
       center.value.set(cx, cy, cz);
-      eyeAltitude.value = Math.max(0, sphere.altitude - sphere.seaLevel);
+      const alt = Math.max(0, sphere.altitude - sphere.seaLevel);
+      eyeAltitude.value = alt;
+      // Below 1.5 km ASL, Earth's curved horizon lies < 138 km away while GlobeShell fades in over 140-210 km,
+      // so hiding the 40k-triangle icosahedral shell on ground views saves full-screen discard overdraw with zero visual change.
+      mesh.visible = alt > 1500;
     },
     dispose() {
       parent.remove(mesh);

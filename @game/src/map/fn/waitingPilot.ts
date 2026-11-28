@@ -16,7 +16,7 @@ export function waitingPilot(pilot: Pilot, holding: () => boolean, travel: () =>
       if (!holding()) return teleportSphere ? { ...command, teleportSphere } : command;
       return {
         ...command, active: true, x: 0, z: 0, jump: false, sprint: false, dig: false, place: false,
-        fly: false, boost: false, ascend: 0, teleport: null, teleportSphere,
+        fly: false, boost: false, ascend: 0, teleport: null, teleportSphere, teleportAim: false,
       };
     },
   };

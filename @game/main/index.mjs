@@ -14,14 +14,14 @@ let quitting = false;
 // of the uncommitted diff's hash), and the stream that launched it (DERIVEAN_STREAM). A replay (scratch tooling)
 // sets the same line from its recording.
 function windowOrigin(capturing) {
+  const stream = process.env.DERIVEAN_STREAM;
+  if (!capturing && !stream) return undefined;
   const addon = fileURLToPath(new URL("../../.out/addon/derivean.node", import.meta.url));
   const two = (value) => String(value).padStart(2, "0");
   const at = (time) => `${two(time.getMonth() + 1)}-${two(time.getDate())} ${two(time.getHours())}:${two(time.getMinutes())}`;
   let build;
   try {
     const stamp = JSON.parse(readFileSync(`${addon}.json`, "utf8"));
-    // A clean tree is its commit; a dirty one, or one whose state git could not tell (dirty null), is told apart
-    // by the hash of its diff.
     const hash = String(stamp.diffHash).slice(0, 6);
     const tree = stamp.dirty === false ? "" : stamp.dirty ? ` dirty ${hash}` : ` tree ${hash}`;
     build = `${at(new Date(stamp.builtAt))} ${stamp.commit ? String(stamp.commit).slice(0, 7) : "NO COMMIT"}${tree}`;
@@ -32,7 +32,9 @@ function windowOrigin(capturing) {
       build = "MISSING";
     }
   }
-  return `${capturing ? "CAPTURE" : "LIVE"} · ADDON ${build} · ${process.env.DERIVEAN_STREAM || "NO STREAM"}`;
+  const parts = [capturing ? "CAPTURE" : "LIVE", `ADDON ${build}`];
+  if (stream) parts.push(stream);
+  return parts.join(" · ");
 }
 
 async function launch() {
@@ -43,7 +45,7 @@ async function launch() {
   const renderer = new URL("../dist/index.html", import.meta.url);
   const [width, height] = capture?.size ?? [1440, 900];
   const window = new BrowserWindow({
-    title: `DeRivean · Fable · ${origin}`,
+    title: origin ? `DeRivean · ${origin}` : "DeRivean",
     width,
     height,
     useContentSize: capturing,

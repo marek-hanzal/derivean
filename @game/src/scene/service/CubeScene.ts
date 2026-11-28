@@ -7,8 +7,8 @@ import { createCubeStage } from "./CubeStage";
 
 // The world on screen: the WebGPU renderer and its camera, which outlive worlds; `load` swaps the stage. Depth
 // is reversed in a float buffer, because one view holds cubes 6 cm from the eye and mountains hundreds of
-// kilometres away. The scene is drawn multisampled into the cloud pass's own target, so the canvas itself needs no
-// antialiasing. The game draws with WebGPU alone: three.js would fall back to WebGL 2 where WebGPU cannot be had,
+// kilometres away. The scene is drawn single-sampled into the cloud pass's HDR target and smoothed by Karis-weighted
+// perceptual FXAA in the compose pass, so the canvas itself needs no antialiasing. The game draws with WebGPU alone: three.js would fall back to WebGL 2 where WebGPU cannot be had,
 // and that is switched off (three 0.187 offers no option for it, so its `_getFallback` is cleared), and a renderer
 // that still came up on anything else is refused. Nothing is drawn until the device is there; one that cannot be
 // had is reported through `failed`.
@@ -23,8 +23,30 @@ export function createCubeScene(canvas: HTMLCanvasElement, failed: (error: unkno
 
   const scene = new Scene();
   scene.matrixAutoUpdate = false;
-  const camera = new PerspectiveCamera(62, 1, 0.055, 1000);
+  const BaseFov = 62;
+  const TeleFov = 16;
+  const camera = new PerspectiveCamera(BaseFov, 1, 0.055, 1000);
   camera.rotation.order = "YXZ";
+  // Holding Z engages a smooth optical telephoto zoom (62° -> 16° FOV, ~3.9x magnification) for viewing lunar
+  // craters, comets, planets, and distant sunset silhouettes behind mountain ridges without faking angular size.
+  // Pressing F cycles the handheld flashlight: Off -> Pocket LED -> Mega Searchlight -> Overdrive Flood.
+  let zooming = false;
+  let flashlight = 0;
+  window.addEventListener("keydown", (event) => {
+    if (document.pointerLockElement !== canvas) return;
+    if (event.code === "KeyZ") zooming = true;
+    else if (event.code === "KeyF" && !event.repeat) {
+      flashlight = (flashlight + 1) % 4;
+      stage?.setFlashlight(flashlight);
+    }
+  });
+  window.addEventListener("keyup", (event) => {
+    if (event.code === "KeyZ") zooming = false;
+  });
+  window.addEventListener("blur", () => { zooming = false; });
+  document.addEventListener("pointerlockchange", () => {
+    if (document.pointerLockElement !== canvas) zooming = false;
+  });
   const renderStats = { calls: 0, triangles: 0 };
   let stage: ReturnType<typeof createCubeStage> | undefined;
   let backend = "starting";
@@ -55,6 +77,7 @@ export function createCubeScene(canvas: HTMLCanvasElement, failed: (error: unkno
       stage?.dispose();
       stage = createCubeStage(scene, camera, world);
       stage.shade(plain);
+      stage.setFlashlight(flashlight);
     },
     // Leaves the canvas blank: the launcher is what shows until the next world loads.
     unload() {
@@ -80,8 +103,19 @@ export function createCubeScene(canvas: HTMLCanvasElement, failed: (error: unkno
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
       }
+      const targetFov = zooming ? TeleFov : BaseFov;
+      if (Math.abs(camera.fov - targetFov) > 0.02) {
+        camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-10 * dt));
+        camera.updateProjectionMatrix();
+      }
       stage.pose(entered, yaw, pitch, dt, time);
-      renderer.toneMappingExposure += (stage.exposure - renderer.toneMappingExposure) * Math.min(1, dt * 2);
+      // Snap exposure cleanly across large calendar skips (+1 day / +1 season); otherwise adapt asymmetrically.
+      if (stage.consumeExposureCut()) {
+        renderer.toneMappingExposure = stage.exposure;
+      } else {
+        const adaptRate = stage.exposure < renderer.toneMappingExposure ? 4.8 : 1.25;
+        renderer.toneMappingExposure += (stage.exposure - renderer.toneMappingExposure) * (1 - Math.exp(-adaptRate * dt));
+      }
       const began = performance.now();
       stage.draw(renderer, () => {
         renderStats.calls = renderer.info.render.drawCalls;
@@ -127,17 +161,21 @@ export function createCubeScene(canvas: HTMLCanvasElement, failed: (error: unkno
           await device.queue.onSubmittedWorkDone();
           timed[cloudy ? "cloudy" : "clear"].push((performance.now() - began) / frames);
         }
+        benched.veil(true);
+        benched.draw(renderer, () => {});
+        await device.queue.onSubmittedWorkDone();
+        const passes = await benched.benchPasses(renderer, device, frames);
+        const median = (values: number[]) => Number([...values].sort((a, b) => a - b)[values.length >> 1].toFixed(3));
+        const cloudy = median(timed.cloudy);
+        const clear = median(timed.clear);
+        return {
+          frames, batches, cloudyMs: cloudy, clearMs: clear, cloudMs: Number((cloudy - clear).toFixed(3)),
+          cloudySubmitMs: median(timed.cloudySubmit), clearSubmitMs: median(timed.clearSubmit), passes, ...timed,
+        };
       } finally {
         benched.veil(shown);
         benching = false;
       }
-      const median = (values: number[]) => Number([...values].sort((a, b) => a - b)[values.length >> 1].toFixed(3));
-      const cloudy = median(timed.cloudy);
-      const clear = median(timed.clear);
-      return {
-        frames, batches, cloudyMs: cloudy, clearMs: clear, cloudMs: Number((cloudy - clear).toFixed(3)),
-        cloudySubmitMs: median(timed.cloudySubmit), clearSubmitMs: median(timed.clearSubmit), ...timed,
-      };
     },
     timings: () => ({ cpuMs, gpuMs }),
     renderStats,

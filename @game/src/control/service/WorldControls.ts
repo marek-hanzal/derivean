@@ -17,6 +17,7 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
   let holding = false;
   let digQueued = false;
   let placeQueued = false;
+  let teleportAimQueued = false;
   let jumpQueued = false;
   let flyQueued = false;
   let lastCut = -Infinity;
@@ -29,6 +30,7 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
     holding = false;
     digQueued = false;
     placeQueued = false;
+    teleportAimQueued = false;
     jumpQueued = false;
     flyQueued = false;
     lastSpace = -Infinity;
@@ -50,8 +52,12 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
   document.addEventListener("mousedown", (event) => {
     if (!locked()) return;
     if (event.button === 0) {
-      digQueued = true;
-      holding = true;
+      if (event.shiftKey || held("ShiftLeft", "ShiftRight")) {
+        teleportAimQueued = true;
+      } else {
+        digQueued = true;
+        holding = true;
+      }
     }
     if (event.button === 2) placeQueued = true;
   });
@@ -68,10 +74,7 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
   }, { passive: false });
   document.addEventListener("keydown", (event) => {
     if (!locked()) return;
-    if (event.code === "Escape") {
-      document.exitPointerLock();
-      return;
-    }
+    if (event.code === "Escape") return;
     keys.add(event.code);
     if (event.code === "Digit1") shape = "sphere";
     if (event.code === "Digit2") shape = "cube";
@@ -104,6 +107,8 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
     }
     const place = active && placeQueued;
     placeQueued = false;
+    const teleportAim = active && teleportAimQueued;
+    teleportAimQueued = false;
     const fly = active && flyQueued;
     const jump = jumpQueued && !flying && !fly;
     jumpQueued = false;
@@ -114,8 +119,9 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
       z: Math.max(-1, Math.min(1, (-sideways * sin + forward * cos) / diagonal)),
       sprint: shift && !flying,
       boost: held("ControlLeft", "ControlRight"),
-      ascend: flying ? Number(keys.has("Space")) - Number(shift) : 0,
+      ascend: flying ? Number(keys.has("Space")) - Number(shift) : Number(keys.has("Space")) - Number(keys.has("KeyC")),
       teleport: null,
+      teleportAim,
     };
   }
 

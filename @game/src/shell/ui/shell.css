@@ -1,21 +1,21 @@
 :root {
-  font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  color: #f0ecdc;
-  background: #101917;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  color: #f3f1ec;
+  background: #0b0f13;
   font-synthesis: none;
-  --key: #ead39b;
-  --muted: #c4cbbb;
-  --line: rgb(235 241 214 / 24%);
-  --panel: rgb(18 28 23 / 83%);
-  --mono: "SF Mono", "Cascadia Mono", "Consolas", monospace;
-  --label: 600 11px/1.4 var(--mono);
+  --key: #e6d5a9;
+  --muted: rgb(226 231 236 / 58%);
+  --line: rgb(255 255 255 / 11%);
+  --panel: rgb(11 15 20 / 62%);
+  --mono: "SF Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
+  --label: 500 11px/1.3 var(--mono);
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; }
 button { font: inherit; }
-button:focus-visible { outline: 2px solid #fff5da; outline-offset: 4px; }
+button:focus-visible { outline: 2px solid rgb(243 241 236 / 75%); outline-offset: 2px; }
 
 .layer {
   position: absolute;
@@ -25,38 +25,23 @@ button:focus-visible { outline: 2px solid #fff5da; outline-offset: 4px; }
 }
 #game { overflow: hidden; user-select: none; }
 #world { display: block; }
-.veil {
-  background: linear-gradient(90deg, rgb(14 24 22 / 98%), rgb(17 28 25 / 84%) 25%, rgb(20 28 24 / 30%) 60%, transparent 89%),
-              linear-gradient(0deg, rgb(10 17 14 / 70%), transparent 24%);
-  transition: opacity 240ms ease;
-  pointer-events: none;
-}
-#game[data-mode="boot"] .veil { background: #111e1a; opacity: 1; }
-#game[data-mode="play"] .veil, #game[data-mode="play"] .masthead,
-#game[data-mode="capture"] .veil, #game[data-mode="capture"] .masthead { opacity: 0; }
 
-.masthead {
-  position: absolute;
-  z-index: 2;
-  top: 35px;
-  left: 46px;
-  display: flex;
-  gap: 13px;
-  align-items: center;
-  font-size: 16px;
-  font-weight: 750;
-  letter-spacing: -.035em;
+/* Whisper-light edge vignette so the live 3D landscape, sky, and aurora remain unobstructed behind the menu. */
+.veil {
+  background:
+    linear-gradient(90deg, rgb(7 10 14 / 46%) 0%, rgb(7 10 14 / 16%) 32%, transparent 58%),
+    linear-gradient(0deg, rgb(7 10 14 / 36%) 0%, transparent 18%);
+  transition: opacity 260ms ease;
   pointer-events: none;
 }
-.mark { position: relative; width: 25px; height: 27px; }
-.mark i { position: absolute; inset: 0; background: #ead39b; }
-.mark i:nth-child(1) { clip-path: polygon(50% 0, 100% 27%, 50% 54%, 0 27%); }
-.mark i:nth-child(2) { background: #b08f60; clip-path: polygon(0 32%, 47% 57%, 47% 100%, 0 73%); }
-.mark i:nth-child(3) { background: #806544; clip-path: polygon(53% 57%, 100% 32%, 100% 73%, 53% 100%); }
+#game[data-mode="boot"] .veil { background: #0b0f13; opacity: 1; }
+#game[data-mode="play"] .veil,
+#game[data-mode="capture"] .veil { opacity: 0; }
+
 .diamond {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   transform: rotate(45deg);
   background: var(--key);
 }

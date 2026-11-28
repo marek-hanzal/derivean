@@ -132,7 +132,7 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
           return;
         }
         const { drawn } = cascade;
-        if (!drawn) return draw(renderer, index, state, square);
+        if (!drawn || drawn.sun.angleTo(state.sun) > 0.25) return draw(renderer, index, state, square);
         const dx = state.eye.x - drawn.centre.x, dz = state.eye.z - drawn.centre.z;
         const moved = dx * dx + dz * dz > (cascade.half * MoveShare) ** 2;
         if (!moved && drawn.sun.angleTo(state.sun) <= SunTurn && state.stamp(index) === drawn.stamp) return;

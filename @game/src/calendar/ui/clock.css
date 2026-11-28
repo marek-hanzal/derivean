@@ -2,5 +2,18 @@
   flex: 0 0 auto;
   text-align: center;
 }
-.clock-row { display: grid; gap: 6px; width: 420px; margin: 16px 0 0; }
-.clock-row .readout { margin-left: 72px; }
+
+.clock-row {
+  display: grid;
+  gap: 8px;
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+
+.clock-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}

@@ -1,5 +1,5 @@
 import type { Node } from "three/webgpu";
-import { attribute, float, modelWorldMatrix, positionGeometry, select, uint, varying, vec2, vec3 } from "three/tsl";
+import { attribute, float, max, modelWorldMatrix, positionGeometry, select, uint, varying, vec2, vec3 } from "three/tsl";
 import { Face, type FaceField, Upright, fieldMask } from "../constant/layout";
 
 // What the shader stages read of a packed face (packFaces). `corner` is the vertex in cubes from the batch's
@@ -43,6 +43,9 @@ export function faceNodes() {
     top: onY.and(negative.not()),
     // A face and not a hole: a batch's holes are zeroed words, whose quads have no area. For the vertex stage.
     held: sizeU.greaterThan(0),
+    // Vertex-stage LOD level and conservative half-extent in cubes (for early vertex LOD & frustum culling).
+    level: raw(Face.level),
+    halfSpan: max(sizeU, sizeV).mul(0.5),
     // For the fragment stage; only the fields of the last two words are carried there.
     field(field: FaceField): Node<"uint"> {
       const carriedWord = late[field.word];

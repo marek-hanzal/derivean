@@ -4,25 +4,57 @@ import type { GlobeCellSample } from "../type/GlobeView";
 const LatBins = 90;
 const LonBins = 180;
 
-function classifyBiome(r: number, g: number, b: number, elevation: number, seaLevel: number, hasOcean: boolean): GlobeCellSample {
-  const isMagma = r > 0.35 && r > g * 1.6 && r > b * 2.4;
-  const isOcean = hasOcean && !isMagma && elevation <= seaLevel + 0.5;
-  let biome = "Land";
-  if (isMagma) biome = r > 0.65 ? "Molten magma ocean" : "Active volcanic crust";
-  else if (!hasOcean) biome = "Primordial basalt crust";
-  else if (isOcean) biome = "Ocean";
-  else if (r > 0.8 && g > 0.8 && b > 0.85) biome = "Snow & ice";
-  else if (elevation - seaLevel > 1400) biome = "Highlands & mountains";
-  else if (r > 0.58 && g > 0.48 && b < 0.44) biome = "Arid & desert";
-  else if (g > r && g > b) biome = "Temperate land";
-  return { elevation, isOcean, isMagma, biome };
+// Continuous Köppen-Geiger climate belt classification from simulated annual temperature (°C) & precipitation (mm/yr).
+function classifyClimateZone(tempC: number, precipMmYr: number, isOcean: boolean, hasOcean: boolean): string {
+  if (!hasOcean) return "Hadean / Arid";
+  if (isOcean) {
+    if (tempC >= 20) return "Tropical sea";
+    if (tempC >= 12) return "Subtropical sea";
+    if (tempC >= 2) return "Temperate sea";
+    return "Polar sea";
+  }
+  if (tempC < -8) return "EF Polar ice";
+  if (tempC < -1) return "ET Tundra";
+  const aridMm = Math.max(140, 220 + tempC * 16);
+  if (precipMmYr < aridMm * 0.5) return tempC >= 16 ? "BWh Hot desert" : "BWk Cold desert";
+  if (precipMmYr < aridMm) return tempC >= 16 ? "BSh Hot steppe" : "BSk Cold steppe";
+  if (tempC >= 18) return precipMmYr >= 1650 ? "Af Tropical rain" : "Aw Tropical savanna";
+  if (tempC >= 12.5 && precipMmYr < 950) return "Cs Subtropical";
+  if (tempC >= 6) return "Cf Temperate";
+  return "Df Boreal / Taiga";
 }
 
-// Spatial bucket table over the icosahedral globe mesh for O(1) hover elevation & biome lookup.
+function classifyBiome(
+  r: number,
+  g: number,
+  b: number,
+  elevation: number,
+  seaLevel: number,
+  hasOcean: boolean,
+  isOcean: boolean,
+  crustKm: number,
+): string {
+  const isMagma = !isOcean && r > 0.24 && r > g * 1.55 && r > b * 2.3;
+  if (isOcean) return crustKm > 8 ? "Continental shelf / sub-sea basin" : "Ocean";
+  if (isMagma) return r > 0.62 ? "Molten magma ocean" : "Active volcanic crust";
+  if (!hasOcean) return "Primordial basalt crust";
+  if (elevation < seaLevel - 2) return "Dry sub-sea basin / rift";
+  if (r > 0.74 && g > 0.76 && b > 0.78) return "Snow & ice";
+  if (elevation - seaLevel > 1400) return "Highlands & mountains";
+  if (r > 0.56 && g > 0.46 && b < 0.44) return "Arid & desert";
+  if (r > 0.36 && g > 0.38 && b > 0.32 && Math.abs(r - g) < 0.06) return "Tundra";
+  if (g > r && g > b) return "Temperate land";
+  return "Land";
+}
+
+// Spatial bucket table over the icosahedral globe mesh for O(1) hover elevation, biome & diagnostic lookup.
 export function createGlobeLookup(sphere: SphereWorldInfo) {
-  const { globe, seaLevel } = sphere;
+  const { globe, radius, seaLevel } = sphere;
   const hasOcean = seaLevel > -50000;
   const count = globe.elevations.length;
+  const hasDiag = globe.diagnostics && globe.diagnostics.length >= count * 4;
+  const hasPlates = globe.tectonics && globe.tectonics.length >= count * 2;
+  const hasOceanMask = globe.ocean && globe.ocean.length >= count;
   const buckets: number[][] = Array.from({ length: LatBins * LonBins }, () => []);
 
   const binOf = (ux: number, uy: number, uz: number) => {
@@ -43,7 +75,6 @@ export function createGlobeLookup(sphere: SphereWorldInfo) {
       const [ci, cj] = binOf(ux, uy, uz);
       let best = 0;
       let bestDot = -2;
-      // Search the 3×3 neighborhood of bins (and wider near poles where longitude bins converge).
       const lonSpan = cj <= 4 || cj >= LatBins - 5 ? 6 : 1;
       for (let dj = -1; dj <= 1; dj++) {
         const j = Math.max(0, Math.min(LatBins - 1, cj + dj));
@@ -61,7 +92,6 @@ export function createGlobeLookup(sphere: SphereWorldInfo) {
         }
       }
       if (bestDot < -1) {
-        // Fallback scan if a sparse polar bin was empty.
         for (let v = 0; v < count; v++) {
           const dot = globe.positions[v * 3] * ux + globe.positions[v * 3 + 1] * uy + globe.positions[v * 3 + 2] * uz;
           if (dot > bestDot) {
@@ -70,14 +100,33 @@ export function createGlobeLookup(sphere: SphereWorldInfo) {
           }
         }
       }
-      return classifyBiome(
-        globe.colors[best * 3],
-        globe.colors[best * 3 + 1],
-        globe.colors[best * 3 + 2],
-        globe.elevations[best],
-        seaLevel,
-        hasOcean,
-      );
+      const r = globe.colors[best * 3];
+      const g = globe.colors[best * 3 + 1];
+      const b = globe.colors[best * 3 + 2];
+      const elevation = globe.elevations[best];
+      const crustKm = (globe.crust ? globe.crust[best] : 0) / 1000;
+      const isOcean = hasOcean && (hasOceanMask ? globe.ocean![best] > 0.5 : elevation <= seaLevel + 0.5);
+      const isMagma = !isOcean && r > 0.24 && r > g * 1.55 && r > b * 2.3;
+      const slope = hasDiag ? globe.diagnostics![best * 4 + 0] : 0;
+      const tpiMeters = hasDiag ? globe.diagnostics![best * 4 + 1] : 0;
+      const tempC = hasDiag ? globe.diagnostics![best * 4 + 2] : 15;
+      const precipMmYr = (hasDiag ? globe.diagnostics![best * 4 + 3] : 0) * 1000;
+      const plateDistKm = hasPlates ? (globe.tectonics![best * 2 + 0] * radius) / 1000 : 9999;
+      const plateKind = hasPlates ? globe.tectonics![best * 2 + 1] : 0;
+      return {
+        elevation,
+        isOcean,
+        isMagma,
+        biome: classifyBiome(r, g, b, elevation, seaLevel, hasOcean, isOcean, crustKm),
+        slopeDeg: (Math.atan(Math.max(0, slope)) * 180) / Math.PI,
+        tpiMeters,
+        tempC,
+        precipMmYr,
+        climateZone: classifyClimateZone(tempC, precipMmYr, isOcean, hasOcean),
+        crustKm,
+        plateDistKm,
+        plateKind,
+      };
     },
   };
 }

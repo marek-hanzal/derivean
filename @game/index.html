@@ -4,64 +4,54 @@
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>DeRivean · Fable</title>
+    <title>DeRivean</title>
   </head>
   <body>
     <main id="game" class="layer" data-mode="boot">
       <canvas id="world" class="layer" aria-label="DeRivean world"></canvas>
       <div class="veil layer"></div>
-      <header class="masthead">
-        <div class="mark" aria-hidden="true"><i></i><i></i><i></i></div>
-        <span>DeRivean</span>
-      </header>
       <section id="menu" data-ui="Launcher" class="launcher layer">
         <div class="launcher-body">
-          <div class="launch-kicker"><i class="diamond"></i> VOXEL PHYSICS SANDBOX</div>
-          <h1>DeRivean<span aria-hidden="true">.</span></h1>
-          <p>Cut into the terrain and see what holds.</p>
-          <form id="world-form" class="world-form" autocomplete="off">
-            <div class="field">
-              <label class="field-name" for="seed">SEED</label>
-              <input id="seed" type="text" inputmode="numeric" spellcheck="false" aria-invalid="false">
-            </div>
-            <div class="field">
-              <label class="field-name" for="age">AGE</label>
-              <div class="age">
-                <input id="age" type="text" spellcheck="false" aria-invalid="false" aria-describedby="age-readout">
-                <span id="age-readout" class="readout"></span>
-              </div>
-            </div>
-            <div class="field">
-              <span class="field-name"></span>
-              <div id="age-presets" class="choices" role="group" aria-label="Control ages"></div>
-            </div>
-            <div class="field">
-              <span class="field-name">SPAWN</span>
-              <div class="spawn">
-                <input id="spawn-x" type="text" inputmode="decimal" spellcheck="false" placeholder="X · nearest shore" aria-label="Spawn X in metres" aria-invalid="false">
-                <input id="spawn-z" type="text" inputmode="decimal" spellcheck="false" placeholder="Z · nearest shore" aria-label="Spawn Z in metres" aria-invalid="false">
-              </div>
-            </div>
-          </form>
-          <nav>
-            <button type="button" id="play" data-action="enter world" disabled><span id="play-label">Preparing world</span><span aria-hidden="true">↗</span></button>
-            <button type="button" id="quit" data-action="exit derivean">Exit game</button>
+          <header class="launcher-head">
+            <h1>DeRivean</h1>
+            <p id="progress" class="progress" role="status"></p>
+          </header>
+
+          <nav class="launcher-actions">
+            <button type="button" id="play" data-action="enter world" disabled><span id="play-label">Preparing world</span></button>
+            <button type="button" id="quit" data-action="exit derivean">Quit</button>
           </nav>
-          <div class="clock-row">
-            <div class="field">
-              <span class="field-name">TIME</span>
-              <div id="clock-rates" class="choices" role="group" aria-label="Clock rate"></div>
-            </div>
-            <div class="field">
-              <span class="field-name"></span>
-              <div id="clock-skips" class="choices" role="group" aria-label="Skip ahead"></div>
-            </div>
-            <span id="clock-date" class="readout"></span>
-          </div>
-          <p id="progress" class="progress" role="status"></p>
+
           <p id="message" class="message" role="alert" hidden></p>
+
+          <form id="world-form" class="world-form" autocomplete="off">
+            <div class="field-pair">
+              <div class="field">
+                <label class="field-name" for="seed">Seed</label>
+                <input id="seed" type="text" inputmode="numeric" spellcheck="false" aria-invalid="false">
+              </div>
+              <div class="field">
+                <label class="field-name" for="age">Epoch</label>
+                <input id="age" type="text" spellcheck="false" aria-invalid="false" aria-describedby="age-readout">
+              </div>
+            </div>
+            <span id="age-readout" class="readout" hidden></span>
+          </form>
+
+          <div class="clock-row">
+            <div class="clock-head">
+              <span class="field-name">Local Time</span>
+              <span id="clock-date" class="readout"></span>
+            </div>
+            <div class="clock-dial-wrap">
+              <div id="clock-dial" class="clock-dial" role="slider" aria-label="Local solar hour" aria-valuemin="0" aria-valuemax="23" tabindex="0"></div>
+              <div class="clock-controls">
+                <div id="clock-rates" class="choices" role="group" aria-label="Clock rate"></div>
+                <div id="clock-skips" class="choices" role="group" aria-label="Skip ahead"></div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="launch-footer"><span id="world-name"></span><span id="voxel-scale"></span></div>
       </section>
       <section id="hud" class="layer" data-ui="GameHud" data-flying="false" hidden>
         <div class="crosshair" data-target="false" aria-hidden="true"></div>

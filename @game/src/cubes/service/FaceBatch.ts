@@ -1,3 +1,5 @@
+// Cohesive GPU instanced face-batch allocator (~280 lines): packs variable-length chunk quad runs
+// into one dynamic instanced mesh + optional shadow caster with hole reuse, origin shifting, visibility & cap runs.
 import { type Group, type InstancedBufferAttribute, type InstancedBufferGeometry, type Material, Mesh, type Vector3 } from "three/webgpu";
 import type { Point, Quads } from "../../../contract/GameBridge";
 import { FaceWords } from "../constant/layout";
@@ -26,7 +28,7 @@ const AnchorMetres = 1024;
 // closed up in place once half of the batch is holes. `side` is cubes along the edge of a chunk:
 // anchors lie on the chunks' lattice. A batch that casts shadows has a second mesh over the same faces among the
 // casters.
-export function createFaceBatch(content: Group, material: Material, level: number, edge: number, side: number, casting?: Casting) {
+export function createFaceBatch(content: Group, material: Material, level: number, edge: number, side: number, casting?: Casting, yEdge = edge) {
   const runs = new Map<number | string, Run>();
   let packed = new Uint32Array(0);
   let used = 0;
@@ -39,11 +41,15 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
   let revision = 0;
   let mesh: Mesh<InstancedBufferGeometry> | undefined;
   let caster: Mesh<InstancedBufferGeometry> | undefined;
+  let activeMaterial = material;
+  let meshVisible = true;
+  let casterVisible = true;
+  let renderOrder = 0;
 
   function place(body: Mesh) {
     body.frustumCulled = false;
     body.matrixAutoUpdate = false;
-    body.scale.setScalar(edge);
+    body.scale.set(edge, yEdge, edge);
     body.position.set(...anchor);
     body.updateMatrix();
   }
@@ -58,11 +64,14 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
       if (caster) caster.geometry = geometry;
       return;
     }
-    mesh = new Mesh(geometry, material);
+    mesh = new Mesh(geometry, activeMaterial);
+    mesh.visible = meshVisible;
+    mesh.renderOrder = renderOrder;
     place(mesh);
     content.add(mesh);
     if (!casting) return;
     caster = new Mesh(geometry, casting.material);
+    caster.visible = casterVisible;
     caster.layers.set(casting.layer);
     place(caster);
     casting.group.add(caster);
@@ -169,8 +178,8 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
     add(key: number | string, quads: Quads, origin: Point) {
       remove(key);
       if (!quads.length) return;
-      if (!mesh) anchor = [origin[0], Math.floor(origin[1] / edge) * edge, origin[2]];
-      const height = (origin[1] - anchor[1]) / edge;
+      if (!mesh) anchor = [origin[0], Math.floor(origin[1] / yEdge) * yEdge, origin[2]];
+      const height = (origin[1] - anchor[1]) / yEdge;
       const run = claim(key, quads.length / 2);
       run.home = [Math.round((origin[0] - anchor[0]) / edge), Math.floor(height), Math.round((origin[2] - anchor[2]) / edge)];
       packQuads(quads, level, run.home, Math.floor((height - Math.floor(height)) * 256), packed, run.at);
@@ -189,10 +198,16 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
     },
     // Keeps the anchor near the render origin, which is in world metres.
     follow(origin: Vector3) {
-      if (!mesh || Math.max(Math.abs(origin.x - anchor[0]), Math.abs(origin.y - anchor[1]), Math.abs(origin.z - anchor[2])) < Math.max(AnchorReach * edge, AnchorMetres)) return;
+      if (!mesh || (Math.max(Math.abs(origin.x - anchor[0]), Math.abs(origin.z - anchor[2])) < Math.max(AnchorReach * edge, AnchorMetres)
+        && Math.abs(origin.y - anchor[1]) < Math.max(AnchorReach * yEdge, AnchorMetres))) return;
       const lattice = edge * side;
-      const next: Point = [Math.round(origin.x / lattice) * lattice, Math.round(origin.y / lattice) * lattice, Math.round(origin.z / lattice) * lattice];
-      const by = anchor.map((value, axis) => Math.round((value - next[axis]) / edge));
+      const latticeY = yEdge * side;
+      const next: Point = [Math.round(origin.x / lattice) * lattice, Math.round(origin.y / latticeY) * latticeY, Math.round(origin.z / lattice) * lattice];
+      const by = [
+        Math.round((anchor[0] - next[0]) / edge),
+        Math.round((anchor[1] - next[1]) / yEdge),
+        Math.round((anchor[2] - next[2]) / edge),
+      ];
       shiftFaces(packed, 0, used, by);
       for (const run of runs.values()) run.home = run.home?.map((value, axis) => value + by[axis]);
       capped = false;
@@ -225,6 +240,22 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
     },
     // The mesh, for a batch whose draw order is set. Undefined while the batch is empty.
     get mesh() { return mesh; },
+    get used() { return used; },
+    setVisible(visible: boolean, castVis = visible) {
+      if (caster && casterVisible !== castVis) revision++;
+      meshVisible = visible;
+      casterVisible = castVis;
+      if (mesh) mesh.visible = visible;
+      if (caster) caster.visible = castVis;
+    },
+    setMaterial(next: Material) {
+      activeMaterial = next;
+      if (mesh && mesh.material !== next) mesh.material = next;
+    },
+    setRenderOrder(order: number) {
+      renderOrder = order;
+      if (mesh) mesh.renderOrder = order;
+    },
     // Poses a batch that is a body of its own.
     pose(position: Point, rotation: readonly [number, number, number, number]) {
       for (const body of [mesh, caster]) {

@@ -1,4 +1,4 @@
-// The whole contract between the native engine (through the preload) and the renderer, about 405 lines.
+// The whole contract between the native engine (through the preload) and the renderer (~508 lines).
 // It stays one file because it is one boundary: every type here crosses it in the same structured clone, a
 // change to it is agreed between the engine and renderer streams as one change, and either side reads it
 // whole to know what the other promises.
@@ -15,7 +15,7 @@ export interface WorldOptions {
   spawn?: [number, number];
   // Ignored: every world's far terrain is levels of cubes (Frame.cubes). Accepted while the renderer still passes it.
   cubes?: boolean;
-  // Cubes from the eye to the side of a level's box, 64 to 256, 128 when omitted. A cube at the side of its
+  // Cubes from the eye to the side of a level's box, 64 to 256, 192 when omitted. A cube at the side of its
   // level's box is 1 / cubeReach radians wide: pixels per cube there = focal length in pixels / cubeReach, and
   // twice that at the box of the next finer level.
   cubeReach?: number;
@@ -23,8 +23,12 @@ export interface WorldOptions {
 
 export interface GlobeMesh {
   positions: Float32Array;
+  normals?: Float32Array;
   elevations: Float32Array;
+  ocean?: Float32Array;
   crust?: Float32Array;
+  tectonics?: Float32Array;
+  diagnostics?: Float32Array;
   colors: Float32Array;
   indices: Uint32Array;
 }
@@ -49,6 +53,63 @@ export interface SphereFrame {
   dust: number;
   solarIrradiance: number;
   recentered: boolean;
+}
+
+export interface CelestialPlanet {
+  id: number;
+  dir: Point;
+  ecefDir: Point;
+  magnitude: number;
+  bv: number;
+}
+
+export interface CelestialComet {
+  id: number;
+  dir: Point;
+  ionTail: Point;
+  dustTail: Point;
+  magnitude: number;
+  tailRad: number;
+}
+
+export interface CelestialShower {
+  id: number;
+  radiant: Point;
+  zhr: number;
+  speedKmS: number;
+  popIndex: number;
+}
+
+export interface CelestialAurora {
+  dipoleNorthEcef: Point;
+  kp: number;
+  ovalLatRad: number;
+  ovalWidthRad: number;
+  intensity: number;
+  electronEnergyKeV: number;
+  oxygenShare: number;
+  nitrogenShare: number;
+  localIntensity: number;
+}
+
+export interface CelestialFrame {
+  j2000X: Point;
+  j2000Y: Point;
+  j2000Z: Point;
+  j2000EcefX: Point;
+  j2000EcefY: Point;
+  j2000EcefZ: Point;
+  earthApex: Point;
+  moonSunward: Point;
+  moonIllumination: number;
+  moonAngularRadius: number;
+  lunarEclipsePenumbra: number;
+  lunarEclipseUmbra: number;
+  solarEclipseCoverage: number;
+  planets: CelestialPlanet[];
+  comets: CelestialComet[];
+  showers: CelestialShower[];
+  aurora?: CelestialAurora;
 }
 
 export interface WorldInfo {
@@ -120,6 +181,8 @@ export interface Command {
   teleport: Point | null;
   // Unit ECEF direction on the planet sphere for global globe teleport; re-anchors ENU cleanly on the surface.
   teleportSphere?: Point | null;
+  // True on the frame a Shift+Click raycast teleport is requested along `direction`.
+  teleportAim?: boolean;
   // The world clock. `rate` is calendar seconds per second of play: 0 holds it still, 1 is real time, up to a
   // year per second. `jump` skips that many calendar seconds at once; 0 normally. Play itself always runs in
   // real time. Omitted, the clock runs in real time.
@@ -158,10 +221,11 @@ export interface ChunkMesh {
 // better build of themselves, `removed` and `added` in the same frame.
 export interface CubeChunk {
   id: number;
-  // Cube edge = voxelSize · 2^level = `edge` metres.
+  // Horizontal cube edge = voxelSize · 2^level = `edge` metres; vertical step `yEdge` stays finer on coarse LODs.
   level: number;
   edge: number;
-  // World position of the minimum corner, a multiple of 32 · edge on every axis.
+  yEdge?: number;
+  // World position of the minimum corner, a multiple of 32 · edge in XZ and 32 · yEdge in Y.
   origin: Point;
   // Top faces carry the material that covers the surface. A riser is mostly the step a slope turns into when it
   // is cut into cubes, so it carries that same cover wherever the ground there is a slope its loose cover lies
@@ -185,6 +249,7 @@ export interface CubeChunk {
 export interface CubeLevel {
   level: number;
   edge: number;
+  yEdge?: number;
   // Squares of ground of this level (columns of chunks) the view wants: those reaching into the level's box at full
   // reach and its band, not the margin built beyond for an eye on the move. How many of them the renderer holds, and
   // how many of those are final: cut from the data the level wants (every tile its ground reads is of wantedLevel) and not about to be
@@ -205,12 +270,63 @@ export interface CubeLevel {
   box: { min: Point; max: Point } | null;
 }
 
+export interface WaveComponent {
+  dirX: number;
+  dirZ: number;
+  amplitude: number;
+  wavelength: number;
+  speed: number;
+  steepness: number;
+  phase: number;
+}
+
+export interface WaveImpulse {
+  origin: Point;
+  startTime: number;
+  amplitude: number;
+  wavelength: number;
+  speed: number;
+  damping: number;
+  kind: number;
+}
+
+export interface WaveFrame {
+  tideHeight: number;
+  barometricSurge?: number;
+  rainIntensity?: number;
+  springNeap: number;
+  windSpeed: number;
+  waveEnergy: number;
+  significantHeight: number;
+  time: number;
+  seaLevel: number;
+  absorption?: [number, number, number];
+  scatter?: [number, number, number];
+  components: WaveComponent[];
+  impulses: WaveImpulse[];
+}
+
+export interface StormFrame {
+  // 0 = none, 1 = hurricane, 2 = extratropical cyclone, 3 = continental supercell.
+  kind: number;
+  intensity: number;
+  distance: number;
+  radiusMax: number;
+  vorticity: number;
+  dustStorm: number;
+  lightningRate: number;
+  hurricaneWind: number;
+  tornadoStrength: number;
+  tornadoPos: Point;
+  tornadoRadius: number;
+}
+
 export interface Frame {
   eye: Point;
   target: { voxel: Point; material: number } | null;
   chunks: ChunkMesh[];
   waterMeshes: ChunkMesh[];
-  water: { initial: number; bulk: number; airborne: number; escaped: number };
+  water: { initial: number; bulk: number; airborne: number; escaped: number; infiltrated?: number; evaporated?: number };
   waterDepth: number | null;
   // x, y, z in metres from particleOrigin, cube size in metres, particle kind (water, sand, foam).
   particles: Float32Array;
@@ -268,6 +384,12 @@ export interface Frame {
   moon?: Point;
   // Spherical pose and telemetry of the active floating-origin ENU tangent frame.
   sphere?: SphereFrame;
+  // Authoritative S2 night-sky frame: J2000 orientation, planets, comets, IMO showers & Moon eclipses.
+  celestial?: CelestialFrame;
+  // Authoritative ocean/lake Gerstner wave spectrum, astronomical tide, and seismic/volcanic/splash impulses.
+  waves?: WaveFrame;
+  // Authoritative local severe weather: live hurricane/cyclone/supercell core, dust storm, lightning & tornado.
+  storm?: StormFrame;
   // Weather at the player from the simulated atmosphere: °C at the ground, rain and snow in mm/h of water, wind in
   // m/s along x and z, cloud cover and relative humidity as shares, pressure in Pa, snowpack in kg/m² (mm of
   // water) lying on ground of the player's height there. `lag` is the calendar seconds the atmosphere is behind the clock, above
@@ -279,6 +401,14 @@ export interface Frame {
   // A new cloud snapshot, at most about one a second; null on every other frame. The renderer draws from the
   // latest one and never makes weather up.
   clouds: CloudField | null;
+  // Live planetary weather atlas (128x128 RGBA8: top 64 rows = [cloud, precip, pressure, rh], bottom 64 rows = [u, v, T, vort]).
+  globalWeather?: GlobalWeatherMap | null;
+}
+
+export interface GlobalWeatherMap {
+  width: number;
+  height: number;
+  data: Uint8Array;
 }
 
 // The clouds of the whole planet on the weather grid. Entry z * cells + x of every array belongs to the column
@@ -292,7 +422,7 @@ export interface CloudField {
   bands: {
     // Share of the sky.
     cover: Float32Array;
-    // Metres above the sea (WorldInfo.seaLevel).
+    // Metres in world Y (absolute elevation relative to PlanetRadius datum).
     base: Float32Array;
     top: Float32Array;
     // Optical depth, straight down.

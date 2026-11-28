@@ -1,6 +1,6 @@
 import { MeshBasicNodeMaterial, type Node, type Texture, type UniformNode, type Vector3 } from "three/webgpu";
 import {
-  Fn, If, PI, cameraPosition, clamp, exp2, float, floor, fract, fwidth, int, ivec2, length, luminance, max, min, mix, modelWorldMatrix, positionWorld, smoothstep,
+  Fn, If, PI, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, dot, exp2, float, floor, fract, fwidth, int, ivec2, length, luminance, max, min, mix, modelWorldMatrix, positionWorld, smoothstep,
   select, step, textureLoad, uint, varying, vec3, vec4,
 } from "three/tsl";
 import { GrainCells, GroundRepeat } from "../../scene/constant/grain";
@@ -10,18 +10,20 @@ import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
 import { GroundBounce } from "../../sky/constant/air";
 import { airFade } from "../../sky/fn/aerial";
 import { faceLight } from "../../sky/fn/faceLight";
+import { flashlightIrradiance } from "../../sky/fn/flashlight";
 import type { SkyNodes } from "../../sky/type/SkyNodes";
 import { CoverMass } from "../../snow/constant/cover";
 import { snowMass } from "../../snow/fn/snowMass";
 import type { SnowNodes } from "../../snow/type/SnowNodes";
 import { SnowHolds } from "../constant/land";
 import { Face } from "../constant/layout";
+import { LevelRows } from "../constant/levels";
 import type { LevelHeights } from "../service/LevelHeights";
 import type { LevelTable } from "../type/LevelTable";
 import { faceNodes } from "./faceNodes";
 import { landNormal } from "./landNormal";
 import { levelClip, levelRows } from "./levelClip";
-import { curveHorizonVertex } from "../../sphere/fn/curveHorizon";
+import { horizonDrop } from "../../sphere/fn/curveHorizon";
 
 export interface CubeLook {
   sky: SkyNodes;
@@ -37,6 +39,8 @@ export interface CubeLook {
   land?: LevelHeights["nodes"];
   // Material id of incandescent Magma (-1 if absent) for self-lit volcanic emission.
   magmaId?: number;
+  // When false, omits fragment `levelClip` (`Discard()`), unlocking full hardware Early-Z on strictly interior buckets.
+  clip?: boolean;
 }
 
 // How much of the sky's light a corner keeps with one, two and three of its neighbours solid.
@@ -55,29 +59,56 @@ const SnowMean = 1;
 // cube is whole or bare, and the share of such cubes it covers is its share of the ground; the top of a cube a
 // metre or more across stands for that much ground, so it takes the mean of it, the snow's share of its colour.
 // That is what the small cubes average to, and it does not scatter the far view with white flecks.
-export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, magmaId = -1 }: CubeLook) {
+export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, magmaId = -1, clip = true }: CubeLook) {
   const material = new MeshBasicNodeMaterial({ fog: false });
   const face = faceNodes();
   material.positionNode = face.corner;
-  material.vertexNode = curveHorizonVertex(face.corner, sky.sphereRadius);
-  // Snow changes little across a quad, so it is read at the corners of the tops.
+  // Vertex-stage conservative LOD box + zeroed-hole + behind-camera culling: collapses strictly hidden quads
+  // before rasterization and gates both vertex `snowMass` lookups so millions of culled triangles cost ~0 GPU time.
+  const vFirst = int(face.level).mul(LevelRows);
+  const vRow = (index: number): Node<"vec4"> => levels.node.element(vFirst.add(index));
+  const vEdge = vRow(0).w;
+  const vYEdge = vRow(3).w;
+  const vMidWorld = modelWorldMatrix.mul(vec4(face.middle, 1)).xyz;
+  const vPad = vec3(vEdge, vYEdge, vEdge).mul(face.halfSpan.add(0.55));
+  const vMaxOut = select(vRow(4).w.greaterThan(0), float(0), vRow(1).w);
+  const vPast = max(vRow(0).xyz.sub(vMidWorld), vMidWorld.sub(vRow(1).xyz)).sub(vPad);
+  const vOutsideOwn = max(max(vPast.x, vPast.y), vPast.z).greaterThan(vMaxOut);
+  const vWithin = vMidWorld.sub(vRow(2).xyz).min(vRow(3).xyz.sub(vMidWorld)).sub(vPad);
+  const vInsideFiner = min(min(vWithin.x, vWithin.y), vWithin.z).greaterThan(vRow(5).w);
+  const vMidDrop = horizonDrop(vMidWorld, sky.sphereRadius);
+  const vMidViewZ = cameraViewMatrix.mul(vec4(vMidWorld.x, vMidWorld.y.sub(vMidDrop), vMidWorld.z, 1)).z;
+  const vBehind = vMidViewZ.greaterThan(length(vPad).add(1.0));
+  const vAlive = face.held.and(vOutsideOwn.not()).and(vInsideFiner.not()).and(vBehind.not());
+
+  material.vertexNode = Fn(() => {
+    const out = vec4(2, 2, 2, 1).toVar();
+    If(vAlive, () => {
+      const world = modelWorldMatrix.mul(vec4(face.corner, 1)).xyz;
+      const drop = horizonDrop(world, sky.sphereRadius);
+      out.assign(cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(world.x, world.y.sub(drop), world.z, 1))));
+    });
+    return out;
+  })();
+
+  // Snow changes little across a quad, so it is read at the corners of surviving top faces only.
   const snowed = snow && varying(Fn(() => {
     const mass = float(0).toVar();
-    If(face.top, () => { mass.assign(snowMass(snow, positionWorld, sky.airSea)); });
+    If(face.top.and(vAlive), () => { mass.assign(snowMass(snow, positionWorld, sky.airSea)); });
     return mass;
   })(), "vSnow");
-  // The snow round a face, one value for the whole face, read at its middle: what the ground in front of a riser
-  // sends back, and, through the land light, of a top on a slope. A batch's holes read none.
+  // The snow round a face, one value for the whole face, read at its middle on surviving faces only.
   const around = snow && varying(Fn(() => {
     const mass = float(0).toVar();
-    If(face.held, () => { mass.assign(snowMass(snow, modelWorldMatrix.mul(vec4(face.middle, 1)).xyz, sky.airSea)); });
+    If(vAlive, () => { mass.assign(snowMass(snow, vMidWorld, sky.airSea)); });
     return mass;
   })(), "vSnowAround");
   material.colorNode = Fn(() => {
-    const { row, edge } = levelRows(levels, face);
+    const { row, edge, yEdge } = levelRows(levels, face);
+    const edgeVec = vec3(edge, yEdge, edge);
     const normal = face.normal.normalize();
-    const inside = positionWorld.sub(normal.mul(edge.mul(0.01)));
-    levelClip(row, inside, 2, row(1).w);
+    const inside = positionWorld.sub(normal.mul(edgeVec.mul(0.01)));
+    if (clip) levelClip(row, inside, 2, row(1).w, undefined, true);
 
     const fromEye = positionWorld.sub(cameraPosition);
     const range = length(fromEye);
@@ -87,8 +118,8 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, 
     // A cube's grain repeats after `repeat` cubes, so only the anchor's place within one repeat is added before
     // the division: the whole anchor would cost a voxel's cell its last bits.
     const repeat = min(float(GrainCells), float(GroundRepeat).div(edge));
-    const near = anchor.sub(repeat.mul(edge).mul(floor(anchor.div(repeat.mul(edge)))));
-    const cell = inside.add(near).div(edge);
+    const near = anchor.sub(repeat.mul(edgeVec).mul(floor(anchor.div(repeat.mul(edgeVec)))));
+    const cell = inside.add(near).div(edgeVec);
     const pixel = max(max(fwidth(cell.x), fwidth(cell.y)), fwidth(cell.z));
     const cube = floor(cell);
     const wrapped = (cells: typeof cube, scale: number) => cells.sub(repeat.mul(scale).mul(floor(cells.div(repeat.mul(scale)))));
@@ -110,9 +141,12 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, 
         .mul(smoothstep(0.04, 0.12, pixel).oneMinus()).add(fines.sub(0.5).mul(smoothstep(0.015, 0.04, pixel).oneMinus()))
         .mul(mix(0.07, 0.2, loose)));
     });
-    const bare = groundColor(texel.rgb, cube.add(0.5).mul(edge).add(anchor.sub(near)), loose, range, edge).mul(tone);
-    // Held in a variable: the land light reads it inside its own branches, where three would build it again.
-    const lit = sunlit(shadow, positionWorld.add(normal.mul(edge.mul(0.02)))).toVar();
+    const bare = groundColor(texel.rgb, cube.add(0.5).mul(edgeVec).add(anchor.sub(near)), loose, range, edge).mul(tone);
+    // Skip all 4-cascade shadow PCF taps + cloud shadows on faces strictly turned away from the sun (ndl == 0).
+    const lit = float(0).toVar();
+    If(dot(normal, sky.sunDirection).greaterThan(0), () => {
+      lit.assign(sunlit(shadow, positionWorld.add(normal.mul(edgeVec.mul(0.038)))));
+    });
     // A riser on ground the snow lies on is the stair the lattice cuts into a covered slope, so it takes the snow
     // round it as a top does; on ground steeper than snow holds on it stays bare rock.
     const riser = normal.y.abs().lessThan(0.5);
@@ -136,7 +170,9 @@ export function cubeSurface({ sky, levels, palette, anchor, shadow, snow, land, 
     const fallen = luminance(sky.groundLight).div(GroundBounce);
     const below = snow && around ? mix(sky.groundLight, vec3(fallen).mul(snow.color), clamp(around.div(CoverMass), 0, 1).mul(sky.plain.oneMinus())) : undefined;
     const itself = faceLight(sky, normal, open, lit, below);
-    const light = stands ? mix(itself, faceLight(sky, stands.normal, open, stands.lit, below), stands.share) : itself;
+    const skyLit = stands ? mix(itself, faceLight(sky, stands.normal, open, stands.lit, below), stands.share) : itself;
+    const beamNorm = stands ? mix(normal, stands.normal, stands.share).normalize() : normal;
+    const light = skyLit.add(flashlightIrradiance(sky, positionWorld, beamNorm).mul(sky.plain.oneMinus()));
     const isMagma = magmaId >= 0 ? select(face.field(Face.material).equal(uint(magmaId)), float(1), float(0)) : float(0);
     const heat = clamp(own.mul(0.75).add(0.25), 0.25, 1.0);
     const magmaGlow = mix(vec3(1.15, 0.16, 0.02), vec3(3.2, 1.05, 0.16), heat).mul(isMagma);

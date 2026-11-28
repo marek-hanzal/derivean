@@ -166,18 +166,19 @@ export function createLevelHeights(world: WorldInfo) {
     // `finest`: the finest level that keeps heights; finer ground is measured on it.
     nodes: { columns, owners, places, firsts, lift, finest },
     remove,
-    // A far chunk's tops: a top is a face of axis 1 that looks up (packQuads), its plane the height above the
-    // chunk's floor in cubes. A chunk with no top adds nothing.
-    add(id: number, level: number, edge: number, origin: Point, quads: Quads) {
+    // A far chunk's tops: stored in horizontal `edge` units (world metres / edge) so landSlopes yields exact
+    // dimensionless rise/run even when vertical step `yEdge` is finer than `edge`.
+    add(id: number, level: number, edge: number, origin: Point, quads: Quads, yEdge = edge) {
       remove(id);
       if (level < finest || level - finest >= tiles) return;
-      const floor = Math.round(origin[1] / edge);
+      const floor = Math.round(origin[1] / yEdge);
+      const yScale = yEdge / edge;
       const tops = new Float32Array(Square * Square).fill(NoHeight);
       let any = false;
       for (let quad = 0; quad < quads.length / 2; quad++) {
         const shape = quads[quad * 2];
         if ((shape >>> 28 & 3) !== 1 || (shape >>> 30 & 1) === 0) continue;
-        const height = floor + (shape & 63);
+        const height = (floor + (shape & 63)) * yScale;
         const [lowZ, lowX] = [shape >>> 6 & 63, shape >>> 12 & 63];
         const [sizeZ, sizeX] = [(shape >>> 18 & 31) + 1, (shape >>> 23 & 31) + 1];
         for (let z = lowZ; z < lowZ + sizeZ; z++) {

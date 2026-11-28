@@ -54,9 +54,9 @@ export function landNormal(heights: LevelHeights["nodes"], table: LevelTable, le
     const land = heights.columns.element(spot.mul(1024).add(at.y.bitAnd(31).mul(32)).add(at.x.bitAnd(31))).toVar();
     const own = select(ours, land.x, float(NoHeight)).toVar();
     If(own.greaterThan(NoHeight / 2), () => {
-      // Whole cubes of the measured level between the cube and the top of its column: only the step at the
-      // surface is the slope's stair, not a wall further down (a pit, a cave, the cut of a level, a cliff).
-      const below = own.sub(1).sub(floor(inside.y.add(heights.lift).div(span)));
+      // Continuous cubes of the measured level between the fragment and the top of its column (exact with
+      // anisotropic `yEdge`, eliminating fractional `floor()` riser-snow oscillation).
+      const below = own.sub(inside.y.add(heights.lift).div(span));
       steep.assign(select(below.greaterThan(SnowDepth), float(Unmeasured), land.y));
       If(lights, () => {
         const slope = land.zw;

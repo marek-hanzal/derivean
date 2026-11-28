@@ -1,31 +1,108 @@
-// Cohesive interactive 3D planet globe map controller (~320 lines): owns orbital camera state,
-// pointer drag/wheel/Shift+Click S² teleport input, hover telemetry readout and WebGPU globe surface lifecycle.
+// Cohesive 3D planet globe base & map inspector (~455 lines): owns orbital camera state, pointer drag/zoom,
+// single-click S² teleport, clean menu preview vs full 7-lens terrain/weather inspector, fixed-height telemetry
+// readout, central geodesic scale bar, and WebGPU globe surface lifecycle. Mode transitions are owned by index.ts.
 /// <reference types="@webgpu/types" />
-import type { Frame, Point, WorldInfo } from "../../../contract/GameBridge";
+import type { Frame, GlobalWeatherMap, Point, WorldInfo } from "../../../contract/GameBridge";
 import { readClock } from "../../calendar/fn/readClock";
 import type { Pilot } from "../../control/type/Pilot";
 import { worldName } from "../../hud/fn/worldName";
 import { distance, metres } from "../../units/fn/length";
+import { GlobeLenses } from "../constant/lenses";
 import { createGlobeLookup, type GlobeLookup } from "../fn/globeLookup";
 import {
-  clampView, DefaultDistance, formatLatLon, GlobeFovY, greatCircleKm, latLonFromUnit,
-  MaxDistance, MinDistance, normalizePoint, projectToScreen, raySphereHit,
+  cameraBasis, clampView, DefaultDistance, formatLatLon, GlobeFovY, greatCircleKm, latLonFromUnit,
+  MaxDistance, MinDistance, normalizePoint, projectToScreen, raySphereHit, unitFromLatLon,
 } from "../fn/globeMath";
 import { waitingPilot } from "../fn/waitingPilot";
-import type { Extent, GlobeView } from "../type/GlobeView";
+import type { Extent, GlobeInspectorState, GlobeLensId, GlobeView } from "../type/GlobeView";
 import { buildMapChrome } from "../ui/MapChrome";
 import { createGlobeSurface, type GlobeSurface } from "./GlobeSurface";
 
+export type GlobeMode = "closed" | "menu" | "map";
+
 export interface MapHost {
-  playing(): boolean;
-  lock(): void | Promise<void>;
+  canEnter(): boolean;
   device(): GPUDevice | undefined;
+  onTeleport(): void;
+  onFailure(): void;
 }
 
 const ClickSlack = 6;
 const TextMs = 90;
 const ZoomPerWheelPixel = 0.0014;
 const TanHalfFov = Math.tan(GlobeFovY * 0.5);
+const ScaleStepsKm = [0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 1500, 2000];
+const MenuInspector: GlobeInspectorState = { lens: 0, showPlates: false, showGrid: false, flatLit: false };
+const Compass8 = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+
+function formatScaleTick(km: number): string {
+  return km < 1 ? `${Math.round(km * 1000)} m` : `${km}`;
+}
+
+function formatScaleKm(km: number): string {
+  if (km < 1) return `${Math.round(km * 1000)} m`;
+  return km >= 1000 ? `${km.toLocaleString("en-US")} km` : `${km} km`;
+}
+
+function classifySlope(deg: number): string {
+  if (deg >= 35) return "Cliff";
+  if (deg >= 20) return "Mountain";
+  if (deg >= 9) return "Hill";
+  return "Plain";
+}
+
+function classifyTpi(tpi: number): string {
+  if (tpi <= -220) return "Canyon";
+  if (tpi <= -45) return "Valley";
+  if (tpi >= 220) return "Peak";
+  if (tpi >= 45) return "Ridge";
+  return "Flat";
+}
+
+function classifyPlateKind(kind: number): string {
+  if (kind <= -0.25) return "conv";
+  if (kind >= 0.25) return "divg";
+  return "trans";
+}
+
+function shortBiome(biome: string): string {
+  if (biome.startsWith("Continental shelf")) return "Shelf / basin";
+  if (biome === "Highlands & mountains") return "Highlands";
+  if (biome === "Molten magma ocean") return "Magma ocean";
+  if (biome === "Active volcanic crust") return "Volcanic";
+  if (biome === "Primordial basalt crust") return "Basalt crust";
+  if (biome === "Arid & desert") return "Desert";
+  if (biome === "Temperate land") return "Temperate";
+  return biome;
+}
+
+function sampleGlobalWeather(gw: GlobalWeatherMap, lat: number, lon: number) {
+  const w = gw.width;
+  const h = gw.height >> 1;
+  if (w < 1 || h < 1 || gw.data.length < w * gw.height * 4) return undefined;
+  const u = (((lon + Math.PI) / (2 * Math.PI)) % 1 + 1) % 1;
+  const v = Math.max(0, Math.min(0.9999, (Math.PI * 0.5 - lat) / Math.PI));
+  const i = Math.min(w - 1, Math.floor(u * w));
+  const j = Math.min(h - 1, Math.floor(v * h));
+  const top = (j * w + i) * 4;
+  const bot = ((j + h) * w + i) * 4;
+  const cloudPct = Math.round((gw.data[top + 0] / 255) * 100);
+  const precipNorm = gw.data[top + 1] / 255;
+  const precipMmH = precipNorm * precipNorm * 24;
+  const presHpa = Math.round(930 + (gw.data[top + 2] / 255) * 120);
+  const windE = ((gw.data[bot + 0] / 255) - 0.5) * 130;
+  const windN = ((gw.data[bot + 1] / 255) - 0.5) * 130;
+  const speed = Math.hypot(windE, windN);
+  const bearing = ((Math.atan2(windE, windN) * 180) / Math.PI + 360) % 360;
+  const dir = Compass8[Math.round(bearing / 45) % 8];
+  const system = (presHpa <= 980 || speed >= 33) ? "HURR"
+    : (precipMmH >= 14 && speed >= 18) ? "STORM"
+    : presHpa <= 998 ? "CYCL"
+    : presHpa <= 1005 ? "L"
+    : presHpa >= 1020 ? "H"
+    : "M";
+  return { cloudPct, precipMmH, presHpa, speed, dir, system };
+}
 
 function sunInEcef(frame: Frame): Point {
   const s = frame.sphere;
@@ -43,39 +120,30 @@ function playerUnit(frame: Frame): Point {
   return [1, 0, 0];
 }
 
-// Interactive 3D planet globe map: opened/closed with M, rotates smoothly across all latitudes & longitudes,
-// zooms from full orbital view down to regional inspection, and Shift+Click teleports cleanly anywhere on S².
+// Unified 3D planet globe base shared between the clean centered menu preview (`mode = "menu"`) and the full
+// in-game M globe map (`mode = "map"`). Single-clicking any point on the planet teleports straight there and plays.
 export function createWorldMap(root: HTMLElement, host: MapHost) {
   const chrome = buildMapChrome(root);
   let drawing: { device: GPUDevice; surface: GlobeSurface; loadedWorld?: WorldInfo } | undefined;
   let lookup: { world: WorldInfo; table: GlobeLookup } | undefined;
   const unusable = new WeakSet<GPUDevice>();
 
-  let open = false;
+  let mode: GlobeMode = "closed";
   let following = true;
+  let lens: GlobeLensId = 0;
+  let showPlates = true;
+  let showScale = true;
+  let showGrid = true;
+  let flatLit = false;
   let view: GlobeView = { lat: 0, lon: 0, distance: DefaultDistance };
   let extent: Extent = [1, 1];
   let latest: { world: WorldInfo; frame: Frame } | undefined;
+  let globalWeather: GlobalWeatherMap | undefined;
+  let uploadedWeather: GlobalWeatherMap | undefined;
   let cursor: [number, number] | undefined;
-  let press: { x: number; y: number; moved: boolean; shift: boolean } | undefined;
+  let press: { x: number; y: number; moved: boolean } | undefined;
   let travelSphere: Point | null = null;
   let texted = -Infinity;
-  let escaping = false;
-
-  const unlocked = () => document.dispatchEvent(new Event("pointerlockchange"));
-  const capture = () => void Promise.resolve().then(() => host.lock()).catch(unlocked);
-
-  function hide(resume: "now" | "released" | "never") {
-    if (!open) return;
-    open = false;
-    root.hidden = true;
-    press = undefined;
-    cursor = undefined;
-    delete root.dataset.dragging;
-    escaping = resume === "released";
-    if (resume === "now") capture();
-    else if (resume === "never") unlocked();
-  }
 
   function draws(world: WorldInfo) {
     const device = host.device();
@@ -94,9 +162,10 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
       const surface = createGlobeSurface(chrome.canvas, device, (error) => {
         console.error("The globe map cannot be drawn", error);
         unusable.add(device);
-        hide("never");
+        host.onFailure();
       });
       if (world.sphere) surface.load(world.sphere);
+      uploadedWeather = undefined;
       drawing = { device, surface, loadedWorld: world.sphere ? world : undefined };
     } catch (error) {
       console.error("The globe map cannot be drawn", error);
@@ -115,31 +184,48 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
     view = clampView({ ...view, lat, lon });
   }
 
-  function show(span?: number) {
-    if (!latest || !latest.world.sphere || !draws(latest.world)) return;
-    open = true;
-    escaping = false;
-    following = true;
-    root.hidden = false;
-    extent = [root.clientWidth, root.clientHeight];
-    centreOnPlayer(latest.frame);
-    if (span !== undefined) {
-      const radius = latest.world.sphere.radius;
-      const desired = 1 + Math.max(0.05, Math.min(2.4, span / (radius * 2 * TanHalfFov)));
-      view = clampView({ ...view, distance: desired });
-    } else {
-      view = clampView({ ...view, distance: DefaultDistance });
+  function setMode(next: GlobeMode, span?: number, world?: WorldInfo, frame?: Frame): boolean {
+    if (world && frame) latest = { world, frame };
+    if (next === "closed") {
+      mode = "closed";
+      root.hidden = true;
+      delete root.dataset.mode;
+      press = undefined;
+      cursor = undefined;
+      delete root.dataset.dragging;
+      return true;
     }
-    if (document.pointerLockElement) document.exitPointerLock();
+    if (!latest || !latest.world.sphere || !draws(latest.world)) return false;
+    const wasClosed = mode === "closed";
+    mode = next;
+    root.dataset.mode = next;
+    root.hidden = false;
+    press = undefined;
+    delete root.dataset.dragging;
+    extent = [chrome.viewport.clientWidth, chrome.viewport.clientHeight];
+    if (wasClosed || span !== undefined) {
+      following = true;
+      centreOnPlayer(latest.frame);
+      if (span !== undefined) {
+        const radius = latest.world.sphere.radius;
+        const desired = 1 + Math.max(0.05, Math.min(2.4, span / (radius * 2 * TanHalfFov)));
+        view = clampView({ ...view, distance: desired });
+      } else {
+        view = clampView({ ...view, distance: next === "menu" ? 2.65 : DefaultDistance });
+      }
+    }
+    return true;
   }
 
-  function teleportToCursor(px: number, py: number) {
+  function teleportToCursor(px: number, py: number): boolean {
     const dir = raySphereHit(view, extent, px, py);
-    if (!dir) return;
+    if (!dir) return false;
     travelSphere = dir;
     following = false;
+    return true;
   }
 
+  // Fixed 9-row readout prevents layout shifts or UI jumps when values update under the cursor.
   function write(world: WorldInfo, frame: Frame) {
     const sphere = world.sphere;
     if (!sphere) return;
@@ -153,24 +239,60 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
 
     chrome.world.textContent = worldName(world);
     chrome.date.textContent = readClock(frame.calendar);
-    chrome.subject.textContent = hitDir ? "AT THE CURSOR" : "AT THE PLAYER";
+    chrome.subject.textContent = hitDir ? "AT CURSOR · CLICK TO TELEPORT" : "AT PLAYER";
 
-    const rows: [string, string][] = [["Coordinates", formatLatLon(lat, lon)]];
+    let elevTxt = "—";
+    let slopeTxt = "—";
+    let tpiTxt = "—";
+    let climTxt = "—";
+    let crustTxt = "—";
+    let skyTxt = "—";
+    let windTxt = "—";
+    let surfTxt = "—";
     if (sample) {
       if (hasOcean) {
         const above = sample.elevation - sphere.seaLevel;
-        rows.push(["Elevation", `${metres(sample.elevation)} m · ${distance(Math.abs(above))} ${above < 0 ? "below" : "above"} sea`]);
+        const tag = above < 0 && sample.crustKm > 8 ? " basin" : "";
+        elevTxt = `${above >= 0 ? "+" : "-"}${distance(Math.abs(above))}${tag}`;
       } else {
-        rows.push(["Elevation", `${metres(sample.elevation)} m`]);
+        elevTxt = `${metres(sample.elevation)} m`;
       }
-      rows.push(["Surface", sample.biome]);
+      slopeTxt = `${sample.slopeDeg.toFixed(1)}° · ${classifySlope(sample.slopeDeg)}`;
+      const tpiSign = sample.tpiMeters >= 0 ? "+" : "";
+      tpiTxt = `${tpiSign}${Math.round(sample.tpiMeters)} m · ${classifyTpi(sample.tpiMeters)}`;
+      climTxt = hasOcean ? `${sample.climateZone} · ${sample.tempC.toFixed(0)}°C · ${Math.round(sample.precipMmYr)} mm` : "—";
+      const plateNote = sample.plateDistKm < 650
+        ? `${Math.round(sample.plateDistKm)} km ${classifyPlateKind(sample.plateKind)}`
+        : "interior";
+      crustTxt = `${sample.crustKm.toFixed(1)} km · ${plateNote}`;
+      if (hasOcean && globalWeather) {
+        const w = sampleGlobalWeather(globalWeather, lat, lon);
+        if (w) {
+          skyTxt = `${w.presHpa} hPa (${w.system}) · ${w.cloudPct}%`;
+          windTxt = `${Math.round(w.speed)} m/s ${w.dir} · ${w.precipMmH >= 0.15 ? `${w.precipMmH.toFixed(1)} mm/h` : "dry"}`;
+        }
+      }
+      surfTxt = shortBiome(sample.biome);
     }
-    if (hitDir) {
-      const km = greatCircleKm(pDir, hitDir, sphere.radius);
-      rows.push(["Distance", km >= 100 ? `${km.toFixed(0)} km` : `${km.toFixed(1)} km`]);
-    } else {
-      rows.push(["Mode", frame.flying ? "Flying" : "On foot"]);
-    }
+    const distTxt = hitDir
+      ? (() => {
+        const km = greatCircleKm(pDir, hitDir, sphere.radius);
+        return km >= 100 ? `${km.toFixed(0)} km` : `${km.toFixed(1)} km`;
+      })()
+      : (frame.flying ? "Flying" : "On foot");
+
+    const rows: readonly [string, string][] = [
+      ["Coords", formatLatLon(lat, lon)],
+      ["Elevation", elevTxt],
+      ["Slope", slopeTxt],
+      ["Relief", tpiTxt],
+      ["Climate", climTxt],
+      ["Crust", crustTxt],
+      ["Live Sky", skyTxt],
+      ["Wind", windTxt],
+      ["Surface", surfTxt],
+      [hitDir ? "Distance" : "Mode", distTxt],
+    ];
 
     chrome.readout.replaceChildren(...rows.flatMap(([name, value]) => {
       const term = document.createElement("dt");
@@ -181,7 +303,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
     }));
 
     const camAltKm = Math.max(0, (view.distance - 1) * sphere.radius) / 1000;
-    chrome.altitude.textContent = `Orbit altitude ${camAltKm >= 100 ? `${Math.round(camAltKm).toLocaleString("en-US")} km` : `${camAltKm.toFixed(1)} km`}`;
+    chrome.altitude.textContent = `Orbit ${camAltKm >= 100 ? `${Math.round(camAltKm).toLocaleString("en-US")} km` : `${camAltKm.toFixed(1)} km`}`;
     chrome.centre.hidden = following;
   }
 
@@ -191,17 +313,16 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
   };
 
   chrome.canvas.addEventListener("wheel", (event) => {
-    if (!latest) return;
+    if (!latest || mode === "closed") return;
     event.preventDefault();
-    // Exponential zoom relative to altitude above surface so both global and regional zoom feel smooth.
     const alt = Math.max(0.01, view.distance - 1);
     const nextAlt = alt * Math.exp(event.deltaY * ZoomPerWheelPixel);
     view = clampView({ ...view, distance: Math.max(MinDistance, Math.min(MaxDistance, 1 + nextAlt)) });
   }, { passive: false });
 
   chrome.canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    press = { x: event.clientX, y: event.clientY, moved: false, shift: event.shiftKey };
+    if (event.button !== 0 || mode === "closed") return;
+    press = { x: event.clientX, y: event.clientY, moved: false };
     chrome.canvas.setPointerCapture(event.pointerId);
   });
 
@@ -217,18 +338,67 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
       lon: view.lon - dx * radPerPx,
       lat: view.lat + dy * radPerPx,
     });
-    press = { x: event.clientX, y: event.clientY, moved: true, shift: press.shift };
+    press = { x: event.clientX, y: event.clientY, moved: true };
     following = false;
     root.dataset.dragging = "true";
   });
 
   for (const kind of ["pointerup", "pointercancel"] as const) {
     chrome.canvas.addEventListener(kind, (event) => {
-      if (press && !press.moved && (press.shift || event.shiftKey) && kind === "pointerup") {
-        teleportToCursor(...local(event));
+      if (press && !press.moved && kind === "pointerup" && mode !== "closed") {
+        // Single click anywhere on the planet (in menu OR in-game map) teleports there and enters play immediately!
+        if (host.canEnter() && teleportToCursor(...local(event))) host.onTeleport();
       }
       press = undefined;
       delete root.dataset.dragging;
+    });
+  }
+
+  function syncInspectorUi() {
+    const spec = GlobeLenses[lens];
+    chrome.lensName.textContent = spec.label;
+    chrome.legendBar.style.background = spec.gradient;
+    chrome.legendTicks[0].textContent = spec.ticks[0];
+    chrome.legendTicks[1].textContent = spec.ticks[1];
+    chrome.legendTicks[2].textContent = spec.ticks[2];
+    chrome.legendHint.textContent = spec.hint;
+    for (const btn of chrome.lensButtons) {
+      btn.setAttribute("aria-pressed", Number(btn.dataset.lens) === lens ? "true" : "false");
+    }
+    const states: Record<string, boolean> = {
+      plates: showPlates,
+      scale: showScale,
+      grid: showGrid,
+      unlit: flatLit,
+    };
+    for (const btn of chrome.toggleButtons) {
+      const key = btn.dataset.toggle ?? "";
+      btn.setAttribute("aria-pressed", states[key] ? "true" : "false");
+    }
+  }
+  syncInspectorUi();
+
+  function setLens(next: GlobeLensId) {
+    lens = next;
+    syncInspectorUi();
+  }
+
+  for (const btn of chrome.lensButtons) {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.lens);
+      if (id >= 0 && id <= 6) setLens(id as GlobeLensId);
+    });
+  }
+
+  for (const btn of chrome.toggleButtons) {
+    btn.addEventListener("click", () => {
+      switch (btn.dataset.toggle) {
+        case "plates": showPlates = !showPlates; break;
+        case "scale": showScale = !showScale; break;
+        case "grid": showGrid = !showGrid; break;
+        case "unlit": flatLit = !flatLit; break;
+      }
+      syncInspectorUi();
     });
   }
 
@@ -238,43 +408,89 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
     if (latest) centreOnPlayer(latest.frame);
   });
 
+  // Only handle map-internal inspector/camera hotkeys; Esc and M transitions are owned centrally by index.ts.
   window.addEventListener("keydown", (event) => {
-    if (event.repeat) return;
-    if (!open) {
-      if (event.code === "KeyM" && host.playing()) show();
-    } else if (event.code === "KeyM" || event.code === "Escape") {
-      event.preventDefault();
-      hide(event.code === "Escape" ? "released" : "now");
-    } else if (event.code === "KeyC") {
+    if (event.repeat || mode !== "map") return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if (event.code === "KeyC") {
       following = true;
       if (latest) centreOnPlayer(latest.frame);
+    } else if (event.code === "KeyT") {
+      showPlates = !showPlates;
+      syncInspectorUi();
+    } else if (event.code === "KeyR") {
+      showScale = !showScale;
+      syncInspectorUi();
+    } else if (event.code === "KeyG") {
+      showGrid = !showGrid;
+      syncInspectorUi();
+    } else if (event.code === "KeyF") {
+      flatLit = !flatLit;
+      syncInspectorUi();
+    } else if (event.code >= "Digit1" && event.code <= "Digit7") {
+      setLens((Number(event.code.slice(5)) - 1) as GlobeLensId);
     }
-  });
-  window.addEventListener("keyup", (event) => {
-    if (!escaping || event.code !== "Escape") return;
-    escaping = false;
-    capture();
-  });
-  window.addEventListener("blur", () => {
-    if (!escaping) return;
-    escaping = false;
-    unlocked();
   });
 
   return {
-    get open() { return open; },
-    show,
-    hide: () => hide("never"),
+    get open() { return mode !== "closed"; },
+    get mode() { return mode; },
+    setMode,
     paint(world: WorldInfo, frame: Frame, yaw: number, time: number) {
       latest = { world, frame };
-      if (!open) return;
+      if (frame.globalWeather) globalWeather = frame.globalWeather;
+      if (mode === "closed") return;
       const made = draws(world);
-      if (!made || !world.sphere) return hide("never");
-      extent = [root.clientWidth, root.clientHeight];
+      if (!made || !world.sphere) return host.onFailure();
+      if (globalWeather && uploadedWeather !== globalWeather) {
+        made.surface.updateWeather(globalWeather);
+        uploadedWeather = globalWeather;
+      }
+      extent = [chrome.viewport.clientWidth, chrome.viewport.clientHeight];
       if (extent[0] < 1 || extent[1] < 1) return;
       if (following) centreOnPlayer(frame);
 
-      made.surface.draw(view, extent, sunInEcef(frame));
+      const drawState = mode === "menu" ? MenuInspector : { lens, showPlates, showGrid, flatLit };
+      made.surface.draw(view, extent, sunInEcef(frame), frame.celestial, drawState);
+
+      const wantScale = mode === "map" && showScale;
+      chrome.scale.hidden = !wantScale;
+      if (wantScale) {
+        const radiusKm = world.sphere.radius / 1000;
+        const centerDir = unitFromLatLon(view.lat, view.lon);
+        const { right } = cameraBasis(view);
+        const cx = extent[0] * 0.5;
+        const maxBarPx = Math.min(340, extent[0] * 0.34);
+        const minBarPx = Math.min(140, maxBarPx * 0.5);
+        let chosenKm = ScaleStepsKm[0];
+        let barPx = 0;
+        for (const stepKm of ScaleStepsKm) {
+          const halfAng = (1.5 * stepKm) / radiusKm;
+          if (halfAng > 0.52) break;
+          const p: Point = [
+            centerDir[0] * Math.cos(halfAng) + right[0] * Math.sin(halfAng),
+            centerDir[1] * Math.cos(halfAng) + right[1] * Math.sin(halfAng),
+            centerDir[2] * Math.cos(halfAng) + right[2] * Math.sin(halfAng),
+          ];
+          const proj = projectToScreen(view, extent, p);
+          if (!proj.visible) break;
+          const widthPx = Math.abs(proj.x - cx) * 2;
+          if (barPx > 0 && widthPx > maxBarPx) break;
+          chosenKm = stepKm;
+          barPx = widthPx;
+          if (widthPx >= minBarPx) break;
+        }
+        if (barPx <= 0) {
+          chrome.scale.hidden = true;
+        } else {
+          chrome.scaleBar.style.width = `${barPx.toFixed(1)}px`;
+          chrome.ticks[0].textContent = "0";
+          chrome.ticks[1].textContent = formatScaleTick(chosenKm);
+          chrome.ticks[2].textContent = formatScaleTick(chosenKm * 2);
+          chrome.ticks[3].textContent = formatScaleKm(chosenKm * 3);
+        }
+      }
 
       const pDir = playerUnit(frame);
       const marker = projectToScreen(view, extent, pDir);
@@ -282,7 +498,6 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
       if (marker.visible) {
         let heading = -yaw;
         if (frame.sphere) {
-          // Project local compass look vector (-south * cos(yaw) - east * sin(yaw)) onto screen for exact polar heading.
           const { east, south } = frame.sphere;
           const cy = Math.cos(yaw), sy = Math.sin(yaw);
           const ahead = normalizePoint([
@@ -298,24 +513,29 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
         chrome.player.style.transform = `translate(${marker.x.toFixed(1)}px, ${marker.y.toFixed(1)}px) rotate(${heading.toFixed(3)}rad)`;
       }
 
-      if (time - texted >= TextMs) {
+      if (mode === "map" && time - texted >= TextMs) {
         texted = time;
         write(world, frame);
       }
     },
-    steer: (pilot: Pilot) => waitingPilot(pilot, () => open || escaping, () => {
+    steer: (pilot: Pilot) => waitingPilot(pilot, () => mode === "map" || travelSphere !== null, () => {
       const next = travelSphere;
       travelSphere = null;
       return next;
     }),
     settled: () => true,
     describe() {
-      if (!open) return null;
+      if (mode === "closed") return null;
       return {
+        mode,
         latDeg: Number(((view.lat * 180) / Math.PI).toFixed(2)),
         lonDeg: Number(((view.lon * 180) / Math.PI).toFixed(2)),
         distanceRadii: Number(view.distance.toFixed(3)),
         following,
+        lens,
+        showPlates,
+        showGrid,
+        flatLit,
       };
     },
   };
