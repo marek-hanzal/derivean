@@ -4,12 +4,13 @@
   top: 16px;
   left: 18px;
   right: 18px;
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
 }
 .hud-pill {
+  max-width: 100%;
   padding: 6px 12px;
   border: 1px solid rgb(255 255 255 / 14%);
   border-radius: 6px;
@@ -17,14 +18,16 @@
   backdrop-filter: blur(8px);
   color: #f3f0e6;
   font: 500 12px/1.35 var(--mono);
+  font-variant-numeric: tabular-nums;
   letter-spacing: .04em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.world-tag { display: flex; align-items: center; gap: 8px; }
-.terrain-label { text-align: right; color: #e8e2d0; }
+.world-tag { justify-self: start; display: flex; align-items: center; gap: 8px; }
+.terrain-label { justify-self: end; text-align: right; color: #e8e2d0; }
 .clock {
+  justify-self: center;
   transition: border-color 280ms ease, background 280ms ease, color 280ms ease, box-shadow 280ms ease;
 }
 .clock[data-shifted="true"] {
