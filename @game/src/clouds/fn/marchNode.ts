@@ -269,13 +269,17 @@ fn cloudMarch(
     }
     if (leave <= enter) { continue; }
 
-    var t = enter + dither * max(stepLength[band], enter * ${StepGrowth});
-    var strode = 0.0;
+    var t = enter;
+    var stride = 1.0;
     var fineSteps = 0;
     for (var i = 0; i < ${MarchSteps}; i++) {
       if (t >= leave || through < 0.025) { break; }
       let pace = max(stepLength[band], t * ${StepGrowth});
-      let p = eye + direction * t;
+      let stepNow = min(pace * stride, leave - t);
+      // Stratified sample inside [t, t + stepNow]: covers 100% of every step with ZERO un-sampled dead zones,
+      // completely eliminating horizontal bread-slice banding on distant clouds!
+      let tSample = t + dither * stepNow;
+      let p = eye + direction * tSample;
       let dxz = p.xz - eye.xz;
       let drop = dot(dxz, dxz) * inv2R;
       let pSph = vec3f(p.x, p.y + drop, p.z);
@@ -302,36 +306,34 @@ fn cloudMarch(
       }
       let altM = pSample.y + c.datum;
       // Smooth Nyquist-safe LOD fades across all three frequency bands:
-      // - microFade (4.5-8.5 km): 2nd-octave 3D Worley pores (~50 m)
-      // - detailFade (12.5-19 km): 1st-octave 3D Worley wisps (~140 m)
-      // - farFilter (24-58 km): low-pass filters sub-Nyquist cellular puffs into broad shapes (eliminates horizon shimmer!)
-      let detailFade = smoothstep(${WispReach.toFixed(1)}, ${(WispReach * 0.66).toFixed(1)}, t);
-      let microFade = smoothstep(8500.0, 4500.0, t);
-      let farFilter = smoothstep(24000.0, 58000.0, t);
+      // - microFade (2.8-6.0 km): 2nd-octave 3D Worley pores (~30-50 m)
+      // - detailFade (9.5-14.5 km): 1st-octave 3D Worley wisps (~100-140 m)
+      // - farFilter (18-48 km): low-pass filters sub-Nyquist cellular puffs into aperiodic mid+wide shapes
+      let detailFade = smoothstep(${WispReach.toFixed(1)}, ${(WispReach * 0.66).toFixed(1)}, tSample);
+      let microFade = smoothstep(6000.0, 2800.0, tSample);
+      let farFilter = smoothstep(18000.0, 48000.0, tSample);
       let found = bandCloudOf(c, ${CloudTextures}, band, range, size, wind, drift, pSample, cloudCell(c, pSample), detailFade, microFade, farFilter);
       let sigma = found.x;
       if (sigma <= 0.0) {
+        t += stepNow;
         if (fineSteps > 0) {
           fineSteps -= 1;
-          strode = 0.0;
-          t += pace;
+          stride = 1.0;
         } else {
           // Empty weather cell / outside band altitude envelope (sigma < -0.5): stride rapidly across clear air!
-          let strideMult = select(${ClearStride}, 3.5, sigma < -0.5);
-          strode = pace * strideMult;
-          t += strode;
+          stride = select(${ClearStride}, 3.0, sigma < -0.5);
         }
         continue;
       }
-      // A long stride through clear air may have landed well inside: step back and enter at normal pace
-      // (locking fineSteps = 3 prevents ClearStride from immediately vaulting back over a thin cloud puff!).
-      if (strode > 0.0) {
-        t -= strode - pace * 0.45;
-        strode = 0.0;
-        fineSteps = 4;
+      // If a wide clear-air step landed inside a cloud, shrink stride to 1.0 and walk this exact interval
+      // [t, t + stepNow] at full fine resolution without advancing t, so thin puffs are never sliced or skipped!
+      if (stride > 1.05) {
+        fineSteps = i32(ceil(stride)) + 1;
+        stride = 1.0;
         continue;
       }
       fineSteps = 0;
+      stride = 1.0;
 
       let ice = found.y;
       let altAsl = altM - airSea;
@@ -345,7 +347,7 @@ fn cloudMarch(
 
       // Fast 4-step exponential self-shadow (coarse-only, early-exit at shade > 5.5) + 2D upper-band cast shadow.
       var shade = 0.0;
-      var localDepth = sigma * pace;
+      var localDepth = sigma * stepNow;
       if (sunActive) {
         var reach = sunStep[band] * 0.55;
         var gone = 0.0;
@@ -415,13 +417,13 @@ fn cloudMarch(
         light += moonLight * cloudMultiScatterFast(moonPhases, moonDeepPhase, moonPowderMix, mShade, localDepth) * (6.4 * moonFade);
       }
 
-      let passed = exp(-sigma * pace);
+      let passed = exp(-sigma * stepNow);
       // Altitude-thinned exponential aerial perspective relative to sea level!
       let airK = haze * exp(-max(altAsl, 0.0) / 8800.0);
-      let aerial = 1.0 - exp(-airK * t);
+      let aerial = 1.0 - exp(-airK * tSample);
       scattered += through * (1.0 - passed) * mix(light, skyDirCol, aerial);
       through *= passed;
-      t += pace;
+      t += stepNow;
     }
   }
   return vec4f(scattered, through);

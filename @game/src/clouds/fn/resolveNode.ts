@@ -68,11 +68,12 @@ fn cloudResolve(at: vec2f, direction: vec3f, marched: texture_2d<f32>, remembere
   let crossedDepth = abs(log2(max(zPast, 0.1)) - logNow) > 0.35;
 
   // Scale RGB slack with local cloud radiance so dark night skies never ghost bright lightning flash rectangles
-  // across viewport borders when turning the camera, while keeping transmittance (alpha) smooth!
-  let peakLum = max(max(most.r, max(most.g, most.b)), 0.004);
+  // across viewport borders when turning the camera, while keeping tiny distant puffs steady when camera is calm!
+  let histPeak = max(rawBefore.r, max(rawBefore.g, rawBefore.b));
+  let peakLum = max(max(most.r, max(most.g, most.b)), max(histPeak * (1.0 - fast) * 0.35, 0.004));
   let edgeTight = select(1.0, 0.15, onSilhouette || crossedDepth);
-  let baseSlack = mix(0.06, 0.01, fast) * edgeTight;
-  let rgbSlack = peakLum * mix(0.08, 0.015, fast) * edgeTight;
+  let baseSlack = mix(0.08, 0.01, fast) * edgeTight;
+  let rgbSlack = peakLum * mix(0.11, 0.015, fast) * edgeTight;
   let slack = (most - least) * mix(0.75, 0.25, fast) + vec4f(rgbSlack, rgbSlack, rgbSlack, baseSlack);
   var effPersistence = persistence;
   if (onSilhouette || crossedDepth) {

@@ -185,10 +185,11 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   }
   let crownSculpt = mix(0.75, 1.38, smoothstep(0.08, 0.82, h));
   body -= (worn - 0.5) * mix(0.14, 0.30, max(billow, effStreak)) * crownSculpt * mix(1.0, 0.58, breadth) * (1.0 - 0.40 * ice * (1.0 - effStreak));
-  // Heaps have crisp sculpted cauliflower rims up close; soften edge gain slightly on the far horizon to prevent
-  // binary 0/1 sub-pixel edge shimmer while preserving full visual density.
-  let edgeGain = mix(mix(1.6, mix(6.4, 2.8, farFilter), billow), 1.05, effStreak);
-  var density = clamp(body / max(1.0 - level, 0.08) * edgeGain, 0.0, 1.0);
+  // Heaps have crisp sculpted cauliflower rims up close; soften edge gain smoothly with distance so tiny distant
+  // puffs stay velvety instead of strobing as 1-pixel binary flecks.
+  let edgeGain = mix(mix(1.5, mix(4.8, 2.1, farFilter), billow), 1.05, effStreak);
+  let rawDens = clamp(body / max(1.0 - level, 0.08) * edgeGain, 0.0, 1.0);
+  var density = rawDens * smoothstep(0.0, mix(0.04, 0.16, farFilter), rawDens);
   if (density <= 0.0) { return vec2f(0.0, ice); }
 
   // Soft vertical envelope: flat condensation base on Band 0, seamless overlap through Cumulonimbus core,
