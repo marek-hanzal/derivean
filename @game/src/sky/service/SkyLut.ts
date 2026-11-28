@@ -36,28 +36,51 @@ export function createSkyLut(sky: SkyNodes) {
   })();
 
   const quad = new QuadMesh(material);
-  let lastSig = "";
+  const lastSig = new Int32Array(22);
+  const nextSig = new Int32Array(22);
+  let initialized = false;
 
   return {
     texture: target.texture,
     update(renderer: WebGPURenderer) {
-      // Quantized state signature skips redundant LUT renders when sun, moon, haze, and eye altitude are still.
+      // Zero-allocation quantized numeric signature skips redundant LUT renders when sky state is still.
       const s = sky.skySun.value;
       const m = sky.skyMoon.value;
       const h = sky.skyHorizon.value;
       const z = sky.skyZenith.value;
       const g = sky.skyGlow.value;
       const hz = sky.airHaze.value;
-      const sig = `${Math.round(s.x * 2000)},${Math.round(s.y * 2000)},${Math.round(s.z * 2000)},`
-        + `${Math.round(m.x * 1000)},${Math.round(m.y * 1000)},${Math.round(m.z * 1000)},`
-        + `${Math.round(h.r * 500)},${Math.round(h.g * 500)},${Math.round(h.b * 500)},`
-        + `${Math.round(z.r * 500)},${Math.round(z.g * 500)},${Math.round(z.b * 500)},`
-        + `${Math.round(g.r * 500)},${Math.round(g.g * 500)},${Math.round(g.b * 500)},`
-        + `${Math.round(hz.x * 1e5)},${Math.round(hz.z * 500)},`
-        + `${Math.round(sky.eyeAltitude.value * 0.5)},${Math.round(sky.solarEclipse.value * 500)},`
-        + `${Math.round(sky.moonState.value.x * 200)},${Math.round(sky.moonState.value.y * 200)},${sky.plain.value}`;
-      if (sig === lastSig) return;
-      lastSig = sig;
+      nextSig[0] = Math.round(s.x * 2000);
+      nextSig[1] = Math.round(s.y * 2000);
+      nextSig[2] = Math.round(s.z * 2000);
+      nextSig[3] = Math.round(m.x * 1000);
+      nextSig[4] = Math.round(m.y * 1000);
+      nextSig[5] = Math.round(m.z * 1000);
+      nextSig[6] = Math.round(h.r * 500);
+      nextSig[7] = Math.round(h.g * 500);
+      nextSig[8] = Math.round(h.b * 500);
+      nextSig[9] = Math.round(z.r * 500);
+      nextSig[10] = Math.round(z.g * 500);
+      nextSig[11] = Math.round(z.b * 500);
+      nextSig[12] = Math.round(g.r * 500);
+      nextSig[13] = Math.round(g.g * 500);
+      nextSig[14] = Math.round(g.b * 500);
+      nextSig[15] = Math.round(hz.x * 1e5);
+      nextSig[16] = Math.round(hz.z * 500);
+      nextSig[17] = Math.round(sky.eyeAltitude.value * 0.5);
+      nextSig[18] = Math.round(sky.solarEclipse.value * 500);
+      nextSig[19] = Math.round(sky.moonState.value.x * 200);
+      nextSig[20] = Math.round(sky.moonState.value.y * 200);
+      nextSig[21] = Math.round(sky.plain.value);
+      let changed = !initialized;
+      if (!changed) {
+        for (let i = 0; i < 22; i++) {
+          if (nextSig[i] !== lastSig[i]) { changed = true; break; }
+        }
+      }
+      if (!changed) return;
+      initialized = true;
+      lastSig.set(nextSig);
       const prev = renderer.getRenderTarget();
       renderer.setRenderTarget(target);
       quad.render(renderer);

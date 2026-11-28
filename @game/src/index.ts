@@ -305,11 +305,13 @@ function compose() {
       }
     }
     hud.paint(world, frame, pilot);
-    metrics.paint(time, frame, {
-      calls: scene.renderStats.calls, triangles: scene.renderStats.triangles, levels: scene.levelCounts(),
-      yaw: pilot.yaw, pitch: pilot.pitch, rate: clock.rate, cloudMs: scene.cloudCost(),
-      backend: scene.backend, draw: scene.timings(),
-    });
+    if (metrics.open) {
+      metrics.paint(time, frame, {
+        calls: scene.renderStats.calls, triangles: scene.renderStats.triangles, levels: scene.levelCounts(),
+        yaw: pilot.yaw, pitch: pilot.pitch, rate: clock.rate, cloudMs: scene.cloudCost(),
+        backend: scene.backend, draw: scene.timings(),
+      });
+    }
   }
   requestAnimationFrame(draw);
   return { scene, metrics, session, controls, clock, map, setCapture: () => { uiMode = "capture"; game.dataset.mode = "capture"; } };

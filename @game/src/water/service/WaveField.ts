@@ -53,6 +53,8 @@ export function createWaveField() {
 
   let simTime = 0;
   let lastFrameTime = -1;
+  let lastUploadedWaves: WaveFrame | undefined;
+  let tableInitialized = false;
 
   return {
     nodes,
@@ -85,43 +87,57 @@ export function createWaveField() {
           nodes.waterScatter.value.z += (waves.scatter[2] - nodes.waterScatter.value.z) * ease;
         }
 
-        const comps = waves.components;
-        for (let i = 0; i < 6; i++) {
-          const c = comps[i];
-          const row0 = i * 4;
-          const row1 = (TableWidth + i) * 4;
-          if (c && c.wavelength > 1e-3) {
-            data[row0 + 0] = c.dirX;
-            data[row0 + 1] = c.dirZ;
-            data[row0 + 2] = c.amplitude;
-            data[row0 + 3] = (Math.PI * 2) / c.wavelength;
-            data[row1 + 0] = c.speed;
-            data[row1 + 1] = c.steepness;
-            data[row1 + 2] = c.phase;
-            data[row1 + 3] = 0;
-          } else {
-            data[row0 + 2] = 0;
-            data[row0 + 3] = 0;
+        // Only upload the 16x2 wave-component/impulse DataTexture when wave coefficients or impulses actually change.
+        if (waves !== lastUploadedWaves) {
+          lastUploadedWaves = waves;
+          let dirty = !tableInitialized;
+          const set = (idx: number, val: number) => {
+            if (Math.abs(data[idx] - val) > 1e-5) {
+              data[idx] = val;
+              dirty = true;
+            }
+          };
+          const comps = waves.components;
+          for (let i = 0; i < 6; i++) {
+            const c = comps[i];
+            const row0 = i * 4;
+            const row1 = (TableWidth + i) * 4;
+            if (c && c.wavelength > 1e-3) {
+              set(row0 + 0, c.dirX);
+              set(row0 + 1, c.dirZ);
+              set(row0 + 2, c.amplitude);
+              set(row0 + 3, (Math.PI * 2) / c.wavelength);
+              set(row1 + 0, c.speed);
+              set(row1 + 1, c.steepness);
+              set(row1 + 2, c.phase);
+              set(row1 + 3, 0);
+            } else {
+              set(row0 + 2, 0);
+              set(row0 + 3, 0);
+            }
+          }
+          for (let j = 0; j < 8; j++) {
+            const row0 = (8 + j) * 4;
+            const row1 = (TableWidth + 8 + j) * 4;
+            if (j < impCount) {
+              const imp = waves.impulses[j];
+              set(row0 + 0, imp.origin[0]);
+              set(row0 + 1, imp.origin[2]);
+              set(row0 + 2, imp.startTime);
+              set(row0 + 3, imp.amplitude);
+              set(row1 + 0, imp.wavelength);
+              set(row1 + 1, imp.speed);
+              set(row1 + 2, imp.damping);
+              set(row1 + 3, imp.kind);
+            } else {
+              set(row0 + 3, 0);
+            }
+          }
+          if (dirty) {
+            tableInitialized = true;
+            waveTable.needsUpdate = true;
           }
         }
-        for (let j = 0; j < 8; j++) {
-          const row0 = (8 + j) * 4;
-          const row1 = (TableWidth + 8 + j) * 4;
-          if (j < impCount) {
-            const imp = waves.impulses[j];
-            data[row0 + 0] = imp.origin[0];
-            data[row0 + 1] = imp.origin[2];
-            data[row0 + 2] = imp.startTime;
-            data[row0 + 3] = imp.amplitude;
-            data[row1 + 0] = imp.wavelength;
-            data[row1 + 1] = imp.speed;
-            data[row1 + 2] = imp.damping;
-            data[row1 + 3] = imp.kind;
-          } else {
-            data[row0 + 3] = 0;
-          }
-        }
-        waveTable.needsUpdate = true;
       } else {
         simTime += Math.min(0.05, Math.max(0, dt));
         nodes.waveMeta.value.x = simTime;

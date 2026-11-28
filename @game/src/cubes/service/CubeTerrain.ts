@@ -55,6 +55,8 @@ export function createCubeTerrain(
   ];
   const edges: (number | undefined)[] = [];
   const squareAt = new Array<number>(LevelSlots).fill(-1);
+  let cachedSquares = levelSquares(all);
+  let squaresDirty = true;
   let stirred = 0;
 
   const frustum = new Frustum();
@@ -168,6 +170,7 @@ export function createCubeTerrain(
     for (const { id, position, rotation } of frame.debris) pieces.get(id)?.pose(position, rotation);
     stirred += frame.spawned.length + frame.retired.length + frame.debris.length;
     all[0].box = frame.voxelBox;
+    squaresDirty = true;
     if (!frame.cubes) return;
     for (const id of frame.cubes.removed) drop(id);
     for (const { id, level, edge, yEdge: chunkYEdge, origin, quads, water: sheets } of frame.cubes.added) {
@@ -246,9 +249,13 @@ export function createCubeTerrain(
 
       setLevel(levels, FreeLevel, origin, world.voxelSize, 0, Everywhere, Nowhere, Nowhere, -1);
       heights?.place(origin, edges);
-      const squares = levelSquares(all);
-      squareAt.fill(-1);
-      squares.forEach((square, index) => { squareAt[square.level] = index; });
+      if (squaresDirty) {
+        cachedSquares = levelSquares(all);
+        squareAt.fill(-1);
+        cachedSquares.forEach((square, index) => { squareAt[square.level] = index; });
+        squaresDirty = false;
+      }
+      const squares = cachedSquares;
       let finerGround: Box = Nowhere;
       let finerWater: Box = Nowhere;
       let finer = -1;

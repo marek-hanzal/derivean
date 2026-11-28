@@ -138,15 +138,25 @@ export function createClockControls(els: ClockControlElements, clock: WorldClock
   button(skips, "+1 day", () => clock.skip(DaySeconds));
   button(skips, "+1 season", () => clock.skip(SeasonSeconds));
 
+  let lastDialKey = -1;
+  let lastRate: number | undefined;
+
   return {
     paint(frame: Frame) {
       const z = zonedClockAt(frame);
       const compact = readZonedClock(frame, true);
       if (date.textContent !== compact) date.textContent = compact;
-      for (const { rate, made } of rateButtons) made.setAttribute("aria-pressed", String(rate === clock.rate));
+      if (lastRate !== clock.rate) {
+        lastRate = clock.rate;
+        for (const { rate, made } of rateButtons) made.setAttribute("aria-pressed", String(rate === clock.rate));
+      }
       if (!dragging) {
         currentHour = z.localHour;
-        renderDial(currentHour);
+        const dialKey = Math.round((((currentHour % 24) + 24) % 24) * 60);
+        if (dialKey !== lastDialKey) {
+          lastDialKey = dialKey;
+          renderDial(currentHour);
+        }
       }
       return z;
     },
@@ -201,7 +211,8 @@ export function createClockPanel(menu: HTMLElement, hud: HTMLElement, clock: Wor
       return true;
     },
     paint(frame: Frame) {
-      const z = controls.paint(frame);
+      // Only mutate the menu analog dial & rate buttons when the menu is visible (avoids hidden SVG/DOM churn at 60-144 Hz).
+      const z = menu.hidden ? zonedClockAt(frame) : controls.paint(frame);
       const hudText = `${readZonedClock(frame)} · ${readRate(clock.rate)}`;
       if (face.textContent !== hudText) face.textContent = hudText;
       if (frame.sphere) {

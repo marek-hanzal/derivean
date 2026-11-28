@@ -178,18 +178,27 @@ export function createCelestialVault(parent: Object3D, sky: SkyNodes) {
       if (!planets || planets === lastPlanets) return;
       lastPlanets = planets;
       const count = Math.min(PlanetCount, planets.length);
+      let changed = false;
       for (let i = 0; i < count; i++) {
         const p = planets[i];
-        dirData[i * 4 + 0] = p.dir[0];
-        dirData[i * 4 + 1] = p.dir[1];
-        dirData[i * 4 + 2] = p.dir[2];
-        dirData[i * 4 + 3] = 1;
-        const [r, g, b] = bvToLinearRgb(p.bv);
-        colorData[i * 4 + 0] = r;
-        colorData[i * 4 + 1] = g;
-        colorData[i * 4 + 2] = b;
-        colorData[i * 4 + 3] = p.magnitude;
+        const o = i * 4;
+        if (Math.abs(dirData[o + 0] - p.dir[0]) > 1e-5
+          || Math.abs(dirData[o + 1] - p.dir[1]) > 1e-5
+          || Math.abs(dirData[o + 2] - p.dir[2]) > 1e-5
+          || Math.abs(colorData[o + 3] - p.magnitude) > 5e-3) {
+          changed = true;
+          dirData[o + 0] = p.dir[0];
+          dirData[o + 1] = p.dir[1];
+          dirData[o + 2] = p.dir[2];
+          dirData[o + 3] = 1;
+          const [r, g, b] = bvToLinearRgb(p.bv);
+          colorData[o + 0] = r;
+          colorData[o + 1] = g;
+          colorData[o + 2] = b;
+          colorData[o + 3] = p.magnitude;
+        }
       }
+      if (!changed) return;
       dirAttr.clearUpdateRanges();
       dirAttr.addUpdateRange(0, PlanetCount * 4);
       dirAttr.needsUpdate = true;

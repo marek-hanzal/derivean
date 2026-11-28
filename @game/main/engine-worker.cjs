@@ -24,6 +24,7 @@ function advance(command) {
     const { bands, heaping, rain, snow, snowpack, snowLadder, snowLine, aerosolDepth, hazeDepth, hazeTop, hazeColour, ashAloft, ashLevel } = frame.clouds;
     transfer.push(heaping.buffer, rain.buffer, snow.buffer, snowpack.buffer, snowLadder.buffer, snowLine.buffer, aerosolDepth.buffer, hazeDepth.buffer, hazeTop.buffer, hazeColour.buffer, ashAloft.buffer, ashLevel.buffer, ...bands.flatMap((band) => Object.values(band).map(({ buffer }) => buffer)));
   }
+  if (frame.globalWeather?.data) transfer.push(frame.globalWeather.data.buffer);
   return { value: frame, transfer };
 }
 

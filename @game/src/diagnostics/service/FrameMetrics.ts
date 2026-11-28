@@ -98,6 +98,7 @@ export function createFrameMetrics(output: HTMLOutputElement) {
       }
       lastEye = frame.eye;
     },
+    get open() { return !output.hidden; },
     get speed() { return speed; },
     frames: (): Summary => summary(frameTimes),
     roundTrips: (): Summary => summary(bridgeTimes),

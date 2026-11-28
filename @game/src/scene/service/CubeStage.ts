@@ -299,9 +299,10 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       daylight.cover(overhead[0], overhead[1], dt);
       daylight.haze(clouds.field.air(eye.x, eye.z), dt);
       skyLut.update(renderer);
-      // C++ Game.cpp authoritatively clears `waterLevel` only beneath a real roofed dry cave, so seabed
-      // trenches dug open to the ocean keep full underwater optics and surface continuity.
-      const oceanSurfaceY = waterLevel !== null ? waves.surfaceHeightAt(lastWaves, eye.x, eye.z, ground) : null;
+      // Only evaluate full 6-component CPU wave surface height when within wave/dive reach of sea level.
+      const oceanSurfaceY = waterLevel !== null && eye.y < waterLevel + 14
+        ? waves.surfaceHeightAt(lastWaves, eye.x, eye.z, ground)
+        : waterLevel;
       const voxelSurfaceY = waterDepth !== null && waterDepth > 0 ? (eye.y - 1.585 + waterDepth) : null;
       const waterSurfaceY = oceanSurfaceY !== null && voxelSurfaceY !== null
         ? Math.max(oceanSurfaceY, voxelSurfaceY)
