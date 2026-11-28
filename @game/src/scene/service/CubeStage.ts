@@ -96,7 +96,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   const magmaId = world.materials.findIndex(({ name }) => name === "Magma");
   const surface = cubeSurface({ sky, levels, palette, anchor, shadow: shadow.nodes, snow: snow.nodes, land: heights.nodes, magmaId, clip: true });
   const surfaceSolid = cubeSurface({ sky, levels, palette, anchor, shadow: shadow.nodes, snow: snow.nodes, land: heights.nodes, magmaId, clip: false });
-  const sheet = sheetSurface(sky, levels, cloudShadow.shade, waves.nodes, auroraVault.nodes, heights.nodes);
+  const sheet = sheetSurface(sky, levels, shadow.nodes, waves.nodes, auroraVault.nodes, heights.nodes);
   const terrain = createCubeTerrain(content, world, levels, surface, sheet, shadow.casting, heights, surfaceSolid);
   const liquid = world.materials.find(({ matter }) => matter === "liquid")?.color ?? 0x2f939b;
   const wet = voxelWaterSurface(sky, cloudShadow.shade, new Color(liquid), waves.nodes, auroraVault.nodes);

@@ -8,11 +8,12 @@ import {
   screenUV, select, smoothstep, sqrt, texture, varying, vec2, vec3, vec4,
 } from "three/tsl";
 import { cloudShadow } from "../../clouds/fn/cloudShadow";
-import type { CloudShade } from "../../clouds/type/CloudShade";
 import { faceNodes } from "../../cubes/fn/faceNodes";
 import { levelClip, levelRows } from "../../cubes/fn/levelClip";
 import type { LevelHeights } from "../../cubes/service/LevelHeights";
 import type { LevelTable } from "../../cubes/type/LevelTable";
+import { sunlit } from "../../shadow/fn/sunlit";
+import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
 import { airFade, airLight } from "../../sky/fn/aerial";
 import { auroraReflectNode } from "../../sky/fn/auroraReflect";
 import { flashlightIrradiance } from "../../sky/fn/flashlight";
@@ -32,7 +33,7 @@ import { waveDisplaceNode, waveNormalNode, waveRoughnessNode } from "./waveSurfa
 export function sheetSurface(
   sky: SkyNodes,
   levels: LevelTable,
-  clouds: CloudShade,
+  shadow: ShadowNodes,
   waves: WaveNodes,
   aurora?: AuroraNodes,
   land?: LevelHeights["nodes"],
@@ -117,11 +118,13 @@ export function sheetSurface(
     });
 
     const toEye = normalize(fromEye.negate());
-    const sunShadow = cloudShadow(clouds, waveRender);
+    // Terrain/cliff shadow cascades + overhead cloud shadows gate surface glint, caustics & Snell's Window Sun disc.
+    const sunShadow = sunlit(shadow, waveRender);
     const sun = sky.sunLight.mul(sunShadow);
     // Tropospheric clouds sit far below the 92-340 km thermospheric aurora: solid overcast blocks mirror reflections!
+    const cloudVis = shadow.clouds ? cloudShadow(shadow.clouds, waveRender) : float(1);
     const cloudOpen = clamp(sky.airVeil.w.oneMinus(), 0, 1);
-    const localGap = smoothstep(0.22, 0.92, sunShadow);
+    const localGap = smoothstep(0.22, 0.92, cloudVis);
     const auroraSkyOpen = mix(pow(cloudOpen, 1.6), cloudOpen.mul(localGap), 0.5);
 
     // Pre-sample refracted seabed colour in uniform control flow for WGSL textureSample uniformity,

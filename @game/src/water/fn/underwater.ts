@@ -1,10 +1,11 @@
-// Cohesive physically-based underwater, waterline & bidirectional transition-blur WGSL node (~282 lines):
+// Cohesive physically-based underwater, waterline & bidirectional transition-blur WGSL node (~345 lines):
 // - Per-pixel 3D near-plane waterline using the exact same `evalOceanSurfaceY(..., shoreInfo)` as the
 //   3D ocean mesh (eliminating any two-layer split / "seeing under the skirt" on beaches and open sea!).
 // - Smart bidirectional partial-screen transition blur (8-tap IGN Vogel-disk): blurs the rising submerged
 //   half as you dive in (~0.55 s focus recovery) and smoothly sheets water off your eyes when emerging
 //   back into air (~0.85 s clear), melting the near-plane waterline seam with zero cartoon lens droplets!
-// - Local C++ water-chemistry Beer-Lambert visibility & volume tint, soft optical caustics, and god-rays.
+// - Local C++ water-chemistry Beer-Lambert visibility & volume tint, Snell-refracted caustics, and
+//   terrain- & cloud-shadowed volumetric god-rays anchored to the real overhead light source.
 import { wgsl, wgslFn } from "three/tsl";
 import { waveHeightHelpers } from "./waveSurface";
 
@@ -56,6 +57,47 @@ fn uwBeamPattern(xz: vec2f, t: f32) -> f32 {
   return pow(smoothstep(0.45, 0.94, pocket), 2.1) * 1.95;
 }
 
+fn uwLeaves(towards: f32, low: f32, high: f32, at: f32) -> f32 {
+  return select((low - at) / min(towards, -1e-4), (high - at) / max(towards, 1e-4), towards >= 0.0);
+}
+
+fn uwCascadeTap(
+  map: texture_depth_2d, cmp: sampler_comparison, mat: mat4x4f, sq: vec4f, ray: vec4f,
+  pos: vec3f, answered: f32
+) -> vec2f {
+  let within = step(sq.x, pos.x) * step(pos.x, sq.z) * step(sq.y, pos.z) * step(pos.z, sq.w);
+  let clip = mat * vec4f(pos, 1.0);
+  let held = (1.0 - smoothstep(0.92, 1.0, max(abs(clip.x), abs(clip.y)))) * step(0.0, clip.z) * step(clip.z, 1.0) * within;
+  var lit = 1.0;
+  if (held > 0.0) {
+    let uvS = vec2f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
+    let depth = clip.z + answered * ray.w;
+    lit = mix(1.0, textureSampleCompareLevel(map, cmp, uvS, depth), held);
+  }
+  let outDist = min(uwLeaves(ray.x, sq.x, sq.z, pos.x), uwLeaves(ray.z, sq.y, sq.w, pos.z));
+  return vec2f(lit, max(answered, outDist * held));
+}
+
+fn uwCloudVis(
+  pos: vec3f, sunDir: vec3f,
+  cloudMap0: texture_2d<f32>, cloudMap1: texture_2d<f32>, cloudSamp: sampler,
+  cloudPlace0: vec4f, cloudPlace1: vec4f, cloudBeyond: f32
+) -> f32 {
+  if (cloudPlace1.z <= 0.0) { return 1.0; }
+  let slant = 1.0 / max(sunDir.y, 0.12);
+  if (cloudPlace0.z > 0.0) {
+    let uv0 = (pos.xz - sunDir.xz * ((pos.y - cloudPlace0.w) * slant) - cloudPlace0.xy) / cloudPlace0.z + 0.5;
+    if (all(uv0 > vec2f(0.03)) && all(uv0 < vec2f(0.97))) {
+      return textureSampleLevel(cloudMap0, cloudSamp, uv0, 0.0).r;
+    }
+  }
+  let uv1 = (pos.xz - sunDir.xz * ((pos.y - cloudPlace1.w) * slant) - cloudPlace1.xy) / cloudPlace1.z + 0.5;
+  if (all(uv1 > vec2f(0.03)) && all(uv1 < vec2f(0.97))) {
+    return textureSampleLevel(cloudMap1, cloudSamp, uv1, 0.0).r;
+  }
+  return cloudBeyond;
+}
+
 // Fast 8-tap IGN-rotated Vogel-disk optical defocus blur (simulates water film rushing over eyes/lens).
 fn uwLensBlur(sceneTex: texture_2d<f32>, linear: sampler, at: vec2f, radiusUv: vec2f, ign: f32) -> vec3f {
   var acc = textureSampleLevel(sceneTex, linear, at, 0.0).rgb * 0.20;
@@ -93,6 +135,7 @@ fn underwater(
   camUp: vec3f,
   camForward: vec3f,
   eyeWorld: vec3f,
+  renderOrigin: vec3f,
   waterMeta: vec4f,
   blurMeta: vec4f,
   shoreInfo: vec4f,
@@ -105,6 +148,29 @@ fn underwater(
   sunColor: vec3f,
   skyLight: vec3f,
   auroraUnder: vec4f,
+  shadowMap0: texture_depth_2d,
+  shadowMap1: texture_depth_2d,
+  shadowMap2: texture_depth_2d,
+  shadowMap3: texture_depth_2d,
+  shadowCmp: sampler_comparison,
+  shadowMat0: mat4x4f,
+  shadowMat1: mat4x4f,
+  shadowMat2: mat4x4f,
+  shadowMat3: mat4x4f,
+  shadowSq0: vec4f,
+  shadowSq1: vec4f,
+  shadowSq2: vec4f,
+  shadowSq3: vec4f,
+  shadowRay0: vec4f,
+  shadowRay1: vec4f,
+  shadowRay2: vec4f,
+  shadowRay3: vec4f,
+  cloudMap0: texture_2d<f32>,
+  cloudMap1: texture_2d<f32>,
+  cloudSamp: sampler,
+  cloudPlace0: vec4f,
+  cloudPlace1: vec4f,
+  cloudBeyond: f32,
   px: vec2f
 ) -> vec3f {
   let waterMode = waterMeta.w;
@@ -172,11 +238,28 @@ fn underwater(
   }
   let hitWorld = eyeWorld + rayDir * hitDist;
 
+  // True Snell's Law refraction of sunlight entering water (n1=1 -> n2=1.333, eta=0.75):
+  // refracted rays always descend steeply inside Snell's 48.6° critical cone (cosWater >= 0.661).
   let sunElev = max(sunDir.y, 0.0);
-  let sunUnder = normalize(vec3f(sunDir.x * 0.75, max(sunElev, 0.24), sunDir.z * 0.75));
-  let lightVis = smoothstep(0.0, 0.14, sunDir.y);
+  let sinAirXZ = sunDir.xz * 0.75;
+  let cosWater = sqrt(max(1.0 - dot(sinAirXZ, sinAirXZ), 0.4375));
+  let sunUnder = normalize(vec3f(sinAirXZ.x, cosWater, sinAirXZ.y));
+  let fSun = pow(1.0 - clamp(sunElev, 0.0, 1.0), 5.0);
+  let lightVis = (1.0 - 0.96 * fSun) * smoothstep(0.01, 0.16, sunDir.y);
   let auStr = auroraUnder.w;
   let auCol = auroraUnder.rgb * auStr;
+
+  // Direct collimated sunlight reaching the water surface right above the camera (used to modulate ambient bounce).
+  var eyeSurfVis = 0.0;
+  if (lightVis > 0.01) {
+    let ePos = vec3f(eyeWorld.x, localWaterY + 0.15, eyeWorld.z) - renderOrigin;
+    let ec0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, ePos, 0.0);
+    let ec1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, ePos, ec0.y);
+    let ec2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, ePos, ec1.y);
+    let ec3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, ePos, ec2.y);
+    let eCloud = uwCloudVis(ePos, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond);
+    eyeSurfVis = ec0.x * ec1.x * ec2.x * ec3.x * eCloud;
+  }
 
   // Partial-screen optical defocus blur:
   // - Blurs the submerged half softly while diving in (diveBlur) and recovers smoothly over ~0.55 s
@@ -191,16 +274,25 @@ fn underwater(
     baseWater = mix(waterColor, blurredScene, subBlurAmt * 0.85);
   }
 
-  // 1. Soft optical caustics projected across submerged seabed, cliffs & boulders (never onto water ceiling).
+  // 1. Soft optical caustics projected across submerged seabed, cliffs & boulders (strictly terrain- & cloud-shadowed!).
   var shaded = baseWater;
   if (isSolid && hitDist < 42.0 && (lightVis > 0.01 || auStr > 0.02)) {
     let hitDepth = max(0.0, localWaterY - hitWorld.y);
     if (hitDepth > 0.25 && hitDepth < 22.0) {
       let cFade = exp(-hitDepth * 0.12) * (1.0 - smoothstep(16.0, 42.0, hitDist)) * smoothstep(0.25, 0.55, hitDepth);
       if (lightVis > 0.01) {
-        let cUv = hitWorld.xz + sunUnder.xz * (hitDepth / max(sunUnder.y, 0.30));
-        let web = uwCausticWeb(cUv, t);
-        shaded += baseWater * sunColor * (web * cFade * lightVis * 0.42);
+        let cUv = hitWorld.xz + sunUnder.xz * (hitDepth / sunUnder.y);
+        let cSurf = vec3f(cUv.x, localWaterY + 0.15, cUv.y) - renderOrigin;
+        let cc0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, cSurf, 0.0);
+        let cc1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, cSurf, cc0.y);
+        let cc2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, cSurf, cc1.y);
+        let cc3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, cSurf, cc2.y);
+        let cCloud = uwCloudVis(cSurf, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond);
+        let cDirect = cc0.x * cc1.x * cc2.x * cc3.x * smoothstep(0.14, 0.82, cCloud);
+        if (cDirect > 0.01) {
+          let web = uwCausticWeb(cUv, t);
+          shaded += baseWater * sunColor * (web * cFade * lightVis * cDirect * 0.42);
+        }
       }
       if (auStr > 0.02) {
         let auWeb = uwCausticWeb(hitWorld.xz * 0.85, t * 0.85 + 2.3);
@@ -209,46 +301,62 @@ fn underwater(
     }
   }
 
-  // 2. Volumetric underwater crepuscular god-rays (16-step IGN raymarch — 33% faster with smooth parallel shafts).
+  // 2. Volumetric underwater crepuscular god-rays (12-step IGN raymarch):
+  // Uses a strongly forward-peaked Petzold-like Mie phase (g = 0.78) anchored strictly to the Snell-refracted
+  // Sun direction overhead: shafts converge naturally into Snell's Window, fade smoothly away from the Sun
+  // (zero horizontal wave-edge discontinuity or downward glowing shafts), and cut off behind cliffs & clouds!
   var godRays = vec3f(0.0);
   if ((lightVis > 0.01 || auStr > 0.02) && pxDepth < 55.0) {
-    let marchEnd = min(hitDist, 28.0);
-    let ds = marchEnd / 16.0;
+    let marchEnd = min(hitDist, 18.0);
+    let ds = marchEnd / 12.0;
     let cosSun = dot(rayDir, sunUnder);
-    let g = 0.58;
-    let hg = (1.0 - g * g) / pow(max(0.12, 1.0 + g * g - 2.0 * g * cosSun), 1.5);
-    let antiSuppress = smoothstep(-0.82, -0.15, cosSun);
-    let upBias = smoothstep(-0.62, 0.28, rayDir.y);
-    let phaseGain = (0.14 + hg * 0.22) * antiSuppress * (0.25 + 0.75 * upBias);
-    let auPhase = (0.22 + 0.55 * clamp(rayDir.y * 0.5 + 0.5, 0.0, 1.0)) * (0.30 + 0.70 * upBias);
+    let g = 0.78;
+    let hg = (1.0 - g * g) / pow(max(0.08, 1.0 + g * g - 2.0 * g * cosSun), 1.5);
+    // Strict forward Mie cone around the refracted Sun overhead: zero shafts when looking down or away from the source.
+    let fwdCone = smoothstep(0.05, 0.78, cosSun) * smoothstep(-0.18, 0.22, rayDir.y);
+    let phaseGain = min(hg, 14.0) * fwdCone * 0.018;
+    let auPhase = smoothstep(-0.08, 0.45, rayDir.y) * 0.055;
 
     var sunAccum = vec3f(0.0);
     var auAccum = vec3f(0.0);
-    for (var i = 0; i < 16; i++) {
-      let s = (f32(i) + ign) * ds;
-      let p = eyeWorld + rayDir * s;
-      let dBelow = max(0.0, localWaterY - p.y);
-      if (dBelow > 34.0) { continue; }
-      let depthSoft = exp(-dBelow * 0.105);
-      let nearFade = smoothstep(0.35, 2.2, s);
-      let atten = exp(-waterAbsorb * (dBelow * 0.68 + s * 0.60)) * depthSoft * nearFade;
-      if (lightVis > 0.01) {
-        let surfXZ = p.xz + sunUnder.xz * (dBelow / max(sunUnder.y, 0.38));
-        sunAccum += atten * (uwBeamPattern(surfXZ, t) * ds);
-      }
-      if (auStr > 0.02) {
-        let auXZ = p.xz + vec2f(0.08, 0.08) * dBelow;
-        auAccum += atten * (uwBeamPattern(auXZ * 0.92, t * 0.78 + 3.7) * ds);
+    if (phaseGain > 0.0005 || auStr > 0.02) {
+      for (var i = 0; i < 12; i++) {
+        let s = (f32(i) + ign) * ds;
+        let p = eyeWorld + rayDir * s;
+        if (p.y >= localWaterY) { break; }
+        let dBelow = localWaterY - p.y;
+        if (dBelow > 28.0) { continue; }
+        // Exponential path-distance decay prevents a jump in hitDist across wave edges from creating a brightness step.
+        let depthSoft = exp(-dBelow * 0.13) * exp(-s * 0.14);
+        let nearFade = smoothstep(0.12, 1.1, s);
+        let atten = exp(-waterAbsorb * (dBelow * 0.65 + s * 0.55)) * depthSoft * nearFade;
+        if (lightVis > 0.01 && phaseGain > 0.0005) {
+          let surfXZ = p.xz + sunUnder.xz * (dBelow / sunUnder.y);
+          let surfPos = vec3f(surfXZ.x, localWaterY + 0.15, surfXZ.y) - renderOrigin;
+          let sc0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, surfPos, 0.0);
+          let sc1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, surfPos, sc0.y);
+          let sc2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, surfPos, sc1.y);
+          let sc3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, surfPos, sc2.y);
+          let sCloud = uwCloudVis(surfPos, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond);
+          let surfVis = sc0.x * sc1.x * sc2.x * sc3.x * smoothstep(0.14, 0.82, sCloud);
+          if (surfVis > 0.01) {
+            sunAccum += atten * (uwBeamPattern(surfXZ, t) * surfVis * ds);
+          }
+        }
+        if (auStr > 0.02) {
+          let auXZ = p.xz + vec2f(0.08, 0.08) * dBelow;
+          auAccum += atten * (uwBeamPattern(auXZ * 0.92, t * 0.78 + 3.7) * ds);
+        }
       }
     }
-    let shaftTint = mix(vec3f(0.24, 0.90, 0.96), vec3f(0.84, 0.98, 1.0), 0.42);
-    godRays = sunAccum * sunColor * shaftTint * (phaseGain * lightVis * 0.085)
-            + auAccum * auCol * (auPhase * 0.080);
+    let shaftTint = mix(vec3f(0.28, 0.92, 0.96), vec3f(0.88, 0.98, 1.0), 0.45);
+    godRays = sunAccum * sunColor * shaftTint * (phaseGain * lightVis)
+            + auAccum * auCol * auPhase;
   }
 
   // 3. Physical Beer-Lambert spectral underwater visibility & volume tint from local C++ water chemistry!
   let depthLight = exp(-waterAbsorb * (pxDepth * 0.48));
-  let ambientSea = skyLight * 0.50 + sunColor * (sunElev * 0.44 + 0.06) + auCol * 0.45;
+  let ambientSea = skyLight * 0.50 + sunColor * (sunElev * 0.44 * (0.25 + 0.75 * eyeSurfVis) + 0.04) + auCol * 0.45;
   let waterFog = (waterScatter * 3.8 * ambientSea + auCol * vec3f(0.015, 0.048, 0.040) + vec3f(0.0005, 0.0024, 0.005)) * depthLight;
 
   // True clarity from chemistry: crystal clear in tropical/rocky seas (~25..42 m), murkier in clay/silt shelves!

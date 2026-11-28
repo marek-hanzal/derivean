@@ -6,7 +6,7 @@ import {
   type Scene, Vector2, Vector3, Vector4, type WebGPURenderer,
 } from "three/webgpu";
 import {
-  Fn, If, abs, float, floor, fract, hash, log2, max, min, mix, perspectiveDepthToViewZ, sampler, screenCoordinate, select, texture,
+  Fn, If, abs, float, floor, fract, hash, log2, max, min, mix, perspectiveDepthToViewZ, sampler, samplerComparison, screenCoordinate, select, texture,
   uint, uniform, uv, vec2, vec3, vec4,
 } from "three/tsl";
 import type { LevelHeights } from "../../cubes/service/LevelHeights";
@@ -209,6 +209,13 @@ export function createCloudPass(
     texel, persistence,
   });
 
+  const uwCloudShade = shadow.clouds;
+  const uwCloudMap0 = uwCloudShade ? texture(uwCloudShade.maps[0]) : clouds.levels;
+  const uwCloudMap1 = uwCloudShade ? texture(uwCloudShade.maps[1]) : clouds.levels;
+  const uwCloudPlace0 = uwCloudShade ? uwCloudShade.places[0] : uniform(new Vector4(0, 0, 0, 0));
+  const uwCloudPlace1 = uwCloudShade ? uwCloudShade.places[1] : uniform(new Vector4(0, 0, 0, 0));
+  const uwCloudBeyond = uwCloudShade ? uwCloudShade.beyond : uniform(1);
+
   // Shared finalization path: applies GTAO + 1-bounce SSGI, optional cloud composite, ocular solar glare,
   // and underwater volumetric optics without duplicating the post-processing graph between cloudy & clear passes.
   const buildOutput = (withClouds: boolean) => Fn(() => {
@@ -336,6 +343,7 @@ export function createCloudPass(
       camUp,
       camForward,
       eyeWorld,
+      renderOrigin: waves.waveOrigin.xyz,
       waterMeta,
       blurMeta,
       shoreInfo,
@@ -348,6 +356,29 @@ export function createCloudPass(
       sunColor: sky.sunLight,
       skyLight: sky.skyLight,
       auroraUnder,
+      shadowMap0: texture(shadow.maps[0]),
+      shadowMap1: texture(shadow.maps[1]),
+      shadowMap2: texture(shadow.maps[2]),
+      shadowMap3: texture(shadow.maps[3]),
+      shadowCmp: samplerComparison(shadow.maps[0]),
+      shadowMat0: shadow.matrices.element(0) as unknown as Node<"mat4">,
+      shadowMat1: shadow.matrices.element(1) as unknown as Node<"mat4">,
+      shadowMat2: shadow.matrices.element(2) as unknown as Node<"mat4">,
+      shadowMat3: shadow.matrices.element(3) as unknown as Node<"mat4">,
+      shadowSq0: shadow.squares.element(0),
+      shadowSq1: shadow.squares.element(1),
+      shadowSq2: shadow.squares.element(2),
+      shadowSq3: shadow.squares.element(3),
+      shadowRay0: shadow.rays.element(0),
+      shadowRay1: shadow.rays.element(1),
+      shadowRay2: shadow.rays.element(2),
+      shadowRay3: shadow.rays.element(3),
+      cloudMap0: uwCloudMap0,
+      cloudMap1: uwCloudMap1,
+      cloudSamp: sampler(uwCloudMap0),
+      cloudPlace0: uwCloudPlace0,
+      cloudPlace1: uwCloudPlace1,
+      cloudBeyond: uwCloudBeyond,
       px: screenCoordinate.xy,
     }) as Node<"vec3">;
     return vec4(submergedColor, 1);
