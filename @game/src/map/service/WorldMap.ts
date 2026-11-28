@@ -189,7 +189,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
   let mode: GlobeMode = "closed";
   let following = true;
   let lens: GlobeLensId = 0;
-  let showPlates = true;
+  let showPlates = false;
   let showScale = true;
   let showGrid = true;
   let flatLit = false;

@@ -46,7 +46,7 @@ const Markup = `
         <div class="map-legend-hint" data-map="legendHint"></div>
       </div>
       <div class="map-toggle-row">
-        <button type="button" class="map-chip map-toggle" data-toggle="plates" aria-pressed="true"><kbd>T</kbd><span>Plates</span></button>
+        <button type="button" class="map-chip map-toggle" data-toggle="plates" aria-pressed="false"><kbd>T</kbd><span>Plates</span></button>
         <button type="button" class="map-chip map-toggle" data-toggle="scale" aria-pressed="true"><kbd>R</kbd><span>Scale</span></button>
         <button type="button" class="map-chip map-toggle" data-toggle="grid" aria-pressed="true"><kbd>G</kbd><span>Grid</span></button>
         <button type="button" class="map-chip map-toggle" data-toggle="unlit" aria-pressed="false"><kbd>F</kbd><span>Unlit</span></button>

@@ -270,7 +270,7 @@ export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice,
       [width, height]: Extent,
       sunEcef: Point,
       celestial?: CelestialFrame,
-      inspector: GlobeInspectorState = { lens: 0, showPlates: true, showGrid: true, flatLit: false },
+      inspector: GlobeInspectorState = { lens: 0, showPlates: false, showGrid: true, flatLit: false },
     ) {
       if (broken || !mesh) return;
       const pixelW = Math.max(1, Math.round(width * devicePixelRatio));
