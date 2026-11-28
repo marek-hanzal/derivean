@@ -20,7 +20,6 @@ fn gtaoSsgi(
   lens: vec2f,
   fullSize: vec2f,
   px: vec2f,
-  jitter: f32,
   refLum: f32,
 ) -> vec4f {
   let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
@@ -76,8 +75,10 @@ fn gtaoSsgi(
   let projScale = (0.5 * fullSize.y) / max(lens.y * zC, 1e-4);
   let screenRadius = clamp(worldRadius * projScale, 3.0, 28.0);
 
+  // Pure static spatial Interleaved Gradient Noise (no per-frame temporal jitter on an unaccumulated pass,
+  // eliminating 60 Hz AO/SSGI shadow flickering on terrain from both ground and air!).
   let ign = fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))));
-  let stepNoise = fract(ign * 7.13 + jitter);
+  let stepNoise = fract(ign * 7.13 + 0.37);
 
   var visibility = 0.0;
   var giAccum = vec3f(0.0);
@@ -166,8 +167,8 @@ fn gtaoSsgi(
 }
 `);
 
-// Edge-preserving 5-tap cross-bilateral filter at half resolution: removes IGN dither cleanly while keeping
-// voxel corners, cliff rims, and horizon silhouettes razor sharp at nearly half the bandwidth of a 3x3 filter.
+// Edge-preserving 3x3 cross-bilateral filter at half resolution: cleanly erases static spatial IGN dither
+// (including diagonal pairs) into silky-smooth, zero-flicker AO/SSGI while keeping voxel & cliff edges razor sharp.
 export const gtaoBlurNode = wgslFn(`
 fn gtaoBlur(
   at: vec2f,
@@ -188,20 +189,18 @@ fn gtaoBlur(
 
   var sum = textureSampleLevel(rawTex, linear, at, 0.0);
   var wSum = 1.0;
-  var taps = array<vec2f, 4>(
-    vec2f(-1.0,  0.0),
-    vec2f( 1.0,  0.0),
-    vec2f( 0.0, -1.0),
-    vec2f( 0.0,  1.0)
-  );
-  for (var i = 0; i < 4; i++) {
-    let uvS = clamp(at + taps[i] * texel, vec2f(0.0), vec2f(1.0));
-    let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
-    let zS = select(zC + 10.0, log2((near * far) / max(dS * (far - near) + near, 1e-6)), dS > 1e-7);
-    let dz = abs(zS - zC);
-    let w = 0.72 * exp(-dz * dz * 140.0);
-    sum += textureSampleLevel(rawTex, linear, uvS, 0.0) * w;
-    wSum += w;
+  for (var oy = -1; oy <= 1; oy++) {
+    for (var ox = -1; ox <= 1; ox++) {
+      if (ox == 0 && oy == 0) { continue; }
+      let uvS = clamp(at + vec2f(f32(ox), f32(oy)) * texel, vec2f(0.0), vec2f(1.0));
+      let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
+      let zS = select(zC + 10.0, log2((near * far) / max(dS * (far - near) + near, 1e-6)), dS > 1e-7);
+      let dz = abs(zS - zC);
+      let spatial = select(0.55, 0.78, ox == 0 || oy == 0);
+      let w = spatial * exp(-dz * dz * 140.0);
+      sum += textureSampleLevel(rawTex, linear, uvS, 0.0) * w;
+      wSum += w;
+    }
   }
   return sum / max(wSum, 1e-5);
 }

@@ -10,8 +10,8 @@ import { weatherHaze } from "../fn/weatherHaze";
 
 // Cells around the eye whose clouds bound what a ray can meet before the haze takes it (8 * 12 km = 96 km radius).
 const Reach = 8;
-// Milliseconds between blends drawn.
-const BlendMs = 100;
+// Milliseconds between blends drawn (frame-rate smooth so evolving cloud shadows never step at 10 Hz).
+const BlendMs = 16;
 
 export interface CloudRange { low: number; high: number; active: boolean; maxPrecip: number }
 

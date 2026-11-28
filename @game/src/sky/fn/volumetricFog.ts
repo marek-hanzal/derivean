@@ -207,8 +207,8 @@ fn volumetricFog(
 }
 `);
 
-// Fast 5-tap edge-stopping cross-bilateral filter (log-depth + sky/solid separation) at 0.25x resolution:
-// 45% fewer fetches than 3x3 while producing smooth volumetric mist & god-rays with crisp cliff silhouettes.
+// Edge-stopping 3x3 cross-bilateral filter (log-depth + sky/solid separation) at 0.25x resolution:
+// completely erases static spatial IGN dither into silky, zero-flicker volumetric mist & god-rays with crisp cliff silhouettes.
 export const volumetricFogBlurNode = wgslFn(`
 fn volumetricFogBlur(
   at: vec2f,
@@ -229,18 +229,21 @@ fn volumetricFogBlur(
 
   var sum = textureSampleLevel(rawTex, linear, at, 0.0);
   var wSum = 1.0;
-  let offs = array<vec2f, 4>(vec2f(-1.25, 0.0), vec2f(1.25, 0.0), vec2f(0.0, -1.25), vec2f(0.0, 1.25));
-  for (var k = 0; k < 4; k++) {
-    let uvN = clamp(at + offs[k] * texel, vec2f(0.0), vec2f(1.0));
-    let nPx = clamp(vec2i(floor(uvN * fullSize)), vec2i(0), maxPx);
-    let nStored = textureLoad(depthTex, nPx, 0);
-    let nSky = nStored <= 1e-7;
-    let nZ = select((near * far) / max(near + nStored * (far - near), 1e-6), far, nSky);
-    let dLog = abs(log2(max(nZ, 0.05)) - cLog);
-    let skyMismatch = select(1.0, 0.02, cSky != nSky);
-    let w = exp(-dLog * dLog * 14.0) * skyMismatch * 0.72;
-    sum += textureSampleLevel(rawTex, linear, uvN, 0.0) * w;
-    wSum += w;
+  for (var oy = -1; oy <= 1; oy++) {
+    for (var ox = -1; ox <= 1; ox++) {
+      if (ox == 0 && oy == 0) { continue; }
+      let uvN = clamp(at + vec2f(f32(ox), f32(oy)) * (texel * 1.15), vec2f(0.0), vec2f(1.0));
+      let nPx = clamp(vec2i(floor(uvN * fullSize)), vec2i(0), maxPx);
+      let nStored = textureLoad(depthTex, nPx, 0);
+      let nSky = nStored <= 1e-7;
+      let nZ = select((near * far) / max(near + nStored * (far - near), 1e-6), far, nSky);
+      let dLog = abs(log2(max(nZ, 0.05)) - cLog);
+      let skyMismatch = select(1.0, 0.02, cSky != nSky);
+      let spatial = select(0.55, 0.78, ox == 0 || oy == 0);
+      let w = exp(-dLog * dLog * 14.0) * skyMismatch * spatial;
+      sum += textureSampleLevel(rawTex, linear, uvN, 0.0) * w;
+      wSum += w;
+    }
   }
   return sum / max(wSum, 1e-5);
 }

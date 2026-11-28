@@ -30,10 +30,10 @@ fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, ${CloudParams}) -> f32 {
     let bandSize = smallRepeat(band);
     let bandWind = cloudWind(c, band);
     let bandDrift = cloudDrift(c, band);
-    for (var i = 0; i < 3; i++) {
-      let height = mix(shape.y, shape.z, (f32(i) + 0.5) / 3.0) - c.datum;
+    for (var i = 0; i < 5; i++) {
+      let height = mix(shape.y, shape.z, (f32(i) + 0.5) / 5.0) - c.datum;
       let p = foot + sun * ((height - foot.y) * slant);
-      depth += max(bandCloudOf(c, ${CloudTextures}, band, range, bandSize, bandWind, bandDrift, p, cloudCell(c, p), 0.0, 0.0, isFarMap).x, 0.0) * (shape.z - shape.y) / 3.0 * slant;
+      depth += max(bandCloudOf(c, ${CloudTextures}, band, range, bandSize, bandWind, bandDrift, p, cloudCell(c, p), 0.0, 0.0, isFarMap).x, 0.0) * (shape.z - shape.y) / 5.0 * slant;
     }
   }
   let tau = depth * ${literal(ShadowDepthGain)};

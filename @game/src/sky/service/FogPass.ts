@@ -6,7 +6,7 @@ import {
   Vector2, Vector3, Vector4, type WebGPURenderer,
 } from "three/webgpu";
 import {
-  Fn, fract, hash, sampler, samplerComparison, screenCoordinate, texture, uint, uniform, uv, vec3, vec4,
+  Fn, dot, float, fract, sampler, samplerComparison, screenCoordinate, texture, uniform, uv, vec2, vec3, vec4,
 } from "three/tsl";
 import type { CloudNodes } from "../../clouds/type/CloudNodes";
 import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
@@ -32,12 +32,11 @@ export interface FogPassInputs {
   lens: Node<"vec2">;
   turn: Node<"mat4">;
   fullSize: Node<"vec2">;
-  jitter: Node<"float">;
   auroraUnder: Node<"vec4">;
 }
 
 export function createFogPass(inputs: FogPassInputs) {
-  const { sky, clouds, shadow, depthNode, near, far, lens, turn, fullSize, jitter, auroraUnder } = inputs;
+  const { sky, clouds, shadow, depthNode, near, far, lens, turn, fullSize, auroraUnder } = inputs;
   const raw = fogTarget();
   const blur = fogTarget();
   const rawNode = texture(raw.texture);
@@ -65,8 +64,9 @@ export function createFogPass(inputs: FogPassInputs) {
     const at = uv();
     const ray = viewRay(at);
     const dir = turn.mul(vec4(ray.normalize(), 0)).xyz;
-    // White-noise per-pixel hash + golden-ratio temporal sequence removes structured hatching in god-rays.
-    const dither = fract(hash(uint(screenCoordinate.x).add(uint(screenCoordinate.y).mul(uint(65521)))).add(jitter));
+    // Pure static spatial Interleaved Gradient Noise (no per-frame temporal jitter on an unaccumulated 0.25x pass,
+    // eliminating 60 Hz quarter-res flickering across terrain, valleys, and crepuscular rays!).
+    const dither = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
     return volumetricFogNode({
       at,
       direction: dir,

@@ -123,7 +123,6 @@ export function createCloudPass(
     lens,
     turn,
     fullSize,
-    jitter,
     auroraUnder,
   });
 
@@ -146,7 +145,6 @@ export function createCloudPass(
     lens,
     fullSize,
     px: screenCoordinate.xy,
-    jitter,
     refLum: sky.refLuminance,
   });
 

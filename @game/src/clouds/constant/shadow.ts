@@ -3,7 +3,7 @@
 // smoothly at full frame rate without 5 Hz hopping; the far map (512² @ 96 km) refreshes smoothly at ~20 Hz.
 export const ShadowSpans = [14000, 96000] as const;
 export const ShadowSize = 512;
-export const ShadowMs = [14, 150] as const;
+export const ShadowMs = [0, 80] as const;
 
 // How much direct sunlight comes out below cloud (fn/sunThrough): cumulus and storm towers block 90-97% of the
 // collimated direct beam while thin cirrus veils stay translucent.
