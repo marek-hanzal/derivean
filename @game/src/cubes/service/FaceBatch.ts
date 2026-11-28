@@ -1,9 +1,9 @@
-// Cohesive GPU instanced face-batch allocator (~280 lines): packs variable-length chunk quad runs
+// Cohesive GPU instanced face-batch allocator (~325 lines): packs variable-length chunk quad runs
 // into one dynamic instanced mesh + optional shadow caster with hole reuse, origin shifting, visibility & cap runs.
 import { type Group, type InstancedBufferAttribute, type InstancedBufferGeometry, type Material, Mesh, type Vector3 } from "three/webgpu";
 import type { Point, Quads } from "../../../contract/GameBridge";
 import { FaceWords } from "../constant/layout";
-import { type Cut, capFaces } from "../fn/capFaces";
+import { type Cut, capFaces, skirtFaces } from "../fn/capFaces";
 import { faceGeometry } from "../fn/faceGeometry";
 import { packFaces, packQuads, shiftFaces } from "../fn/packFaces";
 import type { Casting } from "../type/Casting";
@@ -37,7 +37,12 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
   let free: { at: number; count: number }[] = [];
   let anchor: Point = [0, 0, 0];
   let cut: Cut | undefined;
+  let outerCut: Cut | undefined;
+  let outerCapDepth = 0;
   let capped = false;
+  let posed = false;
+  let lastPosX = 0, lastPosY = 0, lastPosZ = 0;
+  let lastRotX = 0, lastRotY = 0, lastRotZ = 0, lastRotW = 1;
   let revision = 0;
   let mesh: Mesh<InstancedBufferGeometry> | undefined;
   let caster: Mesh<InstancedBufferGeometry> | undefined;
@@ -216,33 +221,45 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
       moved();
       tidy();
     },
-    // Closes the ground where a square of it is left to a finer level (capFaces): `low` and `high` are the
-    // square's corners in world metres, on this batch's lattice. Without a square nothing is closed.
-    cap(low?: readonly number[], high?: readonly number[]) {
-      if (!low || !high || !mesh) {
-        if (capped && !cut) return;
-        cut = undefined;
-      } else {
-        const x0 = Math.round((low[0] - anchor[0]) / edge);
-        const x1 = Math.round((high[0] - anchor[0]) / edge);
-        const z0 = Math.round((low[2] - anchor[2]) / edge);
-        const z1 = Math.round((high[2] - anchor[2]) / edge);
-        if (capped && cut && cut.x0 === x0 && cut.x1 === x1 && cut.z0 === z0 && cut.z1 === z1) return;
-        cut = { x0, x1, z0, z1 };
-      }
+    // Closes both inner hole seams (where a finer level cuts out of this batch) and outer perimeter skirts
+    // (where this finer level stands higher than a coarser level outside `outerLow..outerHigh`; DREV-044).
+    cap(low?: readonly number[], high?: readonly number[], outerLow?: readonly number[], outerHigh?: readonly number[], outerDepth = 0) {
+      const toCut = (a?: readonly number[], b?: readonly number[]): Cut | undefined => (a && b && mesh
+        ? {
+            x0: Math.round((a[0] - anchor[0]) / edge),
+            x1: Math.round((b[0] - anchor[0]) / edge),
+            z0: Math.round((a[2] - anchor[2]) / edge),
+            z1: Math.round((b[2] - anchor[2]) / edge),
+          }
+        : undefined);
+      const sameCut = (a?: Cut, b?: Cut) => (a === b)
+        || (a !== undefined && b !== undefined && a.x0 === b.x0 && a.x1 === b.x1 && a.z0 === b.z0 && a.z1 === b.z1);
+      const nextCut = toCut(low, high);
+      const nextOuter = toCut(outerLow, outerHigh);
+      const nextDepth = nextOuter ? outerDepth : 0;
+      if (capped && sameCut(cut, nextCut) && sameCut(outerCut, nextOuter) && outerCapDepth === nextDepth) return;
+      cut = nextCut;
+      outerCut = nextOuter;
+      outerCapDepth = nextDepth;
       capped = true;
       const capDepth = Math.max(8, Math.round((edge / yEdge) * 4));
-      const faces = cut && cut.x1 > cut.x0 && cut.z1 > cut.z0 ? capFaces(packed, chunks(), cut, level, side, capDepth) : [];
-      // The caps change with every step of the finer square, so their run is kept and written over; it is only
+      const innerFaces = cut && cut.x1 > cut.x0 && cut.z1 > cut.z0 ? capFaces(packed, chunks(), cut, level, side, capDepth) : [];
+      const skirt = outerCut && outerCut.x1 > outerCut.x0 && outerCut.z1 > outerCut.z0
+        ? skirtFaces(packed, chunks(), outerCut, level, side, Math.max(capDepth, outerCapDepth))
+        : [];
+      const faces = innerFaces.length && skirt.length
+        ? innerFaces.concat(skirt)
+        : (innerFaces.length ? innerFaces : skirt);
+      // The caps change with every step of the finer/outer square, so their run is kept and written over; it is only
       // moved when it has become too short.
       let run = runs.get(Caps);
       if (!run && !faces.length) return;
       if (!run || run.count * FaceWords < faces.length) {
         remove(Caps);
-        run = claim(Caps, Math.max(256, 2 ** Math.ceil(Math.log2(faces.length / FaceWords))));
+        run = claim(Caps, Math.max(256, 2 ** Math.ceil(Math.log2(Math.max(1, faces.length / FaceWords)))));
       }
       packed.fill(0, run.at * FaceWords, (run.at + run.count) * FaceWords);
-      packed.set(faces, run.at * FaceWords);
+      if (faces.length) packed.set(faces, run.at * FaceWords);
       show(run);
     },
     // The mesh, for a batch whose draw order is set. Undefined while the batch is empty.
@@ -269,14 +286,25 @@ export function createFaceBatch(content: Group, material: Material, level: numbe
       renderOrder = order;
       if (mesh) mesh.renderOrder = order;
     },
-    // Poses a batch that is a body of its own.
+    // Poses a batch that is a body of its own. Returns true only when position/rotation actually changed (DREV-046).
     pose(position: Point, rotation: readonly [number, number, number, number]) {
+      const [px, py, pz] = position;
+      const [rx, ry, rz, rw] = rotation;
+      if (posed) {
+        const dx = px - lastPosX, dy = py - lastPosY, dz = pz - lastPosZ;
+        const qDot = Math.abs(rx * lastRotX + ry * lastRotY + rz * lastRotZ + rw * lastRotW);
+        if (dx * dx + dy * dy + dz * dz <= 1e-10 && qDot >= 1 - 1e-9) return false;
+      }
+      posed = true;
+      lastPosX = px; lastPosY = py; lastPosZ = pz;
+      lastRotX = rx; lastRotY = ry; lastRotZ = rz; lastRotW = rw;
       for (const body of [mesh, caster]) {
-        body?.position.set(...position);
-        body?.quaternion.set(...rotation);
+        body?.position.set(px, py, pz);
+        body?.quaternion.set(rx, ry, rz, rw);
         body?.updateMatrix();
       }
       revision++;
+      return true;
     },
     dispose() {
       if (!mesh) return;

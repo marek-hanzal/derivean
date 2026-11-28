@@ -12,6 +12,9 @@ export interface ShadowNodes {
   squares: UniformArrayNode<"vec4">;
   // xyz the unit vector towards the sun the map was drawn for, w the depth a metre towards it adds.
   rays: UniformArrayNode<"vec4">;
+  // Per-cascade spherical curvature anchor (render-space XZ) & planet radius matching casterSurface (DREV-045).
+  centres: UniformArrayNode<"vec2">;
+  sphereRadius: UniformNode<"float", number>;
   // For the pass that draws a map: the finest level drawn into it.
   finest: UniformNode<"float", number>;
   // The clouds' shadows, where a world has them.

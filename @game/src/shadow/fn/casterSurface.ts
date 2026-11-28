@@ -1,15 +1,24 @@
-import { BackSide, MeshBasicNodeMaterial, type Node, type UniformNode } from "three/webgpu";
+import { BackSide, MeshBasicNodeMaterial, type Node, type UniformNode, type Vector2 } from "three/webgpu";
 import { Fn, If, cameraProjectionMatrix, cameraViewMatrix, int, max, min, modelWorldMatrix, positionWorld, vec3, vec4 } from "three/tsl";
 import { LevelRows } from "../../cubes/constant/levels";
 import { faceNodes } from "../../cubes/fn/faceNodes";
 import { levelClip, levelRows } from "../../cubes/fn/levelClip";
 import type { LevelTable } from "../../cubes/type/LevelTable";
+import { horizonDropFrom } from "../../sphere/fn/curveHorizon";
 
 // What the cubes are drawn with into a shadow map: depth alone, of the faces that look away from the sun. A ray
 // of sunlight leaves solid ground only through such a face, so the nearest of them along a ray is where shadow
 // begins, and the faces the sun lights are not in the map to shadow themselves. Each level is drawn where it
 // owns the ground, as on screen, except that the finest level of the map fills its middle (levelClip).
-export function casterSurface(levels: LevelTable, finest: UniformNode<"float", number>, solid = false) {
+// Applies the exact same spherical curvature drop (`horizonDropFrom`) as visible terrain so low-sun distant shadows
+// match the curved horizon (DREV-045).
+export function casterSurface(
+  levels: LevelTable,
+  finest: UniformNode<"float", number>,
+  drawAnchor: UniformNode<"vec2", Vector2>,
+  sphereRadius: UniformNode<"float", number>,
+  solid = false,
+) {
   const material = new MeshBasicNodeMaterial({ side: BackSide, fog: false });
   material.colorWrite = false;
   const face = faceNodes();
@@ -31,7 +40,8 @@ export function casterSurface(levels: LevelTable, finest: UniformNode<"float", n
     const out = vec4(2, 2, 2, 1).toVar();
     If(vAlive, () => {
       const world = modelWorldMatrix.mul(vec4(face.corner, 1)).xyz;
-      out.assign(cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(world, 1))));
+      const drop = horizonDropFrom(world.xz, drawAnchor, sphereRadius);
+      out.assign(cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(world.x, world.y.sub(drop), world.z, 1))));
     });
     return out;
   })();

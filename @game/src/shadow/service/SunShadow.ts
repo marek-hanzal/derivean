@@ -1,5 +1,5 @@
 import {
-  DepthTexture, FloatType, GreaterEqualCompare, Group, LinearFilter, Matrix4, OrthographicCamera, RenderTarget, Scene, Vector3, Vector4,
+  DepthTexture, FloatType, GreaterEqualCompare, Group, LinearFilter, Matrix4, OrthographicCamera, RenderTarget, Scene, Vector2, Vector3, Vector4,
   type WebGPURenderer,
 } from "three/webgpu";
 import { uniform, uniformArray } from "three/tsl";
@@ -14,7 +14,7 @@ import type { ShadowNodes } from "../type/ShadowNodes";
 import type { CloudShade } from "../../clouds/type/CloudShade";
 
 // What a cascade's map was last drawn for, in world metres.
-interface Drawn { centre: Vector3; sun: Vector3; square: Box; stamp: number; frame: number; clip: Matrix4 }
+interface Drawn { centre: Vector3; sun: Vector3; square: Box; layout: string; stamp: number; frame: number; clip: Matrix4 }
 
 export interface ShadowView {
   // The render origin, the eye and the ground under it (null if unknown), in world metres.
@@ -39,12 +39,15 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
   group.matrixAutoUpdate = false;
   casters.add(group);
   const finest = uniform(0);
-  const material = casterSurface(levels, finest, false);
-  const solidMaterial = casterSurface(levels, finest, true);
+  const drawAnchor = uniform(new Vector2());
+  const sphereRadius = uniform(world.sphere?.radius ?? 0);
+  const material = casterSurface(levels, finest, drawAnchor, sphereRadius, false);
+  const solidMaterial = casterSurface(levels, finest, drawAnchor, sphereRadius, true);
 
   const matrices = Array.from({ length: Cascades }, () => new Matrix4());
   const squares = Array.from({ length: Cascades }, () => new Vector4(1, 1, -1, -1));
   const rays = Array.from({ length: Cascades }, () => new Vector4(0, 1, 0, 0));
+  const centres = Array.from({ length: Cascades }, () => new Vector2());
   const view = world.cubes?.viewDistance ?? world.far.viewDistance;
   const reach = world.cubes?.reach ?? 128;
   const cascades = MapSizes.map((size, index) => {
@@ -58,12 +61,16 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
     const camera = new OrthographicCamera(-half * MapRoom[index], half * MapRoom[index], half * MapRoom[index], -half * MapRoom[index], 0, 2 * half * MapDepth);
     camera.layers.set(index);
     // `kept` is written over at every draw; `drawn` is it once the map holds something.
-    const kept: Drawn = { centre: new Vector3(), sun: new Vector3(), square: { min: [0, 0, 0], max: [0, 0, 0] }, stamp: 0, frame: 0, clip: new Matrix4() };
+    const kept: Drawn = {
+      centre: new Vector3(), sun: new Vector3(), square: { min: [0, 0, 0], max: [0, 0, 0] },
+      layout: "", stamp: 0, frame: 0, clip: new Matrix4(),
+    };
     return { size, depth, target, camera, half, kept, drawn: undefined as Drawn | undefined };
   });
   const nodes: ShadowNodes = {
     maps: cascades.map(({ depth }) => depth),
-    matrices: uniformArray(matrices, "mat4"), squares: uniformArray(squares, "vec4"), rays: uniformArray(rays, "vec4"), finest, clouds,
+    matrices: uniformArray(matrices, "mat4"), squares: uniformArray(squares, "vec4"), rays: uniformArray(rays, "vec4"),
+    centres: uniformArray(centres, "vec2"), sphereRadius, finest, clouds,
   };
 
   const scratch = new Matrix4();
@@ -81,7 +88,19 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
     return found;
   }
 
-  function draw(renderer: WebGPURenderer, index: number, { origin, eye, ground, sun, stamp }: ShadowView, square: Box) {
+  // Owned-rectangle layout signature for a cascade so expanding/shrinking LOD ownership invalidates cache (DREV-046).
+  function layoutOf(index: number, drawn: ShadowView["squares"]) {
+    let key = "";
+    for (const { level, own } of drawn) {
+      if (cascadeOf(level) === index && own.min[0] < own.max[0]) {
+        key += `${level}:${own.min[0]},${own.min[2]},${own.max[0]},${own.max[2]};`;
+      }
+    }
+    return key;
+  }
+
+  function draw(renderer: WebGPURenderer, index: number, state: ShadowView, square: Box, layout: string) {
+    const { origin, eye, ground, sun, stamp } = state;
     const cascade = cascades[index];
     const { camera, half, size } = cascade;
     const depth = half * MapDepth;
@@ -100,6 +119,7 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
     camera.position.copy(centre).sub(origin).addScaledVector(sun, depth);
     camera.updateMatrixWorld();
     finest.value = index * LevelsPerCascade;
+    drawAnchor.value.set(centre.x - origin.x, centre.z - origin.z);
     renderer.setRenderTarget(cascade.target);
     renderer.render(casters, camera);
     renderer.setRenderTarget(null);
@@ -108,11 +128,14 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
     kept.clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(scratch.makeTranslation(-origin.x, -origin.y, -origin.z));
     kept.centre.copy(centre);
     kept.sun.copy(sun);
-    kept.square = square;
+    kept.square = { min: [...square.min], max: [...square.max] };
+    kept.layout = layout;
     kept.stamp = stamp(index);
     kept.frame = frame;
     cascade.drawn = kept;
   }
+
+  const ownedLayouts: string[] = [];
 
   return {
     nodes,
@@ -130,13 +153,16 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
         const square = owned[index] = squareOf(index, state.squares);
         if (!square) {
           cascade.drawn = undefined;
+          ownedLayouts[index] = "";
           return;
         }
+        const layout = ownedLayouts[index] = layoutOf(index, state.squares);
         const { drawn } = cascade;
-        if (!drawn || drawn.sun.angleTo(state.sun) > 0.25) return draw(renderer, index, state, square);
+        if (!drawn || drawn.sun.angleTo(state.sun) > 0.25) return draw(renderer, index, state, square, layout);
         const dx = state.eye.x - drawn.centre.x, dz = state.eye.z - drawn.centre.z;
         const moved = dx * dx + dz * dz > (cascade.half * MoveShare) ** 2;
-        if (!moved && drawn.sun.angleTo(state.sun) <= SunTurn && state.stamp(index) === drawn.stamp) return;
+        const layoutChanged = layout !== drawn.layout;
+        if (!moved && !layoutChanged && drawn.sun.angleTo(state.sun) <= SunTurn && state.stamp(index) === drawn.stamp) return;
         // The cascade that has waited longest for its turn goes first; of two that have, the coarser.
         const waited = (frame - drawn.frame) / DrawEvery[index];
         if (waited >= urgency) {
@@ -144,12 +170,13 @@ export function createSunShadow(world: WorldInfo, levels: LevelTable, clouds?: C
           next = index;
         }
       });
-      if (next >= 0) draw(renderer, next, state, owned[next]!);
+      if (next >= 0) draw(renderer, next, state, owned[next]!, ownedLayouts[next]);
       cascades.forEach(({ drawn, half, size }, index) => {
         if (!drawn) return squares[index].set(1, 1, -1, -1);
         const { square, sun, clip } = drawn;
         const { origin } = state;
         squares[index].set(square.min[0] - origin.x, square.min[2] - origin.z, square.max[0] - origin.x, square.max[2] - origin.z);
+        centres[index].set(drawn.centre.x - origin.x, drawn.centre.z - origin.z);
         const placed = matrices[index].copy(clip).multiply(scratch.makeTranslation(origin.x, origin.y, origin.z));
         // Depth gained by a metre towards the sun: the matrix's third row applied to the sun's direction.
         const [, , x, , , , y, , , , z] = placed.elements;

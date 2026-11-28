@@ -167,8 +167,11 @@ export function createCubeTerrain(
       pieces.get(id)?.dispose();
       pieces.delete(id);
     }
-    for (const { id, position, rotation } of frame.debris) pieces.get(id)?.pose(position, rotation);
-    stirred += frame.spawned.length + frame.retired.length + frame.debris.length;
+    let movedPieces = 0;
+    for (const { id, position, rotation } of frame.debris) {
+      if (pieces.get(id)?.pose(position, rotation)) movedPieces++;
+    }
+    stirred += frame.spawned.length + frame.retired.length + movedPieces;
     all[0].box = frame.voxelBox;
     squaresDirty = true;
     if (!frame.cubes) return;
@@ -299,13 +302,21 @@ export function createCubeTerrain(
               if (meshVis && surfaceSolid) b.batch.setMaterial(strictOwn && disjointFiner ? surfaceSolid : surface);
               if (castVis) b.batch.setCasterSolid(strictOwn && (!clipCasterFiner || disjointFiner));
             }
-            if (level > 0) {
-              const touchesFiner = hasFiner && !inFinerCast
-                && b.maxX >= finerGround.min[0] - edge && b.minX <= finerGround.max[0] + edge
-                && b.maxZ >= finerGround.min[2] - edge && b.minZ <= finerGround.max[2] + edge;
-              if (touchesFiner) b.batch.cap(finerGround.min, finerGround.max);
-              else b.batch.cap();
-            }
+            const coarser = squares[at + 1];
+            const touchesFiner = level > 0 && hasFiner && !inFinerCast
+              && b.maxX >= finerGround.min[0] - edge && b.minX <= finerGround.max[0] + edge
+              && b.maxZ >= finerGround.min[2] - edge && b.minZ <= finerGround.max[2] + edge;
+            const touchesOuter = coarser !== undefined && !outVis && !inFinerCast
+              && (b.minX <= own.min[0] + edge || b.maxX >= own.max[0] - edge
+                || b.minZ <= own.min[2] + edge || b.maxZ >= own.max[2] - edge);
+            const outerDepth = coarser ? Math.max(64, Math.round((coarser.edge / yEdge) * 8)) : 0;
+            b.batch.cap(
+              touchesFiner ? finerGround.min : undefined,
+              touchesFiner ? finerGround.max : undefined,
+              touchesOuter ? own.min : undefined,
+              touchesOuter ? own.max : undefined,
+              outerDepth,
+            );
           }
         }
 

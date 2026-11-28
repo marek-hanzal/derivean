@@ -45,3 +45,42 @@ export function capFaces(packed: Uint32Array, runs: Iterable<{ at: number; count
   }
   return out;
 }
+
+// Outward skirts closing the outer perimeter of a finer level's owned square `own` wherever the fine ground
+// stands higher than the coarser ground outside it (DREV-044). Each skirt sits strictly inside `own` via
+// `cap = true` (`plane - facing / 64`) so `levelClip` never clips it and fine walls never z-fight with it.
+export function skirtFaces(packed: Uint32Array, runs: Iterable<{ at: number; count: number; home: readonly number[] }>, own: Cut, level: number,
+  side: number, depth = DefaultDepth) {
+  const out: number[] = [];
+  const riser = (axis: number, negative: boolean, plane: number, lowU: number, lowV: number, sizeU: number, sizeV: number, material: number) => {
+    out.length += FaceWords;
+    packFace(out, out.length - FaceWords, axis, negative, plane, lowU, lowV, sizeU, sizeV, material, 0, level, 0, true);
+  };
+  for (const { at, count, home: [x, , z] } of runs) {
+    const insideX = x < own.x1 && x + side > own.x0;
+    const insideZ = z < own.z1 && z + side > own.z0;
+    if (!insideX || !insideZ) continue;
+    const touchesX = (x <= own.x0 && x + side > own.x0) || (x < own.x1 && x + side >= own.x1);
+    const touchesZ = (z <= own.z0 && z + side > own.z0) || (z < own.z1 && z + side >= own.z1);
+    if (!touchesX && !touchesZ) continue;
+    for (let face = at * FaceWords; face < (at + count) * FaceWords; face += FaceWords) {
+      const { axis, negative, plane: top, lowU: z0, lowV: x0, sizeU, sizeV, material } = readFace(packed, face);
+      if (axis !== Upright || negative) continue;
+      const z1 = z0 + sizeU;
+      const x1 = x0 + sizeV;
+      const zLow = Math.max(z0, own.z0);
+      const zHigh = Math.min(z1, own.z1);
+      if (zHigh > zLow) {
+        if (x0 <= own.x0 && x1 > own.x0) riser(0, true, own.x0, top - depth, zLow, depth, zHigh - zLow, material);
+        if (x0 < own.x1 && x1 >= own.x1) riser(0, false, own.x1, top - depth, zLow, depth, zHigh - zLow, material);
+      }
+      const xLow = Math.max(x0, own.x0);
+      const xHigh = Math.min(x1, own.x1);
+      if (xHigh > xLow) {
+        if (z0 <= own.z0 && z1 > own.z0) riser(2, true, own.z0, xLow, top - depth, xHigh - xLow, depth, material);
+        if (z0 < own.z1 && z1 >= own.z1) riser(2, false, own.z1, xLow, top - depth, xHigh - xLow, depth, material);
+      }
+    }
+  }
+  return out;
+}

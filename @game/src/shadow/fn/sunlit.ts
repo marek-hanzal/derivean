@@ -3,6 +3,7 @@ import {
 } from "three/tsl";
 import type { Node } from "three/webgpu";
 import { cloudShadow } from "../../clouds/fn/cloudShadow";
+import { horizonDropFrom } from "../../sphere/fn/curveHorizon";
 import { EdgeFade, MapSizes } from "../constant/cascades";
 import type { ShadowNodes } from "../type/ShadowNodes";
 
@@ -66,7 +67,8 @@ export function sunlit(shadow: ShadowNodes, position: Node<"vec3">): Float {
       const sampleCascade = () => {
         const ray = shadow.rays.element(index);
         const square = shadow.squares.element(index);
-        const clip = shadow.matrices.element(index).mul(vec4(position, 1));
+        const drop = horizonDropFrom(position.xz, shadow.centres.element(index), shadow.sphereRadius);
+        const clip = shadow.matrices.element(index).mul(vec4(position.x, position.y.sub(drop), position.z, 1));
         const within = step(square.x, position.x).mul(step(position.x, square.z)).mul(step(square.y, position.z)).mul(step(position.z, square.w));
         const held = smoothstep(1 - EdgeFade, 1, max(abs(clip.x), abs(clip.y))).oneMinus().mul(step(0, clip.z)).mul(step(clip.z, 1)).mul(within);
         const depth = clip.z.add(answered.mul(ray.w));
