@@ -223,13 +223,15 @@ fn gtaoBlur(
 
 // Applies filtered half-res GTAO (with Jimenez 2016 multi-bounce energy compensation) + 1-bounce SSGI
 // to a full-resolution HDR scene pixel, leaving sky/space and far-haze pixels 100% untouched.
+// Reads the exact shared `halfDepthTex` that produced `gtaoTex` at pixel center `min(hS * 2, maxPix)`
+// so full-res bilateral weights always own the exact same underlying texel for both even and odd sizes (DREV-042).
 export const gtaoApplyNode = wgslFn(`
 fn gtaoApply(
   color: vec3f,
   at: vec2f,
   gtaoTex: texture_2d<f32>,
   depthTex: texture_depth_2d,
-  linear: sampler,
+  halfDepthTex: texture_2d<f32>,
   near: f32,
   far: f32,
   fullSize: vec2f,
@@ -238,14 +240,16 @@ fn gtaoApply(
   refLum: f32,
 ) -> vec3f {
   let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let maxHalf = max(vec2i(aoSize) - vec2i(1), vec2i(0));
   let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
   if (dC <= 1e-7) { return color; }
   let zLin = (near * far) / max(dC * (far - near) + near, 1e-6);
   if (zLin > 850.0) { return color; }
   let zC = log2(zLin);
 
-  // Depth-aware 2x2 bilateral upsample from half-res GTAO+SSGI buffer.
-  let place = at * aoSize - 0.5;
+  // Half-res sample hS owns full-res pixel min(hS * 2, maxPix): map full-res pixel center (at * fullSize - 0.5)
+  // onto half-res lattice coordinates (fullPx * 0.5) so even pixels sit directly on hS and odd pixels sit midway.
+  let place = (at * fullSize - 0.5) * 0.5;
   let corner = floor(place);
   let part = place - corner;
   var acc = vec4f(0.0);
@@ -253,12 +257,12 @@ fn gtaoApply(
   for (var j = 0; j < 2; j++) {
     for (var i = 0; i < 2; i++) {
       let off = vec2f(f32(i), f32(j));
-      let uvS = clamp((corner + off + 0.5) / aoSize, vec2f(0.0), vec2f(1.0));
-      let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
-      let zS = select(zC + 10.0, log2((near * far) / max(dS * (far - near) + near, 1e-6)), dS > 1e-7);
+      let hS = clamp(vec2i(corner) + vec2i(i, j), vec2i(0), maxHalf);
+      let zSLin = textureLoad(halfDepthTex, hS, 0).x;
+      let zS = select(log2(max(zSLin, 0.01)), zC + 10.0, zSLin >= far * 0.99);
       let share = mix(1.0 - part, part, off);
       let w = share.x * share.y / (abs(zS - zC) * 18.0 + 0.002);
-      acc += textureSampleLevel(gtaoTex, linear, uvS, 0.0) * w;
+      acc += textureLoad(gtaoTex, hS, 0) * w;
       total += w;
     }
   }
@@ -283,8 +287,9 @@ fn gtaoApply(
 }
 `);
 
-// Combined GTAO+SSGI & volumetric cloud bilateral upsample sharing ONE set of 5 full-res D32F loads + log2
-// linearizations (AoScale == MarchScale == 0.5), eliminating ~17.5M redundant D32F loads/frame in compose!
+// Combined GTAO+SSGI & volumetric cloud bilateral upsample reading the exact shared `halfDepthTex` that
+// generated both `gtaoTex` and `cloudTex` (eliminating 2*i vs 2*i+1 texel-ownership mismatch and blocking
+// background sky clouds from bleeding onto 1-pixel opaque foreground silhouettes; DREV-042).
 // Returns vec4f(sceneWithClouds.rgb, cloudAlpha).
 export const gtaoCloudApplyNode = wgslFn(`
 fn gtaoCloudApply(
@@ -293,7 +298,7 @@ fn gtaoCloudApply(
   gtaoTex: texture_2d<f32>,
   cloudTex: texture_2d<f32>,
   depthTex: texture_depth_2d,
-  linear: sampler,
+  halfDepthTex: texture_2d<f32>,
   near: f32,
   far: f32,
   fullSize: vec2f,
@@ -303,13 +308,14 @@ fn gtaoCloudApply(
   refLum: f32,
 ) -> vec4f {
   let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let maxHalf = max(vec2i(halfSize) - vec2i(1), vec2i(0));
   let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
   let isSky = dC <= 1e-7;
   let zLin = select((near * far) / max(dC * (far - near) + near, 1e-6), far, isSky);
   let zC = log2(max(zLin, 0.01));
   let wantAo = !isSky && zLin <= 850.0;
 
-  let place = at * halfSize - 0.5;
+  let place = (at * fullSize - 0.5) * 0.5;
   let corner = floor(place);
   let part = place - corner;
   var aoAcc = vec4f(0.0);
@@ -319,21 +325,23 @@ fn gtaoCloudApply(
   for (var j = 0; j < 2; j++) {
     for (var i = 0; i < 2; i++) {
       let off = vec2f(f32(i), f32(j));
-      let uvS = clamp((corner + off + 0.5) / halfSize, vec2f(0.0), vec2f(1.0));
-      let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
-      let zSLin = select((near * far) / max(dS * (far - near) + near, 1e-6), far, dS <= 1e-7);
+      let hS = clamp(vec2i(corner) + vec2i(i, j), vec2i(0), maxHalf);
+      let zSLin = textureLoad(halfDepthTex, hS, 0).x;
+      let isSkyS = zSLin >= far * 0.99;
       let zS = log2(max(zSLin, 0.01));
       let share = mix(1.0 - part, part, off);
       let wBase = share.x * share.y;
       let dz = abs(zS - zC);
       if (wantAo) {
-        let zSAo = select(zC + 10.0, zS, dS > 1e-7);
+        let zSAo = select(zS, zC + 10.0, isSkyS);
         let wAo = wBase / (abs(zSAo - zC) * 18.0 + 0.002);
-        aoAcc += textureSampleLevel(gtaoTex, linear, uvS, 0.0) * wAo;
+        aoAcc += textureLoad(gtaoTex, hS, 0) * wAo;
         aoTot += wAo;
       }
-      let wCl = wBase / (dz * overSpread + 0.0005);
-      clAcc += textureSampleLevel(cloudTex, linear, uvS, 0.0) * wCl;
+      // Reject background half-res cloud samples marched behind an opaque foreground silhouette pixel.
+      let behindFg = !isSky && (zSLin > zLin * 1.25);
+      let wCl = select(wBase / (dz * overSpread + 0.0005), 0.0, behindFg);
+      clAcc += textureLoad(cloudTex, hS, 0) * wCl;
       clTot += wCl;
     }
   }
@@ -356,7 +364,7 @@ fn gtaoCloudApply(
     shaded = color * aoFactor + gi * albedoProxy * giStrength;
   }
 
-  let over = clAcc / max(clTot, 1e-6);
+  let over = select(vec4f(0.0, 0.0, 0.0, 1.0), clAcc / max(clTot, 1e-6), clTot > 1e-5);
   return vec4f(shaded * over.a + over.rgb, over.a);
 }
 `);

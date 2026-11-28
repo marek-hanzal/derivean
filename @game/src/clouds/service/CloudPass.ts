@@ -178,10 +178,12 @@ export function createCloudPass(
 
   const march = new NodeMaterial();
   march.fragmentNode = Fn(() => {
-    const at = uv();
-    const ray = viewRay(at);
-    const dir = direction(at);
+    // Align cloud ray UV to the EXACT full-res pixel center `min(halfPx * 2, maxFull)` sampled by linearHalfDepthNode (DREV-042).
+    const maxFull = max(fullSize.sub(1), vec2(0));
     const halfPx = ivec2(clamp(floor(screenCoordinate.xy), vec2(0), max(aoSize.sub(1), vec2(0))));
+    const rayAt = min(vec2(halfPx).mul(2), maxFull).add(0.5).div(fullSize);
+    const ray = viewRay(rayAt);
+    const dir = direction(rayAt);
     const aheadHalf = textureLoad(depthHalf.texture, halfPx).x;
     const limit = min(float(Math.max(viewDistance * 2.2, 95000)), aheadHalf.mul(ray.length()));
     // Each pixel starts the frames' golden-ratio sequence at a white-noise hash of its own: while turning, any
@@ -217,12 +219,17 @@ export function createCloudPass(
   })();
 
   const resolve = new NodeMaterial();
-  resolve.fragmentNode = resolveNode({
-    at: uv(), direction: direction(uv()), marched: marchedNode, remembered: rememberedNode, linear: sampler(marchedNode),
-    halfDepthTex: halfDepthNode, halfSize: aoSize, pastClip,
-    pastMoved, eye: clouds.eye, datum: clouds.datum, range0: clouds.ranges[0], range1: clouds.ranges[1], range2: clouds.ranges[2],
-    texel, persistence,
-  });
+  resolve.fragmentNode = Fn(() => {
+    const maxFull = max(fullSize.sub(1), vec2(0));
+    const halfPx = ivec2(clamp(floor(screenCoordinate.xy), vec2(0), max(aoSize.sub(1), vec2(0))));
+    const rayAt = min(vec2(halfPx).mul(2), maxFull).add(0.5).div(fullSize);
+    return resolveNode({
+      at: uv(), direction: direction(rayAt), marched: marchedNode, remembered: rememberedNode, linear: sampler(marchedNode),
+      halfDepthTex: halfDepthNode, halfSize: aoSize, pastClip,
+      pastMoved, eye: clouds.eye, datum: clouds.datum, range0: clouds.ranges[0], range1: clouds.ranges[1], range2: clouds.ranges[2],
+      texel, persistence,
+    });
+  })();
 
   const uwCloudShade = shadow.clouds;
   const uwCloudMap0 = uwCloudShade ? texture(uwCloudShade.maps[0]) : clouds.levels;
@@ -253,7 +260,7 @@ export function createCloudPass(
           at,
           gtaoTex: aoBlurNode,
           depthTex: depthNode,
-          linear: sampler(aoBlurNode),
+          halfDepthTex: halfDepthNode,
           near,
           far,
           fullSize,
@@ -261,31 +268,37 @@ export function createCloudPass(
           plain: sky.plain,
           refLum: sky.refLuminance,
         }) as Node<"vec3">;
-        const own = log2(ahead(at));
-        const place = at.mul(marchSize).sub(0.5);
+        const ownLin = ahead(at);
+        const own = log2(max(ownLin, 0.01));
+        const isSkyPix = ownLin.greaterThanEqual(far.mul(0.99));
+        const maxHalfF = max(marchSize.sub(1), vec2(0));
+        const place = at.mul(fullSize).sub(0.5).mul(0.5);
         const corner = floor(place);
         const part = place.sub(corner);
         const cloud = vec4(0).toVar();
         const total = float(0).toVar();
         for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
           const offset = vec2(x, y);
-          const there = corner.add(offset).add(0.5).div(marchSize);
+          const hSF = clamp(corner.add(offset), vec2(0), maxHalfF);
+          const hS = ivec2(hSF);
+          const zSLin = textureLoad(depthHalf.texture, hS).x;
           const share = mix(part.oneMinus(), part, offset);
-          const weight = share.x.mul(share.y).div(abs(log2(ahead(there)).sub(own)).mul(overSpread).add(0.0005));
-          cloud.addAssign(shownNode.sample(there).level(float(0)).mul(weight));
+          const behindFg = isSkyPix.not().and(zSLin.greaterThan(ownLin.mul(1.25)));
+          const weight = select(behindFg, float(0), share.x.mul(share.y).div(abs(log2(max(zSLin, 0.01)).sub(own)).mul(overSpread).add(0.0005)));
+          cloud.addAssign(shownNode.sample(hSF.add(0.5).div(marchSize)).level(float(0)).mul(weight));
           total.addAssign(weight);
         }
-        const over = cloud.div(max(total, 1e-6));
+        const over = select(total.greaterThan(1e-5), cloud.div(max(total, 1e-6)), vec4(0, 0, 0, 1));
         sceneWithClouds = shadedForWater.mul(over.a).add(over.rgb);
       } else {
-        // Dry cloudy frames: fused GTAO + cloud bilateral upsample shares 5 D32F loads (-17.5M loads/frame!).
+        // Dry cloudy frames: fused GTAO + cloud bilateral upsample shares exact halfDepthTex (DREV-042).
         const merged = gtaoCloudApplyNode({
           color: rawColor,
           at,
           gtaoTex: aoBlurNode,
           cloudTex: shownNode,
           depthTex: depthNode,
-          linear: sampler(aoBlurNode),
+          halfDepthTex: halfDepthNode,
           near,
           far,
           fullSize,
@@ -302,7 +315,7 @@ export function createCloudPass(
         at,
         gtaoTex: aoBlurNode,
         depthTex: depthNode,
-        linear: sampler(aoBlurNode),
+        halfDepthTex: halfDepthNode,
         near,
         far,
         fullSize,
