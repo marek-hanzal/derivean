@@ -23,7 +23,7 @@ export const AirEnd = 0.8;
 export const ExposedLight = 1.7;
 export const Exposure = 1.2;
 export const Adaptation = 0.6;
-export const ExposureRange = [0.9, 3.2] as const;
+export const ExposureRange = [0.9, 4.0] as const;
 
 // Share of the light falling on level ground that the ground sends back up at the faces above it, and its hue.
 export const GroundBounce = 0.28;

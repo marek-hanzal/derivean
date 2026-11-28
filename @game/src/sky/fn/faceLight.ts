@@ -1,14 +1,28 @@
-import { dot, max, mix } from "three/tsl";
+import { clamp, dot, max, mix, normalize, vec3 } from "three/tsl";
 import type { Node } from "three/webgpu";
 import type { SkyNodes } from "../type/SkyNodes";
 
 type Float = Node<"float"> | number;
 
-// The light a flat face takes: between the sky above and the ground below by how far it faces up, less what its
-// corners hide of them (`open`, 1 for none), and the sun where the face looks at it, by the share of it that
-// reaches the face (`sunlit`, 0 in shadow). A face in shadow is still lit by sky and ground. `ground` is the light
-// the ground below sends back, if not that of bare level ground (`sky.groundLight`).
+// Physically-driven surface lighting:
+// 1. Anisotropic sky hemisphere irradiance (zenith Rayleigh blue, solar-azimuth Mie horizon, anti-solar cool sky)
+//    blended with reflected ground bounce below, attenuated by micro-scale voxel corner occlusion `open`.
+// 2. Unified direct irradiance from the dominant sky source (Sun by day; Moon, Venus or bright fireball by night),
+//    shadowed by cascaded soft PCF maps + cloud shadows, with multi-bounce cavity softening.
 export function faceLight(sky: SkyNodes, normal: Node<"vec3">, open: Float, sunlit: Float, ground?: Node<"vec3">) {
-  return mix(ground ?? sky.groundLight, sky.skyLight, normal.y.mul(0.5).add(0.5)).mul(open)
-    .add(sky.sunLight.mul(max(dot(normal, sky.sunDirection), 0)).mul(sunlit).mul(mix(1, open, 0.5)));
+  // Horizontal alignment towards the Sun's azimuth so slopes & risers catch warm solar-side sky vs cool anti-solar sky.
+  const sunHoriz = normalize(vec3(sky.skySun.x, 0.0001, sky.skySun.z));
+  const sideShare = clamp(dot(normal, sunHoriz).mul(0.5).add(0.5), 0, 1);
+  const horizSky = mix(sky.skyAntiLight, sky.skySideLight, sideShare);
+
+  // Upper hemisphere blends horizon sky at N.y = 0 to zenith sky at N.y = 1; lower hemisphere sees reflected ground bounce.
+  const upShare = clamp(normal.y, 0, 1);
+  const downShare = clamp(normal.y.negate(), 0, 1);
+  const skyDome = mix(horizSky, sky.skyLight, upShare.mul(0.75).add(0.15));
+  const below = ground ?? sky.groundLight;
+  const ambient = mix(skyDome, below, downShare.mul(0.85).add(normal.y.oneMinus().mul(0.22))).mul(open);
+
+  const ndl = max(dot(normal, sky.sunDirection), 0);
+  const direct = sky.sunLight.mul(ndl).mul(sunlit).mul(mix(1, open, 0.35));
+  return ambient.add(direct);
 }

@@ -1,0 +1,74 @@
+import { wgslFn } from "three/tsl";
+
+// Physically-based human ocular veiling glare & ciliary corona (Stiles-Holladay / Spencer et al. 1995):
+// - Projects the Sun onto screen space and evaluates a Gaussian-weighted 5-tap Vogel-disk visibility probe against
+//   the reversed depth buffer (`texture_depth_2d`) so mountains, cliffs, caves, and roofs occlude
+//   glare smoothly with a natural "diamond-ring" wrap as the disc crosses terrain silhouettes.
+// - Clamps probe UVs inside the screen with a smooth off-screen `edgeFade` so moving the Sun across the viewport
+//   border produces a silky continuous veil fade instead of discrete tap-clipping jumps.
+// sunScreen: xy = sun UV [0..1], z = cos(angle to camForward), w = glareStrength (0 at night/eclipse/plain).
+export const solarGlareNode = wgslFn(`
+fn solarGlare(
+  at: vec2f,
+  depthTex: texture_depth_2d,
+  fullSize: vec2f,
+  sunScreen: vec4f,
+  sunColor: vec3f,
+  aspect: f32,
+  cloudAlpha: f32
+) -> vec3f {
+  let strength = sunScreen.w;
+  if (strength <= 0.001 || sunScreen.z <= 0.25) { return vec3f(0.0); }
+
+  // Smooth continuous fade as the Sun moves past the viewport border (no hard pop when leaving screen!).
+  let outEdge = max(max(-sunScreen.xy, sunScreen.xy - vec2f(1.0)), vec2f(0.0));
+  let offScreen = length(vec2f(outEdge.x * aspect, outEdge.y));
+  let edgeFade = smoothstep(0.38, 0.0, offScreen);
+  if (edgeFade <= 0.001) { return vec3f(0.0); }
+
+  // Angular offset from the Sun on screen (aspect-corrected); early-out before touching MSAA depth outside glare cone.
+  let delta = vec2f((at.x - sunScreen.x) * aspect, at.y - sunScreen.y);
+  let r = length(delta);
+  if (r > 1.25) { return vec3f(0.0); }
+
+  // 5-tap Gaussian-weighted Vogel-disk visibility test over the 0.53° solar disc (uniform across screen -> L1 hit).
+  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let probeCenter = clamp(sunScreen.xy, vec2f(0.003), vec2f(0.997));
+  let discStep = vec2f(0.009 / max(aspect, 0.5), 0.009);
+  var taps = array<vec3f, 5>(
+    vec3f( 0.000,  0.000, 1.00),
+    vec3f( 0.560,  0.220, 0.75),
+    vec3f(-0.460,  0.480, 0.75),
+    vec3f(-0.380, -0.540, 0.75),
+    vec3f( 0.520, -0.380, 0.75)
+  );
+  var openW = 0.0;
+  let totalW = 4.00;
+  for (var i = 0; i < 5; i++) {
+    let sUv = clamp(probeCenter + taps[i].xy * discStep, vec2f(0.001), vec2f(0.999));
+    let d = textureLoad(depthTex, clamp(vec2i(sUv * fullSize), vec2i(0), maxPix), 0);
+    if (d <= 1e-7) { openW += taps[i].z; }
+  }
+  let rawVis = (openW / totalW) * clamp(cloudAlpha, 0.0, 1.0);
+  if (rawVis <= 0.001) { return vec3f(0.0); }
+  // Smooth optical response: soft partial-disc roll-off without harsh staircase pops on mountain/voxel rims.
+  let vis = smoothstep(0.0, 1.0, rawVis) * edgeFade;
+
+  let angle = atan2(delta.y, delta.x);
+
+  // 1. Intense incandescent solar core bloom (wraps gently over cliff edges & skylines).
+  let coreBloom = exp(-r * 20.0) * 2.1 + exp(-r * 6.0) * 0.48;
+  // 2. Stiles-Holladay veiling luminance: broad ~1/(r^2 + c) corneal/retinal scatter that washes contrast when staring at the Sun.
+  let veiling = (0.016 / (r * r + 0.016)) * smoothstep(1.25, 0.04, r);
+  // 3. Subtle human ciliary corona (fine radial diffraction needles from lens fibres, strongest near core).
+  let spokes = 0.58 + 0.42 * pow(0.5 + 0.5 * cos(angle * 12.0 + sin(angle * 5.0) * 0.6), 3.0);
+  let corona = exp(-r * 10.5) * spokes * 0.44;
+
+  // Fade glare smoothly as the Sun moves off-axis.
+  let viewAlign = smoothstep(0.28, 0.90, sunScreen.z);
+  let glareAmt = (coreBloom + veiling * 0.38 + corona) * vis * strength * viewAlign;
+  // Slightly warmer white-gold tint near core, soft pale tint in wide veiling halo.
+  let tint = mix(vec3f(1.0, 0.96, 0.88), max(sunColor, vec3f(0.4)), 0.45);
+  return tint * glareAmt;
+}
+`);

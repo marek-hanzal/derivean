@@ -2,7 +2,7 @@ import { abs, cameraPosition, exp, float, length, log, max, mix, normalize, sele
 import type { Node, Vector4 } from "three/webgpu";
 import { HazeEdge, VeilHeight, VeilReach } from "../constant/air";
 import type { SkyNodes } from "../type/SkyNodes";
-import { skyRadiance } from "./radiance";
+import { sampleSkyLut } from "./radiance";
 
 type Vec3 = Node<"vec3">;
 type Float = Node<"float">;
@@ -44,7 +44,7 @@ function bandMean(start: Float, within: Float, from: Float, to: Float, top: Floa
 // What the sky sends from a direction to something `range` metres off: the clear sky's radiance, or near the eye
 // under cloud that cloud's grey.
 export function airLight(sky: SkyNodes, direction: Vec3, range: Float) {
-  return mix(skyRadiance(sky, direction), sky.airVeil.xyz, sky.airVeil.w.mul(smoothstep(VeilReach[0], VeilReach[1], range).oneMinus()));
+  return mix(sampleSkyLut(sky, direction), sky.airVeil.xyz, sky.airVeil.w.mul(smoothstep(VeilReach[0], VeilReach[1], range).oneMinus()));
 }
 
 // Aerial perspective: what distance does to a colour seen through the air. Light is lost along the way and the

@@ -1,0 +1,265 @@
+// Cohesive GTAO + 1-bounce SSGI WGSL node suite (~265 lines): shares one reversed-depth reconstruction
+// contract across the half-res horizon integrator, edge-stopping cross-bilateral filter, and full-res upsample.
+import { wgslFn } from "three/tsl";
+
+// Half-resolution Ground-Truth Ambient Occlusion (GTAO, Jimenez et al. 2016) coupled with 1-bounce
+// Horizon-Based Screen-Space Global Illumination (SSGI / HBIL, Mayaux 2018) from the reversed Float32 depth
+// buffer (`texture_depth_2d`) and HDR scene radiance buffer.
+//
+// Invariant: every view-space position reconstructed from `textureLoad(depthTex, pix, 0)` MUST use the exact
+// integer pixel center `(vec2f(pix) + 0.5) * invFull` (never an unsnapped UV), eliminating grazing-angle
+// horizontal scanline aliasing / zebra striping on flat terrain.
+export const gtaoSsgiNode = wgslFn(`
+fn gtaoSsgi(
+  at: vec2f,
+  depthTex: texture_depth_2d,
+  sceneTex: texture_2d<f32>,
+  linear: sampler,
+  near: f32,
+  far: f32,
+  lens: vec2f,
+  fullSize: vec2f,
+  px: vec2f,
+  jitter: f32,
+) -> vec4f {
+  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let invFull = 1.0 / max(fullSize, vec2f(1.0));
+
+  let cPix = clamp(vec2i(at * fullSize), vec2i(0), maxPix);
+  let dC = textureLoad(depthTex, cPix, 0);
+  if (dC <= 1e-7) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+
+  let zC = (near * far) / max(dC * (far - near) + near, 1e-6);
+  if (zC > 850.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+
+  let cUv = (vec2f(cPix) + 0.5) * invFull;
+  let pC = vec3f((cUv.x * 2.0 - 1.0) * lens.x * zC, (1.0 - cUv.y * 2.0) * lens.y * zC, -zC);
+
+  // Edge-preserving view-space normal reconstruction using exact integer pixel centers of 4 neighbors.
+  let pPixL = clamp(cPix + vec2i(-1, 0), vec2i(0), maxPix);
+  let pPixR = clamp(cPix + vec2i( 1, 0), vec2i(0), maxPix);
+  let pPixU = clamp(cPix + vec2i( 0,-1), vec2i(0), maxPix);
+  let pPixD = clamp(cPix + vec2i( 0, 1), vec2i(0), maxPix);
+
+  let dL = textureLoad(depthTex, pPixL, 0);
+  let dR = textureLoad(depthTex, pPixR, 0);
+  let dU = textureLoad(depthTex, pPixU, 0);
+  let dD = textureLoad(depthTex, pPixD, 0);
+
+  let zL = select(zC, (near * far) / max(dL * (far - near) + near, 1e-6), dL > 1e-7);
+  let zR = select(zC, (near * far) / max(dR * (far - near) + near, 1e-6), dR > 1e-7);
+  let zU = select(zC, (near * far) / max(dU * (far - near) + near, 1e-6), dU > 1e-7);
+  let zD = select(zC, (near * far) / max(dD * (far - near) + near, 1e-6), dD > 1e-7);
+
+  let uvL = (vec2f(pPixL) + 0.5) * invFull;
+  let uvR = (vec2f(pPixR) + 0.5) * invFull;
+  let uvU = (vec2f(pPixU) + 0.5) * invFull;
+  let uvD = (vec2f(pPixD) + 0.5) * invFull;
+
+  let pL = vec3f((uvL.x * 2.0 - 1.0) * lens.x * zL, (1.0 - uvL.y * 2.0) * lens.y * zL, -zL);
+  let pR = vec3f((uvR.x * 2.0 - 1.0) * lens.x * zR, (1.0 - uvR.y * 2.0) * lens.y * zR, -zR);
+  let pU = vec3f((uvU.x * 2.0 - 1.0) * lens.x * zU, (1.0 - uvU.y * 2.0) * lens.y * zU, -zU);
+  let pD = vec3f((uvD.x * 2.0 - 1.0) * lens.x * zD, (1.0 - uvD.y * 2.0) * lens.y * zD, -zD);
+
+  let dx = select(pC - pL, pR - pC, abs(zR - zC) < abs(zC - zL));
+  let dy = select(pC - pD, pU - pC, abs(zU - zC) < abs(zC - zD));
+  let rawN = cross(dx, dy);
+  let nLenSq = dot(rawN, rawN);
+  if (nLenSq < 1e-12) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  var N = rawN * inverseSqrt(nLenSq);
+  let V = normalize(-pC);
+  if (dot(N, V) < 0.0) { N = -N; }
+
+  // Multi-scale world radius: captures both 0.25m voxel crevices up close and 12m cliff/valley occlusion in mid-field.
+  let worldRadius = clamp(zC * 0.12, 0.70, 12.0);
+  let projScale = (0.5 * fullSize.y) / max(lens.y * zC, 1e-4);
+  let screenRadius = clamp(worldRadius * projScale, 3.0, 28.0);
+
+  let ign = fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715))));
+  let stepNoise = fract(ign * 7.13 + jitter);
+
+  var visibility = 0.0;
+  var giAccum = vec3f(0.0);
+
+  // 2 IGN-rotated horizon slices x 2 directions x 3 steps = 12 depth taps.
+  for (var slice = 0; slice < 2; slice++) {
+    let phi = (f32(slice) + ign) * (3.14159265 * 0.5);
+    let omega = vec2f(cos(phi), sin(phi));
+
+    // Project view normal N onto the slice plane spanned by view ray V and slice screen direction.
+    let dirV = vec3f(omega.x, -omega.y, 0.0);
+    let orthoDir = dirV - V * dot(dirV, V);
+    let orthoLenSq = dot(orthoDir, orthoDir);
+    if (orthoLenSq < 1e-8) { continue; }
+    let orthoUnit = orthoDir * inverseSqrt(orthoLenSq);
+    let axis = normalize(cross(V, orthoUnit));
+    let projN = N - axis * dot(N, axis);
+    let projNLen = max(length(projN), 1e-4);
+    let cosGamma = clamp(dot(projN / projNLen, V), -1.0, 1.0);
+    let signGamma = select(-1.0, 1.0, dot(projN, orthoUnit) >= 0.0);
+    let gamma = signGamma * acos(cosGamma);
+
+    var h1 = -1.0;
+    var h2 = -1.0;
+
+    for (var side = 0; side < 2; side++) {
+      let sgn = select(-1.0, 1.0, side == 1);
+      var maxCos = -1.0;
+      var prevSin = 0.05;
+
+      for (var stepIdx = 0; stepIdx < 3; stepIdx++) {
+        let t = (f32(stepIdx) + 0.35 + 0.65 * stepNoise) * (1.0 / 3.0);
+        let pixOff = omega * (sgn * max(1.5, t * t * screenRadius));
+        let sPix = vec2i(round(vec2f(cPix) + pixOff));
+        if (any(sPix < vec2i(0)) || any(sPix > maxPix)) { continue; }
+
+        let dS = textureLoad(depthTex, sPix, 0);
+        if (dS <= 1e-7) { continue; }
+        let zS = (near * far) / max(dS * (far - near) + near, 1e-6);
+        let sUv = (vec2f(sPix) + 0.5) * invFull;
+        let pS = vec3f((sUv.x * 2.0 - 1.0) * lens.x * zS, (1.0 - sUv.y * 2.0) * lens.y * zS, -zS);
+        let delta = pS - pC;
+        let dist2 = dot(delta, delta);
+        if (dist2 < 1e-4) { continue; }
+        let dist = sqrt(dist2);
+
+        // Flat-plane self-occlusion rejection: ignore micro-jitter within ~3.5 deg of tangent plane.
+        let elevSin = dot(delta, N) / dist;
+        if (elevSin <= 0.06) { continue; }
+
+        let falloff = clamp((worldRadius - dist) / (worldRadius * 0.78), 0.0, 1.0);
+        if (falloff <= 0.0) { continue; }
+
+        let horizonCos = dot(delta, V) / dist;
+        let weightedCos = mix(-1.0, horizonCos, falloff);
+        if (weightedCos > maxCos) {
+          let deltaSin = max(0.0, elevSin - prevSin);
+          if (deltaSin > 0.02) {
+            let bounceCol = min(textureSampleLevel(sceneTex, linear, sUv, 0.0).rgb, vec3f(6.0));
+            giAccum += bounceCol * deltaSin * falloff * falloff;
+            prevSin = elevSin;
+          }
+          maxCos = weightedCos;
+        }
+      }
+
+      if (side == 0) { h1 = maxCos; } else { h2 = maxCos; }
+    }
+
+    // Analytic GTAO cosine-weighted hemisphere integral (Jimenez et al. 2016).
+    let a1 = gamma + max(-acos(clamp(h1, -1.0, 1.0)) - gamma, -1.5707963);
+    let a2 = gamma + min( acos(clamp(h2, -1.0, 1.0)) - gamma,  1.5707963);
+    let sinG = sin(gamma);
+    let cosG = cos(gamma);
+    let i1 = -cos(2.0 * a1 - gamma) + cosG + 2.0 * a1 * sinG;
+    let i2 = -cos(2.0 * a2 - gamma) + cosG + 2.0 * a2 * sinG;
+    visibility += projNLen * 0.25 * (i1 + i2);
+  }
+
+  let distFade = 1.0 - smoothstep(320.0, 820.0, zC);
+  let ao = mix(1.0, clamp(visibility * 0.5, 0.14, 1.0), distFade);
+  let gi = giAccum * (0.28 * distFade);
+  return vec4f(gi, ao);
+}
+`);
+
+// Edge-preserving 5-tap cross-bilateral filter at half resolution: removes IGN dither cleanly while keeping
+// voxel corners, cliff rims, and horizon silhouettes razor sharp at nearly half the bandwidth of a 3x3 filter.
+export const gtaoBlurNode = wgslFn(`
+fn gtaoBlur(
+  at: vec2f,
+  rawTex: texture_2d<f32>,
+  depthTex: texture_depth_2d,
+  linear: sampler,
+  near: f32,
+  far: f32,
+  fullSize: vec2f,
+  texel: vec2f,
+) -> vec4f {
+  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
+  if (dC <= 1e-7) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let zLin = (near * far) / max(dC * (far - near) + near, 1e-6);
+  if (zLin > 850.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+  let zC = log2(zLin);
+
+  var sum = textureSampleLevel(rawTex, linear, at, 0.0);
+  var wSum = 1.0;
+  var taps = array<vec2f, 4>(
+    vec2f(-1.0,  0.0),
+    vec2f( 1.0,  0.0),
+    vec2f( 0.0, -1.0),
+    vec2f( 0.0,  1.0)
+  );
+  for (var i = 0; i < 4; i++) {
+    let uvS = clamp(at + taps[i] * texel, vec2f(0.0), vec2f(1.0));
+    let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
+    let zS = select(zC + 10.0, log2((near * far) / max(dS * (far - near) + near, 1e-6)), dS > 1e-7);
+    let dz = abs(zS - zC);
+    let w = 0.72 * exp(-dz * dz * 140.0);
+    sum += textureSampleLevel(rawTex, linear, uvS, 0.0) * w;
+    wSum += w;
+  }
+  return sum / max(wSum, 1e-5);
+}
+`);
+
+// Applies filtered half-res GTAO (with Jimenez 2016 multi-bounce energy compensation) + 1-bounce SSGI
+// to a full-resolution HDR scene pixel, leaving sky/space and far-haze pixels 100% untouched.
+export const gtaoApplyNode = wgslFn(`
+fn gtaoApply(
+  color: vec3f,
+  at: vec2f,
+  gtaoTex: texture_2d<f32>,
+  depthTex: texture_depth_2d,
+  linear: sampler,
+  near: f32,
+  far: f32,
+  fullSize: vec2f,
+  aoSize: vec2f,
+  plain: f32,
+) -> vec3f {
+  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
+  if (dC <= 1e-7) { return color; }
+  let zLin = (near * far) / max(dC * (far - near) + near, 1e-6);
+  if (zLin > 850.0) { return color; }
+  let zC = log2(zLin);
+
+  // Depth-aware 2x2 bilateral upsample from half-res GTAO+SSGI buffer.
+  let place = at * aoSize - 0.5;
+  let corner = floor(place);
+  let part = place - corner;
+  var acc = vec4f(0.0);
+  var total = 0.0;
+  for (var j = 0; j < 2; j++) {
+    for (var i = 0; i < 2; i++) {
+      let off = vec2f(f32(i), f32(j));
+      let uvS = clamp((corner + off + 0.5) / aoSize, vec2f(0.0), vec2f(1.0));
+      let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
+      let zS = select(zC + 10.0, log2((near * far) / max(dS * (far - near) + near, 1e-6)), dS > 1e-7);
+      let share = mix(1.0 - part, part, off);
+      let w = share.x * share.y / (abs(zS - zC) * 18.0 + 0.002);
+      acc += textureSampleLevel(gtaoTex, linear, uvS, 0.0) * w;
+      total += w;
+    }
+  }
+  let res = acc / max(total, 1e-5);
+  let ao = clamp(res.a, 0.14, 1.0);
+  let gi = res.rgb;
+
+  // Jimenez (2016) Multi-Bounce AO approximation: preserves colour saturation in rock/soil/snow crevices.
+  let lum = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)), 1e-4);
+  let albedoProxy = clamp(color / max(lum, 0.35), vec3f(0.08), vec3f(0.88));
+  let a = 2.0404 * albedoProxy - 0.3324;
+  let b = -4.7951 * albedoProxy + 0.6417;
+  let c = 2.7552 * albedoProxy + 0.6903;
+  let mbAO = max(vec3f(ao), ((ao * a + b) * ao + c) * ao);
+
+  // Direct sunlight stays crisp while shadowed faces & valleys take full physical GTAO depth + SSGI bounce.
+  let directShare = smoothstep(0.42, 1.45, lum) * 0.45;
+  let aoFactor = mix(mbAO, vec3f(1.0), directShare);
+  let giStrength = select(0.55, 0.12, plain > 0.5);
+  return color * aoFactor + gi * albedoProxy * giStrength;
+}
+`);
