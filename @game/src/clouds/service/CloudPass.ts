@@ -665,7 +665,7 @@ export function createCloudPass(
         let bestDist = 0.055;
         for (let i = 0; i < retinaPool.length; i++) {
           const sp = retinaPool[i];
-          if (sp.strength <= 0.04) continue;
+          if (sp.strength <= 0.001) continue;
           const d = Math.hypot((sp.x - sx) * camera.aspect, sp.y - sy);
           if (d < bestDist) {
             bestDist = d;
@@ -692,13 +692,13 @@ export function createCloudPass(
         if (i === activeIdx) {
           const target = Math.min(0.95, stareDrive * 0.98);
           if (target > sp.strength) {
-            sp.strength += (target - sp.strength) * (1 - Math.exp(-stepDt / 0.65));
+            sp.strength += (target - sp.strength) * (1 - Math.exp(-stepDt / 0.45));
           }
           sp.age = Math.max(0, sp.age - stepDt * 2.5);
         } else if (sp.strength > 0) {
-          sp.strength *= Math.exp(-stepDt / 7.2);
+          sp.strength *= Math.exp(-stepDt / 7.5);
           sp.age += stepDt;
-          if (sp.strength < 0.003) {
+          if (sp.strength < 0.002) {
             sp.strength = 0;
             sp.age = 0;
           }
