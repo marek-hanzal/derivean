@@ -379,9 +379,22 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
         Math.sqrt(effectiveRain / 3.8)
           + Math.max(0, (w?.humidity ?? 0) - 0.84) * 0.85 * Math.min(1, overhead[0] * 1.8) * (effectiveRain > 0.05 ? 1 : 0.35),
       );
-      const sunBreak = Math.max(0.18, Math.min(1, 1 - overhead[0] * 0.72));
+      // Direct collimated sunlight MUST actually pierce the cloud deck behind the player (toward +skySun)
+      // to form a rainbow: solid overcast / hurricane eyewall cloud deck blocks direct rays -> ZERO rainbow!
+      const sunHoriz = Math.hypot(sky.skySun.value.x, sky.skySun.value.z);
+      const pierceDist = Math.min(22000, 1800 / Math.max(sunY, 0.08));
+      const sunBehind = shown && sunHoriz > 0.02
+        ? clouds.field.overcast(
+            eye.x + (sky.skySun.value.x / sunHoriz) * pierceDist,
+            eye.z + (sky.skySun.value.z / sunHoriz) * pierceDist,
+          )
+        : overhead;
+      const directTrans = (o: readonly [number, number]) => Math.max(0, 1 - o[0] * (1 - Math.exp(-o[1] * 0.35)));
+      // Average sun transmittance behind the player and locally so sun-breaks & sunlit hurricane eyes shine cleanly.
+      const sunPass = Math.max(directTrans(sunBehind), directTrans(overhead) * 0.75);
+      const sunDirect = Math.max(0, Math.min(1, (sunPass - 0.16) / 0.52));
       const rainbowStrength = fxShown && outdoors
-        ? sunRise * sunCap * (1 - sky.solarEclipse.value) * rainCurtain * sunBreak * warmLiquid * tropospheric * (1 - dustStorm)
+        ? sunRise * sunCap * (1 - sky.solarEclipse.value) * rainCurtain * sunDirect * warmLiquid * tropospheric * (1 - dustStorm)
         : 0;
       const supernumerary = Math.max(0, Math.min(1, (12 - effectiveRain) / 11.5)) * (0.45 + 0.55 * (1 - hurricaneWind));
       const rainbow: readonly [number, number, number, number] = [rainbowStrength, supernumerary, 1, 0];
