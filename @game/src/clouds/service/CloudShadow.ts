@@ -24,7 +24,7 @@ fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, ${CloudParams}) -> f32 {
     if (range.z <= 0.0) { continue; }
     // The layer's own base and top where the ray crosses the middle of the band.
     let middle = foot + sun * ((0.5 * (range.x + range.y) - c.datum - foot.y) * slant);
-    let shape = textureSampleLevel(bands, bandSampler, cloudCell(c, middle), band * 2, 0.0);
+    let shape = sampleBands(bands, cloudCell(c, middle), band * 2);
     if (shape.x < 0.01) { continue; }
     let isFarMap = select(0.0, 1.0, place.z > 40000.0);
     let bandSize = smallRepeat(band);

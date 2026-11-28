@@ -197,9 +197,9 @@ fn cloudMarch(
         let rpSph = vec3f(rp.x, rp.y + dot(rdxz, rdxz) * inv2R, rp.z);
         let rAlt = rpSph.y + c.datum;
         let rCell = cloudCell(c, rpSph);
-        let rShape = textureSampleLevel(bands, bandSampler, rCell, 0, 0.0);
+        let rShape = sampleBands(bands, rCell, 0);
         if (rShape.x < 0.12 || rAlt >= rShape.y + 80.0 || rAlt <= rShape.y - 4500.0) { continue; }
-        let rForm = textureSampleLevel(bands, bandSampler, rCell, 1, 0.0);
+        let rForm = sampleBands(bands, rCell, 1);
         let precip = rForm.w;
         if (precip > 0.08) {
           let dropH = max(rShape.y - rAlt, 0.0);
@@ -382,7 +382,7 @@ fn cloudMarch(
           reach *= 2.15;
         }
         if (band < 2) {
-          shade += upperBandCast(c, bands, bandSampler, pSph, sun, band);
+          shade += upperBandCast(c, bands, pSph, sun, band);
         }
       }
 
@@ -405,7 +405,7 @@ fn cloudMarch(
           mReach *= 2.4;
         }
         if (band < 2) {
-          mShade += upperBandCast(c, bands, bandSampler, pSph, moon, band);
+          mShade += upperBandCast(c, bands, pSph, moon, band);
         }
       }
 

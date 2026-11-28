@@ -207,6 +207,7 @@ export function createAuroraVault(parent: Object3D, sky: SkyNodes) {
       if (!sphere || !au || sky.plain.value > 0.5 || au.intensity <= 0.01 || darkMask <= 0.002) {
         mesh.visible = false;
         ovalParams.value.z = 0;
+        chemTime.value.w = 0;
         return;
       }
       mesh.visible = true;

@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { CelestialFrame } from "../contract/GameBridge";
+import { Object3D, PerspectiveCamera } from "three/webgpu";
+import type { CelestialFrame, SphereFrame } from "../contract/GameBridge";
 import { loadBsc5Catalogue } from "../src/sky/fn/bsc5";
 import { createSkyLight, setSkyLight } from "../src/sky/fn/skyLight";
-import { bennettRefractionRad, bvToLinearRgb, irradianceRatioFromMag, opticalAirMass } from "../src/sky/fn/starColor";
+import {
+  bennettRefractionRad, bvToLinearRgb, irradianceRatioFromMag, isMoonVisibleAboveHorizon, opticalAirMass,
+  skyTransmittanceCpu, sphericalHorizonSin,
+} from "../src/sky/fn/starColor";
+import { createAuroraVault } from "../src/sky/service/AuroraVault";
 import { createDaylight } from "../src/sky/service/Daylight";
 
 test("Yale BSC5 catalogue decodes 9,096 real J2000 stars with Sirius brightest and physical B-V colours", () => {
@@ -111,4 +116,45 @@ test("skySide stays warmer/brighter than skyAnti across elevations and Full Moon
   daylight.turnCelestial({ ...fullMoonCelestial, solarEclipseCoverage: 1.0, moonAngularRadius: 0.0049 }, 100, 2);
   assert.ok(daylight.nodes.skySun.value.distanceTo(daylight.nodes.skyMoon.value) < 1e-6, "co-aligned low-horizon Sun & Moon must receive identical Bennett refraction");
   assert.ok(Math.abs(daylight.nodes.moonState.value.z - 0.0049) < 1e-6, "moonState.z must carry angular radius for geometric eclipse mask");
+
+  // DREV-048: single altitude-density scaling in transmittance (no double-counting at 5 km / 10 deg) & spherical horizon dip at 30 km.
+  const tr5km = skyTransmittanceCpu(Math.sin((10 * Math.PI) / 180), 5000, 6_371_000, [5.8e-6, 13.5e-6, 33.1e-6], 8400, 0, [1, 1, 1]);
+  assert.ok(tr5km[2] > 0.39 && tr5km[2] < 0.45, `expected ~0.425 blue transmittance at 5 km / 10 deg (single density), got ${tr5km[2]}`);
+  const dip30km = sphericalHorizonSin(30_000, 6_371_000);
+  assert.ok(dip30km < -0.09 && dip30km > -0.105, `expected ~-0.097 horizon dip at 30 km, got ${dip30km}`);
+  assert.equal(isMoonVisibleAboveHorizon(-0.07, 30_000, 6_371_000, 0.0046), true, "Moon at y=-0.07 must remain visible above -0.097 horizon at 30 km");
+  assert.equal(isMoonVisibleAboveHorizon(-0.14, 30_000, 6_371_000, 0.0046), false, "Moon well below depressed horizon must cull");
+
+  // DREV-047: Aurora shutdown at dawn or plain mode must zero chemTime.w alongside ovalParams.z and mesh.visible.
+  const auParent = new Object3D();
+  const aurora = createAuroraVault(auParent, daylight.nodes);
+  const cam = new PerspectiveCamera(60, 1.5, 0.1, 1000);
+  const sphere: SphereFrame = {
+    radius: 6_371_000, seaLevel: 0, latitude: 1.15, longitude: 0, altitude: 100,
+    up: [0, 1, 0], east: [1, 0, 0], south: [0, 0, 1],
+    ecefEye: [0, 6_371_100, 0], digFloor: 3000, dust: 0, solarIrradiance: 0, recentered: false,
+  };
+  const nightAu: CelestialFrame = {
+    ...fullMoonCelestial,
+    aurora: {
+      dipoleNorthEcef: [0, 1, 0], kp: 6, intensity: 0.9, ovalLatRad: 1.15, ovalWidthRad: 0.15,
+      electronEnergyKeV: 5, oxygenShare: 0.8, nitrogenShare: 0.2, localIntensity: 0.9,
+    },
+  };
+  daylight.nodes.plain.value = 0;
+  daylight.nodes.skyBrightness.value = 0.01;
+  daylight.nodes.atmosphereScale.value = 1;
+  aurora.update(cam, sphere, nightAu, 10);
+  assert.equal(auParent.children[0].visible, true);
+  assert.ok(aurora.nodes.chemTime.value.w > 0.5 && aurora.nodes.ovalParams.value.z > 0.5);
+  daylight.nodes.skyBrightness.value = 0.9;
+  aurora.update(cam, sphere, nightAu, 11);
+  assert.equal(auParent.children[0].visible, false);
+  assert.equal(aurora.nodes.chemTime.value.w, 0, "chemTime.w must reset to 0 at dawn so water reflection branch stays off");
+  assert.equal(aurora.nodes.ovalParams.value.z, 0);
+  daylight.nodes.skyBrightness.value = 0.01;
+  daylight.nodes.plain.value = 1;
+  aurora.update(cam, sphere, nightAu, 12);
+  assert.equal(aurora.nodes.chemTime.value.w, 0, "chemTime.w must stay 0 in plain mode");
+  aurora.dispose();
 });

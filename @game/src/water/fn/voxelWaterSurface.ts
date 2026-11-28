@@ -104,12 +104,13 @@ export function voxelWaterSurface(sky: SkyNodes, shadow: ShadowNodes, color: Col
 
     const auroraRefl = vec3(0).toVar();
     if (aurora) {
-      If(aurora.chemTime.w.greaterThan(0.002), () => {
+      const auroraActive = aurora.chemTime.w.mul(aurora.ovalParams.z);
+      If(auroraActive.greaterThan(0.002), () => {
         const cloudVis = shadow.clouds ? cloudShadow(shadow.clouds, positionWorld) : float(1);
         const cloudOpen = clamp(sky.airVeil.w.oneMinus(), 0, 1);
         const localGap = smoothstep(0.22, 0.92, cloudVis);
         const auroraSkyOpen = mix(pow(cloudOpen, 1.6), cloudOpen.mul(localGap), 0.5);
-        If(aurora.chemTime.w.mul(auroraSkyOpen).greaterThan(0.002), () => {
+        If(auroraActive.mul(auroraSkyOpen).greaterThan(0.002), () => {
           auroraRefl.assign(
             (auroraReflectNode({
               dirEnu: mirror,

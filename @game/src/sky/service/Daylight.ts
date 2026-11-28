@@ -7,7 +7,7 @@ import { Adaptation, AirEnd, ExposedLight, Exposure, ExposureRange, GroundBounce
 import { sunThrough } from "../../clouds/fn/sunThrough";
 import { eyeAir } from "../fn/aerial";
 import { createSkyLight, NightIrradianceFloor, setSkyLight, SunStrength } from "../fn/skyLight";
-import { bennettRefractionRad, bvToLinearRgb, irradianceRatioFromMag, opticalAirMass } from "../fn/starColor";
+import { bennettRefractionRad, bvToLinearRgb, irradianceRatioFromMag, skyTransmittanceCpu, sphericalHorizonSin } from "../fn/starColor";
 import type { AirOptics } from "../type/AirOptics";
 import type { HazeAir } from "../type/HazeAir";
 import type { SeenAir } from "../type/SeenAir";
@@ -102,28 +102,25 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     nodes.airHazeSpectrum.value.set(...shown.spectrum);
   }
 
-  // Atmospheric extinction factor at elevation `elevRad` (0..pi/2) through clean air + haze.
-  function transmit(elevRad: number): [number, number, number] {
-    const m = opticalAirMass(elevRad, Math.max(0, altitude), optics.cleanAirHeight);
-    const out: [number, number, number] = [1, 1, 1];
-    for (let c = 0; c < 3; c++) {
-      const tau = optics.cleanAir[c] * optics.cleanAirHeight * Math.exp(-Math.max(0, altitude) / optics.cleanAirHeight)
-        + (air.haze + air.veil) * air.spectrum[c];
-      out[c] = Math.exp(-tau * m);
-    }
-    return out;
+  // Atmospheric extinction factor along elevation `elevY` sharing radiance.ts's exact dual-scale model (DREV-048).
+  function transmit(elevY: number): [number, number, number] {
+    const shown = drawn();
+    const hazeTotal = (shown.haze / Math.max(shown.thickness, 1)) * shown.top + shown.veil;
+    return skyTransmittanceCpu(elevY, altitude, sphereRadius, optics.cleanAir, optics.cleanAirHeight, hazeTotal, shown.spectrum);
   }
 
   // Converts a night celestial body's physical irradiance ratio (relative to noon Sun) into scotopic-adapted
   // scene linear light gated by actual eye dark adaptation (`adapt`), so the Moon never steals shadows during
   // Golden Hour while still lighting night terrain, clouds, and rain curtains under one continuous physical rule.
   function nightBodyRadiance(magnitude: number, elevY: number, tint: [number, number, number], adapt: number, out: Color) {
-    if (elevY <= 0.015) return out.setRGB(0, 0, 0);
+    const dip = Math.min(0, sphericalHorizonSin(altitude, sphereRadius));
+    const cutoff = dip + 0.015;
+    if (elevY <= cutoff) return out.setRGB(0, 0, 0);
     const ratio = irradianceRatioFromMag(magnitude);
     const solarLinear = ratio * SunStrength;
     const scotopic = Math.pow(ratio, 0.34) * 11.5 * adapt;
-    const strength = Math.max(solarLinear, scotopic) * Math.min(1, (elevY - 0.015) / 0.06);
-    const tr = transmit(Math.asin(Math.min(1, elevY)));
+    const strength = Math.max(solarLinear, scotopic) * Math.min(1, (elevY - cutoff) / 0.06);
+    const tr = transmit(elevY);
     return out.setRGB(tint[0] * tr[0] * strength, tint[1] * tr[1] * strength, tint[2] * tr[2] * strength);
   }
 
@@ -191,7 +188,8 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
     //    Whichever sky body delivers the most irradiance above the horizon lights the ground and casts shadows!
     let moonSkyWash = 0;
     nodes.moonLight.value.setRGB(0, 0, 0);
-    if (celestial && nodes.skyMoon.value.y > 0.015) {
+    const horizonCutoff = Math.min(0, sphericalHorizonSin(altitude, sphereRadius)) + 0.015;
+    if (celestial && nodes.skyMoon.value.y > horizonCutoff) {
       const illum = Math.max(1e-4, celestial.moonIllumination);
       const eclipseDim = Math.max(4e-4, 1 - 0.9994 * celestial.lunarEclipseUmbra - 0.35 * Math.min(1, celestial.lunarEclipsePenumbra));
       const moonMag = -12.74 - 2.5 * Math.log10(Math.pow(illum, 1.35) * eclipseDim);
@@ -203,7 +201,7 @@ export function createDaylight(viewDistance: number, optics: AirOptics, sphereRa
       ];
       nightBodyRadiance(moonMag, nodes.skyMoon.value.y, moonTint, darkAdapt, candidateColor);
       nodes.moonLight.value.copy(candidateColor);
-      const moonHeight = Math.max(nodes.skyMoon.value.y, 0);
+      const moonHeight = Math.max(nodes.skyMoon.value.y - Math.min(0, sphericalHorizonSin(altitude, sphereRadius)), 0);
       const moonThrough = moonHeight * 1.4 * cloudBlock / (1 + 0.08 * veilDepth) * overcastShare;
       const moonBounce = (0.20 * (1 - 0.45 * veil) + moonThrough * 0.65) * darkAdapt;
       const hazeBl = Math.exp(-Math.max(0, altitude) / 1800);

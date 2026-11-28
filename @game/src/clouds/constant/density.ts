@@ -69,30 +69,47 @@ fn coverLevels(levels: texture_2d<f32>, filtered: sampler, cover: f32) -> vec3f 
   return textureSampleLevel(levels, filtered, vec2f(at, 0.5), 0.0).rgb;
 }
 
+// Manual bilinear filter on rgba32float band array via textureLoad so devices without optional
+// float32-filterable compile cleanly while keeping 32-bit float altitude precision (DREV-025).
+fn sampleBands(bands: texture_2d_array<f32>, uv: vec2f, layer: i32) -> vec4f {
+  let dims = vec2i(textureDimensions(bands));
+  let maxIdx = max(dims - vec2i(1), vec2i(0));
+  let f = clamp(uv, vec2f(0.0), vec2f(1.0)) * vec2f(dims) - vec2f(0.5);
+  let i0 = vec2i(floor(f));
+  let t = clamp(f - vec2f(i0), vec2f(0.0), vec2f(1.0));
+  let c0 = clamp(i0, vec2i(0), maxIdx);
+  let c1 = clamp(i0 + vec2i(1), vec2i(0), maxIdx);
+  let a = textureLoad(bands, vec2i(c0.x, c0.y), layer, 0);
+  let b = textureLoad(bands, vec2i(c1.x, c0.y), layer, 0);
+  let c = textureLoad(bands, vec2i(c0.x, c1.y), layer, 0);
+  let d = textureLoad(bands, vec2i(c1.x, c1.y), layer, 0);
+  return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
 // Extinction per metre of one band at a render-space point in x, its ice share in y.
 // detailFade (0..1) smoothly fades 1st-octave 3D Worley wisps; microFade (0..1) smoothly fades 2nd-octave
 // fine pores within Nyquist range (< 8.5 km); farFilter (0..1) low-pass filters sub-Nyquist small puffs
 // into broad shapes on the far horizon (24-58 km), eliminating distant moire flicker while saving 3D fetches.
-fn bandCloud(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
+fn bandCloud(c: CloudSky, bands: texture_2d_array<f32>, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, band: i32, p: vec3f, cell: vec2f, fine: bool) -> vec2f {
   let w = select(0.0, 1.0, fine);
-  let res = bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, band, cloudRange(c, band), smallRepeat(band),
+  let res = bandCloudOf(c, bands, shapes, details, repeat, levels, band, cloudRange(c, band), smallRepeat(band),
     cloudWind(c, band), cloudDrift(c, band), p, cell, w, w, 0.0);
   return vec2f(max(res.x, 0.0), res.y);
 }
 
 // bandCloud with the band's range, small repeat, wind and drift given, for a caller that holds them for many points.
 // Returns x = -1.0 sentinel when the cell/altitude holds zero cloud so raymarchers can stride empty air rapidly.
-fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
+fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, band: i32, range: vec4f, size: f32, wind: vec2f, drift: vec4f, p: vec3f, cell: vec2f,
     detailFade: f32, microFade: f32, farFilter: f32) -> vec2f {
   let y = p.y + c.datum;
   if (range.z <= 0.0 || y <= range.x || y >= range.y) { return vec2f(-1.0, 0.0); }
-  let shape = textureSampleLevel(bands, bandSampler, cell, band * 2, 0.0);
+  let shape = sampleBands(bands, cell, band * 2);
   if (shape.x < 0.01) { return vec2f(-1.0, 0.0); }
   let h = (y - shape.y) / (shape.z - shape.y);
   if (h <= 0.0 || h >= 1.0) { return vec2f(0.0); }
-  let form = textureSampleLevel(bands, bandSampler, cell, band * 2 + 1, 0.0);
+  let form = sampleBands(bands, cell, band * 2 + 1);
   let ice = form.x;
   let billow = form.y;
   let breadth = form.z;
@@ -218,7 +235,7 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
 }
 
 // Fast coarse 2D upper-band shadow optical depth (zero 3D noise fetches) for multi-layer cloud casting.
-fn upperBandCast(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, p: vec3f, lightDir: vec3f,
+fn upperBandCast(c: CloudSky, bands: texture_2d_array<f32>, p: vec3f, lightDir: vec3f,
     fromBand: i32) -> f32 {
   let ly = max(lightDir.y, 0.08);
   var castTau = 0.0;
@@ -229,7 +246,7 @@ fn upperBandCast(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler
     let dz = midY - p.y;
     if (dz <= 0.0) { continue; }
     let hit = p + lightDir * min(dz / ly, 45000.0);
-    let shape = textureSampleLevel(bands, bandSampler, cloudCell(c, hit), up * 2, 0.0);
+    let shape = sampleBands(bands, cloudCell(c, hit), up * 2);
     if (shape.x < 0.02) { continue; }
     let thick = max(shape.z - shape.y, 0.0);
     castTau += shape.x * shape.w * thick * 0.28 / max(ly, 0.16);
@@ -238,11 +255,11 @@ fn upperBandCast(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler
 }
 
 // Extinction per metre of all bands together, without wisps: what light on its way through meets.
-fn cloudShade(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, shapes: texture_3d<f32>, details: texture_3d<f32>,
+fn cloudShade(c: CloudSky, bands: texture_2d_array<f32>, shapes: texture_3d<f32>, details: texture_3d<f32>,
     repeat: sampler, levels: texture_2d<f32>, p: vec3f) -> f32 {
   let cell = cloudCell(c, p);
-  return max(bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 0, c.range0, ${literal(SmallRepeats[0])}, c.wind01.xy, c.drift0, p, cell, 0.0, 0.0, 0.0).x, 0.0)
-    + max(bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 1, c.range1, ${literal(SmallRepeats[1])}, c.wind01.zw, c.drift1, p, cell, 0.0, 0.0, 0.0).x, 0.0)
-    + max(bandCloudOf(c, bands, bandSampler, shapes, details, repeat, levels, 2, c.range2, ${literal(SmallRepeats[2])}, c.wind2, c.drift2, p, cell, 0.0, 0.0, 0.0).x, 0.0);
+  return max(bandCloudOf(c, bands, shapes, details, repeat, levels, 0, c.range0, ${literal(SmallRepeats[0])}, c.wind01.xy, c.drift0, p, cell, 0.0, 0.0, 0.0).x, 0.0)
+    + max(bandCloudOf(c, bands, shapes, details, repeat, levels, 1, c.range1, ${literal(SmallRepeats[1])}, c.wind01.zw, c.drift1, p, cell, 0.0, 0.0, 0.0).x, 0.0)
+    + max(bandCloudOf(c, bands, shapes, details, repeat, levels, 2, c.range2, ${literal(SmallRepeats[2])}, c.wind2, c.drift2, p, cell, 0.0, 0.0, 0.0).x, 0.0);
 }
 `;

@@ -1,5 +1,5 @@
 import {
-  ClampToEdgeWrapping, Data3DTexture, DataArrayTexture, DataTexture, FloatType, LinearFilter, RepeatWrapping, RGBAFormat,
+  ClampToEdgeWrapping, Data3DTexture, DataArrayTexture, DataTexture, FloatType, LinearFilter, NearestFilter, RepeatWrapping, RGBAFormat,
   UnsignedByteType, Vector2, Vector3, Vector4, type WebGPURenderer,
 } from "three/webgpu";
 import { texture, texture3D, uniform } from "three/tsl";
@@ -25,10 +25,12 @@ export function createClouds() {
   const field = createCloudField();
   // Stand-ins until the field and the noise are there, filtered as those are, so that a shader built against them
   // binds the same samplers.
+  // Use NearestFilter on rgba32float bands (filtered manually via textureLoad in WGSL) so devices
+  // without optional `float32-filterable` compile cleanly with full 32-bit altitude precision (DREV-025).
   const empty = new DataArrayTexture(new Float32Array(4 * BandLayers * Bands), 1, 1, BandLayers * Bands);
   empty.format = RGBAFormat;
   empty.type = FloatType;
-  empty.minFilter = empty.magFilter = LinearFilter;
+  empty.minFilter = empty.magFilter = NearestFilter;
   empty.wrapS = empty.wrapT = ClampToEdgeWrapping;
   empty.needsUpdate = true;
   const flat = new DataTexture(new Uint8Array(4), 1, 1, RGBAFormat, UnsignedByteType);

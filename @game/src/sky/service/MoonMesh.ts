@@ -6,8 +6,9 @@ import {
   normalize, positionLocal, pow, select, smoothstep, texture, uniform, uv, vec3, vec4,
 } from "three/tsl";
 import type { CelestialFrame } from "../../../contract/GameBridge";
-import { sampleSkyLut, skyTransmittance } from "../fn/radiance";
+import { horizonDip, sampleSkyLut, skyTransmittance } from "../fn/radiance";
 import { getMoonTexture } from "../fn/skyAssets";
+import { isMoonVisibleAboveHorizon } from "../fn/starColor";
 import type { SkyNodes } from "../type/SkyNodes";
 
 // Renders the Moon as a real 3D Sun-lit sphere (not a flat disc) textured with NASA LRO CGI Moon Kit albedo:
@@ -72,11 +73,7 @@ export function createMoonMesh(parent: Object3D, sky: SkyNodes) {
     // Bright lunar surface radiance (full Moon is mag -12.74, far brighter than Sirius/Venus) + foreground sky air.
     const surface = albedo.mul(regolith.mul(sunlitTint).mul(4.8).add(earthshine)).mul(trans).add(foregroundAir);
 
-    const dip = select(
-      sky.sphereRadius.greaterThan(0),
-      max(sky.eyeAltitude, 0).mul(2).div(max(sky.sphereRadius, 1)).sqrt().negate(),
-      float(-0.02),
-    );
+    const dip = horizonDip(sky);
     const above = smoothstep(dip.sub(0.008), dip.add(0.008), sky.skyMoon.y);
     return vec4(surface, above);
   })();
@@ -93,7 +90,8 @@ export function createMoonMesh(parent: Object3D, sky: SkyNodes) {
 
   return {
     update(celestial: CelestialFrame | undefined) {
-      if (!celestial || sky.skyMoon.value.y < -0.05) {
+      // Share exact spherical horizon dip with shader & Daylight so stratospheric views never hard-clip at -0.05 (DREV-048).
+      if (!celestial || !isMoonVisibleAboveHorizon(sky.skyMoon.value.y, sky.eyeAltitude.value, sky.sphereRadius.value, celestial.moonAngularRadius)) {
         mesh.visible = false;
         return;
       }

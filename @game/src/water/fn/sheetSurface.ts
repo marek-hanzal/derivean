@@ -125,7 +125,7 @@ export function sheetSurface(
     // when aurora is actually active (saves 4-8 cloud shadow fetches/pixel across 100% of daytime ocean!).
     const auroraSkyOpen = float(0).toVar();
     if (aurora) {
-      If(aurora.chemTime.w.greaterThan(0.002), () => {
+      If(aurora.chemTime.w.mul(aurora.ovalParams.z).greaterThan(0.002), () => {
         const cloudVis = shadow.clouds ? cloudShadow(shadow.clouds, waveRender) : float(1);
         const cloudOpen = clamp(sky.airVeil.w.oneMinus(), 0, 1);
         const localGap = smoothstep(0.22, 0.92, cloudVis);
@@ -153,7 +153,7 @@ export function sheetSurface(
 
       const auroraRefl = vec3(0).toVar();
       if (aurora) {
-        If(aurora.chemTime.w.mul(auroraSkyOpen).greaterThan(0.002), () => {
+        If(aurora.chemTime.w.mul(aurora.ovalParams.z).mul(auroraSkyOpen).greaterThan(0.002), () => {
           const auRay = vec3(airDir.x, max(airDir.y, 0.02), airDir.z);
           auroraRefl.assign(
             (auroraReflectNode({
@@ -228,7 +228,7 @@ export function sheetSurface(
 
       const auroraRefl = vec3(0).toVar();
       if (aurora) {
-        If(aurora.chemTime.w.mul(auroraSkyOpen).greaterThan(0.002), () => {
+        If(aurora.chemTime.w.mul(aurora.ovalParams.z).mul(auroraSkyOpen).greaterThan(0.002), () => {
           auroraRefl.assign(
             (auroraReflectNode({
               dirEnu: mirror,

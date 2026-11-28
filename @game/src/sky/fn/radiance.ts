@@ -11,7 +11,7 @@ import type { SkyNodes } from "../type/SkyNodes";
 const TwoPi = Math.PI * 2;
 
 // Exact spherical horizon depression angle sin(dip) = -sqrt(2*R*h + h^2) / (R + h) at eye altitude h.
-function horizonDip(sky: SkyNodes) {
+export function horizonDip(sky: SkyNodes) {
   const r = max(sky.sphereRadius, 1);
   const h = max(sky.eyeAltitude, 0);
   const sinDip = sqrt(h.mul(r.mul(2).add(h))).div(r.add(h)).negate();

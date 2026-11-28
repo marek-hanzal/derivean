@@ -1,6 +1,6 @@
 import { int, screenCoordinate, texture, uniform, wgslFn } from "three/tsl";
 import {
-  ClampToEdgeWrapping, DataArrayTexture, FloatType, LinearFilter, NodeMaterial, QuadMesh, RenderTarget, RGBAFormat,
+  ClampToEdgeWrapping, DataArrayTexture, FloatType, NearestFilter, NodeMaterial, QuadMesh, RenderTarget, RGBAFormat,
   type Texture, type WebGPURenderer,
 } from "three/webgpu";
 import type { CloudField } from "../../../contract/GameBridge";
@@ -27,7 +27,7 @@ fn bandsBetween(older: texture_2d_array<f32>, newer: texture_2d_array<f32>, at: 
 const layered = <Made extends Texture>(texture: Made) => {
   texture.format = RGBAFormat;
   texture.type = FloatType;
-  texture.minFilter = texture.magFilter = LinearFilter;
+  texture.minFilter = texture.magFilter = NearestFilter;
   texture.wrapS = texture.wrapT = ClampToEdgeWrapping;
   texture.generateMipmaps = false;
   return texture;
