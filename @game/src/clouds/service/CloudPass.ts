@@ -652,7 +652,7 @@ export function createCloudPass(
       const stareDrive = deepSubmerged || sky.plain.value > 0.5
         ? 0
         : sunOpen * highSunGate * directGate * lumGate;
-      const squintRate = stareDrive > ocularSquint ? (1 / 0.45) : (1 / 0.32);
+      const squintRate = stareDrive > ocularSquint ? (1 / 0.45) : (1 / 0.42);
       ocularSquint += (stareDrive - ocularSquint) * (1 - Math.exp(-stepDt * squintRate));
       if (ocularSquint < 1e-4) ocularSquint = 0;
 

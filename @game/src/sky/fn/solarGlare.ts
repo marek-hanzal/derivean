@@ -34,11 +34,15 @@ fn solarGlare(
 ) -> vec3f {
   let strength = sunScreen.w;
   let hasBleach = ocularState.y > 0.002;
+  let hasSquint = ocularState.x > 0.002;
   let wantGlare = strength > 0.001 && sunScreen.z > 0.25;
-  if (!wantGlare && !hasBleach) { return baseColor; }
+  if (!wantGlare && !hasBleach && !hasSquint) { return baseColor; }
 
   var color = baseColor;
   var squintVis = 0.0;
+  var sunVis = 0.0;
+  var glareScale = 0.0;
+  var probedSun = false;
   var rSun = 9.0;
 
   if (wantGlare) {
@@ -48,9 +52,9 @@ fn solarGlare(
     let edgeFade = smoothstep(0.38, 0.0, offScreen);
     let delta = vec2f((at.x - sunScreen.x) * aspect, at.y - sunScreen.y);
     rSun = length(delta);
-    let needSquint = ocularState.x > 0.002;
 
-    if (edgeFade > 0.001 && (rSun <= 1.25 || needSquint)) {
+    if (edgeFade > 0.001 && (rSun <= 1.25 || hasSquint)) {
+      probedSun = true;
       // 5-tap Gaussian-weighted Vogel-disk visibility test over the 0.53° solar disc (uniform across screen -> L1 hit).
       let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
       let probeCenter = clamp(sunScreen.xy, vec2f(0.003), vec2f(0.997));
@@ -82,6 +86,7 @@ fn solarGlare(
       let rawVis = (openW / totalW) * fogTrans;
       if (rawVis > 0.001) {
         let vis = smoothstep(0.0, 1.0, rawVis) * edgeFade;
+        sunVis = smoothstep(0.0, 1.0, rawVis);
         squintVis = ocularState.x * vis;
 
         // Preserve true solar chromaticity at sunset/sunrise instead of desaturating to grey-white.
@@ -89,7 +94,7 @@ fn solarGlare(
         let sunChroma = sunColor / sunPeak;
         let tint = mix(vec3f(1.0, 0.96, 0.88), sunChroma, 0.65);
         let viewAlign = smoothstep(0.28, 0.90, sunScreen.z);
-        let glareScale = vis * strength * viewAlign;
+        glareScale = vis * strength * viewAlign;
 
         var glareRgb = vec3f(0.0);
         if (rSun <= 1.25) {
@@ -125,20 +130,26 @@ fn solarGlare(
         }
 
         color += glareRgb;
-
-        if (squintVis > 0.002) {
-          // 7. Anatomical upper & lower squinting eyelids (applied AFTER glare so lids physically occlude both scene
-          //    and corneal glare at top/bottom, with a subtle warm dark-amber backlit skin-scatter edge!).
-          let dyEdge = abs(at.y - 0.5) * 2.0;
-          let arch = dyEdge + 0.18 * pow((at.x - 0.5) * 2.0, 2.0);
-          let innerEdge = mix(0.86, 0.28, squintVis);
-          let outerEdge = mix(1.06, 0.78, squintVis);
-          let lidMask = smoothstep(innerEdge, outerEdge, arch);
-          let lidDark = 1.0 - lidMask * (0.35 + 0.60 * squintVis);
-          let backlitEdge = lidMask * (1.0 - lidMask) * 4.0 * squintVis;
-          color = color * lidDark + vec3f(0.055, 0.016, 0.006) * backlitEdge * glareScale;
-        }
       }
+    }
+  }
+
+  // 7. Anatomical upper & lower squinting eyelids: evaluated OUTSIDE wantGlare so looking away lets the lids slide
+  //    all the way smoothly open past the top/bottom viewport edges (innerEdge 0.28 -> 1.22, zero abrupt pop!).
+  //    While still facing the Sun on-screen, terrain/cloud occlusion (sunVis) suppresses false squinting behind cliffs.
+  if (hasSquint) {
+    let facingGate = select(0.0, smoothstep(0.84, 0.92, sunScreen.z), probedSun);
+    let lidSquint = ocularState.x * mix(1.0, sunVis, facingGate);
+    if (lidSquint > 0.002) {
+      let dyEdge = abs(at.y - 0.5) * 2.0;
+      let arch = dyEdge + 0.18 * pow((at.x - 0.5) * 2.0, 2.0);
+      let innerEdge = mix(1.22, 0.28, lidSquint);
+      let outerEdge = mix(1.42, 0.78, lidSquint);
+      let lidMask = smoothstep(innerEdge, outerEdge, arch);
+      let lidOpacity = smoothstep(0.0, 0.22, lidSquint) * (0.45 + 0.50 * lidSquint);
+      let lidDark = 1.0 - lidMask * lidOpacity;
+      let backlitEdge = lidMask * (1.0 - lidMask) * 4.0 * squintVis;
+      color = color * lidDark + vec3f(0.055, 0.016, 0.006) * backlitEdge * glareScale;
     }
   }
 
