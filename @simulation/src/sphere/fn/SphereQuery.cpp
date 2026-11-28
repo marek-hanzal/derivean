@@ -1,4 +1,4 @@
-// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~355 lines).
+// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~389 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "astronomy/fn/Sky.hpp"
@@ -210,7 +210,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     SphereWorld world;
     world.planet = evolveSpherePlanet(seed, ageYears, icoLevel, workers);
     world.air = makeSpectralAir(world.planet, spectralT);
-    world.instant = Instant{ageYears, 86400.0 * 172.0};
+    world.instant = Instant{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
     world.sky = skyAt(world.instant);
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
@@ -238,7 +238,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds) {
     if (lag >= 900.0) {
         const int steps = std::min(12, std::max(1, int(std::ceil(lag / 3600.0))));
         const double stepDt = std::min(lag / double(steps), 3600.0);
-        Instant sub{world.instant.age, world.air.timeSeconds};
+        Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
         for (int s = 0; s < steps; ++s) {
             stepSpectralAir(world.air, world.planet, sub, stepDt);
             sub.seconds += stepDt;

@@ -70,13 +70,36 @@ void testSphereBootAndStreaming() {
     expect(std::hypot(antipodeFrame.eye[0], antipodeFrame.eye[2]) < 1.0, "Global sphere teleport must place player at local (0, *, 0)");
     expect(antipodeFrame.ground.has_value(), "Global sphere teleport must report surface ground height");
 
-    // Verify time jump steps S2 Sun/Moon and spectral atmosphere without lag.
+    // Verify epoch/age Instant alignment & seasonal pole illumination: Day ~175 must be Northern Summer Solstice
+    // (North Pole +Z in 24h polar day, South Pole -Z in polar night) regardless of planet age (e.g., 4.6 or 5.0 Gyr)!
+    expect(game.nature.sphere.instant.epoch == sim::J2000, "Instant epoch must stay anchored at J2000 (not planet age)");
+    expect(game.nature.sphere.instant.age == opts.age, "Instant age must match planet age for deep-time physics");
+    expect(frame.calendarEpoch == sim::J2000, "Frame calendarEpoch must report J2000");
+    expect(frame.utcHour >= 0.0 && frame.utcHour < 24.0, "Frame utcHour must be valid mean solar UTC [0, 24)");
+    expect(std::abs(frame.equationOfTime) < 1200.0, "Frame equationOfTime must be within ±20 min");
+    expect(std::abs(frame.solarDay - sim::JulianDay) < 1.0, "Present-age solarDay must be ~86400 s");
+    const sim::Vec3 summerSun = sim::normalized(game.nature.sphere.sky.sun);
+    expect(summerSun.z > 0.35, "Mid-year (~Day 175) Sun must sit over Northern Hemisphere (+23° N, North Pole polar day)");
+
+    // Verify time jump steps S2 Sun/Moon and spectral atmosphere without lag, and +182.6 days flips to Northern Winter.
     const Position sunBefore = recentered.sun;
     Command skip = idleCommand();
     skip.timeJump = 6.0 * 3600.0;
     const Frame later = advance(game, skip);
     const double sunMove = std::hypot(later.sun[0] - sunBefore[0], later.sun[1] - sunBefore[1], later.sun[2] - sunBefore[2]);
     expect(sunMove > 0.3, "6-hour time jump must move S2 Sun across the sky");
+
+    Command halfYear = idleCommand();
+    halfYear.timeJump = 182.62 * 86400.0;
+    advance(game, halfYear);
+    const sim::Vec3 winterSun = sim::normalized(game.nature.sphere.sky.sun);
+    expect(winterSun.z < -0.35, "Half-year later (~Day 358) Sun must sit over Southern Hemisphere (-23° S, North Pole polar night)");
+
+    // Verify a 5.0 Gyr deep-time sphere world ALSO keeps Instant.epoch = J2000 & North Pole in polar day at mid-year!
+    const sim::SphereWorld future = sim::makeSphereWorld(1995, 5.0e9, 2, 16);
+    expect(future.instant.epoch == sim::J2000, "5 Gyr world Instant.epoch must remain J2000");
+    expect(future.instant.age == 5.0e9, "5 Gyr world Instant.age must preserve 5.0e9");
+    expect(sim::normalized(future.sky.sun).z > 0.35, "5 Gyr world mid-year Sun must illuminate North Pole (not inverted)");
 
     std::printf("  [SphereEngine] boot %.1f ms | streamReady=%d | digFloor=%.0f m | T=%.1f C | recenter ok\n",
                 bootMs, int(frame.streamingReady), frame.sphere.digFloor, frame.weather.temperature);

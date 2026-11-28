@@ -183,11 +183,13 @@ void testDeepTime() {
 
 } // namespace
 
-void testAstronomyTide();   // AstronomyTide.cpp
+void testAstronomyTide();      // AstronomyTide.cpp
+void testAstronomySeasons();   // AstronomySeasons.cpp
 
 void testAstronomyEvents() {
     testEclipses();
     testMonths();
     testDeepTime();
     testAstronomyTide();
+    testAstronomySeasons();
 }

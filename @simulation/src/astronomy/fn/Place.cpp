@@ -11,7 +11,10 @@ namespace {
 
 constexpr double Turn = 2 * std::numbers::pi;
 
-double turns(double angle) { return angle / Turn - std::floor(angle / Turn); }
+double turns(double angle) {
+    const double t = angle / Turn - std::floor(angle / Turn);
+    return t >= 1.0 ? 0.0 : t;
+}
 
 // Longitude in the Earth frame.
 double longitudeOf(Vec3 v) { return std::atan2(v.y, v.x); }
