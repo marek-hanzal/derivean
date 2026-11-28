@@ -158,10 +158,10 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
     frame.streamingMs += millisecondsSince(start);
 }
 
-void projectNature(Game& game, Frame& frame, bool recentered) {
+void projectNature(Game& game, Frame& frame, bool recentered, const Footing* cachedFooting) {
     const auto start = Clock::now();
     projectScene(game, frame);
-    const Footing footing = footingAt(game, frame.eye);
+    const Footing footing = cachedFooting ? *cachedFooting : footingAt(game, frame.eye);
     const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
     const Position velocity = game.physics.velocity();
     advanceCubes(game.cubes, game.nature, game.anchor, game.anchorEpoch, frame.eye, clearance,
@@ -184,7 +184,7 @@ void projectNature(Game& game, Frame& frame, bool recentered) {
     frame.farReady = game.cubes.whole;
     frame.farData = game.cubes.shownByData;
     frame.streamingReady = !game.held;
-    projectSky(game, frame, footing.ground, recentered);
+    projectSky(game, frame, footing.ground, recentered, footing.hasColumn ? &footing.column : nullptr);
 }
 
 void turnCalendar(Game& game, const Command& command) {
@@ -212,6 +212,7 @@ Game::Game(const PlanetOptions& options)
     cubes.reach = std::clamp(options.cubeReach, 64, 256);
     cubes.finished = std::make_shared<Mailbox<CubeColumn>>();
     colliders.finished = std::make_shared<Mailbox<ShapeResult>>();
+    cloudJobs.finished = std::make_shared<Mailbox<CloudJobResult>>();
     const SphereStart start = findSphereStart(nature.sphere, options.spawn);
     anchor = start.anchor;
     spawn = start.feet;
@@ -269,6 +270,8 @@ Frame advance(Game& game, const Command& command) {
     streamTerrain(game, frame, teleported || recentered);
     streamColliders(game);
     game.held = awaitsGround(game);
+    std::optional<Footing> tickFooting;
+    Position footingAtPos{};
     if (command.active) {
         if (command.dig || command.place) {
             if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
@@ -277,8 +280,9 @@ Frame advance(Game& game, const Command& command) {
         game.jumpQueued |= command.jump;
         game.accumulator += std::clamp(command.elapsed, 0.0, 0.1);
         const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
-        const Footing footing = footingAt(game, game.physics.feet());
-        while (game.accumulator + 1e-9 >= FixedStep) move(game, command, scale, footing);
+        footingAtPos = game.physics.feet();
+        tickFooting = footingAt(game, footingAtPos);
+        while (game.accumulator + 1e-9 >= FixedStep) move(game, command, scale, *tickFooting);
         recoverPlayer(game);
         retireDebris(game, frame);
         streamColliders(game);
@@ -290,7 +294,9 @@ Frame advance(Game& game, const Command& command) {
     }
 
     frame.eye = game.physics.eye();
-    projectNature(game, frame, recentered);
+    const bool reuseFooting = tickFooting.has_value()
+        && std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
+    projectNature(game, frame, recentered, reuseFooting ? &*tickFooting : nullptr);
     const Bounds view = particleView(frame.eye);
     const Cell pAnchor = chunkBounds(chunkOf(cellAt(frame.eye))).min;
     frame.particleOrigin = {pAnchor.x * double(VoxelSize), pAnchor.y * double(VoxelSize), pAnchor.z * double(VoxelSize)};

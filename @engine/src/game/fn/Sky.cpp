@@ -16,9 +16,27 @@ namespace {
 
 Position toPos(sim::Vec3 v) { return {v.x, v.y, v.z}; }
 
+void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Position feet, double calendarSec) {
+    const auto& cf = proj.field;
+    const int cx = std::clamp(int(std::floor((feet[0] - proj.origin[0]) / cf.cell)), 0, cf.size - 1);
+    const int cz = std::clamp(int(std::floor((feet[2] - proj.origin[1]) / cf.cell)), 0, cf.size - 1);
+    const size_t cidx = size_t(cz) * size_t(cf.size) + size_t(cx);
+    const double clear = (1.0 - double(cf.band[0].cover[cidx]))
+                       * (1.0 - double(cf.band[1].cover[cidx]))
+                       * (1.0 - double(cf.band[2].cover[cidx]));
+    game.mesoCloudCover = std::clamp(1.0 - clear, 0.0, 1.0);
+    game.mesoRain = double(cf.rain[cidx]) * 3600.0;
+    game.mesoSnow = double(cf.snow[cidx]) * 3600.0;
+    game.mesoValid = true;
+    game.cloudsCalendar = calendarSec;
+    game.cloudsEpoch = game.anchorEpoch;
+    frame.clouds = std::move(proj);
+}
+
 } // namespace
 
-void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered) {
+void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
+                const sim::SphereTerrainColumn* groundColumn) {
     const sim::Calendar& calendar = game.calendar;
     frame.calendar = calendar;
     frame.dayOfYear = sim::dayOfYear(calendar);
@@ -27,7 +45,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
     const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
     const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
-    const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround);
+    const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
 
     const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, sample.sunDir);
     const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, sample.moonDir);
@@ -36,28 +54,63 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.sun = toPos(sunLocal);
     frame.moon = toPos(moonLocal);
 
-    // Refresh the 32x32 tangent WMO cloud projection & live global weather atlas on boot, recenter, skip, or every 3 s.
-    const bool cloudsDue = recentered
+    // Collect any completed off-thread 32x32 cloud projection before deciding whether a new one is due.
+    if (game.cloudJobs.finished) {
+        auto done = game.cloudJobs.finished->collect();
+        std::optional<CloudJobResult> latest;
+        for (auto& res : done) {
+            if (res.ticket == game.cloudJobs.tickets) {
+                game.cloudJobs.inFlight = false;
+                if (res.epoch == game.anchorEpoch) latest = std::move(res);
+            }
+        }
+        if (latest) {
+            applyCloudProjection(game, frame, std::move(latest->projection), latest->feet, latest->calendar);
+        }
+    }
+
+    // Boot, recenter/teleport, or large calendar skip (+1 h / +1 day) runs synchronously so the first/skipped
+    // frame has immediate clouds; periodic 3 s refreshes run asynchronously on Nature's worker pool (zero CPU hitch!).
+    const bool cloudsSyncDue = !game.mesoValid
+        || recentered
         || game.cloudsEpoch != game.anchorEpoch
-        || (game.clock - game.cloudsClock) >= 3.0
         || std::abs(game.calendar.seconds - game.cloudsCalendar) >= 60.0;
-    if (cloudsDue) {
+    const bool cloudsAsyncDue = !cloudsSyncDue && (game.clock - game.cloudsClock) >= 3.0;
+    if (cloudsSyncDue) {
         const Position feet = game.physics.feet();
-        frame.clouds = projectSphereClouds(game.nature.sphere, game.anchor, feet[0], feet[2], game.calendar.seconds);
-        const auto& cf = frame.clouds->field;
-        const int cx = std::clamp(int(std::floor((feet[0] - frame.clouds->origin[0]) / cf.cell)), 0, cf.size - 1);
-        const int cz = std::clamp(int(std::floor((feet[2] - frame.clouds->origin[1]) / cf.cell)), 0, cf.size - 1);
-        const size_t cidx = size_t(cz) * size_t(cf.size) + size_t(cx);
-        const double clear = (1.0 - double(cf.band[0].cover[cidx]))
-                           * (1.0 - double(cf.band[1].cover[cidx]))
-                           * (1.0 - double(cf.band[2].cover[cidx]));
-        game.mesoCloudCover = std::clamp(1.0 - clear, 0.0, 1.0);
-        game.mesoRain = double(cf.rain[cidx]) * 3600.0;
-        game.mesoSnow = double(cf.snow[cidx]) * 3600.0;
-        game.mesoValid = true;
+        ++game.cloudJobs.tickets;
+        game.cloudJobs.inFlight = false;
         game.cloudsClock = game.clock;
-        game.cloudsCalendar = game.calendar.seconds;
-        game.cloudsEpoch = game.anchorEpoch;
+        applyCloudProjection(
+            game, frame,
+            projectSphereClouds(game.nature.sphere, game.anchor, feet[0], feet[2], game.calendar.seconds),
+            feet, game.calendar.seconds);
+    } else if (cloudsAsyncDue && !game.cloudJobs.inFlight) {
+        const Position feet = game.physics.feet();
+        game.cloudsClock = game.clock;
+        if (game.nature.crew && game.nature.planetSnapshot && game.cloudJobs.finished) {
+            const uint64_t ticket = ++game.cloudJobs.tickets;
+            const uint64_t epoch = game.anchorEpoch;
+            const double calSec = game.calendar.seconds;
+            const sim::TangentAnchor anchor = game.anchor;
+            auto planetSnap = game.nature.planetSnapshot;
+            auto airSnap = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
+            auto mailbox = game.cloudJobs.finished;
+            game.cloudJobs.inFlight = true;
+            game.nature.crew->submit([ticket, epoch, calSec, anchor, feet, planetSnap = std::move(planetSnap),
+                                      airSnap = std::move(airSnap), mailbox = std::move(mailbox)]() mutable {
+                mailbox->post(CloudJobResult{
+                    ticket, epoch, calSec, feet,
+                    projectSphereClouds(*planetSnap, *airSnap, anchor, feet[0], feet[2], calSec),
+                });
+            }, 0);
+        } else {
+            ++game.cloudJobs.tickets;
+            applyCloudProjection(
+                game, frame,
+                projectSphereClouds(game.nature.sphere, game.anchor, feet[0], feet[2], game.calendar.seconds),
+                feet, game.calendar.seconds);
+        }
     }
 
     // Only repack and transmit the 65 KB global weather atlas + active storm pins when the T42 atmosphere stepped.

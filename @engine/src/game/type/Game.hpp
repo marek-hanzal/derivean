@@ -26,6 +26,20 @@ struct ShapeResult {
     TerrainShape shape;
 };
 
+struct CloudJobResult {
+    uint64_t ticket{};
+    uint64_t epoch{};
+    double calendar{};
+    Position feet{};
+    CloudProjection projection;
+};
+
+struct CloudQueue {
+    std::shared_ptr<Mailbox<CloudJobResult>> finished;
+    uint64_t tickets{};
+    bool inFlight{};
+};
+
 struct ColliderQueue {
     std::unordered_map<Cell, uint64_t, CellHash> pending;
     std::shared_ptr<Mailbox<ShapeResult>> finished;
@@ -78,7 +92,9 @@ struct Game {
     EditStore edits;
     FarCubes cubes;
     ColliderQueue colliders;
+    CloudQueue cloudJobs;
     StreamView view;
+    int32_t terrainCellHint{-1};
 
     // Authoritative ocean/lake wave field, extensible impulse sources (splashes, landslides, earthquakes, volcanoes),
     // and coastal weather environment for porous infiltration and evaporation.

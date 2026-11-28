@@ -65,11 +65,13 @@ bool clearOfGround(const Game& game, Position feet) {
 
 } // namespace
 
-Footing footingAt(const Game& game, Position point) {
+Footing footingAt(Game& game, Position point) {
     Footing footing;
     const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * point[0] + game.anchor.south * point[2]);
-    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
+    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u, &game.terrainCellHint);
     footing.ground = col.ground;
+    footing.column = col;
+    footing.hasColumn = true;
     if (col.oceanConnected && col.seaLevel > -50000.0) {
         const double bedDepth = std::max(0.05, col.seaLevel + game.waves.tideHeight - col.ground);
         const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true);

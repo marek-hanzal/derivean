@@ -51,7 +51,9 @@ Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& co
 
 // Pure 3D ECEF query: answers geology, material (incl. ocean Water), wind, temperature, pressure,
 // humidity, precipitation, dust/chemistry, gravity and Sun/Moon at any 3D point `ecefPos` (m from centre).
-SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellHint = nullptr);
+// Pass `precomputedCol` when the caller already evaluated `sampleSphereTerrain` at the same horizontal direction.
+SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellHint = nullptr,
+                          const SphereTerrainColumn* precomputedCol = nullptr);
 
 // Fast surface-only query at unit direction `unitDir` (returns groundHeight, rockHeight, surface material, etc.).
 SphereSample sampleSphereSurface(const SphereWorld& world, Vec3 unitDir, int32_t* cellHint = nullptr);

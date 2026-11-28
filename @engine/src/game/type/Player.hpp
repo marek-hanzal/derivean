@@ -7,6 +7,8 @@ namespace derivean {
 struct Footing {
     std::optional<double> ground;
     std::optional<double> water;
+    sim::SphereTerrainColumn column{};
+    bool hasColumn{};
 };
 
 struct SphereStart {
@@ -14,7 +16,7 @@ struct SphereStart {
     Position feet;
 };
 
-Footing footingAt(const Game& game, Position point);
+Footing footingAt(Game& game, Position point);
 PlayerMove playerMove(const Game& game, const Command& command, double scale, const Footing& footing);
 bool awaitsGround(const Game& game);
 void resolveOverlap(Game& game);

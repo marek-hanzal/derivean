@@ -302,14 +302,17 @@ Vec3 findSphereSpawn(const SphereWorld& world) {
 SphereSample sampleSphereSurface(const SphereWorld& world, Vec3 unitDir, int32_t* cellHint) {
     const Vec3 u = normalized(unitDir);
     const SphereTerrainColumn col = sampleSphereTerrain(world.planet, u, cellHint);
-    return sampleSphere(world, u * (PlanetRadius + col.ground), cellHint);
+    return sampleSphere(world, u * (PlanetRadius + col.ground), cellHint, &col);
 }
 
-SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellHint) {
+SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellHint,
+                          const SphereTerrainColumn* precomputedCol) {
     const double r = length(ecefPos);
     const Vec3 u = r > 1e-12 ? ecefPos * (1.0 / r) : Vec3{0, 0, 1};
     const double altitude = r - PlanetRadius;
-    const SphereTerrainColumn col = sampleSphereTerrain(world.planet, u, cellHint);
+    const SphereTerrainColumn col = precomputedCol
+        ? *precomputedCol
+        : sampleSphereTerrain(world.planet, u, cellHint);
     const double airBase = world.planet.surfaceWater > 0.0 ? world.planet.seaLevel : -4000.0;
     const AirSample air = sampleSpectralAir(world.air, u, std::max(0.0, altitude - airBase));
     const Vec3 sunDir = normalized(world.sky.sun);

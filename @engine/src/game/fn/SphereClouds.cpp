@@ -53,7 +53,8 @@ struct AnvilSeed {
 } // namespace
 
 CloudProjection projectSphereClouds(
-    const sim::SphereWorld& sphere,
+    const sim::SpherePlanet& planet,
+    const sim::SpectralAir& airState,
     const sim::TangentAnchor& anchor,
     double centerX,
     double centerZ,
@@ -67,8 +68,8 @@ CloudProjection projectSphereClouds(
 
     sim::CloudField& field = proj.field;
     const size_t total = size_t(GridCells) * GridCells;
-    const bool hasOcean = sphere.planet.surfaceWater > 0.0 && sphere.planet.seaLevel > -50000.0;
-    const double sea = hasOcean ? sphere.planet.seaLevel : -4000.0;
+    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
+    const double sea = hasOcean ? planet.seaLevel : -4000.0;
 
     field.size = GridCells;
     field.cell = CellMetres;
@@ -109,13 +110,13 @@ CloudProjection projectSphereClouds(
             const size_t idx = size_t(z) * GridCells + size_t(x);
             const sim::Vec3 ecef = sim::localToEcef(anchor, lx, sea, lz);
             const sim::Vec3 uDir = sim::normalized(ecef);
-            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(sphere.planet, uDir, &terrainHint, CellMetres);
+            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &terrainHint, CellMetres);
             const double localGround = std::max(sea, col.ground);
-            const sim::AirSample air = sim::sampleSpectralAir(sphere.air, uDir, localGround - sea);
+            const sim::AirSample air = sim::sampleSpectralAir(airState, uDir, localGround - sea);
             const sim::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
-            const sim::TriangleSample tri = sim::locateTriangle(*sphere.planet.grid, uDir, terrainHint);
-            const double macroElev = sim::sampleField(sphere.planet.elevation, tri);
-            const double climateT = sim::sampleField(sphere.planet.temperature, tri) - LapseRate * (localGround - macroElev);
+            const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, uDir, terrainHint);
+            const double macroElev = sim::sampleField(planet.elevation, tri);
+            const double climateT = sim::sampleField(planet.temperature, tri) - LapseRate * (localGround - macroElev);
             cells[idx] = {uDir, air, wind, localGround, macroElev, climateT};
         }
     }
@@ -127,7 +128,7 @@ CloudProjection projectSphereClouds(
     const double upperAng = driftAng * 1.65;
     const double cosU = std::cos(upperAng), sinU = std::sin(upperAng);
     const double cellLifecycle = calendarSeconds / 14400.0; // ~4 h smooth convective cell birth/decay evolution
-    const uint64_t seed = sphere.planet.seed;
+    const uint64_t seed = planet.seed;
 
     std::vector<AnvilSeed> anvils;
     anvils.reserve(24);
@@ -201,7 +202,7 @@ CloudProjection projectSphereClouds(
             // (preserving the clear eye inside r < 0.34 * Rmax of hurricanes) so tornados never sit under empty stars!
             double vortexCloudBoost = 0.0;
             if (hasOcean) {
-                for (const auto& sc : sphere.air.storms) {
+                for (const auto& sc : airState.storms) {
                     if (sc.intensity < 0.22) continue;
                     const double ang = std::acos(std::clamp(sim::dot(cs.uDir, sc.center), -1.0, 1.0));
                     const double dist = ang * sim::PlanetRadius;
@@ -413,6 +414,15 @@ CloudProjection projectSphereClouds(
     }
 
     return proj;
+}
+
+CloudProjection projectSphereClouds(
+    const sim::SphereWorld& sphere,
+    const sim::TangentAnchor& anchor,
+    double centerX,
+    double centerZ,
+    double calendarSeconds) {
+    return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds);
 }
 
 } // namespace derivean
