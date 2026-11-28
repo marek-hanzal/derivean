@@ -11,6 +11,8 @@
 
 namespace derivean::sim {
 
+struct SphereTectonics;
+
 // Closed mass and energy ledger for the self-consistent sphere planet (m³ of solid rock & water).
 struct SphereLedger {
     double initialFelsic{};     // m³ total finite felsic inventory (crust + sediment + interior)
@@ -40,6 +42,7 @@ struct SpherePlanet {
     std::shared_ptr<const IcoGrid> grid;
     SphereMantle mantle;
     SphereLedger ledger;
+    std::shared_ptr<SphereTectonics> tectonics;
 
     // Conservative finite-volume crust reservoirs per Voronoi cell (m³).
     std::vector<double> felsic;    // m³ buoyant continental crust (0 everywhere at t = 0)
