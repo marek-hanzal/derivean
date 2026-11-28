@@ -335,92 +335,119 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
     const size_t n = size_t(grid.cells);
     if (planet.surfaceWater <= 0.0 || n == 0) {
         planet.seaLevel = -1e5;
+        planet.oceanWet.assign(n, 0);
         planet.oceanMask.assign(n, 0.0f);
+        planet.tideMoments = {};
         return;
     }
-    std::vector<int32_t> order(n);
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](int32_t a, int32_t b) {
-        const float ha = planet.elevation[size_t(a)], hb = planet.elevation[size_t(b)];
-        return ha != hb ? ha < hb : a < b;
-    });
 
-    auto solveOver = [&](const std::vector<uint8_t>* mask) {
-        double areaBelow = 0.0, weighted = 0.0;
-        double level = double(planet.elevation[size_t(order[0])]);
-        for (size_t i = 0; i < n; ++i) {
-            const int32_t c = order[i];
-            if (mask && !(*mask)[size_t(c)]) continue;
-            const double h = double(planet.elevation[size_t(c)]), a = grid.area[size_t(c)];
+    // Coupled Priority-Flood (Barnes et al. 2014) sea-level solver: orders all cells by monotone spill elevation
+    // from oceanic-crust seeds (hf < 9 km, or deepest cell if none) so flooded area, sea level, and water volume
+    // are solved jointly across any sill overflow without uncoupled post-solve flooding (DREV-015).
+    using HeapNode = std::pair<double, int32_t>;
+    std::priority_queue<HeapNode, std::vector<HeapNode>, std::greater<HeapNode>> pq;
+    std::vector<uint8_t> queued(n, 0);
+    int32_t deepestCell = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (planet.elevation[i] < planet.elevation[size_t(deepestCell)]) deepestCell = int32_t(i);
+        const double hf = planet.felsic[i] / grid.area[i];
+        if (hf < 9000.0) {
+            queued[i] = 1;
+            pq.push({double(planet.elevation[i]), int32_t(i)});
+        }
+    }
+    if (pq.empty()) {
+        queued[size_t(deepestCell)] = 1;
+        pq.push({double(planet.elevation[size_t(deepestCell)]), deepestCell});
+    }
+
+    std::vector<HeapNode> spillOrder;
+    spillOrder.reserve(n);
+    while (!pq.empty()) {
+        const auto [spillH, cur] = pq.top();
+        pq.pop();
+        spillOrder.push_back({spillH, cur});
+        const uint8_t deg = grid.degree[size_t(cur)];
+        for (uint8_t k = 0; k < deg; ++k) {
+            const int32_t nb = grid.neighbors[size_t(cur)][k];
+            if (queued[size_t(nb)]) continue;
+            queued[size_t(nb)] = 1;
+            pq.push({std::max(spillH, double(planet.elevation[size_t(nb)])), nb});
+        }
+    }
+
+    double areaBelow = 0.0, weighted = 0.0;
+    double level = spillOrder[0].first;
+    size_t wetEnd = spillOrder.size();
+    for (size_t i = 0; i < spillOrder.size();) {
+        const double curSpill = spillOrder[i].first;
+        size_t gEnd = i;
+        while (gEnd < spillOrder.size() && spillOrder[gEnd].first <= curSpill + 1e-9) {
+            const int32_t c = spillOrder[gEnd].second;
+            const double a = grid.area[size_t(c)];
             areaBelow += a;
-            weighted += a * h;
-            double nextH = 1e30;
-            for (size_t j = i + 1; j < n; ++j) {
-                if (!mask || (*mask)[size_t(order[j])]) {
-                    nextH = double(planet.elevation[size_t(order[j])]);
-                    break;
-                }
-            }
-            if (areaBelow * nextH - weighted >= planet.surfaceWater) {
-                level = (planet.surfaceWater + weighted) / areaBelow;
-                return level;
-            }
+            weighted += a * double(planet.elevation[size_t(c)]);
+            ++gEnd;
         }
-        return level;
-    };
+        const double nextSpill = gEnd < spillOrder.size() ? spillOrder[gEnd].first : 1e30;
+        if (areaBelow * nextSpill - weighted >= planet.surfaceWater) {
+            const double solved = (planet.surfaceWater + weighted) / areaBelow;
+            level = std::max(curSpill, solved);
+            wetEnd = gEnd;
+            break;
+        }
+        i = gEnd;
+    }
+    planet.seaLevel = level;
 
-    auto floodConnected = [&](double sea, std::vector<uint8_t>& flooded) {
-        flooded.assign(n, 0);
-        std::vector<int32_t> q;
-        q.reserve(n);
-        // Seed ocean BFS from all true oceanic-crust basins (felsic thickness < 9 km) plus deepest cell so
-        // enclosed oceanic seas flood naturally while landlocked continental rift valleys & basins stay DRY!
-        for (size_t i = 0; i < n; ++i) {
-            const double hf = planet.felsic[i] / grid.area[i];
-            if (hf < 9000.0 && double(planet.elevation[i]) <= sea + 1e-3) {
-                flooded[i] = 1;
-                q.push_back(int32_t(i));
-            }
-        }
-        if (q.empty()) {
-            const int32_t seedCell = order[0];
-            if (double(planet.elevation[size_t(seedCell)]) <= sea + 1e-3) {
-                flooded[size_t(seedCell)] = 1;
-                q.push_back(seedCell);
-            }
-        }
-        for (size_t head = 0; head < q.size(); ++head) {
-            const int32_t cur = q[head];
-            const uint8_t deg = grid.degree[size_t(cur)];
-            for (uint8_t k = 0; k < deg; ++k) {
-                const int32_t nb = grid.neighbors[size_t(cur)][k];
-                if (!flooded[size_t(nb)] && double(planet.elevation[size_t(nb)]) <= sea + 1e-3) {
-                    flooded[size_t(nb)] = 1;
-                    q.push_back(nb);
+    // Exact connected wet ocean mask (NO shoreline dilation) + its degree-1/2/3 tide moments (DREV-015/041).
+    planet.oceanWet.assign(n, 0);
+    WetTideMoments moments{};
+    moments.radius = PlanetRadius + planet.seaLevel;
+    for (size_t k = 0; k < wetEnd; ++k) {
+        const size_t c = size_t(spillOrder[k].second);
+        if (double(planet.elevation[c]) > level + 1e-9) continue;
+        planet.oceanWet[c] = 1;
+        const double a = grid.area[c];
+        const Vec3 u = grid.centre[c];
+        const double uv[3]{u.x, u.y, u.z};
+        moments.wetArea += a;
+        for (int p = 0; p < 3; ++p) {
+            moments.m1[p] += a * uv[p];
+            for (int q = 0; q < 3; ++q) {
+                const double au = a * uv[p] * uv[q];
+                moments.m2[p][q] += au;
+                for (int r = 0; r < 3; ++r) {
+                    moments.m3[p][q][r] += au * uv[r];
                 }
             }
         }
-    };
+    }
+    if (moments.wetArea > 0.0) {
+        const double invA = 1.0 / moments.wetArea;
+        for (int p = 0; p < 3; ++p) {
+            moments.m1[p] *= invA;
+            for (int q = 0; q < 3; ++q) {
+                moments.m2[p][q] *= invA;
+                for (int r = 0; r < 3; ++r) {
+                    moments.m3[p][q][r] *= invA;
+                }
+            }
+        }
+    }
+    planet.tideMoments = moments;
 
-    // Pass 1: global hypsometric sea level -> Pass 2: BFS hydrological ocean connectivity -> re-solve sea level
-    // strictly over connected ocean basins so dry endorheic sub-0 basins never steal ocean water volume!
-    planet.seaLevel = solveOver(nullptr);
-    std::vector<uint8_t> flooded;
-    floodConnected(planet.seaLevel, flooded);
-    planet.seaLevel = solveOver(&flooded);
-    floodConnected(planet.seaLevel, flooded);
-
-    // Dilate oceanMask by 1 ring onto immediate shoreline cells touching open ocean so coastal coves, beaches &
-    // fjords flood naturally, while landlocked continental basins & rifts behind dry land stay 100% DRY below 0 m!
+    // Dilate visual oceanMask by 1 ring onto immediate shoreline cells touching open ocean so coastal coves, beaches &
+    // fjords flood naturally, while atmosphere evaporation & tide volume conservation strictly read `oceanWet`!
     planet.oceanMask.assign(n, 0.0f);
     for (size_t i = 0; i < n; ++i) {
-        if (flooded[i]) {
+        if (planet.oceanWet[i]) {
             planet.oceanMask[i] = 1.0f;
             continue;
         }
         const uint8_t deg = grid.degree[i];
         for (uint8_t k = 0; k < deg; ++k) {
-            if (flooded[size_t(grid.neighbors[i][k])]) {
+            if (planet.oceanWet[size_t(grid.neighbors[i][k])]) {
                 planet.oceanMask[i] = 1.0f;
                 break;
             }

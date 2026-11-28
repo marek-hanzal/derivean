@@ -118,6 +118,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.mantleTemp.assign(n, 0.0f);
     planet.basement.assign(n, Basement::Primordial);
     planet.elevation.assign(n, 0.0f);
+    planet.oceanWet.assign(n, 0);
     planet.oceanMask.assign(n, 1.0f);
     planet.macroGrad.assign(n, Vec3{});
     planet.crust.assign(n, 0.0f);

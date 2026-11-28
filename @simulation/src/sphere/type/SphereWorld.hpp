@@ -47,7 +47,8 @@ struct SphereSample {
     // Atmosphere, Weather & Chemistry (directly in ECEF ℝ³)
     Vec3 wind;               // m/s tangent vector in ECEF
     double temperature{};    // K
-    double pressure{};       // Pa
+    double pressure{};       // Pa (local station pressure at altitude)
+    double seaLevelPressure{101325.0}; // Pa (MSL synoptic pressure, DREV-020)
     double humidity{};       // 0..1
     double precipitation{};  // m/s
     double snowShare{};      // 0..1

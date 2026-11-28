@@ -5,6 +5,8 @@
 #include "core/fn/Noise.hpp"
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
+#include "astronomy/fn/Tide.hpp"
+#include "water/fn/Waves.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -273,6 +275,61 @@ void checkSphereWorld() {
     const Vec3 ecefSurf = surf.unitDir * (PlanetRadius + surf.groundHeight);
     const Vec3 wantMoon = moonDirection(world.sky, ecefSurf);
     expect(length(surf.moonDir - wantMoon) < 1e-12, "sampleSphere returns topocentric Moon direction", length(surf.moonDir - wantMoon));
+
+    // DREV-015: coupled Priority-Flood sea level conserves volume exactly across sill overflow & excludes dry basins.
+    {
+        SpherePlanet p;
+        p.grid = std::make_shared<const IcoGrid>(makeIcoGrid(0));
+        const IcoGrid& g = *p.grid;
+        const int ocean = 0, saddle = g.neighbors[ocean][0];
+        int trapped = 0;
+        for (int i = 1; i < g.cells; ++i) {
+            const auto* nbO = g.neighbors[ocean].data();
+            const auto* nbS = g.neighbors[saddle].data();
+            if (std::find(nbO, nbO + g.degree[ocean], i) == nbO + g.degree[ocean]
+                && std::find(nbS, nbS + g.degree[saddle], i) == nbS + g.degree[saddle]) {
+                trapped = i;
+                break;
+            }
+        }
+        p.elevation.assign(size_t(g.cells), 100.0f);
+        p.felsic.resize(size_t(g.cells));
+        for (int i = 0; i < g.cells; ++i) p.felsic[size_t(i)] = 10000.0 * g.area[size_t(i)];
+        p.felsic[size_t(ocean)] = 8000.0 * g.area[size_t(ocean)];
+        p.elevation[size_t(ocean)] = -10.0f;
+        p.elevation[size_t(saddle)] = 0.0f;
+        p.elevation[size_t(trapped)] = -5.0f;
+        p.surfaceWater = 11.0 * g.area[size_t(ocean)];
+        solveSphereSeaLevel(p);
+        double wetVol = 0.0;
+        for (int i = 0; i < g.cells; ++i) {
+            if (p.oceanWet[size_t(i)]) wetVol += (p.seaLevel - double(p.elevation[size_t(i)])) * g.area[size_t(i)];
+        }
+        expect(std::abs(wetVol - p.surfaceWater) / p.surfaceWater < 1e-12, "sill-overflow sea volume exact", wetVol / p.surfaceWater);
+        expect(p.oceanWet[size_t(trapped)] == 0 && p.oceanMask[size_t(trapped)] == 0.0f, "isolated sub-sea basin stays dry");
+    }
+
+    // DREV-041: wet-mask zero-mean tide conserves global ocean volume across multiple lunar phases.
+    for (int phase = 0; phase < 4; ++phase) {
+        const Sky phSky = skyAt({J2000, 86400.0 * (175.0 + phase * 7.25), PresentAge});
+        const double meanEq = wetTideMean(phSky, world.planet.tideMoments);
+        double tideVol = 0.0;
+        for (int32_t c = 0; c < grid.cells; ++c) {
+            if (!world.planet.oceanWet[size_t(c)]) continue;
+            const Vec3 pos = grid.centre[size_t(c)] * (PlanetRadius + world.planet.seaLevel);
+            const WaveField wf = computeWaveField(phSky, pos, world.planet.seaLevel, 0, 0, 0, 1.0, 101325.0, 0.0, {}, meanEq);
+            tideVol += wf.tideHeight * grid.area[size_t(c)];
+        }
+        expect(std::abs(tideVol) / std::max(1.0, world.planet.tideMoments.wetArea) < 1e-11,
+               "wet-mask astronomical tide conserves global ocean volume", tideVol / world.planet.tideMoments.wetArea);
+    }
+
+    // DREV-020: seaLevelPressure is invariant with altitude while local station pressure drops exponentially.
+    const SphereSample lowP = sampleSphere(world, surf.unitDir * (PlanetRadius + world.planet.seaLevel));
+    const SphereSample highP = sampleSphere(world, surf.unitDir * (PlanetRadius + world.planet.seaLevel + 1500.0));
+    expect(std::abs(lowP.seaLevelPressure - highP.seaLevelPressure) < 1e-6,
+           "seaLevelPressure is invariant with altitude", lowP.seaLevelPressure, highP.seaLevelPressure);
+    expect(highP.pressure < lowP.pressure * 0.86, "station pressure drops physically with altitude", lowP.pressure, highP.pressure);
 
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!
     constexpr int side = 8;

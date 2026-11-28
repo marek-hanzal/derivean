@@ -76,7 +76,8 @@ WaveField computeWaveField(
     double seaScale,
     double pressurePa,
     double rainMmH,
-    const WaterChemistry& chemistry) {
+    const WaterChemistry& chemistry,
+    double eqTideMean) {
     WaveField out;
     out.seaLevel = seaLevel;
     out.time = waveTime;
@@ -106,9 +107,9 @@ WaveField computeWaveField(
         0.0320 - 0.0100 * chlorophyll - 0.012 * turbidity + 0.006 * mineral + 0.010 * carb,
     };
 
-    // 1. Astronomical tide + inverse barometer storm surge (delta_eta = (P0 - P) / (rho_w * g) ~ +1 cm per hPa drop).
+    // 1. Volume-conserving astronomical tide (wet-mask mean removed; DREV-041) + inverse barometer storm surge.
     constexpr double StandardPressurePa = 101325.0;
-    const double eqTide = equilibriumTide(sky, ecefObserver);
+    const double eqTide = equilibriumTide(sky, ecefObserver) - eqTideMean;
     const double astroTide = std::clamp(eqTide * LoveFactor * ShelfAmplification * seaScale, -2.2, 2.2);
     out.barometricSurge = std::clamp(((StandardPressurePa - pressurePa) / (SeaDensity * Gravity)) * seaScale, -0.6, 1.4);
     out.tideHeight = astroTide + out.barometricSurge;

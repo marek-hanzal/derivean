@@ -347,6 +347,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.wind = air.wind;
     s.temperature = air.temperature;
     s.pressure = air.pressure;
+    s.seaLevelPressure = air.seaLevelPressure;
     s.humidity = air.humidity;
     s.precipitation = air.precipitation;
     s.snowShare = air.snowShare;

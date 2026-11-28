@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/fn/Tide.hpp"
 #include "geometry/type/Vec3.hpp"
 #include "planet/type/Planet.hpp"
 #include "sphere/type/IcoGrid.hpp"
@@ -60,7 +61,9 @@ struct SpherePlanet {
 
     // Derived surface, climate and thermal fields per cell.
     std::vector<float> elevation;     // m above PlanetRadius
-    std::vector<float> oceanMask;     // 1.0 = hydrologically ocean-connected (or shoreline), 0.0 = landlocked interior (dry < 0 m)
+    std::vector<uint8_t> oceanWet;    // 1 = strictly flooded connected ocean cell (no shoreline dilation; DREV-015/041)
+    std::vector<float> oceanMask;     // 1.0 = hydrologically ocean-connected (or 1-ring shoreline), 0.0 = landlocked interior
+    WetTideMoments tideMoments;       // exact degree-1/2/3 moments of `oceanWet` for O(1) volume-conserving tide mean
     std::vector<Vec3> macroGrad;      // m/m smooth per-vertex tangent-plane elevation gradient (zero triangle seams)
     std::vector<float> crust;         // m total crust thickness (felsic + basalt + sediment) / area
     std::vector<float> temperature;   // K annual mean surface temperature

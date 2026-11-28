@@ -6,6 +6,7 @@
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/NightSky.hpp"
 #include "astronomy/fn/Place.hpp"
+#include "astronomy/fn/Tide.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "water/fn/Waves.hpp"
@@ -271,9 +272,10 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         sample.waterDepth,
     };
     sim::pruneWaveImpulses(game.waveImpulses, game.clock);
+    const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
     game.waves = sim::computeWaveField(
-        game.nature.sphere.sky, ecefGround, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
-        hasOcean ? 1.0 : 0.0, sample.pressure, liquidRainMmH, chem);
+        sw.sky, ecefGround, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
+        hasOcean ? 1.0 : 0.0, sample.seaLevelPressure, liquidRainMmH, chem, tideMean);
     game.waves.impulses = game.waveImpulses;
     game.waterEnv = {
         true,

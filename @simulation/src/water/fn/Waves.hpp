@@ -8,8 +8,9 @@
 namespace derivean::sim {
 
 // Computes the authoritative astronomical tide (Moon + Sun degree-2/3 potential with IERS Love
-// factor and coastal shelf amplification), spring-neap lunar phase factor, and 6 wind-driven
-// Pierson-Moskowitz / JONSWAP Gerstner wave components for the local ENU frame.
+// factor, coastal shelf amplification, and wet-ocean-mask mean `eqTideMean` subtracted to conserve
+// global ocean volume), spring-neap lunar phase factor, and 6 wind-driven Pierson-Moskowitz /
+// JONSWAP Gerstner wave components for the local ENU frame. `pressurePa` is MSL synoptic pressure.
 WaveField computeWaveField(
     const Sky& sky,
     Vec3 ecefObserver,
@@ -20,7 +21,8 @@ WaveField computeWaveField(
     double seaScale = 1.0,
     double pressurePa = 101325.0,
     double rainMmH = 0.0,
-    const WaterChemistry& chemistry = {});
+    const WaterChemistry& chemistry = {},
+    double eqTideMean = 0.0);
 
 // Constructs a radial dispersive wave impulse from event energy (Joules) and kind, ready to inject
 // into oceans or inland lakes from splashes, landslides, earthquakes, or volcanic eruptions.

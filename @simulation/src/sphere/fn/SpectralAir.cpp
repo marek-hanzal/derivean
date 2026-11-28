@@ -33,6 +33,19 @@ double vapourCapacity(double kelvin) {
     return 4.5 * std::exp(17.67 * c / (c + 243.5));
 }
 
+// Authoritative connected wet-ocean share [0, 1] at triangle sample `s` (excludes dry endorheic basins and
+// visual 1-ring shoreline dilation; DREV-015).
+double sampleWetOceanShare(const SpherePlanet& planet, const TriangleSample& s, double elev) {
+    if (planet.surfaceWater <= 0.0) return 0.0;
+    if (planet.oceanWet.size() == planet.elevation.size()) {
+        const double w = double(planet.oceanWet[size_t(s.v[0])]) * s.w[0]
+                       + double(planet.oceanWet[size_t(s.v[1])]) * s.w[1]
+                       + double(planet.oceanWet[size_t(s.v[2])]) * s.w[2];
+        return std::clamp(w, 0.0, 1.0);
+    }
+    return elev <= planet.seaLevel ? 1.0 : 0.0;
+}
+
 // Smooth bilinear sample on the Gauss-Legendre (lat, lon) grid (periodic in lon, clamped at poles).
 double sampleGrid(const SpectralBasis& b, const std::vector<double>& field, double latRad, double lonRad) {
     const int nLat = b.nLat, nLon = b.nLon;
@@ -118,7 +131,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const double above = std::max(0.0, elev - baseElev);
             const double magma = std::clamp(sampleField(planet.magmaShare, s), 0.0, 1.0);
             air.orography[idx] = above;
-            air.landMask[idx] = (planet.surfaceWater > 0.0 && elev <= planet.seaLevel) ? 0.0 : 1.0;
+            air.landMask[idx] = 1.0 - sampleWetOceanShare(planet, s, elev);
             air.magma[idx] = magma;
             const double t = std::clamp(250.0 + 52.0 * cosL - LapseRate * above, 220.0, 315.0) + magma * magmaExcess;
             air.temperature[idx] = t;
@@ -178,7 +191,7 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
             const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
             const double elev = sampleField(planet.elevation, s);
             air.orography[idx] = std::max(0.0, elev - baseElev);
-            air.landMask[idx] = (planet.surfaceWater > 0.0 && elev <= planet.seaLevel) ? 0.0 : 1.0;
+            air.landMask[idx] = 1.0 - sampleWetOceanShare(planet, s, elev);
             air.magma[idx] = std::clamp(sampleField(planet.magmaShare, s), 0.0, 1.0);
         }
     }
@@ -320,13 +333,18 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             double m = sampleGrid(b, air.moisture, dLat, dLon);
             const double speed = std::hypot(air.eastWind[idx], air.northWind[idx]);
             const double evapSpd = std::min(speed, 16.0);
-            if (air.landMask[idx] < 0.5 && planet.surfaceWater > 0) {
-                const double evap = 0.90e-6 * (4.8 + 0.35 * evapSpd) * std::max(0.0, 0.87 * cap - m) * dt;
-                m += evap;
-            } else if (planet.surfaceWater > 0) {
+            if (planet.surfaceWater > 0) {
+                const double oceanShare = std::clamp(1.0 - air.landMask[idx], 0.0, 1.0);
+                const double landShare = 1.0 - oceanShare;
+                // Ocean evaporation scales strictly with authoritative connected wet-ocean share (DREV-015).
+                const double oceanEvap = oceanShare > 0.0
+                    ? oceanShare * 0.90e-6 * (4.8 + 0.35 * evapSpd) * std::max(0.0, 0.87 * cap - m) * dt
+                    : 0.0;
                 // Weak continental evapotranspiration keeps humid basins alive while allowing dry deserts & highs.
-                const double landEvap = 1.4e-7 * (3.0 + 0.35 * evapSpd) * std::max(0.0, 0.54 * cap - m) * dt;
-                m += landEvap;
+                const double landEvap = landShare > 0.0
+                    ? landShare * 1.4e-7 * (3.0 + 0.35 * evapSpd) * std::max(0.0, 0.54 * cap - m) * dt
+                    : 0.0;
+                m += oceanEvap + landEvap;
             }
             // Adiabatic subsidence, leeward foehn drying & weak free-troposphere dry-air entrainment prevent saturation creep.
             const double bgDry = 1.0 / (24.0 * 86400.0);
@@ -450,6 +468,7 @@ AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitud
     out.wind = (frame.first * uEast + frame.second * vNorth) * windScale;
     out.temperature = temp;
     out.pressure = pressure;
+    out.seaLevelPressure = surfP;
     out.humidity = rh;
     out.precipitation = precip;
     out.snowShare = snowShare;

@@ -23,6 +23,19 @@ double tidePotential(const Sky& sky, Vec3 observer);
 // Petit & Luzum 2010). Not a height to add: see above.
 double equilibriumTide(const Sky& sky, Vec3 observer);
 
+// Area-weighted degree-1/2/3 unit-normal moments of a connected wet ocean mask at radius `radius` (m).
+// Lets any local ocean point evaluate the exact wet-mask mean equilibrium tide in O(1) so volume is conserved.
+struct WetTideMoments {
+    double wetArea{};           // m² total connected wet ocean area
+    double radius{};            // m (PlanetRadius + seaLevel)
+    double m1[3]{};             // <u_p>
+    double m2[3][3]{};          // <u_p u_q>
+    double m3[3][3][3]{};       // <u_p u_q u_r>
+};
+
+// m: exact area-weighted mean of `equilibriumTide(sky, u_i * m.radius)` over the wet ocean mask (DREV-041).
+double wetTideMean(const Sky& sky, const WetTideMoments& moments);
+
 // m per wet cell: the equilibrium tide over a fixed wet mask. The caller passes the wet cells' positions
 // (Earth frame, m) and true areas (m², geometry's), and receives each cell's height.
 // - The planet-wide shape is shifted by its area-weighted mean over those cells, so Σ height × area is

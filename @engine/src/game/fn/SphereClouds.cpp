@@ -179,7 +179,8 @@ CloudProjection projectSphereClouds(
             const double tempC = air.temperature - 273.15;
             const double rhBase = std::clamp(air.humidity, 0.0, 1.0);
             const double coverBase = std::clamp(air.cloudCover, 0.0, 1.0);
-            const double presHpa = air.pressure * 0.01;
+            // Synoptic pressure anomaly uses MSL sea-level pressure, not elevation-reduced station pressure (DREV-020).
+            const double presHpa = air.seaLevelPressure * 0.01;
             const double lowPress = std::clamp((1015.0 - presHpa) / 22.0, 0.0, 1.0);
             const double highPress = std::clamp((presHpa - 1015.0) / 18.0, 0.0, 1.0);
             const double windSpd = std::hypot(wind.x, wind.z);
