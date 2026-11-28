@@ -285,4 +285,9 @@ NOAA National Weather Service. *JetStream – Air Pressure*. https://www.noaa.go
 - **Model:** synoptic pressure maps and inverse-barometer sea-level responses use pressure reduced to mean sea level rather than elevation-reduced local station pressure.
 - **Used in:** `@simulation/src/sphere/fn/SpectralAir.cpp`, `@engine/src/game/fn/SphereClouds.cpp`, `@engine/src/game/fn/Sky.cpp` (DREV-020).
 
+### NWS Glossary: meteorological wind direction
+NOAA National Weather Service. *Glossary – Wind Direction*. https://forecast.weather.gov/glossary.php?word=Wind+Direction
+- **Model:** meteorological wind direction reports the compass direction *from which* the wind is blowing (e.g. a northward flow `(u = 0, v > 0)` is a southerly `"S"` wind).
+- **Used in:** `@game/src/map/fn/weatherReadout.ts` (DREV-043).
+
 Firn densification (Herron and Langway 1980) is under [ice](ice.md).

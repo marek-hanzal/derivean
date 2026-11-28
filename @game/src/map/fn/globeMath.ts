@@ -100,8 +100,15 @@ export function writeViewProjection(view: GlobeView, aspect: number, out: Float3
   return basis;
 }
 
-// Exact analytical ray-sphere intersection against the unit planet sphere.
-export function raySphereHit(view: GlobeView, [width, height]: Extent, px: number, py: number): Point | null {
+// Shared 5x radial relief displacement matching globeShader.ts (DREV-033).
+export function globeReliefRadius(elev: number, isOcean: boolean, seaLevel: number, radius: number): number {
+  const isHadean = seaLevel <= -50000;
+  const relElev = isHadean ? elev + 4000 : (isOcean ? 0 : elev - seaLevel);
+  const clamped = Math.max(-0.002, Math.min(0.0028, relElev / Math.max(radius, 1)));
+  return 1 + clamped * 5;
+}
+
+export function screenRay(view: GlobeView, [width, height]: Extent, px: number, py: number): { eye: Point; dir: Point } | null {
   if (width < 1 || height < 1) return null;
   const aspect = width / height;
   const ndcX = (2 * px) / width - 1;
@@ -113,10 +120,14 @@ export function raySphereHit(view: GlobeView, [width, height]: Extent, px: numbe
   const dy = forward[1] + right[1] * sx + up[1] * sy;
   const dz = forward[2] + right[2] * sx + up[2] * sy;
   const dLen = Math.hypot(dx, dy, dz) || 1;
-  const rx = dx / dLen;
-  const ry = dy / dLen;
-  const rz = dz / dLen;
+  return { eye, dir: [dx / dLen, dy / dLen, dz / dLen] };
+}
 
+// Exact analytical ray-sphere intersection against the unit planet sphere.
+export function raySphereHit(view: GlobeView, extent: Extent, px: number, py: number): Point | null {
+  const ray = screenRay(view, extent, px, py);
+  if (!ray) return null;
+  const { eye, dir: [rx, ry, rz] } = ray;
   const b = eye[0] * rx + eye[1] * ry + eye[2] * rz;
   const c = eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2] - 1;
   const disc = b * b - c;
@@ -126,14 +137,23 @@ export function raySphereHit(view: GlobeView, [width, height]: Extent, px: numbe
   return normalizePoint([eye[0] + t * rx, eye[1] + t * ry, eye[2] + t * rz]);
 }
 
-// Projects a unit ECEF point onto CSS pixels and reports whether it lies on the camera-facing hemisphere.
-export function projectToScreen(view: GlobeView, [width, height]: Extent, dir: Point): { x: number; y: number; visible: boolean } {
+// Projects an ECEF point at radial distance `radius` (default 1, or displaced surface radius from globeLookup)
+// onto CSS pixels and reports whether it lies on the camera-facing hemisphere (DREV-033).
+export function projectToScreen(
+  view: GlobeView,
+  [width, height]: Extent,
+  dir: Point,
+  radius = 1,
+): { x: number; y: number; visible: boolean } {
   const aspect = width / Math.max(1, height);
   const { eye, right, up, forward } = cameraBasis(view);
-  const front = dir[0] * eye[0] + dir[1] * eye[1] + dir[2] * eye[2] >= 0.998;
-  const vx = dir[0] - eye[0];
-  const vy = dir[1] - eye[1];
-  const vz = dir[2] - eye[2];
+  const px = dir[0] * radius;
+  const py = dir[1] * radius;
+  const pz = dir[2] * radius;
+  const front = px * eye[0] + py * eye[1] + pz * eye[2] >= radius * radius - 0.002;
+  const vx = px - eye[0];
+  const vy = py - eye[1];
+  const vz = pz - eye[2];
   const cx = vx * right[0] + vy * right[1] + vz * right[2];
   const cy = vx * up[0] + vy * up[1] + vz * up[2];
   const cz = vx * forward[0] + vy * forward[1] + vz * forward[2];

@@ -19,6 +19,8 @@ export interface WorldView {
   readonly backend: string;
   // The WebGPU device, once it is there, for what else draws with it (the map).
   readonly device: GPUDevice | undefined;
+  // Shared 8K Milky Way GPUTexture already uploaded by Three.js so the globe map reuses it (DREV-023).
+  milkyWayTexture?(): GPUTexture | undefined;
   load(world: WorldInfo): void;
   unload(): void;
   // True while something opaque lies over the canvas, as the map does: the world is kept but not drawn.

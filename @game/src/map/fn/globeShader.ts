@@ -1,5 +1,5 @@
-// Cohesive WGSL shader suite (~425 lines) for the interactive 3D planet globe map & terrain inspector:
-// 1. Space background with 8K starless NASA/GSFC SVS #4851 (ESA Gaia DR2) Galactic Milky Way + atmospheric / volcanic limb glow.
+// Cohesive WGSL shader suite (~611 lines) for the interactive 3D planet globe map & terrain inspector:
+// 1. Space background with 8K NASA/GSFC SVS #4851 (ESA Gaia DR2, bright Hipparcos/Tycho foreground stars omitted) Milky Way + atmospheric / volcanic limb glow.
 // 2. Instanced real Yale BSC5 J2000 starfield (9,096 stars) + 7 Standish planets rotated to S2 epoch.
 // 3. Smooth-normal relief-displaced icosahedral planet mesh with 6 analytical lenses (Natural, Sub-Sea/Elev,
 //    Slope/Mountains, Holes/Ridges TPI, Climate/0°C Isotherm, Crust/Plates), toggleable Unlit/Grid/Plates,
@@ -60,8 +60,8 @@ struct FullVert {
   let glon = atan2(gy, gx);
   let mwU = fract(0.5 - glon / 6.28318530718);
   let mwV = 0.5 - asin(clamp(gz, -1.0, 1.0)) / 3.14159265359;
-  let mwSrgb = textureSampleLevel(mwTex, mwSamp, vec2f(mwU, mwV), 0.0).rgb;
-  let mwLin = pow(max(mwSrgb, vec3f(0.0)), vec3f(2.2)) * 0.36;
+  // mwTex is bound as rgba8unorm-srgb (shared directly with Three.js sky dome), so hardware decodes sRGB -> linear (DREV-023).
+  let mwLin = max(textureSampleLevel(mwTex, mwSamp, vec2f(mwU, mwV), 0.0).rgb, vec3f(0.0)) * 0.36;
 
   let sunSide = smoothstep(-0.25, 0.55, dot(ray, u.sun.xyz));
   let earthGlow = vec3f(0.06, 0.24, 0.88);
@@ -371,18 +371,18 @@ fn rotOctave(p: vec3f) -> vec3f {
     diagEmissive += vec3f(0.24, 0.64, 1.00) * smoothstep(0.42, 0.92, negT) * (1.0 - isWater * 0.72) * 0.26 * (0.4 + 0.6 * dayMask);
     diagEmissive += vec3f(1.00, 0.30, 0.12) * isDrySub0 * 0.42 * (0.45 + 0.55 * dayMask);
   } else if (lens == 4) {
-    // Lens 4: Köppen-Geiger Climate Belts (Podnebné pásy) derived from simulated temperature & precipitation,
+    // Lens 4: Annual Climate Belts derived from simulated annual temperature & precipitation (DREV-043),
     // plus glowing 0°C freezing isotherm and faint ±23.5° Tropic / ±66.5° Polar latitude reference circles.
-    let afCol = srgbToLin(vec3f(0.039, 0.431, 0.220)); // #0a6e38 Af Tropical rainforest
-    let awCol = srgbToLin(vec3f(0.235, 0.706, 0.294)); // #3cb44b Aw Tropical savanna / monsoon
-    let bwHot = srgbToLin(vec3f(0.878, 0.353, 0.169)); // #e05a2b BWh Hot desert
-    let bwCld = srgbToLin(vec3f(0.831, 0.635, 0.416)); // #d4a26a BWk Cold desert
-    let bsCol = srgbToLin(vec3f(0.910, 0.722, 0.294)); // #e8b84b BS Steppe / semi-arid
-    let csCol = srgbToLin(vec3f(0.761, 0.839, 0.251)); // #c2d640 Cs Subtropical / Mediterranean
-    let cfCol = srgbToLin(vec3f(0.353, 0.722, 0.329)); // #5ab854 Cf Temperate
-    let dfCol = srgbToLin(vec3f(0.102, 0.533, 0.588)); // #1a8896 Df Boreal / Taiga
-    let etCol = srgbToLin(vec3f(0.541, 0.620, 0.769)); // #8a9ec4 ET Tundra
-    let efCol = srgbToLin(vec3f(0.863, 0.933, 1.000)); // #dceeff EF Polar ice cap
+    let afCol = srgbToLin(vec3f(0.039, 0.431, 0.220)); // #0a6e38 Wet tropical
+    let awCol = srgbToLin(vec3f(0.235, 0.706, 0.294)); // #3cb44b Subhumid tropical
+    let bwHot = srgbToLin(vec3f(0.878, 0.353, 0.169)); // #e05a2b Hot desert
+    let bwCld = srgbToLin(vec3f(0.831, 0.635, 0.416)); // #d4a26a Cold desert
+    let bsCol = srgbToLin(vec3f(0.910, 0.722, 0.294)); // #e8b84b Steppe / semi-arid
+    let csCol = srgbToLin(vec3f(0.761, 0.839, 0.251)); // #c2d640 Warm dry-subtropical
+    let cfCol = srgbToLin(vec3f(0.353, 0.722, 0.329)); // #5ab854 Temperate
+    let dfCol = srgbToLin(vec3f(0.102, 0.533, 0.588)); // #1a8896 Boreal / Taiga
+    let etCol = srgbToLin(vec3f(0.541, 0.620, 0.769)); // #8a9ec4 Tundra
+    let efCol = srgbToLin(vec3f(0.863, 0.933, 1.000)); // #dceeff Polar ice cap
 
     // Smoothly classify humid belts by temperature: Polar -> Tundra -> Taiga -> Temperate -> Subtropical -> Tropical.
     let tropCol = mix(awCol, afCol, smoothstep(1.35, 1.85, precip));
@@ -473,10 +473,11 @@ fn rotOctave(p: vec3f) -> vec3f {
     let cloudLit = srgbToLin(vec3f(0.92, 0.95, 0.99));
     col = mix(col, cloudLit, cloudMask * 0.84);
 
-    // Active Doppler rain & thunderstorm radar reflectivity (cyan drizzle -> green rain -> amber/magenta thunderheads)
+    // Active Doppler rain & thunderstorm radar reflectivity using live weather-atlas temperature (wBot.b; DREV-043)
     // plus pulsing electric-white lightning glint on severe convective cores & warm ochre desert dust plumes!
     let wRh = wTop.a;
-    let dustRadar = (1.0 - isWater) * smoothstep(0.52, 0.28, wRh) * smoothstep(3.4, 9.5, wSpd) * smoothstep(2.0, 12.0, tempC) * (1.0 - smoothstep(0.05, 0.25, wPrecip));
+    let wTempC = wBot.b * 90.0 - 45.0;
+    let dustRadar = (1.0 - isWater) * smoothstep(0.52, 0.28, wRh) * smoothstep(3.4, 9.5, wSpd) * smoothstep(2.0, 12.0, wTempC) * (1.0 - smoothstep(0.05, 0.25, wPrecip));
     col = mix(col, srgbToLin(vec3f(0.86, 0.50, 0.18)), dustRadar * 0.65);
 
     let rainCore = smoothstep(0.08, 0.82, wPrecip);
@@ -490,7 +491,7 @@ fn rotOctave(p: vec3f) -> vec3f {
     col = mix(col, radarCol, rainCore * 0.88);
 
     // Subtle crackling electric-white lightning shimmer inside active convective thunderstorm cores.
-    let stormCore = smoothstep(0.40, 0.78, wPrecip) * smoothstep(4.0, 16.0, tempC);
+    let stormCore = smoothstep(0.40, 0.78, wPrecip) * smoothstep(4.0, 16.0, wTempC);
     let boltSpark = pow(max(noise3(sphereN * 36.0 + vec3f(floor(u.auroraParams.w * 4.0) * 1.37)), 0.0), 6.0) * stormCore;
 
     // Fine high-aspect-ratio 11-tap dual-phase spherical LIC wind filaments (~5:1 slender streaks, zero polka dots,

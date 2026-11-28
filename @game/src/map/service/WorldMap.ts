@@ -2,7 +2,7 @@
 // single-click S² teleport, clean menu preview vs full 7-lens terrain/weather inspector, fixed-height telemetry
 // readout, central geodesic scale bar, and WebGPU globe surface lifecycle. Mode transitions are owned by index.ts.
 /// <reference types="@webgpu/types" />
-import type { Frame, GlobalStormMarker, GlobalWeatherMap, Point, WorldInfo } from "../../../contract/GameBridge";
+import type { Frame, GlobalWeatherMap, Point, WorldInfo } from "../../../contract/GameBridge";
 import { readZonedClock } from "../../calendar/fn/readClock";
 import { zonedClockAt } from "../../calendar/fn/timeZone";
 import { createClockControls } from "../../calendar/service/ClockPanel";
@@ -17,6 +17,7 @@ import {
   MaxDistance, MinDistance, normalizePoint, projectToScreen, raySphereHit, unitFromLatLon,
 } from "../fn/globeMath";
 import { waitingPilot } from "../fn/waitingPilot";
+import { sampleGlobalWeather, weatherOutlook } from "../fn/weatherReadout";
 import type { Extent, GlobeInspectorState, GlobeLensId, GlobeView } from "../type/GlobeView";
 import { buildMapChrome } from "../ui/MapChrome";
 import { createGlobeSurface, type GlobeSurface } from "./GlobeSurface";
@@ -27,6 +28,7 @@ export interface MapHost {
   clock: WorldClock;
   canEnter(): boolean;
   device(): GPUDevice | undefined;
+  milkyWayTexture?(): GPUTexture | undefined;
   onTeleport(): void;
   onFailure(): void;
 }
@@ -37,7 +39,6 @@ const ZoomPerWheelPixel = 0.0014;
 const TanHalfFov = Math.tan(GlobeFovY * 0.5);
 const ScaleStepsKm = [0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 1500, 2000];
 const MenuInspector: GlobeInspectorState = { lens: 0, showPlates: false, showGrid: false, flatLit: false };
-const Compass8 = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
 
 function formatScaleTick(km: number): string {
   return km < 1 ? `${Math.round(km * 1000)} m` : `${km}`;
@@ -78,83 +79,6 @@ function shortBiome(biome: string): string {
   if (biome === "Arid & desert") return "Desert";
   if (biome === "Temperate land") return "Temperate";
   return biome;
-}
-
-function sampleGlobalWeather(gw: GlobalWeatherMap, lat: number, lon: number) {
-  const w = gw.width;
-  const h = gw.height >> 1;
-  if (w < 1 || h < 1 || gw.data.length < w * gw.height * 4) return undefined;
-  const u = (((lon + Math.PI) / (2 * Math.PI)) % 1 + 1) % 1;
-  const v = Math.max(0, Math.min(0.9999, (Math.PI * 0.5 - lat) / Math.PI));
-  const i = Math.min(w - 1, Math.floor(u * w));
-  const j = Math.min(h - 1, Math.floor(v * h));
-  const top = (j * w + i) * 4;
-  const bot = ((j + h) * w + i) * 4;
-  const cloudPct = Math.round((gw.data[top + 0] / 255) * 100);
-  const precipNorm = gw.data[top + 1] / 255;
-  const precipMmH = precipNorm * precipNorm * 24;
-  const presHpa = Math.round(930 + (gw.data[top + 2] / 255) * 120);
-  const rhPct = Math.round((gw.data[top + 3] / 255) * 100);
-  const windE = ((gw.data[bot + 0] / 255) - 0.5) * 130;
-  const windN = ((gw.data[bot + 1] / 255) - 0.5) * 130;
-  const speed = Math.hypot(windE, windN);
-  const bearing = ((Math.atan2(windE, windN) * 180) / Math.PI + 360) % 360;
-  const dir = Compass8[Math.round(bearing / 45) % 8];
-  const system = (presHpa <= 980 || speed >= 33) ? "HURR"
-    : (precipMmH >= 14 && speed >= 18) ? "STORM"
-    : presHpa <= 998 ? "CYCL"
-    : presHpa <= 1005 ? "L"
-    : presHpa >= 1020 ? "H"
-    : "M";
-  return { cloudPct, precipMmH, presHpa, rhPct, speed, dir, system };
-}
-
-// Summarizes live local weather phenomena & potential (storms, tornados, rainbows, dust, fog) at any point on the globe.
-function weatherOutlook(
-  gw: GlobalWeatherMap,
-  dir: Point,
-  sunEcef: Point,
-  radius: number,
-  w: NonNullable<ReturnType<typeof sampleGlobalWeather>>,
-  tempC: number,
-  isOcean: boolean,
-): string {
-  const storms = gw.storms ?? [];
-  let nearest: GlobalStormMarker | undefined;
-  let nearestDistKm = 1e9;
-  for (const s of storms) {
-    const km = greatCircleKm(dir, s.center, radius);
-    if (km < s.radiusOuterKm * 1.1 && km < nearestDistKm) {
-      nearestDistKm = km;
-      nearest = s;
-    }
-  }
-  if (nearest) {
-    if (nearest.kind === 1) {
-      if (nearestDistKm < nearest.radiusMaxKm * 0.34) return "Calm Hurricane Eye";
-      if (nearestDistKm < nearest.radiusMaxKm * 1.8) return "Hurricane Eyewall · lightning";
-      return "Hurricane outer bands";
-    }
-    if (nearest.kind === 3 && nearestDistKm < nearest.radiusOuterKm * 0.92) {
-      return "Supercell · Tornado & lightning";
-    }
-  }
-  const sunElev = dir[0] * sunEcef[0] + dir[1] * sunEcef[1] + dir[2] * sunEcef[2];
-  const aridLand = !isOcean && tempC > 2 && w.rhPct < 48 && w.precipMmH < 0.3;
-  if (aridLand && w.speed >= 4.2) return w.speed >= 7.5 ? "Dust / Sandstorm (Haboob)" : "Blowing desert dust";
-  if (w.precipMmH >= 0.25 && tempC <= 0.5) return w.speed >= 10 ? "Blizzard / Snow squall" : "Snowfall";
-  if (w.precipMmH >= 5.5 && tempC > 2) return "Thunderstorm · lightning";
-  if (w.precipMmH >= 0.2 && sunElev > 0.02 && sunElev < 0.78 && w.cloudPct < 82) {
-    return "Sun shower · Rainbow likely";
-  }
-  if (w.precipMmH >= 1.8) return "Steady rain";
-  if (w.precipMmH >= 0.2) return "Light showers";
-  if (!isOcean && w.rhPct >= 84 && w.speed < 5.5 && sunElev < 0.28) return "Valley fog / mist likely";
-  if (w.presHpa <= 1004 && w.cloudPct >= 62) return "Front · rain building";
-  if (w.speed >= 12) return "Strong gale winds";
-  if (w.cloudPct >= 75) return "Overcast";
-  if (w.cloudPct >= 30) return "Partly cloudy";
-  return "Clear & calm";
 }
 
 function sunInEcef(frame: Frame): Point {
@@ -222,7 +146,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
         console.error("The globe map cannot be drawn", error);
         unusable.add(device);
         host.onFailure();
-      });
+      }, host.milkyWayTexture);
       if (world.sphere) surface.load(world.sphere);
       uploadedWeather = undefined;
       drawing = { device, surface, loadedWorld: world.sphere ? world : undefined };
@@ -277,7 +201,8 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
   }
 
   function teleportToCursor(px: number, py: number): boolean {
-    const dir = raySphereHit(view, extent, px, py);
+    const table = latest ? ensureLookup(latest.world) : undefined;
+    const dir = table ? table.pick(view, extent, px, py) : raySphereHit(view, extent, px, py);
     if (!dir) return false;
     travelSphere = dir;
     following = false;
@@ -290,7 +215,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
     if (!sphere) return;
     const table = ensureLookup(world);
     const pDir = playerUnit(frame);
-    const hitDir = cursor ? raySphereHit(view, extent, cursor[0], cursor[1]) : null;
+    const hitDir = cursor ? (table ? table.pick(view, extent, cursor[0], cursor[1]) : raySphereHit(view, extent, cursor[0], cursor[1])) : null;
     const dir = hitDir ?? pDir;
     const { lat, lon } = latLonFromUnit(dir);
     const sample = table?.sample(dir);
@@ -327,11 +252,11 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
         : "interior";
       crustTxt = `${sample.crustKm.toFixed(1)} km · ${plateNote}`;
       if (hasOcean && globalWeather) {
-        const w = sampleGlobalWeather(globalWeather, lat, lon);
+        const w = sampleGlobalWeather(globalWeather, lat, lon, sphere.radius);
         if (w) {
-          skyTxt = `${w.presHpa} hPa (${w.system}) · ${w.cloudPct}%`;
+          skyTxt = `${w.presHpa} hPa (${w.system}) · ${w.cloudPct}% · ${w.tempC.toFixed(0)}°C`;
           windTxt = `${Math.round(w.speed)} m/s ${w.dir} · ${w.precipMmH >= 0.15 ? `${w.precipMmH.toFixed(1)} mm/h` : `${w.rhPct}% RH`}`;
-          outlookTxt = weatherOutlook(globalWeather, dir, sunInEcef(frame), sphere.radius, w, sample.tempC, sample.isOcean);
+          outlookTxt = weatherOutlook(globalWeather, dir, sunInEcef(frame), sphere.radius, w, w.tempC, sample.isOcean);
         }
       }
       surfTxt = shortBiome(sample.biome);
@@ -556,8 +481,10 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
         }
       }
 
+      const table = ensureLookup(world);
       const pDir = playerUnit(frame);
-      const marker = projectToScreen(view, extent, pDir);
+      const pRad = table?.surfaceRadius(pDir) ?? 1;
+      const marker = projectToScreen(view, extent, pDir, pRad);
       chrome.player.style.visibility = marker.visible ? "visible" : "hidden";
       if (marker.visible) {
         let heading = -yaw;
@@ -569,7 +496,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
             pDir[1] + (-south[1] * cy - east[1] * sy) * 0.02,
             pDir[2] + (-south[2] * cy - east[2] * sy) * 0.02,
           ]);
-          const tip = projectToScreen(view, extent, ahead);
+          const tip = projectToScreen(view, extent, ahead, table?.surfaceRadius(ahead) ?? pRad);
           if (Math.hypot(tip.x - marker.x, tip.y - marker.y) > 0.25) {
             heading = Math.atan2(tip.x - marker.x, -(tip.y - marker.y));
           }
@@ -595,7 +522,7 @@ export function createWorldMap(root: HTMLElement, host: MapHost) {
         for (let i = 0; i < active.length; i++) {
           const s = active[i];
           const el = stormPins.children[i] as HTMLElement;
-          const proj = projectToScreen(view, extent, s.center);
+          const proj = projectToScreen(view, extent, s.center, table?.surfaceRadius(s.center) ?? 1);
           if (!proj.visible) {
             el.style.visibility = "hidden";
             continue;

@@ -170,6 +170,7 @@ function compose() {
     clock,
     canEnter: () => enterable && !broken,
     device: () => scene.device,
+    milkyWayTexture: () => scene.milkyWayTexture?.(),
     onTeleport: () => applyMode("play"),
     onFailure: () => {
       if (uiMode === "map") applyMode("play");

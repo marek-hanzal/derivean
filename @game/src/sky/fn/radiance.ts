@@ -162,7 +162,7 @@ export function sampleSkyLut(sky: SkyNodes, direction: Node<"vec3">) {
 }
 
 // The scene's background: physical Rayleigh/Mie/Ozone sky, moonlit sky dome, orbital atmospheric limb,
-// 8K starless NASA/GSFC SVS #4851 (ESA Gaia DR2) Milky Way rotated by S2 sidereal rotation & axial precession,
+// 8K NASA/GSFC SVS #4851 (ESA Gaia DR2, bright Hipparcos/Tycho foreground stars omitted) Milky Way rotated by S2 sidereal rotation & axial precession,
 // and the refracted 0.53° Solar disc.
 export function skyBackground(sky: SkyNodes, milkyWay?: Texture) {
   const direction = positionWorldDirection.normalize();

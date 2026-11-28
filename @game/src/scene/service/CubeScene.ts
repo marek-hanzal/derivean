@@ -1,7 +1,8 @@
-import { AgXToneMapping, PerspectiveCamera, Scene, WebGPURenderer } from "three/webgpu";
+import { AgXToneMapping, PerspectiveCamera, Scene, type Texture, WebGPURenderer } from "three/webgpu";
 import type { BrushShape, Frame, Point, WorldInfo } from "../../../contract/GameBridge";
 import type { WeatherSought } from "../../clouds/fn/findWeather";
 import { Exposure } from "../../sky/constant/air";
+import { getMilkyWayTexture } from "../../sky/fn/skyAssets";
 import type { WorldView } from "../type/WorldView";
 import { createCubeStage } from "./CubeStage";
 
@@ -73,6 +74,13 @@ export function createCubeScene(canvas: HTMLCanvasElement, failed: (error: unkno
   return {
     get backend() { return backend; },
     get device() { return backend === "WebGPU" ? (renderer.backend as unknown as { device: GPUDevice }).device : undefined; },
+    milkyWayTexture() {
+      if (backend !== "WebGPU") return undefined;
+      const mw = getMilkyWayTexture().texture;
+      const entry = (renderer.backend as unknown as { get?: (t: Texture) => { texture?: GPUTexture } }).get?.(mw);
+      const tex = entry?.texture;
+      return tex && tex.width > 1 ? tex : undefined;
+    },
     load(world: WorldInfo) {
       stage?.dispose();
       stage = createCubeStage(scene, camera, world);

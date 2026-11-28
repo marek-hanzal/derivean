@@ -1,4 +1,4 @@
-// Cohesive WebGPU 3D globe map surface (~318 lines): owns the canvas swapchain, ESO Milky Way texture upload,
+// Cohesive WebGPU 3D globe map surface (~380 lines): owns the canvas swapchain, shared Milky Way binding,
 // instanced BSC5 star/planet buffer, icosahedral planet mesh buffer with terrain diagnostics, and three-pass orbital frame render.
 /// <reference types="@webgpu/types" />
 import type { CelestialFrame, GlobalWeatherMap, Point, SphereWorldInfo } from "../../../contract/GameBridge";
@@ -13,9 +13,14 @@ const TanHalfFov = Math.tan(GlobeFovY * 0.5);
 const PlanetCount = 7;
 
 // WebGPU renderer for the interactive 3D planet globe map on its own canvas using the scene's GPUDevice.
-// Draws the 8K starless NASA/GSFC SVS #4851 (ESA Gaia DR2) Milky Way + 9,096 Yale BSC5 J2000 stars + 7 Standish planets
-// rotated to the live S2 epoch behind the smooth-shaded icosahedral planet mesh.
-export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice, failed: (error: unknown) => void) {
+// Draws the 8K NASA/GSFC SVS #4851 (ESA Gaia DR2, bright foreground Hipparcos/Tycho stars omitted) Milky Way +
+// 9,096 Yale BSC5 J2000 stars + 7 Standish planets rotated to the live S2 epoch behind the icosahedral planet mesh.
+export function createGlobeSurface(
+  canvas: HTMLCanvasElement,
+  device: GPUDevice,
+  failed: (error: unknown) => void,
+  sharedMilkyWay?: () => GPUTexture | undefined,
+) {
   const context = canvas.getContext("webgpu");
   if (!context) throw new Error("The globe map needs a WebGPU canvas");
   const format = navigator.gpu.getPreferredCanvasFormat();
@@ -165,10 +170,16 @@ export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice,
   });
   let globeBindGroup = makeGlobeBind(weatherTex);
 
-  // Milky Way texture (starts as 1x1 black placeholder, upgraded asynchronously when NASA JPEG decodes).
+  // Milky Way texture: reuses Three.js's already-uploaded 8K rgba8unorm-srgb GPUTexture on the shared GPUDevice
+  // (avoiding a duplicate 128 MiB upload; DREV-023), falling back to a 1x1 black placeholder until ready.
   const mwSampler = device.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat", addressModeV: "clamp-to-edge" });
-  let mwTexture = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  device.queue.writeTexture({ texture: mwTexture }, new Uint8Array([0, 0, 0, 255]), { bytesPerRow: 4 }, [1, 1]);
+  let mwOwned: GPUTexture | undefined = device.createTexture({
+    size: [1, 1],
+    format: "rgba8unorm-srgb",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  device.queue.writeTexture({ texture: mwOwned }, new Uint8Array([0, 0, 0, 255]), { bytesPerRow: 4 }, [1, 1]);
+  let mwBound: GPUTexture = mwOwned;
   const makeSpaceBind = (tex: GPUTexture) => device.createBindGroup({
     layout: spaceLayout,
     entries: [
@@ -177,21 +188,23 @@ export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice,
       { binding: 2, resource: mwSampler },
     ],
   });
-  let spaceBindGroup = makeSpaceBind(mwTexture);
+  let spaceBindGroup = makeSpaceBind(mwBound);
 
-  void getMilkyWayTexture().ready.then((img) => {
-    if (!img || disposed || broken) return;
-    const nextTex = device.createTexture({
-      size: [img.naturalWidth, img.naturalHeight],
-      format: "rgba8unorm",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+  if (!sharedMilkyWay) {
+    void getMilkyWayTexture().ready.then((img) => {
+      if (!img || disposed || broken) return;
+      const nextTex = device.createTexture({
+        size: [img.naturalWidth, img.naturalHeight],
+        format: "rgba8unorm-srgb",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      device.queue.copyExternalImageToTexture({ source: img }, { texture: nextTex }, [img.naturalWidth, img.naturalHeight]);
+      mwOwned?.destroy();
+      mwOwned = nextTex;
+      mwBound = nextTex;
+      spaceBindGroup = makeSpaceBind(mwBound);
     });
-    device.queue.copyExternalImageToTexture({ source: img }, { texture: nextTex }, [img.naturalWidth, img.naturalHeight]);
-    const oldTex = mwTexture;
-    mwTexture = nextTex;
-    spaceBindGroup = makeSpaceBind(mwTexture);
-    oldTex.destroy();
-  });
+  }
 
   let mesh: { vertices: GPUBuffer; indices: GPUBuffer; indexCount: number; radius: number; seaLevel: number } | undefined;
   let depth: { texture: GPUTexture; view: GPUTextureView; width: number; height: number } | undefined;
@@ -330,6 +343,14 @@ export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice,
         device.queue.writeBuffer(starBuffer, cat.count * 8 * 4, planetSlice);
       }
 
+      const sharedMw = sharedMilkyWay?.();
+      if (sharedMw && sharedMw !== mwBound && sharedMw.width > 1) {
+        mwBound = sharedMw;
+        spaceBindGroup = makeSpaceBind(mwBound);
+        mwOwned?.destroy();
+        mwOwned = undefined;
+      }
+
       const encoder = device.createCommandEncoder({ label: "globe-map" });
       const pass = encoder.beginRenderPass({
         colorAttachments: [{ view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [0.005, 0.008, 0.014, 1] }],
@@ -358,7 +379,8 @@ export function createGlobeSurface(canvas: HTMLCanvasElement, device: GPUDevice,
       depth?.texture.destroy();
       depth = undefined;
       starBuffer.destroy();
-      mwTexture.destroy();
+      mwOwned?.destroy();
+      mwOwned = undefined;
       weatherTex.destroy();
       uniformBuffer.destroy();
       context.unconfigure();

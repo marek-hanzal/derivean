@@ -46,8 +46,8 @@ export const GlobeLenses: readonly GlobeLensSpec[] = [
   {
     id: 4,
     key: "5",
-    label: "Climate Zones",
-    hint: "Köppen climate belts (Tropical, Desert, Steppe, Subtropical, Temperate, Taiga, Polar) + 0°C & ±23.5°/±66.5° lines",
+    label: "Climate Belts",
+    hint: "Annual climate belts (Tropical, Desert, Steppe, Subtropical, Temperate, Taiga, Polar) + 0°C & ±23.5°/±66.5° lines",
     gradient: "linear-gradient(90deg, #0a6e38 0%, #3cb44b 15%, #e05a2b 32%, #e8b84b 46%, #c2d640 58%, #5ab854 70%, #1a8896 82%, #8a9ec4 91%, #dceeff 100%)",
     ticks: ["Tropical / Desert", "Temperate", "Taiga / Polar"],
   },
