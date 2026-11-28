@@ -423,6 +423,56 @@ void checkSphereWorld() {
                "sub-sill overflow jump conserves volume exactly and keeps isolated basin dry", jumpErr, sillPlanet.seaLevel);
     }
 
+    // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.
+    {
+        SphereWorld hourly = world;
+        SphereWorld jumped = world;
+        const double tStart = world.instant.seconds;
+        for (int h = 1; h <= 96; ++h) advanceSphereWorld(hourly, tStart + double(h) * 3600.0);
+        const double target = tStart + 96.0 * 3600.0;
+        advanceSphereWorld(jumped, target);
+        const double firstLag = target - jumped.air.timeSeconds;
+        expect(firstLag > 3600.0, "large +96h jump reports genuine intermediate remaining lag", firstLag);
+        int iters = 1;
+        while (target - jumped.air.timeSeconds >= 900.0 && iters < 64) {
+            advanceSphereWorld(jumped, target);
+            ++iters;
+        }
+        expect(std::abs(jumped.air.timeSeconds - hourly.air.timeSeconds) < 1e-6,
+               "caught-up +96h jump finishes at exact target time", jumped.air.timeSeconds - hourly.air.timeSeconds);
+        double maxTDiff = 0.0, maxCDiff = 0.0;
+        for (size_t i = 0; i < hourly.air.temperature.size(); ++i) {
+            maxTDiff = std::max(maxTDiff, std::abs(hourly.air.temperature[i] - jumped.air.temperature[i]));
+            maxCDiff = std::max(maxCDiff, std::abs(hourly.air.cloudCover[i] - jumped.air.cloudCover[i]));
+        }
+        expect(maxTDiff < 1e-12 && maxCDiff < 1e-12,
+               "caught-up +96h jump matches 96 x +1h temperature and cloud cover bit-for-bit", maxTDiff, maxCDiff);
+    }
+
+    // DREV-017: deterministic supercell tornado trajectory & cyclonic tangential wind sign across cardinal directions.
+    {
+        StormCell sc{};
+        sc.kind = StormKind::Supercell;
+        sc.center = normalized(Vec3{0.6, 0.4, 0.7});
+        sc.radiusMax = 35000.0;
+        sc.radiusOuter = 120000.0;
+        sc.intensity = 0.9;
+        sc.seed = 0x123456789ABCDEFULL;
+        const SupercellTornado a = sampleSupercellTornado(sc, 100.0);
+        const SupercellTornado b = sampleSupercellTornado(sc, 100.0);
+        expect(a.active && length(a.unitPos - b.unitPos) == 0.0 && a.radius == b.radius,
+               "sampleSupercellTornado is pure and observer-independent");
+        // NH (spin=+1): player East of center (inward rx=-1, rz=0) must be pushed North (tz=-1, CCW).
+        const auto [eTx, eTz] = cyclonicTangentLocal(-1.0, 0.0, 1.0);
+        const auto [nTx, nTz] = cyclonicTangentLocal(0.0, 1.0, 1.0);
+        const auto [wTx, wTz] = cyclonicTangentLocal(1.0, 0.0, 1.0);
+        const auto [sTx, sTz] = cyclonicTangentLocal(0.0, -1.0, 1.0);
+        expect(eTx == 0.0 && eTz == -1.0 && nTx == -1.0 && nTz == 0.0 && wTx == 0.0 && wTz == 1.0 && sTx == 1.0 && sTz == 0.0,
+               "NH cyclonic tangent matches CCW swirl across all 4 cardinal directions");
+        const auto [seTx, seTz] = cyclonicTangentLocal(-1.0, 0.0, -1.0);
+        expect(seTx == 0.0 && seTz == 1.0, "SH cyclonic tangent mirrors CW swirl");
+    }
+
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!
     constexpr int side = 8;
     const double step = 0.5;

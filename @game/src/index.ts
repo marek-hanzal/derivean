@@ -344,7 +344,7 @@ async function boot() {
       cloudGpuMs: scene.cloudCost(), map: map.describe(), backend: scene.backend,
       drawMs: scene.timings(), haze: hazeRecord(scene.air()),
     }),
-    survey: (x, z) => dataLevels(window.derivean, x, z),
+    survey: (frame) => dataLevels(frame),
     bench: (frames, batches) => scene.bench(frames, batches),
   }));
   session.start(plan.world);

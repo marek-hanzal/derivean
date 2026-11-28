@@ -1,4 +1,5 @@
 #include "game/type/Player.hpp"
+#include "sphere/fn/StormSystems.hpp"
 #include "water/fn/Waves.hpp"
 
 #include <algorithm>
@@ -181,10 +182,9 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
                 const double invD = 1.0 / dist;
                 const double rx = dx * invD;
                 const double rz = dz * invD;
-                // Cyclonic tangent matching visual funnel spin (-ang in +X=East, +Z=South).
+                // Cyclonic tangent matching StormSystems.cpp & TornadoVault visuals (+X=East, +Z=South; DREV-017).
                 const double spin = st.vorticity >= 0.0 ? 1.0 : -1.0;
-                const double tx = spin * rz;
-                const double tz = -spin * rx;
+                const auto [tx, tz] = sim::cyclonicTangentLocal(rx, rz, spin);
                 const double suction = pullProfile * 15.0 * (dist > rWall * 0.45 ? 1.0 : 0.25);
                 const double tangential = std::min(1.0, swirlProfile * 1.35) * rNorm * torGround * 22.0;
                 driftX += rx * suction + tx * tangential;

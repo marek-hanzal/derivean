@@ -25,6 +25,7 @@ struct SphereTerrainColumn {
     double valley{};   // 0..1 fluvial valley floor index
     double ridge{};    // 0..1 sharp crest / alpine arête index
     bool oceanConnected{true}; // false inside landlocked continental interiors (dry sub-0 basins & canyons)
+    double temperatureK{288.15}; // local annual mean temperature (K) at ground elevation (DREV-032)
 };
 
 // Unified snow cover fraction [0..1] shared identically by SphereQuery (3D terrain cover & Snow/Ice),
@@ -34,9 +35,10 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
 
-// Advances the astronomical clock, continuous planetary physics and spectral atmosphere to `calendarSeconds`.
+// Advances the astronomical clock, continuous planetary physics and spectral atmosphere toward `calendarSeconds`.
+// Integrates up to `maxAirSteps` canonical hourly steps per call without discarding remaining lag (DREV-013).
 // Returns true if a geological surface step updated planet elevation / sea level.
-bool advanceSphereWorld(SphereWorld& world, double calendarSeconds);
+bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps = 8);
 
 // Picks a habitable coastal/land spawn direction on S² for a given seed.
 Vec3 findSphereSpawn(const SphereWorld& world);
@@ -48,6 +50,9 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir, double altitude);
+
+// Underlying solid bedrock material beneath surface cover for charts/stratigraphy (never Air or soil cover; DREV-032).
+Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir);
 
 // Pure 3D ECEF query: answers geology, material (incl. ocean Water), wind, temperature, pressure,
 // humidity, precipitation, dust/chemistry, gravity and Sun/Moon at any 3D point `ecefPos` (m from centre).

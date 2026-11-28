@@ -9,6 +9,7 @@
 #include "astronomy/fn/Tide.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/StormSystems.hpp"
 #include "water/fn/Waves.hpp"
 
 #include <algorithm>
@@ -158,6 +159,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const double localCover = game.mesoValid ? game.mesoCloudCover : sample.cloudCover;
     const double tempC = sample.temperature - 273.15;
     const double snowPack = tempC < 0.0 ? std::min(120.0, precipMmH * 12.0 + (sample.surface == Material::Snow ? 40.0 : 0.0)) : 0.0;
+    const double rawLag = std::max(0.0, game.calendar.seconds - sw.air.timeSeconds);
+    const double weatherLag = rawLag >= 900.0 ? rawLag : 0.0;
     frame.weather = {
         tempC,
         localRainMmH,
@@ -168,7 +171,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         sample.humidity,
         sample.pressure,
         snowPack,
-        0.0,
+        weatherLag,
     };
 
     const double eyeAlt = sim::length(ecefEye) - sim::PlanetRadius;
@@ -342,110 +345,30 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     // Convective electrical lightning requires actual storm cloud overhead (never lightning from clear starry skies!).
     const double stormDeck = std::clamp((std::max(localCover, sample.cloudCover) - 0.28) / 0.42, 0.0, 1.0);
 
-    // Persistent, continuous S² Supercell tornado lifecycle (NO periodic grid-cell teleports!):
-    // Wall cloud lowers -> condensation funnel descends to touchdown -> mature EF-3..EF-5 continuous ground track ->
-    // sinuous rope-out thinning & upward retraction -> brief calm before next mesocyclone cycle.
-    const auto smooth01 = [](double a, double b, double x) {
-        const double t = std::clamp((x - a) / std::max(b - a, 1e-9), 0.0, 1.0);
-        return t * t * (3.0 - 2.0 * t);
-    };
-    auto& tor = game.tornado;
-    const double tStorm = game.calendar.seconds;
-    const bool supercellSupport = nearest && nearest->kind == sim::StormKind::Supercell && bestRatio < 1.0 && nearest->intensity > 0.25 && stormDeck > 0.15;
-    const double targetSupport = supercellSupport
-        ? std::clamp((1.0 - bestRatio) / 0.55, 0.0, 1.0) * std::clamp((nearest->intensity - 0.22) / 0.48, 0.0, 1.0) * stormDeck
-        : 0.0;
-
-    if (tor.active) {
-        const double rawDt = tStorm - tor.lastSec;
-        if (rawDt < -1.0 || rawDt > 1800.0) {
-            // Large calendar jump (+1 day / +1 season): retire cleanly so a fresh cycle can form.
-            tor.active = false;
-            tor.envelope = 0.0;
-            tor.pauseUntilSec = tStorm;
+    // Observer-independent deterministic S² supercell tornado projection (DREV-017):
+    // Sample every active supercell in simulation space and project the nearest funnel within 19.5 km view range.
+    double bestTorDist = 19500.0;
+    sim::SupercellTornado bestTor{};
+    for (const auto& sc : sw.air.storms) {
+        if (sc.kind != sim::StormKind::Supercell) continue;
+        const sim::SupercellTornado cand = sim::sampleSupercellTornado(sc, game.calendar.seconds);
+        if (!cand.active) continue;
+        const double torDist = std::acos(std::clamp(sim::dot(uEye, cand.unitPos), -1.0, 1.0)) * sim::PlanetRadius;
+        if (torDist < bestTorDist) {
+            bestTorDist = torDist;
+            bestTor = cand;
         }
     }
-
-    if (!tor.active && supercellSupport && targetSupport > 0.18 && tStorm >= tor.pauseUntilSec) {
-        const uint64_t h = (nearest->seed * 6364136223846793005ULL + uint64_t(tor.cycle) * 1442695040888963407ULL + 0x9e3779b97f4a7c15ULL);
-        const double az = double(h & 1023ULL) * (6.2831853 / 1024.0);
-        const double driftAng = double((h >> 10) & 1023ULL) * (6.2831853 / 1024.0);
-        const double spawnDist = 720.0 + double((h >> 20) & 511ULL) * 1.4; // 720..1435 m from player
-        const sim::Vec3 refAxis = std::abs(uEye.z) < 0.9 ? sim::Vec3{0.0, 0.0, 1.0} : sim::Vec3{1.0, 0.0, 0.0};
-        const sim::Vec3 pEast = sim::normalized(sim::cross(refAxis, uEye));
-        const sim::Vec3 pNorth = sim::cross(uEye, pEast);
-        const sim::Vec3 offset = pEast * (std::cos(az) * spawnDist) + pNorth * (std::sin(az) * spawnDist);
-        tor.unitPos = sim::normalized(uEye * sim::PlanetRadius + offset);
-        tor.velDir = sim::normalized(pEast * std::cos(driftAng) + pNorth * std::sin(driftAng));
-        tor.driftSpeed = 5.5 + double((h >> 29) & 63ULL) * 0.09; // 5.5..11.2 m/s
-        tor.birthSec = tStorm;
-        tor.durationSec = 180.0 + double((h >> 35) & 127ULL) * 1.4; // 3..6 minutes continuous lifetime
-        tor.lastSec = tStorm;
-        tor.stormSeed = nearest->seed;
-        tor.peakRadius = 17.0 + double((h >> 42) & 31ULL) * 0.55;
-        tor.envelope = 0.05;
-        tor.touchdown = 0.0;
-        tor.ropeOut = 0.0;
-        tor.spinSign = nearest->center.z >= 0.0 ? 1.0 : -1.0;
-        tor.active = true;
-    }
-
-    if (tor.active) {
-        const double dtSec = std::clamp(tStorm - tor.lastSec, 0.0, 120.0);
-        tor.lastSec = tStorm;
-        // Continuous smooth advection across S² with subtle organic meandering (zero grid-cell snapping!).
-        if (dtSec > 0.0) {
-            const sim::Vec3 tRight = sim::normalized(sim::cross(tor.velDir, tor.unitPos));
-            const double steer = std::sin((tStorm - tor.birthSec) * 0.055 + double(tor.cycle) * 1.7) * 0.012 * dtSec;
-            tor.velDir = sim::normalized(tor.velDir + tRight * steer);
-            // Keep velDir strictly tangent to S² at the updated position.
-            tor.unitPos = sim::normalized(tor.unitPos + tor.velDir * (tor.driftSpeed * dtSec / sim::PlanetRadius));
-            tor.velDir = sim::normalized(tor.velDir - tor.unitPos * sim::dot(tor.velDir, tor.unitPos));
-        }
-
-        const double u = (tStorm - tor.birthSec) / std::max(tor.durationSec, 30.0);
-        const double torDist = std::acos(std::clamp(sim::dot(uEye, tor.unitPos), -1.0, 1.0)) * sim::PlanetRadius;
-        const bool losingSupport = !supercellSupport || targetSupport < 0.08 || torDist > 15000.0;
-
-        // Smooth envelope easing prevents abrupt 1-frame pop-outs when storm intensity fluctuates.
-        const double envTarget = losingSupport ? 0.0 : std::max(0.35, targetSupport);
-        const double envStep = std::max(dtSec, 1.0 / 60.0) / (losingSupport ? 16.0 : 8.0);
-        if (tor.envelope < envTarget) tor.envelope = std::min(envTarget, tor.envelope + envStep);
-        else tor.envelope = std::max(envTarget, tor.envelope - envStep);
-
-        // 3-stage visible lifecycle: genesis (0..0.22) -> mature wedge (0.22..0.75) -> rope-out death (0.75..1.00).
-        const double genesisWall = smooth01(0.0, 0.14, u);
-        const double genesisDrop = smooth01(0.04, 0.22, u);
-        const double deathRope = smooth01(0.75, 0.98, u);
-        const double deathRetract = smooth01(0.82, 0.97, u);
-        const double deathWall = 1.0 - smooth01(0.86, 1.00, u);
-        // If support is lost early, transition gracefully into rope-out dissipation instead of vanishing.
-        const double earlyRope = losingSupport ? (1.0 - tor.envelope) : 0.0;
-        const double rope = std::clamp(std::max(deathRope, earlyRope), 0.0, 1.0);
-        const double drop = std::clamp(genesisDrop * (1.0 - deathRetract) * (1.0 - 0.85 * earlyRope), 0.0, 1.0);
-        const double wallStrength = std::clamp(genesisWall * deathWall * tor.envelope, 0.0, 1.0);
-
-        tor.touchdown = drop;
-        tor.ropeOut = rope;
-
-        if (u >= 1.0 || torDist > 19500.0 || (losingSupport && tor.envelope <= 0.008)) {
-            tor.active = false;
-            tor.envelope = 0.0;
-            tor.touchdown = 0.0;
-            tor.ropeOut = 0.0;
-            ++tor.cycle;
-            tor.pauseUntilSec = tStorm + 25.0; // brief ~25 s breather before next funnel forms
-        } else {
-            const sim::SphereTerrainColumn tCol = sim::sampleSphereTerrain(game.nature.sphere.planet, tor.unitPos);
-            const double tFloor = tCol.oceanConnected ? std::max(tCol.ground, tCol.seaLevel) : tCol.ground;
-            const sim::Vec3 localTor = sim::ecefToLocal(game.anchor, tor.unitPos * (sim::PlanetRadius + tFloor));
-            sf.tornadoStrength = wallStrength;
-            sf.tornadoPos = {localTor.x, localTor.y, localTor.z};
-            sf.tornadoRadius = tor.peakRadius * (0.45 + 0.55 * drop) * (1.0 - 0.60 * rope);
-            sf.tornadoTouchdown = drop;
-            sf.tornadoRopeOut = rope;
-            if (sf.vorticity == 0.0) sf.vorticity = tor.spinSign * 0.001;
-        }
+    if (bestTor.active) {
+        const sim::SphereTerrainColumn tCol = sim::sampleSphereTerrain(game.nature.sphere.planet, bestTor.unitPos);
+        const double tFloor = tCol.oceanConnected ? std::max(tCol.ground, tCol.seaLevel) : tCol.ground;
+        const sim::Vec3 localTor = sim::ecefToLocal(game.anchor, bestTor.unitPos * (sim::PlanetRadius + tFloor));
+        sf.tornadoStrength = bestTor.strength;
+        sf.tornadoPos = {localTor.x, localTor.y, localTor.z};
+        sf.tornadoRadius = bestTor.radius;
+        sf.tornadoTouchdown = bestTor.touchdown;
+        sf.tornadoRopeOut = bestTor.ropeOut;
+        if (sf.vorticity == 0.0) sf.vorticity = bestTor.spinSign * 0.001;
     }
 
     // Strong gales outside named hurricanes (never inside a calm hurricane eye!) still impart gust feel.

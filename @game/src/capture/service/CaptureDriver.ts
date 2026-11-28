@@ -33,8 +33,8 @@ export interface CaptureHost {
   measure(lap: boolean): Record<string, unknown>;
   // GPU time of a frame with the clouds shown and hidden, drawn back to back.
   bench(frames: number, batches?: number): Promise<unknown>;
-  // How much of the ground round a point the simulation holds at each level of detail, as shares.
-  survey(x: number, z: number): Promise<Record<string, number>>;
+  // Authoritative streaming readiness snapshot for the shot record (DREV-032).
+  survey(frame: Frame): Record<string, unknown> | Promise<Record<string, unknown>>;
 }
 
 type Phase = "time" | "place" | "ground" | "settle" | "cruise" | "brush" | "turn" | "save";
@@ -107,7 +107,7 @@ export function createCaptureDriver(bridge: CaptureBridge, plan: CapturePlan, ho
       visibleChunks: frame.visibleChunks, ...notes, ...extra,
     };
     void (async () => {
-      const dataLevels = await host.survey(frame.eye[0], frame.eye[2]);
+      const dataLevels = await host.survey(frame);
       for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
       await bridge.shot(current.name, { ...record, dataLevels });
       if (current.bench) await bridge.shot(`${current.name}-bench`, await host.bench(current.bench.frames, current.bench.batches));

@@ -68,9 +68,13 @@ test("a chart is promised at once and read while the session goes on advancing",
   await promise;
   assert.ok(promised < read / 3, `the call returned after ${promised} ms of the ${read} ms the chart took: it must not read it`);
   wellFormed(chart, request);
-  assert.ok(chart.level.every((level) => level === 4), "sphere charts sample continuous 3D sphere ground");
-  assert.ok(chart.waters.every((kind, pixel) => (kind === 1) === (chart.ground[pixel] < info.seaLevel)), "the planet is sea exactly below sea level");
-  assert.ok(chart.water.every((level) => Number.isNaN(level) || Math.abs(level - info.seaLevel) < 0.01), "the planet's only water is the sea");
+  const expectedFinest = chart.pitch <= 1 ? 4 : chart.pitch <= 16 ? 3 : chart.pitch <= 256 ? 2 : chart.pitch <= 4096 ? 1 : 0;
+  assert.equal(chart.finest, expectedFinest, "chart.finest matches pixel pitch");
+  assert.ok(chart.level.every((level) => level === chart.finest), "chart.level matches pitch-derived detail level");
+  assert.ok(chart.waters.every((kind, pixel) => kind !== 1 || chart.ground[pixel] < info.seaLevel), "sea only exists below sea level (dry sub-sea basins stay dry)");
+  assert.ok(chart.water.every((level) => Number.isNaN(level) || Math.abs(level - info.seaLevel) < 0.01), "ocean water matches seaLevel");
+  const coverNames = new Set(["Air", "Soil", "Moss", "Snow", "Ice"]);
+  assert.ok(chart.bedrock.every((m) => !coverNames.has(info.materials[m]?.name)), "chart.bedrock reports underlying rock, not surface cover");
   planet = chart;
 });
 

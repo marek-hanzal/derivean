@@ -4,7 +4,20 @@
 #include "sphere/type/SpherePlanet.hpp"
 #include "sphere/type/StormCell.hpp"
 
+#include <utility>
+
 namespace derivean::sim {
+
+// Observer-independent deterministic tornado state anchored strictly to its parent supercell on S² (DREV-017).
+struct SupercellTornado {
+    bool active{};
+    Vec3 unitPos{};
+    double strength{};
+    double radius{};
+    double touchdown{};
+    double ropeOut{};
+    double spinSign{1.0};
+};
 
 // Seeds initial active global hurricanes, extratropical comma cyclones, and severe continental supercells
 // directly from the planet's live ocean temperature, land mask, and baroclinic storm tracks.
@@ -17,5 +30,14 @@ void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt);
 // Evaluates exact analytic Holland hurricane vortex + spiral rainbands + pinhole eye, extratropical comma head
 // + cold front + dry slot, and supercell mesocyclone + downwind anvil at any unit ECEF direction `u`.
 StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u);
+
+// Pure deterministic supercell tornado lifecycle & ground track on S² (independent of observer position/path; DREV-017).
+SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds);
+
+// Cyclonic horizontal tangent vector in local (+X = East, +Z = South) given inward radial unit (rx, rz)
+// and hemisphere spinSign (+1 = NH CCW, -1 = SH CW; matches StormSystems wind & TornadoVault visuals; DREV-017).
+inline std::pair<double, double> cyclonicTangentLocal(double rxInward, double rzInward, double spinSign) {
+    return {-spinSign * rzInward, spinSign * rxInward};
+}
 
 } // namespace derivean::sim

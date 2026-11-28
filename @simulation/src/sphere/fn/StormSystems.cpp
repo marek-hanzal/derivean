@@ -1,4 +1,4 @@
-// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~339 lines).
+// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~395 lines).
 #include "sphere/fn/StormSystems.hpp"
 
 #include "core/fn/Noise.hpp"
@@ -333,6 +333,57 @@ StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u) {
         out.cloudTarget = std::clamp(cloudNum / cloudDen, 0.0, 1.0);
         out.cloudWeight = std::clamp(cloudDen, 0.0, 0.98);
     }
+    return out;
+}
+
+SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds) {
+    SupercellTornado out{};
+    if (sc.kind != StormKind::Supercell || sc.intensity <= 0.25) return out;
+
+    const uint64_t baseH = splitMix64(sc.seed ^ 0x544F524E41444FULL);
+    const double cyclePeriod = 260.0 + double((baseH >> 12) & 127ULL) * 1.5; // 260..450 s mesocyclone cycle
+    const double activeDur = cyclePeriod * 0.85;
+    const int64_t cycleIdx = int64_t(std::floor(timeSeconds / cyclePeriod));
+    const double cyclePhase = timeSeconds - double(cycleIdx) * cyclePeriod;
+    const double u = cyclePhase / std::max(activeDur, 30.0);
+    if (u < 0.0 || u >= 1.0) return out;
+
+    const uint64_t h = splitMix64(sc.seed ^ (uint64_t(cycleIdx) * 0x9E3779B97F4A7C15ULL + 0xBF58476D1CE4E5B9ULL));
+    const double az = double(h & 1023ULL) * (2.0 * std::numbers::pi / 1024.0);
+    const double offsetFrac = 0.05 + 0.22 * (double((h >> 10) & 511ULL) / 511.0);
+    const double offsetM = std::min(sc.radiusMax * offsetFrac, 22000.0);
+    const double driftAng = sc.frontAngle + (double((h >> 19) & 511ULL) / 511.0 - 0.5) * 0.75;
+    const double driftSpeed = 6.0 + double((h >> 28) & 63ULL) * 0.08;
+    const double peakRadius = 18.0 + double((h >> 34) & 31ULL) * 0.55;
+
+    const SurfaceFrame frame = geographicFrame(sc.center);
+    const Vec3 driftDir = frame.first * std::cos(driftAng) + frame.second * std::sin(driftAng);
+    const Vec3 rightDir = frame.first * (-std::sin(driftAng)) + frame.second * std::cos(driftAng);
+    const double alongM = driftSpeed * cyclePhase;
+    const double meanderM = std::sin(cyclePhase * 0.045 + double(cycleIdx) * 1.7) * 95.0;
+    const Vec3 tangentM = frame.first * (std::cos(az) * offsetM)
+                        + frame.second * (std::sin(az) * offsetM)
+                        + driftDir * alongM
+                        + rightDir * meanderM;
+
+    const double genesisWall = smoothstep(0.0, 0.14, u);
+    const double genesisDrop = smoothstep(0.04, 0.22, u);
+    const double deathRope = smoothstep(0.75, 0.98, u);
+    const double deathRetract = smoothstep(0.82, 0.97, u);
+    const double deathWall = 1.0 - smoothstep(0.86, 1.00, u);
+    const double stormScale = std::clamp((sc.intensity - 0.22) / 0.48, 0.0, 1.0);
+    const double touchdown = std::clamp(genesisDrop * (1.0 - deathRetract), 0.0, 1.0);
+    const double ropeOut = std::clamp(deathRope, 0.0, 1.0);
+    const double strength = std::clamp(genesisWall * deathWall * stormScale, 0.0, 1.0);
+    if (strength <= 0.008) return out;
+
+    out.active = true;
+    out.unitPos = normalized(sc.center * PlanetRadius + tangentM);
+    out.strength = strength;
+    out.touchdown = touchdown;
+    out.ropeOut = ropeOut;
+    out.radius = peakRadius * (0.45 + 0.55 * touchdown) * (1.0 - 0.60 * ropeOut);
+    out.spinSign = sc.center.z >= 0.0 ? 1.0 : -1.0;
     return out;
 }
 

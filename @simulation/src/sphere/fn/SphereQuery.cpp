@@ -192,7 +192,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     }
 
     return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
-            orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge, oceanConnected};
+            orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge, oceanConnected, localTemp};
 }
 
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
@@ -205,6 +205,17 @@ Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& co
     const double caveFloor = col.oceanConnected ? col.seaLevel : -1e5;
     return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
                           col.strataWarp, u, depth, altitude, caveFloor, true, coastalCliff);
+}
+
+Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u) {
+    const double depth = std::max(col.cover + 0.5, 1.0);
+    if (depth >= col.digFloor) return Material::Peridotite;
+    const double altitude = col.ground - depth;
+    const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
+                           && col.slope > 0.52 && col.cratonWeight > 0.45;
+    const double caveFloor = col.oceanConnected ? col.seaLevel : -1e5;
+    return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
+                          col.strataWarp, u, depth, altitude, caveFloor, false, coastalCliff);
 }
 
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, Workers* workers) {
@@ -223,7 +234,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     return world;
 }
 
-bool advanceSphereWorld(SphereWorld& world, double calendarSeconds) {
+bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps) {
     constexpr double SecondsPerYear = 365.2422 * 86400.0;
     const double prev = world.instant.seconds;
     const double target = std::max(prev, calendarSeconds);
@@ -235,16 +246,16 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds) {
         syncSpectralAirSurface(world.air, world.planet);
         geologyChanged = true;
     }
-    const double lag = target - world.air.timeSeconds;
-    if (lag >= 900.0) {
-        const int steps = std::min(12, std::max(1, int(std::ceil(lag / 3600.0))));
-        const double stepDt = std::min(lag / double(steps), 3600.0);
-        Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
-        for (int s = 0; s < steps; ++s) {
-            stepSpectralAir(world.air, world.planet, sub, stepDt);
-            sub.seconds += stepDt;
-        }
-        world.air.timeSeconds = target;
+    // Integrate atmosphere in canonical 3600 s steps (up to `maxAirSteps` per tick) without overwriting
+    // `air.timeSeconds`, so large calendar jumps match sequential hourly stepping bit-for-bit and expose
+    // honest remaining lag while catching up (DREV-013).
+    const int limit = std::max(1, maxAirSteps);
+    for (int done = 0; done < limit; ++done) {
+        const double lag = target - world.air.timeSeconds;
+        if (lag < 900.0) break;
+        const double stepDt = lag >= 3600.0 ? 3600.0 : lag;
+        const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
+        stepSpectralAir(world.air, world.planet, sub, stepDt);
     }
     return geologyChanged;
 }

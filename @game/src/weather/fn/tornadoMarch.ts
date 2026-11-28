@@ -122,7 +122,7 @@ fn volumetricTornado(
       let nCoord2 = vec3f(rotXZ * (5.4 / max(outerR, 0.10)) + vec2f(0.37, 0.61), h * 9.0 - timeSec * 1.35);
       let n1 = textureSampleLevel(shapes, repeatSamp, nCoord1, 0.0).rg;
       let n2 = textureSampleLevel(shapes, repeatSamp, nCoord2, 0.0).rg;
-      let helixRib = 0.5 + 0.5 * sin(phi * 3.0 + spinSign * (h * 19.0 - timeSec * 5.2) + n1.r * 3.2);
+      let helixRib = 0.5 + 0.5 * sin(phi * 3.0 + spinSign * (h * 19.0 + timeSec * 5.2) + n1.r * 3.2);
       let ribWeight = (1.0 - smoothstep(0.58, 0.88, h)) * 0.45 + 0.25;
       let turbR = outerR * (0.76 + 0.46 * n1.r + 0.22 * (n2.g - 0.5) + 0.16 * (helixRib - 0.5) * ribWeight);
 

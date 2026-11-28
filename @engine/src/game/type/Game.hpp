@@ -116,23 +116,6 @@ struct Game {
     double windX{};
     double windZ{};
     StormFrame lastStorm{};
-    struct ActiveTornado {
-        bool active{};
-        uint64_t stormSeed{};
-        uint32_t cycle{};
-        sim::Vec3 unitPos{};
-        sim::Vec3 velDir{};
-        double driftSpeed{7.0};
-        double birthSec{};
-        double durationSec{240.0};
-        double lastSec{};
-        double pauseUntilSec{-1e18};
-        double peakRadius{24.0};
-        double envelope{};
-        double touchdown{};
-        double ropeOut{};
-        double spinSign{1.0};
-    } tornado{};
 };
 
 Frame advance(Game& game, const Command& command);

@@ -90,6 +90,9 @@ protected:
         uint8_t* level = waters + pixels;
 
         const double pitch = span_ / double(size_);
+        // Match GameBridge chart detail bands honestly against requested pixel pitch (DREV-032).
+        finest_ = pitch <= 1.0 ? 4 : pitch <= 16.0 ? 3 : pitch <= 256.0 ? 2 : pitch <= 4096.0 ? 1 : 0;
+        const bool hasOcean = planet_->surfaceWater > 0.0;
         const double x0 = cx_ - 0.5 * span_, z0 = cz_ - 0.5 * span_;
         const float nan = std::numeric_limits<float>::quiet_NaN();
         int32_t hint = -1;
@@ -101,15 +104,15 @@ protected:
                 const sim::Vec3 u = sim::normalized(anchor_.up * anchor_.radius + anchor_.east * lx + anchor_.south * lz);
                 const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(*planet_, u, &hint);
                 ground[at] = float(col.ground);
-                const bool wet = col.ground < col.seaLevel;
+                const bool wet = hasOcean && col.oceanConnected && col.ground < col.seaLevel;
                 water[at] = wet ? float(col.seaLevel) : nan;
                 discharge[at] = 0.0f;
                 ice[at] = col.surface == sim::Material::Ice ? 4.0f : 0.0f;
-                warmth[at] = float(15.0 - 0.0065 * std::max(0.0, col.ground - col.seaLevel));
+                warmth[at] = float(col.temperatureK - 273.15);
                 cover[at] = float(col.cover);
-                bedrock[at] = uint8_t(col.surface);
+                bedrock[at] = uint8_t(sim::sphereBedrockAt(*planet_, col, u));
                 waters[at] = wet ? 1 : 0;
-                level[at] = 4;
+                level[at] = finest_;
             }
         }
     }
@@ -117,7 +120,7 @@ protected:
     void OnOK() override try {
         Napi::Object output = output_.Value();
         output["tiles"] = double(epoch_);
-        output["finest"] = 4;
+        output["finest"] = int(finest_);
         deferred_.Resolve(output);
     } catch (const Napi::Error&) {
     }
@@ -135,6 +138,7 @@ private:
     uint64_t epoch_;
     double cx_, cz_, span_;
     int size_;
+    uint8_t finest_{0};
     std::shared_ptr<ChartGate::Readers> readers_;
     uint8_t* memory_{};
 };

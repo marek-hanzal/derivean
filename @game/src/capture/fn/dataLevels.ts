@@ -1,24 +1,17 @@
-import type { GameBridge } from "../../../contract/GameBridge";
+import type { Frame } from "../../../contract/GameBridge";
 
-// A ring round the eye, wide enough that its pixels can just show a level of detail, and that level as charts
-// number it.
-const Rings = [
-  { name: "site", span: 1024, level: 3 },
-  { name: "local", span: 16_384, level: 2 },
-  { name: "region", span: 262_144, level: 1 },
-] as const;
-const Pixels = 256;
-
-// How finished the simulation's data round a point is, for judging a capture: the share of the ground within
-// half a kilometre held at site detail, within 8 km at local detail or finer, and within 131 km at region detail
-// or finer. A capture taken below 1 shows coarser stand-ins somewhere in its view.
-export async function dataLevels(bridge: Pick<GameBridge, "chart">, x: number, z: number) {
-  const shares: Record<string, number> = {};
-  for (const { name, span, level } of Rings) {
-    const chart = await bridge.chart({ x, z, span, size: Pixels });
-    let held = 0;
-    for (const read of chart?.level ?? []) if (read >= level) held++;
-    shares[name] = Number((held / Pixels ** 2).toFixed(3));
-  }
-  return shares;
+// Authoritative streaming readiness snapshot derived directly from the live Frame (DREV-032):
+// avoids 3x 256x256 legacy chart queries that always reported {1, 1, 1} even before chunks/cubes arrived.
+export function dataLevels(frame: Frame) {
+  const chunksReady = frame.streamingReady && frame.visibleChunks > 0 && frame.pending.chunks === 0;
+  const farReady = frame.ready.far && frame.pending.patches === 0;
+  return {
+    site: chunksReady ? 1 : 0,
+    local: (chunksReady && frame.voxelBox !== null) ? 1 : 0,
+    region: farReady ? 1 : 0,
+    streamingReady: frame.streamingReady,
+    visibleChunks: frame.visibleChunks,
+    pendingChunks: frame.pending.chunks,
+    pendingPatches: frame.pending.patches,
+  };
 }
