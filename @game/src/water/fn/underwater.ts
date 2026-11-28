@@ -12,8 +12,9 @@ import { waveHeightHelpers } from "./waveSurface";
 
 const underwaterHelpers = wgsl(`
 fn uwHash2(p: vec2f) -> vec2f {
-  let k = vec2f(dot(p, vec2f(127.1, 311.7)), dot(p, vec2f(269.5, 183.3)));
-  return fract(sin(k) * 43758.5453);
+  var p3 = fract(vec3f(p.xyx) * vec3f(0.1031, 0.1030, 0.0973));
+  p3 += vec3f(dot(p3, p3.yzx + 33.33));
+  return fract((p3.xx + p3.yz) * p3.zy);
 }
 
 // Soft optical wave-interference caustics: curved silky sunlight ribbons focused by overhead ripples.
@@ -332,16 +333,30 @@ fn underwater(
   let auStr = auroraUnder.w;
   let auCol = auroraUnder.rgb * auStr;
 
-  // Direct collimated sunlight reaching the water surface right above the camera (used to modulate ambient bounce).
+  // Direct collimated sunlight reaching the water surface right above the camera (used for ambient bounce +
+  // hoisted cloud visibility across the 18 m god-ray march since near cloudMap0 texels are 27.3 m wide!).
   var eyeSurfVis = 0.0;
+  var eyeCloudVis = 1.0;
   if (lightVis > 0.01) {
     let ePos = vec3f(eyeWorld.x, localWaterY + 0.15, eyeWorld.z) - renderOrigin;
-    let ec0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, ePos, 0.0);
-    let ec1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, ePos, ec0.y);
-    let ec2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, ePos, ec1.y);
-    let ec3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, ePos, ec2.y);
-    let eCloud = uwCloudVis(ePos, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond);
-    eyeSurfVis = ec0.x * ec1.x * ec2.x * ec3.x * eCloud;
+    eyeCloudVis = uwCloudVis(ePos, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond);
+    if (eyeCloudVis > 0.01) {
+      let ec0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, ePos, 0.0);
+      var eLit = ec0.x;
+      if (eLit > 0.01) {
+        let ec1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, ePos, ec0.y);
+        eLit *= ec1.x;
+        if (eLit > 0.01) {
+          let ec2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, ePos, ec1.y);
+          eLit *= ec2.x;
+          if (eLit > 0.01) {
+            let ec3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, ePos, ec2.y);
+            eLit *= ec3.x;
+          }
+        }
+      }
+      eyeSurfVis = eLit * eyeCloudVis;
+    }
   }
 
   // Partial-screen optical defocus blur:
@@ -366,12 +381,24 @@ fn underwater(
       if (lightVis > 0.01) {
         let cUv = hitWorld.xz + sunUnder.xz * (hitDepth / sunUnder.y);
         let cSurf = vec3f(cUv.x, localWaterY + 0.15, cUv.y) - renderOrigin;
-        let cc0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, cSurf, 0.0);
-        let cc1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, cSurf, cc0.y);
-        let cc2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, cSurf, cc1.y);
-        let cc3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, cSurf, cc2.y);
-        let cCloud = uwCloudVis(cSurf, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond);
-        let cDirect = cc0.x * cc1.x * cc2.x * cc3.x * smoothstep(0.14, 0.82, cCloud);
+        let cCloud = smoothstep(0.14, 0.82, uwCloudVis(cSurf, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond));
+        var cDirect = cCloud;
+        if (cDirect > 0.01) {
+          let cc0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, cSurf, 0.0);
+          cDirect *= cc0.x;
+          if (cDirect > 0.01) {
+            let cc1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, cSurf, cc0.y);
+            cDirect *= cc1.x;
+            if (cDirect > 0.01) {
+              let cc2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, cSurf, cc1.y);
+              cDirect *= cc2.x;
+              if (cDirect > 0.01) {
+                let cc3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, cSurf, cc2.y);
+                cDirect *= cc3.x;
+              }
+            }
+          }
+        }
         if (cDirect > 0.01) {
           let web = uwCausticWeb(cUv, t);
           shaded += baseWater * sunColor * (web * cFade * lightVis * rayGain * cDirect * 0.42);
@@ -402,7 +429,9 @@ fn underwater(
 
     var sunAccum = vec3f(0.0);
     var auAccum = vec3f(0.0);
-    if (phaseGain > 0.0005 || auStr > 0.02) {
+    let shaftCloud = smoothstep(0.14, 0.82, eyeCloudVis);
+    let wantSunShafts = lightVis > 0.01 && phaseGain > 0.0005 && shaftCloud > 0.01;
+    if (wantSunShafts || auStr > 0.02) {
       for (var i = 0; i < 12; i++) {
         let s = (f32(i) + ign) * ds;
         let p = eyeWorld + rayDir * s;
@@ -413,15 +442,24 @@ fn underwater(
         let depthSoft = exp(-dBelow * 0.105) * exp(-s * 0.13);
         let nearFade = smoothstep(0.12, 1.1, s);
         let atten = exp(-waterAbsorb * (dBelow * 0.65 + s * 0.55)) * depthSoft * nearFade;
-        if (lightVis > 0.01 && phaseGain > 0.0005) {
+        if (wantSunShafts) {
           let surfXZ = p.xz + sunUnder.xz * (dBelow / sunUnder.y);
           let surfPos = vec3f(surfXZ.x, localWaterY + 0.15, surfXZ.y) - renderOrigin;
+          var surfVis = shaftCloud;
           let sc0 = uwCascadeTap(shadowMap0, shadowCmp, shadowMat0, shadowSq0, shadowRay0, surfPos, 0.0);
-          let sc1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, surfPos, sc0.y);
-          let sc2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, surfPos, sc1.y);
-          let sc3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, surfPos, sc2.y);
-          let sCloud = uwCloudVis(surfPos, sunDir, cloudMap0, cloudMap1, cloudSamp, cloudPlace0, cloudPlace1, cloudBeyond);
-          let surfVis = sc0.x * sc1.x * sc2.x * sc3.x * smoothstep(0.14, 0.82, sCloud);
+          surfVis *= sc0.x;
+          if (surfVis > 0.01) {
+            let sc1 = uwCascadeTap(shadowMap1, shadowCmp, shadowMat1, shadowSq1, shadowRay1, surfPos, sc0.y);
+            surfVis *= sc1.x;
+            if (surfVis > 0.01) {
+              let sc2 = uwCascadeTap(shadowMap2, shadowCmp, shadowMat2, shadowSq2, shadowRay2, surfPos, sc1.y);
+              surfVis *= sc2.x;
+              if (surfVis > 0.01) {
+                let sc3 = uwCascadeTap(shadowMap3, shadowCmp, shadowMat3, shadowSq3, shadowRay3, surfPos, sc2.y);
+                surfVis *= sc3.x;
+              }
+            }
+          }
           if (surfVis > 0.01) {
             sunAccum += atten * (uwBeamPattern(surfXZ, t) * surfVis * ds);
           }

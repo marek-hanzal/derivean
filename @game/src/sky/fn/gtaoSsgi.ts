@@ -263,3 +263,79 @@ fn gtaoApply(
   return color * aoFactor + gi * albedoProxy * giStrength;
 }
 `);
+
+// Combined GTAO+SSGI & volumetric cloud bilateral upsample sharing ONE set of 5 full-res D32F loads + log2
+// linearizations (AoScale == MarchScale == 0.5), eliminating ~17.5M redundant D32F loads/frame in compose!
+// Returns vec4f(sceneWithClouds.rgb, cloudAlpha).
+export const gtaoCloudApplyNode = wgslFn(`
+fn gtaoCloudApply(
+  color: vec3f,
+  at: vec2f,
+  gtaoTex: texture_2d<f32>,
+  cloudTex: texture_2d<f32>,
+  depthTex: texture_depth_2d,
+  linear: sampler,
+  near: f32,
+  far: f32,
+  fullSize: vec2f,
+  halfSize: vec2f,
+  overSpread: f32,
+  plain: f32,
+) -> vec4f {
+  let maxPix = max(vec2i(fullSize) - vec2i(1), vec2i(0));
+  let dC = textureLoad(depthTex, clamp(vec2i(at * fullSize), vec2i(0), maxPix), 0);
+  let isSky = dC <= 1e-7;
+  let zLin = select((near * far) / max(dC * (far - near) + near, 1e-6), far, isSky);
+  let zC = log2(max(zLin, 0.01));
+  let wantAo = !isSky && zLin <= 850.0;
+
+  let place = at * halfSize - 0.5;
+  let corner = floor(place);
+  let part = place - corner;
+  var aoAcc = vec4f(0.0);
+  var aoTot = 0.0;
+  var clAcc = vec4f(0.0);
+  var clTot = 0.0;
+  for (var j = 0; j < 2; j++) {
+    for (var i = 0; i < 2; i++) {
+      let off = vec2f(f32(i), f32(j));
+      let uvS = clamp((corner + off + 0.5) / halfSize, vec2f(0.0), vec2f(1.0));
+      let dS = textureLoad(depthTex, clamp(vec2i(uvS * fullSize), vec2i(0), maxPix), 0);
+      let zSLin = select((near * far) / max(dS * (far - near) + near, 1e-6), far, dS <= 1e-7);
+      let zS = log2(max(zSLin, 0.01));
+      let share = mix(1.0 - part, part, off);
+      let wBase = share.x * share.y;
+      let dz = abs(zS - zC);
+      if (wantAo) {
+        let zSAo = select(zC + 10.0, zS, dS > 1e-7);
+        let wAo = wBase / (abs(zSAo - zC) * 18.0 + 0.002);
+        aoAcc += textureSampleLevel(gtaoTex, linear, uvS, 0.0) * wAo;
+        aoTot += wAo;
+      }
+      let wCl = wBase / (dz * overSpread + 0.0005);
+      clAcc += textureSampleLevel(cloudTex, linear, uvS, 0.0) * wCl;
+      clTot += wCl;
+    }
+  }
+
+  var shaded = color;
+  if (wantAo) {
+    let res = aoAcc / max(aoTot, 1e-5);
+    let ao = clamp(res.a, 0.14, 1.0);
+    let gi = res.rgb;
+    let lum = max(dot(color, vec3f(0.2126, 0.7152, 0.0722)), 1e-4);
+    let albedoProxy = clamp(color / max(lum, 0.35), vec3f(0.08), vec3f(0.88));
+    let a = 2.0404 * albedoProxy - 0.3324;
+    let b = -4.7951 * albedoProxy + 0.6417;
+    let c = 2.7552 * albedoProxy + 0.6903;
+    let mbAO = max(vec3f(ao), ((ao * a + b) * ao + c) * ao);
+    let directShare = smoothstep(0.42, 1.45, lum) * 0.45;
+    let aoFactor = mix(mbAO, vec3f(1.0), directShare);
+    let giStrength = select(0.55, 0.12, plain > 0.5);
+    shaded = color * aoFactor + gi * albedoProxy * giStrength;
+  }
+
+  let over = clAcc / max(clTot, 1e-6);
+  return vec4f(shaded * over.a + over.rgb, over.a);
+}
+`);

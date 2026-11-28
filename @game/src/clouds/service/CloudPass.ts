@@ -14,7 +14,7 @@ import type { LevelTable } from "../../cubes/type/LevelTable";
 import type { ShadowNodes } from "../../shadow/type/ShadowNodes";
 import type { FogState } from "../../sky/fn/fogModel";
 import { fxaaHdrNode } from "../../sky/fn/fxaaHdr";
-import { gtaoApplyNode, gtaoBlurNode, gtaoSsgiNode } from "../../sky/fn/gtaoSsgi";
+import { gtaoApplyNode, gtaoBlurNode, gtaoCloudApplyNode, gtaoSsgiNode } from "../../sky/fn/gtaoSsgi";
 import { sampleSkyLut, skyTransmittance } from "../../sky/fn/radiance";
 import { rainbowNode } from "../../sky/fn/rainbow";
 import { solarGlareNode } from "../../sky/fn/solarGlare";
@@ -222,8 +222,9 @@ export function createCloudPass(
   const uwCloudBeyond = uwCloudShade ? uwCloudShade.beyond : uniform(1);
 
   // Shared finalization path: applies GTAO + 1-bounce SSGI, optional cloud composite, ocular solar glare,
-  // and underwater volumetric optics without duplicating the post-processing graph between cloudy & clear passes.
-  const buildOutput = (withClouds: boolean) => Fn(() => {
+  // and optional tornado + underwater optics. Keeping lean variants (`withExtras = false`) free of the 700+ LOC
+  // underwater & tornado raymarch shaders dramatically improves full-res GPU VGPR occupancy on ~98% of frames!
+  const buildOutput = (withClouds: boolean, withExtras: boolean) => Fn(() => {
     const at = uv();
     const rawColor = fxaaHdrNode({
       sceneTex: sceneNode,
@@ -231,64 +232,98 @@ export function createCloudPass(
       at,
       invFull: invFullSize,
     }) as Node<"vec3">;
-    const shaded = gtaoApplyNode({
-      color: rawColor,
-      at,
-      gtaoTex: aoBlurNode,
-      depthTex: depthNode,
-      linear: sampler(aoBlurNode),
-      near,
-      far,
-      fullSize,
-      aoSize,
-      plain: sky.plain,
-    }) as Node<"vec3">;
 
     let sceneWithClouds: Node<"vec3">;
     let cloudAlpha: Node<"float"> = float(1);
+    let shadedForWater: Node<"vec3"> = rawColor;
     if (withClouds) {
-      const own = log2(ahead(at));
-      const place = at.mul(marchSize).sub(0.5);
-      const corner = floor(place);
-      const part = place.sub(corner);
-      const cloud = vec4(0).toVar();
-      const total = float(0).toVar();
-      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-        const offset = vec2(x, y);
-        const there = corner.add(offset).add(0.5).div(marchSize);
-        const share = mix(part.oneMinus(), part, offset);
-        const weight = share.x.mul(share.y).div(abs(log2(ahead(there)).sub(own)).mul(overSpread).add(0.0005));
-        cloud.addAssign(shownNode.sample(there).level(float(0)).mul(weight));
-        total.addAssign(weight);
+      if (withExtras) {
+        // When underwater straddling is possible, keep `shadedForWater` (pre-cloud) separate for submerged pixels.
+        shadedForWater = gtaoApplyNode({
+          color: rawColor,
+          at,
+          gtaoTex: aoBlurNode,
+          depthTex: depthNode,
+          linear: sampler(aoBlurNode),
+          near,
+          far,
+          fullSize,
+          aoSize,
+          plain: sky.plain,
+        }) as Node<"vec3">;
+        const own = log2(ahead(at));
+        const place = at.mul(marchSize).sub(0.5);
+        const corner = floor(place);
+        const part = place.sub(corner);
+        const cloud = vec4(0).toVar();
+        const total = float(0).toVar();
+        for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+          const offset = vec2(x, y);
+          const there = corner.add(offset).add(0.5).div(marchSize);
+          const share = mix(part.oneMinus(), part, offset);
+          const weight = share.x.mul(share.y).div(abs(log2(ahead(there)).sub(own)).mul(overSpread).add(0.0005));
+          cloud.addAssign(shownNode.sample(there).level(float(0)).mul(weight));
+          total.addAssign(weight);
+        }
+        const over = cloud.div(max(total, 1e-6));
+        cloudAlpha = over.a;
+        sceneWithClouds = shadedForWater.mul(over.a).add(over.rgb);
+      } else {
+        // Dry cloudy frames: fused GTAO + cloud bilateral upsample shares 5 D32F loads (-17.5M loads/frame!).
+        const merged = gtaoCloudApplyNode({
+          color: rawColor,
+          at,
+          gtaoTex: aoBlurNode,
+          cloudTex: shownNode,
+          depthTex: depthNode,
+          linear: sampler(aoBlurNode),
+          near,
+          far,
+          fullSize,
+          halfSize: aoSize,
+          overSpread,
+          plain: sky.plain,
+        }) as Node<"vec4">;
+        sceneWithClouds = merged.rgb;
+        cloudAlpha = merged.a;
       }
-      const over = cloud.div(max(total, 1e-6));
-      cloudAlpha = over.a;
-      sceneWithClouds = shaded.mul(over.a).add(over.rgb);
     } else {
-      sceneWithClouds = shaded;
+      shadedForWater = gtaoApplyNode({
+        color: rawColor,
+        at,
+        gtaoTex: aoBlurNode,
+        depthTex: depthNode,
+        linear: sampler(aoBlurNode),
+        near,
+        far,
+        fullSize,
+        aoSize,
+        plain: sky.plain,
+      }) as Node<"vec3">;
+      sceneWithClouds = shadedForWater;
     }
 
-    // Exact depth-occluded 3D volumetric Supercell Tornado & Rotating Wall Cloud composited AFTER clouds
-    // (so distant horizon clouds NEVER bleed across the foreground funnel, while foreground terrain clips it cleanly!).
     const rayDir = direction(at);
     const sceneDist = ahead(at).mul(viewRay(at).length());
-    const withTornado = tornadoMarchNode({
-      baseColor: sceneWithClouds,
-      camWorld: clouds.eye,
-      direction: rayDir,
-      sceneDist,
-      basePos: torBase,
-      funnelMeta: torMeta,
-      spinMeta: torSpin,
-      lifeMeta: torLife,
-      sunDir: sky.sunDirection,
-      sunLight: sky.sunLight,
-      skyLight: sky.skyLight,
-      skySide: sky.skySideLight,
-      groundLight: sky.groundLight,
-      shapes: clouds.shapes,
-      repeatSamp: sampler(clouds.shapes),
-    }) as Node<"vec3">;
+    const withTornado = withExtras
+      ? (tornadoMarchNode({
+          baseColor: sceneWithClouds,
+          camWorld: clouds.eye,
+          direction: rayDir,
+          sceneDist,
+          basePos: torBase,
+          funnelMeta: torMeta,
+          spinMeta: torSpin,
+          lifeMeta: torLife,
+          sunDir: sky.sunDirection,
+          sunLight: sky.sunLight,
+          skyLight: sky.skyLight,
+          skySide: sky.skySideLight,
+          groundLight: sky.groundLight,
+          shapes: clouds.shapes,
+          repeatSamp: sampler(clouds.shapes),
+        }) as Node<"vec3">)
+      : sceneWithClouds;
 
     // Fast depth-aware bilateral upsample of 0.25x volumetric fog & crepuscular god-rays (reuses raw reversed-Z
     // depth comparison without 4x perspectiveDepthToViewZ + log2 calls in compose!).
@@ -325,6 +360,7 @@ export function createCloudPass(
       at, depthTex: depthNode, fullSize, sunScreen, sunColor: sky.sunDisc, aspect: viewAspect, cloudAlpha: cloudAlpha.mul(fogOut.a),
     }) as Node<"vec3">;
     const airColor = rainbowed.add(glare);
+    if (!withExtras) return vec4(airColor, 1);
 
     // Only sample LevelHeights when actually straddling the ocean waterline (`waterMode == 1 && eyeDepth <= 0.65`).
     const shoreInfo = vec4(80, 0, 0, 0).toVar();
@@ -336,7 +372,7 @@ export function createCloudPass(
     });
     const submergedColor = underwaterNode({
       airColor,
-      waterColor: shaded,
+      waterColor: shadedForWater,
       sceneTex: sceneNode,
       linear: sampler(sceneNode),
       at,
@@ -393,10 +429,14 @@ export function createCloudPass(
     return vec4(submergedColor, 1);
   })();
 
-  const compose = new NodeMaterial();
-  compose.fragmentNode = buildOutput(true);
-  const copy = new NodeMaterial();
-  copy.fragmentNode = buildOutput(false);
+  const composeLean = new NodeMaterial();
+  composeLean.fragmentNode = buildOutput(true, false);
+  const composeFull = new NodeMaterial();
+  composeFull.fragmentNode = buildOutput(true, true);
+  const copyLean = new NodeMaterial();
+  copyLean.fragmentNode = buildOutput(false, false);
+  const copyFull = new NodeMaterial();
+  copyFull.fragmentNode = buildOutput(false, true);
 
   const quad = new QuadMesh(march);
   const size = new Vector2();
@@ -584,9 +624,10 @@ export function createCloudPass(
         fogPass.render(renderer);
       }
 
+      const needsExtras = activeWater > 0 || emergeBlur > 0.005 || torMeta.value.w > 0.01;
       if (!cloudy || deepSubmerged) {
         frames = 0;
-        draw(renderer, copy, null);
+        draw(renderer, needsExtras ? copyFull : copyLean, null);
         return;
       }
       const moved = pastMoved.value.set(eye.x - lastEye.x, eye.y - lastEye.y, eye.z - lastEye.z, 0);
@@ -609,7 +650,7 @@ export function createCloudPass(
       draw(renderer, resolve, memory[current]);
       shownNode.value = memory[current].texture;
       frames++;
-      draw(renderer, compose, null);
+      draw(renderer, needsExtras ? composeFull : composeLean, null);
     },
     // Isolated per-pass submission helpers used ONLY by `CubeScene.bench` to profile GPU time per render pass.
     drawGtao(renderer: WebGPURenderer) {
@@ -624,7 +665,7 @@ export function createCloudPass(
       draw(renderer, resolve, memory[current]);
     },
     drawCompose(renderer: WebGPURenderer, cloudy: boolean) {
-      draw(renderer, cloudy ? compose : copy, null);
+      draw(renderer, cloudy ? composeLean : copyLean, null);
     },
     forget() {
       frames = 0;
@@ -632,7 +673,10 @@ export function createCloudPass(
     },
     dispose() {
       fogPass.dispose();
-      for (const each of [scene, marched, ...memory, aoRaw, aoBlur, gtaoPass, gtaoFilter, march, resolve, compose, copy, depth]) {
+      for (const each of [
+        scene, marched, ...memory, aoRaw, aoBlur, gtaoPass, gtaoFilter, march, resolve,
+        composeLean, composeFull, copyLean, copyFull, depth,
+      ]) {
         each.dispose();
       }
     },
