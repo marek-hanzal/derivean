@@ -115,29 +115,39 @@ fn bandCloudOf(c: CloudSky, bands: texture_2d_array<f32>, bandSampler: sampler, 
   let upright = mix(1.0, 0.76, billow);
   let broad = vec3f(p.x / ${literal(BroadRepeat)} + c.steer.x, y / ${literal(BroadRepeat)} * upright, p.z / ${literal(BroadRepeat)} + c.steer.y);
   let wide = textureSampleLevel(shapes, repeat, broad, 0.0).rgb;
-  // Broad field breaks up periodic cumulus rows; fibrous cirrus uses gentler warping so strands flow naturally
-  // with the jet stream instead of kinking into rhythmic S-waves.
-  let warpAmp = mix(vec2f(0.58, 0.58), vec2f(0.28, 0.22), effStreak);
-  let placed = mix(plain, drawn, effStreak) + (wide.rg - 0.5) * warpAmp;
-  // On the far horizon (> 24 km), small 2.6-4.8 km cellular puffs drop below pixel/step Nyquist: smoothly
-  // low-pass filter narrow into variance-preserved wide (and skip the 3D narrow fetch completely past 58 km!).
-  var narrow = wide;
+  // Integer-matrix rotated mid-scale sample (33.7 deg, sqrt(13) scale -> ~11.65 km repeat; integer wrap on
+  // c.steer guarantees zero seams) breaks periodic lattice rows of SmallRepeats towards the horizon!
+  let midCoord = vec3f(broad.x * 3.0 - broad.z * 2.0 + 0.17, broad.y * 3.6 + 0.31, broad.x * 2.0 + broad.z * 3.0 + 0.53);
+  let mid = textureSampleLevel(shapes, repeat, midCoord, 0.0).rgb;
+  // Combined broad + rotated mid-scale warp breaks periodic cumulus rows while keeping cirrus strands smooth.
+  let warpField = (wide.rg - 0.5) * 0.52 + (mid.rg - 0.5) * 0.44;
+  let warpAmp = mix(vec2f(1.0, 1.0), vec2f(0.42, 0.32), effStreak);
+  let placed = mix(plain, drawn, effStreak) + warpField * warpAmp;
+  // On the far horizon (> 24 km), low-pass filter sub-Nyquist small puffs into the aperiodic rotated mid+wide field
+  // (and skip the 3D narrow fetch completely past 58 km!).
+  let farBase = clamp((mix(wide, mid, 0.58) - 0.5) * 1.32 + 0.5, vec3f(0.0), vec3f(1.0));
+  var narrow = farBase;
   if (farFilter < 0.995) {
     let rawNarrow = textureSampleLevel(shapes, repeat, vec3f(placed.x, y / effSize * upright, placed.y), 0.0).rgb;
+    // Variance-preserving blend with rotated mid-scale prevents identical clouds repeating in perspective rows.
+    let midShare = mix(0.30, 0.12, effStreak);
+    let midNorm = 0.96 / sqrt(midShare * midShare + (1.0 - midShare) * (1.0 - midShare));
+    let aperiodic = clamp((mix(rawNarrow, mid, midShare) - 0.5) * midNorm + 0.5, vec3f(0.0), vec3f(1.0));
     if (farFilter > 0.005) {
       let invStd = 1.0 / sqrt(farFilter * farFilter + (1.0 - farFilter) * (1.0 - farFilter));
-      narrow = clamp((mix(rawNarrow, wide, farFilter) - 0.5) * mix(1.0, invStd, 0.72) + 0.5, vec3f(0.0), vec3f(1.0));
+      narrow = clamp((mix(aperiodic, farBase, farFilter) - 0.5) * mix(1.0, invStd, 0.72) + 0.5, vec3f(0.0), vec3f(1.0));
     } else {
-      narrow = rawNarrow;
+      narrow = aperiodic;
     }
   }
   // Broad cloud keeps generous small-scale cauliflower relief so storm walls look organically billowing, never boxy!
   let characters = mix(narrow, wide * 0.78 + narrow * 0.42 - 0.10, breadth * 0.82);
 
-  // Small elements gather and thin out over tens of kilometres, as fields of cloud do; the mean stays the
+  // Small elements gather and thin out organically across both 42 km and rotated 11.65 km scales; the mean stays the
   // simulated cover. Cumulus narrows into domes; Cumulonimbus narrows organically through Band 1 into a
   // sculpted billowing turret and spreads softly in Band 2 into a feathered wind-sheared ice anvil!
-  var cover = shape.x * mix(1.0, 0.45 + 1.1 * wide.g, (1.0 - breadth) * (1.0 - shape.x));
+  let fieldMod = wide.g * 0.52 + mid.g * 0.48;
+  var cover = shape.x * mix(1.0, 0.42 + 1.16 * fieldMod, (1.0 - breadth) * (1.0 - shape.x));
   cover *= 1.0 - 0.72 * billow * (1.0 - breadth) * smoothstep(0.12, 1.0, h);
   if (band == 2) {
     // Organic wind-feathered ice anvil: tapers softly at bottom & top so it never looks like a flat floating board.
