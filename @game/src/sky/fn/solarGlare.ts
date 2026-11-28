@@ -72,21 +72,30 @@ fn solarGlare(
 
   let angle = atan2(delta.y, delta.x);
 
-  // 1. Intense incandescent solar core bloom (wraps gently over cliff edges & skylines).
-  let coreBloom = exp(-r * 20.0) * 2.1 + exp(-r * 6.0) * 0.48;
-  // 2. Stiles-Holladay veiling luminance: broad ~1/(r^2 + c) corneal/retinal scatter that washes contrast when staring at the Sun.
-  let veiling = (0.016 / (r * r + 0.016)) * smoothstep(1.25, 0.04, r);
-  // 3. Subtle human ciliary corona (fine radial diffraction needles from lens fibres, strongest near core).
-  let spokes = 0.58 + 0.42 * pow(0.5 + 0.5 * cos(angle * 12.0 + sin(angle * 5.0) * 0.6), 3.0);
-  let corona = exp(-r * 10.5) * spokes * 0.44;
+  // 1. Smooth circular incandescent solar core bloom (wraps gently over cliff edges & skylines).
+  let coreBloom = exp(-r * 22.0) * 2.15 + exp(-r * 6.5) * 0.44;
+  // 2. Stiles-Holladay veiling luminance: isotropic ~1/(r^2 + c) corneal/retinal scatter.
+  let veiling = (0.015 / (r * r + 0.015)) * smoothstep(1.22, 0.04, r) * 0.36;
+  // 3. Irregular human ciliary micro-corona (coprime prime frequencies 23/37/61/89 -> hair-thin non-symmetric
+  //    eye-lens filaments tightly hugging the blinding core only when staring near the Sun; no camera-blade star!).
+  let directStare = smoothstep(0.68, 0.98, sunScreen.z);
+  let f1 = sin(angle * 23.0 + 0.7) * 0.34 + sin(angle * 37.0 - 1.9) * 0.28;
+  let f2 = sin(angle * 61.0 + 2.4) * 0.22 + sin(angle * 89.0 - 0.5) * 0.16;
+  let fibres = clamp(0.5 + 0.5 * (f1 + f2), 0.0, 1.0);
+  let microCorona = exp(-r * 24.0) * (fibres * fibres) * 0.18 * directStare;
+  // 4. Subtle chromatic lenticular halo from radial eye-lens collagen fibres (red diffracts slightly wider than blue).
+  let haloR = exp(-pow((r - 0.078) / 0.024, 2.0));
+  let haloG = exp(-pow((r - 0.068) / 0.021, 2.0));
+  let haloB = exp(-pow((r - 0.058) / 0.018, 2.0));
+  let lenticular = vec3f(haloR, haloG, haloB) * (0.045 * smoothstep(0.55, 0.96, sunScreen.z));
 
   // Fade glare smoothly as the Sun moves off-axis.
   let viewAlign = smoothstep(0.28, 0.90, sunScreen.z);
-  let glareAmt = (coreBloom + veiling * 0.38 + corona) * vis * strength * viewAlign;
+  let glareScale = vis * strength * viewAlign;
   // Preserve true solar chromaticity at sunset/sunrise instead of desaturating to grey-white.
   let sunPeak = max(max(sunColor.r, sunColor.g), max(sunColor.b, 1e-4));
   let sunChroma = sunColor / sunPeak;
   let tint = mix(vec3f(1.0, 0.96, 0.88), sunChroma, 0.65);
-  return tint * glareAmt;
+  return (tint * (coreBloom + veiling + microCorona) + tint * lenticular) * glareScale;
 }
 `);
