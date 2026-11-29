@@ -223,9 +223,13 @@ CloudProjection projectSphereClouds(
             const double stormStrength = smoothstep(0.24, 0.58, stormRaw);
             const bool stormCb = stormStrength > 0.38;
 
-            const bool frontRain = hasOcean && !stormCb && (
-                (basePrecipMmH > 0.18 && synEnv > 0.56)
-                || (synEnv > 0.72 && rhEff > 0.70 && (lowPress > 0.35 || oroLift > 0.35)));
+            // Continuous regime weights eliminate sudden cloud-type / thickness / cover snaps during timelapse!
+            const double frontPrecip = smoothstep(0.08, 0.38, basePrecipMmH) * smoothstep(0.46, 0.66, synEnv);
+            const double frontMoist = smoothstep(0.62, 0.80, synEnv) * smoothstep(0.60, 0.78, rhEff)
+                                    * smoothstep(0.20, 0.48, std::max(lowPress, oroLift));
+            const double frontUnion = frontPrecip + frontMoist - frontPrecip * frontMoist;
+            const double frontWeight = hasOcean ? frontUnion * (1.0 - stormStrength) : 0.0;
+            const bool frontRain = frontWeight > 0.5;
             // Sample the authoritative flux at this world position. Projection extent and
             // cloud styling cannot change the rain and snow falling on a cell.
             const double precip = basePrecipMmH / 3600.0; // kg/m²/s
@@ -233,7 +237,7 @@ CloudProjection projectSphereClouds(
             field.snow[idx] = float(precip * air.snowShare);
 
             const double heaping = std::clamp(
-                warmInstab * (0.45 + 0.40 * mesoCell + 0.25 * std::max(0.0, oroLift)) * (1.0 - 0.55 * (frontRain ? 1.0 : 0.0))
+                warmInstab * (0.45 + 0.40 * mesoCell + 0.25 * std::max(0.0, oroLift)) * (1.0 - 0.55 * frontWeight)
                 + 0.55 * stormStrength,
                 0.0, 1.0);
 
@@ -243,23 +247,22 @@ CloudProjection projectSphereClouds(
                 720.0, 2700.0);
             double lowCover = 0.0;
             if (hasOcean) {
-                if (frontRain) {
-                    lowCover = std::clamp(0.68 + 0.28 * synEnv, 0.0, 0.96);
-                } else {
-                    const double broken = smoothstep(0.18, 0.78, synEnv) * (0.35 + 0.65 * smoothstep(0.32, 0.72, rhEff));
-                    const double puff = broken * (0.55 + 0.65 * mesoCell);
-                    lowCover = std::clamp(std::max(puff, 0.94 * stormStrength), 0.0, 0.97);
-                }
+                const double broken = smoothstep(0.18, 0.78, synEnv) * (0.35 + 0.65 * smoothstep(0.32, 0.72, rhEff));
+                const double puff = broken * (0.55 + 0.65 * mesoCell);
+                const double frontCov = std::clamp(0.68 + 0.28 * synEnv, 0.0, 0.96);
+                const double baseCov = puff * (1.0 - frontWeight) + frontCov * frontWeight;
+                lowCover = std::clamp(std::max(baseCov, 0.94 * stormStrength), 0.0, 0.97);
             }
             const double lowBase = cs.ground + lclAgl;
-            const double lowThick = (frontRain ? (1500.0 + 850.0 * lowPress) : (750.0 + 1350.0 * heaping))
-                                  + 1650.0 * stormStrength;
+            const double fairThick = 750.0 + 1350.0 * heaping;
+            const double frontThick = 1500.0 + 850.0 * lowPress;
+            const double lowThick = fairThick * (1.0 - frontWeight) + frontThick * frontWeight + 1650.0 * stormStrength;
             const double lowTop = lowBase + lowThick;
             const double lowMidTempC = tempC - LapseRate * (lclAgl + 0.5 * lowThick);
             const double lowIce = std::clamp((-2.0 - lowMidTempC) / 18.0, 0.0, 1.0);
-            const double lowDepth = lowCover * (
-                (frontRain ? (13.0 + 11.0 * lowPress) : (4.2 + 7.2 * heaping + 4.8 * lowPress))
-                + 24.0 * stormStrength);
+            const double fairDepth = 4.2 + 7.2 * heaping + 4.8 * lowPress;
+            const double frontDepth = 13.0 + 11.0 * lowPress;
+            const double lowDepth = lowCover * (fairDepth * (1.0 - frontWeight) + frontDepth * frontWeight + 24.0 * stormStrength);
             const sim::Genus lowGenus =
                 stormCb ? sim::Genus::Cumulonimbus
                 : frontRain ? sim::Genus::Nimbostratus
@@ -276,19 +279,21 @@ CloudProjection projectSphereClouds(
             field.band[0].windZ[idx] = float(wind.z);
             field.band[0].genus[idx] = uint8_t(lowGenus);
 
-            // Band 1 (Mid-level): smooth altitude envelope blended by continuous stormStrength (zero diagonal wedges!).
-            const bool leeWave = hasOcean && !stormCb && reliefAgl > 950.0 && std::abs(oroLift) > 0.16 && rhBase > 0.36;
+            // Band 1 (Mid-level): smooth altitude & cover envelope blended by continuous regime weights (zero binary snaps!).
+            const double leeWeight = hasOcean
+                ? smoothstep(800.0, 1250.0, reliefAgl) * smoothstep(0.10, 0.28, std::abs(oroLift))
+                  * smoothstep(0.30, 0.48, rhBase) * (1.0 - stormStrength) * (1.0 - frontWeight)
+                : 0.0;
+            const bool leeWave = leeWeight > 0.5;
             double midCover = 0.0;
             if (hasOcean) {
-                if (frontRain) {
-                    midCover = std::clamp(0.55 + 0.35 * lowPress, 0.0, 0.90);
-                } else if (leeWave) {
-                    midCover = std::clamp(0.28 + 0.42 * std::abs(oroLift) * smoothstep(-0.2, 0.6, mesoFront), 0.0, 0.72);
-                } else {
-                    const double frontEdge = smoothstep(0.08, 0.65, mesoFront + 0.25 * lowPress - 0.35 * highPress);
-                    midCover = std::clamp(frontEdge * smoothstep(0.46, 0.78, rhBase) * (0.45 + 0.45 * lowPress), 0.0, 0.76);
-                }
-                midCover = std::clamp(std::max(midCover, 0.84 * stormStrength), 0.0, 0.92);
+                const double frontEdge = smoothstep(0.08, 0.65, mesoFront + 0.25 * lowPress - 0.35 * highPress);
+                const double baseMid = std::clamp(frontEdge * smoothstep(0.46, 0.78, rhBase) * (0.45 + 0.45 * lowPress), 0.0, 0.76);
+                const double leeMid = std::clamp(0.28 + 0.42 * std::abs(oroLift) * smoothstep(-0.2, 0.6, mesoFront), 0.0, 0.72);
+                const double frontMid = std::clamp(0.55 + 0.35 * lowPress, 0.0, 0.90);
+                const double blendedMid = (baseMid * (1.0 - leeWeight) + leeMid * leeWeight) * (1.0 - frontWeight)
+                                        + frontMid * frontWeight;
+                midCover = std::clamp(std::max(blendedMid, 0.84 * stormStrength), 0.0, 0.92);
             }
             const double normalMidBase = std::max(lowTop + 450.0, sea + 3900.0 + (1.0 - lowPress) * 450.0);
             const double stormMidBase = lowTop - 450.0;
@@ -341,7 +346,7 @@ CloudProjection projectSphereClouds(
             field.band[2].windZ[idx] = float(highWind.z);
             field.band[2].genus[idx] = uint8_t(highGenus);
 
-            if (stormCb) {
+            if (stormStrength > 0.06) {
                 const double hSpd = std::hypot(highWind.x, highWind.z);
                 const double dx = hSpd > 0.5 ? highWind.x / hSpd : 1.0;
                 const double dz = hSpd > 0.5 ? highWind.z / hSpd : 0.0;

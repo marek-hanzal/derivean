@@ -84,6 +84,7 @@ struct CloudJobResult {
     uint64_t ticket{};
     uint64_t epoch{};
     double calendar{};
+    double airTime{};
     CloudProjection projection;
 };
 
@@ -220,6 +221,7 @@ struct Game {
     std::unordered_set<uint32_t> splashedBodies;
     double cloudsClock{-1e9};
     double cloudsCalendar{-1e9};
+    double cloudsAirTime{-1e18};
     double weatherMapAirTime{-1e18};
     double weatherMapClock{-1e9};
     uint64_t cloudsEpoch{0};

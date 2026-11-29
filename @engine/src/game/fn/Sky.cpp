@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, severe-storm & acoustic geometry projection (~605 lines):
+// Cohesive per-frame planetary sky, weather, celestial, severe-storm & acoustic geometry projection (619 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -44,10 +44,11 @@ bool cloudsOutsideGrid(const Game& game, Position feet) {
     return fx < 1.5 || fz < 1.5 || fx > double(cf.size) - 1.5 || fz > double(cf.size) - 1.5;
 }
 
-void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Position feet, double calendarSec) {
+void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Position feet, double calendarSec, double airTime) {
     game.latestClouds = proj;
     sampleMesoCloudsAt(game, feet);
     game.cloudsCalendar = calendarSec;
+    game.cloudsAirTime = airTime;
     game.cloudsEpoch = game.anchorEpoch;
     frame.clouds = std::move(proj);
 }
@@ -67,19 +68,23 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
         }
         if (latest) {
             // Sample completed cloud field at the player's current feet rather than dispatch-time feet (DREV-050).
-            applyCloudProjection(game, frame, std::move(latest->projection), game.physics.feet(), latest->calendar);
+            applyCloudProjection(game, frame, std::move(latest->projection), game.physics.feet(), latest->calendar, latest->airTime);
         }
     }
 
     // Boot, recenter/teleport, moving near the cached cloud-grid boundary, or explicit discrete calendar jump runs
-    // synchronously so the skipped frame has immediate clouds; continuous 3 s refreshes run asynchronously (DREV-021/050).
+    // synchronously so the skipped frame has immediate clouds; continuous background refreshes run on E-cores at
+    // 1.5 s (1x) or 0.45 s during timelapse / right after a T42 weather step so transitions stay fluid (DREV-021/050).
     const Position feetNow = game.physics.feet();
     const bool cloudsSyncDue = !game.mesoValid
         || recentered
         || game.cloudsEpoch != game.anchorEpoch
         || frame.timeJumped
         || cloudsOutsideGrid(game, feetNow);
-    const bool cloudsAsyncDue = !cloudsSyncDue && (game.clock - game.cloudsClock) >= 3.0;
+    const double simElapsedSinceClouds = std::abs(game.calendar.seconds - game.cloudsCalendar);
+    const bool airSteppedSinceClouds = game.nature.sphere.air.timeSeconds != game.cloudsAirTime;
+    const double cloudRefreshInterval = (airSteppedSinceClouds || simElapsedSinceClouds >= 30.0) ? 0.45 : 1.5;
+    const bool cloudsAsyncDue = !cloudsSyncDue && (game.clock - game.cloudsClock) >= cloudRefreshInterval;
     if (cloudsSyncDue) {
         ++game.cloudJobs.tickets;
         game.cloudJobs.inFlight = false;
@@ -87,7 +92,7 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
         applyCloudProjection(
             game, frame,
             projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds),
-            feetNow, game.calendar.seconds);
+            feetNow, game.calendar.seconds, game.nature.sphere.air.timeSeconds);
     } else if (cloudsAsyncDue && !game.cloudJobs.inFlight) {
         game.cloudsClock = game.clock;
         if (auto* pool = game.nature.bgCrew(); pool && game.nature.planetSnapshot && game.cloudJobs.finished) {
@@ -97,12 +102,13 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             const sim::TangentAnchor anchor = game.anchor;
             auto planetSnap = game.nature.planetSnapshot;
             auto airSnap = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
+            const double airTime = airSnap->timeSeconds;
             auto mailbox = game.cloudJobs.finished;
             game.cloudJobs.inFlight = true;
-            pool->submit([ticket, epoch, calSec, anchor, feetNow, planetSnap = std::move(planetSnap),
+            pool->submit([ticket, epoch, calSec, airTime, anchor, feetNow, planetSnap = std::move(planetSnap),
                           airSnap = std::move(airSnap), mailbox = std::move(mailbox)]() mutable {
                 mailbox->post(CloudJobResult{
-                    ticket, epoch, calSec,
+                    ticket, epoch, calSec, airTime,
                     projectSphereClouds(*planetSnap, *airSnap, anchor, feetNow[0], feetNow[2], calSec),
                 });
             }, 0);
@@ -112,7 +118,7 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             applyCloudProjection(
                 game, frame,
                 projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds),
-                feetNow, game.calendar.seconds);
+                feetNow, game.calendar.seconds, game.nature.sphere.air.timeSeconds);
         }
     } else if (game.cloudsEpoch == game.anchorEpoch) {
         // Re-sample the cached cloud grid at the player's live feet every frame so crossing a 12 km cell updates immediately (DREV-050).

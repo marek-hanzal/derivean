@@ -5,7 +5,7 @@ struct FogFragUniforms {
     float4 eyeWorldAndTime;    // xyz = world eye (m), w = elapsed time s
     float4 eyeRenderAndRadius; // xyz = render-space eye (m), w = planet radius (m)
     float4 fogParams;          // x = density (1/m), y = heightScale (m), z = baseHeight (m), w = nearPlane
-    float4 weatherParams;      // x = rain [0..1], y = humidity [0..1], z = windX, w = windZ
+    float4 weatherParams;      // x = rain [0..1], y = humidity [0..1], z = fogDriftX (m), w = fogDriftZ (m)
     float4 camForward;         // xyz = camera forward unit vector, w = unused
     float4 rainbowParams;      // x = gated rainbow strength [0..1] (sun-pierce behind observer * curtain), y = rainStartDistM, zw = unused
 };
@@ -166,8 +166,8 @@ float4 fsMain(FSIn i) : SV_Target0 {
 
     float hScale = max(uFog.fogParams.y, 18.0);
     float baseH = uFog.fogParams.z;
-    float tTime = uFog.eyeWorldAndTime.w;
-    float2 wind = uFog.weatherParams.zw * (tTime * 0.35);
+    // Pre-integrated world-space fog wind drift (m) from CPU; eliminates wind(t)*t teleports on T42 updates.
+    float2 wind = uFog.weatherParams.zw;
 
     // Fog only scatters light sources it can actually see (Sun, Moon, twilight, Aurora — gated by clouds & terrain!).
     float cosSun = dot(dir, sunDir);

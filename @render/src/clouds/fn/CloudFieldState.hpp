@@ -44,6 +44,7 @@ public:
     [[nodiscard]] SDL_GPUTexture* bandsTexture() const noexcept { return bandsTex_; }
     [[nodiscard]] SDL_GPUTexture* snowTexture() const noexcept { return snowTex_; }
     [[nodiscard]] bool hasField() const noexcept { return hasField_; }
+    [[nodiscard]] double lastCloudMoveMeters() const noexcept { return lastMoveMeters_; }
 
     // Populates per-cell altitude snowline grid coordinates for Cube.frag.slang.
     void fillSnowUniforms(const std::array<double, 3>& renderOrigin, double seaLevel,
@@ -88,8 +89,14 @@ private:
     bool hasCalendar_{false};
     double lastCalendarSec_{0.0};
     double movedSec_{0.0};
+    double lastMoveMeters_{0.0};
+    double lastUpdateMs_{-1e9};
+    bool hasPrevOrigin_{false};
+    std::array<double, 2> prevRenderOrigin_{0.0, 0.0};
     std::array<std::array<double, 2>, 3> drifts_{};
+    std::array<std::array<double, 2>, 3> streakPhase_{};
     std::array<double, 3> headings_{0.0, 0.0, 0.0};
+    std::array<bool, 3> hasHeadings_{false, false, false};
 };
 
 } // namespace derivean::render

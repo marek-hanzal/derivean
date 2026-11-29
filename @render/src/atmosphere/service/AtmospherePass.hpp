@@ -69,6 +69,7 @@ private:
         double lastMs{-1e9};
         glm::vec3 centre{0.0f};
         glm::vec3 lastSun{0.0f, 1.0f, 0.0f};
+        double cloudDriftAccum{0.0};
     };
 
     CloudNoiseVolumes noise_{};
@@ -89,6 +90,17 @@ private:
     CloudFieldCache cache_{};
     glm::mat4 pastClip_{1.0f};
     std::array<double, 3> lastEyeWorld_{0.0, 0.0, 0.0};
+    glm::vec3 lastResolveSun_{0.0f, 1.0f, 0.0f};
+    bool hasResolveSun_{false};
+    glm::dvec2 fogDrift_{0.0, 0.0};
+    bool hasFogCal_{false};
+    double lastFogCalSec_{0.0};
+    double lastAtmoWallSec_{-1.0};
+    bool hasSmoothWx_{false};
+    float smoothFogDensity_{0.0f};
+    float smoothFogHeight_{55.0f};
+    float smoothRainRate_{0.0f};
+    float smoothSnowRate_{0.0f};
     uint32_t lastFullW_{0};
     uint32_t lastFullH_{0};
     uint32_t lastHalfW_{0};

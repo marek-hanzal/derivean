@@ -1,4 +1,4 @@
-// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (~665 lines).
+// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (746 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -157,8 +157,8 @@ bool AtmospherePass::init(GpuContext& gpu) {
     if (!noise_.shapes || !noise_.details || !noise_.levels) return false;
     if (!field_.init(dev)) return false;
 
-    shadowCascades_[0] = {14000.0f, 14.0, -1e9, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)};
-    shadowCascades_[1] = {96000.0f, 80.0, -1e9, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)};
+    shadowCascades_[0] = {14000.0f, 12.0, -1e9, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0};
+    shadowCascades_[1] = {96000.0f, 24.0, -1e9, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0};
 
     halfDepthPipeline_ = buildFullscreenPipeline(
         dev,
@@ -241,7 +241,21 @@ bool AtmospherePass::init(GpuContext& gpu) {
 void AtmospherePass::reset() {
     field_.reset();
     cache_ = {};
-    for (auto& c : shadowCascades_) c.lastMs = -1e9;
+    for (auto& c : shadowCascades_) {
+        c.lastMs = -1e9;
+        c.cloudDriftAccum = 0.0;
+    }
+    hasResolveSun_ = false;
+    lastResolveSun_ = glm::vec3(0.0f, 1.0f, 0.0f);
+    fogDrift_ = glm::dvec2(0.0, 0.0);
+    hasFogCal_ = false;
+    lastFogCalSec_ = 0.0;
+    lastAtmoWallSec_ = -1.0;
+    hasSmoothWx_ = false;
+    smoothFogDensity_ = 0.0f;
+    smoothFogHeight_ = 55.0f;
+    smoothRainRate_ = 0.0f;
+    smoothSnowRate_ = 0.0f;
     cloudFrames_ = 0;
     cloudsActive_ = false;
 }
@@ -287,9 +301,55 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
     cloudsActive_ = field_.update(gpu.device(), cam.renderOrigin, frame.eye, nowMs, currentSky_, overhead_);
     field_.fillSnowUniforms(cam.renderOrigin, frame.sphere.seaLevel, ioShadow.snowPlace, ioShadow.snowGrid);
 
+    // Smooth presentation filtering for fog & precipitation rates (eliminates T42 step pops while keeping Frame::weather untouched).
+    const double wallSec = double(elapsedSec);
+    const double dtWallSec = (lastAtmoWallSec_ >= 0.0 && wallSec >= lastAtmoWallSec_)
+        ? std::clamp(wallSec - lastAtmoWallSec_, 0.0, 0.25)
+        : 0.0;
+    lastAtmoWallSec_ = wallSec;
+
+    const float humNow = float(std::clamp(frame.weather.humidity, 0.0, 1.0));
+    const float rainFogNorm = float(std::clamp(frame.weather.rain / 6.0, 0.0, 1.0));
+    const float mistDriveNow = std::clamp((humNow - 0.52f) / 0.42f, 0.0f, 1.0f);
+    const float rawFogDensity = (mistDriveNow * mistDriveNow * 0.00055f) + rainFogNorm * 0.00042f;
+    const float rawFogHeight = 55.0f + rainFogNorm * 65.0f;
+    const float rawRainRate = float(std::clamp(frame.weather.rain / 4.5, 0.0, 1.0));
+    const float rawSnowRate = float(std::clamp(frame.weather.snow / 2.5, 0.0, 1.0));
+    if (!hasSmoothWx_ || frame.timeJumped || frame.sphere.recentered) {
+        smoothFogDensity_ = rawFogDensity;
+        smoothFogHeight_ = rawFogHeight;
+        smoothRainRate_ = rawRainRate;
+        smoothSnowRate_ = rawSnowRate;
+        hasSmoothWx_ = true;
+    } else if (dtWallSec > 0.0) {
+        const float wxAlpha = 1.0f - std::exp(-float(dtWallSec) / 0.45f);
+        smoothFogDensity_ += (rawFogDensity - smoothFogDensity_) * wxAlpha;
+        smoothFogHeight_ += (rawFogHeight - smoothFogHeight_) * wxAlpha;
+        smoothRainRate_ += (rawRainRate - smoothRainRate_) * wxAlpha;
+        smoothSnowRate_ += (rawSnowRate - smoothSnowRate_) * wxAlpha;
+    }
+
+    // Incrementally integrate fog wind drift in simulation time (prevents wind(t)*t teleports when T42 updates wind).
+    if (!hasFogCal_ || frame.timeJumped || frame.sphere.recentered) {
+        lastFogCalSec_ = frame.calendar.seconds;
+        hasFogCal_ = true;
+        if (frame.timeJumped || frame.sphere.recentered) fogDrift_ = glm::dvec2(0.0, 0.0);
+    } else {
+        const double dSimSec = std::clamp(frame.calendar.seconds - lastFogCalSec_, -6.0, 6.0);
+        lastFogCalSec_ = frame.calendar.seconds;
+        fogDrift_.x += double(frame.weather.windX) * dSimSec * 0.35;
+        fogDrift_.y += double(frame.weather.windZ) * dSimSec * 0.35;
+        if (std::abs(fogDrift_.x) > 5e6) fogDrift_.x = 0.0;
+        if (std::abs(fogDrift_.y) > 5e6) fogDrift_.y = 0.0;
+    }
+
     if (frame.sphere.recentered || frame.timeJumped) {
         cloudFrames_ = 0;
-        for (auto& c : shadowCascades_) c.lastMs = -1e9;
+        hasResolveSun_ = false;
+        for (auto& c : shadowCascades_) {
+            c.lastMs = -1e9;
+            c.cloudDriftAccum = 0.0;
+        }
     }
 
     const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
@@ -313,7 +373,10 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
     if (!sunLit && !moonLit && !auroraLit) {
         ioShadow.cloudPlace0 = glm::vec4(0.0f);
         ioShadow.cloudPlace1 = glm::vec4(0.0f);
-        for (auto& c : shadowCascades_) c.lastMs = -1e9;
+        for (auto& c : shadowCascades_) {
+            c.lastMs = -1e9;
+            c.cloudDriftAccum = 0.0;
+        }
         return;
     }
 
@@ -330,12 +393,20 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
 
     for (int i = 0; i < CloudShadowCascadeCount; ++i) {
         auto& cas = shadowCascades_[size_t(i)];
-        const float cosAng = std::clamp(glm::dot(glm::normalize(cas.lastSun), glm::normalize(activeLightDir)), -1.0f, 1.0f);
-        const bool lightMoved = (cas.lastMs > -1e8) && (std::acos(cosAng) > 0.08f);
-        if (cas.lastMs < -1e8 || lightMoved || (nowMs - cas.lastMs >= cas.refreshMs)) {
+        const double texel = double(cas.span) / double(CloudShadowSize);
+        cas.cloudDriftAccum += field_.lastCloudMoveMeters();
+        const glm::vec3 prevDir = (glm::length(cas.lastSun) > 1e-4f) ? glm::normalize(cas.lastSun) : glm::vec3(0.0f, 1.0f, 0.0f);
+        const glm::vec3 nextDir = (glm::length(activeLightDir) > 1e-4f) ? glm::normalize(activeLightDir) : glm::vec3(0.0f, 1.0f, 0.0f);
+        const float cosAng = std::clamp(glm::dot(prevDir, nextDir), -1.0f, 1.0f);
+        const float angleThresh = (i == 0) ? 0.004f : 0.006f;
+        const bool lightMoved = (cas.lastMs > -1e8) && (std::acos(cosAng) > angleThresh);
+        const bool cloudMoved = (cas.lastMs > -1e8) && (cas.cloudDriftAccum >= 0.35 * texel);
+        const double eyeDist = std::hypot(frame.eye[0] - double(cas.centre.x), frame.eye[2] - double(cas.centre.z));
+        const bool eyeMoved = (cas.lastMs > -1e8) && (eyeDist > double(cas.span) * 0.15);
+        if (cas.lastMs < -1e8 || lightMoved || cloudMoved || eyeMoved || (nowMs - cas.lastMs >= cas.refreshMs)) {
             cas.lastMs = nowMs;
             cas.lastSun = activeLightDir;
-            const double texel = double(cas.span) / double(CloudShadowSize);
+            cas.cloudDriftAccum = 0.0;
             cas.centre = glm::vec3(
                 float(std::round(frame.eye[0] / texel) * texel),
                 float(std::round(double(groundY) / 50.0) * 50.0),
@@ -504,7 +575,16 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
                 float(frame.eye[2] - lastEyeWorld_[2]),
                 0.0f);
             const glm::vec4 pastMoved = usePast * dEye;
-            const float persist = (cloudFrames_ == 0) ? 0.0f : kPersistence;
+            const glm::vec3 rawSun(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
+            const glm::vec3 curSun = (glm::length(rawSun) > 1e-4f) ? glm::normalize(rawSun) : glm::vec3(0.0f, 1.0f, 0.0f);
+            float sunDeltaRad = 0.0f;
+            if (hasResolveSun_) {
+                sunDeltaRad = std::acos(std::clamp(glm::dot(lastResolveSun_, curSun), -1.0f, 1.0f));
+            }
+            const float moveFactor = smoothRange(3.0f, 35.0f, float(field_.lastCloudMoveMeters()));
+            const float sunFactor = smoothRange(0.0015f, 0.012f, sunDeltaRad);
+            const float targetPersist = kPersistence + (0.42f - kPersistence) * std::max(moveFactor, sunFactor);
+            const float persist = (cloudFrames_ == 0) ? 0.0f : targetPersist;
 
             const int prevIdx = historyIdx_;
             const int nextIdx = 1 - historyIdx_;
@@ -542,10 +622,13 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
             historyIdx_ = nextIdx;
             pastClip_ = lensNow;
             lastEyeWorld_ = frame.eye;
+            lastResolveSun_ = curSun;
+            hasResolveSun_ = true;
             ++cloudFrames_;
         }
     } else {
         cloudFrames_ = 0;
+        hasResolveSun_ = false;
     }
 
     // 2. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass.
@@ -561,8 +644,6 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         CloudVertUniforms fv{cam.invViewProjRotOnly};
         const float hum = float(std::clamp(frame.weather.humidity, 0.0, 1.0));
         const float rainNorm = float(std::clamp(frame.weather.rain / 6.0, 0.0, 1.0));
-        const float mistDrive = std::clamp((hum - 0.52f) / 0.42f, 0.0f, 1.0f);
-        const float fogDensity = (mistDrive * mistDrive * 0.00055f) + rainNorm * 0.00042f;
         const float baseH = float(frame.ground.value_or(frame.sphere.seaLevel)) - 6.0f;
 
         // Physical rainbow gating (DREV-027; Met Office): direct sunlight MUST pierce behind the observer
@@ -607,8 +688,8 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         FogFragUniforms ff{};
         ff.eyeWorldAndTime = glm::vec4(float(frame.eye[0]), float(frame.eye[1]), float(frame.eye[2]), elapsedSec);
         ff.eyeRenderAndRadius = glm::vec4(cam.eyeRender, float(frame.sphere.radius));
-        ff.fogParams = glm::vec4(fogDensity, 55.0f + rainNorm * 65.0f, baseH, cam.nearPlane);
-        ff.weatherParams = glm::vec4(rainNorm, hum, float(frame.weather.windX), float(frame.weather.windZ));
+        ff.fogParams = glm::vec4(smoothFogDensity_, smoothFogHeight_, baseH, cam.nearPlane);
+        ff.weatherParams = glm::vec4(rainNorm, hum, float(fogDrift_.x), float(fogDrift_.y));
         ff.camForward = glm::vec4(cam.forward, 0.0f);
         ff.rainbowParams = glm::vec4(rainbowStrength, rainStartDistM, 0.0f, 0.0f);
 
@@ -645,8 +726,8 @@ void AtmospherePass::drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderP
         const float agl = eyeY - float(*frame.ground);
         altScale = 1.0f - smoothRange(3200.0f, 4500.0f, agl);
     }
-    const float rainRate = float(std::clamp(frame.weather.rain / 4.5, 0.0, 1.0)) * altScale;
-    const float snowRate = float(std::clamp(frame.weather.snow / 2.5, 0.0, 1.0)) * altScale;
+    const float rainRate = smoothRainRate_ * altScale;
+    const float snowRate = smoothSnowRate_ * altScale;
     if (rainRate <= 0.01f && snowRate <= 0.01f) return;
 
     SDL_BindGPUGraphicsPipeline(pass, precipPipeline_);

@@ -1,4 +1,4 @@
-// Cohesive 6-layer WMO cloud weather + 12-rung altitude snowline encoder, smooth snapshot blender & wind-drift state (341 lines).
+// Cohesive 6-layer WMO cloud weather + 12-rung altitude snowline encoder, seamless cell-shifted blender & wind-drift state (468 lines).
 #include "clouds/fn/CloudFieldState.hpp"
 #include "gpu/type/GpuContext.hpp"
 
@@ -15,9 +15,8 @@ constexpr int kTotalLayers = kBands * kBandLayers;
 constexpr int kSnowLayers = 4; // 3 layers x 4 = 12 SnowLadder rungs + layer 3.x = snowLine
 constexpr int kSnowRungs = 12;
 constexpr int kReach = 8;
-constexpr double kBlendUploadMs = 33.0;
+constexpr double kBlendUploadMs = 16.0;
 constexpr double kLongestGust = 600.0;
-constexpr double kVeer = 0.2;
 constexpr double kBroadRepeat = 120000.0;
 constexpr std::array<double, 3> kSmallRepeats = {7200.0, 5400.0, 3600.0};
 constexpr double kStreakStretch = 2.3;
@@ -103,8 +102,14 @@ void CloudFieldState::reset() {
     hasSnow_ = false;
     hasCalendar_ = false;
     movedSec_ = 0.0;
+    lastMoveMeters_ = 0.0;
+    lastUpdateMs_ = -1e9;
+    hasPrevOrigin_ = false;
+    prevRenderOrigin_ = {0.0, 0.0};
     drifts_ = {};
+    streakPhase_ = {};
     headings_ = {0.0, 0.0, 0.0};
+    hasHeadings_ = {false, false, false};
     share_ = 1.0f;
     dirtyUpload_ = false;
     dirtySnowUpload_ = false;
@@ -200,6 +205,10 @@ float CloudFieldState::slantTransmittance(const std::array<double, 3>& worldEye,
 
 void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
     const bool snap = frame.timeJumped || frame.sphere.recentered;
+    if (snap) {
+        hasPrevOrigin_ = false;
+        if (frame.timeJumped) hasHeadings_ = {false, false, false};
+    }
     if (hasCalendar_) {
         const double dSec = frame.calendar.seconds - lastCalendarSec_;
         movedSec_ += std::clamp(dSec, -kLongestGust, kLongestGust);
@@ -213,13 +222,14 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
 
     const double nextCell = std::max(cf.cell, 100.0);
     const double nextSpan = std::max(cf.span, nextCell * double(cf.size));
-    // Snap immediately when grid origin/cell/span shifts so old cells are never blended at a shifted origin (DREV-072).
-    const bool gridShifted = !hasField_
+    const bool dimsChanged = !hasField_
         || size_ != cf.size
-        || std::abs(origin_[0] - frame.clouds->origin[0]) > 1e-3
-        || std::abs(origin_[1] - frame.clouds->origin[1]) > 1e-3
         || std::abs(cell_ - nextCell) > 1e-3
         || std::abs(span_ - nextSpan) > 1e-3;
+    const double dOrigX = frame.clouds->origin[0] - origin_[0];
+    const double dOrigZ = frame.clouds->origin[1] - origin_[1];
+    const bool originMoved = hasField_ && (std::abs(dOrigX) > 1e-3 || std::abs(dOrigZ) > 1e-3);
+
     size_ = cf.size;
     cell_ = nextCell;
     span_ = nextSpan;
@@ -228,7 +238,45 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
     std::vector<float> encoded;
     encodeCloudLayers(cf, encoded);
 
-    if (gridShifted || snap) {
+    bool remappedShift = false;
+    if (!dimsChanged && !snap && originMoved && shownLayers_.size() == encoded.size()) {
+        const double cellsX = dOrigX / nextCell;
+        const double cellsZ = dOrigZ / nextCell;
+        const long long sx = std::llround(cellsX);
+        const long long sz = std::llround(cellsZ);
+        if (std::abs(cellsX - double(sx)) < 1e-3 && std::abs(cellsZ - double(sz)) < 1e-3
+            && std::abs(sx) < size_ && std::abs(sz) < size_) {
+            // Reproject currently shown cells by (-sx, -sz) into the new grid origin so crossing a 12 km boundary has zero snap!
+            fromLayers_.resize(encoded.size());
+            const size_t cells = size_t(size_) * size_t(size_);
+            for (int layer = 0; layer < kTotalLayers; ++layer) {
+                const size_t layerOff = size_t(layer) * cells * 4u;
+                for (int nz = 0; nz < size_; ++nz) {
+                    const int oz = nz + int(sz);
+                    for (int nx = 0; nx < size_; ++nx) {
+                        const int ox = nx + int(sx);
+                        const size_t dst = layerOff + (size_t(nz) * size_t(size_) + size_t(nx)) * 4u;
+                        if (ox >= 0 && ox < size_ && oz >= 0 && oz < size_) {
+                            const size_t src = layerOff + (size_t(oz) * size_t(size_) + size_t(ox)) * 4u;
+                            std::memcpy(&fromLayers_[dst], &shownLayers_[src], 4u * sizeof(float));
+                        } else {
+                            std::memcpy(&fromLayers_[dst], &encoded[dst], 4u * sizeof(float));
+                        }
+                    }
+                }
+            }
+            shownLayers_ = fromLayers_;
+            toLayers_ = std::move(encoded);
+            blendDurationMs_ = std::clamp(nowMs - arrivedMs_, 320.0, 2200.0);
+            arrivedMs_ = nowMs;
+            share_ = 0.0f;
+            remappedShift = true;
+        }
+    }
+
+    if (remappedShift) {
+        // Already configured seamless shifted blend above.
+    } else if (dimsChanged || originMoved || snap) {
         fromLayers_ = encoded;
         toLayers_ = encoded;
         shownLayers_ = encoded;
@@ -238,7 +286,7 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
     } else {
         fromLayers_ = shownLayers_;
         toLayers_ = std::move(encoded);
-        blendDurationMs_ = std::clamp(nowMs - arrivedMs_, 400.0, 4000.0);
+        blendDurationMs_ = std::clamp(nowMs - arrivedMs_, 320.0, 2200.0);
         arrivedMs_ = nowMs;
         share_ = 0.0f;
     }
@@ -326,6 +374,14 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
     outOverhead.cover = (eyeIdx < latestCover_.size()) ? latestCover_[eyeIdx] : 0.0f;
     outOverhead.opticalDepth = (eyeIdx < latestDepth_.size()) ? latestDepth_[eyeIdx] : 0.0f;
 
+    const double dtWallSec = (lastUpdateMs_ > -1e8)
+        ? std::clamp((nowMs - lastUpdateMs_) * 0.001, 0.0, 0.25)
+        : 0.0;
+    lastUpdateMs_ = nowMs;
+    const double dOrigX = hasPrevOrigin_ ? (renderOrigin[0] - prevRenderOrigin_[0]) : 0.0;
+    const double dOrigZ = hasPrevOrigin_ ? (renderOrigin[2] - prevRenderOrigin_[1]) : 0.0;
+    double maxMoveM = 0.0;
+
     const size_t cells = size_t(size_) * size_t(size_);
     bool anyActive = false;
     for (int b = 0; b < kBands; ++b) {
@@ -356,12 +412,26 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
 
         const float wx = (eyeIdx < windX_[size_t(b)].size()) ? windX_[size_t(b)][eyeIdx] : 2.0f;
         const float wz = (eyeIdx < windZ_[size_t(b)].size()) ? windZ_[size_t(b)][eyeIdx] : 0.0f;
-        drifts_[size_t(b)][0] += double(wx) * movedSec_;
-        drifts_[size_t(b)][1] += double(wz) * movedSec_;
+        const double dWindX = double(wx) * movedSec_;
+        const double dWindZ = double(wz) * movedSec_;
+        drifts_[size_t(b)][0] += dWindX;
+        drifts_[size_t(b)][1] += dWindZ;
+        if (active) {
+            maxMoveM = std::max(maxMoveM, std::hypot(dWindX, dWindZ));
+        }
 
-        const double hdg = std::atan2(double(wz), double(wx));
-        const double diff = std::atan2(std::sin(hdg - headings_[size_t(b)]), std::cos(hdg - headings_[size_t(b)]));
-        if (std::abs(diff) > kVeer) headings_[size_t(b)] = hdg;
+        const double windSpeed = std::hypot(double(wx), double(wz));
+        if (windSpeed > 0.15) {
+            const double hdg = std::atan2(double(wz), double(wx));
+            if (!hasHeadings_[size_t(b)]) {
+                headings_[size_t(b)] = hdg;
+                hasHeadings_[size_t(b)] = true;
+            } else {
+                const double diff = std::atan2(std::sin(hdg - headings_[size_t(b)]), std::cos(hdg - headings_[size_t(b)]));
+                const double alpha = std::clamp(dtWallSec * 0.45, 0.0, 0.25);
+                headings_[size_t(b)] += diff * alpha;
+            }
+        }
         const double ax = std::cos(headings_[size_t(b)]);
         const double az = std::sin(headings_[size_t(b)]);
         if (b == 0) { outSky.wind01.x = float(ax); outSky.wind01.y = float(az); }
@@ -371,13 +441,25 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
         const double rep = kSmallRepeats[size_t(b)];
         const double dx = (renderOrigin[0] - drifts_[size_t(b)][0]) / rep;
         const double dz = (renderOrigin[2] - drifts_[size_t(b)][1]) / rep;
+        if (!hasPrevOrigin_) {
+            streakPhase_[size_t(b)][0] = fract((dx * ax + dz * az) / kStreakStretch);
+            streakPhase_[size_t(b)][1] = fract(-dx * az + dz * ax);
+        } else {
+            const double stepX = (dOrigX - dWindX) / rep;
+            const double stepZ = (dOrigZ - dWindZ) / rep;
+            streakPhase_[size_t(b)][0] = fract(streakPhase_[size_t(b)][0] + (stepX * ax + stepZ * az) / kStreakStretch);
+            streakPhase_[size_t(b)][1] = fract(streakPhase_[size_t(b)][1] + (-stepX * az + stepZ * ax));
+        }
         outSky.drift[b] = glm::vec4(
             float(fract(dx)),
             float(fract(dz)),
-            float(fract((dx * ax + dz * az) / kStreakStretch)),
-            float(fract(-dx * az + dz * ax)));
+            float(streakPhase_[size_t(b)][0]),
+            float(streakPhase_[size_t(b)][1]));
     }
     movedSec_ = 0.0;
+    lastMoveMeters_ = maxMoveM;
+    prevRenderOrigin_ = {renderOrigin[0], renderOrigin[2]};
+    hasPrevOrigin_ = true;
     outSky.steerDatum.x = float(fract((renderOrigin[0] - drifts_[0][0]) / kBroadRepeat));
     outSky.steerDatum.y = float(fract((renderOrigin[2] - drifts_[0][1]) / kBroadRepeat));
     return anyActive;
