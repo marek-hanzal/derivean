@@ -11,7 +11,7 @@ namespace derivean::render {
 class WaterFlowGpu {
 public:
     bool init(GpuContext& gpu);
-    void sync(SDL_GPUDevice* device, const derivean::Frame& frame);
+    void sync(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::Frame& frame);
     void reset(SDL_GPUDevice* device);
     void destroy(SDL_GPUDevice* device);
 
@@ -24,6 +24,9 @@ public:
 
 private:
     SDL_GPUTexture* flowTex_{};
+    SDL_GPUTransferBuffer* staging_{};
+    uint32_t stagingCap_{};
+    std::vector<float> packed_;
     derivean::sim::WaterFlowGrid grid_{};
     uint64_t uploadedVersion_{0};
 };

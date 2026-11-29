@@ -320,8 +320,9 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
     }
 
     // 2b. Seal watertight LOD inner capFaces & outer skirtFaces (DREV-044 — eliminates all white skyline hairline cracks!).
-    std::array<LevelRowGpu, MaxCubeLevels> rows{};
-    buildLevelRows(frame, cam, rows);
+    buildLevelRows(frame, cam, cachedTerrainRows_);
+    hasCachedTerrainRows_ = true;
+    const auto& rows = cachedTerrainRows_;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
         const double edge = terrainBatches_[lvl].edge();
         const auto& row = rows[lvl];
@@ -474,8 +475,11 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
     if (!castShadows) return;
     const glm::vec3 lightDir = sunAbove ? sunDir : moonDir;
 
-    std::array<LevelRowGpu, MaxCubeLevels> rows{};
-    buildLevelRows(frame, cam, rows);
+    if (!hasCachedTerrainRows_) {
+        buildLevelRows(frame, cam, cachedTerrainRows_);
+        hasCachedTerrainRows_ = true;
+    }
+    const auto& rows = cachedTerrainRows_;
 
     constexpr std::array<float, 4> kHalfExtents = {56.0f, 240.0f, 1250.0f, 6800.0f};
     constexpr std::array<int, 4> kMinLevel = {0, 0, 2, 5};
@@ -496,6 +500,9 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
         for (int lvl = kMinLevel[c]; lvl <= kMaxLevel[c]; ++lvl) {
             const auto& batch = terrainBatches_[lvl];
             if (!batch.buffer() || batch.activeFaceLimit() == 0) continue;
+            // Skip LOD levels whose active own-box is empty (avoids submitting zero-output full-buffer vertex passes).
+            const auto& r = rows[lvl];
+            if (r.ownMinAndEdge.x > r.ownMaxAndPad.x || r.ownMinAndEdge.z > r.ownMaxAndPad.z) continue;
             const auto anc = batch.anchorCubes();
             const glm::vec3 anchorRender(
                 float(double(anc[0]) * batch.edge() - cam.renderOrigin[0]),
@@ -533,7 +540,11 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
         wrap20k(cam.renderOrigin[1]),
         wrap20k(cam.renderOrigin[2]),
         magmaId_);
-    buildLevelRows(frame, cam, cu.levels);
+    if (!hasCachedTerrainRows_) {
+        buildLevelRows(frame, cam, cachedTerrainRows_);
+        hasCachedTerrainRows_ = true;
+    }
+    cu.levels = cachedTerrainRows_;
 
     if (!snowTex || !waterFlowTex) return;
     ShadowFragUniforms sh = shadowUniforms;

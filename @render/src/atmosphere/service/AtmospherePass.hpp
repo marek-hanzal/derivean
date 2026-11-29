@@ -35,7 +35,12 @@ public:
     void reset();
     void destroy(SDL_GPUDevice* device);
 
-    // Syncs weather band snapshots and updates 2-cascade 512^2 R8_UNORM ground cloud shadows before main pass.
+    // Uploads blended cloud/snow textures into the frame's single pre-pass copy pass (zero mid-frame command buffers).
+    void syncCloudField(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                        const derivean::Frame& frame, const CameraMatrices& cam,
+                        float elapsedSec);
+
+    // Updates 2-cascade 512^2 R8_UNORM ground cloud shadows & smooth weather presentation state before main pass.
     void updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                             const derivean::Frame& frame, const CameraMatrices& cam,
                             const SkyUniforms& sky, float elapsedSec,

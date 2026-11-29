@@ -210,6 +210,16 @@ void GameUi::setClassAttr(const char* id, const std::string& cls) {
     }
 }
 
+void GameUi::setActiveClass(const char* id, bool active) {
+    if (!doc_) return;
+    auto it = activeCache_.find(id);
+    if (it != activeCache_.end() && it->second == active) return;
+    if (auto* el = doc_->GetElementById(id)) {
+        el->SetClass("active", active);
+        activeCache_[id] = active;
+    }
+}
+
 void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
     if (!ctx_) return;
     if (ev.type == SDL_EVENT_MOUSE_MOTION) {
@@ -250,6 +260,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         weatherDigest_ = {};
         geologyDigest_ = {};
         geologyDigestValid_ = false;
+        hasHoverTerrain_ = false;
+        globeHoverHint_ = -1;
         weatherDigestDirty_ = true;
         trackerHasTarget_.fill(false);
     }
@@ -319,7 +331,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             for (double a : kAgePresetsMa) {
                 char aid[24];
                 std::snprintf(aid, sizeof(aid), "btn-age-%.0f", a);
-                if (auto* el = doc_->GetElementById(aid)) el->SetClass("active", std::abs(planetAgeMa - a) < 35.0);
+                setActiveClass(aid, std::abs(planetAgeMa - a) < 35.0);
             }
         }
 
@@ -359,13 +371,13 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             for (int l = 0; l < 7; ++l) {
                 char lid[24];
                 std::snprintf(lid, sizeof(lid), "btn-lens-%d", l);
-                if (auto* el = doc_->GetElementById(lid)) el->SetClass("active", l == lens);
+                setActiveClass(lid, l == lens);
             }
-            if (auto* el = doc_->GetElementById("btn-globe-plates")) el->SetClass("active", input.globeView.showPlates);
-            if (auto* el = doc_->GetElementById("btn-globe-pins")) el->SetClass("active", input.globeView.showWeatherPins);
-            if (auto* el = doc_->GetElementById("btn-globe-scale")) el->SetClass("active", input.globeView.showScale);
-            if (auto* el = doc_->GetElementById("btn-globe-grid")) el->SetClass("active", input.globeView.showGrid);
-            if (auto* el = doc_->GetElementById("btn-globe-unlit")) el->SetClass("active", input.globeView.unlit);
+            setActiveClass("btn-globe-plates", input.globeView.showPlates);
+            setActiveClass("btn-globe-pins", input.globeView.showWeatherPins);
+            setActiveClass("btn-globe-scale", input.globeView.showScale);
+            setActiveClass("btn-globe-grid", input.globeView.showGrid);
+            setActiveClass("btn-globe-unlit", input.globeView.unlit);
 
             if (lens != lastLegendLens_) {
                 lastLegendLens_ = lens;
@@ -419,11 +431,14 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                         }
                         return std::string(tbuf);
                     };
-                    char wbuf[32], twbuf[32];
-                    std::snprintf(wbuf, sizeof(wbuf), "%.1fdp", barDp);
-                    std::snprintf(twbuf, sizeof(twbuf), "%.1fdp", barDp + 24.0);
-                    if (auto* barEl = doc_->GetElementById("globe-scale-bar")) barEl->SetProperty("width", wbuf);
-                    if (auto* ticksEl = doc_->GetElementById("globe-scale-ticks")) ticksEl->SetProperty("width", twbuf);
+                    if (std::abs(barDp - lastScaleBarDp_) > 0.25) {
+                        lastScaleBarDp_ = barDp;
+                        char wbuf[32], twbuf[32];
+                        std::snprintf(wbuf, sizeof(wbuf), "%.1fdp", barDp);
+                        std::snprintf(twbuf, sizeof(twbuf), "%.1fdp", barDp + 24.0);
+                        if (auto* barEl = doc_->GetElementById("globe-scale-bar")) barEl->SetProperty("width", wbuf);
+                        if (auto* ticksEl = doc_->GetElementById("globe-scale-ticks")) ticksEl->SetProperty("width", twbuf);
+                    }
                     setText("globe-tick-0", "0");
                     setText("globe-tick-1", fmtTick(chosenKm, false));
                     setText("globe-tick-2", fmtTick(chosenKm * 2.0, false));
@@ -457,11 +472,24 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             bool globeHasOcean = frameHasOcean;
             if (spherePlanet) {
                 globeHasOcean = spherePlanet->surfaceWater > 0.0 && spherePlanet->seaLevel > -50000.0;
-                const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, nullptr, 25000.0);
-                gElevAsl = globeHasOcean ? (col.ground - spherePlanet->seaLevel) : col.ground;
-                surfName = (globeHasOcean && col.oceanConnected && col.ground < spherePlanet->seaLevel)
-                    ? "Ocean"
-                    : derivean::materialInfo(col.surface).name.data();
+                const double dirDiff = std::abs(dir.x - lastHoverDir_.x)
+                                     + std::abs(dir.y - lastHoverDir_.y)
+                                     + std::abs(dir.z - lastHoverDir_.z);
+                if (!hasHoverTerrain_ || lastHoverSeed_ != spherePlanet->seed
+                    || std::abs(lastHoverTime_ - spherePlanet->time) > 1.0 || dirDiff > 1e-5) {
+                    if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
+                    const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
+                    lastHoverElevAsl_ = globeHasOcean ? (col.ground - spherePlanet->seaLevel) : col.ground;
+                    lastHoverSurfName_ = (globeHasOcean && col.oceanConnected && col.ground < spherePlanet->seaLevel)
+                        ? "Ocean"
+                        : derivean::materialInfo(col.surface).name.data();
+                    lastHoverSeed_ = spherePlanet->seed;
+                    lastHoverTime_ = spherePlanet->time;
+                    lastHoverDir_ = dir;
+                    hasHoverTerrain_ = true;
+                }
+                gElevAsl = lastHoverElevAsl_;
+                surfName = lastHoverSurfName_;
             }
             DecodedWeatherPoint dw{};
             if (wxPtr) dw = sampleGlobalWeatherPoint(*wxPtr, dir);
@@ -492,10 +520,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             setText("globe-readout", gbuf);
 
             // Global Weather / Geology Landmarks overview & interactive tracker.
-            if (auto* el = doc_->GetElementById("btn-wx-all")) el->SetClass("active", wxFilter_ == 0);
-            if (auto* el = doc_->GetElementById("btn-wx-severe")) el->SetClass("active", wxFilter_ == 1);
-            if (auto* el = doc_->GetElementById("btn-wx-precip")) el->SetClass("active", wxFilter_ == 2);
-            if (auto* el = doc_->GetElementById("btn-wx-geo")) el->SetClass("active", wxFilter_ == 3);
+            setActiveClass("btn-wx-all", wxFilter_ == 0);
+            setActiveClass("btn-wx-severe", wxFilter_ == 1);
+            setActiveClass("btn-wx-precip", wxFilter_ == 2);
+            setActiveClass("btn-wx-geo", wxFilter_ == 3);
             const bool geoTab = (wxFilter_ == 3);
             setText("globe-tracker-title", geoTab ? "LANDMARKS" : "WEATHER");
 

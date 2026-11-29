@@ -75,6 +75,7 @@ private:
     void setText(const char* id, const std::string& text);
     void setVisible(const char* id, bool visible);
     void setClassAttr(const char* id, const std::string& cls);
+    void setActiveClass(const char* id, bool active);
 
     struct PinPos { float x{-1e6f}; float y{-1e6f}; float halfW{-1.0f}; };
 
@@ -87,8 +88,17 @@ private:
     std::vector<std::unique_ptr<ClickListener>> listeners_;
     std::unordered_map<std::string, std::string> textCache_;
     std::unordered_map<std::string, std::string> classCache_;
+    std::unordered_map<std::string, bool> activeCache_;
     std::unordered_map<std::string, bool> visCache_;
     std::array<PinPos, 16> pinPosCache_{};
+    double lastScaleBarDp_{-1.0};
+    bool hasHoverTerrain_{false};
+    uint64_t lastHoverSeed_{0};
+    double lastHoverTime_{-1.0};
+    derivean::sim::Vec3 lastHoverDir_{0.0, 0.0, 1.0};
+    int32_t globeHoverHint_{-1};
+    double lastHoverElevAsl_{0.0};
+    const char* lastHoverSurfName_{"Terrain"};
     std::optional<derivean::GlobalWeatherMap> cachedWeather_;
     GlobalWeatherDigest weatherDigest_{};
     GlobalGeologyDigest geologyDigest_{};

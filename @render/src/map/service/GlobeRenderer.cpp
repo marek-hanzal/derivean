@@ -152,6 +152,8 @@ bool GlobeRenderer::init(GpuContext& gpu) {
 
     const uint8_t fallbackWx[4] = {0, 0, 178, 102};
     weatherAtlas_ = createTextureRgba8(dev, fallbackWx, 1, 1, false);
+    weatherAtlasW_ = weatherAtlas_ ? 1u : 0u;
+    weatherAtlasH_ = weatherAtlas_ ? 1u : 0u;
     return weatherAtlas_ != nullptr;
 }
 
@@ -166,6 +168,10 @@ void GlobeRenderer::destroy(SDL_GPUDevice* device) {
     if (vertexBuf_) { SDL_ReleaseGPUBuffer(device, vertexBuf_); vertexBuf_ = nullptr; }
     if (indexBuf_) { SDL_ReleaseGPUBuffer(device, indexBuf_); indexBuf_ = nullptr; }
     if (weatherAtlas_) { SDL_ReleaseGPUTexture(device, weatherAtlas_); weatherAtlas_ = nullptr; }
+    if (weatherStaging_) { SDL_ReleaseGPUTransferBuffer(device, weatherStaging_); weatherStaging_ = nullptr; }
+    weatherStagingCap_ = 0;
+    weatherAtlasW_ = 0;
+    weatherAtlasH_ = 0;
     indexCount_ = 0;
 }
 
@@ -210,12 +216,38 @@ void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim:
     }
 }
 
-void GlobeRenderer::syncWeather(SDL_GPUDevice* device, const derivean::GlobalWeatherMap& wx) {
+void GlobeRenderer::syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& wx) {
     if (!device || wx.width <= 0 || wx.height <= 0 || wx.data.size() < size_t(wx.width) * size_t(wx.height) * 4u) return;
-    SDL_GPUTexture* tex = createTextureRgba8(device, wx.data.data(), uint32_t(wx.width), uint32_t(wx.height), false);
+    const uint32_t w = uint32_t(wx.width);
+    const uint32_t h = uint32_t(wx.height);
+    if (copy) {
+        if (!weatherAtlas_ || weatherAtlasW_ != w || weatherAtlasH_ != h) {
+            if (weatherAtlas_) SDL_ReleaseGPUTexture(device, weatherAtlas_);
+            SDL_GPUTextureCreateInfo tinfo{};
+            tinfo.type = SDL_GPU_TEXTURETYPE_2D;
+            tinfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+            tinfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            tinfo.width = w;
+            tinfo.height = h;
+            tinfo.layer_count_or_depth = 1;
+            tinfo.num_levels = 1;
+            tinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            weatherAtlas_ = SDL_CreateGPUTexture(device, &tinfo);
+            weatherAtlasW_ = weatherAtlas_ ? w : 0u;
+            weatherAtlasH_ = weatherAtlas_ ? h : 0u;
+        }
+        if (weatherAtlas_ && uploadTextureRgba8(device, copy, weatherStaging_, weatherStagingCap_,
+                                                weatherAtlas_, wx.data.data(), w, h)) {
+            hasWeather_ = true;
+        }
+        return;
+    }
+    SDL_GPUTexture* tex = createTextureRgba8(device, wx.data.data(), w, h, false);
     if (tex) {
         if (weatherAtlas_) SDL_ReleaseGPUTexture(device, weatherAtlas_);
         weatherAtlas_ = tex;
+        weatherAtlasW_ = w;
+        weatherAtlasH_ = h;
         hasWeather_ = true;
     }
 }

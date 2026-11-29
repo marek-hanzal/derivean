@@ -102,6 +102,15 @@ SDL_GPUTexture* createTexture3dRgba8(SDL_GPUDevice* device, const uint8_t* rgba,
 SDL_GPUTexture* createTexture2dArrayRgba32f(SDL_GPUDevice* device, const float* rgba32f, uint32_t w, uint32_t h, uint32_t layers);
 bool updateTexture2dArrayRgba32f(SDL_GPUDevice* device, SDL_GPUTexture* tex, const float* rgba32f, uint32_t w, uint32_t h, uint32_t layers);
 
+// Records zero-stall texture uploads into an active frame copy pass using a persistent cycling transfer buffer.
+bool uploadTexture2dArrayRgba32f(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                                 SDL_GPUTransferBuffer*& staging, uint32_t& stagingCap,
+                                 SDL_GPUTexture* tex, const float* rgba32f,
+                                 uint32_t w, uint32_t h, uint32_t layers);
+bool uploadTextureRgba8(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                        SDL_GPUTransferBuffer*& staging, uint32_t& stagingCap,
+                        SDL_GPUTexture* tex, const uint8_t* rgba, uint32_t w, uint32_t h);
+
 // Decodes an embedded image (.jpg, .png via stb_image; .webp via libwebp) directly from binary memory into a GPU texture.
 SDL_GPUTexture* loadEmbeddedTexture(SDL_GPUDevice* device, std::string_view resourcePath, bool srgb = false);
 

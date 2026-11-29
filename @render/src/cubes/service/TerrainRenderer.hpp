@@ -73,6 +73,8 @@ private:
     std::unordered_map<uint32_t, int> farChunkLevel_;
 
     PaletteUniforms palette_{};
+    std::array<LevelRowGpu, MaxCubeLevels> cachedTerrainRows_{};
+    bool hasCachedTerrainRows_{false};
     float magmaId_{-1.0f};
     TerrainStats stats_{};
 };

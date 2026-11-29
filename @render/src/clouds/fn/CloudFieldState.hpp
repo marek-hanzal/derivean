@@ -36,8 +36,9 @@ public:
     // Ingests new CloudProjection snapshots and tracks calendar drift.
     void apply(const derivean::Frame& frame, double nowMs);
 
-    // Uploads blended bands texture when due and fills `outSky` + `outOverhead`. Returns true when any band has clouds.
-    bool update(SDL_GPUDevice* device, const std::array<double, 3>& renderOrigin,
+    // Uploads blended bands/snow textures into `copy` when due and fills `outSky` + `outOverhead`. Returns true when any band has clouds.
+    bool update(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                const std::array<double, 3>& renderOrigin,
                 const std::array<double, 3>& worldEye, double nowMs,
                 CloudSkyGpu& outSky, CloudOverhead& outOverhead);
 
@@ -55,11 +56,15 @@ public:
                                            const glm::vec3& dir, float fallbackCover) const noexcept;
 
 private:
-    bool uploadBands(SDL_GPUDevice* device, const float* rgba32f, int size);
-    bool uploadSnow(SDL_GPUDevice* device, const float* rgba32f, int size);
+    bool uploadBands(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const float* rgba32f, int size);
+    bool uploadSnow(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const float* rgba32f, int size);
 
     SDL_GPUTexture* bandsTex_{};
     SDL_GPUTexture* snowTex_{};
+    SDL_GPUTransferBuffer* bandsStaging_{};
+    SDL_GPUTransferBuffer* snowStaging_{};
+    uint32_t bandsStagingCap_{};
+    uint32_t snowStagingCap_{};
     int texSize_{};
     int snowTexSize_{};
 

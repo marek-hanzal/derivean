@@ -373,6 +373,71 @@ bool updateTexture2dArrayRgba32f(SDL_GPUDevice* device, SDL_GPUTexture* tex, con
     return true;
 }
 
+bool uploadTexture2dArrayRgba32f(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                                 SDL_GPUTransferBuffer*& staging, uint32_t& stagingCap,
+                                 SDL_GPUTexture* tex, const float* rgba32f,
+                                 uint32_t w, uint32_t h, uint32_t layers) {
+    if (!device || !copy || !tex || !rgba32f || w == 0 || h == 0 || layers == 0) return false;
+    const uint32_t layerBytes = w * h * 4u * uint32_t(sizeof(float));
+    const uint32_t totalBytes = layerBytes * layers;
+    if (!staging || stagingCap < totalBytes) {
+        if (staging) SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_GPUTransferBufferCreateInfo tbinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, totalBytes, 0};
+        staging = SDL_CreateGPUTransferBuffer(device, &tbinfo);
+        stagingCap = staging ? totalBytes : 0u;
+        if (!staging) return false;
+    }
+    void* dst = SDL_MapGPUTransferBuffer(device, staging, true);
+    if (!dst) return false;
+    std::memcpy(dst, rgba32f, totalBytes);
+    SDL_UnmapGPUTransferBuffer(device, staging);
+    for (uint32_t layer = 0; layer < layers; ++layer) {
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer = staging;
+        src.offset = layer * layerBytes;
+        src.pixels_per_row = w;
+        src.rows_per_layer = h;
+        SDL_GPUTextureRegion region{};
+        region.texture = tex;
+        region.layer = layer;
+        region.w = w;
+        region.h = h;
+        region.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &region, layer == 0);
+    }
+    return true;
+}
+
+bool uploadTextureRgba8(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                        SDL_GPUTransferBuffer*& staging, uint32_t& stagingCap,
+                        SDL_GPUTexture* tex, const uint8_t* rgba, uint32_t w, uint32_t h) {
+    if (!device || !copy || !tex || !rgba || w == 0 || h == 0) return false;
+    const uint32_t totalBytes = w * h * 4u;
+    if (!staging || stagingCap < totalBytes) {
+        if (staging) SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_GPUTransferBufferCreateInfo tbinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, totalBytes, 0};
+        staging = SDL_CreateGPUTransferBuffer(device, &tbinfo);
+        stagingCap = staging ? totalBytes : 0u;
+        if (!staging) return false;
+    }
+    void* dst = SDL_MapGPUTransferBuffer(device, staging, true);
+    if (!dst) return false;
+    std::memcpy(dst, rgba, totalBytes);
+    SDL_UnmapGPUTransferBuffer(device, staging);
+    SDL_GPUTextureTransferInfo src{};
+    src.transfer_buffer = staging;
+    src.offset = 0;
+    src.pixels_per_row = w;
+    src.rows_per_layer = h;
+    SDL_GPUTextureRegion region{};
+    region.texture = tex;
+    region.w = w;
+    region.h = h;
+    region.d = 1;
+    SDL_UploadToGPUTexture(copy, &src, &region, true);
+    return true;
+}
+
 SDL_GPUTexture* createTexture2dArrayRgba32f(SDL_GPUDevice* device, const float* rgba32f,
                                             uint32_t w, uint32_t h, uint32_t layers) {
     if (!device || !rgba32f || w == 0 || h == 0 || layers == 0) return nullptr;

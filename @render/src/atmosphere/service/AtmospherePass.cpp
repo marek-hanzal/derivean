@@ -282,10 +282,9 @@ void AtmospherePass::destroy(SDL_GPUDevice* device) {
     destroyCloudNoiseVolumes(device, noise_);
 }
 
-void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
-                                        const derivean::Frame& frame, const CameraMatrices& cam,
-                                        const SkyUniforms& sky, float elapsedSec,
-                                        ShadowFragUniforms& ioShadow) {
+void AtmospherePass::syncCloudField(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                                    const derivean::Frame& frame, const CameraMatrices& cam,
+                                    float elapsedSec) {
     const double nowMs = double(elapsedSec) * 1000.0;
     if (frame.clouds && frame.clouds->field.size > 0) {
         const auto& cf = frame.clouds->field;
@@ -303,7 +302,14 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
         cache_.rain = cf.rain;
     }
     field_.apply(frame, nowMs);
-    cloudsActive_ = field_.update(gpu.device(), cam.renderOrigin, frame.eye, nowMs, currentSky_, overhead_);
+    cloudsActive_ = field_.update(device, copy, cam.renderOrigin, frame.eye, nowMs, currentSky_, overhead_);
+}
+
+void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                                        const derivean::Frame& frame, const CameraMatrices& cam,
+                                        const SkyUniforms& sky, float elapsedSec,
+                                        ShadowFragUniforms& ioShadow) {
+    const double nowMs = double(elapsedSec) * 1000.0;
     field_.fillSnowUniforms(cam.renderOrigin, frame.sphere.seaLevel, ioShadow.snowPlace, ioShadow.snowGrid);
 
     // Smooth presentation filtering for fog & precipitation rates (eliminates T42 step pops while keeping Frame::weather untouched).

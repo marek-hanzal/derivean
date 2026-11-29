@@ -45,8 +45,8 @@ public:
     // Uploads a pre-built `GlobeMeshData` (baked off-thread during world load) with zero main-thread CPU cost.
     void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh, bool isHadean);
 
-    // Uploads live 2-half stacked GlobalWeatherMap atlas (top: cloud/precip/pres/rh, bottom: u/v/T/vort).
-    void syncWeather(SDL_GPUDevice* device, const derivean::GlobalWeatherMap& weather);
+    // Uploads live 2-half stacked GlobalWeatherMap atlas in-place into `copy` (reusing GPU texture & staging buffer).
+    void syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& weather);
 
     // Raycasts normalized screen coordinates [0..1] onto the unit ECEF planet sphere (for hover telemetry & teleport).
     [[nodiscard]] static std::optional<derivean::sim::Vec3> raycast(float normX, float normY, float aspect, const GlobeView& view);
@@ -66,6 +66,10 @@ private:
     uint32_t indexCount_{};
 
     SDL_GPUTexture* weatherAtlas_{};
+    SDL_GPUTransferBuffer* weatherStaging_{};
+    uint32_t weatherStagingCap_{};
+    uint32_t weatherAtlasW_{};
+    uint32_t weatherAtlasH_{};
     bool hasWeather_{};
     bool isHadean_{};
     float planetRadius_{6371000.0f};

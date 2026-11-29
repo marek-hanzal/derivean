@@ -71,10 +71,12 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
         return;
     }
 
-    if (frame->globalWeather) {
-        globe_.syncWeather(dev, *frame->globalWeather);
-    }
     if (opts.globeMode) {
+        if (frame->globalWeather) {
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            globe_.syncWeather(dev, copy, *frame->globalWeather);
+            SDL_EndGPUCopyPass(copy);
+        }
         globe_.draw(cmd, outTarget, gpu_, sky_.milkyWayTexture(), *frame, opts.globeView, float(w) / float(h), opts.elapsedSec);
         return;
     }
@@ -84,9 +86,15 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
     renderOrigin_ = cam.renderOrigin;
 
+    // Consolidate ALL per-frame GPU buffer & texture uploads into a single pre-pass copy pass (zero mid-frame command buffers).
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    if (frame->globalWeather) {
+        globe_.syncWeather(dev, copy, *frame->globalWeather);
+    }
     terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
     overlay_.prepareFrame(*frame, cam, dev, copy, frameStaging);
+    atmosphere_.syncCloudField(dev, copy, *frame, cam, opts.elapsedSec);
+    waterFlow_.sync(dev, copy, *frame);
     SDL_EndGPUCopyPass(copy);
 
     SkyBuildOptions skyOpts{opts.plain, opts.flashlight, opts.elapsedSec, 260000.0f};
@@ -95,8 +103,6 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     ShadowFragUniforms shadowUniforms{};
     terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
     atmosphere_.updateCloudShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec, shadowUniforms);
-
-    waterFlow_.sync(dev, *frame);
 
     WaveUniforms waveUniforms{};
     UnderwaterUniforms uwUniforms{};

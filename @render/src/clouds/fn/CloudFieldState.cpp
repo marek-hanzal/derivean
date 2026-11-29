@@ -135,7 +135,7 @@ void encodeCloudLayers(const derivean::sim::CloudField& cf, std::vector<float>& 
 bool CloudFieldState::init(SDL_GPUDevice* device) {
     const std::array<float, 4 * kTotalLayers> zeros{};
     const std::array<float, 4 * kSnowLayers> snowZeros{};
-    return uploadBands(device, zeros.data(), 1) && uploadSnow(device, snowZeros.data(), 1);
+    return uploadBands(device, nullptr, zeros.data(), 1) && uploadSnow(device, nullptr, snowZeros.data(), 1);
 }
 
 void CloudFieldState::reset() {
@@ -165,29 +165,77 @@ void CloudFieldState::destroy(SDL_GPUDevice* device) {
         SDL_ReleaseGPUTexture(device, snowTex_);
         snowTex_ = nullptr;
     }
+    if (device && bandsStaging_) {
+        SDL_ReleaseGPUTransferBuffer(device, bandsStaging_);
+        bandsStaging_ = nullptr;
+    }
+    if (device && snowStaging_) {
+        SDL_ReleaseGPUTransferBuffer(device, snowStaging_);
+        snowStaging_ = nullptr;
+    }
+    bandsStagingCap_ = 0;
+    snowStagingCap_ = 0;
     texSize_ = 0;
     snowTexSize_ = 0;
     reset();
 }
 
-bool CloudFieldState::uploadBands(SDL_GPUDevice* device, const float* rgba32f, int size) {
+bool CloudFieldState::uploadBands(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const float* rgba32f, int size) {
     if (!device || !rgba32f || size <= 0) return false;
     if (!bandsTex_ || texSize_ != size) {
         if (bandsTex_) SDL_ReleaseGPUTexture(device, bandsTex_);
+        if (copy) {
+            SDL_GPUTextureCreateInfo tinfo{};
+            tinfo.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+            tinfo.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+            tinfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            tinfo.width = uint32_t(size);
+            tinfo.height = uint32_t(size);
+            tinfo.layer_count_or_depth = uint32_t(kTotalLayers);
+            tinfo.num_levels = 1;
+            tinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            bandsTex_ = SDL_CreateGPUTexture(device, &tinfo);
+            texSize_ = bandsTex_ ? size : 0;
+            return bandsTex_ && uploadTexture2dArrayRgba32f(device, copy, bandsStaging_, bandsStagingCap_,
+                                                            bandsTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kTotalLayers));
+        }
         bandsTex_ = createTexture2dArrayRgba32f(device, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kTotalLayers));
         texSize_ = bandsTex_ ? size : 0;
         return bandsTex_ != nullptr;
     }
+    if (copy) {
+        return uploadTexture2dArrayRgba32f(device, copy, bandsStaging_, bandsStagingCap_,
+                                           bandsTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kTotalLayers));
+    }
     return updateTexture2dArrayRgba32f(device, bandsTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kTotalLayers));
 }
 
-bool CloudFieldState::uploadSnow(SDL_GPUDevice* device, const float* rgba32f, int size) {
+bool CloudFieldState::uploadSnow(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const float* rgba32f, int size) {
     if (!device || !rgba32f || size <= 0) return false;
     if (!snowTex_ || snowTexSize_ != size) {
         if (snowTex_) SDL_ReleaseGPUTexture(device, snowTex_);
+        if (copy) {
+            SDL_GPUTextureCreateInfo tinfo{};
+            tinfo.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+            tinfo.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+            tinfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            tinfo.width = uint32_t(size);
+            tinfo.height = uint32_t(size);
+            tinfo.layer_count_or_depth = uint32_t(kSnowLayers);
+            tinfo.num_levels = 1;
+            tinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+            snowTex_ = SDL_CreateGPUTexture(device, &tinfo);
+            snowTexSize_ = snowTex_ ? size : 0;
+            return snowTex_ && uploadTexture2dArrayRgba32f(device, copy, snowStaging_, snowStagingCap_,
+                                                           snowTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kSnowLayers));
+        }
         snowTex_ = createTexture2dArrayRgba32f(device, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kSnowLayers));
         snowTexSize_ = snowTex_ ? size : 0;
         return snowTex_ != nullptr;
+    }
+    if (copy) {
+        return uploadTexture2dArrayRgba32f(device, copy, snowStaging_, snowStagingCap_,
+                                           snowTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kSnowLayers));
     }
     return updateTexture2dArrayRgba32f(device, snowTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kSnowLayers));
 }
@@ -387,7 +435,8 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
     dirtyUpload_ = true;
 }
 
-bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>& renderOrigin,
+bool CloudFieldState::update(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,
+                             const std::array<double, 3>& renderOrigin,
                              const std::array<double, 3>& worldEye, double nowMs,
                              CloudSkyGpu& outSky, CloudOverhead& outOverhead) {
     if (!hasField_ || size_ <= 0) return false;
@@ -405,26 +454,26 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
                 shownDepth_[i] = fromDepth_[i] + (toDepth_[i] - fromDepth_[i]) * share_;
             }
         }
-        uploadBands(device, shownLayers_.data(), size_);
+        uploadBands(device, copy, shownLayers_.data(), size_);
         if (hasSnow_ && fromSnowLayers_.size() == toSnowLayers_.size() && !toSnowLayers_.empty()) {
             const size_t sn = toSnowLayers_.size();
             shownSnowLayers_.resize(sn);
             for (size_t i = 0; i < sn; ++i) {
                 shownSnowLayers_[i] = fromSnowLayers_[i] + (toSnowLayers_[i] - fromSnowLayers_[i]) * share_;
             }
-            uploadSnow(device, shownSnowLayers_.data(), size_);
+            uploadSnow(device, copy, shownSnowLayers_.data(), size_);
             dirtySnowUpload_ = false;
         }
         lastUploadMs_ = nowMs;
         dirtyUpload_ = false;
     } else if (dirtyUpload_) {
-        uploadBands(device, shownLayers_.data(), size_);
+        uploadBands(device, copy, shownLayers_.data(), size_);
         lastUploadMs_ = nowMs;
         dirtyUpload_ = false;
     }
 
     if (dirtySnowUpload_ && !shownSnowLayers_.empty()) {
-        uploadSnow(device, shownSnowLayers_.data(), size_);
+        uploadSnow(device, copy, shownSnowLayers_.data(), size_);
         dirtySnowUpload_ = false;
     }
 

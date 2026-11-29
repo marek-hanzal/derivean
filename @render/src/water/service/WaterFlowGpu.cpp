@@ -22,7 +22,7 @@ bool WaterFlowGpu::init(GpuContext& gpu) {
     return true;
 }
 
-void WaterFlowGpu::sync(SDL_GPUDevice* device, const derivean::Frame& frame) {
+void WaterFlowGpu::sync(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::Frame& frame) {
     if (!device || !flowTex_ || !frame.waterFlow) return;
     if (frame.waterFlow->version == uploadedVersion_) return;
     const auto& g = frame.waterFlow->grid;
@@ -34,28 +34,31 @@ void WaterFlowGpu::sync(SDL_GPUDevice* device, const derivean::Frame& frame) {
         || g.velZ.size() != cells || g.rapids.size() != cells) {
         return;
     }
-    std::vector<float> packed(cells * 3u * 4u, 0.0f);
+    packed_.assign(cells * 3u * 4u, 0.0f);
     // Keep river and ocean vectors in separate channels so coastal interpolation
     // never rotates a river with a marine vector or adds rapids to a marine sheet.
     const size_t marineLayer = cells * 4u;
     const size_t freshLayer = cells * 8u;
     for (size_t i = 0; i < cells; ++i) {
         const size_t at = i * 4u;
-        packed[at] = g.bedDepth[i];
-        packed[at + 1] = g.slopeX[i];
-        packed[at + 2] = g.slopeZ[i];
-        packed[at + 3] = g.plumeTurbidity[i];
+        packed_[at] = g.bedDepth[i];
+        packed_[at + 1] = g.slopeX[i];
+        packed_[at + 2] = g.slopeZ[i];
+        packed_[at + 3] = g.plumeTurbidity[i];
         if (g.medium[i] == derivean::sim::WaterMedium::Fresh) {
-            packed[freshLayer + at] = g.velX[i];
-            packed[freshLayer + at + 1] = g.velZ[i];
-            packed[freshLayer + at + 2] = g.rapids[i];
-            packed[freshLayer + at + 3] = g.waterDepth[i];
+            packed_[freshLayer + at] = g.velX[i];
+            packed_[freshLayer + at + 1] = g.velZ[i];
+            packed_[freshLayer + at + 2] = g.rapids[i];
+            packed_[freshLayer + at + 3] = g.waterDepth[i];
         } else if (g.medium[i] == derivean::sim::WaterMedium::Marine) {
-            packed[marineLayer + at] = g.velX[i];
-            packed[marineLayer + at + 1] = g.velZ[i];
+            packed_[marineLayer + at] = g.velX[i];
+            packed_[marineLayer + at + 1] = g.velZ[i];
         }
     }
-    if (updateTexture2dArrayRgba32f(device, flowTex_, packed.data(), N, N, 3u)) {
+    const bool ok = copy
+        ? uploadTexture2dArrayRgba32f(device, copy, staging_, stagingCap_, flowTex_, packed_.data(), N, N, 3u)
+        : updateTexture2dArrayRgba32f(device, flowTex_, packed_.data(), N, N, 3u);
+    if (ok) {
         grid_ = g;
         uploadedVersion_ = frame.waterFlow->version;
     }
@@ -78,6 +81,12 @@ void WaterFlowGpu::destroy(SDL_GPUDevice* device) {
         SDL_ReleaseGPUTexture(device, flowTex_);
         flowTex_ = nullptr;
     }
+    if (device && staging_) {
+        SDL_ReleaseGPUTransferBuffer(device, staging_);
+        staging_ = nullptr;
+    }
+    stagingCap_ = 0;
+    packed_.clear();
     grid_ = {};
     uploadedVersion_ = 0;
 }
