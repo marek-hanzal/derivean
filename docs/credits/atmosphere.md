@@ -290,10 +290,21 @@ NOAA National Weather Service. *Glossary – Wind Direction*. https://forecast.w
 - **Model:** meteorological wind direction reports the compass direction *from which* the wind is blowing (e.g. a northward flow `(u = 0, v > 0)` is a southerly `"S"` wind).
 - **Used in:** `@game/src/map/fn/weatherReadout.ts` (DREV-043).
 
-### Rasch and Williamson 1990: multiplicative semi-Lagrangian mass fixer
+### Locally conservative vapour transport
+
 Rasch, P. J., Williamson, D. L. (1990). Computational aspects of moisture transport in global models of the atmosphere. *Quarterly Journal of the Royal Meteorological Society* 116(495), 1071–1090. doi:10.1002/qj.49711649504
-- **Model:** multiplicative global mass fixer restoring exact column-integrated water vapour mass after non-conservative semi-Lagrangian advection.
-- **Used in:** `@simulation/src/sphere/fn/SpectralAir.cpp` (DREV-014).
+- **Reference:** mass correction for interpolated semi-Lagrangian transport and its constraints.
+
+Lin, S.-J., Rood, R. B. (1996). Multidimensional flux-form semi-Lagrangian transport schemes. *Monthly Weather Review* 124(9), 2046–2070. doi:10.1175/1520-0493(1996)124<2046:MFFSLT>2.0.CO;2
+- **Model:** shared tracer fluxes across cell faces preserve the mass of the tracer. `@simulation/src/sphere/fn/WeatherTransport.cpp` uses the flux-form conservation principle with first-order upwind fluxes and explicit substeps.
+
+Lauritzen, P. H., Skamarock, W. C., Prather, M. J., Taylor, M. A. (2012). A standard test case suite for two-dimensional linear transport on the sphere. *Geoscientific Model Development* 5, 887–901. doi:10.5194/gmd-5-887-2012
+- **Verification:** motivates the isolated spherical tracer checks for conservation, bounds and transport in `@simulation/test/SphereWeather.cpp`.
+
+### Subin, Riley and Mironov 2012: lake surface exchange
+
+Subin, Z. M., Riley, W. J., Mironov, D. (2012). An improved lake model for climate simulations: Model structure, evaluation, and sensitivity analyses in CESM1. *Journal of Advances in Modeling Earth Systems* 4, M02001. doi:10.1029/2011MS000072
+- **Model:** a lake supplies its own surface water and energy fluxes to the overlying atmospheric column. `@simulation/src/sphere/fn/WeatherWater.cpp` places finite lake water in its local atmospheric cell, and `SpectralAir.cpp` exchanges rain and evaporation over that surface. The [spherical weather contract](../simulation/sphere-surface.md#weather) records the simplified lake thermodynamics.
 
 ### Met Office: atmospheric rainbow formation conditions
 Met Office. *Rainbows*. https://weather.metoffice.gov/learn-about/weather/optical-effects/rainbows

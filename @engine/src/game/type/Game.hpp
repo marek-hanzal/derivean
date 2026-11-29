@@ -171,8 +171,6 @@ struct Game {
     double weatherMapAirTime{-1e18};
     double weatherMapClock{-1e9};
     uint64_t cloudsEpoch{0};
-    double mesoRain{};
-    double mesoSnow{};
     double mesoCloudCover{};
     bool mesoValid{};
     double windX{};

@@ -1,0 +1,135 @@
+#include "sphere/fn/SpectralAir.hpp"
+
+#include "geometry/fn/Frame.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/StormSystems.hpp"
+#include "sphere/fn/WeatherGrid.hpp"
+
+#include <array>
+
+namespace derivean::sim {
+namespace {
+
+// Geographic wind components rotate around a pole even in a uniform physical wind.
+// Average the polar ring in ECEF before projecting back onto the query's tangent plane.
+Vec3 poleWind(const SpectralAir& air, size_t row) {
+    const auto& b = air.basis;
+    Vec3 wind{};
+    for (int i = 0; i < b.nLon; ++i) {
+        const double lon = double(i) * (2.0 * std::numbers::pi / b.nLon);
+        const double x = std::cos(lon), y = std::sin(lon);
+        const Vec3 east{-y, x, 0.0}, north{-b.mu[row] * x, -b.mu[row] * y, b.cosLat[row]};
+        const size_t idx = row * size_t(b.nLon) + size_t(i);
+        wind = wind + east * air.eastWind[idx] + north * air.northWind[idx];
+    }
+    return wind * (1.0 / b.nLon);
+}
+
+Vec3 sampleWind(const SpectralAir& air, WeatherRows rows, WeatherColumns columns, SurfaceFrame frame, Vec3 pole) {
+    const double weight = rows.poleWeight;
+    rows.poleWeight = 0.0;
+    const double u = sampleWeatherGrid(air.basis, air.eastWind, rows, columns, 0.0);
+    const double v = sampleWeatherGrid(air.basis, air.northWind, rows, columns, 0.0);
+    const Vec3 tangentPole = frame.first * dot(pole, frame.first) + frame.second * dot(pole, frame.second);
+    return (frame.first * u + frame.second * v) * (1.0 - weight) + tangentPole * weight;
+}
+
+} // namespace
+
+AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude) {
+    const Vec3 u = normalized(unitDir);
+    const SpectralBasis& b = air.basis;
+    const auto rows = weatherRows(b, std::asin(std::clamp(u.z, -1.0, 1.0)));
+    const auto columns = weatherColumns(b, std::atan2(u.y, u.x));
+    const auto sample = [&](const std::vector<double>& values) { return sampleWeatherGrid(b, values, rows, columns); };
+    const SurfaceFrame frame = geographicFrame(u);
+    const StormContribution storm = sampleStormSystems(air, u);
+    const Vec3 pole = rows.poleWeight > 0.0 ? poleWind(air, rows.north) : Vec3{};
+    const Vec3 wind = sampleWind(air, rows, columns, frame, pole) + frame.first * storm.dEast + frame.second * storm.dNorth;
+    const double dAlt = altitude - sample(air.orography);
+    const double agl = std::max(0.0, dAlt);
+    const double blScale = 0.34 + 0.66 * std::clamp(agl / 1500.0, 0.0, 1.0);
+    const double jetCap = 68.0 / std::max(68.0, length(wind));
+    const double windScale = blScale * jetCap * std::clamp(0.85 + 0.25 * (altitude / 4000.0), 0.75, 1.8);
+
+    const double surfT = sample(air.temperature);
+    const double temp = std::max(185.0, surfT - WeatherLapseRate * dAlt);
+    const double surfP = std::clamp(sample(air.pressure) + storm.dPressurePa, 93000.0, 104800.0);
+    const double pressure = surfP * std::exp(-altitude / WeatherScaleHeight);
+    const double baseRh = std::clamp(sample(air.moisture) / std::max(0.1, vapourCapacity(surfT)), 0.0, 1.0);
+    const double rh = std::clamp(baseRh + storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18), 0.05, 1.0);
+    const double snowShare = std::clamp((275.15 - temp) / 4.0, 0.0, 1.0);
+    const double baseCloud = sample(air.cloudCover);
+    const double cloudCover = std::clamp(baseCloud + (storm.cloudTarget - baseCloud) * storm.cloudWeight, 0.0, 1.0);
+
+    AirSample out;
+    out.wind = wind * windScale;
+    out.temperature = temp;
+    out.pressure = pressure;
+    out.seaLevelPressure = surfP;
+    out.humidity = rh;
+    out.precipitation = sample(air.precipitation);
+    out.snowShare = snowShare;
+    out.cloudCover = cloudCover;
+    out.dust = sample(air.dust) * std::exp(-std::max(0.0, altitude) / 3000.0);
+    out.snowpack = air.snowpack.empty() ? 0.0 : sample(air.snowpack);
+    out.soilMoisture = air.soilMoisture.empty() ? 0.0 : sample(air.soilMoisture);
+    out.surfaceWater = air.surfaceWater.empty() ? 0.0 : sample(air.surfaceWater);
+    return out;
+}
+
+std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {
+    const SpectralBasis& b = air.basis;
+    const int W = GlobalWeatherWidth, H = GlobalWeatherLatRows;
+    std::vector<uint8_t> out(size_t(W) * size_t(GlobalWeatherHeight) * 4u, 0u);
+    const auto toByte = [](double value) {
+        return uint8_t(std::lround(std::clamp(value, 0.0, 1.0) * 255.0));
+    };
+    const std::array fields{&air.cloudCover, &air.precipitation, &air.pressure, &air.temperature, &air.moisture, &air.vorticity};
+    for (int j = 0; j < H; ++j) {
+        const double lat = 0.5 * std::numbers::pi - ((double(j) + 0.5) / double(H)) * std::numbers::pi;
+        const double sinL = std::sin(lat), cosL = std::cos(lat);
+        const double coriolisSign = std::tanh(sinL / 0.18);
+        const auto rows = weatherRows(b, lat);
+        std::array<double, fields.size()> poles{};
+        Vec3 windAtPole{};
+        if (rows.poleWeight > 0.0) {
+            for (size_t k = 0; k < fields.size(); ++k) poles[k] = weatherRowMean(b, *fields[k], rows.north);
+            windAtPole = poleWind(air, rows.north);
+        }
+        for (int i = 0; i < W; ++i) {
+            const double lon = -std::numbers::pi + ((double(i) + 0.5) / double(W)) * (2.0 * std::numbers::pi);
+            const double x = std::cos(lon), y = std::sin(lon);
+            const Vec3 uDir{cosL * x, cosL * y, sinL};
+            const SurfaceFrame frame{{-y, x, 0.0}, {-sinL * x, -sinL * y, cosL}};
+            const auto columns = weatherColumns(b, lon);
+            const StormContribution st = sampleStormSystems(air, uDir);
+            const auto sample = [&](size_t k) { return sampleWeatherGrid(b, *fields[k], rows, columns, poles[k]); };
+            const double baseCloud = sample(0);
+            const double cloud = baseCloud + (st.cloudTarget - baseCloud) * st.cloudWeight;
+            const double precipMmH = sample(1) * 3.6e6;
+            const double presHpa = (sample(2) + st.dPressurePa) * 0.01;
+            const double tempK = sample(3);
+            const double rh = sample(4) / std::max(0.1, vapourCapacity(tempK)) + st.cloudWeight * 0.2;
+            const Vec3 wind = sampleWind(air, rows, columns, frame, windAtPole);
+            const double uEast = dot(wind, frame.first) + st.dEast;
+            const double vNorth = dot(wind, frame.second) + st.dNorth;
+            const double cycVort = coriolisSign * sample(5) + st.vorticity;
+
+            const size_t top = (size_t(j) * size_t(W) + size_t(i)) * 4u;
+            out[top] = toByte(cloud);
+            out[top + 1] = toByte(std::sqrt(std::clamp(precipMmH / 24.0, 0.0, 1.0)));
+            out[top + 2] = toByte((presHpa - 930.0) / 120.0);
+            out[top + 3] = toByte(rh);
+
+            const size_t bottom = (size_t(j + H) * size_t(W) + size_t(i)) * 4u;
+            out[bottom] = toByte(uEast / 130.0 + 0.5);
+            out[bottom + 1] = toByte(vNorth / 130.0 + 0.5);
+            out[bottom + 2] = toByte(((tempK - 273.15) + 45.0) / 90.0);
+            out[bottom + 3] = toByte(cycVort / 1.2e-4 + 0.5);
+        }
+    }
+    return out;
+}
+
+} // namespace derivean::sim

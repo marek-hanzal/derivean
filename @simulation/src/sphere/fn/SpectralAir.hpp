@@ -27,7 +27,7 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet);
 // Advances the global spectral atmosphere by `dtSeconds` at astronomical `instant`:
 //   1. Exact spectral Poisson inversion: ψ_lm = -R² / (l(l+1)) · ζ_lm (0 CG iterations!)
 //   2. Exact spectral curl wind (u, v) = k × ∇ψ
-//   3. Semi-Lagrangian advection of vorticity, temperature, moisture and dust on S²
+//   3. Semi-Lagrangian dynamics and locally conservative vapour transport on S²
 //   4. Real S2 solar insolation, thermal wind, surface friction, evaporation, rain/snow & dust
 //   5. Exact analytic spectral hyperdamping exp(-ν (l(l+1)/R²)² dt)
 void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant& instant, double dtSeconds);

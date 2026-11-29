@@ -139,7 +139,8 @@ void checkWeatherSteps(const SphereWorld& world) {
         return a.timeSeconds == b.timeSeconds && a.temperature == b.temperature && a.cloudCover == b.cloudCover
             && a.moisture == b.moisture && a.precipitation == b.precipitation
             && a.eastWind == b.eastWind && a.northWind == b.northWind
-            && a.stormRng == b.stormRng && a.waterLedger.oceanMassKg == b.waterLedger.oceanMassKg;
+            && a.lakeWaterKg == b.lakeWaterKg && a.stormRng == b.stormRng
+            && a.waterLedger.oceanMassKg == b.waterLedger.oceanMassKg;
     };
     const double start = world.instant.seconds;
     const double airStart = world.air.timeSeconds;
