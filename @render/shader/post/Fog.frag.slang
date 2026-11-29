@@ -6,6 +6,7 @@ struct FogFragUniforms {
     float4 fogParams;       // x = density (1/m), y = heightScale (m), z = baseHeight (m), w = nearPlane
     float4 weatherParams;   // x = rain [0..1], y = humidity [0..1], z = windX, w = windZ
     float4 camForward;      // xyz = camera forward unit vector, w = unused
+    float4 rainbowParams;   // x = gated rainbow strength [0..1] (sun-pierce behind observer * curtain), y = rainStartDistM, zw = unused
 };
 
 [[vk::binding(0, 3)]] ConstantBuffer<FogFragUniforms> uFog : register(b0, space3);
@@ -34,10 +35,13 @@ float vnoise(float3 p) {
     return lerp(lerp(a, b, f.y), lerp(c, d, f.y), f.z);
 }
 
-// Physical 42° primary & 51° secondary rainbow arc gated by scene depth so foreground terrain occludes it (DREV-027).
-float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit, float sceneDist, float eclipseCov) {
-    if (rain < 0.08 || sunLit < 0.05 || sunDir.y <= 0.01 || sunDir.y >= 0.80) return float3(0.0);
-    float depthVis = smoothstep(28.0, 260.0, sceneDist);
+// Physical 42° primary & 51° secondary rainbow arc strictly gated by direct sunlight piercing behind the
+// observer (`strength`) and actual nearest rain-curtain distance (`rainStartDistM`; DREV-027, Met Office).
+float3 evalRainbow(float3 dir, float3 sunDir, float strength, float rainStartDistM, float sunLit, float sceneDist, float eclipseCov) {
+    if (strength < 0.005 || sunLit < 0.05 || sunDir.y <= 0.01 || sunDir.y >= 0.80) return float3(0.0);
+    float rStart = max(rainStartDistM, 22.0);
+    float rFade = max(238.0, rStart * 0.25);
+    float depthVis = smoothstep(rStart, rStart + rFade, sceneDist);
     if (depthVis <= 0.001) return float3(0.0);
     float antiCos = dot(dir, -sunDir);
     float deg = acos(clamp(antiCos, -1.0, 1.0)) * (180.0 / PI);
@@ -49,7 +53,7 @@ float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit, float sc
     float sB = exp(-pow((deg - 52.8) / 1.15, 2.0)) * 0.32;
     float3 bow = float3(pR + sR, pG + sG, pB + sB);
     float sunCap = smoothstep(0.01, 0.08, sunDir.y) * smoothstep(0.80, 0.56, sunDir.y) * (1.0 - eclipseCov);
-    return bow * (smoothstep(0.08, 0.45, rain) * sunLit * sunCap * depthVis * 0.16 * smoothstep(-0.05, 0.06, dir.y));
+    return bow * (strength * sunLit * sunCap * depthVis * 0.16 * smoothstep(-0.05, 0.06, dir.y));
 }
 
 [shader("fragment")]
@@ -59,12 +63,12 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float3 dir = normalize(i.ray);
     float rawDepth = sceneDepthTex.SampleLevel(i.uv, 0.0).r;
     float cosFwd = max(dot(dir, uFog.camForward.xyz), 0.1);
-    float maxDist = (rawDepth > 1e-9) ? ((uFog.fogParams.w / rawDepth) / cosFwd) : 4200.0;
-    maxDist = min(maxDist, 4200.0);
+    float sceneDist = (rawDepth > 1e-9) ? ((uFog.fogParams.w / rawDepth) / cosFwd) : 60000.0;
+    float maxDist = min(sceneDist, 4200.0);
 
     float3 sunDir = uSky.sunDirAndEclipse.xyz;
     float sunLum = dot(uSky.sunLightAndExp.rgb, float3(0.2126, 0.7152, 0.0722));
-    float3 rainbow = evalRainbow(dir, sunDir, uFog.weatherParams.x, saturate(sunLum * 0.5), maxDist, uSky.sunDirAndEclipse.w);
+    float3 rainbow = evalRainbow(dir, sunDir, uFog.rainbowParams.x, uFog.rainbowParams.y, saturate(sunLum * 0.5), sceneDist, uSky.sunDirAndEclipse.w);
 
     float baseDens = uFog.fogParams.x;
     if (baseDens <= 1e-6) {

@@ -93,9 +93,11 @@ float4 fsMain(FSIn i) : SV_Target0 {
 
             float3 ground = albedo * (sunCol * max(ndl, 0.0) * 1.65 + float3(0.035, 0.05, 0.085)) + float3(1.0, 0.92, 0.80) * spec;
 
-            // Global weather cloud layer from `@engine` GlobalWeatherMap (R = cloud cover, G = rain, B = snow/ice).
+            // Global weather cloud layer from top half [0..64) of 128x128 GlobalWeatherMap (R = cloud cover;
+            // bottom half [64..128) holds wind/temp/vort and must never be sampled as clouds; DREV-055).
             if (uGl.camUpAndWeather.w > 0.5) {
-                float4 wx = weatherAtlasTex.Sample(uv);
+                float2 wxUv = float2(uv.x, clamp(uv.y * 0.5, 0.5 / 128.0, 63.5 / 128.0));
+                float4 wx = weatherAtlasTex.Sample(wxUv);
                 float cloud = wx.r;
                 float3 cloudLit = lerp(float3(0.03, 0.04, 0.07), sunCol * 1.25, saturate(max(ndl, 0.0) * 1.2 + twilight * 0.25));
                 ground = lerp(ground, cloudLit, cloud * 0.78);

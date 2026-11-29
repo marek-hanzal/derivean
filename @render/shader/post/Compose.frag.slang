@@ -151,10 +151,12 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
     return color;
 }
 
-// Depth-aware 4-tap bilateral upsample of half-res clouds so ridges/horizons stay razor-sharp (DREV-042).
-float4 sampleCloudsBilateral(float2 uv) {
+// Depth-aware 4-tap bilateral upsample of half-res clouds & fog using halfDepthTex so ridges/silhouettes
+// stay razor-sharp with zero background bleed across depth discontinuities (DREV-042).
+void sampleHalfResBilateral(float2 uv, bool sampleClouds, out float4 outCloud, out float4 outFog) {
     float rawD = sceneDepth.SampleLevel(uv, 0.0).r;
-    float fullZ = (rawD > 1e-9) ? (uComp.depthParams.x / rawD) : 1e6;
+    bool ownSky = rawD <= 1e-9;
+    float fullZ = ownSky ? 1e6 : (uComp.depthParams.x / rawD);
     float logFull = log2(max(fullZ, 0.1));
 
     float2 halfSize = max(uComp.depthParams.yz, float2(1.0));
@@ -163,35 +165,51 @@ float4 sampleCloudsBilateral(float2 uv) {
     float2 base = floor(halfCoord);
     float2 f = saturate(halfCoord - base);
 
-    float4 accum = float4(0.0);
+    float4 cloudSum = float4(0.0);
+    float4 fogSum = float4(0.0);
     float wSum = 0.0;
     for (int dy = 0; dy <= 1; ++dy) {
         for (int dx = 0; dx <= 1; ++dx) {
             float2 hUv = clamp((base + float2(float(dx), float(dy)) + 0.5) / halfSize, float2(0.0005), float2(0.9995));
             float hz = halfDepthTex.SampleLevel(hUv, 0.0).r;
-            float dLog = abs(log2(max(hz, 0.1)) - logFull);
+            bool tapSky = hz >= 5e5;
+            float dw = 0.0;
+            if (ownSky && tapSky) {
+                dw = 1.0;
+            } else if (!ownSky && !tapSky) {
+                float dLog = abs(log2(max(hz, 0.1)) - logFull);
+                // Reject half-res taps significantly behind a foreground edge.
+                dw = (hz > fullZ * 1.28) ? 0.0 : exp(-dLog * dLog * 18.0);
+            }
             float bw = ((dx == 0) ? (1.0 - f.x) : f.x) * ((dy == 0) ? (1.0 - f.y) : f.y);
-            float dw = exp(-dLog * dLog * 18.0);
-            float w = bw * (dw + 1e-4);
-            accum += cloudTex.SampleLevel(hUv, 0.0) * w;
-            wSum += w;
+            float w = bw * dw;
+            if (w > 1e-5) {
+                if (sampleClouds) cloudSum += cloudTex.SampleLevel(hUv, 0.0) * w;
+                fogSum += fogTex.SampleLevel(hUv, 0.0) * w;
+                wSum += w;
+            }
         }
     }
-    return (wSum > 1e-5) ? (accum / wSum) : cloudTex.SampleLevel(uv, 0.0);
+    if (wSum > 1e-5) {
+        outCloud = sampleClouds ? (cloudSum / wSum) : float4(0.0, 0.0, 0.0, 1.0);
+        outFog = fogSum / wSum;
+    } else {
+        // Isolated sub-half-res foreground edge with all 4 half-res neighbors in sky: apply zero background bleed.
+        outCloud = float4(0.0, 0.0, 0.0, 1.0);
+        outFog = float4(0.0, 0.0, 0.0, 1.0);
+    }
 }
 
 [shader("fragment")]
 float4 fsMain(FSIn i) : SV_Target0 {
     float3 hdr = sceneHdr.SampleLevel(i.uv, 0.0).rgb;
 
-    // 1. Composite 3D volumetric clouds with depth-aware bilateral upsample (premultiplied radiance + transmittance).
-    if (uComp.depthParams.w > 0.5) {
-        float4 cloud = sampleCloudsBilateral(i.uv);
-        hdr = hdr * cloud.a + cloud.rgb;
-    }
-
-    // 2. Composite heterogeneous wispy volumetric valley fog & rainbows.
-    float4 fog = fogTex.SampleLevel(i.uv, 0.0);
+    // 1 & 2. Depth-aware bilateral composite of half-res 3D volumetric clouds & heterogeneous valley fog/rainbows (DREV-042).
+    float4 cloud;
+    float4 fog;
+    bool cloudsOn = uComp.depthParams.w > 0.5;
+    sampleHalfResBilateral(i.uv, cloudsOn, cloud, fog);
+    if (cloudsOn) hdr = hdr * cloud.a + cloud.rgb;
     hdr = hdr * fog.a + fog.rgb;
 
     // 3. Underwater Beer-Lambert depth absorption + subtle caustic sun-shaft shimmer.

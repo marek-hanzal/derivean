@@ -1,4 +1,4 @@
-// Cohesive physical Rayleigh + Mie + Chappuis Ozone + cervanky sky radiometry and AgX exposure evaluator (~268 lines).
+// Cohesive physical Rayleigh + Mie + Chappuis Ozone + cervanky sky radiometry and AgX exposure evaluator (~277 lines).
 #include "sky/fn/SkyLight.hpp"
 
 #include <algorithm>
@@ -21,12 +21,11 @@ double smooth(double a, double b, double x) {
     return t * t * (3.0 - 2.0 * t);
 }
 
-double opticalAirMass(double elevRad, double altitudeM) {
-    const double density = std::exp(-std::max(0.0, altitudeM) / kCleanAirHeight);
-    if (density < 1e-5) return 0.0;
+// Dimensionless Kasten-Young (1989) optical air mass (without altitude density, so callers apply density ONCE; DREV-048).
+double rawOpticalAirMass(double elevRad) {
     const double deg = std::max(-1.0, elevRad * 180.0 / kPi);
     const double denom = std::sin(std::max(0.0, deg) * kPi / 180.0) + 0.50572 * std::pow(deg + 6.07995, -1.6364);
-    return std::min(38.0, 1.0 / std::max(denom, 1e-3)) * density;
+    return std::min(38.0, 1.0 / std::max(denom, 1e-3));
 }
 
 double bennettRefractionRad(double elevRad, double altitudeM) {
@@ -41,6 +40,18 @@ double bennettRefractionRad(double elevRad, double altitudeM) {
     return (arcmin / 60.0) * (kPi / 180.0) * pScale * sm;
 }
 
+// Shared Bennett atmospheric refraction applied identically to Sun and Moon so low-horizon eclipses coincide (DREV-030).
+glm::dvec3 applyBennettRefraction(glm::dvec3 dir, double altitudeM) {
+    const double trueElev = std::asin(std::clamp(dir.y, -1.0, 1.0));
+    const double refr = bennettRefractionRad(trueElev, altitudeM);
+    if (refr <= 1e-6) return dir;
+    const double appElev = std::min(kPi * 0.5 - 1e-5, trueElev + refr);
+    const double horiz = std::hypot(dir.x, dir.z);
+    if (horiz <= 1e-6) return dir;
+    const double s = std::cos(appElev) / horiz;
+    return glm::dvec3(dir.x * s, std::sin(appElev), dir.z * s);
+}
+
 std::array<double, 3> samplePhysicalSky(double viewY, double sunY, double cosTheta, double altitude,
                                         double hazeCol, double veil, double eclipseFactor) {
     const double above = std::max(0.0, altitude);
@@ -53,8 +64,8 @@ std::array<double, 3> samplePhysicalSky(double viewY, double sunY, double cosThe
         return {kNightAirglow[0] * density, kNightAirglow[1] * density, kNightAirglow[2] * density};
     }
 
-    const double sunMass = opticalAirMass(std::max(-0.012, std::asin(std::max(-0.012, sunY))), std::max(above, 200.0));
-    const double viewMass = opticalAirMass(std::asin(std::max(0.015, viewY)), above);
+    const double sunMass = rawOpticalAirMass(std::max(-0.012, std::asin(std::max(-0.012, sunY))));
+    const double viewMass = rawOpticalAirMass(std::asin(std::max(0.015, viewY)));
 
     const double pRay = 0.75 * (1.0 + cosTheta * cosTheta);
     constexpr double g = 0.72;
@@ -128,18 +139,7 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
 
     glm::dvec3 sunRaw(frame.sun[0], frame.sun[1], frame.sun[2]);
     if (glm::length(sunRaw) < 1e-6) sunRaw = glm::dvec3(0.0, 1.0, 0.0);
-    sunRaw = glm::normalize(sunRaw);
-
-    const double trueElev = std::asin(std::clamp(sunRaw.y, -1.0, 1.0));
-    const double refr = bennettRefractionRad(trueElev, altitude);
-    if (refr > 1e-6) {
-        const double appElev = std::min(kPi * 0.5 - 1e-5, trueElev + refr);
-        const double horiz = std::hypot(sunRaw.x, sunRaw.z);
-        if (horiz > 1e-6) {
-            const double s = std::cos(appElev) / horiz;
-            sunRaw = glm::dvec3(sunRaw.x * s, std::sin(appElev), sunRaw.z * s);
-        }
-    }
+    sunRaw = applyBennettRefraction(glm::normalize(sunRaw), altitude);
 
     const double sunY = sunRaw.y;
     const double sunHoriz = std::sqrt(std::max(0.0, 1.0 - sunY * sunY));
@@ -162,7 +162,7 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
     const double sunElevRad = std::asin(std::clamp(sunY, -1.0, 1.0));
     const double discGate = std::clamp((sunY + 0.016) / 0.024, 0.0, 1.0);
     const double discSmooth = discGate * discGate * (3.0 - 2.0 * discGate);
-    const double sunMass = opticalAirMass(std::max(-0.012, sunElevRad), altitude);
+    const double sunMass = rawOpticalAirMass(std::max(-0.012, sunElevRad));
     const double density = std::exp(-altitude / kCleanAirHeight);
     const double sunDeg = sunElevRad * 180.0 / kPi;
     const double horizonRed = smooth(3.5, -0.5, sunDeg);
@@ -201,9 +201,10 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
         std::min(skyAmb.g * 1.15f, std::max(float(horAntiWide[1] * kPi * 0.72), skyAmb.g * 0.70f)) + float(kNightFloor[1]) * 0.08f * floorFade,
         std::min(skyAmb.b * 1.15f, std::max(float(horAntiWide[2] * kPi * 0.72), skyAmb.b * 0.70f)) + float(kNightFloor[2]) * 0.08f * floorFade);
 
-    // Add gentle lunar direct light on bright moonlit nights.
-    glm::vec3 moonDir(float(frame.moon[0]), float(frame.moon[1]), float(frame.moon[2]));
-    if (glm::length(moonDir) > 1e-4f) moonDir = glm::normalize(moonDir);
+    // Apply identical Bennett atmospheric refraction to Moon so low-horizon solar eclipses coincide (DREV-030).
+    glm::dvec3 moonRaw(frame.moon[0], frame.moon[1], frame.moon[2]);
+    if (glm::length(moonRaw) > 1e-4) moonRaw = applyBennettRefraction(glm::normalize(moonRaw), altitude);
+    const glm::vec3 moonDir(float(moonRaw.x), float(moonRaw.y), float(moonRaw.z));
     const float moonPhase = std::pow(float(std::clamp(frame.celestial.moonIllumination, 0.0, 1.0)), 1.35f)
                           * (1.0f - float(frame.celestial.lunarEclipseUmbra) * 0.92f);
     const float moonElev = float(smooth(0.0, 0.25, moonDir.y));

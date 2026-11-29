@@ -1,4 +1,4 @@
-// Cohesive 1:1 volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog & precipitation (~375 lines).
+// Cohesive 1:1 volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation (~575 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -52,6 +52,7 @@ struct alignas(16) FogFragUniforms {
     glm::vec4 fogParams{};
     glm::vec4 weatherParams{};
     glm::vec4 camForward{};
+    glm::vec4 rainbowParams{};
 };
 
 struct alignas(16) PrecipUniforms {
@@ -103,6 +104,38 @@ SDL_GPUGraphicsPipeline* buildFullscreenPipeline(SDL_GPUDevice* dev, const Shade
     SDL_ReleaseGPUShader(dev, vs);
     SDL_ReleaseGPUShader(dev, fs);
     return pipe;
+}
+
+float smoothRange(float a, float b, float x) {
+    const float t = std::clamp((x - a) / std::max(1e-6f, b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+size_t cloudCellIdx(const CloudFieldCache& c, double x, double z) {
+    const int cx = std::clamp(int(std::floor((x - c.originX) / c.cell)), 0, c.size - 1);
+    const int cz = std::clamp(int(std::floor((z - c.originZ) / c.cell)), 0, c.size - 1);
+    return size_t(cz) * size_t(c.size) + size_t(cx);
+}
+
+// Direct collimated solar transmittance through all 3 cloud bands at world (x, z) (DREV-027).
+float directSunTransAt(const CloudFieldCache& c, double x, double z) {
+    if (c.size <= 0 || c.b0Cover.empty()) return 1.0f;
+    const size_t idx = cloudCellIdx(c, x, z);
+    const auto at = [idx](const std::vector<float>& v) { return idx < v.size() ? v[idx] : 0.0f; };
+    const float c0 = std::clamp(at(c.b0Cover), 0.0f, 1.0f);
+    const float c1 = std::clamp(at(c.b1Cover), 0.0f, 1.0f);
+    const float c2 = std::clamp(at(c.b2Cover), 0.0f, 1.0f);
+    const float cover = 1.0f - (1.0f - c0) * (1.0f - c1) * (1.0f - c2);
+    const float depth = at(c.b0Depth) + at(c.b1Depth) + at(c.b2Depth);
+    const float effDepth = cover > 1e-4f ? (depth / cover) : 0.0f;
+    return std::max(0.0f, 1.0f - cover * (1.0f - std::exp(-effDepth * 0.35f)));
+}
+
+std::optional<float> cloudBaseAt(const CloudFieldCache& c, double x, double z) {
+    if (c.size <= 0 || c.b0Cover.empty() || c.b0Base.empty()) return std::nullopt;
+    const size_t idx = cloudCellIdx(c, x, z);
+    if (idx < c.b0Cover.size() && idx < c.b0Base.size() && c.b0Cover[idx] > 0.01f) return c.b0Base[idx];
+    return std::nullopt;
 }
 
 } // namespace
@@ -186,6 +219,7 @@ bool AtmospherePass::init(GpuContext& gpu) {
 
 void AtmospherePass::reset() {
     field_.reset();
+    cache_ = {};
     for (auto& c : shadowCascades_) c.lastMs = -1e9;
     cloudFrames_ = 0;
     cloudsActive_ = false;
@@ -211,6 +245,21 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
                                         const SkyUniforms& sky, float elapsedSec,
                                         ShadowFragUniforms& ioShadow) {
     const double nowMs = double(elapsedSec) * 1000.0;
+    if (frame.clouds && frame.clouds->field.size > 0) {
+        const auto& cf = frame.clouds->field;
+        cache_.size = cf.size;
+        cache_.cell = std::max(cf.cell, 100.0);
+        cache_.originX = frame.clouds->origin[0];
+        cache_.originZ = frame.clouds->origin[1];
+        cache_.b0Cover = cf.band[0].cover;
+        cache_.b0Base = cf.band[0].base;
+        cache_.b0Depth = cf.band[0].opticalDepth;
+        cache_.b1Cover = cf.band[1].cover;
+        cache_.b1Depth = cf.band[1].opticalDepth;
+        cache_.b2Cover = cf.band[2].cover;
+        cache_.b2Depth = cf.band[2].opticalDepth;
+        cache_.rain = cf.rain;
+    }
     field_.apply(frame, nowMs);
     cloudsActive_ = field_.update(gpu.device(), cam.renderOrigin, frame.eye, nowMs, currentSky_, overhead_);
 
@@ -430,11 +479,51 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         const float fogDensity = (mistDrive * mistDrive * 0.00055f) + rainNorm * 0.00042f;
         const float baseH = float(frame.ground.value_or(frame.sphere.seaLevel)) - 6.0f;
 
+        // Physical rainbow gating (DREV-027; Met Office): direct sunlight MUST pierce behind the observer
+        // (no overhead-gap fallback), and distance gating starts at the actual nearest rain curtain.
+        const float cover = float(std::clamp(frame.weather.cloudCover, 0.0, 1.0));
+        const bool hasCache = cache_.size > 0;
+        const float sunY = sky.sunDirAndEclipse.y;
+        const float sunHoriz = std::hypot(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.z);
+        float sunPass = 1.0f;
+        if (hasCache && sunHoriz > 0.02f) {
+            const double pierce = std::min(22000.0, 1800.0 / std::max(double(sunY), 0.08));
+            sunPass = directSunTransAt(
+                cache_,
+                frame.eye[0] + (double(sky.sunDirAndEclipse.x) / double(sunHoriz)) * pierce,
+                frame.eye[2] + (double(sky.sunDirAndEclipse.z) / double(sunHoriz)) * pierce);
+        } else {
+            sunPass = std::max(0.0f, 1.0f - cover * 0.92f);
+        }
+        const float sunDirect = std::clamp((sunPass - 0.16f) / 0.52f, 0.0f, 1.0f);
+        float distantRainMmH = 0.0f;
+        float nearestDistM = 1e9f;
+        if (hasCache && !cache_.rain.empty() && sunHoriz > 0.05f && sunY > 0.01f && sunY < 0.80f) {
+            const double ax = -double(sky.sunDirAndEclipse.x) / double(sunHoriz);
+            const double az = -double(sky.sunDirAndEclipse.z) / double(sunHoriz);
+            for (const double distM : {2000.0, 5500.0, 11000.0, 18000.0}) {
+                const size_t idx = cloudCellIdx(cache_, frame.eye[0] + ax * distM, frame.eye[2] + az * distM);
+                if (idx >= cache_.rain.size()) continue;
+                const float mmh = cache_.rain[idx] * 3600.0f;
+                if (mmh > 0.05f && float(distM) < nearestDistM) nearestDistM = float(distM);
+                if (mmh > distantRainMmH) distantRainMmH = mmh;
+            }
+        }
+        const float localRainMmH = float(std::max(0.0, frame.weather.rain));
+        const float effRainMmH = std::max(localRainMmH, distantRainMmH * 0.9f);
+        const float rainCurtain = std::clamp(std::sqrt(effRainMmH / 3.8f), 0.0f, 1.0f);
+        const float warmLiquid = std::clamp(float((frame.weather.temperature - 0.5) / 2.5), 0.0f, 1.0f);
+        const float eyeAlt = float(std::max(0.0, frame.sphere.altitude));
+        const float tropo = std::clamp((8500.0f - eyeAlt) / 2500.0f, 0.0f, 1.0f);
+        const float rainbowStrength = rainCurtain * sunDirect * warmLiquid * tropo * (1.0f - float(frame.storm.dustStorm));
+        const float rainStartDistM = localRainMmH > 0.05f ? 22.0f : (nearestDistM < 1e8f ? nearestDistM : 22.0f);
+
         FogFragUniforms ff{};
         ff.eyeWorldAndTime = glm::vec4(float(frame.eye[0]), float(frame.eye[1]), float(frame.eye[2]), elapsedSec);
         ff.fogParams = glm::vec4(fogDensity, 55.0f + rainNorm * 65.0f, baseH, cam.nearPlane);
         ff.weatherParams = glm::vec4(rainNorm, hum, float(frame.weather.windX), float(frame.weather.windZ));
         ff.camForward = glm::vec4(cam.forward, 0.0f);
+        ff.rainbowParams = glm::vec4(rainbowStrength, rainStartDistM, 0.0f, 0.0f);
 
         SDL_PushGPUVertexUniformData(cmd, 0, &fv, sizeof(fv));
         SDL_PushGPUFragmentUniformData(cmd, 0, &ff, sizeof(ff));
@@ -452,8 +541,17 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
 void AtmospherePass::drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
                                        const derivean::Frame& frame, const CameraMatrices& cam,
                                        const SkyUniforms& sky, float elapsedSec) {
-    const float rainRate = float(std::clamp(frame.weather.rain / 4.5, 0.0, 1.0));
-    const float snowRate = float(std::clamp(frame.weather.snow / 2.5, 0.0, 1.0));
+    // Vertical precipitation ceiling: zero rain/snow above the Band 0 cloud base (smooth 120 m transition; DREV-021).
+    float altScale = 1.0f;
+    const float eyeY = float(frame.eye[1]);
+    if (const auto baseY = (cache_.size > 0) ? cloudBaseAt(cache_, frame.eye[0], frame.eye[2]) : std::nullopt) {
+        altScale = 1.0f - smoothRange(*baseY - 95.0f, *baseY + 25.0f, eyeY);
+    } else if (frame.ground) {
+        const float agl = eyeY - float(*frame.ground);
+        altScale = 1.0f - smoothRange(3200.0f, 4500.0f, agl);
+    }
+    const float rainRate = float(std::clamp(frame.weather.rain / 4.5, 0.0, 1.0)) * altScale;
+    const float snowRate = float(std::clamp(frame.weather.snow / 2.5, 0.0, 1.0)) * altScale;
     if (rainRate <= 0.01f && snowRate <= 0.01f) return;
 
     SDL_BindGPUGraphicsPipeline(pass, precipPipeline_);
