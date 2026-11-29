@@ -1,7 +1,6 @@
 #include "calendar/type/Clock.hpp"
 #include "codec/fn/OpusDecode.hpp"
 #include "cubes/type/CubeBatch.hpp"
-#include "game/fn/MaterialExplain.hpp"
 #include "input/type/InputState.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "physics/fn/Acoustics.hpp"
@@ -12,8 +11,6 @@
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
-#include "sphere/fn/SphereQuery.hpp"
-#include "ui/fn/GlobeGeologySummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "weather/type/LightningState.hpp"
 
@@ -503,7 +500,7 @@ void testInspectorAndEpochs() {
     expect(!in.showInspect, "pressing I while globe is open does not toggle Field Inspector");
 }
 
-void testDoubleSpaceFlightAndInspector() {
+void testDoubleSpaceFlight() {
     derivean::app::InputState in{};
     auto sendKey = [&](SDL_Keycode key, uint64_t timeMs) {
         SDL_Event ev{};
@@ -528,43 +525,15 @@ void testDoubleSpaceFlightAndInspector() {
     expect(in.queuedJump && !in.queuedFlyToggle, "Slow second Space (>280 ms) does not toggle flight");
     in.queuedJump = false;
 
-    // Rapid double-Space within 280 ms toggles flight and resets tap timer.
+    // Rapid double-Space within 280 ms toggles flight and suppresses jump.
     sendKey(SDLK_SPACE, 2550);
     expect(in.queuedFlyToggle && !in.queuedJump, "Double-Space within 280 ms toggles flight");
     in.queuedFlyToggle = false;
-
-    // Pressing I toggles the Field Inspector panel.
-    expect(!in.showInspect, "Field Inspector starts closed");
-    sendKey(SDLK_I, 3000);
-    expect(in.showInspect, "I key opens Field Inspector");
-    sendKey(SDLK_I, 3200);
-    expect(!in.showInspect, "I key closes Field Inspector");
 
     // In Globe mode, F still toggles Unlit.
     in.globeOpen = true;
     sendKey(SDLK_F, 3500);
     expect(in.globeView.unlit && !in.queuedFlyToggle, "F key toggles Globe Unlit without toggling flight");
-}
-
-void testGeologyLandmarksAndProvenance() {
-    const derivean::sim::SphereWorld world = derivean::sim::makeSphereWorld(42, 4.6e9, 4, 21);
-    const auto digest = derivean::app::analyzeGlobalGeology(world.planet);
-    expect(digest.seed == 42 && digest.ageMa > 4500.0, "Geology digest records seed and planet age");
-    expect(digest.oceanPct > 10.0f && digest.oceanPct < 95.0f, "Mature planet has realistic ocean share");
-    expect(!digest.landmarks.empty(), "Geology digest discovers landmarks on mature planet");
-
-    const derivean::sim::Vec3 spawnDir = derivean::sim::findSphereSpawn(world);
-    const derivean::sim::TangentAnchor anchor = derivean::sim::anchorAt(spawnDir);
-    const derivean::GeologyReport rep = derivean::explainPointGeology(world, anchor, {0.0, 100.0, 0.0});
-    expect(!rep.materialName.empty() && !rep.whyHere.empty() && !rep.bedrockName.empty(),
-           "explainPointGeology produces non-empty material provenance explanation");
-    expect(rep.planetAgeMa > 4500.0, "explainPointGeology reports planet age in Ma");
-
-    // Young Hadean world (0 Ma) reports molten/primordial explanation.
-    const derivean::sim::SphereWorld hadean = derivean::sim::makeSphereWorld(42, 0.0, 4, 21);
-    const derivean::GeologyReport hRep = derivean::explainPointGeology(hadean, anchor, {0.0, 100.0, 0.0});
-    expect(hRep.planetAgeMa < 1.0 && !hRep.whyHere.empty(),
-           "explainPointGeology works cleanly at 0 Ma Hadean age");
 }
 
 } // namespace
@@ -581,10 +550,9 @@ int main() {
     testCelestialFx();
     testStormLightningFx();
     testInspectorAndEpochs();
-    testDoubleSpaceFlightAndInspector();
-    testGeologyLandmarksAndProvenance();
+    testDoubleSpaceFlight();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (13 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (12 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

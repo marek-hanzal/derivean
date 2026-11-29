@@ -145,7 +145,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             const auto matAt = [&](int y) {
                 if (covered || y == cell.top - 1) return cell.col.surface;
                 const double alt = std::min(cell.col.ground - 0.05, (double(y) + 0.5) * yEdge);
-                const Material m = sim::sphereSolidAt(planet, cell.col, cell.dir, alt, false);
+                const Material m = sim::sphereSolidAt(planet, cell.col, cell.dir, alt);
                 return m == Material::Air ? Material::Limestone : m;
             };
             const auto emitWall = [&](int axis, int sign, int plane, int fixedCoord, int yStart, int yEnd) {
