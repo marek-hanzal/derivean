@@ -3,9 +3,9 @@
 // Private to the JoltRuntime translation units: the Jolt objects one runtime owns.
 
 #include "physics/service/JoltRuntime.hpp"
+#include "physics/service/WorkersJobSystem.hpp"
 #include "physics/constant/Gravity.hpp"
 
-#include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -61,7 +61,7 @@ struct JoltRuntime::Resources {
     BroadPhasePairs broadPhasePairs;
     ObjectPairs objectPairs;
     JPH::TempAllocatorImpl arena{32 * 1024 * 1024};
-    JPH::JobSystemThreadPool jobs{JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, 2};
+    WorkersJobSystem jobs{JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers};
     JPH::PhysicsSystem system;
     JPH::Ref<JPH::CharacterVirtual> walker;
     JPH::RefConst<JPH::Shape> parcelCube{new JPH::BoxShape(JPH::Vec3::sReplicate(0.5f), 0.01f)};

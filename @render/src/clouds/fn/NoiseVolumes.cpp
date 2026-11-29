@@ -1,11 +1,12 @@
 #include "clouds/fn/NoiseVolumes.hpp"
+#include "core/service/Workers.hpp"
 #include "gpu/type/GpuContext.hpp"
+#include "threads/type/Threads.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <thread>
 #include <vector>
 
 namespace derivean::render {
@@ -135,52 +136,49 @@ CloudNoiseVolumes createCloudNoiseVolumes(SDL_GPUDevice* device) {
     std::vector<uint8_t> shapeBytes(size_t(kShapeSize) * kShapeSize * kShapeSize * 4u);
     std::vector<uint8_t> detailBytes(size_t(kDetailSize) * kDetailSize * kDetailSize * 4u);
 
-    const unsigned hwThreads = std::max(1u, std::min(12u, std::thread::hardware_concurrency()));
-    std::vector<std::thread> workers;
-    workers.reserve(hwThreads);
-    for (unsigned tid = 0; tid < hwThreads; ++tid) {
-        workers.emplace_back([&, tid] {
-            for (uint32_t z = tid; z < kShapeSize; z += hwThreads) {
-                const float pz = (float(z) + 0.5f) / float(kShapeSize);
-                for (uint32_t y = 0; y < kShapeSize; ++y) {
-                    const float py = (float(y) + 0.5f) / float(kShapeSize);
-                    const size_t rowBase = (size_t(z) * kShapeSize + size_t(y)) * kShapeSize * 4u;
-                    for (uint32_t x = 0; x < kShapeSize; ++x) {
-                        const float px = (float(x) + 0.5f) / float(kShapeSize);
-                        const float soft = perlins3(px, py, pz, t3, t6, t12);
-                        const float cellBase = worleys3(px, py, pz, t4, t8, t16);
-                        const float w7 = t7.worley(px, py, pz);
-                        const float cells = std::clamp(soft * 0.48f + cellBase * 0.52f + (w7 - 0.5f) * 0.16f, 0.0f, 1.0f);
-                        const float swollen = cellBase + soft * (1.0f - cellBase);
-                        const float bite = (1.0f - worleys3(px, py, pz, t7, t14, t28)) * 0.48f;
-                        const float heaped = std::clamp((swollen - bite) / (1.0f - bite), 0.0f, 1.0f);
-                        const float fine = worleys3(px, py, pz, t11, t22, t44);
-                        const size_t dst = rowBase + size_t(x) * 4u;
-                        shapeBytes[dst + 0] = toU8(heaped);
-                        shapeBytes[dst + 1] = toU8(soft);
-                        shapeBytes[dst + 2] = toU8(cells);
-                        shapeBytes[dst + 3] = toU8(fine);
-                    }
+    derivean::sim::Workers pool(derivean::backgroundThreads(), derivean::sim::WorkerQos::Interactive, "derivean-noise");
+    pool.parallelFor(int(kShapeSize), [&](int beginZ, int endZ) {
+        for (int z = beginZ; z < endZ; ++z) {
+            const float pz = (float(z) + 0.5f) / float(kShapeSize);
+            for (uint32_t y = 0; y < kShapeSize; ++y) {
+                const float py = (float(y) + 0.5f) / float(kShapeSize);
+                const size_t rowBase = (size_t(z) * kShapeSize + size_t(y)) * kShapeSize * 4u;
+                for (uint32_t x = 0; x < kShapeSize; ++x) {
+                    const float px = (float(x) + 0.5f) / float(kShapeSize);
+                    const float soft = perlins3(px, py, pz, t3, t6, t12);
+                    const float cellBase = worleys3(px, py, pz, t4, t8, t16);
+                    const float w7 = t7.worley(px, py, pz);
+                    const float cells = std::clamp(soft * 0.48f + cellBase * 0.52f + (w7 - 0.5f) * 0.16f, 0.0f, 1.0f);
+                    const float swollen = cellBase + soft * (1.0f - cellBase);
+                    const float bite = (1.0f - worleys3(px, py, pz, t7, t14, t28)) * 0.48f;
+                    const float heaped = std::clamp((swollen - bite) / (1.0f - bite), 0.0f, 1.0f);
+                    const float fine = worleys3(px, py, pz, t11, t22, t44);
+                    const size_t dst = rowBase + size_t(x) * 4u;
+                    shapeBytes[dst + 0] = toU8(heaped);
+                    shapeBytes[dst + 1] = toU8(soft);
+                    shapeBytes[dst + 2] = toU8(cells);
+                    shapeBytes[dst + 3] = toU8(fine);
                 }
             }
-            for (uint32_t z = tid; z < kDetailSize; z += hwThreads) {
-                const float pz = (float(z) + 0.5f) / float(kDetailSize);
-                for (uint32_t y = 0; y < kDetailSize; ++y) {
-                    const float py = (float(y) + 0.5f) / float(kDetailSize);
-                    const size_t rowBase = (size_t(z) * kDetailSize + size_t(y)) * kDetailSize * 4u;
-                    for (uint32_t x = 0; x < kDetailSize; ++x) {
-                        const float px = (float(x) + 0.5f) / float(kDetailSize);
-                        const size_t dst = rowBase + size_t(x) * 4u;
-                        detailBytes[dst + 0] = toU8(worleys3(px, py, pz, t4, t8, t16));
-                        detailBytes[dst + 1] = toU8(worleys3(px, py, pz, t8, t16, t32));
-                        detailBytes[dst + 2] = toU8(perlins3(px, py, pz, t4, t8, t16));
-                        detailBytes[dst + 3] = 255u;
-                    }
+        }
+    }, 4);
+    pool.parallelFor(int(kDetailSize), [&](int beginZ, int endZ) {
+        for (int z = beginZ; z < endZ; ++z) {
+            const float pz = (float(z) + 0.5f) / float(kDetailSize);
+            for (uint32_t y = 0; y < kDetailSize; ++y) {
+                const float py = (float(y) + 0.5f) / float(kDetailSize);
+                const size_t rowBase = (size_t(z) * kDetailSize + size_t(y)) * kDetailSize * 4u;
+                for (uint32_t x = 0; x < kDetailSize; ++x) {
+                    const float px = (float(x) + 0.5f) / float(kDetailSize);
+                    const size_t dst = rowBase + size_t(x) * 4u;
+                    detailBytes[dst + 0] = toU8(worleys3(px, py, pz, t4, t8, t16));
+                    detailBytes[dst + 1] = toU8(worleys3(px, py, pz, t8, t16, t32));
+                    detailBytes[dst + 2] = toU8(perlins3(px, py, pz, t4, t8, t16));
+                    detailBytes[dst + 3] = 255u;
                 }
             }
-        });
-    }
-    for (auto& w : workers) w.join();
+        }
+    }, 4);
 
     // Empirical CDF cover thresholds across 4 evenly spaced Z-slices of the generated shape volume.
     constexpr std::array<uint32_t, 4> kSlices = {14u, 47u, 81u, 114u};

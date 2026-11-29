@@ -43,6 +43,7 @@ public:
 
     bool init(SDL_Window* window);
     void setPlanet(const derivean::sim::SphereWorld& world);
+    void setPlanetMesh(const derivean::sim::GlobeMeshData& mesh, bool isHadean);
     void resetWorld();
     void destroy();
 

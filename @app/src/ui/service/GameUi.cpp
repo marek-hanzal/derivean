@@ -212,7 +212,8 @@ void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
     }
 }
 
-void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWorld* sphereWorld,
+void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
+                    const std::vector<derivean::sim::StormCell>* activeStorms,
                     const InputState& input,
                     const derivean::render::RenderDiagnostics& diag,
                     const derivean::audio::AudioStats& audio,
@@ -372,7 +373,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
                 ? &(*frame->globalWeather)
                 : (cachedWeather_ ? &(*cachedWeather_) : nullptr);
             if (wxPtr && (weatherDigestDirty_ || (now - lastDigestSec_) >= 0.5)) {
-                weatherDigest_ = analyzeGlobalWeather(*wxPtr, sphereWorld, frame->calendar.seconds);
+                weatherDigest_ = analyzeGlobalWeather(*wxPtr, activeStorms, frame->calendar.seconds);
                 weatherDigestDirty_ = false;
                 lastDigestSec_ = now;
             }
@@ -391,10 +392,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
             const double gLon = std::atan2(dir.y, dir.x) * kRadToDeg;
             double gElevAsl = alt;
             const char* surfName = "Terrain";
-            if (sphereWorld) {
-                const auto col = derivean::sim::sampleSphereTerrain(sphereWorld->planet, dir, nullptr, 25000.0);
-                gElevAsl = col.ground - sphereWorld->planet.seaLevel;
-                surfName = (col.oceanConnected && col.ground < sphereWorld->planet.seaLevel)
+            if (spherePlanet) {
+                const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, nullptr, 25000.0);
+                gElevAsl = col.ground - spherePlanet->seaLevel;
+                surfName = (col.oceanConnected && col.ground < spherePlanet->seaLevel)
                     ? "Ocean"
                     : derivean::materialInfo(col.surface).name.data();
             }

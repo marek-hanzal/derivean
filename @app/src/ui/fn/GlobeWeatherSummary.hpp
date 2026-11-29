@@ -61,10 +61,10 @@ struct GlobalWeatherDigest {
 [[nodiscard]] DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& wx,
                                                            derivean::sim::Vec3 dir);
 
-// Scans the live GlobalWeatherMap atlas and authoritative SphereWorld storm cells (including active supercell
+// Scans the live GlobalWeatherMap atlas and authoritative storm cells (including active supercell
 // tornadoes) to build planet-wide coverage metrics and a prioritized list of severe & precipitation markers.
 [[nodiscard]] GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
-                                                       const derivean::sim::SphereWorld* sphereWorld,
+                                                       const std::vector<derivean::sim::StormCell>* storms,
                                                        double calendarSeconds);
 
 // Classifies the exact weather phenomenon at `dir` and locates the nearest live storm/weather system.

@@ -1,10 +1,17 @@
 #include "nature/service/Nature.hpp"
 #include "threads/type/Threads.hpp"
 
+#include <algorithm>
+
 namespace derivean {
 
 Nature::Nature(NatureOptions options) {
-    crew.emplace(options.threads ? options.threads : backgroundThreads());
+    const unsigned fastCount = options.threads ? options.threads : backgroundThreads();
+    crew.emplace(fastCount, sim::WorkerQos::Interactive, "derivean-fast");
+    if (options.threads != 1) {
+        const unsigned bgCount = options.threads ? std::clamp(options.threads, 1u, 2u) : efficiencyThreads();
+        background.emplace(bgCount, sim::WorkerQos::Background, "derivean-bg");
+    }
     sphere = sim::makeSphereWorld(options.seed, options.age, options.icoLevel, options.spectralT, &*crew);
     publishPlanetSnapshot();
 }
@@ -15,6 +22,7 @@ void Nature::publishPlanetSnapshot() {
 
 Nature::~Nature() {
     // Join all engine worker tasks before releasing `sphere` and `planetSnapshot`.
+    background.reset();
     crew.reset();
 }
 

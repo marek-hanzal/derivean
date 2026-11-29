@@ -5,8 +5,7 @@
 #include "sphere/type/SphereWorld.hpp"
 #include "water/type/WaveState.hpp"
 
-#include <optional>
-
+#include <cstdint>
 #include <limits>
 #include <optional>
 
@@ -21,8 +20,9 @@ struct WaterFlowTerrain {
         bool oceanConnected;
     };
 
-    const SpherePlanet* planet{};
+    uint64_t planetSeed{};
     double planetTime{};
+    bool hasPlanet{};
     TangentAnchor anchor;
     double originX{}, originZ{};
     std::vector<Column> centers;
@@ -30,6 +30,19 @@ struct WaterFlowTerrain {
 };
 
 // Traces connected upwind marine terrain with a bounded, distance-dependent resolution.
+WaveForcing computeWaveForcing(
+    const SpherePlanet& planet,
+    const TangentAnchor& anchor,
+    double eyeX,
+    double eyeZ,
+    double windX,
+    double windZ,
+    double seaLevel,
+    double tideHeight,
+    double localCurrentX = 0.0,
+    double localCurrentZ = 0.0,
+    double localBedDepth = 40.0);
+
 WaveForcing computeWaveForcing(
     const SphereWorld& world,
     const TangentAnchor& anchor,
@@ -44,6 +57,20 @@ WaveForcing computeWaveForcing(
     double localBedDepth = 40.0);
 
 // Builds a local 64x64 bathymetry and connected current map at the world calendar time.
+WaterFlowGrid buildWaterFlowGrid(
+    const SpherePlanet& planet,
+    Vec3 moonDir,
+    const TangentAnchor& anchor,
+    double centerX,
+    double centerZ,
+    double seaLevel,
+    double tideHeight,
+    double springNeap,
+    double windX,
+    double windZ,
+    double calendarSeconds,
+    WaterFlowTerrain* terrain = nullptr);
+
 WaterFlowGrid buildWaterFlowGrid(
     const SphereWorld& world,
     const TangentAnchor& anchor,

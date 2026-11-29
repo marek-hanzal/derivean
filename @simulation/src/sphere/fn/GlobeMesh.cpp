@@ -44,7 +44,7 @@ void subdivideVisual(std::vector<Vec3>& verts, std::vector<std::array<uint32_t, 
 
 } // namespace
 
-GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
+GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
     const SpherePlanet& planet = world.planet;
     const IcoGrid& grid = *planet.grid;
 
@@ -76,86 +76,94 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
 
     const std::vector<GlobalPlate> globalPlates = buildGlobalPlates(planet);
     const bool hasOcean = planet.surfaceWater > 0.0;
-    int32_t hint = -1;
-    for (size_t i = 0; i < n; ++i) {
-        const Vec3 u = verts[i];
-        const TriangleSample tri = locateTriangle(grid, u, hint);
-        hint = tri.v[0];
-        const double macroElev = sampleField(planet.elevation, tri);
-        // Match Nyquist filterMeters to the actual subdivided L6 vertex spacing (~55.75 km) for clean macro relief,
-        // plus sample regional canyon/rift detail (~16 km) for inspector diagnostics so major continental rifts &
-        // gorges are visible from orbit on the Holes/Ridges and Slope lenses.
-        const double globeFilter = (grid.level <= 6) ? 55000.0 : 28000.0;
-        const SphereTerrainColumn col = sampleSphereTerrain(planet, u, &hint, globeFilter);
-        const SphereTerrainColumn diagCol = sampleSphereTerrain(planet, u, &hint, 16000.0);
-        const double elev = col.ground;
+    const double globeFilter = (grid.level <= 6) ? 55000.0 : 28000.0;
+    const auto sampleRange = [&](int begin, int end) {
+        int32_t hint = -1;
+        for (int idx = begin; idx < end; ++idx) {
+            const size_t i = size_t(idx);
+            const Vec3 u = verts[i];
+            const TriangleSample tri = locateTriangle(grid, u, hint);
+            hint = tri.v[0];
+            const double macroElev = sampleField(planet.elevation, tri);
+            // Match Nyquist filterMeters to the actual subdivided L6 vertex spacing (~55.75 km) for clean macro relief,
+            // plus sample regional canyon/rift detail (~16 km) for inspector diagnostics so major continental rifts &
+            // gorges are visible from orbit on the Holes/Ridges and Slope lenses.
+            const SphereTerrainColumn col = sampleSphereTerrain(planet, u, &hint, globeFilter);
+            const SphereTerrainColumn diagCol = sampleSphereTerrain(planet, u, &hint, 16000.0);
+            const double elev = col.ground;
 
-        mesh.positions[i * 3 + 0] = float(u.x);
-        mesh.positions[i * 3 + 1] = float(u.y);
-        mesh.positions[i * 3 + 2] = float(u.z);
-        mesh.elevations[i] = float(elev);
-        mesh.ocean[i] = (hasOcean && col.oceanConnected && elev <= planet.seaLevel + 0.5) ? 1.0f : 0.0f;
-        const double hf = tri.w[0] * (planet.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
-                        + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
-                        + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
-        mesh.crust[i] = float(hf);
-        // Closed global plate mosaic: continuous boundary distance (>= 0, 0 on fault) + kinematic kind [-1..+1].
-        const PlateBoundarySample pb = sampleGlobalPlate(planet, globalPlates, u);
-        mesh.tectonics[i * 2 + 0] = float(pb.margin);
-        mesh.tectonics[i * 2 + 1] = float(pb.kind);
+            mesh.positions[i * 3 + 0] = float(u.x);
+            mesh.positions[i * 3 + 1] = float(u.y);
+            mesh.positions[i * 3 + 2] = float(u.z);
+            mesh.elevations[i] = float(elev);
+            mesh.ocean[i] = (hasOcean && col.oceanConnected && elev <= planet.seaLevel + 0.5) ? 1.0f : 0.0f;
+            const double hf = tri.w[0] * (planet.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
+                            + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
+                            + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
+            mesh.crust[i] = float(hf);
+            // Closed global plate mosaic: continuous boundary distance (>= 0, 0 on fault) + kinematic kind [-1..+1].
+            const PlateBoundarySample pb = sampleGlobalPlate(planet, globalPlates, u);
+            mesh.tectonics[i * 2 + 0] = float(pb.margin);
+            mesh.tectonics[i * 2 + 1] = float(pb.kind);
 
-        const double above = hasOcean ? (elev - planet.seaLevel) : (elev + 4000.0);
-        // Exact signed lapse-rated air temperature & shared `sphereSnowCover` matching 3D terrain 1:1.
-        const double temp = sampleField(planet.temperature, tri) - 0.0065 * (elev - macroElev);
-        const double precVar = 0.11 * gradientNoise3(planet.seed ^ 0x50524543ULL, u.x * 26.0, u.y * 26.0, u.z * 26.0)
-                             + 0.05 * gradientNoise3(planet.seed ^ 0x50524544ULL, u.x * 68.0, u.y * 68.0, u.z * 68.0);
-        const double prec = std::clamp(sampleField(planet.precipitation, tri) + precVar, 0.03, 3.0);
-        const float magma = float(sampleField(planet.magmaShare, tri));
+            const double above = hasOcean ? (elev - planet.seaLevel) : (elev + 4000.0);
+            // Exact signed lapse-rated air temperature & shared `sphereSnowCover` matching 3D terrain 1:1.
+            const double temp = sampleField(planet.temperature, tri) - 0.0065 * (elev - macroElev);
+            const double precVar = 0.11 * gradientNoise3(planet.seed ^ 0x50524543ULL, u.x * 26.0, u.y * 26.0, u.z * 26.0)
+                                 + 0.05 * gradientNoise3(planet.seed ^ 0x50524544ULL, u.x * 68.0, u.y * 68.0, u.z * 68.0);
+            const double prec = std::clamp(sampleField(planet.precipitation, tri) + precVar, 0.03, 3.0);
+            const float magma = float(sampleField(planet.magmaShare, tri));
 
-        float r = 0.24f, g = 0.38f, b = 0.18f;
-        if (magma > 0.35f) {
-            const float glow = std::clamp((magma - 0.35f) / 0.65f, 0.0f, 1.0f);
-            r = 0.22f + 0.76f * glow;
-            g = 0.06f + 0.36f * glow * glow;
-            b = 0.04f + 0.06f * glow;
-        } else if (!hasOcean) {
-            r = 0.22f, g = 0.21f, b = 0.20f;
-        } else {
-            const bool drySubSea = !col.oceanConnected && above < -10.0;
-            const float lush = float(std::clamp((prec - 0.40) / 1.10, 0.0, 1.0));
-            const float arid = std::max(
-                drySubSea ? float(std::clamp((-above - 10.0) / 120.0, 0.0, 0.85)) : 0.0f,
-                float(std::clamp((0.44 - prec) / 0.28, 0.0, 1.0)) * float(std::clamp((temp - 274.0) / 15.0, 0.0, 1.0)));
-            const float tundra = float(std::clamp((278.0 - temp) / 7.5, 0.0, 1.0));
-            const float snow = drySubSea ? 0.0f : float(sphereSnowCover(temp, above, col.slope, prec));
-            const float rock = std::max(
-                float(std::clamp((above - 1450.0) / 1300.0, 0.0, 1.0)),
-                float(std::clamp((std::max(col.slope, diagCol.slope) - 0.45) / 0.38, 0.0, 1.0)));
-            float gr = 0.28f - 0.14f * lush;
-            float gg = 0.42f - 0.05f * lush;
-            float gb = 0.17f - 0.06f * lush;
-            gr = gr * (1.0f - arid) + (drySubSea ? 0.68f : 0.72f) * arid;
-            gg = gg * (1.0f - arid) + (drySubSea ? 0.47f : 0.59f) * arid;
-            gb = gb * (1.0f - arid) + (drySubSea ? 0.32f : 0.37f) * arid;
-            gr = gr * (1.0f - tundra) + 0.43f * tundra;
-            gg = gg * (1.0f - tundra) + 0.45f * tundra;
-            gb = gb * (1.0f - tundra) + 0.38f * tundra;
-            const float rMix = std::clamp(0.82f * rock, 0.0f, 0.88f);
-            r = gr * (1.0f - rMix) + 0.44f * rMix;
-            g = gg * (1.0f - rMix) + 0.40f * rMix;
-            b = gb * (1.0f - rMix) + 0.36f * rMix;
-            r = r * (1.0f - snow) + 0.90f * snow;
-            g = g * (1.0f - snow) + 0.93f * snow;
-            b = b * (1.0f - snow) + 0.96f * snow;
+            float r = 0.24f, g = 0.38f, b = 0.18f;
+            if (magma > 0.35f) {
+                const float glow = std::clamp((magma - 0.35f) / 0.65f, 0.0f, 1.0f);
+                r = 0.22f + 0.76f * glow;
+                g = 0.06f + 0.36f * glow * glow;
+                b = 0.04f + 0.06f * glow;
+            } else if (!hasOcean) {
+                r = 0.22f, g = 0.21f, b = 0.20f;
+            } else {
+                const bool drySubSea = !col.oceanConnected && above < -10.0;
+                const float lush = float(std::clamp((prec - 0.40) / 1.10, 0.0, 1.0));
+                const float arid = std::max(
+                    drySubSea ? float(std::clamp((-above - 10.0) / 120.0, 0.0, 0.85)) : 0.0f,
+                    float(std::clamp((0.44 - prec) / 0.28, 0.0, 1.0)) * float(std::clamp((temp - 274.0) / 15.0, 0.0, 1.0)));
+                const float tundra = float(std::clamp((278.0 - temp) / 7.5, 0.0, 1.0));
+                const float snow = drySubSea ? 0.0f : float(sphereSnowCover(temp, above, col.slope, prec));
+                const float rock = std::max(
+                    float(std::clamp((above - 1450.0) / 1300.0, 0.0, 1.0)),
+                    float(std::clamp((std::max(col.slope, diagCol.slope) - 0.45) / 0.38, 0.0, 1.0)));
+                float gr = 0.28f - 0.14f * lush;
+                float gg = 0.42f - 0.05f * lush;
+                float gb = 0.17f - 0.06f * lush;
+                gr = gr * (1.0f - arid) + (drySubSea ? 0.68f : 0.72f) * arid;
+                gg = gg * (1.0f - arid) + (drySubSea ? 0.47f : 0.59f) * arid;
+                gb = gb * (1.0f - arid) + (drySubSea ? 0.32f : 0.37f) * arid;
+                gr = gr * (1.0f - tundra) + 0.43f * tundra;
+                gg = gg * (1.0f - tundra) + 0.45f * tundra;
+                gb = gb * (1.0f - tundra) + 0.38f * tundra;
+                const float rMix = std::clamp(0.82f * rock, 0.0f, 0.88f);
+                r = gr * (1.0f - rMix) + 0.44f * rMix;
+                g = gg * (1.0f - rMix) + 0.40f * rMix;
+                b = gb * (1.0f - rMix) + 0.36f * rMix;
+                r = r * (1.0f - snow) + 0.90f * snow;
+                g = g * (1.0f - snow) + 0.93f * snow;
+                b = b * (1.0f - snow) + 0.96f * snow;
+            }
+            mesh.colors[i * 3 + 0] = r;
+            mesh.colors[i * 3 + 1] = g;
+            mesh.colors[i * 3 + 2] = b;
+            mesh.diagnostics[i * 4 + 0] = float(std::max(col.slope, diagCol.slope));
+            mesh.diagnostics[i * 4 + 2] = float(temp - 273.15);
+            mesh.diagnostics[i * 4 + 3] = float(prec);
+            fineValley[i] = float(std::max(col.valley, diagCol.valley));
+            fineRidge[i] = float(std::max(col.ridge, diagCol.ridge));
         }
-        mesh.colors[i * 3 + 0] = r;
-        mesh.colors[i * 3 + 1] = g;
-        mesh.colors[i * 3 + 2] = b;
-        mesh.diagnostics[i * 4 + 0] = float(std::max(col.slope, diagCol.slope));
-        mesh.diagnostics[i * 4 + 2] = float(temp - 273.15);
-        mesh.diagnostics[i * 4 + 3] = float(prec);
-        fineValley[i] = float(std::max(col.valley, diagCol.valley));
-        fineRidge[i] = float(std::max(col.ridge, diagCol.ridge));
+    };
+    if (workers) {
+        workers->parallelFor(int(n), sampleRange, 512);
+    } else {
+        sampleRange(0, int(n));
     }
 
     // Compute smooth area-weighted displaced surface normals AND multi-ring Topographic Position Index

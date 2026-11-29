@@ -172,6 +172,12 @@ void GlobeRenderer::destroy(SDL_GPUDevice* device) {
 void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world) {
     if (!device) return;
     const derivean::sim::GlobeMeshData mesh = derivean::sim::buildGlobeMesh(world);
+    const bool isHadean = (world.planet.surfaceWater <= 0.0) || (mesh.seaLevel < -50000.0);
+    uploadPlanetMesh(device, mesh, isHadean);
+}
+
+void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh, bool isHadean) {
+    if (!device) return;
     const size_t nVerts = mesh.elevations.size();
     if (nVerts == 0 || mesh.indices.empty()) return;
 
@@ -197,7 +203,7 @@ void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::sim::Spher
         indexCount_ = uint32_t(mesh.indices.size());
         planetRadius_ = float(mesh.radius);
         seaLevel_ = float(mesh.seaLevel);
-        isHadean_ = (world.planet.surfaceWater <= 0.0) || (mesh.seaLevel < -50000.0);
+        isHadean_ = isHadean;
     } else {
         if (vb) SDL_ReleaseGPUBuffer(device, vb);
         if (ib) SDL_ReleaseGPUBuffer(device, ib);

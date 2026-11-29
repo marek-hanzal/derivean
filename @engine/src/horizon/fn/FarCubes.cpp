@@ -81,7 +81,9 @@ void receive(FarCubes& far) {
 }
 
 void build(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor) {
-    const size_t capacity = 2 * size_t(nature.crew->threads());
+    sim::Workers* pool = nature.bgCrew();
+    if (!pool) return;
+    const size_t capacity = 2 * size_t(pool->threads());
     for (int index = CoarsestCubes; index >= FinestCubes && far.flying < capacity; --index) {
         CubeLevel& level = levelOf(far, index);
         while (far.flying < capacity && !level.todo.empty()) {
@@ -91,8 +93,8 @@ void build(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor) {
             if (slot == level.slots.end() || slot->second.ticket || slot->second.built) continue;
             slot->second.ticket = ++far.tickets;
             ++far.flying;
-            nature.crew->submit([planet = nature.planetSnapshot, anchor, box = far.finished,
-                                 key = CubeKey{index, chunk.x, chunk.z}, ticket = far.tickets, epoch = far.epoch] {
+            pool->submit([planet = nature.planetSnapshot, anchor, box = far.finished,
+                          key = CubeKey{index, chunk.x, chunk.z}, ticket = far.tickets, epoch = far.epoch] {
                 CubeColumn built = buildCubes(*planet, anchor, key);
                 built.ticket = ticket;
                 built.epoch = epoch;

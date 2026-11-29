@@ -135,13 +135,13 @@ DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& w
 }
 
 GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
-                                         const derivean::sim::SphereWorld* sphereWorld,
+                                         const std::vector<derivean::sim::StormCell>* storms,
                                          double calendarSeconds) {
     GlobalWeatherDigest out{};
 
     // 1. Authoritative named storm cells (Hurricanes, Supercells + live Tornadoes, Extratropical Cyclones).
-    if (sphereWorld) {
-        for (const auto& sc : sphereWorld->air.storms) {
+    if (storms && !storms->empty()) {
+        for (const auto& sc : *storms) {
             if (sc.intensity < 0.18) continue;
             const int kindCode = sc.kind == derivean::sim::StormKind::Hurricane ? 1
                                : sc.kind == derivean::sim::StormKind::Extratropical ? 2 : 3;

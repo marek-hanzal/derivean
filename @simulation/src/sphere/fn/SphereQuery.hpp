@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sphere/fn/TangentAnchor.hpp"
+#include "core/service/Workers.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
 namespace derivean::sim {
@@ -41,6 +42,9 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
 
+// Fixed quarter-hour weather advection/convection substep interval.
+inline constexpr double WeatherStepSeconds = 15.0 * 60.0;
+
 // Advances the astronomical clock, continuous planetary physics and spectral atmosphere toward `calendarSeconds`.
 // Integrates complete quarter-hour weather intervals, up to `maxAirSteps` per call, retaining any lag.
 // Returns true if a geological surface step updated planet elevation / sea level.
@@ -78,7 +82,7 @@ void sampleSphereBlock(const SphereWorld& world, const TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, Material* out);
 
-// Builds the full 3D planet globe mesh from the icosahedral triangulation (for orbital/distant rendering).
-GlobeMeshData buildGlobeMesh(const SphereWorld& world);
+// Builds the full 3D planet globe mesh from the icosahedral triangulation (optionally parallelized across `workers`).
+GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers = nullptr);
 
 } // namespace derivean::sim

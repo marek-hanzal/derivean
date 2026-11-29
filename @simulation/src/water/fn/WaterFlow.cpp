@@ -164,7 +164,8 @@ void limitPointFlow(const WaterFlowGrid& grid, FlowCell cell, double x, double z
 } // namespace
 
 WaterFlowGrid buildWaterFlowGrid(
-    const SphereWorld& world,
+    const SpherePlanet& planet,
+    Vec3 moonDir,
     const TangentAnchor& anchor,
     double centerX,
     double centerZ,
@@ -176,8 +177,8 @@ WaterFlowGrid buildWaterFlowGrid(
     double calendarSeconds,
     WaterFlowTerrain* terrain) {
     WaterFlowGrid g{};
-    const bool hasOcean = world.planet.surfaceWater > 0.0 && seaLevel > -50000.0;
-    if (!hasOcean && std::none_of(world.planet.freshwaterLevel.begin(), world.planet.freshwaterLevel.end(),
+    const bool hasOcean = planet.surfaceWater > 0.0 && seaLevel > -50000.0;
+    if (!hasOcean && std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
                                   [](float height) { return height > -50000.0f; })) return g;
     const int n = WaterFlowGridSize;
     const size_t cells = size_t(n) * size_t(n);
@@ -189,11 +190,12 @@ WaterFlowGrid buildWaterFlowGrid(
     WaterFlowTerrain scratch;
     auto& cached = terrain ? *terrain : scratch;
     int32_t hint = -1;
-    if (cached.planet != &world.planet || cached.planetTime != world.planet.time || !sameAnchor(cached.anchor, anchor)
-        || cached.originX != g.originX || cached.originZ != g.originZ
+    if (!cached.hasPlanet || cached.planetSeed != planet.seed || cached.planetTime != planet.time
+        || !sameAnchor(cached.anchor, anchor) || cached.originX != g.originX || cached.originZ != g.originZ
         || cached.centers.size() != cells || cached.midpoints.size() != 2 * cells) {
-        cached.planet = &world.planet;
-        cached.planetTime = world.planet.time;
+        cached.hasPlanet = true;
+        cached.planetSeed = planet.seed;
+        cached.planetTime = planet.time;
         cached.anchor = anchor;
         cached.originX = g.originX;
         cached.originZ = g.originZ;
@@ -204,7 +206,7 @@ WaterFlowGrid buildWaterFlowGrid(
             const double wz = g.originZ + (z + 0.5) * g.cell;
             for (int x = 0; x < n; ++x) {
                 const double wx = g.originX + (x + 0.5) * g.cell;
-                cached.centers.push_back(terrainAt(world.planet, anchor, wx, wz, hint, g.cell * 0.65));
+                cached.centers.push_back(terrainAt(planet, anchor, wx, wz, hint, g.cell * 0.65));
             }
         }
     }
@@ -235,8 +237,8 @@ WaterFlowGrid buildWaterFlowGrid(
     // Force the semidiurnal approximation with the Moon's local hour angle, not play time.
     const SurfaceFrame frame = geographicFrame(centerDir);
     const Vec3 equator = normalized(Vec3{centerDir.x, centerDir.y, 0.0});
-    const double moonEast = dot(world.sky.moon, frame.first);
-    const double moonMeridian = dot(world.sky.moon, equator);
+    const double moonEast = dot(moonDir, frame.first);
+    const double moonMeridian = dot(moonDir, equator);
     const double phase = std::hypot(moonEast, moonMeridian) > 1.0
         ? 2.0 * std::atan2(-moonEast, moonMeridian)
         : kTwoPi * std::remainder(calendarSeconds, 44714.0) / 44714.0;
@@ -281,7 +283,7 @@ WaterFlowGrid buildWaterFlowGrid(
                     if (!column) {
                         const double wx = g.originX + (x + 0.5 + 0.5 * nb.offset.x) * g.cell;
                         const double wz = g.originZ + (z + 0.5 + 0.5 * nb.offset.z) * g.cell;
-                        column = terrainAt(world.planet, anchor, wx, wz, hint, 0.0);
+                        column = terrainAt(planet, anchor, wx, wz, hint, 0.0);
                     }
                     const Surface mid = wetSurface(*column, hasOcean, baseSea);
                     if (mid.medium == WaterMedium::Any || std::min(mid.height, top) <= std::max(column->ground, bottom)) continue;
@@ -494,6 +496,23 @@ WaterFlowGrid buildWaterFlowGrid(
         g.vortices.push_back({vxW, vzW, coreR, gamma, dep, 0.0, kind, bodyId});
     }
     return g;
+}
+
+WaterFlowGrid buildWaterFlowGrid(
+    const SphereWorld& world,
+    const TangentAnchor& anchor,
+    double centerX,
+    double centerZ,
+    double seaLevel,
+    double tideHeight,
+    double springNeap,
+    double windX,
+    double windZ,
+    double calendarSeconds,
+    WaterFlowTerrain* terrain) {
+    return buildWaterFlowGrid(
+        world.planet, world.sky.moon, anchor, centerX, centerZ, seaLevel, tideHeight,
+        springNeap, windX, windZ, calendarSeconds, terrain);
 }
 
 namespace {

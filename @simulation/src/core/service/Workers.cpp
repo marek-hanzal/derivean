@@ -4,13 +4,51 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cstdio>
 #include <memory>
 #include <stdexcept>
+
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <pthread/qos.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace derivean::sim {
 namespace {
 
 thread_local int claimCeiling = INT_MIN;
+
+void applyWorkerThreadHints(WorkerQos qos, const std::string& baseName, unsigned index) {
+#if defined(__APPLE__)
+    if (!baseName.empty()) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.12s-%u", baseName.c_str(), index);
+        pthread_setname_np(buf);
+    }
+    if (qos == WorkerQos::Interactive) {
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+    } else if (qos == WorkerQos::Background) {
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+    }
+#elif defined(_WIN32)
+    (void)baseName;
+    (void)index;
+    if (qos == WorkerQos::Interactive) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    } else if (qos == WorkerQos::Background) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+#else
+    (void)qos;
+    (void)baseName;
+    (void)index;
+#endif
+}
 
 } // namespace
 
@@ -25,9 +63,13 @@ int Workers::above(int priority, bool ordered) {
     throw std::logic_error("a thread waits for work that does not rank above what it holds");
 }
 
-Workers::Workers(unsigned threads) {
+Workers::Workers(unsigned threads, WorkerQos qos, const char* name)
+    : qos_(qos), name_(name ? name : "") {
     if (threads == 0) threads = std::max(1u, std::thread::hardware_concurrency() - 1);
-    for (unsigned index = 0; index < threads; ++index) threads_.emplace_back([this] { loop(); });
+    threads_.reserve(threads);
+    for (unsigned index = 0; index < threads; ++index) {
+        threads_.emplace_back([this, index] { loop(index); });
+    }
 }
 
 Workers::~Workers() { stop(); }
@@ -83,7 +125,8 @@ bool Workers::runOne(std::unique_lock<std::mutex>& lock) {
     return true;
 }
 
-void Workers::loop() {
+void Workers::loop(unsigned workerIndex) {
+    applyWorkerThreadHints(qos_, name_, workerIndex);
     std::unique_lock lock(mutex_);
     while (true) {
         wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });

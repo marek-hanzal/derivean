@@ -49,7 +49,8 @@ public:
     void destroy();
 
     void handleEvent(const SDL_Event& ev, float pixelScale);
-    void update(const derivean::Frame* frame, const derivean::sim::SphereWorld* sphereWorld,
+    void update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
+                const std::vector<derivean::sim::StormCell>* activeStorms,
                 const InputState& input,
                 const derivean::render::RenderDiagnostics& diag,
                 const derivean::audio::AudioStats& audio,

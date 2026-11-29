@@ -21,7 +21,7 @@ namespace derivean::sim {
 namespace {
 
 constexpr double GravityAccel = 9.81;
-constexpr double WeatherStepSeconds = 15.0 * 60.0;
+// WeatherStepSeconds is defined in SphereQuery.hpp (single owner).
 
 double posMod(double x, double period) {
     return x - period * std::floor(x / period);
@@ -289,7 +289,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     }
     // Every path to the same calendar time consumes the same complete weather intervals.
     // Leave partial intervals and any catch-up beyond this call's budget on the calendar.
-    const int limit = std::max(1, maxAirSteps);
+    const int limit = std::max(0, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);

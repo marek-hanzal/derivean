@@ -75,13 +75,45 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     const double seaScale = hasOcean ? 1.0 : 0.0;
     const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefGround, seaScale, sample.seaLevelPressure, tideMean);
     const double calendarTime = sw.instant.seconds;
+
+    // Collect any completed background WaterFlow + WaveForcing bake before deciding if a new refresh is due.
+    if (game.waterFlowJobs.finished) {
+        auto done = game.waterFlowJobs.finished->collect();
+        std::optional<WaterFlowJobResult> latest;
+        for (auto& res : done) {
+            if (res.ticket == game.waterFlowJobs.tickets) {
+                game.waterFlowJobs.inFlight = false;
+                if (res.epoch == game.anchorEpoch) latest = std::move(res);
+            }
+        }
+        if (latest) {
+            game.waterFlow = std::move(latest->grid);
+            game.waterFlowTerrain = std::move(latest->terrain);
+            game.waterFlowOrigin = latest->origin;
+            game.waterFlowEpoch = latest->epoch;
+            game.waterFlowCalendar = latest->calendar;
+            game.waterFlowTide = latest->tide;
+            if (latest->hasForcing) {
+                game.waveForcing = latest->forcing;
+                game.waveForcingTime = game.clock;
+                game.waveForcingTide = latest->tide;
+            }
+            frame.waterFlow = WaterFlowProjection{++game.waterFlowVersion, game.waterFlow};
+        }
+    }
+
     const double moved = std::hypot(eye[0] - game.waterFlowOrigin[0], eye[2] - game.waterFlowOrigin[2]);
     const bool changedAnchor = game.waterFlowEpoch != game.anchorEpoch;
     const bool movedOrigin = moved >= FlowRefreshMeters || changedAnchor;
     const bool tideHeightChanged = hasOcean && std::abs(tide.tideHeight - game.waterFlowTide) > FlowTideTolerance;
     const bool tidePhaseChanged = hasOcean && std::abs(calendarTime - game.waterFlowCalendar) >= FlowTideRefreshSeconds;
     const bool timeRefresh = game.clock - game.lastFlowTimeSec >= FlowRefreshSeconds;
-    if (movedOrigin || timeRefresh || tideHeightChanged || tidePhaseChanged || frame.timeJumped) {
+    const bool flowDue = movedOrigin || timeRefresh || tideHeightChanged || tidePhaseChanged || frame.timeJumped;
+    const bool flowSyncDue = game.waterFlowVersion == 0 || changedAnchor || frame.timeJumped;
+
+    if (flowSyncDue) {
+        ++game.waterFlowJobs.tickets;
+        game.waterFlowJobs.inFlight = false;
         if (changedAnchor) game.waterFlowTerrain = {};
         if (movedOrigin) game.waterFlowOrigin = eye;
         game.waterFlow = sim::buildWaterFlowGrid(
@@ -92,19 +124,62 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         game.waterFlowTide = tide.tideHeight;
         game.lastFlowTimeSec = game.clock;
         frame.waterFlow = WaterFlowProjection{++game.waterFlowVersion, game.waterFlow};
-    }
 
-    const bool forcingDue = movedOrigin || frame.timeJumped || game.clock - game.waveForcingTime >= FlowRefreshSeconds
-        || (hasOcean && std::abs(tide.tideHeight - game.waveForcingTide) > FlowTideTolerance);
-    if (forcingDue) {
-        // The local field can be viewed from dry shore. Trace the wind fetch from a nearby mapped
-        // marine cell, while keeping the wave reference independent of the observer's depth.
         const Position point = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight
             ? eye : marineForcingPoint(game.waterFlow, eye);
         game.waveForcing = sim::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
             sample.seaLevel, tide.tideHeight);
         game.waveForcingTime = game.clock;
         game.waveForcingTide = tide.tideHeight;
+    } else if (flowDue && !game.waterFlowJobs.inFlight) {
+        const Position nextOrigin = movedOrigin ? eye : game.waterFlowOrigin;
+        game.lastFlowTimeSec = game.clock;
+        if (auto* pool = game.nature.bgCrew(); pool && game.nature.planetSnapshot && game.waterFlowJobs.finished) {
+            const uint64_t ticket = ++game.waterFlowJobs.tickets;
+            const uint64_t epoch = game.anchorEpoch;
+            const sim::TangentAnchor anchor = game.anchor;
+            const sim::Vec3 moonDir = sw.sky.moon;
+            const double seaLvl = sample.seaLevel;
+            const double tideH = tide.tideHeight;
+            const double springNeap = tide.springNeap;
+            const double wx = windLocal.x, wz = windLocal.z;
+            const bool eyeIsMarine = column.oceanConnected && column.ground < seaLvl + tideH;
+            auto planetSnap = game.nature.planetSnapshot;
+            auto mailbox = game.waterFlowJobs.finished;
+            // Move cached terrain samples into the background job (zero copy); returned on completion.
+            auto terrainCache = std::make_shared<sim::WaterFlowTerrain>(std::move(game.waterFlowTerrain));
+            game.waterFlowJobs.inFlight = true;
+            pool->submit([ticket, epoch, nextOrigin, eye, anchor, moonDir, seaLvl, tideH, springNeap,
+                          wx, wz, calendarTime, eyeIsMarine, planetSnap = std::move(planetSnap),
+                          terrainCache = std::move(terrainCache), mailbox = std::move(mailbox)]() mutable {
+                sim::WaterFlowGrid grid = sim::buildWaterFlowGrid(
+                    *planetSnap, moonDir, anchor, nextOrigin[0], nextOrigin[2], seaLvl,
+                    tideH, springNeap, wx, wz, calendarTime, terrainCache.get());
+                const Position point = eyeIsMarine ? eye : marineForcingPoint(grid, eye);
+                sim::WaveForcing forcing = sim::computeWaveForcing(
+                    *planetSnap, anchor, point[0], point[2], wx, wz, seaLvl, tideH);
+                mailbox->post(WaterFlowJobResult{
+                    ticket, epoch, nextOrigin, calendarTime, tideH,
+                    std::move(grid), std::move(*terrainCache), forcing, true,
+                });
+            }, -4);
+        } else {
+            if (movedOrigin) game.waterFlowOrigin = eye;
+            game.waterFlow = sim::buildWaterFlowGrid(
+                sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
+                tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain);
+            game.waterFlowEpoch = game.anchorEpoch;
+            game.waterFlowCalendar = calendarTime;
+            game.waterFlowTide = tide.tideHeight;
+            frame.waterFlow = WaterFlowProjection{++game.waterFlowVersion, game.waterFlow};
+
+            const Position point = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight
+                ? eye : marineForcingPoint(game.waterFlow, eye);
+            game.waveForcing = sim::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
+                sample.seaLevel, tide.tideHeight);
+            game.waveForcingTime = game.clock;
+            game.waveForcingTide = tide.tideHeight;
+        }
     }
 
     auto next = sim::computeWaveField(sw.sky, ecefGround, sample.seaLevel, windLocal.x, windLocal.z, game.clock,

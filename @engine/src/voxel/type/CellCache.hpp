@@ -51,6 +51,16 @@ T* cachedFind(CellCache<T>& cache, std::unordered_map<Cell, T, Hash>& map, Cell 
     return slot.node;
 }
 
+// Read-only variant backed by a caller-owned stack CellCache (100% thread-safe for parallel readers).
+template<typename T, typename Hash>
+const T* cachedFindConst(CellCache<const T>& cache, const std::unordered_map<Cell, T, Hash>& map, Cell key) {
+    auto& slot = slotOf(cache, key);
+    if (slot.held && slot.key == key) return slot.node;
+    const auto found = map.find(key);
+    slot = {key, found == map.end() ? nullptr : &found->second, true};
+    return slot.node;
+}
+
 template<typename T>
 void forget(CellCache<T>& cache, Cell key) {
     auto& slot = slotOf(cache, key);

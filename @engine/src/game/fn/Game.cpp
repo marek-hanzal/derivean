@@ -1,10 +1,12 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~520 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~595 lines).
 #include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/CoastalWaves.hpp"
 
 #include <algorithm>
@@ -385,6 +387,8 @@ Game::Game(const PlanetOptions& options)
     cubes.finished = std::make_shared<Mailbox<CubeColumn>>();
     colliders.finished = std::make_shared<Mailbox<ShapeResult>>();
     cloudJobs.finished = std::make_shared<Mailbox<CloudJobResult>>();
+    waterFlowJobs.finished = std::make_shared<Mailbox<WaterFlowJobResult>>();
+    airJobs.finished = std::make_shared<Mailbox<AirJobResult>>();
     // Share one playable floor across spawn, column voxel streaming, void recovery, and WorldInfo:
     // keep WorldFloor (-8192 m) on mature worlds and extend smoothly when young Hadean surfaces sit deeper (DREV-036).
     const SphereStart rawStart = findSphereStart(nature.sphere, options.spawn, -1e9);
@@ -395,7 +399,12 @@ Game::Game(const PlanetOptions& options)
     anchor = start.anchor;
     spawn = start.feet;
     waves.seaLevel = nature.sphere.planet.seaLevel;
+    physics.bindWorkers(nature.crew ? &*nature.crew : nullptr);
     physics.returnPlayer(spawn);
+}
+
+Game::~Game() {
+    physics.bindWorkers(nullptr);
 }
 
 Frame advance(Game& game, const Command& command) {
@@ -441,7 +450,59 @@ Frame advance(Game& game, const Command& command) {
     }
     frame.timeJumped = command.timeJump > 60.0;
     turnCalendar(game, command);
-    const bool geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+
+    // Collect any completed background T42 atmospheric & global-weather atlas step before advancing.
+    if (game.airJobs.finished) {
+        auto done = game.airJobs.finished->collect();
+        std::optional<AirJobResult> latest;
+        for (auto& res : done) {
+            if (res.ticket == game.airJobs.tickets) {
+                game.airJobs.inFlight = false;
+                latest = std::move(res);
+            }
+        }
+        if (latest) {
+            game.nature.sphere.air = std::move(latest->air);
+            game.pendingGlobalWeatherAirTime = game.nature.sphere.air.timeSeconds;
+            game.pendingGlobalWeather = std::move(latest->globalWeather);
+        }
+    }
+
+    const bool syncAirDue = frame.timeJumped || game.weatherMapAirTime < -1e17 || !game.nature.bgCrew()
+                         || !game.nature.planetSnapshot || !game.airJobs.finished;
+    bool geologyChanged = false;
+    if (syncAirDue) {
+        ++game.airJobs.tickets;
+        game.airJobs.inFlight = false;
+        game.pendingGlobalWeather.reset();
+        geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+    } else {
+        geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds, 0);
+        if (geologyChanged) {
+            ++game.airJobs.tickets;
+            game.airJobs.inFlight = false;
+            game.pendingGlobalWeather.reset();
+            sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+        } else if (!game.airJobs.inFlight
+                   && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= sim::WeatherStepSeconds) {
+            const uint64_t ticket = ++game.airJobs.tickets;
+            const double targetSec = game.calendar.seconds;
+            const sim::Instant baseInstant = game.nature.sphere.instant;
+            auto planetSnap = game.nature.planetSnapshot;
+            auto airCopy = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
+            auto mailbox = game.airJobs.finished;
+            game.airJobs.inFlight = true;
+            game.nature.bgCrew()->submit([ticket, targetSec, baseInstant, planetSnap = std::move(planetSnap),
+                                          airCopy = std::move(airCopy), mailbox = std::move(mailbox)]() mutable {
+                for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= sim::WeatherStepSeconds; ++done) {
+                    const sim::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
+                    sim::stepSpectralAir(*airCopy, *planetSnap, sub, sim::WeatherStepSeconds);
+                }
+                GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
+                mailbox->post(AirJobResult{ticket, std::move(*airCopy), std::move(gw)});
+            }, -6);
+        }
+    }
     if (geologyChanged) {
         const sim::TangentAnchor prevAnchor = game.anchor;
         flushEdits(game);

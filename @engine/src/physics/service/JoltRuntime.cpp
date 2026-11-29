@@ -61,6 +61,10 @@ JoltRuntime::JoltRuntime() {
 
 JoltRuntime::~JoltRuntime() = default;
 
+void JoltRuntime::bindWorkers(sim::Workers* workers) {
+    if (resources_) resources_->jobs.bind(workers);
+}
+
 JPH::BodyID JoltRuntime::addTerrain(const Voxels& voxels) {
     return addTerrain(terrainShape(voxels), voxels.bounds.min);
 }

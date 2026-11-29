@@ -6,16 +6,23 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
 namespace derivean::sim {
 
+enum class WorkerQos : uint8_t {
+    Default = 0,
+    Interactive, // Latency-critical simulation/physics/meshing (macOS USER_INITIATED / Windows NORMAL)
+    Background,  // Throughput/periodic work suited for E-cores (macOS UTILITY / Windows BELOW_NORMAL)
+};
+
 // Native CPU pool for the expensive, pure parts of the simulation. Tasks never decide results by
 // arrival order: every task writes only its own output, so the thread count cannot change a world.
 class Workers {
 public:
-    explicit Workers(unsigned threads = 0);
+    explicit Workers(unsigned threads = 0, WorkerQos qos = WorkerQos::Default, const char* name = nullptr);
     ~Workers();
     Workers(const Workers&) = delete;
     Workers& operator=(const Workers&) = delete;
@@ -89,8 +96,10 @@ private:
     };
 
     bool runOne(std::unique_lock<std::mutex>& lock);
-    void loop();
+    void loop(unsigned workerIndex);
 
+    WorkerQos qos_{WorkerQos::Default};
+    std::string name_;
     std::vector<std::thread> threads_;
     std::deque<Entry> queue_;
     std::mutex mutex_;

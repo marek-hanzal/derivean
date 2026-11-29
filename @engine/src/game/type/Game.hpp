@@ -85,6 +85,36 @@ struct CloudQueue {
     bool inFlight{};
 };
 
+struct WaterFlowJobResult {
+    uint64_t ticket{};
+    uint64_t epoch{};
+    Position origin{};
+    double calendar{};
+    double tide{};
+    sim::WaterFlowGrid grid;
+    sim::WaterFlowTerrain terrain;
+    sim::WaveForcing forcing;
+    bool hasForcing{};
+};
+
+struct WaterFlowQueue {
+    std::shared_ptr<Mailbox<WaterFlowJobResult>> finished;
+    uint64_t tickets{};
+    bool inFlight{};
+};
+
+struct AirJobResult {
+    uint64_t ticket{};
+    sim::SpectralAir air;
+    GlobalWeatherMap globalWeather;
+};
+
+struct AirQueue {
+    std::shared_ptr<Mailbox<AirJobResult>> finished;
+    uint64_t tickets{};
+    bool inFlight{};
+};
+
 struct ColliderQueue {
     std::unordered_map<Cell, uint64_t, CellHash> pending;
     std::shared_ptr<Mailbox<ShapeResult>> finished;
@@ -105,6 +135,9 @@ struct StreamView {
 struct Game {
     // Evolves the icosahedral sphere planet and spectral atmosphere (~0.3 s) and places the player on dry land.
     explicit Game(const PlanetOptions& options = {});
+    ~Game();
+    Game(const Game&) = delete;
+    Game& operator=(const Game&) = delete;
 
     VoxelWorld world;
     WaterState water;
@@ -143,6 +176,10 @@ struct Game {
     FarCubes cubes;
     ColliderQueue colliders;
     CloudQueue cloudJobs;
+    WaterFlowQueue waterFlowJobs;
+    AirQueue airJobs;
+    std::optional<GlobalWeatherMap> pendingGlobalWeather;
+    double pendingGlobalWeatherAirTime{-1e18};
     StreamView view;
     int32_t terrainCellHint{-1};
 

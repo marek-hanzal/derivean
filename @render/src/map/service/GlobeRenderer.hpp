@@ -42,6 +42,9 @@ public:
     // Builds and uploads the subdivided ~55 km relief-displaced icosahedral mesh directly from `SphereWorld`.
     void bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world);
 
+    // Uploads a pre-built `GlobeMeshData` (baked off-thread during world load) with zero main-thread CPU cost.
+    void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh, bool isHadean);
+
     // Uploads live 2-half stacked GlobalWeatherMap atlas (top: cloud/precip/pres/rh, bottom: u/v/T/vort).
     void syncWeather(SDL_GPUDevice* device, const derivean::GlobalWeatherMap& weather);
 

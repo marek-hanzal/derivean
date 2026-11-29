@@ -9,7 +9,7 @@
 namespace derivean::sim {
 
 WaveForcing computeWaveForcing(
-    const SphereWorld& world,
+    const SpherePlanet& planet,
     const TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
@@ -29,7 +29,7 @@ WaveForcing computeWaveForcing(
     f.swellHeight = 0.0;
 
     const double speed = std::hypot(windX, windZ);
-    if (world.planet.surfaceWater <= 0.0 || seaLevel < -50000.0 || speed <= 0.15) return f;
+    if (planet.surfaceWater <= 0.0 || seaLevel < -50000.0 || speed <= 0.15) return f;
     f.swellDirX = windX / speed;
     f.swellDirZ = windZ / speed;
     const double sea = seaLevel + tideHeight;
@@ -38,7 +38,7 @@ WaveForcing computeWaveForcing(
         const double x = eyeX - f.swellDirX * distance;
         const double z = eyeZ - f.swellDirZ * distance;
         const Vec3 dir = normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
-        const auto column = sampleSphereTerrain(world.planet, dir, &hint, footprint);
+        const auto column = sampleSphereTerrain(planet, dir, &hint, footprint);
         return column.oceanConnected && column.ground < sea - 0.15;
     };
 
@@ -66,6 +66,23 @@ WaveForcing computeWaveForcing(
         }
     }
     return f;
+}
+
+WaveForcing computeWaveForcing(
+    const SphereWorld& world,
+    const TangentAnchor& anchor,
+    double eyeX,
+    double eyeZ,
+    double windX,
+    double windZ,
+    double seaLevel,
+    double tideHeight,
+    double localCurrentX,
+    double localCurrentZ,
+    double localBedDepth) {
+    return computeWaveForcing(
+        world.planet, anchor, eyeX, eyeZ, windX, windZ, seaLevel, tideHeight,
+        localCurrentX, localCurrentZ, localBedDepth);
 }
 
 } // namespace derivean::sim

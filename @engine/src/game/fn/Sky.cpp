@@ -71,7 +71,7 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
     } else if (cloudsAsyncDue && !game.cloudJobs.inFlight) {
         const Position feet = game.physics.feet();
         game.cloudsClock = game.clock;
-        if (game.nature.crew && game.nature.planetSnapshot && game.cloudJobs.finished) {
+        if (auto* pool = game.nature.bgCrew(); pool && game.nature.planetSnapshot && game.cloudJobs.finished) {
             const uint64_t ticket = ++game.cloudJobs.tickets;
             const uint64_t epoch = game.anchorEpoch;
             const double calSec = game.calendar.seconds;
@@ -80,8 +80,8 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             auto airSnap = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
             auto mailbox = game.cloudJobs.finished;
             game.cloudJobs.inFlight = true;
-            game.nature.crew->submit([ticket, epoch, calSec, anchor, feet, planetSnap = std::move(planetSnap),
-                                      airSnap = std::move(airSnap), mailbox = std::move(mailbox)]() mutable {
+            pool->submit([ticket, epoch, calSec, anchor, feet, planetSnap = std::move(planetSnap),
+                          airSnap = std::move(airSnap), mailbox = std::move(mailbox)]() mutable {
                 mailbox->post(CloudJobResult{
                     ticket, epoch, calSec,
                     projectSphereClouds(*planetSnap, *airSnap, anchor, feet[0], feet[2], calSec),
@@ -95,6 +95,30 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
                 feet, game.calendar.seconds);
         }
     }
+}
+
+GlobalWeatherMap packGlobalWeatherSnapshot(const sim::SpectralAir& air) {
+    GlobalWeatherMap gw{
+        sim::GlobalWeatherWidth,
+        sim::GlobalWeatherHeight,
+        sim::packGlobalWeatherMap(air),
+        {},
+    };
+    gw.storms.reserve(air.storms.size());
+    for (const auto& sc : air.storms) {
+        if (sc.intensity < 0.18) continue;
+        const int kind = sc.kind == sim::StormKind::Hurricane ? 1
+                       : sc.kind == sim::StormKind::Extratropical ? 2 : 3;
+        gw.storms.push_back({
+            kind,
+            {sc.center.x, sc.center.y, sc.center.z},
+            sc.intensity,
+            sc.radiusMax * 0.001,
+            sc.radiusOuter * 0.001,
+            sc.maxWind,
+        });
+    }
+    return gw;
 }
 
 void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
@@ -125,31 +149,17 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.moon = toPos(moonLocal);
 
     // Repack and transmit the 65 KB global weather atlas when T42 stepped, throttled to <= 4 Hz during fast timelapse (DREV-022).
+    // Prefer the pre-packed atlas produced off-thread by the background T42 weather worker when available.
     const double airTime = game.nature.sphere.air.timeSeconds;
     const bool weatherMapDue = airTime != game.weatherMapAirTime
         && (game.weatherMapClock < -1e8 || frame.timeJumped || (game.clock - game.weatherMapClock) >= 0.25);
     if (weatherMapDue) {
-        GlobalWeatherMap gw{
-            sim::GlobalWeatherWidth,
-            sim::GlobalWeatherHeight,
-            sim::packGlobalWeatherMap(game.nature.sphere.air),
-            {},
-        };
-        gw.storms.reserve(game.nature.sphere.air.storms.size());
-        for (const auto& sc : game.nature.sphere.air.storms) {
-            if (sc.intensity < 0.18) continue;
-            const int kind = sc.kind == sim::StormKind::Hurricane ? 1
-                           : sc.kind == sim::StormKind::Extratropical ? 2 : 3;
-            gw.storms.push_back({
-                kind,
-                {sc.center.x, sc.center.y, sc.center.z},
-                sc.intensity,
-                sc.radiusMax * 0.001,
-                sc.radiusOuter * 0.001,
-                sc.maxWind,
-            });
+        if (game.pendingGlobalWeather && game.pendingGlobalWeatherAirTime == airTime) {
+            frame.globalWeather = std::move(*game.pendingGlobalWeather);
+            game.pendingGlobalWeather.reset();
+        } else {
+            frame.globalWeather = packGlobalWeatherSnapshot(game.nature.sphere.air);
         }
-        frame.globalWeather = std::move(gw);
         game.weatherMapAirTime = airTime;
         game.weatherMapClock = game.clock;
     }

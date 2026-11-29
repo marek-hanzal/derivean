@@ -25,6 +25,10 @@ void WorldRenderer::setPlanet(const derivean::sim::SphereWorld& world) {
     globe_.bakePlanet(gpu_.device(), world);
 }
 
+void WorldRenderer::setPlanetMesh(const derivean::sim::GlobeMeshData& mesh, bool isHadean) {
+    globe_.uploadPlanetMesh(gpu_.device(), mesh, isHadean);
+}
+
 void WorldRenderer::resetWorld() {
     terrain_.resetWorld(gpu_.device());
     overlay_.resetWorld();

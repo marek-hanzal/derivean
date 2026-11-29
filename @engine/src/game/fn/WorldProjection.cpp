@@ -49,23 +49,33 @@ const StreamColumn* resolved(const Game& game, int x, int z) {
     return column != game.stream.columns.end() && column->second.resolved ? &column->second : nullptr;
 }
 
-// Faces towards rock that is not loaded are left out; the chunk is meshed again when that rock arrives.
-ChunkMesh meshChunk(Game& game, Cell key) {
+struct BuiltChunkMesh {
+    ChunkMesh mesh;
+    bool settled{};
+};
+
+BuiltChunkMesh buildChunkMeshPure(const VoxelWorld& world, Cell key) {
     FaceMesh faces;
-    if (game.world.chunks.contains(key)) {
+    if (world.chunks.contains(key)) {
         const Bounds area = chunkBounds(key);
-        faces = meshFaces(sampleWorld(game.world, area.padded(1)), area);
+        faces = meshFaces(sampleWorld(world, area.padded(1)), area);
     }
     // Faces and their corner occlusion read every chunk that touches this one.
     bool settled = true;
     for (int y = -1; y <= 1; ++y)
         for (int z = -1; z <= 1; ++z)
-            for (int x = -1; x <= 1; ++x) settled &= known(game.world, key + Cell{x, y, z});
-    if (settled) game.view.provisional.erase(key);
+            for (int x = -1; x <= 1; ++x) settled &= known(world, key + Cell{x, y, z});
+    return {{key, chunkOrigin(key), std::move(faces)}, settled};
+}
+
+// Faces towards rock that is not loaded are left out; the chunk is meshed again when that rock arrives.
+ChunkMesh meshChunk(Game& game, Cell key) {
+    BuiltChunkMesh built = buildChunkMeshPure(game.world, key);
+    if (built.settled) game.view.provisional.erase(key);
     else game.view.provisional.insert(key);
     game.visible.insert(key);
     game.view.boxStale = true;
-    return {key, chunkOrigin(key), std::move(faces)};
+    return std::move(built.mesh);
 }
 
 void absorb(Game& game, Frame& frame) {
@@ -117,10 +127,34 @@ void meshQueue(Game& game, Frame& frame, Cell center) {
     view.queue.erase(std::unique(view.queue.begin(), view.queue.end()), view.queue.end());
     const auto start = Clock::now();
     size_t done = 0;
+    const size_t batchCap = game.nature.crew ? std::max<size_t>(4u, game.nature.crew->threads()) : 1u;
+    std::vector<Cell> batch;
+    batch.reserve(batchCap);
     while (done < view.queue.size()) {
-        const Cell key = view.queue[done++];
-        if (!game.world.streamed->loaded.contains(key)) continue;
-        frame.chunks.push_back(meshChunk(game, key));
+        batch.clear();
+        while (done < view.queue.size() && batch.size() < batchCap) {
+            const Cell key = view.queue[done++];
+            if (game.world.streamed->loaded.contains(key)) batch.push_back(key);
+        }
+        if (batch.empty()) break;
+        if (batch.size() >= 2 && game.nature.crew) {
+            std::vector<BuiltChunkMesh> built(batch.size());
+            game.nature.crew->parallelFor(int(batch.size()), [&](int begin, int end) {
+                for (int i = begin; i < end; ++i) {
+                    built[size_t(i)] = buildChunkMeshPure(game.world, batch[size_t(i)]);
+                }
+            }, 1);
+            for (size_t i = 0; i < batch.size(); ++i) {
+                const Cell key = batch[i];
+                if (built[i].settled) game.view.provisional.erase(key);
+                else game.view.provisional.insert(key);
+                game.visible.insert(key);
+                game.view.boxStale = true;
+                frame.chunks.push_back(std::move(built[i].mesh));
+            }
+        } else {
+            for (Cell key : batch) frame.chunks.push_back(meshChunk(game, key));
+        }
         if (std::chrono::duration<double, std::milli>(Clock::now() - start).count() > MeshBudgetMs) break;
     }
     view.queue.erase(view.queue.begin(), view.queue.begin() + done);
@@ -134,12 +168,27 @@ void projectWater(Game& game, Frame& frame, Cell center, const std::unordered_se
         return true;
     });
     const bool waterDue = game.water.ticks >= game.lastWaterProjection + 2;
+    std::vector<Cell> dirtyKeys;
     for (const auto& [key, bricks] : game.water.chunks) {
         if (distance(key, center) > Visibility) continue;
         const bool enters = view.water.insert(key).second;
         if (!enters && !edited.contains(key) && !(waterDue && game.water.meshDirty.contains(key))) continue;
-        frame.waterMeshes.push_back({key, chunkOrigin(key), meshWater(game.water, game.world, key)});
+        dirtyKeys.push_back(key);
         game.water.meshDirty.erase(key);
+    }
+    if (dirtyKeys.size() >= 2 && game.nature.crew) {
+        std::vector<ChunkMesh> built(dirtyKeys.size());
+        game.nature.crew->parallelFor(int(dirtyKeys.size()), [&](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                const Cell key = dirtyKeys[size_t(i)];
+                built[size_t(i)] = {key, chunkOrigin(key), meshWater(game.water, game.world, key)};
+            }
+        }, 1);
+        for (auto& mesh : built) frame.waterMeshes.push_back(std::move(mesh));
+    } else {
+        for (Cell key : dirtyKeys) {
+            frame.waterMeshes.push_back({key, chunkOrigin(key), meshWater(game.water, game.world, key)});
+        }
     }
     if (waterDue) game.lastWaterProjection = game.water.ticks;
     std::erase_if(game.water.meshDirty, [&](Cell key) { return !view.water.contains(key); });

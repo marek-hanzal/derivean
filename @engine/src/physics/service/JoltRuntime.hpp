@@ -11,6 +11,8 @@
 #include <memory>
 #include <optional>
 
+namespace derivean::sim { class Workers; }
+
 namespace derivean {
 
 inline constexpr float PlayerEyeHeight = 1.62f;
@@ -52,6 +54,9 @@ public:
     ~JoltRuntime();
     JoltRuntime(const JoltRuntime&) = delete;
     JoltRuntime& operator=(const JoltRuntime&) = delete;
+
+    // Binds Jolt physics jobs to the shared engine worker pool (pass nullptr before destroying the pool).
+    void bindWorkers(sim::Workers* workers);
 
     JPH::BodyID addTerrain(const Voxels& voxels);
     JPH::BodyID addTerrain(const TerrainShape& shape, Cell origin);

@@ -1,8 +1,12 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~353 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (~422 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
+#include "runtime/fn/FrameBench.hpp"
+#include "runtime/service/SimThread.hpp"
 #include "service/AudioEngine.hpp"
 #include "service/WorldRenderer.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "threads/type/Threads.hpp"
 #include "ui/service/GameUi.hpp"
 
 #include <SDL3/SDL.h>
@@ -16,6 +20,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -23,9 +28,16 @@
 
 namespace {
 
+struct LoadedWorld {
+    std::unique_ptr<derivean::Game> game;
+    derivean::sim::GlobeMeshData globeMesh;
+    bool isHadean{};
+    double loadMs{};
+};
+
 struct AsyncWorldLoader {
     std::mutex mu;
-    std::unique_ptr<derivean::Game> built;
+    std::optional<LoadedWorld> built;
     std::atomic<bool> ready{false};
     std::atomic<bool> loading{false};
     std::thread worker;
@@ -40,14 +52,21 @@ struct AsyncWorldLoader {
         ready.store(false);
         loading.store(true);
         worker = std::thread([this, seed] {
+            derivean::nameCallingThread("derivean-load");
+            const auto t0 = std::chrono::steady_clock::now();
             try {
                 derivean::PlanetOptions opts{};
                 opts.seed = seed;
                 opts.age = 4.6e9;
                 auto g = std::make_unique<derivean::Game>(opts);
+                // Bake the 3D orbital globe relief mesh in parallel off the main thread so startup has zero stall.
+                derivean::sim::Workers* pool = g->nature.crew ? &*g->nature.crew : nullptr;
+                derivean::sim::GlobeMeshData mesh = derivean::sim::buildGlobeMesh(g->nature.sphere, pool);
+                const bool hadean = (g->nature.sphere.planet.surfaceWater <= 0.0) || (mesh.seaLevel < -50000.0);
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 {
                     std::lock_guard<std::mutex> lock(mu);
-                    built = std::move(g);
+                    built = LoadedWorld{std::move(g), std::move(mesh), hadean, ms};
                 }
                 ready.store(true);
             } catch (const std::exception& e) {
@@ -59,21 +78,27 @@ struct AsyncWorldLoader {
         });
     }
 
-    std::unique_ptr<derivean::Game> takeIfReady() {
-        if (!ready.load()) return nullptr;
+    std::optional<LoadedWorld> takeIfReady() {
+        if (!ready.load()) return std::nullopt;
         std::lock_guard<std::mutex> lock(mu);
         ready.store(false);
-        return std::move(built);
+        auto out = std::move(built);
+        built.reset();
+        return out;
     }
 };
 
 } // namespace
 
 int main(int argc, char** argv) {
+    derivean::nameCallingThread("derivean-main");
+    derivean::favourCallingThread();
+
     uint64_t worldSeed = 42;
     bool smokeExit = false;
     const char* screenshotPath = nullptr;
     double jumpHours = 0.0;
+    double startTimeRate = 1.0;
     float startYawDeg = 0.0f;
     float startPitchDeg = 0.0f;
     bool hasStartTeleport = false;
@@ -85,12 +110,14 @@ int main(int argc, char** argv) {
     int startGlobeLens = 0;
     bool startGlobePlates = false;
     bool startGlobeUnlit = false;
+    derivean::app::FrameBench bench{};
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--smoke") smokeExit = true;
         else if (arg == "--seed" && i + 1 < argc) worldSeed = std::strtoull(argv[++i], nullptr, 10);
         else if (arg == "--screenshot" && i + 1 < argc) { screenshotPath = argv[++i]; smokeExit = true; }
         else if (arg == "--jump-hours" && i + 1 < argc) jumpHours = std::strtod(argv[++i], nullptr);
+        else if (arg == "--time-rate" && i + 1 < argc) startTimeRate = std::strtod(argv[++i], nullptr);
         else if (arg == "--yaw" && i + 1 < argc) startYawDeg = std::strtof(argv[++i], nullptr);
         else if (arg == "--pitch" && i + 1 < argc) startPitchDeg = std::strtof(argv[++i], nullptr);
         else if (arg == "--teleport" && i + 2 < argc) {
@@ -105,6 +132,8 @@ int main(int argc, char** argv) {
         else if (arg == "--lens" && i + 1 < argc) startGlobeLens = std::clamp(std::atoi(argv[++i]), 0, 6);
         else if (arg == "--plates") startGlobePlates = true;
         else if (arg == "--unlit") startGlobeUnlit = true;
+        else if (arg == "--bench" && i + 1 < argc) { bench.targetFrames = std::max(1, std::atoi(argv[++i])); smokeExit = true; }
+        else if (arg == "--bench-fly") bench.fly = true;
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -154,8 +183,11 @@ int main(int argc, char** argv) {
     input.globeView.lens = startGlobeLens;
     input.globeView.showPlates = startGlobePlates;
     input.globeView.unlit = startGlobeUnlit;
+    input.timeRate = startTimeRate;
     input.queuedTimeJump = jumpHours * 3600.0;
-    std::unique_ptr<derivean::Game> game;
+    derivean::app::SimThread simThread;
+    bool simFlying = false;
+    derivean::sim::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
     AsyncWorldLoader loader;
     loader.start(worldSeed);
 
@@ -172,7 +204,8 @@ int main(int argc, char** argv) {
     };
     uiCb.onNewWorld = [&] {
         worldSeed = rng() & 0xFFFFFFULL;
-        game.reset();
+        simThread.stop();
+        simFlying = false;
         renderer.resetWorld();
         audio.resetWorld();
         input.menuOpen = false;
@@ -222,36 +255,44 @@ int main(int argc, char** argv) {
 
     int exitCode = 0;
     while (!input.quitRequested) {
+        const auto frameStart = std::chrono::steady_clock::now();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) {
                 input.quitRequested = true;
                 continue;
             }
-            if (game) {
+            if (simThread.active()) {
                 derivean::app::handleInputEvent(input, ev, window);
             }
-            if (input.menuOpen || input.globeOpen || !game) {
+            if (input.menuOpen || input.globeOpen || !simThread.active()) {
                 ui.handleEvent(ev, pixelScale);
             }
         }
 
-        if (!game) {
+        if (!simThread.active()) {
             if (auto loaded = loader.takeIfReady()) {
-                game = std::move(loaded);
-                renderer.setPlanet(game->nature.sphere);
-                const auto& u = game->anchor.up;
-                input.globeView.yaw = float(std::atan2(u.y, u.x));
-                input.globeView.pitch = std::clamp(float(std::asin(std::clamp(u.z, -1.0, 1.0))), -1.48f, 1.48f);
+                bench.loadMs = loaded->loadMs;
+                renderer.setPlanetMesh(loaded->globeMesh, loaded->isHadean);
+                lastAnchorUp = loaded->game->anchor.up;
+                simFlying = loaded->game->flying;
+                input.globeView.yaw = float(std::atan2(lastAnchorUp.y, lastAnchorUp.x));
+                input.globeView.pitch = std::clamp(float(std::asin(std::clamp(lastAnchorUp.z, -1.0, 1.0))), -1.48f, 1.48f);
                 if (!smokeExit && !input.globeOpen && !input.menuOpen) {
                     SDL_SetWindowRelativeMouseMode(window, true);
                 }
+                if (bench.enabled() && bench.fly) {
+                    input.queuedFlyToggle = true;
+                }
+                simThread.start(std::move(loaded->game));
+                // Prime the 1-frame Sim/Render pipeline immediately.
+                derivean::Command primeCmd = derivean::app::buildEngineCommand(input, 1.0 / 60.0, simFlying);
+                simThread.submit(primeCmd);
             }
         }
-        if (game && input.globeCentreRequested) {
-            const auto& u = game->anchor.up;
-            input.globeView.yaw = float(std::atan2(u.y, u.x));
-            input.globeView.pitch = std::clamp(float(std::asin(std::clamp(u.z, -1.0, 1.0))), -1.48f, 1.48f);
+        if (simThread.active() && input.globeCentreRequested) {
+            input.globeView.yaw = float(std::atan2(lastAnchorUp.y, lastAnchorUp.x));
+            input.globeView.pitch = std::clamp(float(std::asin(std::clamp(lastAnchorUp.z, -1.0, 1.0))), -1.48f, 1.48f);
             input.globeCentreRequested = false;
         }
 
@@ -270,21 +311,42 @@ int main(int argc, char** argv) {
         const float desiredFov = derivean::app::targetFovDeg(input);
         currentFov += (desiredFov - currentFov) * std::min(1.0f, dt * 12.0f);
 
-        std::unique_ptr<derivean::Frame> frame;
+        std::optional<derivean::app::SimStepResult> step;
         derivean::render::CameraInput camIn{};
-        if (game) {
-            const derivean::Command cmd = derivean::app::buildEngineCommand(input, double(dt), game->flying);
-            frame = std::make_unique<derivean::Frame>(derivean::advance(*game, cmd));
-            derivean::app::syncInputBasis(input, frame->sphere);
-            camIn.worldEye = frame->eye;
-            if (startEyeOffsetM != 0.0) {
-                camIn.worldEye[1] += startEyeOffsetM;
-                frame->eye[1] += startEyeOffsetM;
+        if (simThread.active()) {
+            step = simThread.takeCompleted(true);
+            if (step && step->frame) {
+                simFlying = step->flying;
+                lastAnchorUp = step->anchorUp;
+                derivean::app::syncInputBasis(input, step->frame->sphere);
+
+                // Dispatch frame N+1 onto the dedicated SimThread immediately so simulation overlaps GPU rendering of frame N.
+                derivean::Command nextCmd = derivean::app::buildEngineCommand(input, double(dt), simFlying);
+                if (bench.enabled() && bench.fly && !input.globeOpen) {
+                    input.yaw += 0.004f;
+                    const float cy = std::cos(input.yaw), sy = std::sin(input.yaw);
+                    nextCmd.x = -sy;
+                    nextCmd.z = -cy;
+                    nextCmd.boost = true;
+                    nextCmd.ascend = bench.seenFrames < 25 ? 1.0f : 0.0f;
+                    nextCmd.direction = {-double(sy), -0.12, -double(cy)};
+                }
+                simThread.submit(nextCmd);
+
+                camIn.worldEye = step->frame->eye;
+                if (startEyeOffsetM != 0.0) {
+                    camIn.worldEye[1] += startEyeOffsetM;
+                    step->frame->eye[1] += startEyeOffsetM;
+                }
+                camIn.yaw = input.yaw;
+                camIn.pitch = input.pitch;
+                camIn.fovDeg = currentFov;
             }
-            camIn.yaw = input.yaw;
-            camIn.pitch = input.pitch;
-            camIn.fovDeg = currentFov;
         }
+
+        const derivean::Frame* framePtr = (step && step->frame) ? step->frame.get() : nullptr;
+        const derivean::sim::SpherePlanet* planetPtr = step ? step->globe.planet.get() : nullptr;
+        const std::vector<derivean::sim::StormCell>* stormsPtr = step ? &step->globe.storms : nullptr;
 
         derivean::render::RenderOptions rOpts{};
         rOpts.plain = input.plainShading;
@@ -295,27 +357,33 @@ int main(int argc, char** argv) {
         rOpts.pixelScale = pixelScale;
 
         const derivean::audio::ListenerPose listener{
-            frame ? frame->eye : derivean::Position{}, input.yaw, input.pitch};
-        audio.update(frame.get(), listener, dt, input.menuOpen || input.globeOpen);
+            framePtr ? framePtr->eye : derivean::Position{}, input.yaw, input.pitch};
+        audio.update(framePtr, listener, dt, input.menuOpen || input.globeOpen);
 
-        const derivean::sim::SphereWorld* swPtr = game ? &game->nature.sphere : nullptr;
-        ui.update(frame.get(), swPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
+        ui.update(framePtr, planetPtr, stormsPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
                   uint32_t(pxW), uint32_t(pxH), pixelScale);
 
-        renderer.renderFrame(frame.get(), camIn, rOpts, dt,
+        renderer.renderFrame(framePtr, camIn, rOpts, dt,
                              [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* swap, uint32_t sw, uint32_t sh) {
                                  ui.render(cmdBuf, swap, sw, sh);
                              });
 
-        if (smokeExit && game) {
+        if (bench.enabled() && framePtr) {
+            const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count();
+            bench.record(wallMs, framePtr->nativeMs);
+            if (bench.finished()) {
+                bench.printSummary();
+                break;
+            }
+        } else if (smokeExit && framePtr) {
             ++smokeFrames;
             bool worldSettled = true;
-            if (screenshotPath && !input.globeOpen && !input.menuOpen && frame) {
+            if (screenshotPath && !input.globeOpen && !input.menuOpen) {
                 bool hasFineCubes = false;
-                for (const auto& lv : frame->cubeLevels) {
+                for (const auto& lv : framePtr->cubeLevels) {
                     if (lv.level <= 2 && lv.box.has_value()) { hasFineCubes = true; break; }
                 }
-                worldSettled = (smokeFrames >= 45 && frame->voxelBox.has_value() && hasFineCubes && frame->pendingChunks == 0)
+                worldSettled = (smokeFrames >= 45 && framePtr->voxelBox.has_value() && hasFineCubes && framePtr->pendingChunks == 0)
                             || (smokeFrames >= 420);
             } else {
                 worldSettled = smokeFrames >= (screenshotPath ? 45 : 5);
@@ -323,10 +391,10 @@ int main(int argc, char** argv) {
             if (worldSettled) {
                 if (screenshotPath) {
                     // Warm up and capture crisp 1440x900 native screenshot including RmlUi overlay.
-                    ui.update(frame.get(), swPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
+                    ui.update(framePtr, planetPtr, stormsPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
                               1440, 900, 1.0f);
                     const bool saved = renderer.captureFramePng(
-                        screenshotPath, 1440, 900, frame.get(), camIn, rOpts, dt,
+                        screenshotPath, 1440, 900, framePtr, camIn, rOpts, dt,
                         [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* target, uint32_t sw, uint32_t sh) {
                             ui.render(cmdBuf, target, sw, sh);
                         });
@@ -344,6 +412,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    simThread.stop();
     audio.destroy();
     ui.destroy();
     renderer.destroy();
