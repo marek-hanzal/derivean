@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (572 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~548 lines).
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -7,15 +7,14 @@
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "planet/constant/Scale.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRelief.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "sphere/fn/SphereVolumetrics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -84,12 +83,11 @@ Material stratifiedRock(const SpherePlanet& planet, Basement basement, double or
         const auto karstVoid = [&]() {
             if (!allowCaves || altitude <= caveFloor + 4.0 || depth <= 5.0) return false;
             // Palmer (1991): carbonate dissolution scales with meteoric water recharge (dry desert -> rare caves,
-            // humid karst -> active galleries, chambers, and interconnected tubular passages).
+            // humid karst -> active galleries and chambers).
             const double karstDrive = std::clamp((precip - 0.14) / 0.95, 0.0, 1.0);
             const double caveThresh = 0.78 - 0.26 * karstDrive;
             const double cave = gradientNoise3(planet.seed ^ 0xca7eULL, u.x * 180000.0, u.y * 180000.0, u.z * 180000.0 + altitude * 0.045);
-            if (cave > caveThresh) return true;
-            return precip >= 0.35 && isKarstTunnel(planet.seed, u, altitude, depth, caveFloor);
+            return cave > caveThresh;
         };
         if (coastalCliff && strataY > 14.0 && strataY < 34.0) {
             if (karstVoid()) return Material::Air;
@@ -298,39 +296,16 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
             oceanConnected, localTemp, meanPrec, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5};
 }
 
-namespace {
-
-Material sphereSolidCore(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude,
-                         const SphereVolumetricArch* arch, bool withVolumetrics) {
-    if (withVolumetrics && arch) {
-        const int state = archVoxelState(*arch, planet.seed, u, altitude);
-        if (state > 0) return arch->material;
-        if (state < 0) return Material::Air;
-    }
-    const double ledge = (withVolumetrics && col.freshwaterLevel < col.ground + 0.1)
-        ? beddingLedgeOffset(planet.seed, col, u, altitude) : 0.0;
-    const double effectiveGround = col.ground + ledge;
-    if (altitude > effectiveGround) return Material::Air;
-    const double depth = effectiveGround - altitude;
-    if (col.ground - altitude >= col.digFloor) return Material::Peridotite;
+Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
+    if (altitude > col.ground) return Material::Air;
+    const double depth = col.ground - altitude;
+    if (depth >= col.digFloor) return Material::Peridotite;
     if (depth < col.cover) return col.surface;
     const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
                            && col.slope > 0.52 && col.cratonWeight > 0.45;
     const double caveFloor = std::max(col.oceanConnected ? col.seaLevel : -1e5, col.freshwaterLevel);
     return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
                           col.strataWarp, u, depth, altitude, col.seaLevel, caveFloor, true, coastalCliff, col.precipitation);
-}
-
-} // namespace
-
-Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude,
-                       bool withVolumetrics) {
-    if (withVolumetrics && col.cratonWeight >= 0.30 && col.basement != Basement::Primordial && planet.time >= 400.0 * Myr
-        && altitude >= col.ground - 16.0 && altitude <= col.ground + 36.0) {
-        const auto arch = findNearestSphereArch(planet, u, 36.0);
-        return sphereSolidCore(planet, col, u, altitude, arch ? &(*arch) : nullptr, true);
-    }
-    return sphereSolidCore(planet, col, u, altitude, nullptr, withVolumetrics);
 }
 
 Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u) {
@@ -347,11 +322,14 @@ Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& 
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, Workers* workers) {
     SphereWorld world;
     world.planet = evolveSpherePlanet(seed, ageYears, icoLevel, workers);
+    world.geoSites = extractGeoSites(world.planet);
     world.air = makeSpectralAir(world.planet, spectralT);
     world.instant = Instant{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
     world.sky = skyAt(world.instant);
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
+        const auto stepEv = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+        injectVolcanicAsh(world.air, world.planet, stepEv, 2.0 * 3600.0);
         stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
@@ -362,6 +340,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     }
     world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
+    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
     return world;
 }
 
@@ -375,6 +354,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     const double dtYears = (target - prev) / SecondsPerYear;
     if (dtYears > 0.0 && stepSpherePlanet(world.planet, dtYears)) {
         syncSpectralAirSurface(world.air, world.planet);
+        world.geoSites = extractGeoSites(world.planet);
         geologyChanged = true;
     }
     // Every path to the same calendar time consumes the same complete weather intervals.
@@ -382,8 +362,11 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     const int limit = std::max(0, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
+        const auto stepEv = activeGeoEvents(world.planet, world.geoSites, sub.seconds);
+        injectVolcanicAsh(world.air, world.planet, stepEv, WeatherStepSeconds);
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
+    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
     return geologyChanged;
 }
 
@@ -514,10 +497,9 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.dayHours = world.planet.mantle.dayHours;
     const bool inOcean = col.oceanConnected && altitude <= world.planet.seaLevel;
     const bool inFresh = !inOcean && col.freshwaterLevel > col.ground && altitude <= col.freshwaterLevel;
-    const Material solid = sphereSolidAt(world.planet, col, u, altitude, true);
-    s.material = solid != Material::Air
-        ? solid
-        : ((inOcean || inFresh) ? Material::Water : Material::Air);
+    s.material = altitude > col.ground
+        ? ((inOcean || inFresh) ? Material::Water : Material::Air)
+        : sphereSolidAt(world.planet, col, u, altitude);
 
     s.wind = air.wind;
     s.temperature = air.temperature;
@@ -547,12 +529,15 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         s.oceanCurrent = cur - u * dot(cur, u);
         s.seaSurfaceTemp = sampleField(world.planet.seaSurfaceTemp, tri);
         s.oceanUpwelling = sampleField(world.planet.oceanUpwelling, tri);
+        s.seaIce = world.planet.seaIce.size() == nCells ? std::clamp(sampleField(world.planet.seaIce, tri), 0.0, 1.0) : 0.0;
     } else {
         s.oceanCurrent = {};
         s.seaSurfaceTemp = hasOceanFields ? sampleField(world.planet.seaSurfaceTemp, tri) : air.temperature;
         s.oceanUpwelling = 0.0;
+        s.seaIce = 0.0;
     }
 
+    s.geoEvents = summarizeGeoEvents(world.activeEvents, u);
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;
     s.moonDir = moonDir;
@@ -563,13 +548,6 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
 void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, Material* out) {
-    const double midX = originX + 0.5 * double(countX) * step;
-    const double midZ = originZ + 0.5 * double(countZ) * step;
-    const Vec3 midU = normalized(anchor.up * anchor.radius + anchor.east * midX + anchor.south * midZ);
-    const double blockRadius = 0.5 * std::hypot(double(countX), double(countZ)) * step + 24.0;
-    const auto arch = findNearestSphereArch(planet, midU, blockRadius);
-    const SphereVolumetricArch* archPtr = arch ? &(*arch) : nullptr;
-
     int32_t hint = -1;
     for (int z = 0; z < countZ; ++z) {
         const double lz = originZ + (double(z) + 0.5) * step;
@@ -580,7 +558,7 @@ void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
             for (int y = 0; y < countY; ++y) {
                 const double alt = originY + (double(y) + 0.5) * step;
                 out[(size_t(y) * size_t(countZ) + size_t(z)) * size_t(countX) + size_t(x)] =
-                    sphereSolidCore(planet, col, u, alt, archPtr, true);
+                    sphereSolidAt(planet, col, u, alt);
             }
         }
     }

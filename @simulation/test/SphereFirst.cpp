@@ -10,6 +10,7 @@
 #include "water/fn/Waves.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
@@ -699,18 +700,22 @@ void checkSphereWorld() {
     // Check ocean circulation on the mature L5 planet: finite currents, realistic SST gradient & subtropical salinity peak.
     {
         double maxCur = 0.0, eqSstSum = 0.0, hiSstSum = 0.0, subSalSum = 0.0, polSalSum = 0.0;
-        int eqSstN = 0, hiSstN = 0, subSalN = 0, polSalN = 0;
+        double polIceSum = 0.0, maxTropIce = 0.0;
+        int eqSstN = 0, hiSstN = 0, subSalN = 0, polSalN = 0, polIceN = 0;
         for (int32_t c = 0; c < grid.cells; ++c) {
             const size_t i = size_t(c);
             const double spd = length(world.planet.oceanCurrent[i]);
             if (!world.planet.oceanWet[i]) {
-                expect(spd == 0.0 && world.planet.oceanUpwelling[i] == 0.0f, "mature planet dry land has zero ocean current");
+                expect(spd == 0.0 && world.planet.oceanUpwelling[i] == 0.0f && world.planet.seaIce[i] == 0.0f,
+                       "mature planet dry land has zero ocean current, upwelling, and sea ice");
                 continue;
             }
             maxCur = std::max(maxCur, spd);
             const double absZ = std::abs(grid.centre[i].z);
             if (absZ < 0.25) eqSstSum += double(world.planet.seaSurfaceTemp[i]), ++eqSstN;
+            if (absZ < 0.35) maxTropIce = std::max(maxTropIce, double(world.planet.seaIce[i]));
             if (absZ > 0.80) hiSstSum += double(world.planet.seaSurfaceTemp[i]), ++hiSstN;
+            if (absZ > 0.92) polIceSum += double(world.planet.seaIce[i]), ++polIceN;
             if (absZ > 0.30 && absZ < 0.55) subSalSum += double(world.planet.oceanSalinity[i]), ++subSalN;
             if (absZ > 0.78) polSalSum += double(world.planet.oceanSalinity[i]), ++polSalN;
         }
@@ -721,11 +726,22 @@ void checkSphereWorld() {
         expect(subSalN > 0 && polSalN > 0 && (subSalSum / subSalN) > (polSalSum / polSalN) + 0.3,
                "subtropical ocean salinity exceeds subpolar salinity",
                subSalN ? subSalSum / subSalN : 0.0, polSalN ? polSalSum / polSalN : 0.0);
+        expect(polIceN > 0 && (polIceSum / polIceN) > 0.15 && maxTropIce == 0.0,
+               "polar ocean forms sea ice while tropics stay ice-free",
+               polIceN ? polIceSum / polIceN : 0.0, maxTropIce);
     }
 
     const GlobeMeshData mesh = buildGlobeMesh(world);
     const size_t expectedTris = grid.level <= 6 ? grid.triangles.size() * 4 : grid.triangles.size();
     expect(mesh.indices.size() == expectedTris * 3, "globe mesh index count");
+    expect(mesh.oceanFlow.size() == (mesh.positions.size() / 3) * 4, "globe mesh oceanFlow vertex stream sized");
+    double maxMeshCur = 0.0, maxMeshIce = 0.0;
+    for (size_t i = 0; i < mesh.elevations.size(); ++i) {
+        maxMeshCur = std::max(maxMeshCur, std::hypot(double(mesh.oceanFlow[i * 4 + 0]), double(mesh.oceanFlow[i * 4 + 1])));
+        maxMeshIce = std::max(maxMeshIce, double(mesh.oceanFlow[i * 4 + 2]));
+    }
+    expect(maxMeshCur > 0.10 && maxMeshIce > 0.15, "globe mesh oceanFlow carries live currents and polar sea ice",
+           maxMeshCur, maxMeshIce);
     std::printf("  [SphereFirst] L5 4.6 Gyr + T42 spin-up: %.1f ms (land %.1f%%, sea %.1f m, budgetErr %.1e) | +4d T42 air: %.1f ms\n",
                 buildMs, landShare * 100.0, world.planet.seaLevel, err, airMs);
 }
@@ -760,9 +776,33 @@ void checkSphereBitDeterminism() {
            "1-thread vs 4-thread ocean upwelling bit-identical");
     expect(sameVec(single.planet.oceanCurrent, multi.planet.oceanCurrent),
            "1-thread vs 4-thread ocean current bit-identical");
+    expect(sameVec(single.planet.seaIce, multi.planet.seaIce),
+           "1-thread vs 4-thread ocean seaIce bit-identical");
+    expect(sameVec(single.air.seaIce, multi.air.seaIce),
+           "1-thread vs 4-thread air seaIce bit-identical");
     expect(sameVec(single.air.temperature, multi.air.temperature), "1-thread vs 4-thread T21 air temp bit-identical");
     expect(sameVec(single.air.moisture, multi.air.moisture), "1-thread vs 4-thread T21 air moisture bit-identical");
     expect(sameVec(single.air.cloudCover, multi.air.cloudCover), "1-thread vs 4-thread T21 air clouds bit-identical");
+    expect(sameVec(single.air.dust, multi.air.dust), "1-thread vs 4-thread T21 air dust/ash bit-identical");
+    auto sameBits = [](const auto& a, const auto& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; };
+    bool sitesExact = single.geoSites.size() == multi.geoSites.size();
+    for (size_t i = 0; sitesExact && i < single.geoSites.size(); ++i) {
+        const auto& a = single.geoSites[i];
+        const auto& b = multi.geoSites[i];
+        sitesExact = sameBits(a.unitDir, b.unitDir) && a.cell == b.cell && a.kind == b.kind
+                  && a.submarine == b.submarine && sameBits(a.activity, b.activity);
+    }
+    expect(sitesExact, "1-thread vs 4-thread geoSites bit-identical");
+    bool eventsExact = single.activeEvents.size() == multi.activeEvents.size();
+    for (size_t i = 0; eventsExact && i < single.activeEvents.size(); ++i) {
+        const auto& a = single.activeEvents[i];
+        const auto& b = multi.activeEvents[i];
+        eventsExact = a.id == b.id && a.kind == b.kind && sameBits(a.unitDir, b.unitDir)
+                   && sameBits(a.startSeconds, b.startSeconds) && sameBits(a.durationSec, b.durationSec)
+                   && sameBits(a.magnitude, b.magnitude) && sameBits(a.energyJoules, b.energyJoules)
+                   && sameBits(a.ashFluxKgM3S, b.ashFluxKgM3S) && a.submarine == b.submarine;
+    }
+    expect(eventsExact, "1-thread vs 4-thread activeEvents bit-identical");
 }
 
 void checkOceanGyresAndUpwelling() {
@@ -851,18 +891,19 @@ void checkOceanGyresAndUpwelling() {
     young.surfaceKelvin = 420.0;
     young.salinity = 1.5;
     solveSphereOcean(young, nullptr);
-    double youngMeanSst = 0.0, youngMaxSal = 0.0;
+    double youngMeanSst = 0.0, youngMaxSal = 0.0, youngMaxIce = 0.0;
     int youngWetN = 0;
     for (size_t i = 0; i < n; ++i) {
         if (!young.oceanWet[i]) continue;
         youngMeanSst += double(young.seaSurfaceTemp[i]);
         youngMaxSal = std::max(youngMaxSal, double(young.oceanSalinity[i]));
+        youngMaxIce = std::max(youngMaxIce, double(young.seaIce[i]));
         ++youngWetN;
     }
     youngMeanSst /= double(std::max(1, youngWetN));
-    expect(youngMeanSst > 400.0 && youngMaxSal > 0.0 && youngMaxSal < 3.0,
-           "young hot low-salinity ocean preserves hot SST and low salinity without present-day hard clamps",
-           youngMeanSst, youngMaxSal);
+    expect(youngMeanSst > 400.0 && youngMaxSal > 0.0 && youngMaxSal < 3.0 && youngMaxIce == 0.0,
+           "young hot low-salinity ocean preserves hot SST, low salinity, and zero sea ice",
+           youngMeanSst, youngMaxSal, youngMaxIce);
 }
 
 void checkLithologyAndKarst() {
@@ -1022,6 +1063,97 @@ void checkLithologyAndKarst() {
            softSed.ledger.eroded, hardCraton.ledger.eroded);
 }
 
+void checkGeoEventsAndAsh() {
+    // 1. Dead/empty planet yields zero sites and zero events safely.
+    {
+        SpherePlanet dead;
+        dead.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+        const size_t n = size_t(dead.grid->cells);
+        dead.divergence.assign(n, 0.0f);
+        dead.strainRate.assign(n, 0.0f);
+        dead.basement.assign(n, Basement::Craton);
+        dead.magmaShare.assign(n, 0.0f);
+        dead.oceanWet.assign(n, 0);
+        const auto sites = extractGeoSites(dead);
+        expect(sites.empty(), "tectonically dead planet yields zero seismic/volcanic sites");
+        expect(activeGeoEvents(dead, sites, 100000.0).empty(), "dead planet yields zero active geo events");
+
+        // Molten Hadean magma ocean yields zero brittle tectonic earthquakes while keeping volcanic vents.
+        SpherePlanet hadean = dead;
+        hadean.tectonics.nucleated = false;
+        hadean.divergence.assign(n, -1.0e-7f);
+        hadean.strainRate.assign(n, 1.0e-7f);
+        hadean.magmaShare.assign(n, 1.0f);
+        const auto hSites = extractGeoSites(hadean);
+        int hQuakes = 0, hVolcs = 0;
+        for (const GeoSite& s : hSites) {
+            if (s.kind == GeoEventKind::Earthquake) ++hQuakes;
+            else ++hVolcs;
+        }
+        expect(hQuakes == 0 && hVolcs > 0, "molten Hadean magma ocean emits zero brittle quakes and active volcanic vents",
+               double(hQuakes), double(hVolcs));
+    }
+
+    // 2. Mature L4 planet extracts spaced subduction/fault seismic zones & volcanic vents,
+    //    generates Gutenberg-Richter quakes (Kanamori energy) & VEI eruptions across time, and injects ash plumes.
+    SphereWorld w = makeSphereWorld(42, 4.6e9, 4, 21, nullptr);
+    int quakeSites = 0, volcSites = 0, subQuakeSites = 0;
+    for (const GeoSite& s : w.geoSites) {
+        if (s.kind == GeoEventKind::Earthquake) {
+            ++quakeSites;
+            if (s.submarine) ++subQuakeSites;
+        } else {
+            ++volcSites;
+        }
+    }
+    expect(quakeSites >= 4 && volcSites >= 2 && subQuakeSites >= 1,
+           "mature planet extracts seismic, submarine-tsunami, and volcanic arc sites",
+           double(quakeSites), double(volcSites), double(subQuakeSites));
+
+    int seenQuakes = 0, seenEruptions = 0;
+    double minMw = 99.0, maxMw = 0.0, minVei = 99.0, maxVei = 0.0;
+    GeoEvent sampleEruption{};
+    for (int h = 0; h < 240; ++h) {
+        const auto evs = activeGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
+        for (const GeoEvent& ev : evs) {
+            if (ev.kind == GeoEventKind::Earthquake) {
+                ++seenQuakes;
+                minMw = std::min(minMw, ev.magnitude);
+                maxMw = std::max(maxMw, ev.magnitude);
+                expect(ev.magnitude >= 5.5 && ev.magnitude <= 9.0, "Gutenberg-Richter Mw bounded in [5.5, 9.0]", ev.magnitude);
+                const double expectLogE = 1.5 * ev.magnitude + 4.8;
+                expect(std::abs(std::log10(ev.energyJoules) - expectLogE) < 1e-6,
+                       "Kanamori (1977) seismic energy matches 10^(1.5 Mw + 4.8)");
+            } else {
+                ++seenEruptions;
+                minVei = std::min(minVei, ev.magnitude);
+                maxVei = std::max(maxVei, ev.magnitude);
+                expect(ev.magnitude >= 2.0 && ev.magnitude <= 6.0 && ev.ashFluxKgM3S > 0.0,
+                       "Newhall & Self (1982) VEI eruption bounded in [2, 6] with positive ash flux", ev.magnitude);
+                if (sampleEruption.ashFluxKgM3S == 0.0) sampleEruption = ev;
+            }
+        }
+    }
+    expect(seenQuakes > 0 && seenEruptions > 0, "10-day scan triggers live earthquakes and volcanic eruptions",
+           double(seenQuakes), double(seenEruptions));
+
+    // 3. Volcanic ash injection visibly enriches SpectralAir::dust at the vent and stays finite/bounded.
+    std::fill(w.air.dust.begin(), w.air.dust.end(), 1.0e-9);
+    const std::vector<GeoEvent> oneEruption{sampleEruption};
+    injectVolcanicAsh(w.air, w.planet, oneEruption, 3600.0);
+    const double ventDust = sampleSpectralAir(w.air, sampleEruption.unitDir, 0.0).dust;
+    const double antiDust = sampleSpectralAir(w.air, sampleEruption.unitDir * -1.0, 0.0).dust;
+    expect(ventDust > 5.0e-8 && ventDust > antiDust * 20.0 && ventDust <= 5.0e-4,
+           "volcanic ash injection raises SpectralAir::dust locally at vent while keeping antipode clean",
+           ventDust, antiDust);
+
+    const GeoEventSummary sum = summarizeGeoEvents(oneEruption, sampleEruption.unitDir);
+    expect(sum.activeEruptions == 1 && sum.nearestEruptionKm < 1.0 && sum.nearestEruptionVei == sampleEruption.magnitude,
+           "summarizeGeoEvents reports exact count, distance, and VEI at vent", sum.nearestEruptionKm);
+    std::printf("  [GeoEvents] %d seismic (%d sub) + %d volcanic sites | 10d: %d quakes (M%.1f..%.1f), %d eruptions (VEI %.1f..%.1f) | ventDust=%.2e\n",
+                quakeSites, subQuakeSites, volcSites, seenQuakes, minMw, maxMw, seenEruptions, minVei, maxVei, ventDust);
+}
+
 } // namespace
 
 void testSphereFirst() {
@@ -1029,6 +1161,7 @@ void testSphereFirst() {
     checkSpectralBasis();
     checkOceanGyresAndUpwelling();
     checkLithologyAndKarst();
+    checkGeoEventsAndAsh();
     checkSphereWorld();
     checkSphereBitDeterminism();
 }

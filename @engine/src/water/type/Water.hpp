@@ -48,7 +48,7 @@ struct WaterEnvironment {
 
 struct WaterBudget {
     // Infiltrated water is held in active or stashed pores and returns to bulk if displaced.
-    uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{}, oceanInflow{}, freshwaterInflow{}, rainInflow{}, stashed{};
+    uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{}, oceanInflow{}, rainInflow{}, stashed{};
 };
 
 // The water of one tile's cells, and which of them are awake. A cell that dries keeps its wake until

@@ -1,7 +1,6 @@
-// Cohesive RmlUi HUD, pause/world/clock/epoch menu, F3 perf overlay, Field Inspector (I), and 3D globe weather/geology controller (~740 lines).
+// Cohesive RmlUi HUD, pause/world/clock/epoch menu, F3 perf overlay, Field Inspector (I), and 3D globe controller (~645 lines).
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
-#include "game/fn/MaterialExplain.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -13,25 +12,26 @@
 namespace derivean::app {
 namespace {
 
-constexpr const char* kLensNames[7] = {
+constexpr const char* kLensNames[8] = {
     "Natural", "Sub-Sea / Elev", "Slope / Mtns", "Holes / Ridges",
-    "Climate Belts", "Crust / Plates", "Weather / Radar"
+    "Climate Belts", "Crust / Plates", "Weather / Radar", "Ocean / Ice"
 };
-constexpr const char* kLensHints[7] = {
-    "Biomes, snowline &amp; ocean bathymetry",
+constexpr const char* kLensHints[8] = {
+    "Biomes, snowline, pack ice &amp; ocean bathymetry",
     "Hypsometry: orange = dry sub-0 · magenta = shelf · green/gold = land",
     "Steep mountain walls vs flat plains (18° hill / 35°+ cliff)",
     "Regional TPI: cyan/violet = canyon · orange = dry sub-0 · gold = ridge",
-    "Climate belts + 0°C isotherm + ±23.5°/±66.5° circles",
+    "Climate belts + 0°C isotherm + sea ice + ±23.5°/±66.5° circles",
     "Felsic crust thickness (0-64 km) + red/gold/cyan plate seams",
-    "Live Doppler rain/snow radar, lightning, storms, isobars &amp; LIC wind"
+    "Live Doppler rain/snow radar, lightning, storms, isobars &amp; LIC wind",
+    "Coupled SST (-2..29°C), LIC gyre currents, upwelling &amp; polar sea ice"
 };
 
 struct LensLegend {
     const char* colors[6];
     const char* ticks[3];
 };
-constexpr LensLegend kLensLegends[7] = {
+constexpr LensLegend kLensLegends[8] = {
     {{"#0b2244", "#1b5978", "#2d6e43", "#8c7a4b", "#998f84", "#eef5ff"}, {"Abyss", "Coast", "Peaks"}},
     {{"#0d1e42", "#226596", "#c24ba8", "#348a46", "#d9a938", "#f0ece6"}, {"-6 km", "0 m", "+6 km"}},
     {{"#18324c", "#2d7558", "#7da842", "#d9a234", "#d94f2b", "#f7f3eb"}, {"Flat", "18° Hill", "35°+ Cliff"}},
@@ -39,6 +39,7 @@ constexpr LensLegend kLensLegends[7] = {
     {{"#dbeeff", "#1b8896", "#5ab854", "#e8b84b", "#e05a2b", "#0a6e38"}, {"Polar", "Temperate", "Tropical"}},
     {{"#0d1c38", "#2298a8", "#3f7c58", "#e0962a", "#f23828", "#ff9e80"}, {"0 km", "25 km", "64 km"}},
     {{"#24d6ff", "#3deb6b", "#ffc724", "#ff2eae", "#bfe4ff", "#db802e"}, {"Rain", "T-Storm", "Snow / Dust"}},
+    {{"#dbeeff", "#1c216b", "#145cc7", "#0fadad", "#ebc733", "#f5572e"}, {"Ice / -2°C", "Upwell", "29°C SST"}},
 };
 
 const char* flashlightLabel(derivean::render::FlashlightMode m) {
@@ -135,7 +136,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-toggle-perf", [this] { if (callbacks_.onTogglePerf) callbacks_.onTogglePerf(); });
     bindClick("btn-quit", [this] { if (callbacks_.onQuit) callbacks_.onQuit(); });
 
-    for (int l = 0; l < 7; ++l) {
+    for (int l = 0; l < 8; ++l) {
         char id[24];
         std::snprintf(id, sizeof(id), "btn-lens-%d", l);
         bindClick(id, [this, l] { if (callbacks_.onSetGlobeLens) callbacks_.onSetGlobeLens(l); });
@@ -150,7 +151,6 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-wx-all", [this] { wxFilter_ = 0; });
     bindClick("btn-wx-severe", [this] { wxFilter_ = 1; });
     bindClick("btn-wx-precip", [this] { wxFilter_ = 2; });
-    bindClick("btn-wx-geo", [this] { wxFilter_ = 3; });
     for (int i = 0; i < 6; ++i) {
         char fid[28], gid[28];
         std::snprintf(fid, sizeof(fid), "globe-wx-focus-%d", i);
@@ -278,20 +278,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     } else if (!ready) {
         cachedWeather_.reset();
         weatherDigest_ = {};
-        geologyDigest_ = {};
-        geologyDigestValid_ = false;
         hasHoverTerrain_ = false;
         globeHoverHint_ = -1;
         weatherDigestDirty_ = true;
         trackerHasTarget_.fill(false);
-    }
-    if (ready && spherePlanet && input.globeOpen) {
-        const double curAgeMa = spherePlanet->time * 1e-6;
-        if (!geologyDigestValid_ || geologyDigest_.seed != spherePlanet->seed
-            || std::abs(geologyDigest_.ageMa - curAgeMa) > 1.0) {
-            geologyDigest_ = analyzeGlobalGeology(*spherePlanet);
-            geologyDigestValid_ = true;
-        }
     }
     setVisible("loading-overlay", !ready);
     setVisible("topbar", ready);
@@ -311,7 +301,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     }
     if (ready) {
         setText("hint-bar", input.globeOpen
-            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-7 Lenses · T Plates · W Pins · R Scale · G Grid · F Unlit · C Centre"
+            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-8 Lenses · T Plates · W Pins · R Scale · G Grid · F Unlit · C Centre"
             : "WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu");
     }
 
@@ -375,25 +365,11 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
         setText("btn-toggle-inspect", input.showInspect ? "Inspector: On (I)" : "Field Inspector (I)");
 
-        if (input.showInspect && !input.globeOpen && !input.menuOpen && spherePlanet) {
-            const derivean::sim::TangentAnchor anchor{
-                {frame->sphere.up[0], frame->sphere.up[1], frame->sphere.up[2]},
-                {frame->sphere.east[0], frame->sphere.east[1], frame->sphere.east[2]},
-                {frame->sphere.south[0], frame->sphere.south[1], frame->sphere.south[2]},
-                frame->sphere.radius,
-            };
-            const GeologyReport rep = explainPointGeology(*spherePlanet, anchor, frame->eye, frame->target, frame->groundMaterial);
-            setText("insp-class", rep.lithologyClass);
-            setText("insp-material", rep.materialName);
-            setText("insp-source", rep.aimedAtVoxel ? "AIMED VOXEL" : "UNDERFOOT");
-            setText("insp-why", rep.whyHere);
-        }
-
         if (input.globeOpen) {
-            const int lens = std::clamp(input.globeView.lens, 0, 6);
+            const int lens = std::clamp(input.globeView.lens, 0, 7);
             setText("globe-lens-name", kLensNames[lens]);
             setText("globe-lens-hint", kLensHints[lens]);
-            for (int l = 0; l < 7; ++l) {
+            for (int l = 0; l < 8; ++l) {
                 char lid[24];
                 std::snprintf(lid, sizeof(lid), "btn-lens-%d", l);
                 setActiveClass(lid, l == lens);
@@ -544,30 +520,18 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                           nearBuf);
             setText("globe-readout", gbuf);
 
-            // Global Weather / Geology Landmarks overview & interactive tracker.
+            // Global Weather Overview summary & interactive storm/precip tracker.
             setActiveClass("btn-wx-all", wxFilter_ == 0);
             setActiveClass("btn-wx-severe", wxFilter_ == 1);
             setActiveClass("btn-wx-precip", wxFilter_ == 2);
-            setActiveClass("btn-wx-geo", wxFilter_ == 3);
-            const bool geoTab = (wxFilter_ == 3);
-            setText("globe-tracker-title", geoTab ? "LANDMARKS" : "WEATHER");
-
             char sbuf[256];
-            if (geoTab) {
-                std::snprintf(sbuf, sizeof(sbuf),
-                              "Age %.0f Ma · Ocean %.0f%% · Peak %+.0f m<br/>"
-                              "Volc %d · Lakes %d · Click Go to teleport",
-                              geologyDigest_.ageMa, geologyDigest_.oceanPct, geologyDigest_.peakElevM,
-                              geologyDigest_.volcanicCells, geologyDigest_.lakeCells);
-            } else {
-                std::snprintf(sbuf, sizeof(sbuf),
-                              "Hurr %d · Torn %d · Supr %d · Cycl %d<br/>"
-                              "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %.0f hPa",
-                              weatherDigest_.hurricanes, weatherDigest_.tornadoes,
-                              weatherDigest_.supercells, weatherDigest_.cyclones,
-                              weatherDigest_.rainPct, weatherDigest_.snowPct,
-                              weatherDigest_.maxWindMs, weatherDigest_.minPresHpa);
-            }
+            std::snprintf(sbuf, sizeof(sbuf),
+                          "Hurr %d · Torn %d · Supr %d · Cycl %d<br/>"
+                          "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %.0f hPa",
+                          weatherDigest_.hurricanes, weatherDigest_.tornadoes,
+                          weatherDigest_.supercells, weatherDigest_.cyclones,
+                          weatherDigest_.rainPct, weatherDigest_.snowPct,
+                          weatherDigest_.maxWindMs, weatherDigest_.minPresHpa);
             setText("globe-wx-summary", sbuf);
 
             auto matchesFilter = [this](WeatherMarkerKind k) {
@@ -576,45 +540,24 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                 return true;
             };
             int rowIdx = 0;
-            if (geoTab) {
-                for (const auto& lm : geologyDigest_.landmarks) {
-                    if (rowIdx >= 6) break;
-                    const double dotP = std::clamp(playerDir.x * lm.center.x + playerDir.y * lm.center.y + playerDir.z * lm.center.z, -1.0, 1.0);
-                    const double distKm = std::acos(dotP) * radiusKm;
-                    trackerTargets_[rowIdx] = lm.center;
-                    trackerHasTarget_[rowIdx] = true;
+            for (const auto& m : weatherDigest_.markers) {
+                if (rowIdx >= 6) break;
+                if (!matchesFilter(m.kind)) continue;
+                const double dotP = std::clamp(playerDir.x * m.center.x + playerDir.y * m.center.y + playerDir.z * m.center.z, -1.0, 1.0);
+                const double distKm = std::acos(dotP) * radiusKm;
+                trackerTargets_[rowIdx] = m.center;
+                trackerHasTarget_[rowIdx] = true;
 
-                    char rid[28], bid[28], tid[28], tbuf[96];
-                    std::snprintf(rid, sizeof(rid), "globe-wx-row-%d", rowIdx);
-                    std::snprintf(bid, sizeof(bid), "globe-wx-badge-%d", rowIdx);
-                    std::snprintf(tid, sizeof(tid), "globe-wx-text-%d", rowIdx);
-                    setVisible(rid, true);
-                    setText(bid, lm.badge);
-                    setClassAttr(bid, std::string("wx-badge ") + geologyLandmarkBadgeClass(lm.kind));
-                    std::snprintf(tbuf, sizeof(tbuf), "%s · %.0f km", lm.detail.c_str(), distKm);
-                    setText(tid, tbuf);
-                    ++rowIdx;
-                }
-            } else {
-                for (const auto& m : weatherDigest_.markers) {
-                    if (rowIdx >= 6) break;
-                    if (!matchesFilter(m.kind)) continue;
-                    const double dotP = std::clamp(playerDir.x * m.center.x + playerDir.y * m.center.y + playerDir.z * m.center.z, -1.0, 1.0);
-                    const double distKm = std::acos(dotP) * radiusKm;
-                    trackerTargets_[rowIdx] = m.center;
-                    trackerHasTarget_[rowIdx] = true;
-
-                    char rid[28], bid[28], tid[28], tbuf[96];
-                    std::snprintf(rid, sizeof(rid), "globe-wx-row-%d", rowIdx);
-                    std::snprintf(bid, sizeof(bid), "globe-wx-badge-%d", rowIdx);
-                    std::snprintf(tid, sizeof(tid), "globe-wx-text-%d", rowIdx);
-                    setVisible(rid, true);
-                    setText(bid, m.badge);
-                    setClassAttr(bid, std::string("wx-badge ") + weatherMarkerBadgeClass(m.kind));
-                    std::snprintf(tbuf, sizeof(tbuf), "%s · %.0f km", m.detail.c_str(), distKm);
-                    setText(tid, tbuf);
-                    ++rowIdx;
-                }
+                char rid[28], bid[28], tid[28], tbuf[96];
+                std::snprintf(rid, sizeof(rid), "globe-wx-row-%d", rowIdx);
+                std::snprintf(bid, sizeof(bid), "globe-wx-badge-%d", rowIdx);
+                std::snprintf(tid, sizeof(tid), "globe-wx-text-%d", rowIdx);
+                setVisible(rid, true);
+                setText(bid, m.badge);
+                setClassAttr(bid, std::string("wx-badge ") + weatherMarkerBadgeClass(m.kind));
+                std::snprintf(tbuf, sizeof(tbuf), "%s · %.0f km", m.detail.c_str(), distKm);
+                setText(tid, tbuf);
+                ++rowIdx;
             }
             for (; rowIdx < 6; ++rowIdx) {
                 trackerHasTarget_[rowIdx] = false;
@@ -623,28 +566,37 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                 setVisible(rid, false);
             }
 
-            // Live 3D-projected weather or geological landmark pins over the visible planet hemisphere.
+            // Live 3D-projected weather pins over the visible planet hemisphere (click-through to teleport).
             if (input.globeView.showWeatherPins) {
                 struct PlacedPin { float x; float y; };
                 PlacedPin placed[16]{};
                 int pinIdx = 0;
-                auto tryPlacePin = [&](derivean::sim::Vec3 center, const std::string& label, const char* pinCls) {
-                    if (pinIdx >= 16) return;
-                    const auto proj = derivean::render::GlobeRenderer::project(center, aspect, input.globeView);
-                    if (!proj.visible) return;
+                for (const auto& m : weatherDigest_.markers) {
+                    if (pinIdx >= 16) break;
+                    if (!matchesFilter(m.kind)) continue;
+                    if (lens != 6 && wxFilter_ == 0 && !isSevereWeatherMarker(m.kind)) continue;
+                    const auto proj = derivean::render::GlobeRenderer::project(m.center, aspect, input.globeView);
+                    if (!proj.visible) continue;
                     const float px = float(proj.normX * dpW);
                     const float py = float(proj.normY * dpH);
-                    if (px < 56.0f || px > float(dpW) - 328.0f || py < 68.0f || py > float(dpH) - 54.0f) return;
+                    if (px < 56.0f || px > float(dpW) - 328.0f || py < 68.0f || py > float(dpH) - 54.0f) continue;
+
+                    bool overlaps = false;
                     for (int j = 0; j < pinIdx; ++j) {
-                        if (std::abs(px - placed[j].x) < 92.0f && std::abs(py - placed[j].y) < 22.0f) return;
+                        if (std::abs(px - placed[j].x) < 92.0f && std::abs(py - placed[j].y) < 22.0f) {
+                            overlaps = true;
+                            break;
+                        }
                     }
+                    if (overlaps) continue;
                     placed[pinIdx] = {px, py};
+
                     char pid[24], lbuf[24], tbuf[24], mlbuf[24];
                     std::snprintf(pid, sizeof(pid), "globe-pin-%d", pinIdx);
                     setVisible(pid, true);
-                    setText(pid, label);
-                    setClassAttr(pid, std::string("globe-pin ") + pinCls);
-                    const float halfW = float(label.size()) * 3.15f + 8.0f;
+                    setText(pid, m.pinLabel);
+                    setClassAttr(pid, std::string("globe-pin ") + weatherMarkerPinClass(m.kind));
+                    const float halfW = float(m.pinLabel.size()) * 3.15f + 8.0f;
                     auto& prev = pinPosCache_[pinIdx];
                     if (std::abs(px - prev.x) > 0.25f || std::abs(py - prev.y) > 0.25f || std::abs(halfW - prev.halfW) > 0.25f) {
                         if (auto* pel = doc_->GetElementById(pid)) {
@@ -658,17 +610,6 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                         }
                     }
                     ++pinIdx;
-                };
-                if (geoTab) {
-                    for (const auto& lm : geologyDigest_.landmarks) {
-                        tryPlacePin(lm.center, lm.pinLabel, geologyLandmarkPinClass(lm.kind));
-                    }
-                } else {
-                    for (const auto& m : weatherDigest_.markers) {
-                        if (!matchesFilter(m.kind)) continue;
-                        if (lens != 6 && wxFilter_ == 0 && !isSevereWeatherMarker(m.kind)) continue;
-                        tryPlacePin(m.center, m.pinLabel, weatherMarkerPinClass(m.kind));
-                    }
                 }
                 for (; pinIdx < 16; ++pinIdx) {
                     char pid[24];

@@ -275,9 +275,15 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 zeta = std::clamp(zeta, -5.8e-5, 5.8e-5);
                 nextVort[idx] = zeta;
 
-                // Radiative equilibrium temperature from real S2 Sun direction!
+                // Radiative equilibrium temperature from real S2 Sun direction with polar sea-ice albedo feedback
+                // (Budyko 1969; Sellers 1969; Perovich et al. 2002 bare/snow sea-ice albedo ~0.62 vs open ocean ~0.07).
                 const double cosZ = std::max(0.0, dot(dir, sunDir));
-                const double albedo = landShare > 0.5 ? AlbedoLand : AlbedoOcean;
+                const double seaIceFrac = (planet.surfaceWater > 0.0 && air.seaIce.size() == total)
+                    ? std::clamp(air.seaIce[idx], 0.0, 1.0)
+                    : 0.0;
+                constexpr double AlbedoSeaIce = 0.62;
+                const double oceanAlbedo = AlbedoOcean + (AlbedoSeaIce - AlbedoOcean) * seaIceFrac;
+                const double albedo = landShare > 0.5 ? AlbedoLand : oceanAlbedo;
                 const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx]);
                 // Greenhouse-adjusted radiative equilibrium coupled to simulated ocean SST (gyres + upwelling + THC) + Hadean magma.
                 const double radEq = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0);
@@ -370,7 +376,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             double& lake = air.lakeWaterKg[idx];
             const double waterDemand = 0.90e-6 * (4.8 + 0.35 * evapSpd) * std::max(0.0, 0.87 * cap - m) * dt;
             if (planet.surfaceWater > 0.0 && oceanShare > 0.0) {
-                const double oceanEvap = std::min(waterDemand * oceanShare * cellArea,
+                const double iceLid = (air.seaIce.size() == total) ? (1.0 - 0.90 * std::clamp(air.seaIce[idx], 0.0, 1.0)) : 1.0;
+                const double oceanEvap = std::min(waterDemand * oceanShare * iceLid * cellArea,
                                                   std::max(0.0, air.waterLedger.oceanMassKg + deltaOceanKg));
                 m += oceanEvap / cellArea;
                 deltaOceanKg -= oceanEvap;

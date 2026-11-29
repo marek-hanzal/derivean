@@ -6,6 +6,7 @@
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/CoastalWaves.hpp"
@@ -193,10 +194,6 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
         }
     }
     advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving, game.waterEnv);
-    if (game.water.ticks != game.hydroBreach.lastScourTick) {
-        game.hydroBreach.lastScourTick = game.water.ticks;
-        advanceHydraulicScour(game, frame, WaterTick);
-    }
     if (hasOcean && game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
         stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
@@ -212,9 +209,6 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
 // persistent world-space state (voxel edits, TakeEdits journal, water, sand, debris, and wave impulses; DREV-012).
 void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame& frame) {
     const sim::TangentAnchor& nextAnchor = game.anchor;
-    game.hydroBreach.scourWork.clear();
-    game.hydroBreach.lastScourTick = 0;
-    game.hydroBreach.scourCursor = 0;
     resetStream(game.stream, game.world, game.anchorEpoch);
     for (Cell key : game.visible) frame.unloaded.push_back(key);
     for (Cell key : game.view.water)
@@ -658,12 +652,16 @@ Frame advance(Game& game, const Command& command) {
             const sim::Instant baseInstant = game.nature.sphere.instant;
             auto planetSnap = game.nature.planetSnapshot;
             auto airCopy = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
+            auto geoSites = game.nature.sphere.geoSites;
             auto mailbox = game.airJobs.finished;
             game.airJobs.inFlight = true;
             game.nature.bgCrew()->submit([ticket, targetSec, baseInstant, planetSnap = std::move(planetSnap),
-                                          airCopy = std::move(airCopy), mailbox = std::move(mailbox)]() mutable {
+                                          airCopy = std::move(airCopy), geoSites = std::move(geoSites),
+                                          mailbox = std::move(mailbox)]() mutable {
                 for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= sim::WeatherStepSeconds; ++done) {
                     const sim::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
+                    const auto stepEv = sim::activeGeoEvents(*planetSnap, geoSites, sub.seconds);
+                    sim::injectVolcanicAsh(*airCopy, *planetSnap, stepEv, sim::WeatherStepSeconds);
                     sim::stepSpectralAir(*airCopy, *planetSnap, sub, sim::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);

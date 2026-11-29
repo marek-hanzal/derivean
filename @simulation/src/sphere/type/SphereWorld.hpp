@@ -4,6 +4,7 @@
 #include "astronomy/type/Sky.hpp"
 #include "geometry/type/Vec3.hpp"
 #include "material/constant/Materials.hpp"
+#include "sphere/type/GeoEvents.hpp"
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -13,12 +14,14 @@
 namespace derivean::sim {
 
 // Unified sphere-first world state: icosahedral dual Voronoi planet + pure spectral Y_lm atmosphere
-// + S2 astronomical Earth-Sun-Moon geometry. No flat planet, no cubed-sphere seams.
+// + S2 astronomical Earth-Sun-Moon geometry + live seismic/volcanic geodynamics. No flat planet, no cubed-sphere seams.
 struct SphereWorld {
     SpherePlanet planet;
     SpectralAir air;
     Instant instant;
     Sky sky;
+    std::vector<GeoSite> geoSites;
+    std::vector<GeoEvent> activeEvents;
 };
 
 // Complete physical answer at any 3D point in planet-centred Earth-fixed space (ECEF, metres).
@@ -63,6 +66,8 @@ struct SphereSample {
     Vec3 oceanCurrent;       // m/s surface ocean current in ECEF (zero on dry land)
     double seaSurfaceTemp{}; // K coupled sea surface temperature
     double oceanUpwelling{}; // m/s Ekman upwelling velocity
+    double seaIce{};         // 0..1 polar sea-ice concentration (zero on dry land or warm ocean)
+    GeoEventSummary geoEvents; // live global seismic & volcanic activity relative to this site
 
     // Space & Gravity
     Vec3 gravity;            // m/s² radial toward centre
@@ -80,6 +85,7 @@ struct GlobeMeshData {
     std::vector<float> crust;        // N floats, continental felsic thickness (m) for submerged shelf/craton overlay
     std::vector<float> tectonics;    // 2 * N floats: [plateDist >= 0, plateKind in -1 convergent .. 0 transform .. +1 divergent]
     std::vector<float> diagnostics;  // 4 * N floats: [slope m/m, TPI relief metres (<0 canyon/hole, >0 ridge), temp C, precip m/yr]
+    std::vector<float> oceanFlow;    // 4 * N floats: [currentEast m/s, currentNorth m/s, seaIce 0..1, upwelling m/day]
     std::vector<float> colors;       // 3 * N linear RGB floats
     std::vector<uint32_t> indices;   // 3 * T triangle indices
     double radius{PlanetRadius};

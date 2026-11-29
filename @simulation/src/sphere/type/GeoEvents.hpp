@@ -1,0 +1,46 @@
+#pragma once
+
+#include "geometry/type/Vec3.hpp"
+
+#include <cstdint>
+
+namespace derivean::sim {
+
+enum class GeoEventKind : uint8_t {
+    Earthquake = 0, // Subduction megathrust or active tectonic fault rupture
+    Eruption = 1,   // Volcanic arc / rift explosive ash & tephra eruption
+};
+
+// Active tectonic fault or volcanic vent extracted deterministically from SpherePlanet geology.
+struct GeoSite {
+    Vec3 unitDir;
+    int32_t cell{};
+    GeoEventKind kind{GeoEventKind::Earthquake};
+    bool submarine{};  // ocean-covered or coastal (tsunami-capable)
+    double activity{}; // normalized [0..1] tectonic/magmatic recurrence weight
+};
+
+// Deterministic live seismic rupture or volcanic eruption active at a given calendar instant.
+struct GeoEvent {
+    uint64_t id{};         // unique deterministic ID (kind + site cell + cadence window)
+    GeoEventKind kind{GeoEventKind::Earthquake};
+    Vec3 unitDir;          // epicenter / vent unit direction on S²
+    double startSeconds{}; // calendar time when event began (s)
+    double durationSec{};  // active duration (s)
+    double magnitude{};    // Moment magnitude Mw (5.5..9.0) for Earthquake; VEI (2..6) for Eruption
+    double energyJoules{}; // Radiated energy (J; Kanamori 1977 for Mw, VEI scaling for eruptions)
+    double ashFluxKgM3S{}; // Peak atmospheric ash concentration injection rate (kg/m³/s) for Eruption
+    bool submarine{};      // true when ocean-covered or coastal (can launch a tsunami wave packet)
+};
+
+// Local summary of globally active earthquakes and volcanic eruptions relative to an observer on S².
+struct GeoEventSummary {
+    int activeQuakes{};
+    int activeEruptions{};
+    double nearestQuakeKm{1e9};
+    double nearestQuakeMw{};
+    double nearestEruptionKm{1e9};
+    double nearestEruptionVei{};
+};
+
+} // namespace derivean::sim

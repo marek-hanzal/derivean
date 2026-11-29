@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
         else if (arg == "--inspect") openInspectOnStart = true;
         else if (arg == "--menu") openMenuOnStart = true;
         else if (arg == "--globe") openGlobeOnStart = true;
-        else if (arg == "--lens" && i + 1 < argc) startGlobeLens = std::clamp(std::atoi(argv[++i]), 0, 6);
+        else if (arg == "--lens" && i + 1 < argc) startGlobeLens = std::clamp(std::atoi(argv[++i]), 0, 7);
         else if (arg == "--plates") startGlobePlates = true;
         else if (arg == "--unlit") startGlobeUnlit = true;
         else if (arg == "--bench" && i + 1 < argc) { bench.targetFrames = std::max(1, std::atoi(argv[++i])); smokeExit = true; }
@@ -296,7 +296,7 @@ int main(int argc, char** argv) {
     uiCb.onTogglePlain = [&] { input.plainShading = !input.plainShading; };
     uiCb.onTogglePerf = [&] { input.showPerf = !input.showPerf; };
     uiCb.onQuit = [&] { input.quitRequested = true; };
-    uiCb.onSetGlobeLens = [&](int lens) { input.globeView.lens = std::clamp(lens, 0, 6); };
+    uiCb.onSetGlobeLens = [&](int lens) { input.globeView.lens = std::clamp(lens, 0, 7); };
     uiCb.onToggleGlobePlates = [&] { input.globeView.showPlates = !input.globeView.showPlates; };
     uiCb.onToggleGlobePins = [&] { input.globeView.showWeatherPins = !input.globeView.showWeatherPins; };
     uiCb.onToggleGlobeScale = [&] { input.globeView.showScale = !input.globeView.showScale; };

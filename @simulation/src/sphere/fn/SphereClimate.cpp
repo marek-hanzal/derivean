@@ -28,15 +28,13 @@ void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air, Workers
     const size_t nCells = size_t(grid.cells);
     std::vector<Vec3> cellWindDir(nCells);
     std::vector<double> cellRefSst(nCells, 271.35);
-    const double sstBase = planet.surfaceKelvin > 360.0 ? planet.surfaceKelvin : 271.5;
-    const double sstSpan = planet.surfaceKelvin > 360.0 ? 22.0 : 30.5;
     if (hasOcean) {
         const auto buildWind = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
                 const Vec3 u = grid.centre[i];
                 const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-                cellRefSst[i] = std::max(271.35, sstBase + sstSpan * exact::pow(cosLat, 1.15));
+                cellRefSst[i] = equilibriumOceanSst(cosLat, planet.surfaceKelvin, 0.0);
                 Vec3 wDir{};
                 if (air) {
                     const Vec3 w = sampleSpectralAir(*air, u, 850.0).wind;

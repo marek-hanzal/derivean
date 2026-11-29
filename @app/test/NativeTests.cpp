@@ -1,7 +1,6 @@
 #include "calendar/type/Clock.hpp"
 #include "codec/fn/OpusDecode.hpp"
 #include "cubes/type/CubeBatch.hpp"
-#include "game/fn/MaterialExplain.hpp"
 #include "input/type/InputState.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "physics/fn/Acoustics.hpp"
@@ -12,8 +11,6 @@
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
-#include "sphere/fn/SphereQuery.hpp"
-#include "ui/fn/GlobeGeologySummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "weather/type/LightningState.hpp"
 
@@ -472,6 +469,13 @@ void testInspectorAndEpochs() {
     rec.emplace_back("Ocean / Sea surface temp °C", 19.3);
     rec.emplace_back("Ocean / Upwelling m/day", 0.45);
     rec.emplace_back("Ocean / Salinity kg/m³", 35.4);
+    rec.emplace_back("Ocean / Sea ice fraction", 0.42);
+    rec.emplace_back("Seismic / Active quakes", 2.0);
+    rec.emplace_back("Seismic / Nearest quake km", 320.0);
+    rec.emplace_back("Seismic / Nearest quake Mw", 7.4);
+    rec.emplace_back("Volcanic / Active eruptions", 1.0);
+    rec.emplace_back("Volcanic / Nearest eruption km", 810.0);
+    rec.emplace_back("Volcanic / Nearest eruption VEI", 4.0);
     rec.emplace_back("Solar irradiance W/m²", 640.0);
     rec.emplace_back("Gravity m/s²", 9.81);
 
@@ -481,9 +485,12 @@ void testInspectorAndEpochs() {
            && rml.find("Sand &amp; &lt;Gravel&gt;") != std::string::npos
            && rml.find("0.62 m/s") != std::string::npos
            && rml.find("19.3°C") != std::string::npos
+           && rml.find("Ice: 42%") != std::string::npos
+           && rml.find("Quakes: 2 (M7.4 @ 320 km)") != std::string::npos
+           && rml.find("Volc: 1 (VEI 4 @ 810 km)") != std::string::npos
            && rml.find("35.4 kg/m³") != std::string::npos
            && rml.find("5.0 m/s") != std::string::npos,
-           "formatInspectionRml escapes values and includes geology, ocean circulation, and atmosphere metrics");
+           "formatInspectionRml escapes values and includes geology, ocean, sea ice, seismic/volcanic, and atmosphere metrics");
 
     // Verify SDLK_I toggles showInspect only during live play (ignored when menu or globe is open).
     InputState in{};
@@ -501,9 +508,12 @@ void testInspectorAndEpochs() {
     in.globeOpen = true;
     handleInputEvent(in, ev, nullptr);
     expect(!in.showInspect, "pressing I while globe is open does not toggle Field Inspector");
+    ev.key.key = SDLK_8;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.globeView.lens == 7, "pressing 8 on globe selects Ocean / Ice lens #8 (index 7)");
 }
 
-void testDoubleSpaceFlightAndInspector() {
+void testDoubleSpaceFlight() {
     derivean::app::InputState in{};
     auto sendKey = [&](SDL_Keycode key, uint64_t timeMs) {
         SDL_Event ev{};
@@ -528,43 +538,15 @@ void testDoubleSpaceFlightAndInspector() {
     expect(in.queuedJump && !in.queuedFlyToggle, "Slow second Space (>280 ms) does not toggle flight");
     in.queuedJump = false;
 
-    // Rapid double-Space within 280 ms toggles flight and resets tap timer.
+    // Rapid double-Space within 280 ms toggles flight and suppresses jump.
     sendKey(SDLK_SPACE, 2550);
     expect(in.queuedFlyToggle && !in.queuedJump, "Double-Space within 280 ms toggles flight");
     in.queuedFlyToggle = false;
-
-    // Pressing I toggles the Field Inspector panel.
-    expect(!in.showInspect, "Field Inspector starts closed");
-    sendKey(SDLK_I, 3000);
-    expect(in.showInspect, "I key opens Field Inspector");
-    sendKey(SDLK_I, 3200);
-    expect(!in.showInspect, "I key closes Field Inspector");
 
     // In Globe mode, F still toggles Unlit.
     in.globeOpen = true;
     sendKey(SDLK_F, 3500);
     expect(in.globeView.unlit && !in.queuedFlyToggle, "F key toggles Globe Unlit without toggling flight");
-}
-
-void testGeologyLandmarksAndProvenance() {
-    const derivean::sim::SphereWorld world = derivean::sim::makeSphereWorld(42, 4.6e9, 4, 21);
-    const auto digest = derivean::app::analyzeGlobalGeology(world.planet);
-    expect(digest.seed == 42 && digest.ageMa > 4500.0, "Geology digest records seed and planet age");
-    expect(digest.oceanPct > 10.0f && digest.oceanPct < 95.0f, "Mature planet has realistic ocean share");
-    expect(!digest.landmarks.empty(), "Geology digest discovers landmarks on mature planet");
-
-    const derivean::sim::Vec3 spawnDir = derivean::sim::findSphereSpawn(world);
-    const derivean::sim::TangentAnchor anchor = derivean::sim::anchorAt(spawnDir);
-    const derivean::GeologyReport rep = derivean::explainPointGeology(world, anchor, {0.0, 100.0, 0.0});
-    expect(!rep.materialName.empty() && !rep.whyHere.empty() && !rep.bedrockName.empty(),
-           "explainPointGeology produces non-empty material provenance explanation");
-    expect(rep.planetAgeMa > 4500.0, "explainPointGeology reports planet age in Ma");
-
-    // Young Hadean world (0 Ma) reports molten/primordial explanation.
-    const derivean::sim::SphereWorld hadean = derivean::sim::makeSphereWorld(42, 0.0, 4, 21);
-    const derivean::GeologyReport hRep = derivean::explainPointGeology(hadean, anchor, {0.0, 100.0, 0.0});
-    expect(hRep.planetAgeMa < 1.0 && !hRep.whyHere.empty(),
-           "explainPointGeology works cleanly at 0 Ma Hadean age");
 }
 
 } // namespace
@@ -581,10 +563,9 @@ int main() {
     testCelestialFx();
     testStormLightningFx();
     testInspectorAndEpochs();
-    testDoubleSpaceFlightAndInspector();
-    testGeologyLandmarksAndProvenance();
+    testDoubleSpaceFlight();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (13 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (12 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

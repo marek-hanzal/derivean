@@ -1,0 +1,228 @@
+#include "sphere/fn/GeoEvents.hpp"
+#include "core/fn/Exact.hpp"
+
+#include "core/fn/Hash.hpp"
+#include "geometry/constant/Sphere.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::sim {
+namespace {
+
+constexpr double QuakeWindowSec = 6.0 * 3600.0;    // 6-hour cadence window per seismic zone
+constexpr double EruptionWindowSec = 24.0 * 3600.0; // 24-hour cadence window per volcanic vent
+constexpr double MinSiteCosSep = 0.9948;            // ~5.8 deg (~650 km) spacing between distinct sites
+constexpr double AshPlumeSigmaRad = 0.062;          // ~3.5 deg (~395 km) Gaussian source radius on T42 grid
+constexpr double MaxAirAshKgM3 = 5.0e-4;            // physical cap on grid-averaged ash concentration
+
+// Deterministic uniform double in (0, 1) from 64-bit hash.
+double unitHash(uint64_t h) {
+    const uint64_t m = scramble(h);
+    return (double(m >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+}
+
+bool cellBordersOcean(const SpherePlanet& planet, int32_t c) {
+    if (planet.surfaceWater <= 0.0 || !planet.grid) return false;
+    const IcoGrid& g = *planet.grid;
+    const size_t i = size_t(c);
+    if (planet.oceanWet.size() != size_t(g.cells)) return false;
+    if (planet.oceanWet[i]) return true;
+    const uint8_t deg = g.degree[i];
+    for (uint8_t k = 0; k < deg; ++k) {
+        if (planet.oceanWet[size_t(g.neighbors[i][k])]) return true;
+    }
+    return false;
+}
+
+struct CandidateSite {
+    int32_t cell{};
+    double score{};
+    bool submarine{};
+};
+
+void pickSpacedSites(const IcoGrid& grid, std::vector<CandidateSite>& cands, GeoEventKind kind,
+                     size_t maxCount, std::vector<GeoSite>& out) {
+    if (cands.empty()) return;
+    std::sort(cands.begin(), cands.end(), [](const CandidateSite& a, const CandidateSite& b) {
+        return a.score != b.score ? (a.score > b.score) : (a.cell < b.cell);
+    });
+    const double maxScore = std::max(cands.front().score, 1e-18);
+    std::vector<Vec3> picked;
+    picked.reserve(maxCount);
+    for (const auto& c : cands) {
+        if (picked.size() >= maxCount) break;
+        const Vec3 u = grid.centre[size_t(c.cell)];
+        bool tooClose = false;
+        for (const Vec3& p : picked) {
+            if (dot(u, p) > MinSiteCosSep) {
+                tooClose = true;
+                break;
+            }
+        }
+        if (tooClose) continue;
+        picked.push_back(u);
+        out.push_back(GeoSite{
+            .unitDir = u,
+            .cell = c.cell,
+            .kind = kind,
+            .submarine = c.submarine,
+            .activity = std::clamp(0.25 + 0.75 * (c.score / maxScore), 0.15, 1.0),
+        });
+    }
+}
+
+} // namespace
+
+std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
+    std::vector<GeoSite> sites;
+    if (!planet.grid) return sites;
+    const IcoGrid& grid = *planet.grid;
+    const size_t n = size_t(grid.cells);
+    if (planet.divergence.size() != n || planet.strainRate.size() != n || planet.basement.size() != n) return sites;
+
+    std::vector<CandidateSite> quakeCands;
+    std::vector<CandidateSite> volcCands;
+    for (int32_t c = 0; c < grid.cells; ++c) {
+        const size_t i = size_t(c);
+        const double div = double(planet.divergence[i]);
+        const double strain = double(planet.strainRate[i]);
+        const double magma = planet.magmaShare.size() == n ? double(planet.magmaShare[i]) : 0.0;
+        const bool isArc = planet.basement[i] == Basement::Arc;
+        const bool nearSea = cellBordersOcean(planet, c);
+
+        // Subduction megathrusts (-div) and high-strain transform/collisional faults require solid brittle lithosphere.
+        const double quakeScore = std::max(0.0, -div) * 1.4 + strain * 0.65;
+        if (planet.tectonics.nucleated && magma < 0.5 && quakeScore > 2.5e-10) {
+            quakeCands.push_back({c, quakeScore, nearSea});
+        }
+
+        // Volcanic arcs, active magmatic hotspots, and spreading rift zones.
+        const double volcScore = magma * 3.0 + (isArc ? 0.85 : 0.0) + std::max(0.0, div) * 1.2e9;
+        if (volcScore > 0.35) {
+            const bool subVolc = planet.surfaceWater > 0.0 && planet.oceanWet.size() == n && planet.oceanWet[i] != 0;
+            volcCands.push_back({c, volcScore, subVolc});
+        }
+    }
+
+    pickSpacedSites(grid, quakeCands, GeoEventKind::Earthquake, 32, sites);
+    pickSpacedSites(grid, volcCands, GeoEventKind::Eruption, 24, sites);
+    return sites;
+}
+
+std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+                                      double calendarSeconds) {
+    std::vector<GeoEvent> events;
+    if (sites.empty() || !std::isfinite(calendarSeconds) || std::abs(calendarSeconds) > 1.0e15) return events;
+
+    for (const GeoSite& site : sites) {
+        const bool isQuake = site.kind == GeoEventKind::Earthquake;
+        const double windowSec = isQuake ? QuakeWindowSec : EruptionWindowSec;
+        const int64_t baseWin = int64_t(std::floor(calendarSeconds / windowSec));
+
+        // Inspect both previous and current cadence windows so events crossing window edges never clip.
+        for (int64_t w = baseWin - 1; w <= baseWin; ++w) {
+            const uint64_t key = planet.seed
+                               ^ (uint64_t(site.cell) * 0x9e3779b97f4a7c15ULL)
+                               ^ (uint64_t(w) * 0xbf58476d1ce4e5b9ULL)
+                               ^ (isQuake ? 0x5155414b45ULL : 0x564f4c4341ULL);
+            const double roll = unitHash(key ^ 0x11ULL);
+            const double prob = isQuake ? (0.06 + 0.14 * site.activity) : (0.05 + 0.13 * site.activity);
+            if (roll >= prob) continue;
+
+            const double offsetSec = unitHash(key ^ 0x22ULL) * windowSec;
+            const double startSec = double(w) * windowSec + offsetSec;
+            const double uMag = unitHash(key ^ 0x33ULL);
+
+            GeoEvent ev{};
+            ev.id = scramble(key);
+            ev.kind = site.kind;
+            ev.unitDir = site.unitDir;
+            ev.startSeconds = startSec;
+            ev.submarine = site.submarine;
+
+            if (isQuake) {
+                // Gutenberg & Richter (1944): b = 1.0 exponential tail, Mw in [5.5, 9.0].
+                const double mw = std::clamp(5.5 - exact::log10(std::max(1.0e-4, uMag)), 5.5, 9.0);
+                ev.magnitude = mw;
+                // Kanamori (1977): log10(E_s [J]) = 1.5 * Mw + 4.8.
+                ev.energyJoules = exact::pow(10.0, 1.5 * mw + 4.8);
+                // Submarine earthquakes stay active through ocean-basin tsunami transit (1.5..5.4 h covering up to 3200 km at 200 m/s).
+                ev.durationSec = site.submarine
+                    ? std::min(QuakeWindowSec * 0.9, 5400.0 + 3600.0 * (mw - 5.5))
+                    : (900.0 + 900.0 * (mw - 5.5));
+            } else {
+                // Newhall & Self (1982): VEI 2..6 exponential frequency distribution.
+                const double vei = std::clamp(2.0 - 1.35 * exact::log10(std::max(1.0e-3, uMag)), 2.0, 6.0);
+                ev.magnitude = vei;
+                ev.energyJoules = exact::pow(10.0, 11.5 + 0.9 * vei);
+                ev.durationSec = (3.0 + 2.5 * (vei - 2.0)) * 3600.0;
+                // Peak ash injection rate (kg/m³/s) scaling exponentially with VEI so VEI 3..5 form visible downwind plumes.
+                ev.ashFluxKgM3S = 1.4e-10 * exact::pow(4.2, vei - 2.0);
+            }
+
+            if (calendarSeconds >= ev.startSeconds && calendarSeconds <= ev.startSeconds + ev.durationSec) {
+                events.push_back(ev);
+            }
+        }
+    }
+    return events;
+}
+
+void injectVolcanicAsh(SpectralAir& air, const SpherePlanet& planet, const std::vector<GeoEvent>& events, double dt) {
+    if (events.empty() || !(dt > 0.0) || !std::isfinite(dt) || air.dust.empty()) return;
+    (void)planet;
+    const SpectralBasis& b = air.basis;
+    const int nLat = b.nLat, nLon = b.nLon;
+    if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
+        || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
+    const double invTwoSigmaSq = 1.0 / (2.0 * AshPlumeSigmaRad * AshPlumeSigmaRad);
+    const double cosCutoff = exact::cos(AshPlumeSigmaRad * 3.5);
+
+    for (const GeoEvent& ev : events) {
+        if (ev.kind != GeoEventKind::Eruption || ev.ashFluxKgM3S <= 0.0) continue;
+        const double ventZ = ev.unitDir.z;
+        for (int j = 0; j < nLat; ++j) {
+            const double sinL = b.mu[size_t(j)];
+            // Quick latitude reject before inner longitude loop.
+            if (std::abs(sinL - ventZ) > 0.35) continue;
+            const double cosL = b.cosLat[size_t(j)];
+            for (int i = 0; i < nLon; ++i) {
+                const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
+                const double cosAng = cosL * exact::cos(lon) * ev.unitDir.x
+                                    + cosL * exact::sin(lon) * ev.unitDir.y
+                                    + sinL * ventZ;
+                if (cosAng < cosCutoff) continue;
+                const double ang = exact::acos(std::clamp(cosAng, -1.0, 1.0));
+                const double w = exact::exp(-(ang * ang) * invTwoSigmaSq);
+                const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
+                air.dust[idx] = std::min(MaxAirAshKgM3, air.dust[idx] + ev.ashFluxKgM3S * w * dt);
+            }
+        }
+    }
+}
+
+GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, Vec3 unitDir) {
+    GeoEventSummary sum{};
+    const Vec3 u = normalized(unitDir);
+    for (const GeoEvent& ev : events) {
+        const double distKm = exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * PlanetRadius * 0.001;
+        if (ev.kind == GeoEventKind::Earthquake) {
+            ++sum.activeQuakes;
+            if (distKm < sum.nearestQuakeKm) {
+                sum.nearestQuakeKm = distKm;
+                sum.nearestQuakeMw = ev.magnitude;
+            }
+        } else {
+            ++sum.activeEruptions;
+            if (distKm < sum.nearestEruptionKm) {
+                sum.nearestEruptionKm = distKm;
+                sum.nearestEruptionVei = ev.magnitude;
+            }
+        }
+    }
+    return sum;
+}
+
+} // namespace derivean::sim

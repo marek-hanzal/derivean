@@ -56,6 +56,13 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Ocean / Sea surface temp °C", s.seaSurfaceTemp - 273.15);
     record.emplace_back("Ocean / Upwelling m/day", s.oceanUpwelling * 86400.0);
     record.emplace_back("Ocean / Salinity kg/m³", s.salinity);
+    record.emplace_back("Ocean / Sea ice fraction", s.seaIce);
+    record.emplace_back("Seismic / Active quakes", double(s.geoEvents.activeQuakes));
+    record.emplace_back("Seismic / Nearest quake km", s.geoEvents.nearestQuakeKm);
+    record.emplace_back("Seismic / Nearest quake Mw", s.geoEvents.nearestQuakeMw);
+    record.emplace_back("Volcanic / Active eruptions", double(s.geoEvents.activeEruptions));
+    record.emplace_back("Volcanic / Nearest eruption km", s.geoEvents.nearestEruptionKm);
+    record.emplace_back("Volcanic / Nearest eruption VEI", s.geoEvents.nearestEruptionVei);
     record.emplace_back("Solar irradiance W/m²", s.solarIrradiance);
     record.emplace_back("Gravity m/s²", sim::length(s.gravity));
     return record;

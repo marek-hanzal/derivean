@@ -39,15 +39,7 @@
     </div>
 
     <div id="inspect-panel" class="hidden mono">
-        <div class="insp-head">
-            <span class="perf-title" style="margin-bottom: 0;">Field Inspector (I)</span>
-            <span id="insp-class" class="badge">Rock</span>
-        </div>
-        <div class="insp-mat-row">
-            <span id="insp-material" class="insp-mat">Basalt</span>
-            <span id="insp-source" class="label mono">UNDERFOOT</span>
-        </div>
-        <div id="insp-why" class="insp-why">Scanning planetary geology...</div>
+        <div class="perf-title">Field Inspector (I)</div>
         <div id="inspect-body">Sampling site...</div>
     </div>
 
@@ -108,6 +100,7 @@
                 <button id="btn-lens-4" class="chip">5 Climate Belts</button>
                 <button id="btn-lens-5" class="chip">6 Crust / Plates</button>
                 <button id="btn-lens-6" class="chip">7 Weather / Radar</button>
+                <button id="btn-lens-7" class="chip">8 Ocean / Ice</button>
             </div>
             <div id="globe-lens-hint" class="label">Biomes, snowline &amp; ocean bathymetry</div>
             <div class="globe-legend-wrap">
@@ -137,12 +130,11 @@
 
         <div id="globe-weather-card" class="globe-card">
             <div class="globe-head">
-                <span id="globe-tracker-title" class="section-label" style="margin-top: 0;">WEATHER</span>
+                <span class="section-label" style="margin-top: 0;">WEATHER OVERVIEW</span>
                 <div class="wx-filter-row">
                     <button id="btn-wx-all" class="wx-tab active">All</button>
                     <button id="btn-wx-severe" class="wx-tab">Severe</button>
                     <button id="btn-wx-precip" class="wx-tab">Precip</button>
-                    <button id="btn-wx-geo" class="wx-tab">Geology</button>
                 </div>
             </div>
             <div id="globe-wx-summary" class="wx-summary mono">Scanning global atmosphere...</div>

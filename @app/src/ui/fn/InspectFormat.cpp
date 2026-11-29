@@ -101,6 +101,14 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     const double ocSst = findNum(record, "Ocean / Sea surface temp °C").value_or(0.0);
     const double ocUpw = findNum(record, "Ocean / Upwelling m/day").value_or(0.0);
     const double ocSal = findNum(record, "Ocean / Salinity kg/m³").value_or(0.0);
+    const double ocIce = findNum(record, "Ocean / Sea ice fraction").value_or(0.0) * 100.0;
+
+    const int nQuakes = int(std::lround(findNum(record, "Seismic / Active quakes").value_or(0.0)));
+    const double nearQuakeKm = findNum(record, "Seismic / Nearest quake km").value_or(1e9);
+    const double nearQuakeMw = findNum(record, "Seismic / Nearest quake Mw").value_or(0.0);
+    const int nErupt = int(std::lround(findNum(record, "Volcanic / Active eruptions").value_or(0.0)));
+    const double nearEruptKm = findNum(record, "Volcanic / Nearest eruption km").value_or(1e9);
+    const double nearEruptVei = findNum(record, "Volcanic / Nearest eruption VEI").value_or(0.0);
 
     const double solar = findNum(record, "Solar irradiance W/m²").value_or(0.0);
     const double grav = findNum(record, "Gravity m/s²").value_or(9.81);
@@ -109,7 +117,21 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     const std::string base = findStr(record, "bedrock");
     const std::string regime = findStr(record, "Tectonic regime");
 
-    char buf[1536];
+    char geoBuf[160];
+    if (nQuakes > 0 && nErupt > 0) {
+        std::snprintf(geoBuf, sizeof(geoBuf), "Quakes: %d (M%.1f @ %.0f km) · Volc: %d (VEI %.0f @ %.0f km)",
+                      nQuakes, nearQuakeMw, nearQuakeKm, nErupt, nearEruptVei, nearEruptKm);
+    } else if (nQuakes > 0) {
+        std::snprintf(geoBuf, sizeof(geoBuf), "Quakes: %d (M%.1f @ %.0f km) · Volc: calm",
+                      nQuakes, nearQuakeMw, nearQuakeKm);
+    } else if (nErupt > 0) {
+        std::snprintf(geoBuf, sizeof(geoBuf), "Quakes: calm · Volc: %d (VEI %.0f @ %.0f km)",
+                      nErupt, nearEruptVei, nearEruptKm);
+    } else {
+        std::snprintf(geoBuf, sizeof(geoBuf), "Seismic: calm · Volcanic: calm");
+    }
+
+    char buf[1792];
     std::snprintf(buf, sizeof(buf),
                   "<span class=\"insp-sec\">TERRAIN &amp; LITHOLOGY</span><br/>"
                   "Pos: %.3f°%c %.3f°%c<br/>"
@@ -119,9 +141,10 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   "<span class=\"insp-sec\">TECTONICS &amp; PLANET</span><br/>"
                   "Regime: %s (%.1f cm/yr)<br/>"
                   "Mantle dT: %+.0f K · Magma: %.0f%%<br/>"
+                  "%s<br/>"
                   "Day: %.2f h · Gravity: %.2f m/s²<br/>"
                   "<span class=\"insp-sec\">OCEAN CIRCULATION</span><br/>"
-                  "Current: %.2f m/s · SST: %.1f°C<br/>"
+                  "Current: %.2f m/s · SST: %.1f°C · Ice: %.0f%%<br/>"
                   "Upwelling: %+.2f m/d · Salt: %.1f kg/m³<br/>"
                   "<span class=\"insp-sec\">ATMOSPHERE &amp; SKY</span><br/>"
                   "Air: %.1f°C · %.0f hPa · RH %.0f%%<br/>"
@@ -134,8 +157,9 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   digFloor, geotherm,
                   regime.c_str(), plateSpd,
                   mantleK, magma * 100.0,
+                  geoBuf,
                   dayH, grav,
-                  ocCur, ocSst,
+                  ocCur, ocSst, ocIce,
                   ocUpw, ocSal,
                   airC, pressHpa, rhPct,
                   std::hypot(wE, wS), cloudPct,

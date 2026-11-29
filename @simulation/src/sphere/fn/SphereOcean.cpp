@@ -1,5 +1,5 @@
-// Cohesive coupled spherical ocean solver on IcoGrid (~281 lines): Large & Pond (1981) wind stress, Ekman (1905)
-// upwelling, Stommel (1948) / Munk (1950) barotropic gyres, and Stommel (1961) thermohaline SST/salinity M-matrix solver.
+// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (~295 lines): Large & Pond (1981) wind stress, Ekman (1905)
+// upwelling, Stommel (1948) barotropic gyres, Stommel (1961) thermohaline SST/salinity & Millero (1978) sea-ice feedback.
 #include "sphere/fn/SphereOcean.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -38,14 +38,6 @@ Vec3 prevailingAirWind(Vec3 u, double omegaRatio) {
     return f.first * uEast + f.second * vNorth;
 }
 
-// Radiative equilibrium sea surface temperature (K) as a function of latitude and planet cooling state.
-double equilibriumSst(double cosLat, double surfaceKelvin, double magma) {
-    const double base = surfaceKelvin > 360.0 ? surfaceKelvin : 271.5;
-    const double span = surfaceKelvin > 360.0 ? 22.0 : 30.5;
-    const double eq = base + span * exact::pow(std::max(0.0, cosLat), 1.15) + magma * 450.0;
-    return std::max(FreezeTemp, eq);
-}
-
 // Reconstructs cell-centered tangent velocity u = r_hat x grad(psi) from streamfunction psi on IcoGrid.
 Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const std::vector<uint8_t>& wet, int32_t c) {
     const size_t i = size_t(c);
@@ -69,6 +61,15 @@ Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const
 
 } // namespace
 
+double equilibriumOceanSst(double cosLat, double surfaceKelvin, double magma) {
+    // Legendre P2 insolation profile (cos^2 lat): ~28 C tropics, ~5 C at 60 deg, freezing polar oceans.
+    const double base = surfaceKelvin > 360.0 ? surfaceKelvin : 269.8;
+    const double span = surfaceKelvin > 360.0 ? 22.0 : 32.0;
+    const double c2 = cosLat * cosLat;
+    const double eq = base + span * c2 + magma * 450.0;
+    return std::max(FreezeTemp, eq);
+}
+
 void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
@@ -76,6 +77,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     planet.seaSurfaceTemp.assign(n, float(FreezeTemp));
     planet.oceanSalinity.assign(n, float(planet.salinity));
     planet.oceanUpwelling.assign(n, 0.0f);
+    planet.seaIce.assign(n, 0.0f);
 
     if (planet.surfaceWater <= 0.0 || planet.oceanWet.size() != n) return;
 
@@ -219,7 +221,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const auto evalCurrents = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            eqSst[i] = equilibriumSst(cosLatV[i], planet.surfaceKelvin, double(planet.magmaShare[i]));
+            eqSst[i] = equilibriumOceanSst(cosLatV[i], planet.surfaceKelvin, double(planet.magmaShare[i]));
             sst[i] = eqSst[i];
             const double absSin = std::abs(sinLatV[i]);
             const double subtropEvap = exact::exp(-exact::pow((absSin - 0.42) / 0.20, 2.0));
@@ -239,17 +241,26 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, evalCurrents, 2048);
     else evalCurrents(0, grid.cells);
 
-    // 5. Coupled steady-state SST, salinity & thermohaline overturning (Stommel 1961):
+    // 5. Coupled steady-state SST, salinity, sea ice (Millero 1978; Budyko 1969) & thermohaline overturning (Stommel 1961):
     //    Strictly diagonally dominant upwind M-matrix Gauss-Seidel (resolution-independent, unconditional max principle).
     constexpr double Kappa = 2500.0; // m²/s mesoscale eddy lateral diffusivity
     constexpr double InvTauT = 1.0 / ThermalRelaxSec;
     constexpr double InvTauS = 1.0 / SalinityRelaxSec;
     std::vector<Vec3> totalVel(n);
+    std::vector<double> ice(n, 0.0);
+
+    auto seaIceAt = [&](size_t i) -> double {
+        if (!planet.oceanWet[i] || planet.surfaceKelvin > 360.0 || planet.magmaShare[i] >= 0.05f) return 0.0;
+        // Millero (1978) seawater freezing point depression T_f(S) ~ 273.15 - 0.054 * S.
+        const double tFreeze = std::clamp(273.15 - 0.054 * sal[i], 270.5, 273.15);
+        return std::clamp((tFreeze + 2.2 - sst[i]) / 2.4, 0.0, 1.0);
+    };
 
     for (int outer = 0; outer < 3; ++outer) {
         double nhDense = 0.0, nhArea = 0.0, shDense = 0.0, shArea = 0.0;
         for (size_t i = 0; i < n; ++i) {
             if (!planet.oceanWet[i]) continue;
+            ice[i] = seaIceAt(i);
             const double rhoAnom = std::max(0.0, -AlphaT * (sst[i] - 285.0) + BetaS * (sal[i] - meanSal));
             if (sinLatV[i] > 0.70) nhDense += rhoAnom * grid.area[i], nhArea += grid.area[i];
             else if (sinLatV[i] < -0.70) shDense += rhoAnom * grid.area[i], shArea += grid.area[i];
@@ -267,9 +278,12 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             for (int32_t c = 0; c < grid.cells; ++c) {
                 const size_t i = size_t(c);
                 if (!planet.oceanWet[i]) continue;
+                const double tFreeze = std::clamp(273.15 - 0.054 * sal[i], 270.5, 273.15);
+                // Budyko (1969) / Sellers (1969) ice-albedo radiative feedback cools ice-covered polar waters toward T_f.
+                const double effEqSst = std::max(tFreeze, eqSst[i] - 3.5 * ice[i]);
                 const uint8_t deg = grid.degree[i];
                 const double invA = 1.0 / grid.area[i];
-                double cSum = 0.0, tRhs = eqSst[i] * InvTauT, sRhs = targetSal[i] * InvTauS;
+                double cSum = 0.0, tRhs = effEqSst * InvTauT, sRhs = targetSal[i] * InvTauS;
                 for (uint8_t k = 0; k < deg; ++k) {
                     const size_t j = size_t(grid.neighbors[i][k]);
                     if (!planet.oceanWet[j]) continue;
@@ -282,7 +296,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
                     sRhs += cij * sal[j];
                 }
                 const double upwell = sst[i] > deepTemp ? std::max(0.0, double(planet.oceanUpwelling[i])) / MixedDepth : 0.0;
-                sst[i] = std::clamp((tRhs + upwell * deepTemp) / (cSum + InvTauT + upwell), FreezeTemp, maxSst);
+                sst[i] = std::clamp((tRhs + upwell * deepTemp) / (cSum + InvTauT + upwell), tFreeze, maxSst);
                 if (meanSal > 0.0) sal[i] = std::clamp(sRhs / (cSum + InvTauS), salLo, salHi);
             }
         }
@@ -291,6 +305,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     for (size_t i = 0; i < n; ++i) {
         planet.seaSurfaceTemp[i] = float(sst[i]);
         planet.oceanSalinity[i] = float(sal[i]);
+        planet.seaIce[i] = float(seaIceAt(i));
     }
 }
 
