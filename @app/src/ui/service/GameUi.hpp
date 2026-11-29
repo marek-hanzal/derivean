@@ -4,6 +4,7 @@
 #include "input/type/InputState.hpp"
 #include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
+#include "ui/fn/GlobeGeologySummary.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
 
@@ -24,9 +25,12 @@ namespace derivean::app {
 struct UiCallbacks {
     std::function<void()> onResume;
     std::function<void()> onNewWorld;
+    std::function<void(double)> onSetPlanetAgeMa;
+    std::function<void(double)> onJumpToSeasonDay;
     std::function<void(double)> onTimeJump;
     std::function<void(double)> onSetTimeRate;
     std::function<void()> onToggleMute;
+    std::function<void()> onToggleInspector;
     std::function<void()> onTogglePlain;
     std::function<void()> onTogglePerf;
     std::function<void()> onQuit;
@@ -87,9 +91,11 @@ private:
     std::array<PinPos, 16> pinPosCache_{};
     std::optional<derivean::GlobalWeatherMap> cachedWeather_;
     GlobalWeatherDigest weatherDigest_{};
+    GlobalGeologyDigest geologyDigest_{};
+    bool geologyDigestValid_{false};
     bool weatherDigestDirty_{true};
     double lastDigestSec_{-1e9};
-    int wxFilter_{0}; // 0=All, 1=Severe, 2=Precip
+    int wxFilter_{0}; // 0=All, 1=Severe, 2=Precip, 3=Geology Landmarks
     int lastLegendLens_{-1};
     std::array<derivean::sim::Vec3, 6> trackerTargets_{};
     std::array<bool, 6> trackerHasTarget_{};

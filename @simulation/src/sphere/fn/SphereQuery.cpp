@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~449 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~495 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "astronomy/fn/Place.hpp"
@@ -6,12 +6,14 @@
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "planet/constant/Scale.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRelief.hpp"
+#include "sphere/fn/SphereVolumetrics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,13 +73,13 @@ Material stratifiedRock(const SpherePlanet& planet, Basement basement, double or
 
     if (bedDepth < 165.0) {
         const double strataY = posMod(altitude + strataWarp, 54.0);
-        if (coastalCliff && strataY > 14.0 && strataY < 34.0) return Material::Chalk;
+        if (coastalCliff && strataY > 14.0 && strataY < 34.0) {
+            if (allowCaves && isKarstTunnel(planet.seed, u, altitude, depth, seaLevel)) return Material::Air;
+            return Material::Chalk;
+        }
         if (strataY < 18.0) return Material::Sandstone;
         if (strataY < 38.0) {
-            if (allowCaves && altitude > seaLevel + 4.0 && depth > 5.0) {
-                const double cave = gradientNoise3(planet.seed ^ 0xca7eULL, u.x * 180000.0, u.y * 180000.0, u.z * 180000.0 + altitude * 0.045);
-                if (cave > 0.58) return Material::Air;
-            }
+            if (allowCaves && isKarstTunnel(planet.seed, u, altitude, depth, seaLevel)) return Material::Air;
             return Material::Limestone;
         }
         return Material::Shale;
@@ -236,16 +238,39 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
             oceanConnected, localTemp, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5};
 }
 
-Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
-    if (altitude > col.ground) return Material::Air;
-    const double depth = col.ground - altitude;
-    if (depth >= col.digFloor) return Material::Peridotite;
+namespace {
+
+Material sphereSolidCore(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude,
+                         const SphereVolumetricArch* arch, bool withVolumetrics) {
+    if (withVolumetrics && arch) {
+        const int state = archVoxelState(*arch, planet.seed, u, altitude);
+        if (state > 0) return arch->material;
+        if (state < 0) return Material::Air;
+    }
+    const double ledge = (withVolumetrics && col.freshwaterLevel < col.ground + 0.1)
+        ? beddingLedgeOffset(planet.seed, col, u, altitude) : 0.0;
+    const double effectiveGround = col.ground + ledge;
+    if (altitude > effectiveGround) return Material::Air;
+    const double depth = effectiveGround - altitude;
+    if (col.ground - altitude >= col.digFloor) return Material::Peridotite;
     if (depth < col.cover) return col.surface;
     const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
                            && col.slope > 0.52 && col.cratonWeight > 0.45;
     const double caveFloor = col.oceanConnected ? col.seaLevel : -1e5;
     return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
                           col.strataWarp, u, depth, altitude, caveFloor, true, coastalCliff);
+}
+
+} // namespace
+
+Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude,
+                       bool withVolumetrics) {
+    if (withVolumetrics && col.cratonWeight >= 0.30 && col.basement != Basement::Primordial && planet.time >= 400.0 * Myr
+        && altitude >= col.ground - 16.0 && altitude <= col.ground + 36.0) {
+        const auto arch = findNearestSphereArch(planet, u, 36.0);
+        return sphereSolidCore(planet, col, u, altitude, arch ? &(*arch) : nullptr, true);
+    }
+    return sphereSolidCore(planet, col, u, altitude, nullptr, withVolumetrics);
 }
 
 Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u) {
@@ -400,9 +425,10 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.dayHours = world.planet.mantle.dayHours;
     const bool inOcean = col.oceanConnected && altitude <= world.planet.seaLevel;
     const bool inFresh = !inOcean && col.freshwaterLevel > col.ground && altitude <= col.freshwaterLevel;
-    s.material = altitude > col.ground
-        ? ((inOcean || inFresh) ? Material::Water : Material::Air)
-        : sphereSolidAt(world.planet, col, u, altitude);
+    const Material solid = sphereSolidAt(world.planet, col, u, altitude, true);
+    s.material = solid != Material::Air
+        ? solid
+        : ((inOcean || inFresh) ? Material::Water : Material::Air);
 
     s.wind = air.wind;
     s.temperature = air.temperature;
@@ -428,6 +454,13 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
 void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, Material* out) {
+    const double midX = originX + 0.5 * double(countX) * step;
+    const double midZ = originZ + 0.5 * double(countZ) * step;
+    const Vec3 midU = normalized(anchor.up * anchor.radius + anchor.east * midX + anchor.south * midZ);
+    const double blockRadius = 0.5 * std::hypot(double(countX), double(countZ)) * step + 24.0;
+    const auto arch = findNearestSphereArch(planet, midU, blockRadius);
+    const SphereVolumetricArch* archPtr = arch ? &(*arch) : nullptr;
+
     int32_t hint = -1;
     for (int z = 0; z < countZ; ++z) {
         const double lz = originZ + (double(z) + 0.5) * step;
@@ -438,7 +471,7 @@ void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
             for (int y = 0; y < countY; ++y) {
                 const double alt = originY + (double(y) + 0.5) * step;
                 out[(size_t(y) * size_t(countZ) + size_t(z)) * size_t(countX) + size_t(x)] =
-                    sphereSolidAt(planet, col, u, alt);
+                    sphereSolidCore(planet, col, u, alt, archPtr, true);
             }
         }
     }

@@ -1,4 +1,4 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (~422 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (~475 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "runtime/fn/FrameBench.hpp"
@@ -25,63 +25,80 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace {
 
-struct LoadedWorld {
-    std::unique_ptr<derivean::Game> game;
-    derivean::sim::GlobeMeshData globeMesh;
-    bool isHadean{};
-    double loadMs{};
-};
-
 struct AsyncWorldLoader {
+    struct LoadedWorld {
+        std::unique_ptr<derivean::Game> game;
+        derivean::sim::GlobeMeshData globeMesh;
+        bool isHadean{};
+        double loadMs{};
+        uint64_t seed{};
+        double ageYears{};
+    };
+
     std::mutex mu;
     std::optional<LoadedWorld> built;
-    std::atomic<bool> ready{false};
-    std::atomic<bool> loading{false};
+    std::optional<std::pair<uint64_t, double>> pending;
+    bool loading{false};
     std::thread worker;
 
     ~AsyncWorldLoader() {
         if (worker.joinable()) worker.join();
     }
 
-    void start(uint64_t seed) {
-        if (loading.load()) return;
+    void launchLocked(uint64_t seed, double ageYears) {
         if (worker.joinable()) worker.join();
-        ready.store(false);
-        loading.store(true);
-        worker = std::thread([this, seed] {
+        built.reset();
+        loading = true;
+        worker = std::thread([this, seed, ageYears] {
             derivean::nameCallingThread("derivean-load");
             const auto t0 = std::chrono::steady_clock::now();
+            std::optional<LoadedWorld> result;
             try {
                 derivean::PlanetOptions opts{};
                 opts.seed = seed;
-                opts.age = 4.6e9;
+                opts.age = std::max(0.0, ageYears);
                 auto g = std::make_unique<derivean::Game>(opts);
                 // Bake the 3D orbital globe relief mesh in parallel off the main thread so startup has zero stall.
                 derivean::sim::Workers* pool = g->nature.crew ? &*g->nature.crew : nullptr;
                 derivean::sim::GlobeMeshData mesh = derivean::sim::buildGlobeMesh(g->nature.sphere, pool);
                 const bool hadean = (g->nature.sphere.planet.surfaceWater <= 0.0) || (mesh.seaLevel < -50000.0);
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                {
-                    std::lock_guard<std::mutex> lock(mu);
-                    built = LoadedWorld{std::move(g), std::move(mesh), hadean, ms};
-                }
-                ready.store(true);
+                result = LoadedWorld{std::move(g), std::move(mesh), hadean, ms, seed, opts.age};
             } catch (const std::exception& e) {
                 std::fprintf(stderr, "[loader] Planet build failed: %s\n", e.what());
             } catch (...) {
                 std::fprintf(stderr, "[loader] Planet build failed with unknown exception\n");
             }
-            loading.store(false);
+            std::lock_guard<std::mutex> lock(mu);
+            if (result) built = std::move(result);
+            loading = false;
         });
     }
 
-    std::optional<LoadedWorld> takeIfReady() {
-        if (!ready.load()) return std::nullopt;
+    void start(uint64_t seed, double ageYears) {
         std::lock_guard<std::mutex> lock(mu);
-        ready.store(false);
+        if (loading) {
+            pending = {seed, ageYears};
+            return;
+        }
+        pending.reset();
+        launchLocked(seed, ageYears);
+    }
+
+    std::optional<LoadedWorld> takeIfReady() {
+        std::lock_guard<std::mutex> lock(mu);
+        if (loading) return std::nullopt;
+        if (pending) {
+            const auto [nextSeed, nextAge] = *pending;
+            pending.reset();
+            launchLocked(nextSeed, nextAge);
+            return std::nullopt;
+        }
+        if (!built) return std::nullopt;
         auto out = std::move(built);
         built.reset();
         return out;
@@ -95,6 +112,7 @@ int main(int argc, char** argv) {
     derivean::favourCallingThread();
 
     uint64_t worldSeed = 42;
+    double worldAgeYears = 4.6e9;
     bool smokeExit = false;
     const char* screenshotPath = nullptr;
     double jumpHours = 0.0;
@@ -105,6 +123,7 @@ int main(int argc, char** argv) {
     double startLatDeg = 0.0, startLonDeg = 0.0;
     double startEyeOffsetM = 0.0;
     bool openPerfOnStart = false;
+    bool openInspectOnStart = false;
     bool openMenuOnStart = false;
     bool openGlobeOnStart = false;
     int startGlobeLens = 0;
@@ -115,6 +134,7 @@ int main(int argc, char** argv) {
         const std::string_view arg(argv[i]);
         if (arg == "--smoke") smokeExit = true;
         else if (arg == "--seed" && i + 1 < argc) worldSeed = std::strtoull(argv[++i], nullptr, 10);
+        else if (arg == "--age-ma" && i + 1 < argc) worldAgeYears = std::max(0.0, std::strtod(argv[++i], nullptr)) * 1e6;
         else if (arg == "--screenshot" && i + 1 < argc) { screenshotPath = argv[++i]; smokeExit = true; }
         else if (arg == "--jump-hours" && i + 1 < argc) jumpHours = std::strtod(argv[++i], nullptr);
         else if (arg == "--time-rate" && i + 1 < argc) startTimeRate = std::strtod(argv[++i], nullptr);
@@ -127,6 +147,7 @@ int main(int argc, char** argv) {
         }
         else if (arg == "--eye-offset" && i + 1 < argc) startEyeOffsetM = std::strtod(argv[++i], nullptr);
         else if (arg == "--perf") openPerfOnStart = true;
+        else if (arg == "--inspect") openInspectOnStart = true;
         else if (arg == "--menu") openMenuOnStart = true;
         else if (arg == "--globe") openGlobeOnStart = true;
         else if (arg == "--lens" && i + 1 < argc) startGlobeLens = std::clamp(std::atoi(argv[++i]), 0, 6);
@@ -178,6 +199,7 @@ int main(int argc, char** argv) {
         };
     }
     input.showPerf = openPerfOnStart;
+    input.showInspector = openInspectOnStart;
     input.menuOpen = openMenuOnStart;
     input.globeOpen = openGlobeOnStart;
     input.globeView.lens = startGlobeLens;
@@ -188,13 +210,37 @@ int main(int argc, char** argv) {
     derivean::app::SimThread simThread;
     bool simFlying = false;
     derivean::sim::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
+    double lastDayOfYear = 172.0;
     AsyncWorldLoader loader;
-    loader.start(worldSeed);
+    loader.start(worldSeed, worldAgeYears);
 
     std::mt19937_64 rng(std::random_device{}());
 
     derivean::audio::AudioEngine audio;
     audio.init(!smokeExit);
+
+    auto startPlanetReload = [&](uint64_t nextSeed, double nextAgeYears) {
+        worldSeed = nextSeed;
+        worldAgeYears = std::max(0.0, nextAgeYears);
+        simThread.stop();
+        simFlying = false;
+        renderer.resetWorld();
+        audio.resetWorld();
+        input.menuOpen = false;
+        input.globeOpen = false;
+        input.digHolding = false;
+        input.queuedTimeJump = 0.0;
+        input.queuedTeleportSphere.reset();
+        input.queuedFlyToggle = false;
+        input.queuedJump = false;
+        input.queuedDig = false;
+        input.queuedPlace = false;
+        input.queuedTeleportAim = false;
+        input.lastSpaceDownSec = -1e9;
+        input.hasBasis = false;
+        SDL_SetWindowRelativeMouseMode(window, false);
+        loader.start(worldSeed, worldAgeYears);
+    };
 
     derivean::app::GameUi ui;
     derivean::app::UiCallbacks uiCb{};
@@ -202,19 +248,17 @@ int main(int argc, char** argv) {
         input.menuOpen = false;
         SDL_SetWindowRelativeMouseMode(window, true);
     };
-    uiCb.onNewWorld = [&] {
-        worldSeed = rng() & 0xFFFFFFULL;
-        simThread.stop();
-        simFlying = false;
-        renderer.resetWorld();
-        audio.resetWorld();
-        input.menuOpen = false;
-        SDL_SetWindowRelativeMouseMode(window, false);
-        loader.start(worldSeed);
+    uiCb.onNewWorld = [&] { startPlanetReload(rng() & 0xFFFFFFULL, worldAgeYears); };
+    uiCb.onSetPlanetAgeMa = [&](double ageMa) { startPlanetReload(worldSeed, ageMa * 1e6); };
+    uiCb.onJumpToSeasonDay = [&](double targetDay) {
+        double deltaDays = targetDay - lastDayOfYear;
+        if (deltaDays <= 1.0) deltaDays += 365.2422;
+        input.queuedTimeJump += deltaDays * 86400.0;
     };
     uiCb.onTimeJump = [&](double sec) { input.queuedTimeJump += sec; };
     uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
     uiCb.onToggleMute = [&] { audio.setMuted(!audio.isMuted()); };
+    uiCb.onToggleInspector = [&] { input.showInspector = !input.showInspector; };
     uiCb.onTogglePlain = [&] { input.plainShading = !input.plainShading; };
     uiCb.onTogglePerf = [&] { input.showPerf = !input.showPerf; };
     uiCb.onQuit = [&] { input.quitRequested = true; };
@@ -272,6 +316,8 @@ int main(int argc, char** argv) {
 
         if (!simThread.active()) {
             if (auto loaded = loader.takeIfReady()) {
+                worldSeed = loaded->seed;
+                worldAgeYears = loaded->ageYears;
                 bench.loadMs = loaded->loadMs;
                 renderer.setPlanetMesh(loaded->globeMesh, loaded->isHadean);
                 lastAnchorUp = loaded->game->anchor.up;
@@ -318,6 +364,7 @@ int main(int argc, char** argv) {
             if (step && step->frame) {
                 simFlying = step->flying;
                 lastAnchorUp = step->anchorUp;
+                lastDayOfYear = step->frame->dayOfYear;
                 derivean::app::syncInputBasis(input, step->frame->sphere);
 
                 // Dispatch frame N+1 onto the dedicated SimThread immediately so simulation overlaps GPU rendering of frame N.

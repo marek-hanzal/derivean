@@ -193,6 +193,10 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
         }
     }
     advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving, game.waterEnv);
+    if (game.water.ticks != game.hydroBreach.lastScourTick) {
+        game.hydroBreach.lastScourTick = game.water.ticks;
+        advanceHydraulicScour(game, frame, WaterTick);
+    }
     if (hasOcean && game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
         stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
@@ -208,6 +212,9 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
 // persistent world-space state (voxel edits, TakeEdits journal, water, sand, debris, and wave impulses; DREV-012).
 void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame& frame) {
     const sim::TangentAnchor& nextAnchor = game.anchor;
+    game.hydroBreach.scourWork.clear();
+    game.hydroBreach.lastScourTick = 0;
+    game.hydroBreach.scourCursor = 0;
     resetStream(game.stream, game.world, game.anchorEpoch);
     for (Cell key : game.visible) frame.unloaded.push_back(key);
     for (Cell key : game.view.water)

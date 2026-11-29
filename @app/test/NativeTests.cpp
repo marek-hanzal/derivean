@@ -1,6 +1,7 @@
 #include "calendar/type/Clock.hpp"
 #include "codec/fn/OpusDecode.hpp"
 #include "cubes/type/CubeBatch.hpp"
+#include "game/fn/MaterialExplain.hpp"
 #include "input/type/InputState.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "physics/fn/Acoustics.hpp"
@@ -9,6 +10,8 @@
 #include "resource/fn/Resources.hpp"
 #include "scene/fn/FrameToAcoustics.hpp"
 #include "service/AudioEngine.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "ui/fn/GlobeGeologySummary.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -317,6 +320,70 @@ void testAudioEngineSynthesis() {
     engine.destroy();
 }
 
+void testDoubleSpaceFlightAndInspector() {
+    derivean::app::InputState in{};
+    auto sendKey = [&](SDL_Keycode key, uint64_t timeMs) {
+        SDL_Event ev{};
+        ev.type = SDL_EVENT_KEY_DOWN;
+        ev.key.key = key;
+        ev.key.repeat = false;
+        ev.key.timestamp = timeMs * 1000000ULL;
+        derivean::app::handleInputEvent(in, ev, nullptr);
+    };
+
+    // Pressing F in gameplay mode must NOT toggle flight (replaced by double-Space).
+    sendKey(SDLK_F, 1000);
+    expect(!in.queuedFlyToggle, "F key does not toggle flight in gameplay mode");
+
+    // Single Space queues jump only.
+    sendKey(SDLK_SPACE, 2000);
+    expect(in.queuedJump && !in.queuedFlyToggle, "Single Space queues jump without toggling flight");
+    in.queuedJump = false;
+
+    // Second Space > 280 ms later is another jump, not flight.
+    sendKey(SDLK_SPACE, 2400);
+    expect(in.queuedJump && !in.queuedFlyToggle, "Slow second Space (>280 ms) does not toggle flight");
+    in.queuedJump = false;
+
+    // Rapid double-Space within 280 ms toggles flight and resets tap timer.
+    sendKey(SDLK_SPACE, 2550);
+    expect(in.queuedFlyToggle && !in.queuedJump, "Double-Space within 280 ms toggles flight");
+    in.queuedFlyToggle = false;
+
+    // Pressing I toggles the Geology Inspector panel.
+    expect(!in.showInspector, "Geology Inspector starts closed");
+    sendKey(SDLK_I, 3000);
+    expect(in.showInspector, "I key opens Geology Inspector");
+    sendKey(SDLK_I, 3200);
+    expect(!in.showInspector, "I key closes Geology Inspector");
+
+    // In Globe mode, F still toggles Unlit.
+    in.globeOpen = true;
+    sendKey(SDLK_F, 3500);
+    expect(in.globeView.unlit && !in.queuedFlyToggle, "F key toggles Globe Unlit without toggling flight");
+}
+
+void testGeologyLandmarksAndProvenance() {
+    const derivean::sim::SphereWorld world = derivean::sim::makeSphereWorld(42, 4.6e9, 4, 21);
+    const auto digest = derivean::app::analyzeGlobalGeology(world.planet);
+    expect(digest.seed == 42 && digest.ageMa > 4500.0, "Geology digest records seed and planet age");
+    expect(digest.oceanPct > 10.0f && digest.oceanPct < 95.0f, "Mature planet has realistic ocean share");
+    expect(!digest.landmarks.empty(), "Geology digest discovers landmarks on mature planet");
+
+    const derivean::sim::Vec3 spawnDir = derivean::sim::findSphereSpawn(world);
+    const derivean::sim::TangentAnchor anchor = derivean::sim::anchorAt(spawnDir);
+    const derivean::GeologyReport rep = derivean::explainPointGeology(world, anchor, {0.0, 100.0, 0.0});
+    expect(!rep.materialName.empty() && !rep.whyHere.empty() && !rep.bedrockName.empty(),
+           "explainPointGeology produces non-empty material provenance explanation");
+    expect(rep.planetAgeMa > 4500.0, "explainPointGeology reports planet age in Ma");
+
+    // Young Hadean world (0 Ma) reports molten/primordial explanation.
+    const derivean::sim::SphereWorld hadean = derivean::sim::makeSphereWorld(42, 0.0, 4, 21);
+    const derivean::GeologyReport hRep = derivean::explainPointGeology(hadean, anchor, {0.0, 100.0, 0.0});
+    expect(hRep.planetAgeMa < 1.0 && !hRep.whyHere.empty(),
+           "explainPointGeology works cleanly at 0 Ma Hadean age");
+}
+
 } // namespace
 
 int main() {
@@ -328,8 +395,10 @@ int main() {
     testAudioResourcesAndCodec();
     testAcousticPhysics();
     testAudioEngineSynthesis();
+    testDoubleSpaceFlightAndInspector();
+    testGeologyLandmarksAndProvenance();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (8 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (10 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

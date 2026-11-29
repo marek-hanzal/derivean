@@ -127,13 +127,63 @@ body {
     margin-bottom: 4dp;
 }
 
+/* Geology Point Inspector Panel (I) */
+#inspector-panel {
+    position: absolute;
+    right: 16dp;
+    top: 68dp;
+    width: 326dp;
+    background-color: rgba(9, 13, 20, 206);
+    border: 1dp rgba(255, 255, 255, 38);
+    border-radius: 10dp;
+    padding: 11dp 14dp;
+    display: flex;
+    flex-direction: column;
+    gap: 7dp;
+    color: #d6e6f8;
+}
+
+.insp-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.insp-mat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+}
+
+.insp-mat {
+    font-size: 15dp;
+    font-weight: 600;
+    color: #f4f8ff;
+}
+
+.insp-why {
+    font-size: 11.5dp;
+    line-height: 1.44;
+    color: #d7e8fb;
+    background-color: rgba(18, 28, 44, 175);
+    border: 1dp rgba(140, 185, 235, 34);
+    border-radius: 7dp;
+    padding: 7dp 9dp;
+}
+
+.insp-meta {
+    font-size: 11dp;
+    line-height: 1.48;
+    color: #b7cde4;
+}
+
 /* Bottom controls hint */
 #hint-bar {
     position: absolute;
     bottom: 14dp;
     left: 50%;
-    width: 690dp;
-    margin-left: -345dp;
+    width: 780dp;
+    margin-left: -390dp;
     text-align: center;
     background-color: rgba(10, 15, 22, 145);
     border: 1dp rgba(255, 255, 255, 24);
@@ -161,11 +211,11 @@ body {
     background-color: rgba(14, 20, 31, 240);
     border: 1dp rgba(255, 255, 255, 44);
     border-radius: 14dp;
-    padding: 26dp 34dp;
-    width: 440dp;
+    padding: 22dp 30dp;
+    width: 500dp;
     display: flex;
     flex-direction: column;
-    gap: 14dp;
+    gap: 11dp;
     pointer-events: auto;
 }
 
@@ -495,6 +545,13 @@ button.wx-go:hover {
 .wx-b-cyclone   { background-color: rgba(74, 128, 238, 225); color: #ffffff; }
 .wx-b-rain      { background-color: rgba(32, 186, 168, 225); color: #0c171c; }
 .wx-b-snow      { background-color: rgba(145, 206, 248, 225); color: #0d1a26; }
+.geo-b-peak     { background-color: rgba(235, 240, 248, 230); color: #121a26; }
+.geo-b-volc     { background-color: rgba(232, 74, 38, 230);   color: #ffffff; }
+.geo-b-rift     { background-color: rgba(212, 114, 42, 230);  color: #ffffff; }
+.geo-b-river    { background-color: rgba(46, 164, 226, 230);  color: #0b1622; }
+.geo-b-lake     { background-color: rgba(42, 198, 174, 230);  color: #0b1a1c; }
+.geo-b-arch     { background-color: rgba(218, 162, 72, 235);  color: #16120c; }
+.geo-b-coast    { background-color: rgba(154, 186, 214, 230); color: #101924; }
 
 /* Projected 3D Globe Weather Pins (click-through so clicking a pin teleports straight into the storm) */
 #globe-pins {
@@ -527,3 +584,10 @@ button.wx-go:hover {
 .pin-cyclone   { border-color: rgba(112, 164, 255, 225); background-color: rgba(12, 22, 46, 212); color: #dceaff; }
 .pin-rain      { border-color: rgba(54, 218, 198, 220);  background-color: rgba(10, 32, 34, 206); color: #d4fff9; }
 .pin-snow      { border-color: rgba(168, 220, 255, 225); background-color: rgba(14, 28, 42, 210); color: #e8f6ff; }
+.pin-geo-peak  { border-color: rgba(238, 244, 252, 235); background-color: rgba(24, 30, 42, 220); color: #f6faff; }
+.pin-geo-volc  { border-color: rgba(255, 102, 54, 245);  background-color: rgba(48, 16, 10, 224); color: #ffe0d2; }
+.pin-geo-rift  { border-color: rgba(236, 138, 58, 235);  background-color: rgba(42, 22, 10, 220); color: #ffe4c8; }
+.pin-geo-river { border-color: rgba(74, 188, 248, 235);  background-color: rgba(10, 28, 46, 220); color: #d8f2ff; }
+.pin-geo-lake  { border-color: rgba(62, 224, 198, 235);  background-color: rgba(10, 36, 34, 220); color: #d8fff8; }
+.pin-geo-arch  { border-color: rgba(244, 188, 92, 240);  background-color: rgba(44, 30, 12, 224); color: #fff1cf; }
+.pin-geo-coast { border-color: rgba(176, 206, 234, 230); background-color: rgba(16, 28, 40, 218); color: #e4f2ff; }
