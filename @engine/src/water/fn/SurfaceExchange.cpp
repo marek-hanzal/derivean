@@ -46,11 +46,6 @@ int takeWholeUnits(double& credit, double earned, int limit) {
     return units;
 }
 
-int poreCapacity(const MaterialInfo& soil) {
-    if (soil.matter == Matter::Gas || soil.matter == Matter::Liquid || soil.conductivity <= 0.0f) return 0;
-    return int(std::clamp(soil.porosity, 0.0f, 1.0f) * WaterUnits);
-}
-
 int infiltrate(WaterState& state, const VoxelWorld& world, Cell ground, int bulk, double seconds, double& credit) {
     const auto& soil = materialInfo(materialAt(world, ground));
     const int capacity = poreCapacity(soil);
@@ -77,6 +72,11 @@ struct WetSample {
 };
 
 } // namespace
+
+int poreCapacity(const MaterialInfo& soil) {
+    if (soil.matter == Matter::Gas || soil.matter == Matter::Liquid || soil.conductivity <= 0.0f) return 0;
+    return int(std::clamp(soil.porosity, 0.0f, 1.0f) * WaterUnits);
+}
 
 // Penman's combination of an energy and a vapour-pressure-deficit term. Absorbed shortwave
 // approximates net radiation for the small outdoor reservoir. The result is water depth in m/s.

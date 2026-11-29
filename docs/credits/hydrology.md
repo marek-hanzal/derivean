@@ -171,6 +171,13 @@ U.S. Department of Energy (1992). *DOE Fundamentals Handbook, Thermodynamics, He
 
 - **Model:** the length-to-diameter term in Darcy–Weisbach motivates the path-length resistance in `@engine/src/water/fn/Backwater.cpp`. The [voxel water contract](../simulation/voxel-water.md) records the effective coefficients and limits.
 
+Horton, R. E. (1933). The role of infiltration in the hydrologic cycle. *Transactions, American Geophysical Union* 14(1), 446–460. [DOI](https://doi.org/10.1029/TR014i001p00446)
+
+Dunne, T., Black, R. D. (1970). Partial area contributions to storm runoff in a small New England watershed. *Water Resources Research* 6(5), 1296–1311. [DOI](https://doi.org/10.1029/WR006i005p01296)
+
+- **Model:** `@engine/src/water/fn/RainPonding.cpp` partitions sky-exposed liquid rainfall into direct soil pore infiltration when rainfall rate is below saturated conductivity (`K_sat`) and unsaturated pore space remains, versus overland surface ponding whenever rainfall exceeds `K_sat` (Horton infiltration-excess) or top-voxel pores saturate (Dunne saturation-excess).
+- **Checked by:** `rainPondingAndRunoff` in `@engine/test/VoxelWater.cpp`.
+
 ## Ocean circulation
 
 ### Ekman 1905: wind-driven surface Ekman transport and upwelling

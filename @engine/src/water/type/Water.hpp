@@ -5,6 +5,7 @@
 #include "world/type/VoxelWorld.hpp"
 
 #include <functional>
+#include <optional>
 #include <unordered_set>
 
 namespace derivean {
@@ -38,6 +39,11 @@ struct WaterEnvironment {
     double solarIrradiance{300.0}; // W/m² reaching the surface
     double pressurePa{101325.0};
     std::function<double(Cell)> evaporationAt; // outdoor water depth loss in m/s at a tile's representative surface
+    double rainRateMs{};                       // standalone uniform liquid rainfall rate in m/s
+    std::function<double(Cell)> rainAt;        // optional spatially varying liquid rainfall rate in m/s
+    std::optional<Cell> rainCenter;            // focus voxel for rainfall ponding (unset = all loaded chunks)
+    int rainRadiusVoxels{64};                  // horizontal radius in voxels around rainCenter (~8 m)
+    double rainSeaLevel{-1e9};                 // m; terrain tops at or below this sea surface do not pond rain
 };
 
 struct WaterBudget {
@@ -77,6 +83,7 @@ struct WaterState {
     WaterOrigins origins;
     WaterOrigins poreOrigins;
     std::unordered_map<Cell, WaterExchangeCredit, CellHash> exchangeCredit;
+    std::unordered_map<Cell, double, CellHash> rainCredit; // fractional water unit earned by sky-open columns (x, 0, z)
     std::unordered_map<Cell, int, CellHash> poreWater; // occupied water units by porous terrain voxel
     std::unordered_set<Cell, CellHash> pendingPoreRelease;
     // What brick lookups found; addWater and dropBrick forget the keys they change. Even a const lookup

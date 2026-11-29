@@ -138,6 +138,10 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             return openWaterEvaporation(air.temperature - 273.15, air.humidity, sim::length(air.wind), solar, air.pressure);
         };
     }
+    game.waterEnv.rainRateMs = std::max(0.0, sample.precipitation * (1.0 - sample.snowShare));
+    game.waterEnv.rainCenter = cellAt(eye);
+    game.waterEnv.rainRadiusVoxels = 64;
+    game.waterEnv.rainSeaLevel = (hasOcean && column.oceanConnected) ? (sample.seaLevel + game.waves.tideHeight) : -1e9;
 }
 
 void projectWaterState(const Game& game, Frame& frame) {
