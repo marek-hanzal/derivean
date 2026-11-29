@@ -34,9 +34,10 @@ constexpr Material unpackFaceMaterial(int16_t packed) {
 }
 
 // The upper byte of the occlusion word holds the fractional geometry. A covered top rises
-// by top / 16 voxel. An exposed cover side occupies [bottom, top] / 16.
+// by top / 16 voxel. An exposed cover side occupies [bottom, top] / 16 (with top == 16 encoded as 0
+// when bottom > 0, decoded by CubeFace.slang on side faces).
 constexpr uint16_t coverFace(int bottom, int top) {
-    return uint16_t((top << 8) | (bottom << 12));
+    return uint16_t(((top & 15) << 8) | ((bottom & 15) << 12));
 }
 
 // Cuts a mask of `width` × `height` entries into rectangles of equal non-zero entries, clearing it, row by row

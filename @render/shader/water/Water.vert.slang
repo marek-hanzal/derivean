@@ -65,10 +65,15 @@ VSOut vsMain(uint vid : SV_VertexID) {
     float3 displaced = renderBase;
     float bedDepth = 0.0;
     bool ocean = faceOpenOcean(raw.zw);
+    bool isVoxelWave = (uCube.scaleAndClip.z > 0.5 && uCube.scaleAndClip.w < 0.5);
     float fade = waveDistanceFade(vertRange);
-    if (ocean) displaced.y += uWave.meta.y;
+    if (ocean && !isVoxelWave) displaced.y += uWave.meta.y;
     bool tsunami = ocean && uWave.tsunamiOrigin.z > 0.0 && vertRange < 4200.0;
-    if (uCube.scaleAndClip.z > 0.5 && (tsunami || (fade > 0.0 && (ocean || uWave.stats.w > 0.5)))) {
+    if (isVoxelWave) {
+        // Active 1/16 voxel-wave mesh already bakes tide + physical 2.5D wave heights into its vertices.
+        bedDepth = ocean ? sampleWaterBed(waterFlowTex, worldBaseXZ, uWave).x
+                         : sampleWaterCurrent(waterFlowTex, worldBaseXZ, uWave, false).w;
+    } else if (uCube.scaleAndClip.z > 0.5 && (tsunami || (fade > 0.0 && (ocean || uWave.stats.w > 0.5)))) {
         bedDepth = ocean ? sampleWaterBed(waterFlowTex, worldBaseXZ, uWave).x
                          : sampleWaterCurrent(waterFlowTex, worldBaseXZ, uWave, false).w;
         float packedDepth = faceWaterBedDepth(raw.zw);

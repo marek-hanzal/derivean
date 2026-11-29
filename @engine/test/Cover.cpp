@@ -1,3 +1,4 @@
+// Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, 80 kg Jolt physics, and voxel-wave SWE (393 lines).
 #include "game/type/Game.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "terrain/type/CoverMesh.hpp"
@@ -275,6 +276,20 @@ void lightSixteenthGrainSettling() {
                && coverShape->GetLocalBounds().GetSize().GetY() > bareShape->GetLocalBounds().GetSize().GetY() + 0.05f,
            "1/16 SurfaceCover generates an extruded Jolt terrain collider above the supporting voxel");
 
+    // Verify JoltRuntime::aim() maps rays hitting extruded 1/16..15/16 cover tops back to supporting voxel y (not Air y+1).
+    for (uint8_t steps : std::array<uint8_t, 3>{1, 8, 15}) {
+        setCover(game.world.cover, pCell, {Material::Snow, steps, 0});
+        const TerrainShape s = terrainShape(sampled, &cit->second);
+        const JPH::BodyID bid = game.physics.addTerrain(s, chunkBounds(ck).min);
+        const Position center = cellCenter(pCell);
+        game.physics.returnPlayer({center[0], center[1] + 0.65, center[2]});
+        const auto hit = game.physics.aim({0.0, -1.0, 0.0});
+        game.physics.removeBody(bid);
+        expect(hit.has_value() && hit->terrain && hit->voxel == pCell,
+               "JoltRuntime::aim maps ray hits on extruded 1/16..15/16 cover back to the supporting voxel, not Air above");
+    }
+    setCover(game.world.cover, pCell, {Material::Snow, 8, 0});
+
     Position feetPos = cellCenter(pCell);
     feetPos[1] += VoxelSize * 0.5 + 8.0 * CoverStepHeight;
     game.looseCover.stepDistance = 1.0;
@@ -290,6 +305,83 @@ void lightSixteenthGrainSettling() {
            "80 kg player stepping on 8/16 fresh snow indents footprint and strictly conserves volume into rims & grains");
 }
 
+void voxelWavePropagationAndMeshing() {
+    VoxelWaveState st;
+    st.initialized = true;
+    st.hasWater = true;
+    st.originX = -VoxelWaveGridSide / 2;
+    st.originZ = -VoxelWaveGridSide / 2;
+    st.baseY = 0;
+    st.cells.assign(size_t(VoxelWaveGridSide * VoxelWaveGridSide), VoxelWaveCell{});
+    st.scratch = st.cells;
+    for (int j = 0; j < VoxelWaveGridSide; ++j) {
+        for (int i = 0; i < VoxelWaveGridSide; ++i) {
+            auto& c = st.cells[size_t(j) * size_t(VoxelWaveGridSide) + size_t(i)];
+            c.bedY = 0.0f;
+            c.h = 1.0f;
+            // Left half marine ocean, right half freshwater river mouth (tests multi-bucket optic split).
+            c.flags = (i < VoxelWaveGridSide / 2) ? (1u | 2u | 4u) : 1u;
+        }
+    }
+    // Inject a strong 80 kg wake & steep crest at center, then verify greedy 1/16 mesh & surface query.
+    injectVoxelWaveWake(st, {-1.0, 1.0, 0.0}, {2.5, -3.0, 0.0}, 1.2, 0.8);
+    const auto sampled = sampleVoxelWaveSurface(st, -1.0, 0.0);
+    expect(sampled.has_value() && sampled->depth > 0.5 && sampled->foam > 0.05f && sampled->saline,
+           "VoxelWaveField wake injection adds momentum & foam and samples exact saline water depth");
+
+    // Add a 3D overhanging breaking "surfer" crest barrel and verify multi-bucket greedy 1/16 meshing.
+    const size_t mid = size_t(VoxelWaveGridSide / 2) * size_t(VoxelWaveGridSide) + size_t(VoxelWaveGridSide / 2);
+    st.cells[mid].h = 1.375f;
+    st.barrels.push_back({0.0f, 1.55f, 0.0f, 2.2f, 0.4f, 0.0f, 0.25f, true, true});
+    const auto mesh = meshVoxelWaveField(st);
+    expect(mesh.has_value() && !mesh->empty() && mesh->buckets.size() == 2,
+           "VoxelWaveField greedy-meshes 1/16 water surface, step risers, 3D barrels, and splits marine/fresh buckets");
+
+    // Regression: deep-ocean positive wave crest (above 2.0 m virtual floor) propagates without clamping or NaN,
+    // and dry interior cells remain strictly dry when their bed lowers (never conjuring phantom water).
+    Game game;
+    auto& gSt = game.voxelWaves;
+    gSt.initialized = true;
+    gSt.hasWater = true;
+    gSt.originX = int(std::floor(game.physics.feet()[0] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    gSt.originZ = int(std::floor(game.physics.feet()[2] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    gSt.baseY = 0;
+    gSt.cells.assign(size_t(VoxelWaveGridSide * VoxelWaveGridSide), VoxelWaveCell{});
+    gSt.scratch = gSt.cells;
+    // Left side: calm lake-at-rest over sloped bathymetry + positive deep-water wave crest; right side: dry land.
+    for (int j = 0; j < VoxelWaveGridSide; ++j) {
+        for (int i = 0; i < VoxelWaveGridSide; ++i) {
+            auto& c = gSt.cells[size_t(j) * size_t(VoxelWaveGridSide) + size_t(i)];
+            if (i < 100) {
+                const float slopeBed = -2.0f + 0.01f * float(i);
+                c.bedY = slopeBed;
+                c.h = 0.0f - slopeBed; // flat eta = 0.0 over sloped bathymetry
+                c.flags = 1u | 2u | 4u | 8u;
+            } else {
+                c.bedY = 20.0f;
+                c.h = 0.0f;
+                c.flags = 1u;
+            }
+        }
+    }
+    const size_t crestIdx = size_t(80) * size_t(VoxelWaveGridSide) + size_t(40);
+    gSt.cells[crestIdx].h += 0.8f; // +0.8 m positive crest above 2.0 m virtual floor!
+    const float hBefore = gSt.cells[crestIdx].h;
+    const size_t restIdx = size_t(80) * size_t(VoxelWaveGridSide) + size_t(85);
+    const float etaRestBefore = gSt.cells[restIdx].bedY + gSt.cells[restIdx].h;
+    // Advance 4 frames (4 * 1/30 s) and verify crest spreads, lake-at-rest holds, and dry cells stay dry.
+    for (int s = 0; s < 4; ++s) {
+        stepVoxelWaveField(game, 1.0 / 30.0, double(s) / 30.0);
+    }
+    expect(std::isfinite(gSt.cells[crestIdx].h) && gSt.cells[crestIdx].h < hBefore - 0.1f,
+           "Deep-water positive crest propagates freely by gravity above VirtualFloorDepth without NaN");
+    expect(std::abs((gSt.cells[restIdx].bedY + gSt.cells[restIdx].h) - etaRestBefore) < 0.01f,
+           "Audusse hydrostatic reconstruction preserves lake-at-rest equilibrium over sloped bathymetry");
+    const size_t dryIdx = size_t(80) * size_t(VoxelWaveGridSide) + size_t(120);
+    expect(gSt.cells[dryIdx].h == 0.0f,
+           "Dry interior cells never conjure phantom water when bedRow refreshes");
+}
+
 } // namespace
 
 void testCover() {
@@ -298,4 +390,5 @@ void testCover() {
     promotionKeepsAliasedOrigin();
     thermalCoverAndViscousLava();
     lightSixteenthGrainSettling();
+    voxelWavePropagationAndMeshing();
 }

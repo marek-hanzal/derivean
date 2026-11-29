@@ -1,4 +1,4 @@
-// Cohesive voxel & far-cube terrain fragment shader (4-cascade PCF shadows, 2-cascade cloud shadows, 12-rung altitude snowline, wet shoreline swash, procedural grain, ~322 lines).
+// Cohesive voxel & far-cube terrain fragment shader (4-cascade PCF shadows, 2-cascade cloud shadows, 12-rung altitude snowline, wet shoreline swash, procedural grain, blackbody thermal lava, 456 lines).
 import Common;
 import Atmosphere;
 import CubeFace;

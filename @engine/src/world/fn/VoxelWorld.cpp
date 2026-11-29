@@ -1,3 +1,4 @@
+// Cohesive VoxelWorld chunk storage, RLE compression, cover pruning, and edit overlay operations (267 lines).
 #include "world/type/VoxelWorld.hpp"
 
 namespace derivean {

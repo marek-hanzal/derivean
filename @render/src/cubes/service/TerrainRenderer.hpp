@@ -75,6 +75,8 @@ private:
     PaletteUniforms palette_{};
     std::array<LevelRowGpu, MaxCubeLevels> cachedTerrainRows_{};
     bool hasCachedTerrainRows_{false};
+    bool hasVoxelWaveMesh_{false};
+    std::array<double, 4> voxelWaveBounds_{}; // minX, maxX, minZ, maxZ of active 1/16 voxel wave grid
     float magmaId_{-1.0f};
     TerrainStats stats_{};
 };

@@ -1,4 +1,4 @@
-// Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (~302 lines).
+// Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (336 lines).
 #include "game/type/Player.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -160,12 +160,17 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
         && feet[1] >= *footing.water - 0.55;
     if (aboveWalkableIce) {
         move.iceFloorY = float(*footing.water);
-    } else if (footing.water && footing.ground) {
+    } else if (footing.ground) {
         const bool aboveBed = feet[1] > *footing.ground - BedDepth;
         const bool openToSea = materialAt(game.world, cellAt({feet[0], feet[1] + PlayerHeight + 0.25, feet[2]})) == Material::Air;
         if (aboveBed || openToSea) {
-            naturalDepth = std::max(0.0, *footing.water - feet[1]);
-            depth = std::max(depth, naturalDepth);
+            if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, feet[0], feet[2]); vw && vw->surfaceY > feet[1]) {
+                naturalDepth = std::max(0.0, vw->surfaceY - feet[1]);
+                depth = std::max(depth, naturalDepth);
+            } else if (footing.water) {
+                naturalDepth = std::max(0.0, *footing.water - feet[1]);
+                depth = std::max(depth, naturalDepth);
+            }
         }
     }
     if (depth > 0.0) {
@@ -222,17 +227,23 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     // eddy/maelstrom tangential swirl + gentle core suction when wading or swimming in open surface water.
     const bool aboveGround = !footing.ground || feet[1] > *footing.ground - 3.0;
     if (aboveGround && naturalDepth > 0.15 && !game.held) {
-        if (footing.overOcean) {
-            move.velocity[0] += float(footing.tsunamiVelocity.x);
-            move.velocity[2] += float(footing.tsunamiVelocity.z);
-        }
-        const auto medium = footing.overOcean ? sim::WaterMedium::Marine : sim::WaterMedium::Fresh;
-        const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, feet[0], feet[2], medium);
-        const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);
-        move.velocity[0] += float(std::clamp(flow.velX * submerge, -4.5, 4.5));
-        move.velocity[2] += float(std::clamp(flow.velZ * submerge, -4.5, 4.5));
-        if (flow.downPull > 0.05 && move.lift > 0.05f) {
-            move.velocity[1] -= float(std::clamp(flow.downPull * 0.45 * submerge, 0.0, 1.4));
+        if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, feet[0], feet[2])) {
+            const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);
+            move.velocity[0] += float(std::clamp(vw->velX * submerge, -4.5, 4.5));
+            move.velocity[2] += float(std::clamp(vw->velZ * submerge, -4.5, 4.5));
+        } else {
+            if (footing.overOcean) {
+                move.velocity[0] += float(footing.tsunamiVelocity.x);
+                move.velocity[2] += float(footing.tsunamiVelocity.z);
+            }
+            const auto medium = footing.overOcean ? sim::WaterMedium::Marine : sim::WaterMedium::Fresh;
+            const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, feet[0], feet[2], medium);
+            const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);
+            move.velocity[0] += float(std::clamp(flow.velX * submerge, -4.5, 4.5));
+            move.velocity[2] += float(std::clamp(flow.velZ * submerge, -4.5, 4.5));
+            if (flow.downPull > 0.05 && move.lift > 0.05f) {
+                move.velocity[1] -= float(std::clamp(flow.downPull * 0.45 * submerge, 0.0, 1.4));
+            }
         }
     }
 

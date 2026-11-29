@@ -155,6 +155,15 @@ O'Brien, M. P. (1931). Estuary tidal prisms related to entrance areas. *Civil En
 - **Model:** the outflow keeps a mouth open where it moves more sand than the waves lay in it.
 - **Used in:** `Mouth.cpp:19` (held); `docs/handoff/coast.md:23`, `:44`, `:135`.
 
+### Audusse et al. 2004; Kurganov and Petrova 2007; Saint-Venant 1871: conservative shallow-water voxel waves
+Barré de Saint-Venant, A. J. C. (1871). Théorie du mouvement non-permanent des eaux, avec application aux crues des rivières et à l'introduction des marées dans leur lit. *Comptes Rendus de l'Académie des Sciences* 73, 147–154.
+
+Audusse, E., Bouchut, F., Bristeau, M.-O., Klein, R., Perthame, B. (2004). A fast and stable well-balanced scheme with hydrostatic reconstruction for shallow water flows. *SIAM Journal on Scientific Computing* 25(6), 2050–2065. doi:10.1137/S1064827503431090
+
+Kurganov, A., Petrova, G. (2007). A second-order well-balanced positivity preserving central-upwind scheme for the Saint-Venant system. *Communications in Mathematical Sciences* 5(1), 133–160. doi:10.4310/CMS.2007.v5.n1.a6
+- **Model:** Audusse et al. (2004) well-balanced hydrostatic reconstruction (`z* = max(bL, bR)` and exact `0.5·g·(h⁺² − h⁻²)` bed-slope balance) with Local Lax–Friedrichs / Rusanov wetting-drying fluxes for near-player 2.5D shallow-water wave propagation, river-to-sea currents, and obstacle reflection on a `0.25 m × 1/16` voxel-wave grid, coupled with McCowan (1894) breaking crests and Shields (1936) `1/16` bed-load erosion/deposition.
+- **Used in:** `@engine/src/water/fn/VoxelWaveField.cpp`, `@simulation/src/sphere/fn/SphereQuery.cpp` (Leopold & Maddock 1953 river depth).
+
 ### Moody and Troutman 2002; Leopold and Maddock 1953: the channel a stream keeps
 Moody, J. A., Troutman, B. M. (2002). Characterization of the spatial variability of channel morphology. *Earth Surface Processes and Landforms* 27(12), 1251–1266. doi:10.1002/esp.403
 

@@ -1,6 +1,6 @@
 // Cohesive worker-thread terrain column generator: samples spherical strata, applies persisted
 // edits & volcanic contact alteration, compresses chunks, and pre-meshes with per-voxel thermal
-// encoding for molten columns (~260 lines).
+// encoding for molten columns (288 lines).
 #include "terrain/type/Column.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
@@ -129,12 +129,14 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
             break;
         }
     }
-    if (!hasMolten) return meshFaces(padded, area);
+    const bool primordialWorld = planet.surfaceKelvin > 500.0;
+    if (!hasMolten && !primordialWorld) return meshFaces(padded, area);
 
     const double bulkK = std::clamp(planet.surfaceKelvin, 1320.0, 1780.0);
     // Precompute continuous primordial exposure & melt once per (x, z) column for seamless crust/magma shorelines.
     std::array<double, ChunkSide * ChunkSide> colExposure{};
     std::array<uint8_t, ChunkSide * ChunkSide> colPrimordial{};
+    bool anyPrimordialCol = false;
     {
         int32_t hint = -1;
         for (int lz = 0; lz < ChunkSide; ++lz) {
@@ -144,10 +146,13 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
                 const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
                 const sim::SphereTerrainColumn c = sim::sampleSphereTerrain(planet, u, &hint);
                 colExposure[size_t(lz * ChunkSide + lx)] = c.primordialExposure;
-                colPrimordial[size_t(lz * ChunkSide + lx)] = c.primordialMeltFraction > 0.35 ? 1 : 0;
+                const bool p = c.primordialMeltFraction > 0.35;
+                colPrimordial[size_t(lz * ChunkSide + lx)] = p ? 1 : 0;
+                if (p) anyPrimordialCol = true;
             }
         }
     }
+    if (!hasMolten && !anyPrimordialCol) return meshFaces(padded, area);
     ChunkThermal thermal;
     for (int y = area.min.y; y < area.max.y; ++y) {
         for (int z = area.min.z; z < area.max.z; ++z) {

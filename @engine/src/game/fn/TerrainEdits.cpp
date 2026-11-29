@@ -82,6 +82,14 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
         const Cell ck = chunkOf(center);
         game.dirtyColliders.insert(ck);
         if (!game.dirtyTerrain.contains(ck) && game.world.chunks.contains(ck)) game.view.queue.push_back(ck);
+        const Cell local = center - ck * ChunkSide;
+        for (const Cell d : std::array<Cell, 4>{{{-1, 0, 0}, {1, 0, 0}, {0, 0, -1}, {0, 0, 1}}}) {
+            if ((d.x < 0 && local.x == 0) || (d.x > 0 && local.x == ChunkSide - 1) ||
+                (d.z < 0 && local.z == 0) || (d.z > 0 && local.z == ChunkSide - 1)) {
+                const Cell nb = ck + d;
+                if (!game.dirtyTerrain.contains(nb) && game.world.chunks.contains(nb)) game.view.queue.push_back(nb);
+            }
+        }
         frame.impacts.push_back({{cx, cy, cz}, centerCover.material, 0.35f, ImpactKind::Dig});
         return;
     }

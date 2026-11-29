@@ -5,7 +5,7 @@ Part of [Credits](../credits.md); the entry format is explained there. Erosion b
 ### Shields 1936: the critical shear stress of a grain
 Shields, A. (1936). *Anwendung der Ähnlichkeitsmechanik und der Turbulenzforschung auf die Geschiebebewegung*. Mitteilungen der Preußischen Versuchsanstalt für Wasserbau und Schiffbau, Heft 26, Berlin. English translation by W. P. Ott and J. C. van Uchelen, U.S. Soil Conservation Service (1936).
 - **Model:** a grain moves once the dimensionless bed shear exceeds a critical value (0.045 used); the largest stone a stream moves on a bed of a given fall.
-- **Used in:** `@simulation/src/ground/constant/Ground.hpp:24`; held in `.out/coast/mirror/src/coast/fn/Mouth.cpp:42`; `docs/simulation.md:44`.
+- **Used in:** `@simulation/src/ground/constant/Ground.hpp:24`, `@engine/src/water/fn/VoxelWaveField.cpp`, `@simulation/src/water/fn/WaterFlow.cpp`, `@simulation/src/sphere/fn/SphereErosion.cpp`; held in `.out/coast/mirror/src/coast/fn/Mouth.cpp:42`; `docs/simulation.md:44`.
 - **Note:** the value 0.045 is a common reading of Shields' curve for gravel; which later fit it comes from is not stated ([gaps](../credits.md#gaps)).
 
 ### Hack 1957: stream length against drainage area

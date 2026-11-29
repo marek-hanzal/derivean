@@ -45,8 +45,9 @@ std::optional<RayHit> JoltRuntime::aim(Position direction) const {
         const int minY = int(std::round(double(box.mMin.GetY()) / double(VoxelSize)));
         const int minZ = int(std::round(double(box.mMin.GetZ()) / double(VoxelSize)));
         const int maxX = std::max(minX, int(std::round(double(box.mMax.GetX()) / double(VoxelSize))) - 1);
-        // Extruded 1/16 SurfaceCover colliders span [y, y + 1 + steps/16] voxels; map fractional top back to support y.
-        const int maxY = std::max(minY, int(std::ceil(double(box.mMax.GetY()) / double(VoxelSize) - 0.02)) - 1);
+        // Extruded 1/16 SurfaceCover colliders span [y, y + 1 + steps/16] voxels; map both integer
+        // boxes [y, y + h] and fractional cover tops (steps in 1..15) cleanly back to supporting y.
+        const int maxY = std::max(minY, int(std::floor(double(box.mMax.GetY()) / double(VoxelSize) + 0.02)) - 1);
         const int maxZ = std::max(minZ, int(std::round(double(box.mMax.GetZ()) / double(VoxelSize))) - 1);
         voxel.x = std::clamp(voxel.x, minX, maxX);
         voxel.y = std::clamp(voxel.y, minY, maxY);

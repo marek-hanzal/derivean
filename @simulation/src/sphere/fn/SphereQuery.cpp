@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~730 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (759 lines).
 #include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"

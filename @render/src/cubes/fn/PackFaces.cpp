@@ -1,3 +1,4 @@
+// Cohesive face packer, anchor-shift int16 overflow guard, and watertight LOD inner-cap / outer-skirt builder (358 lines).
 #include "cubes/type/CubeBatch.hpp"
 
 #include <algorithm>
@@ -40,6 +41,9 @@ void packEngineFaces(const derivean::FaceMesh& src, int level, std::array<int32_
         const int32_t plane = int32_t(src[at + 2]) + homeCubes[axis];
         const int32_t lowU = int32_t(src[at + 3]) + homeCubes[(axis + 1) % 3];
         const int32_t lowV = int32_t(src[at + 4]) + homeCubes[(axis + 2) % 3];
+        if (plane < -32000 || plane > 32000 || lowU < -32000 || lowU > 32000 || lowV < -32000 || lowV > 32000) {
+            continue; // Cull out-of-range faces so int16 packing never wraps modulo 65536 when flying high.
+        }
         const uint32_t sizeU = uint32_t(std::max<int16_t>(0, src[at + 5]));
         const uint32_t sizeV = uint32_t(std::max<int16_t>(0, src[at + 6]));
         const uint32_t matAndThermal = uint16_t(src[at + 7]);

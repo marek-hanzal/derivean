@@ -1,4 +1,4 @@
-// Cohesive surface optics for ocean, inland, freshwater-ice and voxel water (406 lines).
+// Cohesive surface optics for ocean, inland, freshwater-ice and 1/16 voxel-wave water (419 lines).
 import Common;
 import Atmosphere;
 import CubeFace;
@@ -150,14 +150,15 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
 
     bool ocean = faceOpenOcean(i.faceZW);
     bool sheet = lvl != 0u;
-    float4 localBed = sheet ? sampleWaterBed(waterFlowTex, worldPosAbs.xz, uWave) : float4(0.0);
-    float4 current = sheet ? sampleWaterCurrent(waterFlowTex, worldPosAbs.xz, uWave, ocean) : float4(0.0);
-    float4 inland = sheet && !ocean ? sampleInlandWater(waterFlowTex, worldPosAbs.xz, uWave) : float4(0.0);
+    float voxelFoam = sheet ? 0.0 : faceWaterFoam(i.faceZW);
+    float4 localBed = sampleWaterBed(waterFlowTex, worldPosAbs.xz, uWave);
+    float4 current = sampleWaterCurrent(waterFlowTex, worldPosAbs.xz, uWave, ocean);
+    float4 inland = !ocean ? sampleInlandWater(waterFlowTex, worldPosAbs.xz, uWave) : float4(0.0);
     float2 waterFlowVel = current.xy;
     float coverage = ocean ? current.z : inland.x;
     float column = current.w / max(coverage, 0.01);
     if (ocean) column += worldPosAbs.y - (uWave.meta.w + uWave.meta.y);
-    float depthTrust = smoothstep(0.30, 0.86, coverage);
+    float depthTrust = sheet ? smoothstep(0.30, 0.86, coverage) : 0.0;
     float depth = lerp(screenDepth, max(column, 0.0), depthTrust);
     float fetchMeters = inland.y / max(inland.x, 0.01);
 
@@ -169,11 +170,13 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         float freezePoint = saline ? -1.91 : 0.0;
         float farTempC = uWave.freshAbsorption.w - 0.0065 * (worldPosAbs.y - uWave.absorption.w);
         float farIce = smoothstep(freezePoint - 0.15, freezePoint - 3.6, farTempC);
-        if (sheet) {
+        if (sheet || uCube.scaleAndClip.z > 0.5) {
+            // Use spatially resolved WaterFlowGrid ice cover on both level-1+ sheets and level-0 voxel-wave rivers.
             float gridIce = saturate(inland.w / max(inland.x, 0.01));
-            freshIce = lerp(farIce, gridIce, depthTrust);
+            float trust = smoothstep(0.30, 0.86, coverage);
+            freshIce = lerp(farIce, gridIce, trust);
         } else {
-            // Calm shallow voxel puddles skim-freeze directly with local air temperature.
+            // Calm shallow sub-voxel puddles skim-freeze directly with local air temperature.
             freshIce = smoothstep(freezePoint - 0.2, freezePoint - 4.0, farTempC);
         }
     }
@@ -202,7 +205,14 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         float2 rain = rainRippleSlope(worldPosAbs.xz, uWave.meta.x, uWave.stats.z, range, foot) * openFrac;
         float2 slope = wave.slope * openFrac + ripple + rain;
         normal = normalize(float3(-slope.x, 1.0, -slope.y));
-        aeration = ocean ? wave.foam : max(current.z * 0.70, inland.z * 0.82) * openFrac;
+        aeration = ocean ? max(wave.foam, voxelFoam) : max(max(current.z * 0.70, inland.z * 0.82), voxelFoam) * openFrac;
+    } else if (!sheet) {
+        // Tilt vertical 1/16 voxel-wave riser normals slightly upward so 7.8 mm steps read crisply
+        // without flashing 1px white grazing-angle Fresnel aliasing sparks.
+        if (abs(i.geomNormal.y) < 0.5) {
+            normal = normalize(lerp(i.geomNormal, float3(0.0, 1.0, 0.0), 0.38));
+        }
+        if (voxelFoam > 0.01) aeration = max(aeration, voxelFoam);
     }
 
     // Integrate a small angular footprint across the critical-angle boundary.

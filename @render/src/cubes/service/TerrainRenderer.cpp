@@ -1,4 +1,4 @@
-// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and Gerstner water renderer (655 lines).
+// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and voxel-wave/Gerstner water renderer (728 lines).
 #include "cubes/service/TerrainRenderer.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -72,9 +72,9 @@ bool TerrainRenderer::init(GpuContext& gpu) {
         }
     }
 
-    // Initialize level 0 (0.125 m voxels) + levels 1..14 (0.25 m .. 2048 m far cubes).
+    // Initialize level 0 (0.125 m terrain voxels; 0.25 m x 0.125 m 1/16 voxel waves) + levels 1..14 far cubes.
     terrainBatches_[0].init(0, derivean::VoxelSize, derivean::VoxelSize);
-    waterBatches_[0].init(0, derivean::VoxelSize, derivean::VoxelSize);
+    waterBatches_[0].init(0, derivean::VoxelWaveCellEdge, derivean::VoxelWaveYEdge);
     for (int lvl = 1; lvl < int(MaxCubeLevels); ++lvl) {
         const int clamped = std::min(lvl, derivean::CoarsestCubes);
         terrainBatches_[lvl].init(lvl, derivean::edgeOf(clamped), derivean::yEdgeOf(clamped));
@@ -194,6 +194,7 @@ void TerrainRenderer::resetWorld(SDL_GPUDevice* device) {
     voxelWater_.clear();
     farChunkLevel_.clear();
     hasCachedTerrainRows_ = false;
+    hasVoxelWaveMesh_ = false;
 }
 
 void TerrainRenderer::destroy(SDL_GPUDevice* device) {
@@ -289,6 +290,36 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         }
     }
 
+    // 1b. Active near-player 1/16 voxel-wave mesh (`waterBatches_[0]` — replaces flat WaterSheet inside its bounds).
+    constexpr uint64_t kVoxelWaveKey = 0x5741564500000001ULL;
+    if (frame.voxelWaveMesh && !frame.voxelWaveMesh->empty()) {
+        const auto& vm = *frame.voxelWaveMesh;
+        auto& wb0 = waterBatches_[0];
+        const auto anchor = wb0.anchorCubes();
+        const std::array<int32_t, 3> relHome = {
+            vm.homeCells.x - anchor[0],
+            vm.homeCells.y - anchor[1],
+            vm.homeCells.z - anchor[2],
+        };
+        std::vector<PackedFace> packed;
+        for (const auto& bucket : vm.buckets) {
+            if (bucket.faces.empty()) continue;
+            packEngineFaces(bucket.faces, 0, relHome, 0, packed, bucket.openOcean, bucket.saline);
+        }
+        if (!packed.empty()) {
+            wb0.setPackedChunk(kVoxelWaveKey, packed, {vm.homeCells.x, vm.homeCells.y, vm.homeCells.z});
+            hasVoxelWaveMesh_ = true;
+            voxelWaveBounds_ = {vm.minX, vm.maxX, vm.minZ, vm.maxZ};
+        } else {
+            // Player is far vertically from water (int16 culled): hand back seamlessly to level 1+ WaterSheets.
+            wb0.removeChunk(kVoxelWaveKey);
+            hasVoxelWaveMesh_ = false;
+        }
+    } else {
+        waterBatches_[0].removeChunk(kVoxelWaveKey);
+        hasVoxelWaveMesh_ = false;
+    }
+
     // 2. Far-cube LOD chunks (levels 1..14) + ocean/lake standing water sheets.
     for (const auto& fc : frame.cubes.added) {
         if (fc.level < 1 || fc.level >= int(MaxCubeLevels)) continue;
@@ -355,9 +386,9 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
     stats_.waterFaces = 0;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
         terrainBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
-        if (lvl >= 1) waterBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
+        waterBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
         stats_.terrainFaces += terrainBatches_[lvl].liveFaceCount();
-        if (lvl >= 1) stats_.waterFaces += waterBatches_[lvl].liveFaceCount();
+        stats_.waterFaces += waterBatches_[lvl].liveFaceCount();
     }
     for (const auto& [k, vw] : voxelWater_) stats_.waterFaces += vw.faceCount;
 }
@@ -388,8 +419,9 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
 
     // Default every level to Nowhere (+1e9..-1e9) so unsettled levels never bleed through near terrain!
     for (uint32_t i = 0; i < MaxCubeLevels; ++i) {
-        const float edge = float(terrainBatches_[i].edge());
-        const float yEdge = float(terrainBatches_[i].yEdge());
+        const auto& refBatch = isWater ? waterBatches_[i] : terrainBatches_[i];
+        const float edge = float(refBatch.edge());
+        const float yEdge = float(refBatch.yEdge());
         outRows[i].ownMinAndEdge = glm::vec4(float(kHuge), float(kHuge), float(kHuge), edge);
         outRows[i].ownMaxAndPad = glm::vec4(float(-kHuge), float(-kHuge), float(-kHuge), 0.0f);
         outRows[i].innerMinAndZero = glm::vec4(float(kHuge), float(kHuge), float(kHuge), 0.0f);
@@ -404,7 +436,12 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
     std::vector<DrawnLevel> drawn;
     drawn.reserve(MaxCubeLevels);
 
-    if (frame.voxelBox) {
+    if (isWater && hasVoxelWaveMesh_) {
+        // Active 1/16 voxel-wave grid owns the near domain; clip level 1+ WaterSheets cleanly at its inset border.
+        Box2 wb{voxelWaveBounds_[0] + 0.5, voxelWaveBounds_[1] - 0.5,
+                voxelWaveBounds_[2] + 0.5, voxelWaveBounds_[3] - 0.5};
+        if (wb.valid()) drawn.push_back({0, derivean::VoxelWaveCellEdge, wb});
+    } else if (frame.voxelBox) {
         Box2 b{frame.voxelBox->min[0], frame.voxelBox->max[0], frame.voxelBox->min[2], frame.voxelBox->max[2]};
         if (b.valid()) drawn.push_back({0, derivean::VoxelSize, b});
     }
@@ -444,7 +481,8 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
         row.ownMaxAndPad.x = oMax.x;
         row.ownMaxAndPad.y = oMax.y;
         row.ownMaxAndPad.z = oMax.z;
-        row.ownMaxAndPad.w = 0.0f;
+        // 4 cm overlap lip on the 1/16 voxel-wave water perimeter closes sub-voxel height quantization hairlines.
+        row.ownMaxAndPad.w = (isWater && d.level == 0) ? 0.04f : 0.0f;
 
         if (prev.valid()) {
             const glm::vec3 iMin = toRowMin(prev);
@@ -456,8 +494,8 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
             row.innerMaxAndYEdge.y = iMax.y;
             row.innerMaxAndYEdge.z = iMax.z;
         }
-        // Standing ocean/lake WaterSheets begin at level 1, so level 0 voxelBox must not punch a dry hole in them.
-        if (!isWater || d.level > 0) {
+        // Standing ocean/lake WaterSheets begin at level 1 unless the 1/16 voxel-wave grid owns level 0.
+        if (!isWater || hasVoxelWaveMesh_ || d.level > 0) {
             prev = d.own;
         }
     }
@@ -637,13 +675,33 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
             float(vw.origin[1] - cam.renderOrigin[1]),
             float(vw.origin[2] - cam.renderOrigin[2]),
             elapsedSec);
-        cu.scaleAndClip = glm::vec4(kWaterUnitEdge, kWaterUnitEdge, 0.0f, 0.0f);
+        cu.scaleAndClip = glm::vec4(kWaterUnitEdge, kWaterUnitEdge, 0.0f, -1.0f);
         SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
         SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
         SDL_GPUBuffer* buf = vw.buf;
         SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
         SDL_DrawGPUPrimitives(pass, vw.faceCount * 6u, 1, 0, 0);
         ++stats_.drawCalls;
+    }
+
+    // 1b. Active near-player 1/16 voxel-wave batch (`waterBatches_[0]`, 1 single draw call, zero shader wave cheat).
+    {
+        const auto& batch0 = waterBatches_[0];
+        if (batch0.buffer() && batch0.activeFaceLimit() > 0) {
+            const auto anc = batch0.anchorCubes();
+            cu.anchorAndTime = glm::vec4(
+                float(double(anc[0]) * batch0.edge() - cam.renderOrigin[0]),
+                float(double(anc[1]) * batch0.yEdge() - cam.renderOrigin[1]),
+                float(double(anc[2]) * batch0.edge() - cam.renderOrigin[2]),
+                elapsedSec);
+            cu.scaleAndClip = glm::vec4(float(batch0.edge()), float(batch0.yEdge()), 1.0f, 0.0f);
+            SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
+            SDL_GPUBuffer* buf = batch0.buffer();
+            SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
+            SDL_DrawGPUPrimitives(pass, batch0.activeFaceLimit() * 6u, 1, 0, 0);
+            ++stats_.drawCalls;
+        }
     }
 
     // 2. Far-cube ocean & inland lake WaterSheets (levels 1..14).

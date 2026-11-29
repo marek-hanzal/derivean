@@ -1,5 +1,5 @@
 // Cohesive real-time SDL3 lock-free audio engine, triple-buffered snapshot exchange, and physical
-// storm/thunder/splash/foley scheduler (~690 lines). Kept in one owner so main-thread event scheduling
+// storm/thunder/splash/foley scheduler (726 lines). Kept in one owner so main-thread event scheduling
 // and real-time audio-thread DSP callback invariants stay auditable side-by-side.
 #include "service/AudioEngine.hpp"
 

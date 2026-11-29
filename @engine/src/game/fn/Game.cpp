@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~808 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (861 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -161,7 +161,11 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
             const double fallSpeed = (body.prevLo[1] - lo[1]) / FixedStep;
             if (fallSpeed > 2.2) {
                 const Position base{(lo[0] + hi[0]) * 0.5, lo[1], (lo[2] + hi[2]) * 0.5};
-                const Cell under = cellAt({base[0], base[1] - 0.05, base[2]});
+                Cell under = cellAt({base[0], base[1] - 0.05, base[2]});
+                if (known(game.world, chunkOf(under)) && materialAt(game.world, under) == Material::Air) {
+                    // Extruded 7/16..15/16 cover colliders elevate debris above the supporting voxel top.
+                    under = under - Cell{0, 1, 0};
+                }
                 if (known(game.world, chunkOf(under)) && materialAt(game.world, under) != Material::Air) {
                     disturbCoverByDebris(game, base, double(body.mass), fallSpeed);
                 }
@@ -174,6 +178,9 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
             const Position& pos = hit->contact;
             game.splashedBodies.insert(bodyKey);
             emitWaveImpulse(game, pos, hit->energy, sim::WaveImpulseKind::Splash);
+            injectVoxelWaveWake(game.voxelWaves, pos, game.physics.bodyVelocity(body.id).first,
+                                std::clamp(std::cbrt(double(body.mass)) * 0.25, 0.5, 2.2),
+                                std::clamp(hit->energy * 0.002, 0.35, 1.5));
             for (int f = 0; f < 10 && game.water.foam.size() < 384; ++f) {
                 const double ang = double(f) * 0.62831853;
                 const double spd = 1.1 + 0.35 * double(f % 3);
@@ -188,6 +195,7 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
         }
     }
     advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving, game.waterEnv);
+    stepVoxelWaveField(game, FixedStep, calendarAtStep);
     if (game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
         if (hasOcean) {
@@ -347,6 +355,7 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     game.sand.deposited = savedSandDeposited;
     game.sand.escaped = savedSandEscaped;
     game.viscousLava = ViscousLavaState{};
+    game.voxelWaves = VoxelWaveState{};
     game.world.thermal.clear();
     std::erase_if(game.stashedSand, [&](const StashedSandGrain& g) {
         if (!withinLocalProjection(nextAnchor, g.ecefPos)) return false;
@@ -544,9 +553,15 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
     }
     frame.streamingMs += millisecondsSince(start);
 
-    frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
-    frame.overOcean = !inRoofedCave && footing.overOcean;
-    frame.overMarinePool = frame.waterLevel.has_value() && !frame.overOcean && footing.column.marinePool;
+    if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, frame.eye[0], frame.eye[2]); vw && !inRoofedCave) {
+        frame.waterLevel = vw->surfaceY;
+        frame.overOcean = vw->openOcean;
+        frame.overMarinePool = !vw->openOcean && vw->saline;
+    } else {
+        frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
+        frame.overOcean = !inRoofedCave && footing.overOcean;
+        frame.overMarinePool = frame.waterLevel.has_value() && !frame.overOcean && footing.column.marinePool;
+    }
     frame.siteReady = frame.localReady = frame.regionReady = true;
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();
     frame.pendingCubes = game.cubes.missing;
@@ -800,9 +815,26 @@ Frame advance(Game& game, const Command& command) {
     frame.particleOrigin = {pAnchor.x * double(VoxelSize), pAnchor.y * double(VoxelSize), pAnchor.z * double(VoxelSize)};
     projectWaterParticles(frame.particles, game.water, view, frame.particleOrigin);
     projectSand(frame.particles, game.sand, view, frame.particleOrigin);
+    frame.voxelWaveMesh = meshVoxelWaveField(game.voxelWaves);
     frame.water = game.water.budget;
     frame.waterDepth = waterDepth(game.water, {frame.eye[0], frame.eye[1] - (PlayerEyeHeight - 0.035), frame.eye[2]});
     frame.eyeWaterDepth = waterDepth(game.water, frame.eye);
+    const bool standingOnFrozenLake = frame.waterLevel.has_value() && !frame.overOcean
+        && frame.waves.freshwaterIceThicknessM >= 0.10
+        && (frame.eye[1] - PlayerEyeHeight) >= *frame.waterLevel - 0.55;
+    if (frame.waterLevel.has_value() && !standingOnFrozenLake) {
+        if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, frame.eye[0], frame.eye[2])) {
+            const double feetY = frame.eye[1] - (PlayerEyeHeight - 0.035);
+            if (vw->surfaceY > feetY) {
+                const float d = float(vw->surfaceY - feetY);
+                frame.waterDepth = frame.waterDepth ? std::max(*frame.waterDepth, d) : d;
+            }
+            if (vw->surfaceY > frame.eye[1]) {
+                const float ed = float(vw->surfaceY - frame.eye[1]);
+                frame.eyeWaterDepth = frame.eyeWaterDepth ? std::max(*frame.eyeWaterDepth, ed) : ed;
+            }
+        }
+    }
     for (const auto& body : game.bodies)
         frame.debris.push_back({body.id.GetIndexAndSequenceNumber(), game.physics.pose(body.id)});
     frame.flying = game.flying;

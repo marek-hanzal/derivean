@@ -84,7 +84,8 @@ public UnpackedFace unpackFace(uint4 f, uint cornerIdx) {
     // Thin terrain cover uses the high byte of the source face's occlusion word (PackFaces.cpp).
     uint cover = (f.w >> 18u) & 255u;
     if (cover != 0u) {
-        float top = float(cover & 15u) / 16.0;
+        uint rawTop = cover & 15u;
+        float top = float((axis != 1u && rawTop == 0u) ? 16u : rawTop) / 16.0;
         if (axis == 1u) {
             corner.y += top;
             middle.y += top;
@@ -128,4 +129,9 @@ public uint faceThermal(uint2 faceZW) { return (faceZW.y >> 26u) & 63u; }
 public float faceWaterBedDepth(uint2 faceZW) {
     uint code = faceThermal(faceZW);
     return code == 0u ? -1.0 : float(code - 1u);
+}
+// On level-0 1/16 voxel-wave faces, bits 26..31 carry advected surface foam aeration [0..1].
+public float faceWaterFoam(uint2 faceZW) {
+    uint code = faceThermal(faceZW);
+    return code == 0u ? 0.0 : saturate(float(code - 1u) / 62.0);
 }

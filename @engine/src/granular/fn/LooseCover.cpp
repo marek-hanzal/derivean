@@ -1,6 +1,6 @@
 // Cohesive 1/16 height-step deformable cover dynamics: 80 kg player foot pressure & impact
 // footprints with lateral rim conservation, falling debris cratering, Bagnold (1941) aeolian
-// threshold entrainment, and local angle-of-repose slumping (~340 lines).
+// threshold entrainment, and local angle-of-repose slumping (404 lines).
 #include "granular/type/LooseCover.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/TerrainCover.hpp"

@@ -1,4 +1,4 @@
-// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (~305 lines).
+// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (370 lines).
 #pragma once
 
 #include "astronomy/constant/Sky.hpp"
@@ -10,6 +10,7 @@
 #include "particles/type/Particles.hpp"
 #include "physics/service/JoltRuntime.hpp"
 #include "voxel/type/Mesh.hpp"
+#include "water/type/VoxelWaveField.hpp"
 #include "water/type/Water.hpp"
 #include "water/type/WaveState.hpp"
 
@@ -351,6 +352,7 @@ struct Frame {
     SphereFrame sphere;
     CelestialFrame celestial;
     WaveFrame waves;
+    std::optional<VoxelWaveMesh> voxelWaveMesh;
     std::optional<WaterFlowProjection> waterFlow;
     StormFrame storm;
     GeodynamicFrame geodynamics;

@@ -1,0 +1,856 @@
+// Cohesive near-player 1/16 voxel-wave hydrodynamic solver: rolling 40x40 m 2.5D conservative
+// shallow-water equations (Saint-Venant 1871; Audusse et al. 2004 hydrostatic reconstruction;
+// Kurganov & Petrova 2007), 3D overhanging breaking "surfer" wave barrels (McCowan 1894),
+// 1/16 foam micro-cubes, river-to-sea currents, 80 kg player & debris wakes, Shields (1936)
+// 1/16 bed erosion & sediment deposition, and multi-bucket greedy 1/16 meshing (~853 lines).
+#include "water/type/VoxelWaveField.hpp"
+#include "game/type/Game.hpp"
+#include "game/type/WorldProjection.hpp"
+#include "physics/constant/Gravity.hpp"
+#include "sphere/fn/Tsunami.hpp"
+#include "water/fn/Waves.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace derivean {
+namespace {
+
+constexpr int N = VoxelWaveGridSide;
+constexpr int SpongeCells = 4;
+constexpr double WaveStepDt = 1.0 / 30.0;       // 30 Hz hydrodynamic step (5 substeps of 1/150 s)
+constexpr int WaveSubsteps = 5;
+constexpr double VirtualFloorDepth = 2.0;       // Airy rest-layer depth over deep ocean/lakes (leaves +2.5 m crest headroom)
+constexpr double MaxFluxDepth = 4.5;            // CFL depth ceiling: (5.5 + sqrt(9.81*4.5)) * (1/150) / 0.25 = 0.324 < 0.45
+constexpr double MaxFlowSpeed = 5.5;            // m/s CFL-safe velocity clamp
+constexpr double DryEps = 0.004;                // m minimum active film depth (~half a 1/16 step)
+constexpr size_t MaxBarrels = 256;
+constexpr uint8_t FlagValid = 1u;
+constexpr uint8_t FlagOcean = 2u;
+constexpr uint8_t FlagSaline = 4u;
+constexpr uint8_t FlagDeepFloor = 8u;           // bedY clamped to static virtual Airy floor (meanSurfaceY - VirtualFloorDepth)
+
+inline size_t idxOf(int i, int j) { return size_t(j) * size_t(N) + size_t(i); }
+
+inline double cellWorldX(const VoxelWaveState& st, int i) {
+    return (double(st.originX + i) + 0.5) * VoxelWaveCellEdge;
+}
+inline double cellWorldZ(const VoxelWaveState& st, int j) {
+    return (double(st.originZ + j) + 0.5) * VoxelWaveCellEdge;
+}
+
+inline int bucketIndex(uint8_t flags) {
+    if (flags & FlagOcean) return 0;
+    return (flags & FlagSaline) ? 2 : 1;
+}
+
+inline void dirtyCoverChunkAndBorders(Game& game, std::unordered_set<Cell, CellHash>& dirtyCover, Cell bedCell) {
+    const Cell ck = chunkOf(bedCell);
+    dirtyCover.insert(ck);
+    game.dirtyColliders.insert(ck);
+    const Cell local = bedCell - ck * ChunkSide;
+    for (const Cell d : std::array<Cell, 4>{{{-1, 0, 0}, {1, 0, 0}, {0, 0, -1}, {0, 0, 1}}}) {
+        if ((d.x < 0 && local.x == 0) || (d.x > 0 && local.x == ChunkSide - 1) ||
+            (d.z < 0 && local.z == 0) || (d.z > 0 && local.z == ChunkSide - 1)) {
+            dirtyCover.insert(ck + d);
+        }
+    }
+}
+
+// Samples one 0.125 m sub-voxel column upward from below `fallbackGround` so bridges, piers, and
+// overhanging cliffs with >= 0.5 m clearance above the bed are ignored while ground-anchored dikes are kept.
+double sampleSubVoxelBed(const Game& game, int vx, int vz, int baseVy, double fallbackGround) {
+    if (!known(game.world, chunkOf({vx, baseVy, vz}))) return fallbackGround;
+    const int loY = baseVy - 12;
+    const int hiY = baseVy + 12;
+    bool seenSolid = false;
+    double topSolid = double(loY) * double(VoxelSize);
+    int airRun = 0;
+    for (int y = loY; y <= hiY; ++y) {
+        const Cell c{vx, y, vz};
+        if (!known(game.world, chunkOf(c))) {
+            if (seenSolid) break;
+            continue;
+        }
+        const Material m = materialAt(game.world, c);
+        if (m != Material::Air && m != Material::Water) {
+            const SurfaceCover cov = coverAt(game.world.cover, c);
+            topSolid = double(y + 1) * double(VoxelSize) + double(cov.steps) * CoverStepHeight;
+            seenSolid = true;
+            airRun = 0;
+        } else if (seenSolid) {
+            // Stop once open air rises >= 0.5 m (4 voxels) above the continuous ground surface.
+            if (++airRun >= 4) break;
+        }
+    }
+    return seenSolid ? topSolid : double(loY) * double(VoxelSize);
+}
+
+// Samples all 2x2 sub-voxels covered by a 0.25 m wave cell `(wx, wz)` so 1-voxel-wide player dikes
+// and 1-voxel-wide dug canals both couple immediately to the 1/16 wave field.
+double sampleBedElevation(const Game& game, double wx, double wz, double fallbackGround) {
+    const int baseVx = int(std::floor((wx - 0.5 * VoxelWaveCellEdge) / double(VoxelSize) + 1e-6));
+    const int baseVz = int(std::floor((wz - 0.5 * VoxelWaveCellEdge) / double(VoxelSize) + 1e-6));
+    const int baseVy = int(std::floor(fallbackGround / double(VoxelSize)));
+    if (!known(game.world, chunkOf({baseVx, baseVy, baseVz}))) return fallbackGround;
+
+    double hi = -1e30, lo = 1e30, sum = 0.0;
+    for (int dz = 0; dz < 2; ++dz) {
+        for (int dx = 0; dx < 2; ++dx) {
+            const double h = sampleSubVoxelBed(game, baseVx + dx, baseVz + dz, baseVy, fallbackGround);
+            hi = std::max(hi, h);
+            lo = std::min(lo, h);
+            sum += h;
+        }
+    }
+    if (hi > fallbackGround + 0.08) return hi; // 1-voxel-wide dike/wall blocks water cleanly
+    if (lo < fallbackGround - 0.08) return lo; // 1-voxel-wide dug canal drains water cleanly
+    return sum * 0.25;
+}
+
+struct BoundaryForcing {
+    double bedY{};
+    double meanSurfaceY{-1e6};
+    double surfaceY{-1e6};
+    double velX{};
+    double velZ{};
+    bool openOcean{};
+    bool saline{};
+    bool wet{};
+};
+
+BoundaryForcing sampleBoundaryForcing(const Game& game, double wx, double wz, double calendarSeconds, int32_t& hint) {
+    BoundaryForcing out{};
+    const sim::SpherePlanet& planet = game.nature.sphere.planet;
+    const sim::Vec3 dir = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * wx + game.anchor.south * wz);
+    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, dir, &hint);
+    out.bedY = sampleBedElevation(game, wx, wz, col.ground);
+
+    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
+    if (hasOcean && col.oceanConnected) {
+        const double meanSea = planet.seaLevel + game.waves.tideHeight;
+        const double bedDepth = std::max(0.0, meanSea - out.bedY);
+        // Match Water.vert.slang (foot = 0.0) so outer voxel-wave boundary matches level 1+ WaterSheet elevation.
+        const sim::WaveSample ws = sim::sampleWaveField(game.waves, wx, wz, bedDepth, true, 0.0, &game.waterFlow);
+        const auto tsunami = sim::sampleTsunami(game.nature.sphere, dir, bedDepth, calendarSeconds);
+        const double eta = planet.seaLevel + ws.height + tsunami.height;
+        if (eta > out.bedY + DryEps) {
+            out.meanSurfaceY = meanSea;
+            out.surfaceY = eta;
+            out.openOcean = true;
+            out.saline = true;
+            out.wet = true;
+            const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, wx, wz, sim::WaterMedium::Marine);
+            const sim::Vec3 tsVel = sim::ecefVectorToLocal(game.anchor, tsunami.velocity);
+            // Linear shallow-layer orbital surge velocity u = (c / h_eff) * eta_wave using the static Airy layer depth.
+            const double effDepth = std::clamp(bedDepth, 0.35, VirtualFloorDepth);
+            const double celerity = std::sqrt(double(Gravity) * effDepth);
+            const double waveAnomaly = ws.height - game.waves.tideHeight;
+            const double orbScale = std::clamp(waveAnomaly / effDepth, -0.45, 0.45);
+            double waveDirX = 0.0, waveDirZ = 0.0;
+            for (const auto& c : game.waves.components) {
+                waveDirX += c.dirX * c.amplitude;
+                waveDirZ += c.dirZ * c.amplitude;
+            }
+            const double wLen = std::hypot(waveDirX, waveDirZ);
+            if (wLen > 1e-4) {
+                out.velX += (waveDirX / wLen) * celerity * orbScale * 0.45;
+                out.velZ += (waveDirZ / wLen) * celerity * orbScale * 0.45;
+            }
+            if (flow.valid) {
+                out.velX += flow.velX;
+                out.velZ += flow.velZ;
+            }
+            out.velX += tsVel.x;
+            out.velZ += tsVel.z;
+        }
+    }
+
+    // River / inland lake forcing (plus river-to-sea mouth jet discharge into coastal water!).
+    if (col.freshwaterLevel > out.bedY + DryEps) {
+        const sim::WaterFlowSample fresh = sim::sampleWaterFlow(game.waterFlow, wx, wz, sim::WaterMedium::Fresh);
+        if (!out.wet || col.freshwaterLevel > out.surfaceY) {
+            out.meanSurfaceY = col.freshwaterLevel;
+            out.surfaceY = col.freshwaterLevel;
+            out.openOcean = false;
+            out.saline = col.marinePool;
+            out.wet = true;
+            if (fresh.valid) {
+                out.velX = fresh.velX;
+                out.velZ = fresh.velZ;
+            }
+        } else if (fresh.valid) {
+            // River mouth pouring directly into sea: inject outward river momentum into the coastal zone!
+            out.velX += fresh.velX * 0.75;
+            out.velZ += fresh.velZ * 0.75;
+        }
+    }
+    return out;
+}
+
+// Shields (1936) critical flow speed (m/s) for mobilizing 1/16 loose bed layers in shallow flow.
+double shieldsCriticalSpeedMs(Material m) {
+    switch (m) {
+        case Material::Snow:
+        case Material::VolcanicAsh: return 0.55;
+        case Material::Silt:        return 0.70;
+        case Material::Sand:        return 0.95;
+        case Material::Soil:
+        case Material::Clay:        return 1.35;
+        case Material::Gravel:      return 2.10;
+        default:                    return 1e9;
+    }
+}
+
+void initCellFromForcing(VoxelWaveCell& c, const BoundaryForcing& f) {
+    const bool deepFloor = f.wet && (f.bedY < f.meanSurfaceY - VirtualFloorDepth);
+    const double effBedY = deepFloor ? (f.meanSurfaceY - VirtualFloorDepth) : f.bedY;
+    c.bedY = float(effBedY);
+    c.flags = FlagValid | (f.openOcean ? FlagOcean : 0) | (f.saline ? FlagSaline : 0)
+            | (deepFloor ? FlagDeepFloor : 0);
+    if (f.wet) {
+        const double depth = std::clamp(f.surfaceY - effBedY, 0.0, MaxFluxDepth);
+        c.h = float(depth);
+        c.hu = float(depth * std::clamp(f.velX, -MaxFlowSpeed, MaxFlowSpeed));
+        c.hv = float(depth * std::clamp(f.velZ, -MaxFlowSpeed, MaxFlowSpeed));
+    }
+}
+
+void scrollOrInitGrid(Game& game, double calendarSeconds) {
+    auto& st = game.voxelWaves;
+    const Position feet = game.physics.feet();
+    const int targetOriginX = int(std::floor(feet[0] / VoxelWaveCellEdge)) - N / 2;
+    const int targetOriginZ = int(std::floor(feet[2] / VoxelWaveCellEdge)) - N / 2;
+
+    if (!st.initialized || st.cells.size() != size_t(N * N)) {
+        st.cells.assign(size_t(N * N), VoxelWaveCell{});
+        st.scratch.assign(size_t(N * N), VoxelWaveCell{});
+        st.barrels.clear();
+        st.originX = targetOriginX;
+        st.originZ = targetOriginZ;
+        st.baseY = int(std::floor(feet[1] / VoxelWaveYEdge));
+        int32_t hint = -1;
+        bool anyWet = false;
+        for (int j = 0; j < N; ++j) {
+            const double wz = cellWorldZ(st, j);
+            for (int i = 0; i < N; ++i) {
+                const double wx = cellWorldX(st, i);
+                const BoundaryForcing f = sampleBoundaryForcing(game, wx, wz, calendarSeconds, hint);
+                VoxelWaveCell& c = st.cells[idxOf(i, j)];
+                initCellFromForcing(c, f);
+                if (f.wet) anyWet = true;
+            }
+        }
+        st.hasWater = anyWet;
+        st.initialized = true;
+        return;
+    }
+
+    // Scroll rolling window when player moves >= 8 cells (2 m) off center.
+    const int dx = targetOriginX - st.originX;
+    const int dz = targetOriginZ - st.originZ;
+    if (std::abs(dx) < 8 && std::abs(dz) < 8) return;
+
+    std::fill(st.scratch.begin(), st.scratch.end(), VoxelWaveCell{});
+    int32_t hint = -1;
+    st.originX = targetOriginX;
+    st.originZ = targetOriginZ;
+    st.baseY = int(std::floor(feet[1] / VoxelWaveYEdge));
+    for (int j = 0; j < N; ++j) {
+        const int oldJ = j + dz;
+        const double wz = cellWorldZ(st, j);
+        for (int i = 0; i < N; ++i) {
+            const int oldI = i + dx;
+            if (oldI >= 0 && oldI < N && oldJ >= 0 && oldJ < N) {
+                st.scratch[idxOf(i, j)] = st.cells[idxOf(oldI, oldJ)];
+            } else {
+                const double wx = cellWorldX(st, i);
+                const BoundaryForcing f = sampleBoundaryForcing(game, wx, wz, calendarSeconds, hint);
+                initCellFromForcing(st.scratch[idxOf(i, j)], f);
+            }
+        }
+    }
+    st.cells.swap(st.scratch);
+}
+
+// Single conservative 2.5D shallow-water substep with Audusse et al. (2004) well-balanced hydrostatic
+// reconstruction, Kurganov & Petrova (2007) Rusanov fluxes, wetting/drying, and Manning drag.
+void stepShallowWaterSubstep(VoxelWaveState& st, float subDt) {
+    const float g = float(Gravity);
+    const float invDx = float(1.0 / VoxelWaveCellEdge);
+    const float halfDtInvDx = 0.5f * subDt * invDx;
+    auto& src = st.cells;
+    auto& dst = st.scratch;
+
+    for (int j = 1; j < N - 1; ++j) {
+        for (int i = 1; i < N - 1; ++i) {
+            const size_t k = idxOf(i, j);
+            const VoxelWaveCell& c = src[k];
+            const VoxelWaveCell& xm = src[k - 1];
+            const VoxelWaveCell& xp = src[k + 1];
+            const VoxelWaveCell& zm = src[k - size_t(N)];
+            const VoxelWaveCell& zp = src[k + size_t(N)];
+
+            // Early-out dry interior cells surrounded by dry neighbors.
+            if (c.h <= 0.0f && xm.h <= 0.0f && xp.h <= 0.0f && zm.h <= 0.0f && zp.h <= 0.0f) {
+                dst[k] = c;
+                continue;
+            }
+
+            const auto velOf = [](const VoxelWaveCell& cell) -> std::pair<float, float> {
+                if (cell.h <= float(DryEps)) return {0.0f, 0.0f};
+                const float invH = 1.0f / cell.h;
+                return {std::clamp(cell.hu * invH, -float(MaxFlowSpeed), float(MaxFlowSpeed)),
+                        std::clamp(cell.hv * invH, -float(MaxFlowSpeed), float(MaxFlowSpeed))};
+            };
+
+            const auto [uC, vC] = velOf(c);
+            const auto [uXm, vXm] = velOf(xm);
+            const auto [uXp, vXp] = velOf(xp);
+            const auto [uZm, vZm] = velOf(zm);
+            const auto [uZp, vZp] = velOf(zp);
+
+            // Well-balanced hydrostatic surface elevations η = bedY + h for breaking-slope diagnostics.
+            const float etaC = c.bedY + c.h;
+            const auto wallEta = [&](const VoxelWaveCell& nb) {
+                return nb.h > float(DryEps) ? (nb.bedY + nb.h) : std::max(nb.bedY, etaC);
+            };
+            const float etaXm = (c.h > float(DryEps)) ? wallEta(xm) : (xm.h > float(DryEps) ? xm.bedY + xm.h : c.bedY);
+            const float etaXp = (c.h > float(DryEps)) ? wallEta(xp) : (xp.h > float(DryEps) ? xp.bedY + xp.h : c.bedY);
+            const float etaZm = (c.h > float(DryEps)) ? wallEta(zm) : (zm.h > float(DryEps) ? zm.bedY + zm.h : c.bedY);
+            const float etaZp = (c.h > float(DryEps)) ? wallEta(zp) : (zp.h > float(DryEps) ? zp.bedY + zp.h : c.bedY);
+
+            // Audusse et al. (2004) hydrostatic reconstruction + Rusanov intercell fluxes.
+            const auto flux1D = [&](float hL, float uL, float vL, float bL,
+                                    float hR, float uR, float vR, float bR,
+                                    float& hLsOut, float& hRsOut,
+                                    float& fH, float& fHu, float& fHv) {
+                const float zStar = std::max(bL, bR);
+                const float hLs = std::min(std::max(0.0f, bL + hL - zStar), float(MaxFluxDepth));
+                const float hRs = std::min(std::max(0.0f, bR + hR - zStar), float(MaxFluxDepth));
+                hLsOut = hLs;
+                hRsOut = hRs;
+                if (hLs <= 0.0f && hRs <= 0.0f) { fH = fHu = fHv = 0.0f; return; }
+                const float aMax = std::max(std::abs(uL) + std::sqrt(g * hLs), std::abs(uR) + std::sqrt(g * hRs));
+                const float qL = hLs * uL, qR = hRs * uR;
+                fH = 0.5f * (qL + qR) - 0.5f * aMax * (hRs - hLs);
+                fHu = 0.5f * (qL * uL + 0.5f * g * hLs * hLs + qR * uR + 0.5f * g * hRs * hRs) - 0.5f * aMax * (qR - qL);
+                fHv = 0.5f * (qL * vL + qR * vR) - 0.5f * aMax * (hRs * vR - hLs * vL);
+            };
+
+            float hXM_L, hXM_R, hXP_L, hXP_R, hZM_L, hZM_R, hZP_L, hZP_R;
+            float fHxM, fHuXM, fHvXM, fHxP, fHuXP, fHvXP;
+            float fHzM, fHvZM, fHuZM, fHzP, fHvZP, fHuZP;
+            flux1D(xm.h, uXm, vXm, xm.bedY, c.h, uC, vC, c.bedY, hXM_L, hXM_R, fHxM, fHuXM, fHvXM);
+            flux1D(c.h, uC, vC, c.bedY, xp.h, uXp, vXp, xp.bedY, hXP_L, hXP_R, fHxP, fHuXP, fHvXP);
+            flux1D(zm.h, vZm, uZm, zm.bedY, c.h, vC, uC, c.bedY, hZM_L, hZM_R, fHzM, fHvZM, fHuZM);
+            flux1D(c.h, vC, uC, c.bedY, zp.h, vZp, uZp, zp.bedY, hZP_L, hZP_R, fHzP, fHvZP, fHuZP);
+            (void)hXM_L; (void)hXP_R; (void)hZM_L; (void)hZP_R;
+
+            float hNew = c.h - subDt * invDx * ((fHxP - fHxM) + (fHzP - fHzM));
+            float huNew = c.hu - subDt * invDx * ((fHuXP - fHuXM) + (fHuZP - fHuZM));
+            float hvNew = c.hv - subDt * invDx * ((fHvXP - fHvXM) + (fHvZP - fHvZM));
+
+            // Exact well-balanced Audusse (2004) bed-slope source term (lake-at-rest = 0 to machine precision).
+            huNew += halfDtInvDx * g * (hXP_L * hXP_L - hXM_R * hXM_R);
+            hvNew += halfDtInvDx * g * (hZP_L * hZP_L - hZM_R * hZM_R);
+
+            VoxelWaveCell out = c;
+            if (!std::isfinite(hNew) || !std::isfinite(huNew) || !std::isfinite(hvNew) || hNew <= float(DryEps)) {
+                out.h = 0.0f;
+                out.hu = 0.0f;
+                out.hv = 0.0f;
+                out.foam = std::max(0.0f, c.foam - subDt * 0.35f);
+            } else {
+                hNew = std::min(hNew, float(MaxFluxDepth));
+                // Implicit Manning bottom friction (n = 0.025) for stability on shallow swash sheets.
+                const float invH = 1.0f / hNew;
+                float uN = std::clamp(huNew * invH, -float(MaxFlowSpeed), float(MaxFlowSpeed));
+                float vN = std::clamp(hvNew * invH, -float(MaxFlowSpeed), float(MaxFlowSpeed));
+                const float spd = std::hypot(uN, vN);
+                const float fric = 1.0f / (1.0f + subDt * g * 0.000625f * spd / std::pow(std::max(hNew, 0.05f), 1.333f));
+                uN *= fric;
+                vN *= fric;
+                out.h = hNew;
+                out.hu = hNew * uN;
+                out.hv = hNew * vN;
+
+                // Upwind advection of foam & suspended sediment + wave-breaking foam production.
+                const float ux = uN * subDt * invDx;
+                const float vz = vN * subDt * invDx;
+                const float fSrcX = ux >= 0.0f ? xm.foam : xp.foam;
+                const float fSrcZ = vz >= 0.0f ? zm.foam : zp.foam;
+                const float sSrcX = ux >= 0.0f ? xm.sediment : xp.sediment;
+                const float sSrcZ = vz >= 0.0f ? zm.sediment : zp.sediment;
+                float foamN = c.foam - std::abs(ux) * (c.foam - fSrcX) - std::abs(vz) * (c.foam - fSrcZ);
+                float sedN = c.sediment - std::abs(ux) * (c.sediment - sSrcX) - std::abs(vz) * (c.sediment - sSrcZ);
+
+                const float gradEta = std::hypot(etaXp - etaXm, etaZp - etaZm) * (0.5f * invDx);
+                const float celerity = std::sqrt(g * std::max(hNew, 0.08f));
+                const float froude = spd / std::max(celerity, 0.25f);
+                // McCowan (1894) breaking / bore roller aeration & 3D overhanging "surfer" crest barrel launch!
+                const bool breaking = (gradEta > 0.42f && hNew > 0.14f) || (froude > 0.85f && gradEta > 0.24f);
+                if (breaking) {
+                    foamN = std::min(1.0f, foamN + subDt * (1.8f * gradEta + 0.6f * froude));
+                    if (st.barrels.size() < MaxBarrels && hNew > 0.28f && spd > 1.1f) {
+                        const float peel = std::min(0.18f, hNew * 0.22f);
+                        out.h -= peel;
+                        out.hu = out.h * uN;
+                        out.hv = out.h * vN;
+                        st.barrels.push_back({
+                            float(cellWorldX(st, i)),
+                            c.bedY + out.h + 0.06f,
+                            float(cellWorldZ(st, j)),
+                            uN * 1.35f,
+                            0.65f,
+                            vN * 1.35f,
+                            peel,
+                            (out.flags & FlagOcean) != 0,
+                            (out.flags & FlagSaline) != 0,
+                        });
+                    }
+                }
+                out.foam = std::clamp(foamN * std::exp(-subDt * 0.18f), 0.0f, 1.0f);
+                out.sediment = std::clamp(sedN, 0.0f, 4.0f);
+
+                // Inherit ocean/saline flags when water floods a previously dry beach cell.
+                if (c.h <= float(DryEps)) {
+                    const uint8_t donorFlags = (xm.h > xp.h && xm.h > zm.h && xm.h > zp.h) ? xm.flags
+                                             : (xp.h > zm.h && xp.h > zp.h) ? xp.flags
+                                             : (zm.h > zp.h) ? zm.flags : zp.flags;
+                    out.flags = (out.flags & (FlagValid | FlagDeepFloor)) | (donorFlags & (FlagOcean | FlagSaline));
+                }
+            }
+            dst[k] = out;
+        }
+    }
+
+    // Copy untouched outer border ring before swapping.
+    for (int i = 0; i < N; ++i) {
+        dst[idxOf(i, 0)] = src[idxOf(i, 0)];
+        dst[idxOf(i, N - 1)] = src[idxOf(i, N - 1)];
+        dst[idxOf(0, i)] = src[idxOf(0, i)];
+        dst[idxOf(N - 1, i)] = src[idxOf(N - 1, i)];
+    }
+    st.cells.swap(st.scratch);
+
+    // Advance continuous ballistic 3D overhanging wave barrels & re-deposit conserved volume on splashdown!
+    size_t write = 0;
+    for (size_t bIdx = 0; bIdx < st.barrels.size(); ++bIdx) {
+        VoxelWaveBarrel b = st.barrels[bIdx];
+        b.vy -= g * subDt;
+        b.x += b.vx * subDt;
+        b.y += b.vy * subDt;
+        b.z += b.vz * subDt;
+        const int ni = int(std::floor(double(b.x) / VoxelWaveCellEdge)) - st.originX;
+        const int nj = int(std::floor(double(b.z) / VoxelWaveCellEdge)) - st.originZ;
+        if (ni < 1 || ni >= N - 1 || nj < 1 || nj >= N - 1) continue; // left active 40x40 m window
+        VoxelWaveCell& target = st.cells[idxOf(ni, nj)];
+        const float surfY = target.bedY + target.h;
+        if (b.y <= surfY + 0.02f) {
+            target.h = std::min(float(MaxFluxDepth), target.h + b.height);
+            target.hu += b.height * b.vx * 0.7f;
+            target.hv += b.height * b.vz * 0.7f;
+            target.foam = std::min(1.0f, target.foam + 0.65f);
+            if (target.h > float(DryEps) && !(target.flags & (FlagOcean | FlagSaline))) {
+                target.flags |= (b.openOcean ? FlagOcean : 0) | (b.saline ? FlagSaline : 0);
+            }
+            continue;
+        }
+        st.barrels[write++] = b;
+    }
+    st.barrels.resize(write);
+}
+
+} // namespace
+
+void injectVoxelWaveWake(VoxelWaveState& state, Position pos, Position vel, double radiusM, double impulseScale) {
+    if (!state.initialized || !state.hasWater || state.cells.size() != size_t(N * N)) return;
+    const int ci = int(std::floor(pos[0] / VoxelWaveCellEdge)) - state.originX;
+    const int cj = int(std::floor(pos[2] / VoxelWaveCellEdge)) - state.originZ;
+    const int rad = std::clamp(int(std::ceil(radiusM / VoxelWaveCellEdge)), 1, 5);
+    for (int dj = -rad; dj <= rad; ++dj) {
+        const int j = cj + dj;
+        if (j <= 1 || j >= N - 2) continue;
+        for (int di = -rad; di <= rad; ++di) {
+            const int i = ci + di;
+            if (i <= 1 || i >= N - 2) continue;
+            const double dist = std::hypot(double(di), double(dj)) * VoxelWaveCellEdge;
+            if (dist > radiusM) continue;
+            VoxelWaveCell& c = state.cells[idxOf(i, j)];
+            if (c.h <= float(DryEps)) continue;
+            const float w = float((1.0 - dist / std::max(radiusM, 0.1)) * impulseScale);
+            const float dirX = dist > 1e-3 ? float((double(di) * VoxelWaveCellEdge) / dist) : 0.0f;
+            const float dirZ = dist > 1e-3 ? float((double(dj) * VoxelWaveCellEdge) / dist) : 0.0f;
+            const float splash = std::clamp(float(std::abs(vel[1])) * 0.35f, 0.0f, 2.5f);
+            c.hu += c.h * (float(vel[0]) * 0.45f + dirX * splash) * w;
+            c.hv += c.h * (float(vel[2]) * 0.45f + dirZ * splash) * w;
+            c.foam = std::min(1.0f, c.foam + w * (0.25f + 0.15f * splash));
+        }
+    }
+}
+
+void stepVoxelWaveField(Game& game, double dt, double calendarSeconds) {
+    auto& st = game.voxelWaves;
+    const sim::SpherePlanet& planet = game.nature.sphere.planet;
+    if (planet.surfaceWater <= 0.0 && game.water.bricks.empty()) {
+        st.hasWater = false;
+        st.barrels.clear();
+        return;
+    }
+
+    st.accumulator += std::clamp(dt, 0.0, 0.1);
+    if (st.accumulator < WaveStepDt) return;
+    st.accumulator = std::fmod(st.accumulator, WaveStepDt);
+    ++st.stepCount;
+
+    scrollOrInitGrid(game, calendarSeconds);
+
+    // 1. Refresh perimeter sponge boundary & rotating interior bed rows (picks up player digs/dikes).
+    int32_t hint = -1;
+    bool anyWet = !st.barrels.empty();
+    const int bedRow = int(st.stepCount % uint64_t(N));
+    for (int j = 0; j < N; ++j) {
+        const double wz = cellWorldZ(st, j);
+        const bool jSponge = j < SpongeCells || j >= N - SpongeCells;
+        for (int i = 0; i < N; ++i) {
+            const bool iSponge = i < SpongeCells || i >= N - SpongeCells;
+            VoxelWaveCell& c = st.cells[idxOf(i, j)];
+            if (jSponge || iSponge) {
+                const double wx = cellWorldX(st, i);
+                const BoundaryForcing f = sampleBoundaryForcing(game, wx, wz, calendarSeconds, hint);
+                const bool deepFloor = f.wet && (f.bedY < f.meanSurfaceY - VirtualFloorDepth);
+                const double effBedY = deepFloor ? (f.meanSurfaceY - VirtualFloorDepth) : f.bedY;
+                c.bedY = float(effBedY);
+                c.flags = FlagValid | (f.openOcean ? FlagOcean : 0) | (f.saline ? FlagSaline : 0)
+                        | (deepFloor ? FlagDeepFloor : 0);
+                const int edgeDist = std::min({i, N - 1 - i, j, N - 1 - j});
+                const float alpha = edgeDist == 0 ? 1.0f : (edgeDist == 1 ? 0.90f : (edgeDist == 2 ? 0.65f : 0.30f));
+                const float targetH = f.wet ? float(std::clamp(f.surfaceY - effBedY, 0.0, MaxFluxDepth)) : 0.0f;
+                const float targetHu = targetH * float(std::clamp(f.velX, -MaxFlowSpeed, MaxFlowSpeed));
+                const float targetHv = targetH * float(std::clamp(f.velZ, -MaxFlowSpeed, MaxFlowSpeed));
+                c.h = std::lerp(c.h, targetH, alpha);
+                c.hu = std::lerp(c.hu, targetHu, alpha);
+                c.hv = std::lerp(c.hv, targetHv, alpha);
+            } else if (j == bedRow && !(c.flags & FlagDeepFloor)) {
+                const double wx = cellWorldX(st, i);
+                const float newBed = float(sampleBedElevation(game, wx, wz, double(c.bedY)));
+                if (std::abs(newBed - c.bedY) > 1e-4f) {
+                    if (c.h > float(DryEps)) {
+                        // Conserve existing water surface elevation when the wet seabed rises or lowers.
+                        const float oldEta = c.bedY + c.h;
+                        c.bedY = newBed;
+                        c.h = std::clamp(oldEta - newBed, 0.0f, float(MaxFluxDepth));
+                    } else {
+                        // Dry cells stay dry until real SWE fluxes flood them (never conjure water in dry digs!).
+                        c.bedY = newBed;
+                        c.h = 0.0f;
+                    }
+                }
+            }
+            if (c.h > float(DryEps)) anyWet = true;
+        }
+    }
+    st.hasWater = anyWet;
+    if (!anyWet) return;
+
+    // 2. Inject 80 kg player wake when wading or swimming in active voxel water.
+    const Position feet = game.physics.feet();
+    const Position pVel = game.physics.velocity();
+    const double pSpd = std::hypot(pVel[0], pVel[1], pVel[2]);
+    if (!game.flying && pSpd > 0.35) {
+        injectVoxelWaveWake(st, feet, pVel, 0.75, 0.35);
+    }
+
+    // 3. Advance CFL-safe 150 Hz shallow-water + continuous 3D breaking-barrel substeps.
+    const float subDt = float(WaveStepDt / double(WaveSubsteps));
+    for (int s = 0; s < WaveSubsteps; ++s) {
+        stepShallowWaterSubstep(st, subDt);
+    }
+
+    // 4. Spawn 1/16 micro-cube foam spray particles on plunging barrels & energetic surf +
+    //    Shields (1936) 1/16 bed erosion & sediment re-deposition (32 cells/step budget).
+    for (const VoxelWaveBarrel& b : st.barrels) {
+        if (game.water.foam.size() >= 384) break;
+        game.water.foam.push_back({
+            {double(b.x), double(b.y) + double(b.height) + 0.03, double(b.z)},
+            {double(b.vx) * 0.65, std::max(0.55, double(b.vy) + 0.45), double(b.vz) * 0.65},
+            0.042f,
+            0.55,
+            0.55,
+        });
+    }
+
+    std::unordered_set<Cell, CellHash> dirtyCover;
+    int erosionBudget = 32;
+    for (int k = 0; k < 64 && erosionBudget > 0; ++k) {
+        const uint64_t h = (st.stepCount * 2654435761ULL + uint64_t(k) * 2246822519ULL);
+        const int i = SpongeCells + int(h % uint64_t(N - 2 * SpongeCells));
+        const int j = SpongeCells + int((h >> 16) % uint64_t(N - 2 * SpongeCells));
+        VoxelWaveCell& c = st.cells[idxOf(i, j)];
+        if (c.h <= float(DryEps)) continue;
+
+        const double wx = cellWorldX(st, i);
+        const double wz = cellWorldZ(st, j);
+        if (c.foam > 0.72f && game.water.foam.size() < 384) {
+            const float u = c.hu / std::max(c.h, 0.05f);
+            const float v = c.hv / std::max(c.h, 0.05f);
+            game.water.foam.push_back({
+                {wx, double(c.bedY + c.h) + 0.04, wz},
+                {double(u) * 0.65, 0.65 + 0.45 * double(c.foam), double(v) * 0.65},
+                0.042f,
+                0.55,
+                0.55,
+            });
+        }
+
+        // Shields (1936) 1/16 hydraulic bed erosion & slow-water sediment deposition (skip virtual deep floor):
+        if (c.flags & FlagDeepFloor) continue;
+        const float spd = std::hypot(c.hu, c.hv) / std::max(c.h, 0.05f);
+        Cell bedCell = cellAt({wx, double(c.bedY) - 0.04, wz});
+        if (!known(game.world, chunkOf(bedCell))) continue;
+        if (materialAt(game.world, bedCell) == Material::Air) {
+            // Cover >= 6/16 raises bedY into the Air voxel above the supporting voxel; step down cleanly.
+            bedCell = bedCell - Cell{0, 1, 0};
+            if (!known(game.world, chunkOf(bedCell))) continue;
+        }
+        if (!known(game.world, chunkOf(bedCell + Cell{0, 1, 0}))) continue;
+        const SurfaceCover cov = coverAt(game.world.cover, bedCell);
+        const Material bedMat = cov.steps ? cov.material : materialAt(game.world, bedCell);
+        const double uCrit = shieldsCriticalSpeedMs(bedMat);
+        if (spd > float(uCrit) && c.sediment < 3.5f) {
+            if (cov.steps > 0) {
+                const int rem = int(cov.steps) - 1;
+                setCover(game.world.cover, bedCell, rem > 0 ? SurfaceCover{cov.material, uint8_t(rem), cov.thermal} : SurfaceCover{});
+                game.coverProjection.projected.erase(bedCell);
+                c.sediment += 1.0f;
+                c.bedY -= float(CoverStepHeight);
+                dirtyCoverChunkAndBorders(game, dirtyCover, bedCell);
+                --erosionBudget;
+            }
+        } else if (c.sediment >= 1.0f && spd < 0.48f && coverSupportedBy(materialAt(game.world, bedCell), Material::Sand)
+                   && materialAt(game.world, bedCell + Cell{0, 1, 0}) == Material::Air) {
+            if (!cov.steps || cov.material == Material::Sand || cov.material == Material::Silt) {
+                if (cov.steps + 1 < CoverSteps) {
+                    const Material depMat = cov.steps ? cov.material : Material::Sand;
+                    setCover(game.world.cover, bedCell, {depMat, uint8_t(cov.steps + 1), 0});
+                    game.coverProjection.projected.erase(bedCell);
+                    c.sediment -= 1.0f;
+                    c.bedY += float(CoverStepHeight);
+                    dirtyCoverChunkAndBorders(game, dirtyCover, bedCell);
+                    --erosionBudget;
+                }
+            }
+        }
+    }
+    for (const Cell ck : dirtyCover) {
+        if (!game.dirtyTerrain.contains(ck) && game.world.chunks.contains(ck)) {
+            game.view.queue.push_back(ck);
+        }
+    }
+}
+
+std::optional<VoxelWaveMesh> meshVoxelWaveField(const VoxelWaveState& state) {
+    if (!state.initialized || !state.hasWater || state.cells.size() != size_t(N * N)) return std::nullopt;
+
+    // Anchor vertical mesh origin to the actual mean wet water elevation (not player feet) so
+    // flying high above water never overflows int16 local plane coordinates.
+    double etaSum = 0.0;
+    int wetCount = 0;
+    for (int j = 0; j < N; ++j) {
+        for (int i = 0; i < N; ++i) {
+            const VoxelWaveCell& c = state.cells[idxOf(i, j)];
+            if (!std::isfinite(c.h) || !std::isfinite(c.bedY) || c.h <= float(DryEps)) continue;
+            etaSum += double(c.bedY) + double(c.h);
+            ++wetCount;
+        }
+    }
+    if (wetCount == 0 && state.barrels.empty()) return std::nullopt;
+    const double meanEta = wetCount > 0 ? (etaSum / double(wetCount)) : double(state.barrels.front().y);
+    const int meshBaseY = int(std::floor(meanEta / VoxelWaveYEdge));
+
+    VoxelWaveMesh out;
+    out.homeCells = {state.originX, meshBaseY, state.originZ};
+    out.minX = double(state.originX) * VoxelWaveCellEdge;
+    out.maxX = double(state.originX + N) * VoxelWaveCellEdge;
+    out.minZ = double(state.originZ) * VoxelWaveCellEdge;
+    out.maxZ = double(state.originZ + N) * VoxelWaveCellEdge;
+
+    // Three optic buckets: [0] open marine ocean, [1] freshwater river/lake, [2] saline inland pool.
+    std::array<VoxelWaveBucket, 3> buckets{{
+        {{}, true, true},
+        {{}, false, false},
+        {{}, false, true},
+    }};
+
+    std::vector<int> qTop(size_t(N * N), -1000000);
+    std::vector<uint8_t> foamQ(size_t(N * N), 0);
+    std::vector<uint8_t> cellBucket(size_t(N * N), 0);
+
+    for (int j = 0; j < N; ++j) {
+        for (int i = 0; i < N; ++i) {
+            const size_t k = idxOf(i, j);
+            const VoxelWaveCell& c = state.cells[k];
+            if (!std::isfinite(c.h) || !std::isfinite(c.bedY) || c.h <= float(DryEps)) continue;
+            const double eta = double(c.bedY) + double(c.h);
+            const int step16 = int(std::floor(eta / CoverStepHeight + 0.5)) - meshBaseY * CoverSteps;
+            if (step16 < -480000 || step16 > 480000) continue; // keep int16 voxelY strictly within [-30000, 30000]
+            qTop[k] = step16;
+            foamQ[k] = uint8_t(std::clamp(1 + int(std::clamp(c.foam, 0.0f, 1.0f) * 62.0f + 0.5f), 1, 63));
+            cellBucket[k] = uint8_t(bucketIndex(c.flags));
+        }
+    }
+
+    // 1. Greedy-merged +Y 1/16 water top faces per optic bucket (exact river-mouth freshwater/marine separation).
+    std::vector<uint8_t> visited(size_t(N * N), 0);
+    for (int j = 0; j < N; ++j) {
+        for (int i = 0; i < N; ++i) {
+            const size_t k = idxOf(i, j);
+            if (visited[k] || qTop[k] <= -999999) continue;
+            const int s = qTop[k];
+            const uint8_t bId = cellBucket[k];
+            const uint8_t fBucket = uint8_t((foamQ[k] + 3) >> 2);
+            const auto same = [&](int ci, int cj) {
+                const size_t ck = idxOf(ci, cj);
+                return !visited[ck] && qTop[ck] == s && cellBucket[ck] == bId && uint8_t((foamQ[ck] + 3) >> 2) == fBucket;
+            };
+            int w = 1;
+            while (i + w < N && same(i + w, j)) ++w;
+            int d = 1;
+            while (j + d < N) {
+                bool ok = true;
+                for (int di = 0; di < w; ++di) {
+                    if (!same(i + di, j + d)) { ok = false; break; }
+                }
+                if (!ok) break;
+                ++d;
+            }
+            for (int dj = 0; dj < d; ++dj)
+                for (int di = 0; di < w; ++di)
+                    visited[idxOf(i + di, j + dj)] = 1;
+
+            const int voxelY = floorDiv(s, CoverSteps);
+            if (voxelY < -30000 || voxelY > 30000) continue;
+            const int frac16 = s - voxelY * CoverSteps;
+            const uint16_t covWord = frac16 > 0 ? coverFace(0, frac16) : 0;
+            const int16_t matWord = packMaterialThermal(Material::Water, foamQ[k]);
+            buckets[bId].faces.insert(buckets[bId].faces.end(), {
+                1, 1, int16_t(voxelY), int16_t(j), int16_t(i), int16_t(d), int16_t(w), matWord, int16_t(covWord)
+            });
+        }
+    }
+
+    // 2. Exposed vertical 1/16 wave step risers (+/-X, +/-Z) so waves read as crisp stepped voxels!
+    for (int j = 0; j < N; ++j) {
+        for (int i = 0; i < N; ++i) {
+            const size_t k = idxOf(i, j);
+            const int s = qTop[k];
+            if (s <= -999999) continue;
+            const VoxelWaveCell& c = state.cells[k];
+            const int bedStep = int(std::floor(double(c.bedY) / CoverStepHeight)) - meshBaseY * CoverSteps;
+            const int16_t matWord = packMaterialThermal(Material::Water, foamQ[k]);
+            FaceMesh& dst = buckets[cellBucket[k]].faces;
+
+            const auto emitRiserQuad = [&](int axis, int sign, int plane, int fixedCoord, int vy, int spanY, uint16_t covWord) {
+                if (vy < -30000 || vy > 30000 || spanY <= 0 || vy + spanY > 30000) return;
+                if (axis == 0) {
+                    dst.insert(dst.end(), {0, int16_t(sign), int16_t(plane), int16_t(vy), int16_t(fixedCoord), int16_t(spanY), 1, matWord, int16_t(covWord)});
+                } else {
+                    dst.insert(dst.end(), {2, int16_t(sign), int16_t(plane), int16_t(fixedCoord), int16_t(vy), 1, int16_t(spanY), matWord, int16_t(covWord)});
+                }
+            };
+            const auto emitRiser = [&](int axis, int sign, int plane, int fixedCoord, int nbStep) {
+                // Cap vertical riser skirt to 0.5 m (64 steps) so abyssal ocean beds never spawn giant curtains.
+                const int loStep = std::max({bedStep, nbStep, s - 64});
+                if (loStep >= s) return;
+                const int vLo = floorDiv(loStep, CoverSteps);
+                const int vHi = floorDiv(s - 1, CoverSteps);
+                if (vLo == vHi) {
+                    const int b = loStep - vLo * CoverSteps;
+                    const int t = s - vLo * CoverSteps;
+                    const uint16_t covWord = (b == 0 && t == CoverSteps) ? 0 : coverFace(b, t);
+                    emitRiserQuad(axis, sign, plane, fixedCoord, vLo, 1, covWord);
+                    return;
+                }
+                const int b0 = loStep - vLo * CoverSteps;
+                int fullLo = vLo;
+                if (b0 > 0) {
+                    emitRiserQuad(axis, sign, plane, fixedCoord, vLo, 1, coverFace(b0, CoverSteps));
+                    fullLo = vLo + 1;
+                }
+                const int t1 = s - vHi * CoverSteps;
+                int fullHi = vHi + 1;
+                if (t1 < CoverSteps) {
+                    emitRiserQuad(axis, sign, plane, fixedCoord, vHi, 1, coverFace(0, t1));
+                    fullHi = vHi;
+                }
+                if (fullHi > fullLo) {
+                    emitRiserQuad(axis, sign, plane, fixedCoord, fullLo, fullHi - fullLo, 0);
+                }
+            };
+            const auto nbStepAt = [&](int ni, int nj) {
+                if (ni < 0 || ni >= N || nj < 0 || nj >= N) return s;
+                const size_t nk = idxOf(ni, nj);
+                const int ns = qTop[nk];
+                if (ns > -999999) return ns;
+                const float nbBed = state.cells[nk].bedY;
+                if (!std::isfinite(nbBed)) return s;
+                return int(std::floor(double(nbBed) / CoverStepHeight)) - meshBaseY * CoverSteps;
+            };
+            emitRiser(0, -1, i,     j, nbStepAt(i - 1, j));
+            emitRiser(0, +1, i + 1, j, nbStepAt(i + 1, j));
+            emitRiser(2, -1, j,     i, nbStepAt(i, j - 1));
+            emitRiser(2, +1, j + 1, i, nbStepAt(i, j + 1));
+        }
+    }
+
+    // 3. 3D overhanging "surfer" wave crest barrel geometry (real curling crest over open air!).
+    const int16_t foamWord = packMaterialThermal(Material::Water, 63);
+    for (const VoxelWaveBarrel& b : state.barrels) {
+        if (!std::isfinite(b.x) || !std::isfinite(b.y) || !std::isfinite(b.z) || b.height <= 0.02f) continue;
+        const int bi = int(std::floor(double(b.x) / VoxelWaveCellEdge)) - state.originX;
+        const int bj = int(std::floor(double(b.z) / VoxelWaveCellEdge)) - state.originZ;
+        if (bi < 0 || bi >= N || bj < 0 || bj >= N) continue;
+        const int ovBot = int(std::floor(double(b.y) / VoxelWaveYEdge)) - meshBaseY;
+        const int ovTop = std::max(ovBot + 1, int(std::ceil(double(b.y + b.height) / VoxelWaveYEdge)) - meshBaseY);
+        const int spanY = ovTop - ovBot;
+        if (ovBot < -30000 || ovTop > 30000 || spanY <= 0 || spanY > 64) continue;
+        const int bId = b.openOcean ? 0 : (b.saline ? 2 : 1);
+        FaceMesh& dst = buckets[bId].faces;
+        dst.insert(dst.end(), {1,  1, int16_t(ovTop), int16_t(bj), int16_t(bi), 1, 1, foamWord, 0});
+        dst.insert(dst.end(), {1, -1, int16_t(ovBot), int16_t(bj), int16_t(bi), 1, 1, foamWord, 0});
+        dst.insert(dst.end(), {0, -1, int16_t(bi),     int16_t(ovBot), int16_t(bj), int16_t(spanY), 1, foamWord, 0});
+        dst.insert(dst.end(), {0,  1, int16_t(bi + 1), int16_t(ovBot), int16_t(bj), int16_t(spanY), 1, foamWord, 0});
+        dst.insert(dst.end(), {2, -1, int16_t(bj),     int16_t(bi), int16_t(ovBot), 1, int16_t(spanY), foamWord, 0});
+        dst.insert(dst.end(), {2,  1, int16_t(bj + 1), int16_t(bi), int16_t(ovBot), 1, int16_t(spanY), foamWord, 0});
+    }
+
+    for (auto& bucket : buckets) {
+        if (!bucket.faces.empty()) out.buckets.push_back(std::move(bucket));
+    }
+    if (out.buckets.empty()) return std::nullopt;
+    return out;
+}
+
+std::optional<VoxelWaveSample> sampleVoxelWaveSurface(const VoxelWaveState& state, double x, double z) {
+    if (!state.initialized || !state.hasWater || state.cells.size() != size_t(N * N)) return std::nullopt;
+    const int i = int(std::floor(x / VoxelWaveCellEdge)) - state.originX;
+    const int j = int(std::floor(z / VoxelWaveCellEdge)) - state.originZ;
+    if (i < 0 || i >= N || j < 0 || j >= N) return std::nullopt;
+    const VoxelWaveCell& c = state.cells[idxOf(i, j)];
+    if (!std::isfinite(c.h) || !std::isfinite(c.bedY) || !std::isfinite(c.hu) || !std::isfinite(c.hv)) return std::nullopt;
+    if (c.h <= float(DryEps)) return std::nullopt;
+    const double invH = 1.0 / double(c.h);
+    return VoxelWaveSample{
+        double(c.bedY) + double(c.h),
+        double(c.h),
+        std::clamp(double(c.hu) * invH, -MaxFlowSpeed, MaxFlowSpeed),
+        std::clamp(double(c.hv) * invH, -MaxFlowSpeed, MaxFlowSpeed),
+        std::clamp(c.foam, 0.0f, 1.0f),
+        (c.flags & FlagOcean) != 0,
+        (c.flags & FlagSaline) != 0,
+    };
+}
+
+} // namespace derivean

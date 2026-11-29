@@ -376,7 +376,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                         } else {
                             return;
                         }
-                        const int dropSteps = std::max(1, int(std::ceil((stageM - lowerM) / yEdge)));
+                        const int dropSteps = std::clamp(int(std::ceil((stageM - lowerM) / yEdge)), 1, 32000);
                         const int16_t matWord = packMaterialThermal(Material::Water, bedCode);
                         auto& risers = freshRisers[{bin, saline}];
                         if (axis == 0) {
