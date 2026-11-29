@@ -1,4 +1,4 @@
-// Cohesive end-to-end verification suite for the sphere-first planetary simulation (~282 lines):
+// Cohesive end-to-end verification suite for the sphere-first planetary simulation (~522 lines):
 // checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
@@ -447,6 +447,24 @@ void checkSphereWorld() {
         }
         expect(maxTDiff < 1e-12 && maxCDiff < 1e-12,
                "caught-up +96h jump matches 96 x +1h temperature and cloud cover bit-for-bit", maxTDiff, maxCDiff);
+    }
+
+    // DREV-014: closed hydrologic mass ledger (ocean + vapour + snowpack + surface + soil) & persisted inland freshwater.
+    {
+        const auto& wl = world.air.waterLedger;
+        const double relMassErr = std::abs(wl.totalMassKg() - wl.initialMassKg) / std::max(1.0, wl.initialMassKg);
+        expect(wl.initialMassKg > 1e18 && relMassErr < 1e-12,
+               "global water-cycle mass ledger conserved across spin-up and 4-day stepping", relMassErr, wl.vapourMassKg);
+        expect(wl.vapourMassKg > 1e12 && wl.soilMassKg > 1e12 && wl.snowpackMassKg > 1e10,
+               "vapour, soil moisture and snowpack reservoirs hold physical mass", wl.vapourMassKg, wl.soilMassKg, wl.snowpackMassKg);
+        int freshCells = 0;
+        double maxQ = 0.0;
+        for (size_t i = 0; i < world.planet.freshwaterLevel.size(); ++i) {
+            if (world.planet.freshwaterLevel[i] > -5e4f) ++freshCells;
+            maxQ = std::max(maxQ, double(world.planet.riverDischarge[i]));
+        }
+        expect(freshCells > 0 && maxQ > 1e10, "persisted Priority-Flood lakes and river discharge exist on mature planet",
+               double(freshCells), maxQ);
     }
 
     // DREV-017: deterministic supercell tornado trajectory & cyclonic tangential wind sign across cardinal directions.

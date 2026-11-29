@@ -40,6 +40,20 @@ struct AirSample {
     double snowShare{};    // 0..1
     double cloudCover{};   // 0..1
     double dust{};         // kg/m³, dust / aerosol load
+    double snowpack{};     // kg/m² (= mm SWE) authoritative surface snowpack (DREV-014)
+    double soilMoisture{}; // kg/m² authoritative soil moisture reservoir (DREV-014)
+    double surfaceWater{}; // kg/m² authoritative land surface water reservoir (DREV-014)
+};
+
+// Closed global hydrologic mass balance ledger across ocean, vapour, snowpack, surface water & soil (kg; DREV-014).
+struct WaterCycleLedger {
+    double initialMassKg{};
+    double oceanMassKg{};
+    double vapourMassKg{};
+    double snowpackMassKg{};
+    double surfaceMassKg{};
+    double soilMassKg{};
+    double totalMassKg() const { return oceanMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
 };
 
 // Pure spectral Y_lm + FFT global atmosphere state (no cubed-sphere stencils, no CG, no seams).
@@ -60,10 +74,14 @@ struct SpectralAir {
     std::vector<double> northWind;     // m/s
     std::vector<double> temperature;   // K, surface air
     std::vector<double> moisture;      // kg/m², column water vapour
+    std::vector<double> snowpack;      // kg/m², snow water equivalent on land
+    std::vector<double> soilMoisture;  // kg/m², soil water store on land
+    std::vector<double> surfaceWater;  // kg/m², overland/freshwater runoff store on land
     std::vector<double> pressure;      // Pa, sea-level / surface pressure
-    std::vector<double> precipitation; // m/s
+    std::vector<double> precipitation; // m/s (single authoritative flux incl. storm condensation)
     std::vector<double> cloudCover;    // 0..1
     std::vector<double> dust;          // kg/m³
+    WaterCycleLedger waterLedger;
 
     // Living Lagrangian mesoscale/synoptic storm vortices (hurricanes, comma cyclones, supercells).
     std::vector<StormCell> storms;

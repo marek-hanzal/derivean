@@ -80,6 +80,9 @@ Footing footingAt(Game& game, Position point) {
         const double surfaceY = col.seaLevel + ws.height;
         if (surfaceY > col.ground) footing.water = surfaceY;
     }
+    if (col.freshwaterLevel > col.ground + 0.05) {
+        footing.water = footing.water ? std::max(*footing.water, col.freshwaterLevel) : col.freshwaterLevel;
+    }
     return footing;
 }
 

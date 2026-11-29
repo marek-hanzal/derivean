@@ -1,4 +1,4 @@
-// Cohesive pure spectral Y_lm atmosphere integrator, unitary Rossby propagator, and weather map packer (~515 lines).
+// Cohesive pure spectral Y_lm atmosphere integrator, unitary Rossby propagator, closed water cycle & weather packer (~698 lines).
 #include "sphere/fn/SpectralAir.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -110,6 +110,9 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     air.northWind.assign(total, 0.0);
     air.temperature.assign(total, 288.0);
     air.moisture.assign(total, 15.0);
+    air.snowpack.assign(total, 0.0);
+    air.soilMoisture.assign(total, 0.0);
+    air.surfaceWater.assign(total, 0.0);
     air.pressure.assign(total, SeaPressure);
     air.precipitation.assign(total, 0.0);
     air.cloudCover.assign(total, 0.3);
@@ -151,6 +154,11 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const double itczMoist = std::exp(-std::pow((sinL + latShift) / 0.22, 2.0)) * mjoPatch;
             const double baseRh = (air.landMask[idx] > 0.5 ? 0.44 : 0.62) - 0.14 * subtropDry + 0.12 * itczMoist + 0.26 * eddyMix;
             air.moisture[idx] = std::clamp(baseRh, 0.16, 0.88) * vapourCapacity(t);
+            if (planet.surfaceWater > 0.0 && air.landMask[idx] > 0.0) {
+                const double land = air.landMask[idx];
+                air.snowpack[idx] = t < 272.0 ? land * std::clamp((272.0 - t) * 4.0, 0.0, 80.0) : 0.0;
+                air.soilMoisture[idx] = land * std::clamp(baseRh * 90.0, 8.0, 120.0);
+            }
             air.cloudCover[idx] = std::clamp(0.32 + 0.48 * eddyMix + 0.22 * itczMoist - 0.20 * subtropDry, 0.0, 1.0);
 
             // Seed lively mid-latitude westerly jets + closed-core Rossby cyclones & anticyclones (peak ~18-26 m/s).
@@ -172,6 +180,23 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     toGrid(b, psiRe, psiIm, air.stream);
     windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind);
     initStormSystems(air, planet);
+
+    // Initialize closed global hydrologic mass ledger across ocean, vapour, snowpack, surface water & soil (DREV-014).
+    const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(b.nLon);
+    WaterCycleLedger ledger{};
+    ledger.oceanMassKg = std::max(0.0, planet.surfaceWater) * 1000.0;
+    for (int j = 0; j < b.nLat; ++j) {
+        const double cellArea = b.weight[size_t(j)] * areaScale;
+        for (int i = 0; i < b.nLon; ++i) {
+            const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
+            ledger.vapourMassKg += air.moisture[idx] * cellArea;
+            ledger.snowpackMassKg += air.snowpack[idx] * cellArea;
+            ledger.surfaceMassKg += air.surfaceWater[idx] * cellArea;
+            ledger.soilMassKg += air.soilMoisture[idx] * cellArea;
+        }
+    }
+    ledger.initialMassKg = ledger.totalMassKg();
+    air.waterLedger = ledger;
     return air;
 }
 
@@ -240,6 +265,16 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     }
 
     std::vector<double> nextVort(total), nextTemp(total), nextMoist(total), nextCloud(total), nextDust(total);
+    std::vector<double> advMoist(total), vertMotionGrid(total);
+    if (air.snowpack.size() != total) air.snowpack.assign(total, 0.0);
+    if (air.soilMoisture.size() != total) air.soilMoisture.assign(total, 0.0);
+    if (air.surfaceWater.size() != total) air.surfaceWater.assign(total, 0.0);
+    const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(nLon);
+    double preAdvVapourKg = 0.0;
+    for (int j = 0; j < nLat; ++j) {
+        const double cellArea = b.weight[size_t(j)] * areaScale;
+        for (int i = 0; i < nLon; ++i) preAdvVapourKg += air.moisture[size_t(j) * size_t(nLon) + size_t(i)] * cellArea;
+    }
     // Physical Earth Ekman spindown (~3.0 days) balanced against jet & baroclinic eddy forcing keeps synoptic winds
     // permanently in Earth's 8-26 m/s regime across months/years with zero super-rotation runaway!
     const double frictionRate = 1.0 / (3.0 * 86400.0);
@@ -329,53 +364,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             const double vertMotion = std::clamp(
                 0.96 * cycLift + 0.44 * frontStrength + 0.22 * itczLift - 0.26 * hadleySub + 0.65 * oroLift + 0.28 * thermalLift + 0.48 * baroEddy,
                 -1.2, 1.2);
-
-            // Moisture: ocean evaporation decoupled from zonal wind bands + advection + strong synoptic subsidence drying.
-            const double cap = vapourCapacity(tNow);
-            double m = sampleGrid(b, air.moisture, dLat, dLon);
-            const double speed = std::hypot(air.eastWind[idx], air.northWind[idx]);
-            const double evapSpd = std::min(speed, 16.0);
-            if (planet.surfaceWater > 0) {
-                const double oceanShare = std::clamp(1.0 - air.landMask[idx], 0.0, 1.0);
-                const double landShare = 1.0 - oceanShare;
-                // Ocean evaporation scales strictly with authoritative connected wet-ocean share (DREV-015).
-                const double oceanEvap = oceanShare > 0.0
-                    ? oceanShare * 0.90e-6 * (4.8 + 0.35 * evapSpd) * std::max(0.0, 0.87 * cap - m) * dt
-                    : 0.0;
-                // Weak continental evapotranspiration keeps humid basins alive while allowing dry deserts & highs.
-                const double landEvap = landShare > 0.0
-                    ? landShare * 1.4e-7 * (3.0 + 0.35 * evapSpd) * std::max(0.0, 0.54 * cap - m) * dt
-                    : 0.0;
-                m += oceanEvap + landEvap;
-            }
-            // Adiabatic subsidence, leeward foehn drying & weak free-troposphere dry-air entrainment prevent saturation creep.
-            const double bgDry = 1.0 / (24.0 * 86400.0);
-            const double subDry = vertMotion < 0.0
-                ? (-vertMotion) * (1.0 / (1.45 * 86400.0)) * (1.0 + 0.45 * air.landMask[idx])
-                : 0.0;
-            m *= std::exp(-dt * (bgDry + subDry));
-            const double onsetFrac = std::clamp(0.84 - 0.16 * std::max(0.0, vertMotion), 0.66, 0.88);
-            const double onset = onsetFrac * cap;
-            double rain = 0.0;
-            if (m > onset) {
-                const double condensed = (m - onset) * (1.0 - std::exp(-dt / 9000.0));
-                m -= condensed;
-                rain = condensed / (1000.0 * dt);   // kg/m²/s → m/s water depth
-            }
-            nextMoist[idx] = std::max(0.0, m);
-            air.precipitation[idx] = rain;
-            const double rh = std::clamp(m / std::max(0.1, cap), 0.0, 1.0);
-            // Wide synoptic RH threshold swings cleanly from 0.32 (active lows/fronts) to 0.86 (clear anticyclonic ridges)
-            // so mid-latitudes alternate between crisp clear highs and spiraling storms instead of solid latitude stripes!
-            const double rhCrit = std::clamp(0.55 - 0.28 * vertMotion, 0.32, 0.86);
-            const double rhFull = std::max(rhCrit + 0.12, onsetFrac + 0.02);
-            const double rawCov = std::clamp((rh - rhCrit) / (rhFull - rhCrit), 0.0, 1.0);
-            const double rainBoost = std::clamp(rain * 3.6e6 * 0.22, 0.0, 0.50);
-            const double cEq = std::clamp(std::pow(rawCov, 1.08) + rainBoost, 0.0, 1.0);
-            // Semi-Lagrangian wind advection of clouds winds synoptic cloud decks into curling spirals & arcs!
-            const double cAdv = sampleGrid(b, air.cloudCover, dLat, dLon);
-            const double cTau = cEq > cAdv ? (9.0 * 3600.0) : (13.0 * 3600.0);
-            nextCloud[idx] = std::clamp(cAdv + (cEq - cAdv) * (1.0 - std::exp(-dt / cTau)), 0.0, 1.0);
+            vertMotionGrid[idx] = vertMotion;
+            advMoist[idx] = std::max(0.0, sampleGrid(b, air.moisture, dLat, dLon));
 
             // True synoptic sea-level pressure: dominated by closed EDDY cyclones (L) & anticyclones (H)
             // + local land-sea thermal anomalies (NOT a pole-to-equator horizontal scarf!).
@@ -386,14 +376,155 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             const double pSubtrop = 220.0 * hadleySub - 200.0 * itczLift;
             air.pressure[idx] = std::clamp(SeaPressure + pEddyGeo + pVortCore + pThermal + pSubtrop, 96500.0, 104200.0);
 
-            // Dust / sea-salt aerosol transport & source/washout.
-            double d = sampleGrid(b, air.dust, dLat, dLon);
+            // Carry semi-Lagrangian cloud & dust advection into the hydrologic pass below.
+            nextCloud[idx] = sampleGrid(b, air.cloudCover, dLat, dLon);
+            nextDust[idx] = sampleGrid(b, air.dust, dLat, dLon);
+        }
+    }
+
+    // 3b. Conservative multiplicative mass-fixer on semi-Lagrangian vapour advection (Rasch & Williamson 1990)
+    //     followed by closed two-way hydrologic transfers across ocean, vapour, snowpack, soil & surface water (DREV-014).
+    double postAdvVapourKg = 0.0;
+    for (int j = 0; j < nLat; ++j) {
+        const double cellArea = b.weight[size_t(j)] * areaScale;
+        for (int i = 0; i < nLon; ++i) postAdvVapourKg += advMoist[size_t(j) * size_t(nLon) + size_t(i)] * cellArea;
+    }
+    if (postAdvVapourKg > 1e-12 && preAdvVapourKg > 0.0) {
+        const double fixer = preAdvVapourKg / postAdvVapourKg;
+        for (double& v : advMoist) v *= fixer;
+    } else if (preAdvVapourKg > 0.0) {
+        advMoist = air.moisture;
+    }
+
+    double deltaOceanKg = 0.0;
+    double vapourMassKg = 0.0, snowMassKg = 0.0, surfaceMassKg = 0.0, soilMassKg = 0.0;
+    constexpr double SoilCapKgM2 = 180.0;
+    for (int j = 0; j < nLat; ++j) {
+        const double cellArea = b.weight[size_t(j)] * areaScale;
+        const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
+        for (int i = 0; i < nLon; ++i) {
+            const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
+            const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
+            const Vec3 uDir{cosL * std::cos(lon), cosL * std::sin(lon), sinL};
+            const double tNow = nextTemp[idx];
+            const double cap = vapourCapacity(tNow);
+            const double speed = std::hypot(air.eastWind[idx], air.northWind[idx]);
+            const double evapSpd = std::min(speed, 16.0);
+            const double vertMotion = vertMotionGrid[idx];
+            const double oceanShare = std::clamp(1.0 - air.landMask[idx], 0.0, 1.0);
+            const double landShare = 1.0 - oceanShare;
+
+            double m = advMoist[idx];
+            double snow = air.snowpack[idx];
+            double soil = air.soilMoisture[idx];
+            double surf = air.surfaceWater[idx];
+
+            // Two-way evaporation: ocean evap debits oceanMassKg; land ET draws strictly from surfaceWater & soilMoisture.
+            if (planet.surfaceWater > 0.0 && oceanShare > 0.0 && air.waterLedger.oceanMassKg + deltaOceanKg > 0.0) {
+                const double potOcean = oceanShare * 0.90e-6 * (4.8 + 0.35 * evapSpd) * std::max(0.0, 0.87 * cap - m) * dt;
+                const double availOcean = std::max(0.0, air.waterLedger.oceanMassKg + deltaOceanKg) / cellArea;
+                const double oceanEvap = std::min(potOcean, availOcean);
+                m += oceanEvap;
+                deltaOceanKg -= oceanEvap * cellArea;
+            }
+            if (landShare > 0.0) {
+                const double potLand = landShare * 1.4e-7 * (3.0 + 0.35 * evapSpd) * std::max(0.0, 0.54 * cap - m) * dt;
+                const double fromSurf = std::min(surf, potLand);
+                surf -= fromSurf;
+                m += fromSurf;
+                const double fromSoil = std::min(soil, potLand - fromSurf);
+                soil -= fromSoil;
+                m += fromSoil;
+            }
+
+            // Conservative condensation (synoptic + storm core) drawn strictly from available column vapour `m`.
+            const double onsetFrac = std::clamp(0.84 - 0.16 * std::max(0.0, vertMotion), 0.66, 0.88);
+            const double onset = onsetFrac * cap;
+            double condensed = 0.0;
+            if (m > onset) {
+                condensed = (m - onset) * (1.0 - std::exp(-dt / 9000.0));
+            }
+            if (!air.storms.empty() && m > condensed) {
+                const StormContribution st = sampleStormSystems(air, uDir);
+                if (st.precipMmH > 0.0) {
+                    const double stormNeed = (st.precipMmH / 3600.0) * dt; // 1 mm/h == 1/3600 kg/m²/s
+                    condensed += std::min(m - condensed, stormNeed);
+                }
+            }
+            condensed = std::clamp(condensed, 0.0, m);
+            m -= condensed;
+            const double rain = dt > 0.0 ? condensed / (1000.0 * dt) : 0.0; // kg/m² -> m/s water depth
+            air.precipitation[idx] = rain;
+
+            // Deposit precipitation into ocean + land snowpack/soil/surface reservoirs with zero mass leak.
+            const double toOcean = condensed * oceanShare;
+            deltaOceanKg += toOcean * cellArea;
+            const double landPrecip = condensed - toOcean;
+            if (landPrecip > 0.0) {
+                const double snowShare = std::clamp((275.15 - tNow) / 4.0, 0.0, 1.0);
+                const double toSnow = landPrecip * snowShare;
+                const double toLiquid = landPrecip - toSnow;
+                snow += toSnow;
+                const double soilRoom = std::max(0.0, SoilCapKgM2 * landShare - soil);
+                const double infil = std::min(toLiquid * 0.65, soilRoom);
+                soil += infil;
+                surf += (toLiquid - infil);
+            }
+
+            // Degree-day snowmelt (Martinec 1975, ~3.5 mm/°C/day) transfers snowpack -> soil & surface runoff.
+            if (snow > 0.0 && tNow > 273.15) {
+                const double melt = std::min(snow, (tNow - 273.15) * (3.5 / 86400.0) * dt);
+                snow -= melt;
+                const double soilRoom = std::max(0.0, SoilCapKgM2 * landShare - soil);
+                const double infil = std::min(melt * 0.55, soilRoom);
+                soil += infil;
+                surf += (melt - infil);
+            }
+
+            // River runoff & groundwater baseflow return excess land water conservatively to the ocean.
+            if (surf > 0.0) {
+                const double runoff = surf * (1.0 - std::exp(-dt / (3.0 * 86400.0)));
+                surf -= runoff;
+                deltaOceanKg += runoff * cellArea;
+            }
+            if (soil > 40.0 * landShare) {
+                const double baseflow = (soil - 40.0 * landShare) * (1.0 - std::exp(-dt / (14.0 * 86400.0)));
+                soil -= baseflow;
+                deltaOceanKg += baseflow * cellArea;
+            }
+
+            nextMoist[idx] = m;
+            air.snowpack[idx] = snow;
+            air.soilMoisture[idx] = soil;
+            air.surfaceWater[idx] = surf;
+            vapourMassKg += m * cellArea;
+            snowMassKg += snow * cellArea;
+            surfaceMassKg += surf * cellArea;
+            soilMassKg += soil * cellArea;
+
+            const double rh = std::clamp(m / std::max(0.1, cap), 0.0, 1.0);
+            const double rhCrit = std::clamp(0.55 - 0.28 * vertMotion, 0.32, 0.86);
+            const double rhFull = std::max(rhCrit + 0.12, onsetFrac + 0.02);
+            const double rawCov = std::clamp((rh - rhCrit) / (rhFull - rhCrit), 0.0, 1.0);
+            const double rainBoost = std::clamp(rain * 3.6e6 * 0.22, 0.0, 0.50);
+            const double cEq = std::clamp(std::pow(rawCov, 1.08) + rainBoost, 0.0, 1.0);
+            const double cAdv = nextCloud[idx];
+            const double cTau = cEq > cAdv ? (9.0 * 3600.0) : (13.0 * 3600.0);
+            nextCloud[idx] = std::clamp(cAdv + (cEq - cAdv) * (1.0 - std::exp(-dt / cTau)), 0.0, 1.0);
+
+            // Dust / sea-salt aerosol source & washout.
+            double d = nextDust[idx];
             const double arid = air.landMask[idx] * std::max(0.0, 1.0 - rh * 1.4);
             if (arid > 0.1 && speed > 6.0) d += 1.5e-12 * arid * (speed - 6.0) * (speed - 6.0) * dt;
             d *= std::exp(-dt * (1.0 / (4.0 * 86400.0) + 600.0 * rain));
             nextDust[idx] = std::max(1e-9, d);
         }
     }
+    air.waterLedger.oceanMassKg += deltaOceanKg;
+    air.waterLedger.vapourMassKg = vapourMassKg;
+    air.waterLedger.snowpackMassKg = snowMassKg;
+    air.waterLedger.surfaceMassKg = surfaceMassKg;
+    air.waterLedger.soilMassKg = soilMassKg;
 
     // 4. Transform vorticity back to spectral space & apply exact analytic Rossby-Haurwitz rotation exp(+i ω_R dt)
     //    together with exact analytic hyperdamping exp(-ν k⁴ dt) (unitary & unconditionally stable for all dt!).
@@ -461,7 +592,8 @@ AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitud
     const double moist = sampleGrid(b, air.moisture, lat, lon);
     const double baseRh = std::clamp(moist / std::max(0.1, vapourCapacity(surfT)), 0.0, 1.0);
     const double rh = std::clamp(baseRh + storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18), 0.05, 1.0);
-    const double precip = sampleGrid(b, air.precipitation, lat, lon) + storm.precipMmH / 3.6e6;
+    // Single authoritative precipitation flux (storm condensation already drawn conservatively in stepSpectralAir; DREV-014).
+    const double precip = sampleGrid(b, air.precipitation, lat, lon);
     const double snowShare = std::clamp((275.15 - temp) / 4.0, 0.0, 1.0);
     const double baseCloud = sampleGrid(b, air.cloudCover, lat, lon);
     const double cloudCover = std::clamp(baseCloud + (storm.cloudTarget - baseCloud) * storm.cloudWeight, 0.0, 1.0);
@@ -476,6 +608,9 @@ AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitud
     out.snowShare = snowShare;
     out.cloudCover = cloudCover;
     out.dust = sampleGrid(b, air.dust, lat, lon) * std::exp(-std::max(0.0, altitude) / 3000.0);
+    out.snowpack = air.snowpack.empty() ? 0.0 : sampleGrid(b, air.snowpack, lat, lon);
+    out.soilMoisture = air.soilMoisture.empty() ? 0.0 : sampleGrid(b, air.soilMoisture, lat, lon);
+    out.surfaceWater = air.surfaceWater.empty() ? 0.0 : sampleGrid(b, air.surfaceWater, lat, lon);
     return out;
 }
 
@@ -534,7 +669,8 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {
 
             const double baseCloud = lerp4(air.cloudCover);
             const double cloud = std::clamp(baseCloud + (st.cloudTarget - baseCloud) * st.cloudWeight, 0.0, 1.0);
-            const double precipMmH = std::max(0.0, lerp4(air.precipitation) * 3.6e6 + st.precipMmH);
+            // Match authoritative sampleSpectralAir precipitation 1:1 (DREV-014).
+            const double precipMmH = std::max(0.0, lerp4(air.precipitation) * 3.6e6);
             const double presHpa = std::clamp((lerp4(air.pressure) + st.dPressurePa) * 0.01, 930.0, 1050.0);
             const double tempK = lerp4(air.temperature);
             const double moist = lerp4(air.moisture);

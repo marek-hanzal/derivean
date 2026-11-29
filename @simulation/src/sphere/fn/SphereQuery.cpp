@@ -1,4 +1,4 @@
-// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~389 lines).
+// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~434 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "astronomy/fn/Place.hpp"
@@ -191,8 +191,32 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         surf = Material::Moss;
     }
 
+    double riverDischarge = 0.0;
+    double freshwaterLevel = -1e5;
+    if (planet.surfaceWater > 0.0 && planet.freshwaterLevel.size() == size_t(grid.cells)) {
+        riverDischarge = planet.riverDischarge.size() == size_t(grid.cells) ? sampleField(planet.riverDischarge, tri) : 0.0;
+        double fwSum = 0.0, fwW = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const double lv = double(planet.freshwaterLevel[size_t(tri.v[k])]);
+            if (lv > -5e4) {
+                fwSum += lv * tri.w[k];
+                fwW += tri.w[k];
+            }
+        }
+        if (fwW > 0.35) {
+            const double cand = fwSum / fwW;
+            // Priority-Flood lakes fill natural basins below spill level; river channels stay in carved valleys (DREV-014).
+            const bool isLake = cand > macroElev + 0.5;
+            const bool isRiver = riverDischarge > 5e9 && relief.valley > 0.45;
+            if ((isLake || isRiver) && cand > ground + 0.10 && (!oceanConnected || cand > planet.seaLevel + 0.5)) {
+                freshwaterLevel = cand;
+            }
+        }
+    }
+
     return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
-            orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge, oceanConnected, localTemp};
+            orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge,
+            oceanConnected, localTemp, freshwaterLevel, riverDischarge};
 }
 
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
@@ -339,7 +363,11 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.groundHeight = col.ground;
     s.rockHeight = col.rock;
     s.seaLevel = world.planet.seaLevel;
-    s.waterDepth = col.oceanConnected ? std::max(0.0, world.planet.seaLevel - col.ground) : 0.0;
+    s.freshwaterLevel = col.freshwaterLevel;
+    s.riverDischarge = col.riverDischarge;
+    const double oceanDepth = col.oceanConnected ? std::max(0.0, world.planet.seaLevel - col.ground) : 0.0;
+    const double freshDepth = col.freshwaterLevel > col.ground ? (col.freshwaterLevel - col.ground) : 0.0;
+    s.waterDepth = std::max(oceanDepth, freshDepth);
     s.geotherm = col.geotherm;
     s.digFloor = col.digFloor;
     s.surface = col.surface;
@@ -351,8 +379,10 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.mantleTemp = sampleMantleAt(world.planet.mantle, u).temp;
     s.magmaShare = sampleField(world.planet.magmaShare, tri);
     s.dayHours = world.planet.mantle.dayHours;
+    const bool inOcean = col.oceanConnected && altitude <= world.planet.seaLevel;
+    const bool inFresh = !inOcean && col.freshwaterLevel > col.ground && altitude <= col.freshwaterLevel;
     s.material = altitude > col.ground
-        ? ((col.oceanConnected && altitude <= world.planet.seaLevel) ? Material::Water : Material::Air)
+        ? ((inOcean || inFresh) ? Material::Water : Material::Air)
         : sphereSolidAt(world.planet, col, u, altitude);
 
     s.wind = air.wind;
@@ -362,9 +392,12 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.humidity = air.humidity;
     s.precipitation = air.precipitation;
     s.snowShare = air.snowShare;
+    s.snowpack = air.snowpack;
+    s.soilMoisture = air.soilMoisture;
+    s.surfaceWater = air.surfaceWater;
     s.cloudCover = air.cloudCover;
     s.dust = air.dust;
-    s.salinity = (col.oceanConnected && altitude <= world.planet.seaLevel) ? world.planet.salinity : 0.0;
+    s.salinity = inOcean ? world.planet.salinity : 0.0;
 
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;

@@ -1,6 +1,6 @@
 // Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`) and
 // analytic Nyquist mip-filtering (`filterMeters = edge`). Emits greedy-merged tops and only exposed
-// side risers without allocating a dense 3D Voxels volume (~258 lines).
+// side risers without allocating a dense 3D Voxels volume (~285 lines).
 #include "horizon/type/CubeChunk.hpp"
 
 #include <algorithm>
@@ -252,6 +252,30 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             });
         }
         result.chunks.back().water.push_back(std::move(sheet));
+    }
+
+    // Inland freshwater lake & river WaterSheets from persisted Priority-Flood drainage (DREV-014).
+    if (!result.chunks.empty()) {
+        std::map<int, std::vector<int32_t>> freshMasks;
+        for (int j = 0; j < CubeSide; ++j) {
+            for (int i = 0; i < CubeSide; ++i) {
+                const CubeColumnSample& cell = at(i, j);
+                if (cell.wet || cell.col.freshwaterLevel <= cell.col.ground + WetDepth) continue;
+                const int bin = int(std::lround(cell.col.freshwaterLevel * 2.0));
+                auto& fm = freshMasks[bin];
+                if (fm.empty()) fm.assign(size_t(CubeSide) * CubeSide, 0);
+                fm[size_t(i) * CubeSide + size_t(j)] = 1;
+            }
+        }
+        const auto always = [](int32_t) { return true; };
+        for (auto& [bin, fm] : freshMasks) {
+            WaterSheet freshSheet{double(bin) * 0.5, {}};
+            mergeMask(fm, CubeSide, CubeSide, always, always, [&](int u, int v, int width, int height, int32_t) {
+                freshSheet.faces.insert(freshSheet.faces.end(),
+                    {1, 1, 0, int16_t(u), int16_t(v), int16_t(width), int16_t(height), int16_t(Material::Water), 0});
+            });
+            if (!freshSheet.faces.empty()) result.chunks.back().water.push_back(std::move(freshSheet));
+        }
     }
 
     result.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();

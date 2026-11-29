@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~483 lines):
+// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~405 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, and supercell tornado telemetry into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -153,12 +153,11 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         game.weatherMapAirTime = airTime;
     }
 
-    const double precipMmH = game.mesoValid ? (game.mesoRain + game.mesoSnow) : (sample.precipitation * 3.6e6);
     const double localRainMmH = game.mesoValid ? game.mesoRain : (sample.precipitation * 3.6e6 * (1.0 - sample.snowShare));
     const double localSnowMmH = game.mesoValid ? game.mesoSnow : (sample.precipitation * 3.6e6 * sample.snowShare);
     const double localCover = game.mesoValid ? game.mesoCloudCover : sample.cloudCover;
     const double tempC = sample.temperature - 273.15;
-    const double snowPack = tempC < 0.0 ? std::min(120.0, precipMmH * 12.0 + (sample.surface == Material::Snow ? 40.0 : 0.0)) : 0.0;
+    const double snowPack = std::clamp(sample.snowpack, 0.0, 160.0);
     const double rawLag = std::max(0.0, game.calendar.seconds - sw.air.timeSeconds);
     const double weatherLag = rawLag >= 900.0 ? rawLag : 0.0;
     frame.weather = {

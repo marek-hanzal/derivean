@@ -1,4 +1,4 @@
-// Cohesive mesoscale 32x32 (384 km) tangent cloud & weather projector (~335 lines):
+// Cohesive mesoscale 32x32 (384 km) tangent cloud & weather projector (~445 lines):
 // Bridges global T42 SpectralAir circulation with wind-advected mesoscale fronts/dry-slots, local orographic
 // lift & foehn rain shadows (wind · ∇terrain), physically separated WMO cloud regimes, seamless base-to-tropopause
 // Cumulonimbus supercells, and downwind-sheared ice anvils (incus).
@@ -132,6 +132,10 @@ CloudProjection projectSphereClouds(
 
     std::vector<AnvilSeed> anvils;
     anvils.reserve(24);
+    std::vector<double> authPrecipKg(total, 0.0);
+    std::vector<double> precipWeight(total, 1.0);
+    double authPrecipSum = 0.0;
+    double weightedPrecipSum = 0.0;
 
     // Pass 2: Local orographic forcing (wind · ∇h), mesoscale fronts & convective cells, and separated WMO regimes.
     for (int z = 0; z < GridCells; ++z) {
@@ -226,10 +230,16 @@ CloudProjection projectSphereClouds(
             const bool frontRain = hasOcean && !stormCb && (
                 (basePrecipMmH > 0.18 && synEnv > 0.56)
                 || (synEnv > 0.72 && rhEff > 0.70 && (lowPress > 0.35 || oroLift > 0.35)));
-            const double localPrecipMmH = stormCb
-                ? (5.0 + 32.0 * stormStrength * stormStrength)
-                : frontRain ? (std::max(basePrecipMmH * 1.8, 0.6 + 4.5 * std::max(0.0, synEnv - 0.58) * (1.0 + std::max(0.0, oroLift))))
-                : (synEnv > 0.66 && rhEff > 0.72 && mesoCell > 0.58 ? 0.5 + 2.5 * mesoCell : 0.0);
+            // Conservative volume-preserving downscaling of authoritative air.precipitation (DREV-014):
+            // strictly zero where global air has zero condensation, strictly positive where it rains,
+            // and domain-integrated total equals the authoritative integral exactly.
+            const double authKgM2S = hasOcean ? std::max(0.0, air.precipitation * 1000.0) : 0.0;
+            const double pWeight = 0.25 + 0.75 * std::clamp(
+                0.45 * synEnv + 0.55 * mesoCell + 0.70 * stormStrength + 0.30 * std::max(0.0, oroLift), 0.0, 2.0);
+            authPrecipKg[idx] = authKgM2S;
+            precipWeight[idx] = pWeight;
+            authPrecipSum += authKgM2S;
+            weightedPrecipSum += authKgM2S * pWeight;
 
             const double heaping = std::clamp(
                 warmInstab * (0.45 + 0.40 * mesoCell + 0.25 * std::max(0.0, oroLift)) * (1.0 - 0.55 * (frontRain ? 1.0 : 0.0))
@@ -347,22 +357,19 @@ CloudProjection projectSphereClouds(
                 anvils.push_back({x, z, highBase, highTop, dx, dz, stormStrength});
             }
 
-            const double precipKgM2S = localPrecipMmH / 3600.0;
             field.heaping[idx] = float(heaping);
-            field.rain[idx] = float(precipKgM2S * (1.0 - air.snowShare));
-            field.snow[idx] = float(precipKgM2S * air.snowShare);
 
-            // Freezing level & elevation snow ladder anchored to SpherePlanet mean climate + bounded weather anomaly.
+            // Freezing level & elevation snow ladder anchored to SpherePlanet mean climate + authoritative snowpack (DREV-014).
             const double weatherDelta = std::clamp(air.temperature - cs.climateT, -3.5, 3.5);
             const double effTempC = (cs.climateT + weatherDelta) - 273.15;
             const double snowLine = std::max(0.0, reliefAgl + (effTempC + 1.0) / LapseRate);
             field.snowLine[idx] = float(snowLine);
-            const double coldPack = effTempC < -0.5 ? std::clamp((-effTempC) * 4.5 + localPrecipMmH * 8.0, 0.0, 120.0) : 0.0;
-            proj.snowpack[idx] = float(coldPack);
+            const double authPack = std::clamp(air.snowpack, 0.0, 160.0);
+            proj.snowpack[idx] = float(authPack);
             for (int r = 0; r < sim::SnowRungs; ++r) {
                 const double rung = sim::SnowLadder[size_t(r)];
                 const double above = std::max(0.0, rung - snowLine);
-                const double packHere = rung >= snowLine ? coldPack : 0.0;
+                const double packHere = rung >= snowLine ? authPack : 0.0;
                 field.snowLadder[idx * sim::SnowRungs + size_t(r)] = float(std::clamp(above * 0.08 + packHere, 0.0, 160.0));
             }
 
@@ -381,6 +388,15 @@ CloudProjection projectSphereClouds(
             field.ashAloft[idx] = 0.0f;
             field.ashLevel[idx] = 0.0f;
         }
+    }
+
+    // Pass 2b: Normalize downscaled precipitation so the 32x32 integral matches authoritative air.precipitation (DREV-014).
+    const double precipNorm = weightedPrecipSum > 0.0 ? (authPrecipSum / weightedPrecipSum) : 0.0;
+    for (size_t idx = 0; idx < total; ++idx) {
+        const double pKgM2S = authPrecipKg[idx] * precipWeight[idx] * precipNorm;
+        const double snowShare = std::clamp(cells[idx].air.snowShare, 0.0, 1.0);
+        field.rain[idx] = float(pKgM2S * (1.0 - snowShare));
+        field.snow[idx] = float(pKgM2S * snowShare);
     }
 
     // Pass 3: Project wind-sheared Cumulonimbus ice anvils (incus) 1..4 cells (12..48 km) downwind along upper wind!

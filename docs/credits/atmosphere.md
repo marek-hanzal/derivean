@@ -290,4 +290,9 @@ NOAA National Weather Service. *Glossary – Wind Direction*. https://forecast.w
 - **Model:** meteorological wind direction reports the compass direction *from which* the wind is blowing (e.g. a northward flow `(u = 0, v > 0)` is a southerly `"S"` wind).
 - **Used in:** `@game/src/map/fn/weatherReadout.ts` (DREV-043).
 
+### Rasch and Williamson 1990: multiplicative semi-Lagrangian mass fixer
+Rasch, P. J., Williamson, D. L. (1990). Computational aspects of moisture transport in global models of the atmosphere. *Quarterly Journal of the Royal Meteorological Society* 116(495), 1071–1090. doi:10.1002/qj.49711649504
+- **Model:** multiplicative global mass fixer restoring exact column-integrated water vapour mass after non-conservative semi-Lagrangian advection.
+- **Used in:** `@simulation/src/sphere/fn/SpectralAir.cpp` (DREV-014).
+
 Firn densification (Herron and Langway 1980) is under [ice](ice.md).

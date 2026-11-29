@@ -74,6 +74,8 @@ struct SpherePlanet {
     std::vector<float> precipitation; // m/yr baseline precipitation
     std::vector<float> geotherm;      // K/m crustal geothermal gradient
     std::vector<float> digFloor;      // m below surface (physical brittle-ductile limit)
+    std::vector<float> riverDischarge;// m³/yr persisted Priority-Flood river discharge (DREV-014)
+    std::vector<float> freshwaterLevel;// m above PlanetRadius (-1e5 when dry; lakes & rivers; DREV-014)
 };
 
 } // namespace derivean::sim

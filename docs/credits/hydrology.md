@@ -138,3 +138,13 @@ Leopold, L. B., Wolman, M. G., Miller, J. P. (1964). *Fluvial Processes in Geomo
 Dury, G. H. (1973). Magnitude-frequency analysis and channel morphometry. In: Morisawa, M. (ed.), *Fluvial Geomorphology*, 91–121. Publications in Geomorphology, SUNY Binghamton. (unverified: 1973 imprint)
 - **Model:** the bankfull flood is the 1.5-year flood, the largest flood of the year exceeded two years in three.
 - **Used in:** `FlowDuration.hpp:40` (held); `docs/handoff/coast.md:24`.
+
+### Martinec 1975: degree-day snowmelt
+Martinec, J. (1975). Snowmelt-runoff model for stream flow forecasts. *Nordic Hydrology* 6(3), 145–154. doi:10.2166/nh.1975.0010
+- **Model:** positive-degree-day snowpack melt rate (`~3.5 mm / °C / day`) transferring snowpack SWE into soil infiltration and surface runoff.
+- **Used in:** `@simulation/src/sphere/fn/SpectralAir.cpp` (DREV-014).
+
+### USGS Water Science School: global water cycle
+U.S. Geological Survey. *The Water Cycle*. https://www.usgs.gov/special-topics/water-science-school/science/water-cycle
+- **Model:** closed planetary reservoir transfer among ocean, atmospheric vapour, snowpack, soil moisture, and surface water runoff.
+- **Used in:** `@simulation/src/sphere/type/SpectralAir.hpp`, `@simulation/src/sphere/fn/SpectralAir.cpp`, `@simulation/src/sphere/fn/SphereSurface.cpp` (DREV-014).

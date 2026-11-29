@@ -1,5 +1,5 @@
-// Cohesive surface isostasy, smooth vertex gradients, Priority-Flood fluvial erosion, sea-level volume
-// closure & upwind climate (~495 lines).
+// Cohesive surface isostasy, smooth vertex gradients, Priority-Flood fluvial erosion & freshwater storage, sea-level volume
+// closure & upwind climate (~519 lines).
 #include "sphere/fn/SphereSurface.hpp"
 
 #include "core/fn/Hash.hpp"
@@ -134,6 +134,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
     std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> pq;
     std::vector<uint8_t> visited(size_t(n), 0);
     std::vector<int32_t> downstream(size_t(n), -1);
+    std::vector<float> filledH(size_t(n), 0.0f);
     std::vector<int32_t> order;
     order.reserve(size_t(n));
 
@@ -143,6 +144,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
             : (planet.elevation[size_t(c)] <= sea && planet.oceanMask[size_t(c)] > 0.5f);
         if (isSea) {
             visited[size_t(c)] = 1;
+            filledH[size_t(c)] = planet.elevation[size_t(c)];
             pq.push({planet.elevation[size_t(c)], c});
         }
     }
@@ -151,6 +153,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
     while (!pq.empty()) {
         const auto [h, cur] = pq.top();
         pq.pop();
+        filledH[size_t(cur)] = h;
         order.push_back(cur);
         const uint8_t deg = grid.degree[size_t(cur)];
         for (uint8_t k = 0; k < deg; ++k) {
@@ -164,7 +167,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
         }
     }
 
-    // 2. Accumulate river discharge Q (m³/yr) upstream -> downstream from real upwind/rain-shadow precipitation.
+    // 2. Accumulate river discharge Q (m³/yr) upstream -> downstream and persist freshwater lakes/rivers (DREV-014).
     std::vector<double> discharge(size_t(n), 0.0);
     for (int32_t c = 0; c < n; ++c) {
         const size_t i = size_t(c);
@@ -178,6 +181,24 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
         const int32_t c = order[size_t(idx)];
         const int32_t dn = downstream[size_t(c)];
         if (dn >= 0 && planet.elevation[size_t(c)] > sea) discharge[size_t(dn)] += discharge[size_t(c)];
+    }
+
+    planet.riverDischarge.assign(size_t(n), 0.0f);
+    planet.freshwaterLevel.assign(size_t(n), -1e5f);
+    for (int32_t c = 0; c < n; ++c) {
+        const size_t i = size_t(c);
+        planet.riverDischarge[i] = float(discharge[i]);
+        const bool isOcean = !planet.oceanWet.empty() ? (planet.oceanWet[i] != 0) : (planet.elevation[i] <= sea);
+        if (isOcean) continue;
+        const double elev = double(planet.elevation[i]);
+        const double lakeSpill = double(filledH[i]);
+        const double prec = double(planet.precipitation[i]);
+        if (lakeSpill > elev + 0.5 && prec > 0.22) {
+            planet.freshwaterLevel[i] = float(lakeSpill);
+        } else if (discharge[i] > 5e9 && prec > 0.15) {
+            const double stage = std::clamp(0.4 + 1.8 * std::pow(discharge[i] / 1e11, 0.35), 0.4, 8.0);
+            planet.freshwaterLevel[i] = float(elev + stage);
+        }
     }
 
     // 3. Stream-power bedrock incision + conservative downstream sediment transport into coastal plains & shelves.

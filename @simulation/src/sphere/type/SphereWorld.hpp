@@ -32,7 +32,9 @@ struct SphereSample {
     double groundHeight{};   // m above PlanetRadius
     double rockHeight{};     // m above PlanetRadius
     double seaLevel{};       // m above PlanetRadius
-    double waterDepth{};     // m (> 0 under ocean)
+    double freshwaterLevel{-1e5}; // m above PlanetRadius (> groundHeight in lakes/rivers; DREV-014)
+    double riverDischarge{}; // m³/yr persisted fluvial discharge (DREV-014)
+    double waterDepth{};     // m (> 0 under ocean or freshwater)
     double geotherm{};       // K/m
     double digFloor{};       // m below groundHeight (physical brittle-ductile limit)
     Material surface{Material::Bedrock};
@@ -54,6 +56,9 @@ struct SphereSample {
     double snowShare{};      // 0..1
     double cloudCover{};     // 0..1
     double dust{};           // kg/m³
+    double snowpack{};       // kg/m² authoritative SWE (DREV-014)
+    double soilMoisture{};   // kg/m² authoritative soil moisture (DREV-014)
+    double surfaceWater{};   // kg/m² authoritative land surface water (DREV-014)
     double salinity{};       // kg/m³
 
     // Space & Gravity
