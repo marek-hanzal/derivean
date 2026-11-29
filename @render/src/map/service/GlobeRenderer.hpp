@@ -17,6 +17,7 @@ struct GlobeView {
     float distance{2.85f};// distance from planet center in planet radii (1.18..5.5)
     int lens{0};          // 0=Natural, 1=Sub-Sea/Elev, 2=Slope/Mtns, 3=Holes/Ridges, 4=Climate, 5=Crust/Plates, 6=Weather/Radar
     bool showPlates{false};
+    bool showScale{true};
     bool showGrid{true};
     bool unlit{false};
 };
@@ -25,6 +26,8 @@ struct GlobeView {
 // with all 7 analytical lenses, live 2-half stacked weather/radar/LIC wind atlas, tectonic plates & OVATION aurora.
 class GlobeRenderer {
 public:
+    static constexpr float kTanHalfFov = 0.46630766f; // ~50 deg orbital FOV (shared by drag & geodesic scale bar)
+
     bool init(GpuContext& gpu);
     void reset();
     void destroy(SDL_GPUDevice* device);

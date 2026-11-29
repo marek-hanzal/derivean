@@ -318,3 +318,54 @@ button.chip.active {
     color: #ffffff;
     font-weight: 600;
 }
+
+/* Central 3-Segment Geodesic Scale Bar (1:1 with Electron Globe Map) */
+#globe-scale {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    margin-top: -12dp;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.globe-scale-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4dp;
+    padding: 5dp 14dp 4dp 14dp;
+    border-radius: 7dp;
+    background-color: rgba(5, 9, 16, 115);
+    pointer-events: none;
+}
+
+#globe-scale-bar {
+    display: flex;
+    height: 11dp;
+    width: 180dp;
+    border-left: 1.5dp rgba(245, 242, 232, 232);
+}
+
+.globe-scale-seg {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    border-right: 1.5dp rgba(245, 242, 232, 232);
+}
+
+.globe-scale-line {
+    width: 100%;
+    height: 1.5dp;
+    background-color: rgba(245, 242, 232, 205);
+}
+
+#globe-scale-ticks {
+    display: flex;
+    justify-content: space-between;
+    width: 196dp;
+    font-size: 11dp;
+    color: rgba(245, 242, 232, 240);
+}
