@@ -82,6 +82,16 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
     } else {
         outWave.voxelWaveBox = glm::vec4(0.0f);
     }
+    if (frame.outerWaveActive) {
+        const float span = float(std::max(1.0, frame.outerWaveBounds[1] - frame.outerWaveBounds[0]));
+        outWave.outerWaveBox = glm::vec4(
+            float(frame.outerWaveBounds[0]),
+            float(frame.outerWaveBounds[2]),
+            1.0f / span,
+            1.0f);
+    } else {
+        outWave.outerWaveBox = glm::vec4(0.0f);
+    }
     // The engine already sampled its surface at the eye column, including
     // local bed depth and impulses. Use it for the dive/emerge transition.
     const bool hasGround = frame.ground.has_value();

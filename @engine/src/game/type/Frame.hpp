@@ -1,4 +1,4 @@
-// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (378 lines).
+// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (382 lines).
 #pragma once
 
 #include "astronomy/constant/Sky.hpp"
@@ -352,10 +352,14 @@ struct Frame {
     SphereFrame sphere;
     CelestialFrame celestial;
     WaveFrame waves;
-    std::optional<VoxelWaveMesh> voxelWaveMesh; // populated only when voxelWaveRevision changes (30 Hz)
+    std::optional<VoxelWaveMesh> voxelWaveMesh; // inner 40x40 m @ 25 cm (populated on revision change)
     uint64_t voxelWaveRevision{};
     bool voxelWaveActive{};
-    std::array<double, 4> voxelWaveBounds{};    // minX, maxX, minZ, maxZ of active 1/16 voxel wave grid
+    std::array<double, 4> voxelWaveBounds{};    // minX, maxX, minZ, maxZ of active inner 1/16 voxel wave grid
+    std::optional<VoxelWaveMesh> outerWaveMesh; // outer 200x200 m @ 1.25 m (populated on revision/hole change)
+    uint64_t outerWaveRevision{};
+    bool outerWaveActive{};
+    std::array<double, 4> outerWaveBounds{};    // minX, maxX, minZ, maxZ of active outer physical SWE ring
     double waveStepMs{};
     double waveMeshMs{};
     std::optional<WaterFlowProjection> waterFlow;

@@ -52,9 +52,34 @@ public:
                    const ShadowFragUniforms& shadowUniforms, float elapsedSec);
 
     [[nodiscard]] TerrainStats stats() const noexcept { return stats_; }
-    [[nodiscard]] bool hasVoxelWaveMesh() const noexcept { return hasVoxelWaveMesh_; }
+    [[nodiscard]] bool hasVoxelWaveMesh() const noexcept { return innerWave_.active; }
+    [[nodiscard]] bool hasOuterWaveMesh() const noexcept { return outerWave_.active; }
 
 private:
+    struct DynamicWaveRing {
+        SDL_GPUBuffer* buf{};
+        SDL_GPUTransferBuffer* transfer{};
+        uint32_t capacityFaces{0};
+        uint32_t transferBytes{0};
+        uint32_t faceCount{0};
+        uint64_t revision{0};
+        double cellEdge{derivean::VoxelWaveCellEdge};
+        std::array<int32_t, 3> home{};
+        std::vector<PackedFace> scratch;
+        SDL_GPUTexture* opticsTex{};
+        SDL_GPUTransferBuffer* opticsStaging{};
+        uint32_t opticsStagingCap{0};
+        bool active{false};
+        std::array<double, 4> bounds{}; // minX, maxX, minZ, maxZ
+    };
+
+    static bool initWaveRing(DynamicWaveRing& ring, SDL_GPUDevice* device, double defaultCellEdge);
+    static void resetWaveRing(DynamicWaveRing& ring);
+    static void destroyWaveRing(DynamicWaveRing& ring, SDL_GPUDevice* device);
+    static void ingestWaveRing(DynamicWaveRing& ring, bool active, uint64_t revision,
+                               const std::optional<derivean::VoxelWaveMesh>& mesh,
+                               SDL_GPUDevice* device, SDL_GPUCopyPass* copyPass);
+
     void buildLevelRows(const derivean::Frame& frame, const CameraMatrices& cam,
                         std::array<LevelRowGpu, MaxCubeLevels>& outRows, bool isWater = false) const;
 
@@ -78,20 +103,9 @@ private:
     std::array<LevelRowGpu, MaxCubeLevels> cachedTerrainRows_{};
     bool hasCachedTerrainRows_{false};
 
-    // Dedicated persistent dynamic GPU buffer & 160x160 optics texture for 30 Hz 1/16 voxel waves.
-    SDL_GPUBuffer* voxelWaveBuf_{};
-    SDL_GPUTransferBuffer* voxelWaveTransfer_{};
-    uint32_t voxelWaveCapacityFaces_{0};
-    uint32_t voxelWaveTransferBytes_{0};
-    uint32_t voxelWaveFaceCount_{0};
-    uint64_t voxelWaveRevision_{0};
-    std::array<int32_t, 3> voxelWaveHome_{};
-    std::vector<PackedFace> voxelWaveScratch_;
-    SDL_GPUTexture* voxelWaveOpticsTex_{};
-    SDL_GPUTransferBuffer* voxelWaveOpticsStaging_{};
-    uint32_t voxelWaveOpticsStagingCap_{0};
-    bool hasVoxelWaveMesh_{false};
-    std::array<double, 4> voxelWaveBounds_{}; // minX, maxX, minZ, maxZ of active 1/16 voxel wave grid
+    // Dedicated persistent cycling GPU buffers & 160x160 optics textures for nested physical SWE rings.
+    DynamicWaveRing innerWave_{}; // 40x40 m @ 25 cm (30 Hz)
+    DynamicWaveRing outerWave_{}; // 200x200 m @ 1.25 m (15 Hz)
     float magmaId_{-1.0f};
     TerrainStats stats_{};
 };

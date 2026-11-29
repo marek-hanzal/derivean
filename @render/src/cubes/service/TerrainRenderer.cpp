@@ -1,4 +1,4 @@
-// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and voxel-wave/Gerstner water renderer (788 lines).
+// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and nested SWE/ocean water renderer (826 lines).
 #include "cubes/service/TerrainRenderer.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -183,15 +183,107 @@ bool TerrainRenderer::init(GpuContext& gpu) {
         return false;
     }
 
-    std::vector<uint8_t> zeroOptics(size_t(derivean::VoxelWaveGridSide * derivean::VoxelWaveGridSide * 4), 0u);
-    voxelWaveOpticsTex_ = createTextureRgba8(dev, zeroOptics.data(),
-                                             uint32_t(derivean::VoxelWaveGridSide),
-                                             uint32_t(derivean::VoxelWaveGridSide), false);
-    if (!voxelWaveOpticsTex_) {
-        std::fprintf(stderr, "[terrain] Failed to create voxelWaveOpticsTex\n");
+    if (!initWaveRing(innerWave_, dev, derivean::VoxelWaveCellEdge) ||
+        !initWaveRing(outerWave_, dev, derivean::OuterVoxelWaveCellEdge)) {
+        std::fprintf(stderr, "[terrain] Failed to create voxel wave optics textures\n");
         return false;
     }
     return true;
+}
+
+bool TerrainRenderer::initWaveRing(DynamicWaveRing& ring, SDL_GPUDevice* device, double defaultCellEdge) {
+    ring.cellEdge = defaultCellEdge;
+    std::vector<uint8_t> initOptics(size_t(derivean::VoxelWaveGridSide * derivean::VoxelWaveGridSide * 4), 0u);
+    for (size_t p = 0; p < size_t(derivean::VoxelWaveGridSide * derivean::VoxelWaveGridSide); ++p) {
+        initOptics[p * 4 + 2] = 128u;
+        initOptics[p * 4 + 3] = 128u;
+    }
+    ring.opticsTex = createTextureRgba8(device, initOptics.data(),
+                                        uint32_t(derivean::VoxelWaveGridSide),
+                                        uint32_t(derivean::VoxelWaveGridSide), false);
+    return ring.opticsTex != nullptr;
+}
+
+void TerrainRenderer::resetWaveRing(DynamicWaveRing& ring) {
+    ring.faceCount = 0;
+    ring.revision = 0;
+    ring.active = false;
+}
+
+void TerrainRenderer::destroyWaveRing(DynamicWaveRing& ring, SDL_GPUDevice* device) {
+    ring.faceCount = 0;
+    ring.revision = 0;
+    ring.active = false;
+    if (ring.buf) { SDL_ReleaseGPUBuffer(device, ring.buf); ring.buf = nullptr; }
+    if (ring.transfer) { SDL_ReleaseGPUTransferBuffer(device, ring.transfer); ring.transfer = nullptr; }
+    ring.capacityFaces = 0;
+    ring.transferBytes = 0;
+    if (ring.opticsTex) { SDL_ReleaseGPUTexture(device, ring.opticsTex); ring.opticsTex = nullptr; }
+    if (ring.opticsStaging) { SDL_ReleaseGPUTransferBuffer(device, ring.opticsStaging); ring.opticsStaging = nullptr; }
+    ring.opticsStagingCap = 0;
+}
+
+void TerrainRenderer::ingestWaveRing(DynamicWaveRing& ring, bool active, uint64_t revision,
+                                     const std::optional<derivean::VoxelWaveMesh>& mesh,
+                                     SDL_GPUDevice* device, SDL_GPUCopyPass* copyPass) {
+    if (!active) {
+        ring.faceCount = 0;
+        ring.active = false;
+        ring.revision = revision;
+        return;
+    }
+    if (revision == ring.revision) return;
+    ring.revision = revision;
+    if (!mesh || mesh->empty()) {
+        ring.faceCount = 0;
+        ring.active = false;
+        return;
+    }
+    const auto& vm = *mesh;
+    ring.scratch.clear();
+    for (const auto& bucket : vm.buckets) {
+        if (bucket.faces.empty()) continue;
+        packEngineFaces(bucket.faces, 0, {0, 0, 0}, 0, ring.scratch, bucket.openOcean, bucket.saline);
+    }
+    ring.faceCount = uint32_t(ring.scratch.size());
+    if (ring.faceCount == 0) {
+        ring.active = false;
+        return;
+    }
+    if (!ring.buf || ring.faceCount > ring.capacityFaces) {
+        if (ring.buf) SDL_ReleaseGPUBuffer(device, ring.buf);
+        ring.capacityFaces = std::max(ring.faceCount + (ring.faceCount >> 1), 8192u);
+        SDL_GPUBufferCreateInfo binfo{};
+        binfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+        binfo.size = ring.capacityFaces * uint32_t(sizeof(PackedFace));
+        ring.buf = SDL_CreateGPUBuffer(device, &binfo);
+    }
+    const uint32_t byteLen = ring.faceCount * uint32_t(sizeof(PackedFace));
+    if (!ring.transfer || ring.transferBytes < byteLen) {
+        if (ring.transfer) SDL_ReleaseGPUTransferBuffer(device, ring.transfer);
+        const uint32_t capBytes = ring.capacityFaces * uint32_t(sizeof(PackedFace));
+        SDL_GPUTransferBufferCreateInfo tinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, capBytes, 0};
+        ring.transfer = SDL_CreateGPUTransferBuffer(device, &tinfo);
+        ring.transferBytes = ring.transfer ? capBytes : 0u;
+    }
+    if (ring.buf && ring.transfer) {
+        if (void* dst = SDL_MapGPUTransferBuffer(device, ring.transfer, true)) {
+            std::memcpy(dst, ring.scratch.data(), byteLen);
+            SDL_UnmapGPUTransferBuffer(device, ring.transfer);
+            SDL_GPUTransferBufferLocation src{ring.transfer, 0};
+            SDL_GPUBufferRegion region{ring.buf, 0, byteLen};
+            SDL_UploadToGPUBuffer(copyPass, &src, &region, true);
+        }
+    }
+    if (ring.opticsTex && vm.opticsRgba.size() == size_t(derivean::VoxelWaveGridSide * derivean::VoxelWaveGridSide * 4)) {
+        uploadTextureRgba8(device, copyPass, ring.opticsStaging, ring.opticsStagingCap,
+                           ring.opticsTex, vm.opticsRgba.data(),
+                           uint32_t(derivean::VoxelWaveGridSide), uint32_t(derivean::VoxelWaveGridSide));
+    }
+    ring.cellEdge = vm.cellEdge;
+    ring.home = {vm.homeCells.x, vm.homeCells.y, vm.homeCells.z};
+    ring.bounds = {vm.minX, vm.maxX, vm.minZ, vm.maxZ};
+    ring.active = (ring.buf != nullptr);
 }
 
 void TerrainRenderer::resetWorld(SDL_GPUDevice* device) {
@@ -203,9 +295,8 @@ void TerrainRenderer::resetWorld(SDL_GPUDevice* device) {
     voxelWater_.clear();
     farChunkLevel_.clear();
     hasCachedTerrainRows_ = false;
-    voxelWaveFaceCount_ = 0;
-    voxelWaveRevision_ = 0;
-    hasVoxelWaveMesh_ = false;
+    resetWaveRing(innerWave_);
+    resetWaveRing(outerWave_);
 }
 
 void TerrainRenderer::destroy(SDL_GPUDevice* device) {
@@ -218,16 +309,8 @@ void TerrainRenderer::destroy(SDL_GPUDevice* device) {
     voxelWater_.clear();
     farChunkLevel_.clear();
     hasCachedTerrainRows_ = false;
-    voxelWaveFaceCount_ = 0;
-    voxelWaveRevision_ = 0;
-    hasVoxelWaveMesh_ = false;
-    if (voxelWaveBuf_) { SDL_ReleaseGPUBuffer(device, voxelWaveBuf_); voxelWaveBuf_ = nullptr; }
-    if (voxelWaveTransfer_) { SDL_ReleaseGPUTransferBuffer(device, voxelWaveTransfer_); voxelWaveTransfer_ = nullptr; }
-    voxelWaveCapacityFaces_ = 0;
-    voxelWaveTransferBytes_ = 0;
-    if (voxelWaveOpticsTex_) { SDL_ReleaseGPUTexture(device, voxelWaveOpticsTex_); voxelWaveOpticsTex_ = nullptr; }
-    if (voxelWaveOpticsStaging_) { SDL_ReleaseGPUTransferBuffer(device, voxelWaveOpticsStaging_); voxelWaveOpticsStaging_ = nullptr; }
-    voxelWaveOpticsStagingCap_ = 0;
+    destroyWaveRing(innerWave_, device);
+    destroyWaveRing(outerWave_, device);
     if (cubePipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, cubePipeline_); cubePipeline_ = nullptr; }
     if (shadowPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, shadowPipeline_); shadowPipeline_ = nullptr; }
     if (waterPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, waterPipeline_); waterPipeline_ = nullptr; }
@@ -311,66 +394,9 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         }
     }
 
-    // 1b. Active near-player 1/16 voxel-wave mesh: dedicated persistent cycling GPU buffer + 160x160 optics texture,
-    //     uploaded ONLY when `frame.voxelWaveRevision` advances (30 Hz); handles int16-cull & dryout fallbacks cleanly.
-    if (!frame.voxelWaveActive) {
-        voxelWaveFaceCount_ = 0;
-        hasVoxelWaveMesh_ = false;
-        voxelWaveRevision_ = frame.voxelWaveRevision;
-    } else if (frame.voxelWaveRevision != voxelWaveRevision_) {
-        voxelWaveRevision_ = frame.voxelWaveRevision;
-        if (frame.voxelWaveMesh && !frame.voxelWaveMesh->empty()) {
-            const auto& vm = *frame.voxelWaveMesh;
-            voxelWaveScratch_.clear();
-            for (const auto& bucket : vm.buckets) {
-                if (bucket.faces.empty()) continue;
-                packEngineFaces(bucket.faces, 0, {0, 0, 0}, 0, voxelWaveScratch_, bucket.openOcean, bucket.saline);
-            }
-            voxelWaveFaceCount_ = uint32_t(voxelWaveScratch_.size());
-            if (voxelWaveFaceCount_ > 0) {
-                if (!voxelWaveBuf_ || voxelWaveFaceCount_ > voxelWaveCapacityFaces_) {
-                    if (voxelWaveBuf_) SDL_ReleaseGPUBuffer(device, voxelWaveBuf_);
-                    voxelWaveCapacityFaces_ = std::max(voxelWaveFaceCount_ + (voxelWaveFaceCount_ >> 1), 8192u);
-                    SDL_GPUBufferCreateInfo binfo{};
-                    binfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-                    binfo.size = voxelWaveCapacityFaces_ * uint32_t(sizeof(PackedFace));
-                    voxelWaveBuf_ = SDL_CreateGPUBuffer(device, &binfo);
-                }
-                const uint32_t byteLen = voxelWaveFaceCount_ * uint32_t(sizeof(PackedFace));
-                if (!voxelWaveTransfer_ || voxelWaveTransferBytes_ < byteLen) {
-                    if (voxelWaveTransfer_) SDL_ReleaseGPUTransferBuffer(device, voxelWaveTransfer_);
-                    const uint32_t capBytes = voxelWaveCapacityFaces_ * uint32_t(sizeof(PackedFace));
-                    SDL_GPUTransferBufferCreateInfo tinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, capBytes, 0};
-                    voxelWaveTransfer_ = SDL_CreateGPUTransferBuffer(device, &tinfo);
-                    voxelWaveTransferBytes_ = voxelWaveTransfer_ ? capBytes : 0u;
-                }
-                if (voxelWaveBuf_ && voxelWaveTransfer_) {
-                    if (void* dst = SDL_MapGPUTransferBuffer(device, voxelWaveTransfer_, true)) {
-                        std::memcpy(dst, voxelWaveScratch_.data(), byteLen);
-                        SDL_UnmapGPUTransferBuffer(device, voxelWaveTransfer_);
-                        SDL_GPUTransferBufferLocation src{voxelWaveTransfer_, 0};
-                        SDL_GPUBufferRegion region{voxelWaveBuf_, 0, byteLen};
-                        SDL_UploadToGPUBuffer(copyPass, &src, &region, true);
-                    }
-                }
-                if (voxelWaveOpticsTex_ && vm.opticsRgba.size() == size_t(derivean::VoxelWaveGridSide * derivean::VoxelWaveGridSide * 4)) {
-                    uploadTextureRgba8(device, copyPass, voxelWaveOpticsStaging_, voxelWaveOpticsStagingCap_,
-                                       voxelWaveOpticsTex_, vm.opticsRgba.data(),
-                                       uint32_t(derivean::VoxelWaveGridSide), uint32_t(derivean::VoxelWaveGridSide));
-                }
-                voxelWaveHome_ = {vm.homeCells.x, vm.homeCells.y, vm.homeCells.z};
-                voxelWaveBounds_ = {vm.minX, vm.maxX, vm.minZ, vm.maxZ};
-                hasVoxelWaveMesh_ = (voxelWaveBuf_ != nullptr);
-            } else {
-                hasVoxelWaveMesh_ = false;
-            }
-        } else {
-            // Revision advanced but mesh was empty/culled (e.g., high altitude int16 cull or substep dryout):
-            // clear active voxel-wave buffer and hand back seamlessly to level 1+ WaterSheets.
-            voxelWaveFaceCount_ = 0;
-            hasVoxelWaveMesh_ = false;
-        }
-    }
+    // 1b. Nested physical SWE voxel-wave rings: inner 40x40 m @ 25 cm (30 Hz) + outer 200x200 m @ 1.25 m (15 Hz).
+    ingestWaveRing(innerWave_, frame.voxelWaveActive, frame.voxelWaveRevision, frame.voxelWaveMesh, device, copyPass);
+    ingestWaveRing(outerWave_, frame.outerWaveActive, frame.outerWaveRevision, frame.outerWaveMesh, device, copyPass);
 
     // 2. Far-cube LOD chunks (levels 1..14) + ocean/lake standing water sheets.
     for (const auto& fc : frame.cubes.added) {
@@ -435,7 +461,8 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
 
     // 3. Upload all dirty spans to GPU & compute batch fragmentation ratio (activeFaceLimit / liveFaceCount).
     stats_.terrainFaces = 0;
-    stats_.waterFaces = hasVoxelWaveMesh_ ? uint64_t(voxelWaveFaceCount_) : 0ULL;
+    stats_.waterFaces = (innerWave_.active ? uint64_t(innerWave_.faceCount) : 0ULL)
+                      + (outerWave_.active ? uint64_t(outerWave_.faceCount) : 0ULL);
     uint64_t totalActiveSlots = 0;
     uint64_t totalLiveFaces = 0;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
@@ -499,11 +526,17 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
     std::vector<DrawnLevel> drawn;
     drawn.reserve(MaxCubeLevels);
 
-    if (isWater && hasVoxelWaveMesh_) {
-        // Active 1/16 voxel-wave grid owns the near domain; clip level 1+ WaterSheets cleanly at its inset border.
-        Box2 wb{voxelWaveBounds_[0] + 0.5, voxelWaveBounds_[1] - 0.5,
-                voxelWaveBounds_[2] + 0.5, voxelWaveBounds_[3] - 0.5};
-        if (wb.valid()) drawn.push_back({0, derivean::VoxelWaveCellEdge, wb});
+    const bool anyVoxelWave = outerWave_.active || innerWave_.active;
+    if (isWater && outerWave_.active) {
+        // Outer 200x200 m + inner 40x40 m physical SWE rings own the near water domain; clip coarser WaterSheets outside.
+        Box2 wb{outerWave_.bounds[0] + 2.5, outerWave_.bounds[1] - 2.5,
+                outerWave_.bounds[2] + 2.5, outerWave_.bounds[3] - 2.5};
+        if (wb.valid()) drawn.push_back({0, outerWave_.cellEdge, wb});
+    } else if (isWater && innerWave_.active) {
+        // Inner 40x40 m physical SWE ring owns the near domain when outer ring is inactive.
+        Box2 wb{innerWave_.bounds[0] + 0.5, innerWave_.bounds[1] - 0.5,
+                innerWave_.bounds[2] + 0.5, innerWave_.bounds[3] - 0.5};
+        if (wb.valid()) drawn.push_back({0, innerWave_.cellEdge, wb});
     } else if (frame.voxelBox) {
         Box2 b{frame.voxelBox->min[0], frame.voxelBox->max[0], frame.voxelBox->min[2], frame.voxelBox->max[2]};
         if (b.valid()) drawn.push_back({0, derivean::VoxelSize, b});
@@ -557,8 +590,8 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
             row.innerMaxAndYEdge.y = iMax.y;
             row.innerMaxAndYEdge.z = iMax.z;
         }
-        // Standing ocean/lake WaterSheets begin at level 1 unless the 1/16 voxel-wave grid owns level 0.
-        if (!isWater || hasVoxelWaveMesh_ || d.level > 0) {
+        // Standing ocean/lake WaterSheets begin at level 1 unless physical SWE rings own level 0.
+        if (!isWater || anyVoxelWave || d.level > 0) {
             prev = d.own;
         }
     }
@@ -698,7 +731,7 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
                                 const derivean::Frame& frame, const CameraMatrices& cam,
                                 const SkyUniforms& sky, const WaveUniforms& waveUniforms,
                                 const ShadowFragUniforms& shadowUniforms, float elapsedSec) {
-    if (!waterFlowTex || !voxelWaveOpticsTex_) return;
+    if (!waterFlowTex || !innerWave_.opticsTex || !outerWave_.opticsTex) return;
     CubeUniforms cu{};
     cu.viewProj = cam.viewProj;
     cu.view = cam.view;
@@ -716,7 +749,6 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_PushGPUFragmentUniformData(cmd, 2, &waveUniforms, sizeof(waveUniforms));
     SDL_PushGPUFragmentUniformData(cmd, 3, &shadowUniforms, sizeof(shadowUniforms));
     SDL_GPUTextureSamplerBinding wTex[10] = {
-        {gpu.bedColorHalf(), gpu.linearClamp()},
         {gpu.bedDepth(), gpu.nearestClamp()},
         {gpu.shadowMap(0), gpu.nearestClamp()},
         {gpu.shadowMap(1), gpu.nearestClamp()},
@@ -725,10 +757,11 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         {gpu.cloudShadowMap(0), gpu.linearClamp()},
         {gpu.cloudShadowMap(1), gpu.linearClamp()},
         {waterFlowTex, gpu.nearestClamp()},
-        {voxelWaveOpticsTex_, gpu.linearClamp()},
+        {innerWave_.opticsTex, gpu.linearClamp()},
+        {outerWave_.opticsTex, gpu.linearClamp()},
     };
     SDL_BindGPUFragmentSamplers(pass, 0, wTex, 10);
-    SDL_BindGPUVertexSamplers(pass, 0, &wTex[8], 1);
+    SDL_BindGPUVertexSamplers(pass, 0, &wTex[7], 1);
 
     // 1. Per-chunk sub-voxel flowing water meshes (edge = VoxelSize / WaterUnits = 1/2048 m, no LOD clip).
     constexpr float kWaterUnitEdge = float(derivean::VoxelSize) / float(derivean::WaterUnits);
@@ -748,26 +781,31 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         ++stats_.drawCalls;
     }
 
-    // 1b. Active near-player 1/16 voxel-wave dynamic buffer (1 draw call, zero dead slots, zero shader wave cheat).
-    if (hasVoxelWaveMesh_ && voxelWaveBuf_ && voxelWaveFaceCount_ > 0) {
+    // 1b. Nested physical SWE voxel-wave rings: inner 40x40 m (tag 0.0) & outer 200x200 m (tag -2.0).
+    const auto drawWaveRing = [&](const DynamicWaveRing& ring, float tag) {
+        if (!ring.active || !ring.buf || ring.faceCount == 0) return;
         cu.anchorAndTime = glm::vec4(
-            float(double(voxelWaveHome_[0]) * derivean::VoxelWaveCellEdge - cam.renderOrigin[0]),
-            float(double(voxelWaveHome_[1]) * derivean::VoxelWaveYEdge - cam.renderOrigin[1]),
-            float(double(voxelWaveHome_[2]) * derivean::VoxelWaveCellEdge - cam.renderOrigin[2]),
+            float(double(ring.home[0]) * ring.cellEdge - cam.renderOrigin[0]),
+            float(double(ring.home[1]) * derivean::VoxelWaveYEdge - cam.renderOrigin[1]),
+            float(double(ring.home[2]) * ring.cellEdge - cam.renderOrigin[2]),
             elapsedSec);
-        cu.scaleAndClip = glm::vec4(float(derivean::VoxelWaveCellEdge), float(derivean::VoxelWaveYEdge), 1.0f, 0.0f);
+        cu.scaleAndClip = glm::vec4(float(ring.cellEdge), float(derivean::VoxelWaveYEdge), 1.0f, tag);
         SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
         SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
-        SDL_GPUBuffer* buf = voxelWaveBuf_;
+        SDL_GPUBuffer* buf = ring.buf;
         SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
-        SDL_DrawGPUPrimitives(pass, voxelWaveFaceCount_ * 6u, 1, 0, 0);
+        SDL_DrawGPUPrimitives(pass, ring.faceCount * 6u, 1, 0, 0);
         ++stats_.drawCalls;
-    }
+    };
+    drawWaveRing(innerWave_, 0.0f);
+    drawWaveRing(outerWave_, -2.0f);
 
-    // 2. Far-cube ocean & inland lake WaterSheets (levels 1..14).
+    // 2. Far-cube ocean & inland lake WaterSheets (levels 1..14, skipping rings fully subsumed by outerWave_).
     for (int lvl = 1; lvl < int(MaxCubeLevels); ++lvl) {
         const auto& batch = waterBatches_[lvl];
         if (!batch.buffer() || batch.activeFaceLimit() == 0) continue;
+        const auto& r = cu.levels[lvl];
+        if (r.ownMinAndEdge.x > r.ownMaxAndPad.x || r.ownMinAndEdge.z > r.ownMaxAndPad.z) continue;
         const auto anc = batch.anchorCubes();
         cu.anchorAndTime = glm::vec4(
             float(double(anc[0]) * batch.edge() - cam.renderOrigin[0]),

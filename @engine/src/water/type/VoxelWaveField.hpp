@@ -11,8 +11,9 @@ namespace derivean {
 
 struct Game;
 
-inline constexpr int VoxelWaveGridSide = 160;      // 160 x 160 active columns = 40 m x 40 m around player
-inline constexpr double VoxelWaveCellEdge = 0.25;  // 2 x VoxelSize horizontal resolution (0.25 m)
+inline constexpr int VoxelWaveGridSide = 160;      // 160 x 160 active columns per SWE ring
+inline constexpr double VoxelWaveCellEdge = 0.25;  // inner ring: 40 m x 40 m @ 25 cm (2 x VoxelSize)
+inline constexpr double OuterVoxelWaveCellEdge = 1.25; // outer ring: 200 m x 200 m @ 1.25 m physical SWE
 inline constexpr double VoxelWaveYEdge = VoxelSize; // 0.125 m vertical voxel unit (with 1/16 = 7.8125 mm steps)
 
 // Per-column state for the active near-player 2.5D shallow-water voxel wave solver.
@@ -37,20 +38,37 @@ struct VoxelWaveBarrel {
 };
 
 struct VoxelWaveState {
+    double cellEdge{VoxelWaveCellEdge}; // horizontal grid spacing (m): 0.25 m inner, 1.25 m outer
+    int stepHz{30};                     // solver cadence (Hz): 30 Hz inner, 15 Hz outer
+    int substeps{5};                    // CFL substeps per tick: 5 inner (150 Hz), 2 outer (30 Hz)
+    int quantSteps{1};                  // vertical step quantization in 1/16 units: 1 (7.8 mm) inner, 4 (31 mm) outer
+    bool enableBarrelsAndErosion{true}; // 3D breaking barrels, wakes & Shields erosion on inner 1/16 ring only
     bool initialized{};
     bool hasWater{};
-    int originX{};            // world X cell index (in VoxelWaveCellEdge units) of grid (0, 0)
-    int originZ{};            // world Z cell index (in VoxelWaveCellEdge units) of grid (0, 0)
+    int originX{};            // world X cell index (in cellEdge units) of grid (0, 0)
+    int originZ{};            // world Z cell index (in cellEdge units) of grid (0, 0)
     int baseY{};              // base vertical voxel index for compact int16 meshing
     double accumulator{};
     uint64_t stepCount{};
-    uint64_t meshRevision{};  // monotonic revision bumped only when solver state changes (gates 30 Hz meshing & GPU upload)
-    double lastStepMs{};      // wall-clock ms of most recent 30 Hz hydrodynamic step
-    double lastMeshMs{};      // wall-clock ms of most recent greedy 1/16 mesh build
+    uint64_t meshRevision{};  // monotonic revision bumped only when solver state changes (gates meshing & GPU upload)
+    double lastStepMs{};      // wall-clock ms of most recent hydrodynamic step
+    double lastMeshMs{};      // wall-clock ms of most recent greedy mesh build
     std::vector<VoxelWaveCell> cells;
     std::vector<VoxelWaveCell> scratch;
     std::vector<VoxelWaveBarrel> barrels;
 };
+
+inline VoxelWaveState makeOuterVoxelWaveState() {
+    VoxelWaveState st{};
+    st.cellEdge = OuterVoxelWaveCellEdge;
+    st.stepHz = 15;
+    st.substeps = 2;
+    st.quantSteps = 4;
+    st.enableBarrelsAndErosion = false;
+    // Half-tick phase offset vs the 30 Hz inner ring so outer and inner SWE steps/meshes stagger cleanly.
+    st.accumulator = 0.5 / 30.0;
+    return st;
+}
 
 struct VoxelWaveBucket {
     FaceMesh faces;
@@ -60,11 +78,12 @@ struct VoxelWaveBucket {
 
 struct VoxelWaveMesh {
     uint64_t revision{};      // matches VoxelWaveState::meshRevision when this mesh was built
-    Cell homeCells{};         // world origin in (VoxelWaveCellEdge, VoxelWaveYEdge, VoxelWaveCellEdge) units
-    double minX{}, maxX{};    // world XZ bounds covered by this voxel-wave grid (clips level 1+ WaterSheets)
+    double cellEdge{VoxelWaveCellEdge};
+    Cell homeCells{};         // world origin in (cellEdge, VoxelWaveYEdge, cellEdge) units
+    double minX{}, maxX{};    // world XZ bounds covered by this voxel-wave grid (clips coarser sheets)
     double minZ{}, maxZ{};
     std::vector<VoxelWaveBucket> buckets; // separate marine / freshwater / saline-pool buckets for exact optics
-    std::vector<uint8_t> opticsRgba;      // 160x160 RGBA8 surface optics (R = foam, G = suspended sediment turbidity)
+    std::vector<uint8_t> opticsRgba;      // 160x160 RGBA8 surface optics (R=foam, G=turbidity, B=dEta/dx, A=dEta/dz)
 
     bool empty() const {
         for (const auto& b : buckets) {
@@ -84,12 +103,18 @@ struct VoxelWaveSample {
     bool saline{};
 };
 
-// Advances near-player 1/16 voxel waves (Saint-Venant 2.5D SWE, Audusse 2004 hydrostatic reconstruction,
-// McCowan 1894 3D plunging crests, 80 kg player/debris wakes, river-to-sea currents, foam, and Shields 1936 erosion).
+// Advances one physical SWE voxel-wave ring (inner 40x40 m or outer 200x200 m), optionally coupling
+// its perimeter sponge boundary to a surrounding coarser SWE ring (`parentOuter`).
+void stepVoxelWaveRing(Game& game, VoxelWaveState& state, double dt, double calendarSeconds,
+                       const VoxelWaveState* parentOuter = nullptr);
+
+// Advances both concentric physical voxel-wave rings (outer 200x200 m @ 15 Hz -> inner 40x40 m @ 30 Hz).
 void stepVoxelWaveField(Game& game, double dt, double calendarSeconds);
 
-// Greedy-meshes the active 1/16 voxel-wave surface, step risers, and 3D overhanging wave barrels.
-std::optional<VoxelWaveMesh> meshVoxelWaveField(const VoxelWaveState& state);
+// Greedy-meshes one active voxel-wave ring (optionally cutting out an inner ring's `holeBounds`)
+// and packs 160x160 RGBA8 surface optics (foam, turbidity, physical SWE surface slope).
+std::optional<VoxelWaveMesh> meshVoxelWaveField(const VoxelWaveState& state,
+                                                const std::array<double, 4>* holeBounds = nullptr);
 
 // Samples the active 1/16 voxel-wave surface at local ENU `(x, z)` for player wading, buoyancy,
 // current push, and underwater optics continuity.

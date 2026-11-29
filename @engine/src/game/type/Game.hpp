@@ -1,4 +1,4 @@
-// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (295 lines).
+// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (299 lines).
 #pragma once
 
 #include "game/type/AshFall.hpp"
@@ -173,7 +173,11 @@ struct Game {
     ViscousLavaState viscousLava;
     LooseCoverState looseCover;
     VoxelWaveState voxelWaves;
+    VoxelWaveState outerVoxelWaves{makeOuterVoxelWaveState()};
     uint64_t lastMeshedWaveRevision{};
+    uint64_t lastMeshedOuterWaveRevision{};
+    int lastOuterHoleX{0x7fffffff}, lastOuterHoleZ{0x7fffffff};
+    bool lastOuterHoleActive{};
     JoltRuntime physics;
     std::unordered_map<Cell, JPH::BodyID, CellHash> terrain;
     std::vector<Cell> colliderCenters;

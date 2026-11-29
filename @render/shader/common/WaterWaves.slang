@@ -1,4 +1,4 @@
-// Cohesive surface waves, current advection, rain, foam, and caustics (382 lines).
+// Cohesive physical gravity-wave carriers, tsunami projection, and foam optics (254 lines).
 module WaterWaves;
 
 import Common;
@@ -34,7 +34,8 @@ public struct WaveUniforms {
     public WaveImpulseGpu impulses[8];
     public float4 tsunamiOrigin;
     public TsunamiGpu tsunamis[8];
-    public float4 voxelWaveBox; // xy = active voxel-wave minXZ (world m), z = 1/span (1/m), w = active [0/1]
+    public float4 voxelWaveBox; // xy = active inner voxel-wave minXZ (world m), z = 1/span (1/m), w = active [0/1]
+    public float4 outerWaveBox; // xy = active outer voxel-wave minXZ (world m), z = 1/span (1/m), w = active [0/1]
 };
 
 // Manual bilinear sampling keeps the field filterable on devices without float32 texture filtering.
@@ -85,18 +86,6 @@ public float waveNoise(float2 p) {
         u.y);
 }
 
-// Gradient of the same smooth value noise used for foam, in lattice units.
-float2 waterNoiseGradient(float2 p) {
-    float2 i = floor(p);
-    float2 f = frac(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
-    float a = waveHash(i);
-    float b = waveHash(i + float2(1.0, 0.0));
-    float c = waveHash(i + float2(0.0, 1.0));
-    float d = waveHash(i + float2(1.0, 1.0));
-    return 6.0 * f * (1.0 - f) * float2(lerp(b - a, d - c, u.y), lerp(c - a, d - b, u.x));
-}
-
 public struct SurfaceWave {
     public float height; // relative to the water datum (mean sea + tide for open ocean)
     public float2 slope;
@@ -133,9 +122,10 @@ public SurfaceWave sampleTsunamiSurface(float2 xz, WaveUniforms waves, float dep
 }
 
 public float waveDistanceFade(float range) { return 1.0 - smoothstep(175.0, 400.0, range); }
-// Fade 3D ocean vertex displacement before coarse greedy-merged far-cube LOD rings (levels 4+)
-// so T-junctions never crack open, while fragment wave normals & crests carry out to 14 km.
-public float oceanVertexFade(float range) { return 1.0 - smoothstep(180.0, 380.0, range); }
+// Uniform chunk-aligned ocean grids (levels 1..7, cardinal reach 3072 m) carry real 3D physical wave
+// displacement out to ~2.95 km (strictly inside level 7, zero level-8 T-junction cracks); beyond that,
+// fragment evaluation carries the same physical wave trains out to 14 km.
+public float oceanVertexFade(float range) { return 1.0 - smoothstep(1800.0, 2950.0, range); }
 
 float waterWaveFilter(float foot, float k) {
     return 1.0 - smoothstep(0.16, 0.5, foot * k / TWO_PI);
@@ -239,102 +229,7 @@ FlowTrace flowTrace(float2 xz, float2 velocity, float time) {
     return trace;
 }
 
-float2 rippleSlope(float2 p, float2 dir, float time, float foot, float slope, float k, float speed) {
-    float2 q = p - dir * (speed * time);
-    // Packet modulation stays in unresolved wind detail. The resolved gravity carriers
-    // keep their coherent phase and exact locally constant-depth derivative.
-    float2 flank = float2(-dir.y, dir.x);
-    float2 packetPos = k * float2(dot(q, dir) * 0.17, dot(q, flank) * 0.49);
-    float packet = waveNoise(packetPos);
-    float phase = k * dot(q, dir) + (packet - 0.5) * 2.4;
-    return dir * (slope * lerp(0.24, 1.35, packet) * cos(phase) * waterWaveFilter(foot, k));
-}
-
-float2 currentRippleSlope(float2 p, float foot, float scale) {
-    // Aperiodic, gently elongated detail gives flow something visible to carry
-    // without imprinting a globally coherent set of crests across a river.
-    const float2 axis = float2(0.80, 0.60);
-    const float2 across = float2(-0.60, 0.80);
-    float2 u = float2(dot(p, axis), dot(p, across)) * scale;
-    float2 broad = waterNoiseGradient(u * float2(1.35, 0.78));
-    float2 fine = waterNoiseGradient(u * float2(3.7, 2.25) + float2(18.7, 6.4));
-    return (axis * broad.x + across * broad.y * 0.58) * (1.0 - smoothstep(0.15, 0.85, foot * scale))
-         + (axis * fine.x + across * fine.y * 0.61) * (0.32 * (1.0 - smoothstep(0.08, 0.40, foot * scale)));
-}
-
-public float2 waterDetailSlope(float2 xz, float2 velocity, float t, float wind, float2 windDir,
-                              float foot, float depth, float inlandFetch, bool ocean, float seaHeight) {
-    float2 across = float2(-windDir.y, windDir.x);
-    float exposedLake = smoothstep(24.0, 144.0, inlandFetch) * smoothstep(0.2, 1.3, depth);
-    float breeze = lerp(0.060 + 0.10 * exposedLake, 0.22, float(ocean)) * sqrt(saturate((wind + (ocean ? 1.2 : 0.0)) / 10.0));
-    float2 slope = rippleSlope(xz, windDir, t, foot, breeze, 3.5, 1.65)
-                 + rippleSlope(xz, normalize(windDir + across * 0.65), t, foot, breeze * 0.70, 5.3, 1.30)
-                 + rippleSlope(xz, normalize(windDir - across * 1.05), t, foot, breeze * 0.48, 10.6, 0.96);
-    if (ocean) {
-        // Mesoscale & basin-scale ocean swell bands (lambda ~12, 30, 74, 150 m) with realistic cross-swell
-        // directional spread survive large pixel footprints from mountain overlooks without corduroy banding.
-        float oceanDrive = saturate(seaHeight / 2.0 + wind / 16.0) * smoothstep(0.25, 2.5, depth);
-        if (oceanDrive > 0.01) {
-            slope += rippleSlope(xz, normalize(windDir + across * 0.36), t, foot, 0.20 * oceanDrive, 0.52, 4.35)
-                   + rippleSlope(xz, normalize(windDir - across * 0.54), t, foot, 0.17 * oceanDrive, 0.21, 6.85)
-                   + rippleSlope(xz, normalize(windDir + across * 0.18), t, foot, 0.14 * oceanDrive, 0.085, 10.7)
-                   + rippleSlope(xz, normalize(windDir - across * 0.42), t, foot, 0.10 * oceanDrive, 0.042, 15.2);
-        }
-    }
-    // Longer waves on exposed lake surfaces retain structure at a larger footprint.
-    float lakeSwell = breeze * exposedLake;
-    if (lakeSwell > 0.001) {
-        slope += rippleSlope(xz, windDir, t, foot, lakeSwell * 0.65, 1.35, 2.5)
-               + rippleSlope(xz, normalize(windDir - across * 0.35), t, foot, lakeSwell * 0.42, 2.2, 2.0);
-    }
-
-    float speed = length(velocity);
-    float currentDetail = lerp(0.21, 0.025, float(ocean)) * smoothstep(0.08, 2.0, speed);
-    if (currentDetail > 0.001 && foot < 2.0) {
-        FlowTrace advected = flowTrace(xz, velocity, t);
-        // Blend fixed fine and broad structures with current speed. Changing local
-        // speed never rescales or rotates the phase of an existing world-space lattice.
-        float broaden = smoothstep(0.30, 2.4, speed);
-        float2 fine = lerp(currentRippleSlope(advected.first, foot, 1.0),
-                          currentRippleSlope(advected.second, foot, 1.0), advected.blend);
-        float2 broad = lerp(currentRippleSlope(advected.first + 17.0, foot, 0.43),
-                           currentRippleSlope(advected.second + 17.0, foot, 0.43), advected.blend);
-        slope += currentDetail * lerp(fine, broad, broaden);
-    }
-    return slope;
-}
-
-public float2 rainRippleSlope(float2 pos, float t, float rain, float range, float foot) {
-    if (rain <= 0.01 || range > 42.0 || foot > 0.14) return float2(0.0);
-    float fade = (1.0 - smoothstep(14.0, 42.0, range)) * (1.0 - smoothstep(0.025, 0.14, foot)) * saturate(rain * 1.25);
-    float2 slope = float2(0.0);
-    for (int layer = 0; layer < 2; ++layer) {
-        float scale = (layer == 1) ? 2.35 : 1.45;
-        float2 p = pos * scale + float2(float(layer) * 19.3, float(layer) * 7.1);
-        float2 cell = floor(p);
-        float2 local = frac(p);
-        float seed = waveHash(cell + float2(float(layer) * 41.0, 3.7));
-        float lifeSpeed = 1.15 + seed * 0.65;
-        float phase = frac(t * lifeSpeed + seed * 17.3);
-        float dropActive = step(1.0 - saturate(rain * 0.95 + 0.12), waveHash(cell + floor(t * lifeSpeed + seed * 17.3) * 13.7));
-        if (dropActive <= 0.0) continue;
-        float2 center = float2(
-            0.22 + 0.56 * waveHash(cell + float2(11.3, 5.1)),
-            0.22 + 0.56 * waveHash(cell + float2(29.7, 17.9)));
-        float2 d = local - center;
-        float r = length(d);
-        float radius = phase * 0.48;
-        float dr = r - radius;
-        float env = exp(-dr * dr * 110.0) * (1.0 - phase) * (1.0 - phase) * smoothstep(0.0, 0.06, phase);
-        if (r > 1e-4 && env > 1e-3) {
-            slope += (d / r) * (cos(dr * 46.0) * env * 0.09);
-        }
-    }
-    return slope * fade;
-}
-
-// Unresolved ripples broaden the reflected glint as the pixel footprint grows
-// (Bruneton et al. 2010). This bounded scalar is a material approximation, not a slope covariance.
+// Unresolved roughness broadens the reflected sun/moon glint as pixel footprint grows (Bruneton et al. 2010).
 public float waterGlintRoughness(float foot, float wind) {
     return saturate(0.06 + min(wind, 20.0) * 0.02 + 0.32 * smoothstep(0.07, 1.8, foot));
 }
@@ -356,27 +251,4 @@ public float waterFoam(float3 position, float3 geomNormal, float2 velocity, floa
     float mask = lerp(foamPatch(advected.first + churn, foot),
                       foamPatch(advected.second + churn, foot), advected.blend);
     return aeration * (0.10 + 0.65 * mask);
-}
-
-public float evalWaterCaustics(float3 floorWorld, float3 sunDir, float depth, float time, float range, float foot) {
-    if (depth <= 0.04 || depth > 14.0 || sunDir.y <= 0.04 || range > 75.0 || foot > 0.95) return 0.0;
-    float2 proj = floorWorld.xz + sunDir.xz * (depth / max(sunDir.y, 0.28));
-    float2 p = proj * 1.12;
-    float acc = 0.0;
-    float amp = 0.55;
-    float2x2 rot = float2x2(0.80, -0.60, 0.60, 0.80);
-    for (int i = 0; i < 3; ++i) {
-        float fi = float(i);
-        float2 drift = float2(time * (0.42 + fi * 0.14), -time * (0.31 - fi * 0.11));
-        float w = sin(p.x + cos(p.y * 1.15 + drift.x) * 1.55 + drift.y)
-                + cos(p.y + sin(p.x * 1.08 - drift.y) * 1.55 - drift.x);
-        acc += exp(-abs(w) * 2.5) * amp;
-        p = mul(rot, p) * 1.48 + float2(w * 0.40, -w * 0.34);
-        amp *= 0.58;
-    }
-    float net = pow(clamp(acc, 0.0, 1.35), 1.85) * 0.68;
-    float shallowIn = smoothstep(0.04, 0.40, depth);
-    float deepOut = exp(-depth * 0.20);
-    float distOut = (1.0 - smoothstep(20.0, 68.0, range)) * (1.0 - smoothstep(0.16, 0.95, foot));
-    return net * shallowIn * deepOut * distOut * smoothstep(0.04, 0.28, sunDir.y);
 }

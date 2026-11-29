@@ -1,4 +1,4 @@
-// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, 405 lines).
+// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, 395 lines).
 #include "service/WorldRenderer.hpp"
 #include "weather/fn/LavaLight.hpp"
 
@@ -163,6 +163,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     updateWaterAndUnderwater(underwater_, *frame, waterFlow_.active() ? &waterFlow_.grid() : nullptr,
                              cam, skyRes.uniforms, dt, w, h, waveUniforms, uwUniforms);
     if (!terrain_.hasVoxelWaveMesh()) waveUniforms.voxelWaveBox.w = 0.0f;
+    if (!terrain_.hasOuterWaveMesh()) waveUniforms.outerWaveBox.w = 0.0f;
     // Gate underwater aurora rays & caustics by actual overhead cloud transmittance (hidden behind overcast clouds!).
     uwUniforms.auroraUnder.w *= std::clamp(shadowUniforms.cloudBeyond.z, 0.0f, 1.0f);
 
@@ -214,19 +215,8 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     atmosphere_.drawOpaqueAo(cmd, gpu_, cam, skyRes.uniforms);
 
     const bool hasWaterFaces = terrain_.stats().waterFaces > 0;
-    // Snapshot seabed color at half-res (linear blit = 75% less bandwidth) + full-res depth for crisp shorelines.
+    // Snapshot reversed-Z depth ONLY when water is present (hardware alpha-blending removes the entire bedColor blit).
     if (hasWaterFaces) {
-        SDL_GPUBlitInfo blit{};
-        blit.source.texture = gpu_.hdrColor();
-        blit.source.w = w;
-        blit.source.h = h;
-        blit.destination.texture = gpu_.bedColorHalf();
-        blit.destination.w = gpu_.halfWidth();
-        blit.destination.h = gpu_.halfHeight();
-        blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
-        blit.filter = SDL_GPU_FILTER_LINEAR;
-        SDL_BlitGPUTexture(cmd, &blit);
-
         SDL_GPUCopyPass* bedCopy = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureLocation dSrc{gpu_.sceneDepth(), 0, 0, 0, 0, 0};
         SDL_GPUTextureLocation dDst{gpu_.bedDepth(), 0, 0, 0, 0, 0};

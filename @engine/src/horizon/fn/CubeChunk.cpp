@@ -1,6 +1,6 @@
 // Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`),
 // analytic Nyquist mip-filtering (`filterMeters = edge`), per-cube thermal & water bathymetry
-// encoding, and curvature-safe merged water sheets (~415 lines).
+// encoding, and curvature-safe merged water sheets (416 lines).
 #include "horizon/type/CubeChunk.hpp"
 
 #include <algorithm>
@@ -284,19 +284,22 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
     }
     if (anyWet && !result.chunks.empty()) {
         WaterSheet sheet{sea, {}, true, true};
-        if (key.level <= 3) {
-            // Keep fine wave-displaced vertex resolution without dilating wet tiles into dry cliffs.
-            const int fineMax = key.level <= 1 ? 1 : (key.level == 2 ? 2 : 4);
+        if (key.level <= 7) {
+            // Chunk-aligned uniform ocean grid across levels 1..7 (cardinal reach 3072 m): exact 2:1
+            // dyadic quad steps (1..64 m) with zero T-junction cracks; oceanVertexFade reaches 0 before level 8.
+            const int fineMax = 4;
             const auto always = [](int32_t) { return true; };
             mergeMask(mask, CubeSide, CubeSide, always, always, [&](int u, int v, int width, int height, int32_t code) {
                 const int16_t matWord = packMaterialThermal(Material::Water, uint8_t(code));
-                for (int dv = 0; dv < height; dv += fineMax) {
-                    const int sh = std::min(fineMax, height - dv);
-                    for (int du = 0; du < width; du += fineMax) {
-                        const int sw = std::min(fineMax, width - du);
+                for (int cv = v; cv < v + height; ) {
+                    const int nextV = std::min(v + height, ((cv / fineMax) + 1) * fineMax);
+                    for (int cu = u; cu < u + width; ) {
+                        const int nextU = std::min(u + width, ((cu / fineMax) + 1) * fineMax);
                         sheet.faces.insert(sheet.faces.end(),
-                            {1, 1, 0, int16_t(u + du), int16_t(v + dv), int16_t(sw), int16_t(sh), matWord, 0});
+                            {1, 1, 0, int16_t(cu), int16_t(cv), int16_t(nextU - cu), int16_t(nextV - cv), matWord, 0});
+                        cu = nextU;
                     }
+                    cv = nextV;
                 }
             });
         } else {

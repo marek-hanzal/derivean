@@ -1,4 +1,4 @@
-// Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, moisture/mixing, 80 kg Jolt physics, and voxel-wave SWE (619 lines).
+// Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, moisture/mixing, 80 kg Jolt physics, and nested SWE voxel waves (717 lines).
 #include "game/type/Game.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "terrain/type/CoverMesh.hpp"
@@ -541,9 +541,107 @@ void voxelWaveOpticsRevisionAndConservation() {
            "VoxelWaveMesh packs a full 160x160 RGBA8 optics map");
     const size_t calmIdx = (size_t(12) * size_t(VoxelWaveGridSide) + size_t(12)) * 4;
     const size_t foamyIdx = (size_t(17) * size_t(VoxelWaveGridSide) + size_t(17)) * 4;
+    const size_t dryOptIdx = (size_t(2) * size_t(VoxelWaveGridSide) + size_t(2)) * 4;
     expect(mesh->opticsRgba[calmIdx + 0] == 0 && mesh->opticsRgba[foamyIdx + 0] > 230
-               && mesh->opticsRgba[calmIdx + 1] == 0 && mesh->opticsRgba[foamyIdx + 1] > 180,
-           "160x160 opticsRgba encodes distinct per-cell foam (R) and sediment turbidity (G)");
+               && mesh->opticsRgba[calmIdx + 1] == 0 && mesh->opticsRgba[foamyIdx + 1] > 180
+               && mesh->opticsRgba[dryOptIdx + 2] == 128 && mesh->opticsRgba[dryOptIdx + 3] == 128,
+           "160x160 opticsRgba encodes per-cell foam (R), sediment turbidity (G), and neutral (128,128) slope on dry cells");
+
+    // 1b. Physical SWE surface slope (dEta/dx, dEta/dz) packing into B/A channels & outer-ring hole-cutout meshing.
+    VoxelWaveState outerSt = makeOuterVoxelWaveState();
+    outerSt.initialized = true;
+    outerSt.hasWater = true;
+    outerSt.originX = -VoxelWaveGridSide / 2;
+    outerSt.originZ = -VoxelWaveGridSide / 2;
+    outerSt.meshRevision = 3;
+    outerSt.cells.assign(size_t(VoxelWaveGridSide * VoxelWaveGridSide), VoxelWaveCell{});
+    for (int j = 0; j < VoxelWaveGridSide; ++j) {
+        for (int i = 0; i < VoxelWaveGridSide; ++i) {
+            auto& c = outerSt.cells[size_t(j) * size_t(VoxelWaveGridSide) + size_t(i)];
+            c.bedY = -2.0f;
+            c.h = 2.0f + 0.15f * float(i); // positive dEta/dx slope = 0.15 / 1.25 = +0.12
+            c.flags = 1u | 2u | 4u | 8u;
+        }
+    }
+    const std::array<double, 4> innerHole{-20.0, 20.0, -20.0, 20.0};
+    const auto outerMesh = meshVoxelWaveField(outerSt, &innerHole);
+    expect(outerMesh.has_value() && !outerMesh->empty(),
+           "Outer 200x200 m SWE ring meshes cleanly around a 40x40 m inner hole cutout");
+    const size_t slopeCell = (size_t(20) * size_t(VoxelWaveGridSide) + size_t(20)) * 4;
+    expect(outerMesh->opticsRgba[slopeCell + 2] > 135 && std::abs(int(outerMesh->opticsRgba[slopeCell + 3]) - 128) <= 2,
+           "SWE opticsRgba encodes physical positive dEta/dx surface slope in B and flat dEta/dz in A");
+    bool faceInsideHole = false;
+    int topFacesChecked = 0;
+    const double oxWorld = double(outerMesh->homeCells.x) * outerMesh->cellEdge;
+    const double ozWorld = double(outerMesh->homeCells.z) * outerMesh->cellEdge;
+    for (const auto& b : outerMesh->buckets) {
+        for (size_t k = 0; k < b.faces.size(); k += FaceWords) {
+            const bool isTop = (b.faces[k] == 1 && b.faces[k + 1] == 1);
+            if (!isTop) continue;
+            ++topFacesChecked;
+            // For axis=1 (+Y), FaceMesh layout is [axis, sign, voxelY, lowU(j/Z), lowV(i/X), sizeU(d/Z), sizeV(w/X), mat, cov].
+            const double fx = double(b.faces[k + 4]) * outerMesh->cellEdge + oxWorld;
+            const double fz = double(b.faces[k + 3]) * outerMesh->cellEdge + ozWorld;
+            const double fw = double(b.faces[k + 6]) * outerMesh->cellEdge;
+            const double fh = double(b.faces[k + 5]) * outerMesh->cellEdge;
+            if (fx < innerHole[1] - 0.01 && (fx + fw) > innerHole[0] + 0.01 &&
+                fz < innerHole[3] - 0.01 && (fz + fh) > innerHole[2] + 0.01) {
+                faceInsideHole = true;
+            }
+        }
+    }
+    expect(topFacesChecked > 0 && !faceInsideHole,
+           "Outer SWE ring suppresses all top faces overlapping the exact inner 40x40 m hole bounds");
+
+    // 1c. Nested outer (15 Hz) -> inner (30 Hz) open-water wave forcing coupling.
+    Game nestedGame;
+    const auto& nPlanet = nestedGame.nature.sphere.planet;
+    sim::Vec3 offshore{};
+    for (const sim::Vec3 u : nPlanet.grid->centre) {
+        const auto cand = sim::sampleSphereTerrain(nPlanet, u);
+        if (cand.oceanConnected && cand.ground < nPlanet.seaLevel - 100.0) {
+            offshore = u;
+            break;
+        }
+    }
+    expect(sim::length(offshore) > 0.0, "Nested SWE coupling test requires an open-ocean column");
+    Command toSea{};
+    toSea.teleportSphere = offshore;
+    advance(nestedGame, toSea);
+    const Position nFeet = nestedGame.physics.feet();
+    const float seaY = float(nPlanet.seaLevel + nestedGame.waves.tideHeight);
+    nestedGame.outerVoxelWaves = makeOuterVoxelWaveState();
+    nestedGame.outerVoxelWaves.initialized = true;
+    nestedGame.outerVoxelWaves.hasWater = true;
+    nestedGame.outerVoxelWaves.originX = int(std::floor(nFeet[0] / OuterVoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    nestedGame.outerVoxelWaves.originZ = int(std::floor(nFeet[2] / OuterVoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    nestedGame.outerVoxelWaves.cells.assign(size_t(VoxelWaveGridSide * VoxelWaveGridSide), VoxelWaveCell{});
+    nestedGame.outerVoxelWaves.scratch = nestedGame.outerVoxelWaves.cells;
+    for (auto& c : nestedGame.outerVoxelWaves.cells) {
+        c.bedY = seaY - 2.0f;
+        c.h = 3.2f; // +1.2 m physical surge in outer ring above mean sea level
+        c.flags = 1u | 2u | 4u | 8u;
+    }
+    nestedGame.voxelWaves = VoxelWaveState{};
+    nestedGame.voxelWaves.initialized = true;
+    nestedGame.voxelWaves.hasWater = true;
+    nestedGame.voxelWaves.originX = int(std::floor(nFeet[0] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    nestedGame.voxelWaves.originZ = int(std::floor(nFeet[2] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    nestedGame.voxelWaves.cells.assign(size_t(VoxelWaveGridSide * VoxelWaveGridSide), VoxelWaveCell{});
+    nestedGame.voxelWaves.scratch = nestedGame.voxelWaves.cells;
+    for (auto& c : nestedGame.voxelWaves.cells) {
+        c.bedY = seaY - 2.0f;
+        c.h = 2.0f; // calm sea level
+        c.flags = 1u | 2u | 4u | 8u;
+    }
+    const uint64_t outerRev0 = nestedGame.outerVoxelWaves.meshRevision;
+    for (int s = 0; s < 4; ++s) {
+        stepVoxelWaveField(nestedGame, 1.0 / 30.0, double(s) / 30.0);
+    }
+    const float borderEta = nestedGame.voxelWaves.cells[size_t(1) * size_t(VoxelWaveGridSide) + size_t(80)].bedY
+                          + nestedGame.voxelWaves.cells[size_t(1) * size_t(VoxelWaveGridSide) + size_t(80)].h;
+    expect(nestedGame.outerVoxelWaves.meshRevision > outerRev0 && borderEta > seaY + 0.5f,
+           "Outer 15 Hz SWE ring advances and couples open-water surge height into the inner 30 Hz sponge border");
 
     // 2. Mesh revision caching: sub-30 Hz frames and paused frames skip redundant remeshing.
     Game game;

@@ -195,7 +195,7 @@ WaveField computeWaveField(
     const double lpWind = std::clamp((Gravity * tpWind * tpWind) / TwoPi, 6.0, 140.0);
     constexpr std::array<double, 2> kSwellLenMul = {0.82, 0.36};
     constexpr std::array<double, 2> kSwellWeight = {0.62, 0.38};
-    constexpr std::array<double, 2> kSwellSpread = {-0.14, 0.19};
+    constexpr std::array<double, 2> kSwellSpread = {-0.26, 0.32};
     constexpr std::array<double, 4> kWindLenMul  = {0.72, 0.46, 0.28, 0.16};
     constexpr std::array<double, 4> kWindWeight  = {0.38, 0.28, 0.20, 0.14};
     constexpr std::array<double, 4> kWindSpread  = {-0.34, 0.44, -0.58, 0.22};

@@ -148,9 +148,10 @@ struct alignas(16) WaveUniforms {
     std::array<WaveImpulseGpu, 8> impulses{};
     glm::vec4 tsunamiOrigin{}; // xy = eye XZ (m), z = projected tsunami count
     std::array<TsunamiGpu, 8> tsunamis{};
-    glm::vec4 voxelWaveBox{};  // xy = active voxel-wave minXZ (world m), z = 1/span (1/m), w = active [0/1]
+    glm::vec4 voxelWaveBox{};  // xy = active inner voxel-wave minXZ (world m), z = 1/span (1/m), w = active [0/1]
+    glm::vec4 outerWaveBox{};  // xy = active outer voxel-wave minXZ (world m), z = 1/span (1/m), w = active [0/1]
 };
-static_assert(sizeof(WaveUniforms) == 57 * 16);
+static_assert(sizeof(WaveUniforms) == 58 * 16);
 
 struct alignas(16) UnderwaterUniforms {
     glm::vec4 camRight{};    // xyz = camera right, w = tanHalfFovX
