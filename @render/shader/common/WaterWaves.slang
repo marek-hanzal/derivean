@@ -240,8 +240,8 @@ float foamPatch(float2 p, float foot) {
     return smoothstep(0.28, 0.78, 0.70 * broad + 0.30 * flecks);
 }
 
-public float waterFoam(float3 position, float3 geomNormal, float2 velocity, float aeration, float t, float foot) {
-    if (geomNormal.y < 0.5) {
+public float waterFoam(float3 position, float3 geomNormal, float2 velocity, float aeration, float t, float foot, bool waterfallWall) {
+    if (waterfallWall) {
         float side = position.x * abs(geomNormal.z) + position.z * abs(geomNormal.x);
         return 0.38 * foamPatch(float2(side * 1.8, position.y + 2.6 * t), foot);
     }

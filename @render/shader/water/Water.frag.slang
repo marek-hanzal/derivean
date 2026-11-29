@@ -1,4 +1,4 @@
-// Cohesive pure-optics surface shader for nested physical SWE voxel waves, ocean swells, and freshwater ice (439 lines).
+// Cohesive pure-optics surface shader for nested physical SWE voxel waves, ocean swells, and freshwater ice (460 lines).
 // Zero procedural normal-map rippling, zero screen-space refraction, zero surface caustics: waves are purely physical.
 import Common;
 import Atmosphere;
@@ -8,7 +8,7 @@ import Volcano;
 import WaterWaves;
 
 // Weight of physical SWE surface gradient (dEta/dx, dEta/dz) on 1/16 & outer voxel waves (0.0 = flat blocky voxel plates).
-static const float VoxelWaveSlopeWeight = 0.85;
+static const float VoxelWaveSlopeWeight = 0.0;
 
 struct ShadowUniforms {
     float4x4 lightViewProj[4];
@@ -155,10 +155,11 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     bool sheet = lvl != 0u;
     bool isPhysicalSwe = !sheet && uCube.scaleAndClip.z > 0.5;
     bool isOuterSwe = isPhysicalSwe && uCube.scaleAndClip.w < -1.5;
-    // Pixel-exact clip of straddling 1.25 m outer-ring cells against the inner 40x40 m 1/16 SWE footprint.
+    // Pixel-exact clip of straddling 1.25 m outer-ring cells against the inner 40x40 m 1/16 SWE footprint,
+    // keeping a 24 cm overlap collar (0.006 * 40 m) so 1-2 cm step differences never open grazing slits.
     if (isOuterSwe && uWave.voxelWaveBox.w > 0.5) {
         float2 iuv = (worldPosAbs.xz - uWave.voxelWaveBox.xy) * uWave.voxelWaveBox.z;
-        if (all(iuv > 0.0) && all(iuv < 1.0)) discard;
+        if (all(iuv > 0.006) && all(iuv < 0.994)) discard;
     }
     float voxelFoam = sheet ? 0.0 : faceWaterFoam(i.faceZW);
     float voxelTurbidity = 0.0;
@@ -184,7 +185,9 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float coverage = ocean ? current.z : inland.x;
     float column = current.w / max(coverage, 0.01);
     if (ocean) column += worldPosAbs.y - (uWave.meta.w + uWave.meta.y);
-    float depthTrust = sheet ? smoothstep(0.30, 0.86, coverage) : 0.0;
+    // Smoothly transition from exact screenDepth near the shoreline to WaterFlowGrid depth beyond 35 m
+    // across BOTH outerWave_ and level 3+ sheets so no depth/color seam appears on the 100 m box edge.
+    float depthTrust = (sheet || isOuterSwe) ? smoothstep(0.30, 0.86, coverage) * smoothstep(25.0, 75.0, range) : 0.0;
     float depth = lerp(screenDepth, max(column, 0.0), depthTrust);
 
     // Spatially resolved freshwater lake/river ice lid (Stefan 1891; Ashton 1986):
@@ -219,15 +222,33 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float2 slope = float2(0.0);
     SurfaceWave wave = {};
     if (i.geomNormal.y > 0.5) {
+        float sheetOpticsFade = 1.0;
         if (isPhysicalSwe) {
-            // 100% physical surface gradient from the SWE solver (zero fake shader bump ripples).
+            // 100% physical surface gradient from the SWE solver (0.0 = flat voxel plates, zero fake bump ripples).
             slope = sweSlope * openFrac;
         } else if (sheet && (ocean || uWave.stats.w > 0.5)) {
+            // Feather far-ocean slope & foam in smoothly outside the active SWE ring so flat voxel plates
+            // transition invisibly into distant 3D ocean swells with zero hard square LOD border.
+            if (uWave.outerWaveBox.w > 0.5) {
+                float outerSpan = 1.0 / max(uWave.outerWaveBox.z, 1e-6);
+                float2 outerMin = uWave.outerWaveBox.xy + 2.5;
+                float2 outerMax = uWave.outerWaveBox.xy + outerSpan - 2.5;
+                float2 outD = max(outerMin - worldPosAbs.xz, worldPosAbs.xz - outerMax);
+                float edgeDist = max(max(outD.x, outD.y), 0.0);
+                sheetOpticsFade = smoothstep(0.0, 55.0, edgeDist);
+            } else if (uWave.voxelWaveBox.w > 0.5) {
+                float innerSpan = 1.0 / max(uWave.voxelWaveBox.z, 1e-6);
+                float2 innerMin = uWave.voxelWaveBox.xy + 0.5;
+                float2 innerMax = uWave.voxelWaveBox.xy + innerSpan - 0.5;
+                float2 outD = max(innerMin - worldPosAbs.xz, worldPosAbs.xz - innerMax);
+                float edgeDist = max(max(outD.x, outD.y), 0.0);
+                sheetOpticsFade = smoothstep(0.0, 35.0, edgeDist);
+            }
             // Far ocean & lakes: pure physical directional gravity-wave carriers (zero procedural bump noise).
             float fade = ocean ? (1.0 - smoothstep(3200.0, 14000.0, range)) : waveDistanceFade(range);
             float waveDepth = ocean ? localBed.x : i.depthDrop.x;
             wave = sampleSurfaceWave(worldPosAbs.xz, uWave, waveDepth, ocean, foot, fade);
-            slope = wave.slope * openFrac;
+            slope = wave.slope * openFrac * sheetOpticsFade;
         }
         normal = normalize(float3(-slope.x, 1.0, -slope.y));
         float oceanSwellFoam = 0.0;
@@ -235,21 +256,20 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
             float slopeMag = length(slope);
             float crestH = sheet ? wave.height : (worldPosAbs.y - (uWave.meta.w + uWave.meta.y));
             waveCrest01 = saturate(crestH / max(0.45 * uWave.stats.x, 0.35) * 0.5 + 0.5);
-            oceanSwellFoam = smoothstep(0.22, 0.48, slopeMag) * saturate(uWave.stats.x / 1.8) * (1.0 - smoothstep(4500.0, 14000.0, range)) * 0.40;
+            oceanSwellFoam = smoothstep(0.22, 0.48, slopeMag) * saturate(uWave.stats.x / 1.8) * (1.0 - smoothstep(4500.0, 14000.0, range)) * 0.40 * sheetOpticsFade;
         }
-        aeration = ocean ? max(max(wave.foam, oceanSwellFoam), voxelFoam) : max(max(current.z * 0.70, inland.z * 0.82), voxelFoam) * openFrac;
+        aeration = ocean ? max(max(wave.foam * sheetOpticsFade, oceanSwellFoam), voxelFoam) : max(max(current.z * 0.70, inland.z * 0.82), voxelFoam) * openFrac;
     } else if (!sheet) {
         if (ocean) {
             float crestH = worldPosAbs.y - (uWave.meta.w + uWave.meta.y);
             waveCrest01 = saturate(crestH / max(0.45 * uWave.stats.x, 0.35) * 0.5 + 0.5);
         }
         if (isPhysicalSwe && abs(i.geomNormal.y) < 0.5) {
-            // Vertical SWE step risers represent discrete connectors of the continuous water surface:
-            // match the physical SWE slope (with a tiny close-up bevel, stronger in flat-plate mode) so risers
-            // never create Fresnel dark dashes at grazing angles or bright sub-pixel dots from high altitude.
+            // Vertical SWE step risers keep a subtle close-up 3D plate bevel that fades cleanly to the
+            // surface normal with distance, preventing Fresnel spikes and aliasing speckles.
             // Non-SWE voxelWater_ waterfalls keep their true vertical i.geomNormal.
             float3 sweNormal = normalize(float3(-sweSlope.x * openFrac, 1.0, -sweSlope.y * openFrac));
-            float closeBevel = lerp(0.28, 0.04, saturate(VoxelWaveSlopeWeight)) * (1.0 - smoothstep(2.0, 14.0, range));
+            float closeBevel = lerp(0.14, 0.04, saturate(VoxelWaveSlopeWeight)) * (1.0 - smoothstep(4.0, 22.0, range));
             normal = normalize(lerp(sweNormal, i.geomNormal, closeBevel));
         }
         if (voxelFoam > 0.01) aeration = max(aeration, voxelFoam);
@@ -387,7 +407,8 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     reflectedSky = lerp(reflectedSky, uSky.sunLightAndExp.rgb * 0.42, sunGlint);
     reflectedSky = lerp(reflectedSky, moonRadiance, moonGlint);
 
-    float foam = waterFoam(worldPosAbs, i.geomNormal, waterFlowVel, aeration, uWave.meta.x, foot);
+    bool isWaterfallWall = !sheet && !isPhysicalSwe && i.geomNormal.y < 0.5;
+    float foam = waterFoam(worldPosAbs, i.geomNormal, waterFlowVel, aeration, uWave.meta.x, foot, isWaterfallWall);
     float3 flashIrr = evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w)
                     + volcanicIrradiance(uSky.volcano, i.worldPos, normal) + lavaIrradiance(uSky, i.worldPos, normal);
     float foamCos = max(dot(normal, sunDir), 0.0);

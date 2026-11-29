@@ -82,9 +82,9 @@ VSOut vsMain(uint vid : SV_VertexID) {
             // never fall back to 60 m depth and heave through coastal cliffs.
             bedDepth = min(bedDepth, packedDepth);
         }
-        // Continuous range-based footprint drops short choppy ripples smoothly at distance while
-        // keeping shared LOD ring boundaries 100% watertight (identical height on both sides of a seam).
-        float vertFoot = ocean ? (vertRange * 0.004) : 0.0;
+        // Start range-based short-wave filtering past 180 m so the 100 m outer SWE perimeter matches
+        // sampleBoundaryForcing (foot = 0.0) seamlessly while distant LOD boundaries stay 100% watertight.
+        float vertFoot = ocean ? (max(0.0, vertRange - 180.0) * 0.004) : 0.0;
         float disp = sampleSurfaceWave(worldBaseXZ, uWave, bedDepth, ocean, vertFoot, fade).height;
         if (!ocean) {
             float4 inl = sampleInlandWater(waterFlowTex, worldBaseXZ, uWave);

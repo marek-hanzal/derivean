@@ -1,4 +1,4 @@
-// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and nested SWE/ocean water renderer (826 lines).
+// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and nested SWE/ocean water renderer (827 lines).
 #include "cubes/service/TerrainRenderer.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -577,8 +577,9 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
         row.ownMaxAndPad.x = oMax.x;
         row.ownMaxAndPad.y = oMax.y;
         row.ownMaxAndPad.z = oMax.z;
-        // Small overlap lip on water LOD perimeters closes 1px sub-pixel cracks between adjacent displaced rings.
-        row.ownMaxAndPad.w = isWater ? (d.level == 0 ? 0.04f : float(d.edge) * 0.02f) : 0.0f;
+        // Close grazing vertical height-step slits at the 100 m outer SWE -> WaterSheet perimeter (1.25 m = 1 outer cell,
+        // where both rings share identical flat normals & optics), while keeping level 1..14 sheets overlap-free (0.002 m).
+        row.ownMaxAndPad.w = isWater ? (d.level == 0 ? 1.25f : 0.002f) : 0.0f;
 
         if (prev.valid()) {
             const glm::vec3 iMin = toRowMin(prev);

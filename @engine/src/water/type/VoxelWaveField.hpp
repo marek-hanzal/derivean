@@ -55,6 +55,8 @@ struct VoxelWaveState {
     double lastMeshMs{};      // wall-clock ms of most recent greedy mesh build
     std::vector<VoxelWaveCell> cells;
     std::vector<VoxelWaveCell> scratch;
+    std::vector<int32_t> quantCache;   // Schmitt-trigger hysteresis quantized height per cell (stops calm step flicker)
+    std::vector<int32_t> quantScratch;
     std::vector<VoxelWaveBarrel> barrels;
 };
 
@@ -63,7 +65,7 @@ inline VoxelWaveState makeOuterVoxelWaveState() {
     st.cellEdge = OuterVoxelWaveCellEdge;
     st.stepHz = 15;
     st.substeps = 2;
-    st.quantSteps = 4;
+    st.quantSteps = 2;
     st.enableBarrelsAndErosion = false;
     // Half-tick phase offset vs the 30 Hz inner ring so outer and inner SWE steps/meshes stagger cleanly.
     st.accumulator = 0.5 / 30.0;

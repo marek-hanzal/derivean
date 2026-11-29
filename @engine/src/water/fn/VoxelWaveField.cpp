@@ -2,7 +2,7 @@
 // shallow-water equations (Saint-Venant 1871; Audusse et al. 2004 hydrostatic reconstruction;
 // Kurganov & Petrova 2007), 3D overhanging breaking "surfer" wave barrels (McCowan 1894),
 // synchronized 1/16 foam spray cubes, river-to-sea currents, 80 kg player & debris wakes,
-// material-conserving Shields (1936) 1/16 erosion/deposition, and optics-decoupled greedy meshing (1079 lines).
+// material-conserving Shields (1936) 1/16 erosion/deposition, and optics-decoupled greedy meshing (1106 lines).
 #include "water/type/VoxelWaveField.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
@@ -22,6 +22,7 @@ namespace {
 
 constexpr int N = VoxelWaveGridSide;
 constexpr int SpongeCells = 3;
+constexpr int32_t QuantUnset = -2000000000;
 constexpr double VirtualFloorDepth = 2.0;       // Airy rest-layer depth over deep ocean/lakes (leaves +2.5 m crest headroom)
 constexpr double MaxFluxDepth = 4.5;            // CFL depth ceiling: (5.5 + sqrt(9.81*4.5)) * (1/150) / 0.25 = 0.324 < 0.45
 constexpr double MaxFlowSpeed = 5.5;            // m/s CFL-safe velocity clamp
@@ -294,6 +295,8 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
     if (!st.initialized || st.cells.size() != size_t(N * N)) {
         st.cells.assign(size_t(N * N), VoxelWaveCell{});
         st.scratch.assign(size_t(N * N), VoxelWaveCell{});
+        st.quantCache.assign(size_t(N * N), QuantUnset);
+        st.quantScratch.assign(size_t(N * N), QuantUnset);
         st.barrels.clear();
         st.originX = targetOriginX;
         st.originZ = targetOriginZ;
@@ -326,6 +329,8 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
     if (std::abs(dx) < 8 && std::abs(dz) < 8) return;
 
     std::fill(st.scratch.begin(), st.scratch.end(), VoxelWaveCell{});
+    if (st.quantCache.size() != size_t(N * N)) st.quantCache.assign(size_t(N * N), QuantUnset);
+    st.quantScratch.assign(size_t(N * N), QuantUnset);
     st.originX = targetOriginX;
     st.originZ = targetOriginZ;
     st.baseY = int(std::floor(feet[1] / VoxelWaveYEdge));
@@ -338,7 +343,9 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
             for (int i = 0; i < N; ++i) {
                 const int oldI = i + dx;
                 if (oldI >= 0 && oldI < N && oldJ >= 0 && oldJ < N) {
-                    st.scratch[idxOf(i, j)] = st.cells[idxOf(oldI, oldJ)];
+                    const size_t oldK = idxOf(oldI, oldJ);
+                    st.scratch[idxOf(i, j)] = st.cells[oldK];
+                    st.quantScratch[idxOf(i, j)] = st.quantCache[oldK];
                 } else {
                     const double wx = cellWorldX(st, i);
                     const BoundaryForcing f = sampleBoundaryForcing(game, chunkCache, wx, wz, calendarSeconds, hint, sampleSubVoxels);
@@ -348,6 +355,7 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
         }
     });
     st.cells.swap(st.scratch);
+    st.quantCache.swap(st.quantScratch);
 }
 
 // Single conservative 2.5D shallow-water substep with Audusse et al. (2004) well-balanced hydrostatic
@@ -824,6 +832,22 @@ void stepVoxelWaveRing(Game& game, VoxelWaveState& st, double dt, double calenda
             game.view.queue.push_back(ck);
         }
     }
+    // Update per-cell Schmitt-trigger hysteresis quantized height (0.72 step switch threshold) so calm
+    // micro-ripples hovering near a quantization midpoint never flicker plates back and forth at 30 Hz.
+    if (st.quantCache.size() != size_t(N * N)) st.quantCache.assign(size_t(N * N), QuantUnset);
+    const double qUnit = CoverStepHeight * double(std::max(st.quantSteps, 1));
+    for (size_t k = 0; k < size_t(N * N); ++k) {
+        const VoxelWaveCell& c = st.cells[k];
+        if (!std::isfinite(c.h) || !std::isfinite(c.bedY) || c.h <= float(DryEps)) {
+            st.quantCache[k] = QuantUnset;
+            continue;
+        }
+        const double raw = (double(c.bedY) + double(c.h)) / qUnit;
+        const int32_t prev = st.quantCache[k];
+        if (prev == QuantUnset || std::abs(raw - double(prev)) > 0.72) {
+            st.quantCache[k] = int32_t(std::floor(raw + 0.5));
+        }
+    }
     ++st.meshRevision;
     st.lastStepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
 }
@@ -913,9 +937,12 @@ std::optional<VoxelWaveMesh> meshVoxelWaveField(const VoxelWaveState& state,
             out.opticsRgba[k * 4 + 3] = uint8_t(std::clamp(dEtaDz * 0.5f + 0.5f, 0.0f, 1.0f) * 255.0f + 0.5f);
 
             if (cellInsideHole(i, j)) continue;
-            int step16 = int(std::floor(eta / CoverStepHeight + 0.5)) - meshBaseY * CoverSteps;
-            if (qStep > 1) {
-                step16 = int(std::floor(double(step16) / double(qStep) + 0.5)) * qStep;
+            int step16{};
+            if (state.quantCache.size() == size_t(N * N) && state.quantCache[k] != QuantUnset) {
+                step16 = int(state.quantCache[k]) * qStep - meshBaseY * CoverSteps;
+            } else {
+                const double qUnit = CoverStepHeight * double(qStep);
+                step16 = int(std::floor(eta / qUnit + 0.5)) * qStep - meshBaseY * CoverSteps;
             }
             if (step16 < -480000 || step16 > 480000) continue; // keep int16 voxelY strictly within [-30000, 30000]
             qTop[k] = step16;
