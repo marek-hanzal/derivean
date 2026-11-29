@@ -2,6 +2,7 @@
 
 #include "camera/type/Camera.hpp"
 #include "game/type/Frame.hpp"
+#include "sky/type/CelestialFX.hpp"
 #include "sky/type/GpuUniforms.hpp"
 
 #include <glm/glm.hpp>
@@ -36,5 +37,8 @@ glm::vec3 bvToLinearRgb(float bv);
 
 // Builds physically-based Rayleigh + Mie + Chappuis Ozone + cervanky sky uniforms and AgX daylight exposure.
 SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatrices& cam, const SkyBuildOptions& opts);
+
+// Applies localized transient sky light (close ground lightning stroke or V < -4.5 fireball) to terrain/water hemisphere irradiance.
+void applyTransientSkyLight(SkyUniforms& uniforms, const TransientSkyLight& light);
 
 } // namespace derivean::render

@@ -10,9 +10,11 @@
 #include "post/service/ComposePass.hpp"
 #include "post/type/OcularState.hpp"
 #include "sky/fn/SkyLight.hpp"
+#include "sky/service/CelestialPass.hpp"
 #include "sky/service/SkyRenderer.hpp"
 #include "water/fn/WaveHeight.hpp"
 #include "water/service/WaterFlowGpu.hpp"
+#include "weather/service/StormFxPass.hpp"
 
 #include <functional>
 
@@ -67,9 +69,11 @@ private:
 
     GpuContext gpu_;
     SkyRenderer sky_;
+    CelestialPass celestial_;
     TerrainRenderer terrain_;
     OverlayRenderer overlay_;
     AtmospherePass atmosphere_;
+    StormFxPass stormFx_;
     GlobeRenderer globe_;
     ComposePass compose_;
     WaterFlowGpu waterFlow_;

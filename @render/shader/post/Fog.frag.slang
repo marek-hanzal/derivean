@@ -6,7 +6,7 @@ struct FogFragUniforms {
     float4 eyeRenderAndRadius; // xyz = render-space eye (m), w = planet radius (m)
     float4 fogParams;          // x = density (1/m), y = heightScale (m), z = baseHeight (m), w = nearPlane
     float4 weatherParams;      // x = rain [0..1], y = humidity [0..1], z = windX, w = windZ
-    float4 camForward;         // xyz = camera forward unit vector, w = unused
+    float4 camForward;         // xyz = camera forward unit vector, w = lightning fog flash pulse [0..1.4]
     float4 rainbowParams;      // x = gated rainbow strength [0..1] (sun-pierce behind observer * curtain), y = rainStartDistM, zw = unused
 };
 
@@ -181,9 +181,10 @@ float4 fsMain(FSIn i) : SV_Target0 {
     bool auroraActive = (uSky.auroraParams.w > 0.01) && (auNight > 0.01);
     float3 auFogBase = float3(0.03, 0.24, 0.12) * (uSky.auroraParams.w * 0.35 * auNight);
 
-    // Base diffuse sky ambient (dimmed gently under thick overcast) + cloud-gated twilight.
+    // Base diffuse sky ambient (dimmed gently under thick overcast) + cloud-gated twilight + lightning fog flash.
     float3 ambFogLight = uSky.skyAmbientAndSea.rgb * (0.36 * lerp(1.0, 0.65, saturate(uShadow.cloudBeyond.w)))
-                       + float3(0.42, 0.11, 0.08) * (twi * 0.32 * lerp(0.18, 1.0, uShadow.cloudBeyond.x));
+                       + float3(0.42, 0.11, 0.08) * (twi * 0.32 * lerp(0.18, 1.0, uShadow.cloudBeyond.x))
+                       + float3(0.55, 0.68, 1.15) * (uFog.camForward.w * 0.45);
 
     // Direct Sun light + Mie forward scatter (sampled per-step against 4-cascade terrain + 2-cascade cloud shadows).
     bool sunDirectActive = (sunDir.y > -0.016) && (sunLum > 0.002);

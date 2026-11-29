@@ -1,4 +1,4 @@
-// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (~665 lines).
+// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, tornado/fog, rainbow & precipitation (~705 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -195,8 +195,36 @@ bool AtmospherePass::init(GpuContext& gpu) {
         {"shader/post/Fog.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1},
         {"shader/post/Fog.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 0, 0, 3},
         gpu.hdrFormat());
+    // Alpha-over premultiplied fog pipeline layered over Tornado.frag in gpu.fogColor():
+    // out.rgb = fog.rgb + tor.rgb * fog.a; out.a = tor.a * fog.a (exact composition before Compose.frag).
+    {
+        SDL_GPUShader* fVs = loadEmbeddedShader(dev, {"shader/post/Fog.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
+        SDL_GPUShader* fFs = loadEmbeddedShader(dev, {"shader/post/Fog.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 0, 0, 3});
+        if (fVs && fFs) {
+            SDL_GPUColorTargetDescription t{};
+            t.format = gpu.hdrFormat();
+            t.blend_state.enable_blend = true;
+            t.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            t.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            t.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            t.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+            t.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            t.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+            SDL_GPUGraphicsPipelineCreateInfo info{};
+            info.vertex_shader = fVs;
+            info.fragment_shader = fFs;
+            info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            info.target_info.color_target_descriptions = &t;
+            info.target_info.num_color_targets = 1;
+            fogBlendPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &info);
+        }
+        if (fVs) SDL_ReleaseGPUShader(dev, fVs);
+        if (fFs) SDL_ReleaseGPUShader(dev, fFs);
+    }
     if (!halfDepthPipeline_ || !gtaoPipeline_ || !gtaoBlurPipeline_ || !cloudPipeline_ ||
-        !cloudResolvePipeline_ || !cloudShadowPipeline_ || !fogPipeline_) {
+        !cloudResolvePipeline_ || !cloudShadowPipeline_ || !fogPipeline_ || !fogBlendPipeline_) {
         return false;
     }
 
@@ -258,6 +286,7 @@ void AtmospherePass::destroy(SDL_GPUDevice* device) {
     rel(cloudResolvePipeline_);
     rel(cloudShadowPipeline_);
     rel(fogPipeline_);
+    rel(fogBlendPipeline_);
     rel(precipPipeline_);
     field_.destroy(device);
     destroyCloudNoiseVolumes(device, noise_);
@@ -374,7 +403,7 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
 void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                                            const derivean::Frame& frame, const CameraMatrices& cam,
                                            const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
-                                           float elapsedSec) {
+                                           const StormFxPass& stormFx, float elapsedSec) {
     ++frameIdx_;
     const uint32_t fw = gpu.width();
     const uint32_t fh = gpu.height();
@@ -471,7 +500,7 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
             cm.camForwardAndNear = glm::vec4(cam.forward, cam.nearPlane);
             cm.screenAndFrame = glm::vec4(float(hw), float(hh), float(frameIdx_ & 0xFFFFu), float(frame.sphere.seaLevel));
             cm.auroraUnder = auroraUnder;
-            cm.cloudFlashPos = glm::vec4(0.0f);
+            cm.cloudFlashPos = stormFx.lightningOutput().cloudFlashPos;
             cm.tornadoVortex = vortex;
             cm.skySide = glm::vec4(glm::vec3(sky.skySideAndTime), 0.0f);
             cm.skyAnti = glm::vec4(glm::vec3(sky.skyAntiAndBright), 0.0f);
@@ -504,7 +533,9 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
                 float(frame.eye[2] - lastEyeWorld_[2]),
                 0.0f);
             const glm::vec4 pastMoved = usePast * dEye;
-            const float persist = (cloudFrames_ == 0) ? 0.0f : kPersistence;
+            // Drop temporal persistence smoothly during bright lightning flashes so cloud illumination stays crisp (no ghosting).
+            const float flashDrop = std::clamp(stormFx.lightningOutput().cloudFlashPos.w * 0.65f, 0.0f, 0.72f);
+            const float persist = (cloudFrames_ == 0) ? 0.0f : (kPersistence * (1.0f - flashDrop));
 
             const int prevIdx = historyIdx_;
             const int nextIdx = 1 - historyIdx_;
@@ -548,15 +579,20 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         cloudFrames_ = 0;
     }
 
-    // 2. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass.
+    // 2. Optional 3D Volumetric Supercell Tornado funnel into half-res gpu.fogColor() (0 ms cost when inactive).
+    const bool drewTornado = stormFx.drawTornado(
+        cmd, gpu, frame, cam, sky, currentSky_, cloudsActive_, elapsedSec,
+        field_.bandsTexture(), noise_.shapes, noise_.details, noise_.levels);
+
+    // 3. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass (layered over tornado when active).
     {
         SDL_GPUColorTargetInfo target{};
         target.texture = gpu.fogColor();
-        target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        target.load_op = drewTornado ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
         target.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(pass, fogPipeline_);
+        SDL_BindGPUGraphicsPipeline(pass, drewTornado ? fogBlendPipeline_ : fogPipeline_);
 
         CloudVertUniforms fv{cam.invViewProjRotOnly};
         const float hum = float(std::clamp(frame.weather.humidity, 0.0, 1.0));
@@ -609,7 +645,7 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         ff.eyeRenderAndRadius = glm::vec4(cam.eyeRender, float(frame.sphere.radius));
         ff.fogParams = glm::vec4(fogDensity, 55.0f + rainNorm * 65.0f, baseH, cam.nearPlane);
         ff.weatherParams = glm::vec4(rainNorm, hum, float(frame.weather.windX), float(frame.weather.windZ));
-        ff.camForward = glm::vec4(cam.forward, 0.0f);
+        ff.camForward = glm::vec4(cam.forward, stormFx.lightningOutput().fogFlash);
         ff.rainbowParams = glm::vec4(rainbowStrength, rainStartDistM, 0.0f, 0.0f);
 
         SDL_PushGPUVertexUniformData(cmd, 0, &fv, sizeof(fv));

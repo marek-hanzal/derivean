@@ -1,4 +1,4 @@
-// Cohesive physical Rayleigh + Mie + Chappuis Ozone + cervanky sky radiometry and AgX exposure evaluator (~277 lines).
+// Cohesive physical Rayleigh + Mie + Chappuis Ozone + cervanky sky radiometry, AgX exposure, and transient sky light (~290 lines).
 #include "sky/fn/SkyLight.hpp"
 
 #include <algorithm>
@@ -274,6 +274,17 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
     u.flashCone = glm::vec4(fInner, fOuter, fRef, 0.0f);
 
     return res;
+}
+
+void applyTransientSkyLight(SkyUniforms& uniforms, const TransientSkyLight& light) {
+    if (uniforms.sunDiscAndPlain.w > 0.5f || light.strength <= 1e-4f) return;
+    const float s = std::clamp(light.strength, 0.0f, 3.0f);
+    const float elev = std::clamp(light.dir.y, 0.05f, 1.0f);
+    const glm::vec3 add = light.color * (s * (0.45f + 0.55f * elev));
+    uniforms.skyAmbientAndSea = glm::vec4(glm::vec3(uniforms.skyAmbientAndSea) + add * 0.72f, uniforms.skyAmbientAndSea.w);
+    uniforms.skySideAndTime = glm::vec4(glm::vec3(uniforms.skySideAndTime) + add * 0.85f, uniforms.skySideAndTime.w);
+    uniforms.skyAntiAndBright = glm::vec4(glm::vec3(uniforms.skyAntiAndBright) + add * 0.42f, uniforms.skyAntiAndBright.w);
+    uniforms.groundLightAndVeil = glm::vec4(glm::vec3(uniforms.groundLightAndVeil) + add * 0.16f, uniforms.groundLightAndVeil.w);
 }
 
 } // namespace derivean::render

@@ -252,19 +252,19 @@ Standish, E. M. (1992). *Keplerian Elements for Approximate Positions of the Maj
 ### Mallama and Hilton 2018: visual magnitudes of the major planets
 Mallama, A., Hilton, J. L. (2018). Computing apparent planetary magnitudes for The Astronomical Almanac. *Astronomy and Computing* 25, 10–24. doi:10.1016/j.ascom.2018.08.002
 - **Model:** apparent visual magnitude $V$ from heliocentric distance $r$, geocentric distance $\Delta$, and phase angle polynomials for Mercury through Neptune.
-- **Used in:** `@simulation/src/astronomy/fn/NightSky.cpp` (`planetMagnitude`).
+- **Used in:** `@simulation/src/astronomy/fn/NightSky.cpp` (`planetMagnitude`), `@render/src/sky/fn/CelestialFX.cpp` (`packPlanets`).
 - **Checked by:** `@simulation/test/NightSky.cpp`.
 
 ### International Meteor Organization (IMO) Visual Meteor Shower Calendar
 International Meteor Organization (IMO). *Working List of Visual Meteor Showers* (Quadrantids, Lyrids, Eta Aquariids, Southern Delta Aquariids, Perseids, Draconids, Orionids, Taurids, Leonids, Geminids).
 - **Data:** peak J2000 solar longitudes, half-peak widths, J2000 radiants, zenithal hourly rates (ZHR), atmospheric entry speeds $v_\infty$, and population indices $r$.
-- **Used in:** `@simulation/src/astronomy/constant/NightSky.hpp`, `@simulation/src/astronomy/fn/NightSky.cpp`, `@game/src/sky/service/MeteorVault.ts`.
-- **Checked by:** `@simulation/test/NightSky.cpp`.
+- **Used in:** `@simulation/src/astronomy/constant/NightSky.hpp`, `@simulation/src/astronomy/fn/NightSky.cpp`, `@render/src/sky/fn/CelestialFX.cpp`, `@render/src/sky/service/CelestialPass.cpp`.
+- **Checked by:** `@simulation/test/NightSky.cpp`, `@app/test/NativeTests.cpp`.
 
 ### JPL Small-Body Database: periodic comet osculating elements
 NASA Jet Propulsion Laboratory Small-Body Database (1P/Halley, 2P/Encke, 109P/Swift–Tuttle, 17P/Holmes) and Barker's parabolic equation for statistical long-period comet arrivals, with the standard comet magnitude law $m = H_0 + 5\log_{10}\Delta + 2.5\,n\log_{10}r$.
-- **Used in:** `@simulation/src/astronomy/constant/NightSky.hpp`, `@simulation/src/astronomy/fn/NightSky.cpp`, `@game/src/sky/service/CometVault.ts`.
-- **Checked by:** `@simulation/test/NightSky.cpp`.
+- **Used in:** `@simulation/src/astronomy/constant/NightSky.hpp`, `@simulation/src/astronomy/fn/NightSky.cpp`, `@render/src/sky/fn/CelestialFX.cpp`, `@render/src/sky/service/CelestialPass.cpp`.
+- **Checked by:** `@simulation/test/NightSky.cpp`, `@app/test/NativeTests.cpp`.
 
 ### Bennett 1982: atmospheric refraction near the horizon
 Bennett, G. G. (1982). The calculation of astronomical refraction in marine navigation. *Journal of Navigation* 35(2), 255–259. doi:10.1017/S0373463300022037

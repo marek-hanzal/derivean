@@ -9,6 +9,9 @@
 #include "resource/fn/Resources.hpp"
 #include "scene/fn/FrameToAcoustics.hpp"
 #include "service/AudioEngine.hpp"
+#include "sky/fn/SkyLight.hpp"
+#include "sky/type/CelestialFX.hpp"
+#include "weather/type/LightningState.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -33,12 +36,18 @@ void testEmbeddedResources() {
     const char* requiredShaders[] = {
         "shader/sky/Sky.vert", "shader/sky/Sky.frag",
         "shader/sky/Stars.vert", "shader/sky/Stars.frag",
+        "shader/sky/Planets.vert", "shader/sky/Planets.frag",
+        "shader/sky/Comets.vert", "shader/sky/Comets.frag",
+        "shader/sky/Meteors.vert", "shader/sky/Meteors.frag",
+        "shader/sky/Aurora.vert", "shader/sky/Aurora.frag",
         "shader/terrain/Cube.vert", "shader/terrain/Cube.frag",
         "shader/terrain/Shadow.vert", "shader/terrain/Shadow.frag",
         "shader/water/Water.vert", "shader/water/Water.frag",
         "shader/clouds/Clouds.vert", "shader/clouds/Clouds.frag",
         "shader/post/Fog.vert", "shader/post/Fog.frag",
         "shader/fx/WeatherFx.vert", "shader/fx/WeatherFx.frag",
+        "shader/fx/Lightning.vert", "shader/fx/Lightning.frag",
+        "shader/fx/Tornado.frag",
         "shader/map/Globe.vert", "shader/map/Globe.frag",
         "shader/post/Compose.vert", "shader/post/Compose.frag",
         "shader/ui/RmlUi.vert", "shader/ui/RmlUi.frag",
@@ -317,6 +326,107 @@ void testAudioEngineSynthesis() {
     engine.destroy();
 }
 
+void testCelestialFx() {
+    using namespace derivean::render;
+
+    derivean::CelestialFrame c{};
+    for (uint8_t i = 0; i < 7; ++i) {
+        c.planets[i] = {i, {0.3, 0.7 + 0.03 * i, 0.5}, {0.3, 0.7, 0.5}, -4.2 + 1.4 * i, 0.82};
+    }
+    std::array<PlanetGpuData, MaxPlanetsGpu> pOut{};
+    const uint32_t pCount = packPlanets(c, pOut);
+    expect(pCount == 7, "packPlanets packs all 7 major planets");
+    expect(pOut[0].colorAndSize.r > pOut[6].colorAndSize.r, "bright Venus has higher flux than faint Neptune");
+
+    c.comets.push_back({1, {0.2, 0.6, 0.7}, {-0.3, 0.8, 0.5}, {-0.1, 0.7, 0.6}, 1.5, 0.12});
+    c.comets.push_back({2, {0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, 2.0, 0.10}); // exact opposition
+    c.comets.push_back({3, {0.2, 0.6, 0.7}, {-0.3, 0.8, 0.5}, {-0.1, 0.7, 0.6}, 11.5, 0.10}); // too faint (>9 mag)
+    std::array<CometRibbonGpuData, MaxCometRibbonsGpu> cOut{};
+    const uint32_t cCount = packComets(c, cOut);
+    expect(cCount == 4, "normal comet packs 3 ribbons (circular coma + tangent ion/dust tails); opposition comet keeps circular coma");
+    expect(cOut[0].originAndLen.w == 0.0f && cOut[1].originAndLen.w > 0.0f && cOut[3].originAndLen.w == 0.0f,
+           "coma uses circular billboard sentinel (len == 0) while tails project onto tangent plane");
+
+    c.earthApex = {0.0, 0.9, 0.43};
+    c.showers.push_back({1, {0.0, 0.9, 0.43}, 36000.0, 59.0, 2.2}); // high ZHR to trigger deterministically
+    MeteorFieldState mState{};
+    std::array<MeteorStreakGpuData, MaxMeteorsGpu> mOut{};
+    std::optional<TransientSkyLight> fireball;
+    uint32_t spawnedDay = stepMeteors(mState, c, 0.9f, 0.05f, mOut, fireball);
+    expect(spawnedDay == 0 && mState.active.empty(), "bright daylight suppresses meteor spawns");
+
+    uint32_t totalVisible = 0;
+    for (int step = 0; step < 8; ++step) {
+        totalVisible += stepMeteors(mState, c, 0.002f, 0.05f, mOut, fireball);
+    }
+    expect(totalVisible > 0, "dark-sky IMO meteor shower spawns visible streaks");
+
+    // Inject a bright bolide (mag -8.0) and verify unified transient sky light emission.
+    mState.active.push_back({{0.0f, 0.9f, 0.43f}, {0.3f, 0.7f, 0.64f}, 0.15f, 0.4f, -8.0f, {0.78f, 1.0f, 0.88f}});
+    stepMeteors(mState, c, 0.002f, 0.05f, mOut, fireball);
+    expect(fireball.has_value() && fireball->strength > 0.01f, "mag -8 bolide emits unified TransientSkyLight");
+}
+
+void testStormLightningFx() {
+    using namespace derivean::render;
+
+    derivean::LightningBolt groundBolt{{500.0, 100.0, 200.0}, {750.0, 2900.0, 350.0}, 1.2f, false, 0xCAFEBABEu};
+    std::vector<BoltSegmentWorld> segsA, segsB;
+    buildFractalBolt(groundBolt, segsA, MaxLightningSegmentsGpu / 2u);
+    buildFractalBolt(groundBolt, segsB, MaxLightningSegmentsGpu / 2u);
+    expect(segsA.size() >= 16 && segsA.size() == segsB.size(),
+           "fractal bolt builds deterministic branched Lichtenberg geometry");
+
+    // Cloud-to-ground strike emits 3D segments, localized cloudFlashPos, fogFlash, and groundFlash.
+    LightningFieldState st{};
+    derivean::Frame f{};
+    f.eye = {0.0, 100.0, 0.0};
+    f.lightningBolts.push_back(groundBolt);
+    const auto out = stepLightning(st, f, {0.0, 0.0, 0.0}, 0.025f);
+    expect(out.segmentCount == segsA.size(), "ground bolt projects all fractal segments");
+    expect(out.cloudFlashPos.w > 0.2f, "ground bolt feeds volumetric cloudFlashPos");
+    expect(out.fogFlash > 0.1f, "ground bolt drives valley fogFlash");
+    expect(out.groundFlash.has_value() && out.groundFlash->strength > 0.1f,
+           "close ground bolt emits localized TransientSkyLight");
+
+    // Verify applyTransientSkyLight illuminates ambient without perturbing skyLuminance, and is a no-op in plain mode.
+    SkyUniforms u{};
+    u.skyAmbientAndSea = glm::vec4(0.05f, 0.05f, 0.06f, 0.0f);
+    u.skyAntiAndBright = glm::vec4(0.04f, 0.04f, 0.05f, 0.01f);
+    applyTransientSkyLight(u, *out.groundFlash);
+    expect(u.skyAmbientAndSea.b > 0.15f && std::abs(u.skyAntiAndBright.w - 0.01f) < 1e-6f,
+           "transient light boosts terrain hemisphere irradiance while preserving skyLuminance");
+    SkyUniforms uPlain{};
+    uPlain.skyAmbientAndSea = glm::vec4(0.05f, 0.05f, 0.06f, 0.0f);
+    uPlain.sunDiscAndPlain.w = 1.0f;
+    applyTransientSkyLight(uPlain, *out.groundFlash);
+    expect(std::abs(uPlain.skyAmbientAndSea.b - 0.06f) < 1e-6f, "plain mode ignores transient sky light");
+
+    // Shifting renderOrigin mid-bolt re-projects segments and cloudFlashPos accurately by exact -deltaOrigin.
+    derivean::Frame emptyF{};
+    emptyF.eye = {0.0, 100.0, 0.0};
+    const auto shiftedOut = stepLightning(st, emptyF, {128.0, -64.0, 256.0}, 0.016f);
+    expect(shiftedOut.segmentCount == out.segmentCount, "mid-bolt renderOrigin shift preserves all segments");
+    expect(std::abs((shiftedOut.segments[0].aAndWidth.x - out.segments[0].aAndWidth.x) + 128.0f) < 1e-3f &&
+           std::abs((shiftedOut.cloudFlashPos.z - out.cloudFlashPos.z) + 256.0f) < 1e-3f,
+           "mid-bolt renderOrigin shift updates segment & cloudFlashPos render coordinates cleanly");
+
+    // Sheet-only intra-cloud bolt lights clouds but produces zero ground segments and zero groundFlash.
+    LightningFieldState sheetSt{};
+    derivean::Frame sheetF{};
+    sheetF.eye = {0.0, 100.0, 0.0};
+    sheetF.lightningBolts.push_back({{400.0, 1800.0, 200.0}, {900.0, 3100.0, 500.0}, 1.0f, true, 0x1234u});
+    const auto sheetOut = stepLightning(sheetSt, sheetF, {0.0, 0.0, 0.0}, 0.025f);
+    expect(sheetOut.segmentCount == 0 && !sheetOut.groundFlash.has_value() && sheetOut.cloudFlashPos.w > 0.2f,
+           "sheetOnly flash illuminates clouds without ground bolt or ground flash");
+
+    // Recenter clears stale active bolts cleanly.
+    derivean::Frame recF{};
+    recF.sphere.recentered = true;
+    const auto recOut = stepLightning(st, recF, {0.0, 0.0, 0.0}, 0.016f);
+    expect(recOut.segmentCount == 0 && st.bolts.empty(), "recenter clears stale 3D lightning bolts");
+}
+
 } // namespace
 
 int main() {
@@ -328,8 +438,10 @@ int main() {
     testAudioResourcesAndCodec();
     testAcousticPhysics();
     testAudioEngineSynthesis();
+    testCelestialFx();
+    testStormLightningFx();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (8 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (10 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);
