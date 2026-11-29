@@ -111,7 +111,7 @@ void discover(const VoxelWorld& world, int anchorY, std::unordered_map<Cell, int
     }
 }
 
-// Compact 32 KB-per-chunk flat state grid for streamed collapse discovery (zero per-voxel hash mallocs; DREV-037).
+// Compact 64 KB-per-chunk flat state grid for streamed collapse discovery (zero per-voxel hash mallocs; DREV-037).
 // Values: 0 = unvisited, id = island index (1-based).
 struct ChunkOwnerGrid {
     static constexpr int Volume = ChunkSide * ChunkSide * ChunkSide;
@@ -175,6 +175,7 @@ void discoverGrounded(const VoxelWorld& world, int anchorY, std::vector<Island>&
     };
 
     for (Cell seed : seeds) {
+        if (islands.size() >= 65535) break;
         const Material seedMat = materialAt(world, seed);
         if (!isStructural(seedMat) || owners.read(seed) != 0) continue;
         islands.emplace_back();

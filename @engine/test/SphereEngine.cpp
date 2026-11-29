@@ -269,11 +269,11 @@ void testPolarTransportAndEditPersistence() {
     forEachWater(game.water, [&](Cell, int amt) { homeBricks += uint64_t(amt); });
     expect(homeBricks == game.water.budget.bulk && game.water.budget.bulk == uint64_t(WaterUnits) && game.water.budget.stashed == 0,
            "Returning home restores exact water bulk == bricks and drains stashed to 0");
+    expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore at exact cell after teleport away and back");
     streamUntilReady();
     expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
     expect(materialAt(game.world, airCell) == Material::Basalt, "Placed Basalt voxel must remain after teleport away and back");
     expect(materialAt(game.world, adjAirCell) == Material::Granite, "Adjacent placed Granite voxel must survive without ECEF key collision");
-    expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore after teleport away and back");
 
     // 2b. DREV-051: 1 m wide falling slab whose EDGE (not center!) intersects a local voxel water pool must emit Splash!
     {

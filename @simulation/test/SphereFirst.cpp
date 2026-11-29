@@ -523,6 +523,89 @@ void checkSphereWorld() {
         expect(std::abs(sillPlanet.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
                "re-solve restores preexisting lower fluvial lake (-4.5 m) instead of wiping it",
                sillPlanet.freshwaterLevel[size_t(subBasin)]);
+
+        // DREV-015 nested chain & Y-fork at secondary sills (-1 m) on L2 grid: zero floating sills, 100% mass closure.
+        {
+            SpherePlanet l2;
+            l2.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+            const IcoGrid& g2 = *l2.grid;
+            auto adj2 = [&](int32_t a, int32_t b) {
+                const auto* nb = g2.neighbors[size_t(a)].data();
+                return std::find(nb, nb + g2.degree[size_t(a)], b) != nb + g2.degree[size_t(a)];
+            };
+            auto pickNext = [&](int32_t from, const std::vector<int32_t>& used) -> int32_t {
+                for (uint8_t k = 0; k < g2.degree[size_t(from)]; ++k) {
+                    const int32_t nb = g2.neighbors[size_t(from)][k];
+                    bool ok = true;
+                    for (int32_t u : used) {
+                        if (nb == u || (u != from && adj2(u, nb))) { ok = false; break; }
+                    }
+                    if (ok) return nb;
+                }
+                return -1;
+            };
+            // Build chain: O(-10) -> S1(0) -> A(-3) -> S2(-1) -> B(-4) -> S3(-1) -> C(-10).
+            const int32_t O = 0;
+            const int32_t S1 = g2.neighbors[size_t(O)][0];
+            const int32_t A = pickNext(S1, {O, S1});
+            const int32_t S2 = pickNext(A, {O, S1, A});
+            const int32_t B = pickNext(S2, {O, S1, A, S2});
+            const int32_t S3 = pickNext(B, {O, S1, A, S2, B});
+            const int32_t C = pickNext(S3, {O, S1, A, S2, B, S3});
+            expect(A >= 0 && S2 >= 0 && B >= 0 && S3 >= 0 && C >= 0, "found 7-node chain on L2 grid");
+            l2.elevation.assign(size_t(g2.cells), 100.0f);
+            l2.felsic.resize(size_t(g2.cells));
+            for (int32_t c = 0; c < g2.cells; ++c) l2.felsic[size_t(c)] = 10000.0 * g2.area[size_t(c)];
+            l2.felsic[size_t(O)] = 8000.0 * g2.area[size_t(O)];
+            l2.elevation[size_t(O)] = -10.0f;
+            l2.elevation[size_t(S1)] = 0.0f;
+            l2.elevation[size_t(A)] = -3.0f;
+            l2.elevation[size_t(S2)] = -1.0f;
+            l2.elevation[size_t(B)] = -4.0f;
+            l2.elevation[size_t(S3)] = -1.0f;
+            l2.elevation[size_t(C)] = -10.0f;
+            l2.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)]
+                            + 3.0 * g2.area[size_t(B)] + 8.5 * g2.area[size_t(C)];
+            solveSphereSeaLevel(l2);
+            double vol = 0.0;
+            for (int32_t c = 0; c < g2.cells; ++c) {
+                if (l2.oceanWet[size_t(c)]) vol += std::max(0.0, l2.seaLevel - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
+                else if (l2.freshwaterLevel[size_t(c)] > l2.elevation[size_t(c)])
+                    vol += (double(l2.freshwaterLevel[size_t(c)]) - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
+            }
+            expect(std::abs(vol - l2.surfaceWater) / l2.surfaceWater < 1e-6
+                       && l2.freshwaterLevel[size_t(S2)] < -1e4f && l2.freshwaterLevel[size_t(S3)] < -1e4f
+                       && std::abs(l2.freshwaterLevel[size_t(C)] - (-1.5f)) < 1e-3f,
+                   "nested secondary-sill chain keeps sills dry and fills C to -1.5 m",
+                   l2.freshwaterLevel[size_t(S2)], l2.freshwaterLevel[size_t(C)]);
+
+            // Y-fork: A(-3) -> S2(-1) -> B(-4) AND A(-3) -> S2b(-1) -> D(-6).
+            const int32_t S2b = pickNext(A, {O, S1, A, S2, B});
+            const int32_t D = pickNext(S2b, {O, S1, A, S2, B, S2b});
+            expect(S2b >= 0 && D >= 0, "found Y-fork branches on L2 grid");
+            l2.elevation.assign(size_t(g2.cells), 100.0f);
+            l2.elevation[size_t(O)] = -10.0f;
+            l2.elevation[size_t(S1)] = 0.0f;
+            l2.elevation[size_t(A)] = -3.0f;
+            l2.elevation[size_t(S2)] = -1.0f;
+            l2.elevation[size_t(B)] = -4.0f;
+            l2.elevation[size_t(S2b)] = -1.0f;
+            l2.elevation[size_t(D)] = -6.0f;
+            l2.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)]
+                            + 3.0 * g2.area[size_t(B)] + 3.0 * g2.area[size_t(D)];
+            solveSphereSeaLevel(l2);
+            vol = 0.0;
+            for (int32_t c = 0; c < g2.cells; ++c) {
+                if (l2.oceanWet[size_t(c)]) vol += std::max(0.0, l2.seaLevel - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
+                else if (l2.freshwaterLevel[size_t(c)] > l2.elevation[size_t(c)])
+                    vol += (double(l2.freshwaterLevel[size_t(c)]) - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
+            }
+            expect(std::abs(vol - l2.surfaceWater) / l2.surfaceWater < 1e-6
+                       && l2.freshwaterLevel[size_t(S2)] < -1e4f && l2.freshwaterLevel[size_t(S2b)] < -1e4f
+                       && l2.freshwaterLevel[size_t(B)] > -1.5f && l2.freshwaterLevel[size_t(D)] > -3.5f,
+                   "secondary-sill Y-fork conserves 100% of water across both sibling branches",
+                   vol / l2.surfaceWater, l2.freshwaterLevel[size_t(D)]);
+        }
     }
 
     // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.
