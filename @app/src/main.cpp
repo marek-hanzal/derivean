@@ -1,4 +1,4 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~353 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~400 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "service/AudioEngine.hpp"
@@ -23,6 +23,16 @@
 
 namespace {
 
+constexpr double kDefaultAgeYears = 4.6e9;
+
+uint64_t sanitizeSeed(uint64_t seed) {
+    return seed == 0 ? 1 : seed;
+}
+
+double sanitizeAge(double ageYears) {
+    return std::isfinite(ageYears) ? std::clamp(ageYears, 1.0e6, 5.0e9) : kDefaultAgeYears;
+}
+
 struct AsyncWorldLoader {
     std::mutex mu;
     std::unique_ptr<derivean::Game> built;
@@ -34,29 +44,36 @@ struct AsyncWorldLoader {
         if (worker.joinable()) worker.join();
     }
 
-    void start(uint64_t seed) {
-        if (loading.load()) return;
+    bool start(uint64_t seed, double ageYears) {
+        if (loading.load()) return false;
         if (worker.joinable()) worker.join();
+        const uint64_t cleanSeed = sanitizeSeed(seed);
+        const double cleanAge = sanitizeAge(ageYears);
         ready.store(false);
         loading.store(true);
-        worker = std::thread([this, seed] {
+        worker = std::thread([this, cleanSeed, cleanAge] {
+            bool ok = false;
             try {
                 derivean::PlanetOptions opts{};
-                opts.seed = seed;
-                opts.age = 4.6e9;
+                opts.seed = cleanSeed;
+                opts.age = cleanAge;
                 auto g = std::make_unique<derivean::Game>(opts);
                 {
                     std::lock_guard<std::mutex> lock(mu);
                     built = std::move(g);
                 }
-                ready.store(true);
+                ok = true;
             } catch (const std::exception& e) {
                 std::fprintf(stderr, "[loader] Planet build failed: %s\n", e.what());
             } catch (...) {
                 std::fprintf(stderr, "[loader] Planet build failed with unknown exception\n");
             }
+            // Clear `loading` BEFORE publishing `ready` so the main thread can never observe `ready == true`
+            // and immediately reject a subsequent `start()` call with `loading == true`.
             loading.store(false);
+            if (ok) ready.store(true);
         });
+        return true;
     }
 
     std::unique_ptr<derivean::Game> takeIfReady() {
@@ -71,6 +88,7 @@ struct AsyncWorldLoader {
 
 int main(int argc, char** argv) {
     uint64_t worldSeed = 42;
+    double worldAge = 4.6e9;
     bool smokeExit = false;
     const char* screenshotPath = nullptr;
     double jumpHours = 0.0;
@@ -80,6 +98,7 @@ int main(int argc, char** argv) {
     double startLatDeg = 0.0, startLonDeg = 0.0;
     double startEyeOffsetM = 0.0;
     bool openPerfOnStart = false;
+    bool openInspectOnStart = false;
     bool openMenuOnStart = false;
     bool openGlobeOnStart = false;
     int startGlobeLens = 0;
@@ -88,7 +107,13 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--smoke") smokeExit = true;
-        else if (arg == "--seed" && i + 1 < argc) worldSeed = std::strtoull(argv[++i], nullptr, 10);
+        else if (arg == "--seed" && i + 1 < argc) worldSeed = sanitizeSeed(std::strtoull(argv[++i], nullptr, 10));
+        else if (arg == "--age" && i + 1 < argc) {
+            const char* raw = argv[++i];
+            char* end = nullptr;
+            const double parsed = std::strtod(raw, &end);
+            if (end != raw && *end == '\0') worldAge = sanitizeAge(parsed);
+        }
         else if (arg == "--screenshot" && i + 1 < argc) { screenshotPath = argv[++i]; smokeExit = true; }
         else if (arg == "--jump-hours" && i + 1 < argc) jumpHours = std::strtod(argv[++i], nullptr);
         else if (arg == "--yaw" && i + 1 < argc) startYawDeg = std::strtof(argv[++i], nullptr);
@@ -100,6 +125,7 @@ int main(int argc, char** argv) {
         }
         else if (arg == "--eye-offset" && i + 1 < argc) startEyeOffsetM = std::strtod(argv[++i], nullptr);
         else if (arg == "--perf") openPerfOnStart = true;
+        else if (arg == "--inspect") openInspectOnStart = true;
         else if (arg == "--menu") openMenuOnStart = true;
         else if (arg == "--globe") openGlobeOnStart = true;
         else if (arg == "--lens" && i + 1 < argc) startGlobeLens = std::clamp(std::atoi(argv[++i]), 0, 6);
@@ -149,6 +175,7 @@ int main(int argc, char** argv) {
         };
     }
     input.showPerf = openPerfOnStart;
+    input.showInspect = openInspectOnStart;
     input.menuOpen = openMenuOnStart;
     input.globeOpen = openGlobeOnStart;
     input.globeView.lens = startGlobeLens;
@@ -157,12 +184,27 @@ int main(int argc, char** argv) {
     input.queuedTimeJump = jumpHours * 3600.0;
     std::unique_ptr<derivean::Game> game;
     AsyncWorldLoader loader;
-    loader.start(worldSeed);
+    loader.start(worldSeed, worldAge);
 
     std::mt19937_64 rng(std::random_device{}());
 
     derivean::audio::AudioEngine audio;
     audio.init(!smokeExit);
+
+    auto startPlanetLoad = [&](uint64_t nextSeed, double nextAge) {
+        if (loader.loading.load()) return;
+        const uint64_t cleanSeed = sanitizeSeed(nextSeed);
+        const double cleanAge = sanitizeAge(nextAge);
+        if (!loader.start(cleanSeed, cleanAge)) return;
+        worldSeed = cleanSeed;
+        worldAge = cleanAge;
+        game.reset();
+        renderer.resetWorld();
+        audio.resetWorld();
+        input.menuOpen = false;
+        input.globeOpen = false;
+        SDL_SetWindowRelativeMouseMode(window, false);
+    };
 
     derivean::app::GameUi ui;
     derivean::app::UiCallbacks uiCb{};
@@ -171,17 +213,17 @@ int main(int argc, char** argv) {
         SDL_SetWindowRelativeMouseMode(window, true);
     };
     uiCb.onNewWorld = [&] {
-        worldSeed = rng() & 0xFFFFFFULL;
-        game.reset();
-        renderer.resetWorld();
-        audio.resetWorld();
-        input.menuOpen = false;
-        SDL_SetWindowRelativeMouseMode(window, false);
-        loader.start(worldSeed);
+        uint64_t nextSeed = rng() & 0xFFFFFFULL;
+        if (nextSeed == 0) nextSeed = 1;
+        startPlanetLoad(nextSeed, worldAge);
+    };
+    uiCb.onBuildWorld = [&](uint64_t nextSeed, double nextAge) {
+        startPlanetLoad(nextSeed == 0 ? 1 : nextSeed, nextAge);
     };
     uiCb.onTimeJump = [&](double sec) { input.queuedTimeJump += sec; };
     uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
     uiCb.onToggleMute = [&] { audio.setMuted(!audio.isMuted()); };
+    uiCb.onToggleInspect = [&] { input.showInspect = !input.showInspect; };
     uiCb.onTogglePlain = [&] { input.plainShading = !input.plainShading; };
     uiCb.onTogglePerf = [&] { input.showPerf = !input.showPerf; };
     uiCb.onQuit = [&] { input.quitRequested = true; };
@@ -299,8 +341,13 @@ int main(int argc, char** argv) {
         audio.update(frame.get(), listener, dt, input.menuOpen || input.globeOpen);
 
         const derivean::sim::SphereWorld* swPtr = game ? &game->nature.sphere : nullptr;
-        ui.update(frame.get(), swPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
-                  uint32_t(pxW), uint32_t(pxH), pixelScale);
+        std::optional<derivean::Inspection> siteInspect;
+        if (game && frame && input.showInspect && !input.globeOpen && !input.menuOpen) {
+            siteInspect = derivean::inspect(*game, frame->eye[0], frame->eye[2]);
+        }
+        const derivean::Inspection* inspPtr = siteInspect ? &(*siteInspect) : nullptr;
+        ui.update(frame.get(), swPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
+                  smoothFps, smoothMs, uint32_t(pxW), uint32_t(pxH), pixelScale);
 
         renderer.renderFrame(frame.get(), camIn, rOpts, dt,
                              [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* swap, uint32_t sw, uint32_t sh) {
@@ -323,8 +370,8 @@ int main(int argc, char** argv) {
             if (worldSettled) {
                 if (screenshotPath) {
                     // Warm up and capture crisp 1440x900 native screenshot including RmlUi overlay.
-                    ui.update(frame.get(), swPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
-                              1440, 900, 1.0f);
+                    ui.update(frame.get(), swPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
+                              smoothFps, smoothMs, 1440, 900, 1.0f);
                     const bool saved = renderer.captureFramePng(
                         screenshotPath, 1440, 900, frame.get(), camIn, rOpts, dt,
                         [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* target, uint32_t sw, uint32_t sh) {

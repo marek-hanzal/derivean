@@ -1,5 +1,5 @@
 // Cohesive DeRivean WorldControls (Ctrl = turbo boost, Shift = sprint/descend, F = flight, Z = hold zoom,
-// wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence, M = 3D globe orbit & teleport; 298 lines).
+// wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence, I = inspect, M = 3D globe; 307 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -103,6 +103,9 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
             }
             case SDLK_P:
                 in.plainShading = !in.plainShading;
+                break;
+            case SDLK_I:
+                in.showInspect = !in.showInspect;
                 break;
             case SDLK_Z:
                 in.zoomHold = true;

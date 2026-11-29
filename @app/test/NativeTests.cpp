@@ -11,6 +11,7 @@
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
+#include "ui/fn/InspectFormat.hpp"
 #include "weather/type/LightningState.hpp"
 
 #include <cmath>
@@ -427,6 +428,78 @@ void testStormLightningFx() {
     expect(recOut.segmentCount == 0 && st.bolts.empty(), "recenter clears stale 3D lightning bolts");
 }
 
+void testInspectorAndEpochs() {
+    using namespace derivean::app;
+    expect(formatEpochLabel(5.0e6) == "5 Myr", "Hadean age formats in Myr");
+    expect(formatEpochLabel(4.6e9) == "4.60 Gyr", "Present Earth age formats in Gyr");
+    expect(formatEpochLabel(25000.0) == "25 kyr", "kyr age formats cleanly");
+    expect(formatEpochLabel(0.0) == "0 yr" && formatEpochLabel(-100.0) == "0 yr", "zero/negative age clamps cleanly");
+    expect(formatEpochLabel(std::nan("")) == "4.60 Gyr", "NaN age falls back to 4.60 Gyr");
+    expect(nearestEpochPreset(5.0e6) == 0 && nearestEpochPreset(80.0e6) == 1
+           && nearestEpochPreset(1.5e9) == 2 && nearestEpochPreset(3.0e9) == 3
+           && nearestEpochPreset(4.6e9) == 4 && nearestEpochPreset(std::nan("")) == 4,
+           "nearestEpochPreset maps all 5 epochs and NaN safely");
+    expect(escapeRml("A & B <C>") == "A &amp; B &lt;C&gt;", "escapeRml sanitizes RML special characters");
+    expect(formatInspectionRml({}) == "No site data.", "empty inspection returns clean fallback message");
+
+    derivean::Inspection rec;
+    rec.emplace_back("latitude °", 48.25);
+    rec.emplace_back("longitude °", -122.75);
+    rec.emplace_back("ground", 120.5);
+    rec.emplace_back("rock", 118.0);
+    rec.emplace_back("seaLevel", 0.0);
+    rec.emplace_back("bedrock", std::string("craton"));
+    rec.emplace_back("surface", std::string("Sand & <Gravel>"));
+    rec.emplace_back("geotherm °C/km", 24.5);
+    rec.emplace_back("digFloor m", 14200.0);
+    rec.emplace_back("Tectonic speed cm/yr", 4.2);
+    rec.emplace_back("Tectonic regime", std::string("ridge / rift"));
+    rec.emplace_back("Mantle anomaly K", 85.0);
+    rec.emplace_back("Magma fraction", 0.0);
+    rec.emplace_back("Day length h", 24.0);
+    rec.emplace_back("Weather / Air temperature °C", 16.4);
+    rec.emplace_back("Weather / Pressure Pa", 101325.0);
+    rec.emplace_back("Weather / Relative humidity", 0.68);
+    rec.emplace_back("Weather / Rain mm/h", 2.4);
+    rec.emplace_back("Weather / Snow mm/h", 0.0);
+    rec.emplace_back("Weather / Wind east m/s", 3.0);
+    rec.emplace_back("Weather / Wind south m/s", 4.0);
+    rec.emplace_back("Weather / Cloud cover", 0.55);
+    rec.emplace_back("Ocean / Current speed m/s", 0.62);
+    rec.emplace_back("Ocean / Sea surface temp °C", 19.3);
+    rec.emplace_back("Ocean / Upwelling m/day", 0.45);
+    rec.emplace_back("Ocean / Salinity kg/m³", 35.4);
+    rec.emplace_back("Solar irradiance W/m²", 640.0);
+    rec.emplace_back("Gravity m/s²", 9.81);
+
+    const std::string rml = formatInspectionRml(rec);
+    expect(rml.find("TERRAIN &amp; LITHOLOGY") != std::string::npos
+           && rml.find("OCEAN CIRCULATION") != std::string::npos
+           && rml.find("Sand &amp; &lt;Gravel&gt;") != std::string::npos
+           && rml.find("0.62 m/s") != std::string::npos
+           && rml.find("19.3°C") != std::string::npos
+           && rml.find("35.4 kg/m³") != std::string::npos
+           && rml.find("5.0 m/s") != std::string::npos,
+           "formatInspectionRml escapes values and includes geology, ocean circulation, and atmosphere metrics");
+
+    // Verify SDLK_I toggles showInspect only during live play (ignored when menu or globe is open).
+    InputState in{};
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.key = SDLK_I;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.showInspect, "pressing I toggles Field Inspector on");
+    handleInputEvent(in, ev, nullptr);
+    expect(!in.showInspect, "pressing I again toggles Field Inspector off");
+    in.menuOpen = true;
+    handleInputEvent(in, ev, nullptr);
+    expect(!in.showInspect, "pressing I while menu is open does not toggle Field Inspector");
+    in.menuOpen = false;
+    in.globeOpen = true;
+    handleInputEvent(in, ev, nullptr);
+    expect(!in.showInspect, "pressing I while globe is open does not toggle Field Inspector");
+}
+
 } // namespace
 
 int main() {
@@ -440,8 +513,9 @@ int main() {
     testAudioEngineSynthesis();
     testCelestialFx();
     testStormLightningFx();
+    testInspectorAndEpochs();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (10 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (11 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

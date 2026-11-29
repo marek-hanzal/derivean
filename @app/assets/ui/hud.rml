@@ -38,6 +38,11 @@
         <div id="perf-body">Initializing...</div>
     </div>
 
+    <div id="inspect-panel" class="hidden mono">
+        <div class="perf-title">Field Inspector (I)</div>
+        <div id="inspect-body">Sampling site...</div>
+    </div>
+
     <div id="globe-pins" class="hidden">
         <div id="globe-pin-0" class="globe-pin hidden"></div>
         <div id="globe-pin-1" class="globe-pin hidden"></div>
@@ -162,7 +167,7 @@
     </div>
 
     <div id="hint-bar">
-        WASD Move · F Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · L Light · Z Zoom · F3 Perf · Esc Menu
+        WASD Move · F Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu
     </div>
 
     <div id="loading-overlay">
@@ -173,13 +178,30 @@
     </div>
 
     <div id="menu-overlay" class="hidden">
-        <div class="card">
+        <div class="card menu-card">
             <div class="brand">DeRivean</div>
-            <div id="menu-world-info" class="subtitle mono">Seed 42 · Native SDL_GPU + Slang + RmlUi</div>
+            <div id="menu-world-info" class="subtitle mono">Seed 42 · 4.60 Gyr · Native SDL_GPU + Slang + RmlUi</div>
 
             <div class="btn-row">
                 <button id="btn-resume" class="primary">Resume Game (Esc)</button>
                 <button id="btn-new-world">New Random Planet</button>
+            </div>
+
+            <div class="section-label">Geological Epoch &amp; Seed</div>
+            <div id="menu-staged-world" class="label mono">Selected: Seed 42 · Present Earth (4.6 Gyr)</div>
+            <div class="btn-row">
+                <button id="btn-epoch-0" class="chip">5 Myr Hadean</button>
+                <button id="btn-epoch-1" class="chip">80 Myr Early Sea</button>
+                <button id="btn-epoch-2" class="chip">1.5 Gyr Archean</button>
+                <button id="btn-epoch-3" class="chip">3.0 Gyr Proter.</button>
+                <button id="btn-epoch-4" class="chip active">4.6 Gyr Present</button>
+            </div>
+            <div class="btn-row">
+                <button id="btn-seed-prev">Seed -1</button>
+                <button id="btn-seed-next">Seed +1</button>
+                <button id="btn-seed-42">Seed 42</button>
+                <button id="btn-seed-rand">Random Seed</button>
+                <button id="btn-evolve-world" class="primary">Evolve World</button>
             </div>
 
             <div class="section-label">Solar Time Jump</div>
@@ -202,7 +224,8 @@
             <div class="section-label">Visual &amp; System</div>
             <div class="btn-row">
                 <button id="btn-toggle-audio">Audio: On</button>
-                <button id="btn-toggle-plain">Toggle Plain Shading (P)</button>
+                <button id="btn-toggle-inspect">Field Inspector (I)</button>
+                <button id="btn-toggle-plain">Plain Shading (P)</button>
                 <button id="btn-toggle-perf">Diagnostics (F3)</button>
                 <button id="btn-quit" class="danger">Quit</button>
             </div>

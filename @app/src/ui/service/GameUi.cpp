@@ -1,4 +1,4 @@
-// Cohesive RmlUi HUD, pause/world/clock menu, F3 perf overlay, and 3D globe inspector/weather controller (~555 lines).
+// Cohesive RmlUi HUD, pause/world/clock/epoch menu, F3 perf overlay, Field Inspector (I), and 3D globe controller (~632 lines).
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -96,6 +96,25 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
 
     bindClick("btn-resume", [this] { if (callbacks_.onResume) callbacks_.onResume(); });
     bindClick("btn-new-world", [this] { if (callbacks_.onNewWorld) callbacks_.onNewWorld(); });
+    for (int e = 0; e < int(kEpochPresets.size()); ++e) {
+        char eid[24];
+        std::snprintf(eid, sizeof(eid), "btn-epoch-%d", e);
+        bindClick(eid, [this, e] { stagedAge_ = kEpochPresets[size_t(e)].ageYears; });
+    }
+    bindClick("btn-seed-prev", [this] { stagedSeed_ = (stagedSeed_ > 1) ? (stagedSeed_ - 1) : 1; });
+    bindClick("btn-seed-next", [this] { stagedSeed_ = (stagedSeed_ == UINT64_MAX) ? 1 : (stagedSeed_ + 1); });
+    bindClick("btn-seed-42", [this] { stagedSeed_ = 42; });
+    bindClick("btn-seed-rand", [this] {
+        // Deterministic splitmix step mixed with elapsed clock so repeated clicks produce fresh seeds.
+        uint64_t x = stagedSeed_ ^ uint64_t(sys_.GetElapsedTime() * 1e6) ^ 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        stagedSeed_ = ((x ^ (x >> 31)) & 0xFFFFFFULL);
+        if (stagedSeed_ == 0) stagedSeed_ = 1;
+    });
+    bindClick("btn-evolve-world", [this] {
+        if (callbacks_.onBuildWorld) callbacks_.onBuildWorld(stagedSeed_, stagedAge_);
+    });
     bindClick("btn-jump-1h", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(3600.0); });
     bindClick("btn-jump-6h", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(21600.0); });
     bindClick("btn-jump-day", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(86400.0); });
@@ -106,6 +125,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-rate-600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(600.0); });
     bindClick("btn-rate-3600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(3600.0); });
     bindClick("btn-toggle-audio", [this] { if (callbacks_.onToggleMute) callbacks_.onToggleMute(); });
+    bindClick("btn-toggle-inspect", [this] { if (callbacks_.onToggleInspect) callbacks_.onToggleInspect(); });
     bindClick("btn-toggle-plain", [this] { if (callbacks_.onTogglePlain) callbacks_.onTogglePlain(); });
     bindClick("btn-toggle-perf", [this] { if (callbacks_.onTogglePerf) callbacks_.onTogglePerf(); });
     bindClick("btn-quit", [this] { if (callbacks_.onQuit) callbacks_.onQuit(); });
@@ -213,10 +233,11 @@ void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
 }
 
 void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWorld* sphereWorld,
+                    const derivean::Inspection* inspection,
                     const InputState& input,
                     const derivean::render::RenderDiagnostics& diag,
                     const derivean::audio::AudioStats& audio,
-                    uint64_t worldSeed, float fps, float frameMs,
+                    uint64_t worldSeed, double worldAge, float fps, float frameMs,
                     uint32_t pxW, uint32_t pxH, float pixelScale) {
     if (!ctx_ || !doc_) return;
     if (pxW != lastW_ || pxH != lastH_ || std::abs(pixelScale - lastScale_) > 0.01f) {
@@ -228,6 +249,12 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
     }
 
     const bool ready = frame != nullptr;
+    if (input.menuOpen && !wasMenuOpen_) {
+        stagedSeed_ = worldSeed;
+        stagedAge_ = worldAge;
+    }
+    wasMenuOpen_ = input.menuOpen;
+
     if (ready && frame->globalWeather) {
         cachedWeather_ = *frame->globalWeather;
         weatherDigestDirty_ = true;
@@ -243,17 +270,27 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
     setVisible("hint-bar", ready && !input.menuOpen);
     setVisible("menu-overlay", ready && input.menuOpen);
     setVisible("perf-panel", ready && input.showPerf);
+    setVisible("inspect-panel", ready && input.showInspect && !input.globeOpen && !input.menuOpen);
     setVisible("globe-panel", ready && input.globeOpen && !input.menuOpen);
     setVisible("globe-pins", ready && input.globeOpen && !input.menuOpen && input.globeView.showWeatherPins);
     setVisible("globe-scale", ready && input.globeOpen && !input.menuOpen && input.globeView.showScale);
+    if (!ready) {
+        char lbuf[128];
+        std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
+                      static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
+        setText("loading-status", lbuf);
+    }
     if (ready) {
         setText("hint-bar", input.globeOpen
             ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-7 Lenses · T Plates · W Pins · R Scale · G Grid · F Unlit · C Centre"
-            : "WASD Move · F Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · L Light · Z Zoom · F3 Perf · Esc Menu");
+            : "WASD Move · F Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu");
     }
 
+    const bool inspectRising = input.showInspect && !wasInspectOpen_;
+    wasInspectOpen_ = input.showInspect;
+
     const double now = sys_.GetElapsedTime();
-    if (ready && (now - lastHudRefresh_ >= 0.08 || input.menuOpen || input.globeOpen)) {
+    if (ready && (now - lastHudRefresh_ >= 0.08 || input.menuOpen || input.globeOpen || inspectRising)) {
         lastHudRefresh_ = now;
         constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
         const double lat = frame->sphere.latitude * kRadToDeg;
@@ -283,11 +320,30 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
         std::snprintf(buf, sizeof(buf), "%u", unsigned(frame->buildStock));
         setText("hud-stock", buf);
 
-        std::snprintf(buf, sizeof(buf), "Seed %llu · Native Single-Binary (%s)",
-                      static_cast<unsigned long long>(worldSeed), diag.gpuDriver);
+        std::snprintf(buf, sizeof(buf), "Seed %llu · %s · Native (%s)",
+                      static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str(), diag.gpuDriver);
         setText("menu-world-info", buf);
 
+        if (input.menuOpen) {
+            const int activeEpoch = nearestEpochPreset(stagedAge_);
+            const double presetAge = kEpochPresets[size_t(activeEpoch)].ageYears;
+            const bool exactPreset = std::abs(stagedAge_ - presetAge) <= presetAge * 0.01;
+            const std::string ageDesc = exactPreset
+                ? std::string(kEpochPresets[size_t(activeEpoch)].fullLabel)
+                : ("Custom (" + formatEpochLabel(stagedAge_) + ")");
+            std::snprintf(buf, sizeof(buf), "Selected: Seed %llu · %s",
+                          static_cast<unsigned long long>(stagedSeed_),
+                          ageDesc.c_str());
+            setText("menu-staged-world", buf);
+            for (int e = 0; e < int(kEpochPresets.size()); ++e) {
+                char eid[24];
+                std::snprintf(eid, sizeof(eid), "btn-epoch-%d", e);
+                if (auto* el = doc_->GetElementById(eid)) el->SetClass("active", exactPreset && e == activeEpoch);
+            }
+        }
+
         setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
+        setText("btn-toggle-inspect", input.showInspect ? "Inspector: On (I)" : "Field Inspector (I)");
 
         if (input.globeOpen) {
             const int lens = std::clamp(input.globeView.lens, 0, 6);
@@ -523,6 +579,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
                     setVisible(pid, false);
                 }
             }
+        }
+
+        if (input.showInspect && !input.globeOpen && !input.menuOpen && inspection) {
+            setText("inspect-body", formatInspectionRml(*inspection));
         }
 
         if (input.showPerf) {

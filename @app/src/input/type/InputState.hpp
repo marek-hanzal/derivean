@@ -26,6 +26,7 @@ struct InputState {
     derivean::render::GlobeView globeView{};
 
     bool showPerf{false};
+    bool showInspect{false};
     bool plainShading{false};
     bool zoomHold{false};
     derivean::render::FlashlightMode flashlight{derivean::render::FlashlightMode::Off};

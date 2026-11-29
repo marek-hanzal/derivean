@@ -1,10 +1,12 @@
 #pragma once
 
 #include "game/type/Frame.hpp"
+#include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
+#include "ui/fn/InspectFormat.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
 
 #include <RmlUi/Core.h>
@@ -24,9 +26,11 @@ namespace derivean::app {
 struct UiCallbacks {
     std::function<void()> onResume;
     std::function<void()> onNewWorld;
+    std::function<void(uint64_t, double)> onBuildWorld;
     std::function<void(double)> onTimeJump;
     std::function<void(double)> onSetTimeRate;
     std::function<void()> onToggleMute;
+    std::function<void()> onToggleInspect;
     std::function<void()> onTogglePlain;
     std::function<void()> onTogglePerf;
     std::function<void()> onQuit;
@@ -50,10 +54,11 @@ public:
 
     void handleEvent(const SDL_Event& ev, float pixelScale);
     void update(const derivean::Frame* frame, const derivean::sim::SphereWorld* sphereWorld,
+                const derivean::Inspection* inspection,
                 const InputState& input,
                 const derivean::render::RenderDiagnostics& diag,
                 const derivean::audio::AudioStats& audio,
-                uint64_t worldSeed, float fps, float frameMs,
+                uint64_t worldSeed, double worldAge, float fps, float frameMs,
                 uint32_t pxW, uint32_t pxH, float pixelScale);
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);
 
@@ -92,6 +97,10 @@ private:
     int lastLegendLens_{-1};
     std::array<derivean::sim::Vec3, 6> trackerTargets_{};
     std::array<bool, 6> trackerHasTarget_{};
+    uint64_t stagedSeed_{42};
+    double stagedAge_{4.6e9};
+    bool wasMenuOpen_{false};
+    bool wasInspectOpen_{false};
     UiCallbacks callbacks_{};
 
     uint32_t lastW_{};
