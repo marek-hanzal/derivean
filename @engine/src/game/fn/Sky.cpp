@@ -136,6 +136,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
                     projectSphereClouds(*planetSnap, *airSnap, anchor, feetNow[0], feetNow[2], calSec),
                 });
             }, 0);
+            if (game.cloudsEpoch == game.anchorEpoch) sampleMesoCloudsAt(game, feetNow);
         } else {
             ++game.cloudJobs.tickets;
             applyCloudProjection(

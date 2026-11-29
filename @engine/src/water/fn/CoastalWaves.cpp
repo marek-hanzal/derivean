@@ -61,23 +61,21 @@ bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY
             if (materialAt(world, {vx, passY, vz}) != Material::Air) continue;
             mark(nx, nz);
             const bool atPerimeter = (std::abs(nx) == MaxOceanPathSteps || std::abs(nz) == MaxOceanPathSteps);
+            if (!atPerimeter) {
+                // Interior cells only need an open-sky loaded air column; skip full vertical coastalTop scan (DREV-018).
+                if (known(world, chunkOf({vx, passY, vz})) && materialAt(world, {vx, maxY, vz}) == Material::Air) {
+                    queue.emplace_back(nx, nz);
+                }
+                continue;
+            }
             const auto top = coastalTop(world, vx, vz, minY, maxY);
             if (!top) {
-                // Deep seabed below minY with open air at maxY: keep walking out to perimeter (interior deep dry
-                // pits behind dikes stay enclosed and never trigger open-ocean connectivity; DREV-018).
-                if (!known(world, chunkOf({vx, passY, vz})) || materialAt(world, {vx, maxY, vz}) != Material::Air) {
-                    continue;
+                if (known(world, chunkOf({vx, passY, vz})) && materialAt(world, {vx, maxY, vz}) == Material::Air) {
+                    return true;
                 }
-                if (atPerimeter) return true;
-                queue.emplace_back(nx, nz);
                 continue;
             }
-            const double groundY = double(*top + 1) * VoxelSize;
-            if (atPerimeter) {
-                if (groundY < baseSea - 0.15) return true;
-                continue;
-            }
-            queue.emplace_back(nx, nz);
+            if (double(*top + 1) * VoxelSize < baseSea - 0.15) return true;
         }
     }
     return false;
@@ -139,8 +137,7 @@ void stepCoastalWaves(
         const bool energeticOvertop = (sample.height > field.tideHeight + 0.04) || (baseSea > groundY + 0.04);
         if (allowSwash && energeticOvertop && groundY >= baseSea - 0.15 && overrun > 0.12 && overrun < 1.6) {
             const Cell airCell{vx, *top + 1, vz};
-            const int passY = std::max(airCell.y, int(std::floor(surfaceY / VoxelSize)));
-            if (materialAt(world, airCell) == Material::Air && hasOceanPath(world, airCell, baseSea, passY, minY, maxY)) {
+            if (materialAt(world, airCell) == Material::Air) {
                 bool inBasin = waterAt(water, airCell) > 0;
                 if (!inBasin) {
                     int wallCount = 0;
@@ -151,7 +148,8 @@ void stepCoastalWaves(
                     }
                     inBasin = inBasin || wallCount >= 2;
                 }
-                if (inBasin) {
+                const int passY = std::max(airCell.y, int(std::floor(surfaceY / VoxelSize)));
+                if (inBasin && hasOceanPath(world, airCell, baseSea, passY, minY, maxY)) {
                     const int targetUnits = std::clamp(int(std::round((overrun / VoxelSize) * double(WaterUnits) * 0.45)), 24, WaterUnits);
                     const int held = waterAt(water, airCell);
                     if (targetUnits > held + 16) {

@@ -196,7 +196,7 @@ void testPolarTransportAndEditPersistence() {
     setVoxel(game.world, adjAirCell, Material::Granite);
     markTerrainChanged(game, std::array{solidCell, airCell, adjAirCell});
     expect(game.worldEdits.size() == 3, "Adjacent 0.125 m ENU edits must map to 3 distinct ECEF keys");
-    // Spawn a falling 2x2x2 debris boulder and step briefly so it acquires real downward velocity & sub-voxel Y (DREV-012).
+    // Spawn a tumbling 2x2x2 debris boulder with non-identity orientation & spin, then step briefly (DREV-012).
     const Cell debrisMin = cellAt({feet[0] + 3.0, *ready.ground + 6.0, feet[2]});
     VoxelPiece testPiece{Voxels({debrisMin, debrisMin + Cell{2, 2, 2}}), 20.0f, 0.7f};
     for (int y = debrisMin.y; y < debrisMin.y + 2; ++y)
@@ -204,13 +204,17 @@ void testPolarTransportAndEditPersistence() {
             for (int x = debrisMin.x; x < debrisMin.x + 2; ++x)
                 testPiece.voxels[{x, y, z}] = Material::Basalt;
     Frame spawnFrame{};
-    spawnDebrisPiece(game, spawnFrame, testPiece);
+    const Pose initPose{
+        {double(debrisMin.x) * VoxelSize, double(debrisMin.y) * VoxelSize, double(debrisMin.z) * VoxelSize},
+        {0.258819f, 0.500000f, 0.149429f, 0.812817f},
+    };
+    spawnDebrisPiece(game, spawnFrame, testPiece, initPose, {0.4, -0.2, -0.3}, {1.2, -0.8, 0.6});
     expect(game.bodies.size() == 1, "Test debris boulder spawned");
     Command shortStep = idleCommand();
     shortStep.elapsed = 0.08;
     advance(game, shortStep);
-    const Position debrisPosBefore = game.physics.pose(game.bodies[0].id).position;
-    const Position debrisVelBefore = game.physics.bodyVelocity(game.bodies[0].id).first;
+    const Pose debrisPoseBefore = game.physics.pose(game.bodies[0].id);
+    const auto [debrisVelBefore, debrisAngBefore] = game.physics.bodyVelocity(game.bodies[0].id);
     expect(debrisVelBefore[1] < -0.5, "Falling debris must acquire real downward velocity before teleport");
 
     // Seed a small water pocket right before teleporting so exact bulk/stashed round-trip is tested cleanly.
@@ -238,18 +242,29 @@ void testPolarTransportAndEditPersistence() {
     backHome.teleportSphere = originUp;
     advance(game, backHome);
     expect(game.bodies.size() == 1, "Stashed debris must restore upon returning to original anchor");
-    const Position debrisPosAfter = game.physics.pose(game.bodies[0].id).position;
-    const Position debrisVelAfter = game.physics.bodyVelocity(game.bodies[0].id).first;
+    const Pose debrisPoseAfter = game.physics.pose(game.bodies[0].id);
+    const auto [debrisVelAfter, debrisAngAfter] = game.physics.bodyVelocity(game.bodies[0].id);
     const double debrisShift = std::hypot(
-        debrisPosAfter[0] - debrisPosBefore[0],
-        debrisPosAfter[1] - debrisPosBefore[1],
-        debrisPosAfter[2] - debrisPosBefore[2]);
+        debrisPoseAfter.position[0] - debrisPoseBefore.position[0],
+        debrisPoseAfter.position[1] - debrisPoseBefore.position[1],
+        debrisPoseAfter.position[2] - debrisPoseBefore.position[2]);
     const double velShift = std::hypot(
         debrisVelAfter[0] - debrisVelBefore[0],
         debrisVelAfter[1] - debrisVelBefore[1],
         debrisVelAfter[2] - debrisVelBefore[2]);
+    const double angShift = std::hypot(
+        debrisAngAfter[0] - debrisAngBefore[0],
+        debrisAngAfter[1] - debrisAngBefore[1],
+        debrisAngAfter[2] - debrisAngBefore[2]);
+    const double qDot = std::abs(
+        double(debrisPoseAfter.rotation[0]) * double(debrisPoseBefore.rotation[0])
+        + double(debrisPoseAfter.rotation[1]) * double(debrisPoseBefore.rotation[1])
+        + double(debrisPoseAfter.rotation[2]) * double(debrisPoseBefore.rotation[2])
+        + double(debrisPoseAfter.rotation[3]) * double(debrisPoseBefore.rotation[3]));
     expect(debrisShift < 0.005, "Restored falling debris must preserve exact sub-voxel position (zero grid snap)");
-    expect(velShift < 0.05 && debrisVelAfter[1] < -0.5, "Restored falling debris must preserve downward velocity");
+    expect(qDot > 0.9999, "Restored debris must preserve non-identity 3D quaternion orientation");
+    expect(velShift < 0.05 && debrisVelAfter[1] < -0.5 && angShift < 0.05,
+           "Restored falling debris must preserve linear and angular velocity");
     uint64_t homeBricks = 0;
     forEachWater(game.water, [&](Cell, int amt) { homeBricks += uint64_t(amt); });
     expect(homeBricks == game.water.budget.bulk && game.water.budget.bulk == uint64_t(WaterUnits) && game.water.budget.stashed == 0,

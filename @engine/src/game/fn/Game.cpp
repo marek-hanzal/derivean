@@ -158,7 +158,8 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
         // Require actual downward crossing of the true local water surface (voxel pool, lake, or ocean wave; DREV-051).
         const double impactSpeed = (prevBottom - bottom) / FixedStep;
         if (impactSpeed < 0.5) continue;
-        const Position pos = game.physics.pose(body.id).position;
+        const auto [lo, hi] = game.physics.extent(body.id);
+        const Position pos{(lo[0] + hi[0]) * 0.5, bottom, (lo[2] + hi[2]) * 0.5};
         const std::optional<double> surface = localSplashSurface(game, pos, prevBottom, bottom, hasOcean);
         if (!surface || prevBottom <= *surface || bottom > *surface) continue;
         const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();

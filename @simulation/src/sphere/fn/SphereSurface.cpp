@@ -474,7 +474,7 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
                 return planet.elevation[size_t(a)] < planet.elevation[size_t(b)];
             });
             double subArea = 0.0, subWeighted = 0.0;
-            double subLevel = double(planet.elevation[size_t(subCells[0])]);
+            double subLevel = level;
             for (size_t r = 0; r < subCells.size();) {
                 const double h = double(planet.elevation[size_t(subCells[r])]);
                 while (r < subCells.size() && double(planet.elevation[size_t(subCells[r])]) <= h + 1e-9) {
