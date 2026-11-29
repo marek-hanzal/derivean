@@ -1,10 +1,13 @@
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "granular/fn/Slope.hpp"
 
 namespace derivean {
 namespace {
 
-void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImpact) {
+void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImpact,
+                 std::optional<Pose> explicitPose = std::nullopt,
+                 Position linearVel = {}, Position angularVel = {}) {
     const Bounds bounds = piece.voxels.bounds;
     Voxels halo(bounds.padded(1));
     Material dominant = Material::Basalt;
@@ -15,8 +18,13 @@ void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImp
                 halo[{x, y, z}] = m;
                 if (m != Material::Air) dominant = m;
             }
-    const auto body = game.physics.addDebris(piece);
-    game.bodies.push_back({body, piece.mass, false, 1e30, false, piece});
+    const auto body = explicitPose
+        ? game.physics.addDebris(piece, *explicitPose, linearVel, angularVel)
+        : game.physics.addDebris(piece);
+    const auto [initLo, initHi] = game.physics.extent(body);
+    const Pose initPose = game.physics.pose(body);
+    game.bodies.push_back({body, piece.mass, false, piece, initPose, initLo, initHi,
+                           game.physics.localCenterOfMass(body)});
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
     if (emitImpact) {
         const Position pos{
@@ -27,6 +35,25 @@ void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImp
         const float energy = static_cast<float>(std::clamp(std::log1p(piece.mass * 0.01) / 5.0, 0.25, 1.0));
         frame.impacts.push_back({pos, dominant, energy, ImpactKind::Collapse});
     }
+}
+
+void publishCollapse(Game& game, Frame& frame, std::vector<Cell>& changed, CollapseResult result, size_t first) {
+    for (;;) {
+        for (const auto& [cell, material] : result.loose) scatterSand(game.sand, std::span<const Cell>(&cell, 1), material);
+        for (const auto& piece : result.pieces) spawnDebris(game, frame, piece, true);
+        const size_t next = changed.size();
+        releaseSandNear(game.sand, game.world, changed, first);
+        if (changed.size() == next) break;
+        first = changed.size();
+        result = collapse(game.world, changed, &game.supportQueue, next);
+    }
+    markTerrainChanged(game, changed);
+}
+
+void resolveTerrainRemovals(Game& game, Frame& frame, std::vector<Cell>& changed, size_t firstRemoval) {
+    const size_t firstCollapse = changed.size();
+    auto detached = collapse(game.world, changed, &game.supportQueue, firstRemoval);
+    publishCollapse(game, frame, changed, std::move(detached), firstCollapse);
 }
 
 // Physical brittle-ductile digging limit: rock deeper than `digFloor` below local ground cannot be dug.
@@ -60,10 +87,7 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
         ImpactKind::Dig,
     });
     releaseSand(game.sand, game.world, changed);
-    auto detached = collapse(game.world, changed);
-    for (const auto& [cell, material] : detached.loose) scatterSand(game.sand, std::span<const Cell>(&cell, 1), material);
-    markTerrainChanged(game, changed);
-    for (const auto& piece : detached.pieces) spawnDebris(game, frame, piece, true);
+    resolveTerrainRemovals(game, frame, changed, 0);
 }
 
 void place(Game& game, Frame& frame, Cell point) {
@@ -85,6 +109,25 @@ void place(Game& game, Frame& frame, Cell point) {
 void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece) {
     // Re-anchoring existing resting debris across a floating-origin recenter is not a new collapse impact.
     spawnDebris(game, frame, piece, false);
+}
+
+void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece,
+                      Pose pose, Position linearVel, Position angularVel) {
+    spawnDebris(game, frame, piece, false, pose, linearVel, angularVel);
+}
+
+void retryTerrainSupport(Game& game, Frame& frame) {
+    if (game.supportQueue.waiting.empty()) return;
+    std::vector<Cell> changed;
+    auto detached = retryCollapse(game.world, changed, game.supportQueue);
+    publishCollapse(game, frame, changed, std::move(detached), 0);
+}
+
+void advanceTerrainGrains(Game& game, Frame& frame, double dt, double lowestMoving) {
+    const size_t firstRemoval = stepSand(game.sand, game.world, game.water, dt, game.landed, &game.physics, lowestMoving);
+    if (firstRemoval < game.landed.size()) resolveTerrainRemovals(game, frame, game.landed, firstRemoval);
+    else markTerrainChanged(game, game.landed);
+    game.landed.clear();
 }
 
 void editTerrain(Game& game, Frame& frame, const RayHit& hit, const Command& command) {

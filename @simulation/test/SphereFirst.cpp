@@ -471,6 +471,162 @@ void checkSphereWorld() {
         expect(sillPlanet.seaLevel > 0 && sillPlanet.oceanWet[size_t(saddle)] && sillPlanet.oceanWet[size_t(subBasin)]
                    && sillPlanet.marinePoolLevel[size_t(subBasin)] == DryWaterLevel,
                "marine pool joins the ocean after the sill becomes submerged", sillPlanet.seaLevel);
+
+        // DREV-015 extended checks on marinePoolLevel + preexisting lakes + lowered-sill merge + symmetric Y-fork.
+        auto sumModeled = [&](const SpherePlanet& sp) {
+            double v = 0.0;
+            const auto& gr = *sp.grid;
+            for (int32_t c = 0; c < gr.cells; ++c) {
+                const size_t i = size_t(c);
+                if (sp.oceanWet[i]) {
+                    v += std::max(0.0, sp.seaLevel - double(sp.elevation[i])) * gr.area[i];
+                } else {
+                    const double mp = i < sp.marinePoolLevel.size() ? sp.marinePoolLevel[i] : DryWaterLevel;
+                    const double fw = i < sp.freshwaterLevel.size() ? double(sp.freshwaterLevel[i]) : DryWaterLevel;
+                    const double head = std::max(mp, fw);
+                    if (head > double(sp.elevation[i])) v += (head - double(sp.elevation[i])) * gr.area[i];
+                }
+            }
+            return v;
+        };
+
+        // Preexisting -4.5 m & -2.5 m lakes receive full +1a overflow into marinePoolLevel and restore on re-solve.
+        sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
+        sillPlanet.elevation[size_t(ocean)] = -10.0f;
+        sillPlanet.elevation[size_t(saddle)] = 0.0f;
+        sillPlanet.elevation[size_t(subBasin)] = -5.0f;
+        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), float(DryWaterLevel));
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = -4.5f;
+        const double retainedLakeVol = 0.5 * g1.area[size_t(subBasin)];
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)] + retainedLakeVol;
+        solveSphereSeaLevel(sillPlanet);
+        const double expectedRise45 = -4.5 + g1.area[size_t(ocean)] / g1.area[size_t(subBasin)];
+        expect(std::abs(sillPlanet.marinePoolLevel[size_t(subBasin)] - expectedRise45) < 1e-3,
+               "overflow adds full +1a volume on top of preexisting -4.5 m lake",
+               sillPlanet.marinePoolLevel[size_t(subBasin)], expectedRise45);
+        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)] + retainedLakeVol;
+        solveSphereSeaLevel(sillPlanet);
+        expect(sillPlanet.marinePoolLevel[size_t(subBasin)] == DryWaterLevel
+                   && std::abs(sillPlanet.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
+               "re-solve restores preexisting lower fluvial lake (-4.5 m)",
+               sillPlanet.freshwaterLevel[size_t(subBasin)]);
+
+        // Lowered sill at 0 m next to preexisting +1.0 m rain lake: must merge into ocean at common equilibrium stage!
+        sillPlanet.elevation[size_t(ocean)] = -10.0f;
+        sillPlanet.elevation[size_t(saddle)] = 0.0f;
+        sillPlanet.elevation[size_t(subBasin)] = -5.0f;
+        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), float(DryWaterLevel));
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = 1.0f;
+        const double preRainVol = 6.0 * g1.area[size_t(subBasin)];
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)] + preRainVol;
+        solveSphereSeaLevel(sillPlanet);
+        const double commonTotal = sumModeled(sillPlanet);
+        const double commonLevel = sillPlanet.seaLevel;
+        expect(sillPlanet.oceanWet[size_t(saddle)] == 1 && sillPlanet.oceanWet[size_t(subBasin)] == 1
+                   && sillPlanet.seaLevel > 0.0 && sillPlanet.freshwaterLevel[size_t(subBasin)] == float(DryWaterLevel)
+                   && sillPlanet.freshwaterVolume == 0.0
+                   && std::abs(commonTotal - sillPlanet.surfaceWater) / commonTotal < 1e-12,
+               "lowered sill below +1.0 m rain lake merges basin with ocean at exact conserved common stage",
+               commonLevel, commonTotal / sillPlanet.surfaceWater);
+        solveSphereSeaLevel(sillPlanet);
+        expect(std::abs(sillPlanet.seaLevel - commonLevel) < 1e-12
+                   && std::abs(sumModeled(sillPlanet) - commonTotal) / commonTotal < 1e-12,
+               "re-solving the merged lake preserves the total volume and common stage");
+
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = 1.0f;
+        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)] + preRainVol;
+        solveSphereSeaLevel(sillPlanet);
+        const double expectedBelowSill = -2.0 + g1.area[size_t(subBasin)] / g1.area[size_t(ocean)];
+        expect(std::abs(sillPlanet.seaLevel - expectedBelowSill) < 1e-12
+                   && !sillPlanet.oceanWet[size_t(saddle)] && sillPlanet.freshwaterLevel[size_t(subBasin)] == 0.0f
+                   && std::abs(sumModeled(sillPlanet) - sillPlanet.surfaceWater) / sillPlanet.surfaceWater < 1e-12,
+               "a lake above the lowered outlet also drains into an ocean below the sill",
+               sillPlanet.seaLevel, expectedBelowSill);
+
+        // Nested 7-node secondary-sill chain & symmetric Y-fork + neighbor cyclic-permutation invariance on L2 grid.
+        {
+            SpherePlanet l2;
+            l2.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+            const IcoGrid& g2 = *l2.grid;
+            auto adj2 = [&](int32_t a, int32_t b) {
+                const auto* nb = g2.neighbors[size_t(a)].data();
+                return std::find(nb, nb + g2.degree[size_t(a)], b) != nb + g2.degree[size_t(a)];
+            };
+            auto pickNext = [&](int32_t from, const std::vector<int32_t>& used) -> int32_t {
+                for (uint8_t k = 0; k < g2.degree[size_t(from)]; ++k) {
+                    const int32_t nb = g2.neighbors[size_t(from)][k];
+                    bool ok = true;
+                    for (int32_t u : used) {
+                        if (nb == u || (u != from && adj2(u, nb))) { ok = false; break; }
+                    }
+                    if (ok) return nb;
+                }
+                return -1;
+            };
+            const int32_t O = 0;
+            const int32_t S1 = g2.neighbors[size_t(O)][0];
+            const int32_t A = pickNext(S1, {O, S1});
+            const int32_t S2 = pickNext(A, {O, S1, A});
+            const int32_t B = pickNext(S2, {O, S1, A, S2});
+            const int32_t S2b = pickNext(A, {O, S1, A, S2, B});
+            const int32_t D = pickNext(S2b, {O, S1, A, S2, B, S2b});
+            expect(A >= 0 && S2 >= 0 && B >= 0 && S2b >= 0 && D >= 0, "found Y-fork branches on L2 grid");
+            l2.elevation.assign(size_t(g2.cells), 100.0f);
+            l2.felsic.resize(size_t(g2.cells));
+            for (int32_t c = 0; c < g2.cells; ++c) l2.felsic[size_t(c)] = 10000.0 * g2.area[size_t(c)];
+            l2.felsic[size_t(O)] = 8000.0 * g2.area[size_t(O)];
+            l2.elevation[size_t(O)] = -10.0f;
+            l2.elevation[size_t(S1)] = 0.0f;
+            l2.elevation[size_t(A)] = -3.0f;
+            l2.elevation[size_t(S2)] = -1.0f;
+            l2.elevation[size_t(B)] = -4.0f;
+            l2.elevation[size_t(S2b)] = -1.0f;
+            l2.elevation[size_t(D)] = -4.0f;
+            l2.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)] + 1.0 * g2.area[size_t(B)];
+            solveSphereSeaLevel(l2);
+            const double levelB = l2.marinePoolLevel[size_t(B)];
+            const double levelD = l2.marinePoolLevel[size_t(D)];
+            expect(std::abs(levelB - levelD) < 1e-3 && levelB > -3.8
+                       && l2.marinePoolLevel[size_t(S2)] == DryWaterLevel && l2.marinePoolLevel[size_t(S2b)] == DryWaterLevel,
+                   "symmetric Y-fork behind equal sills fills both branches equally with dry sills", levelB, levelD);
+            IcoGrid rotatedGrid = g2;
+            const uint8_t degA = rotatedGrid.degree[size_t(A)];
+            std::rotate(rotatedGrid.neighbors[size_t(A)].begin(),
+                        rotatedGrid.neighbors[size_t(A)].begin() + 1,
+                        rotatedGrid.neighbors[size_t(A)].begin() + degA);
+            SpherePlanet l2Rot = l2;
+            l2Rot.grid = std::make_shared<const IcoGrid>(std::move(rotatedGrid));
+            solveSphereSeaLevel(l2Rot);
+            expect(std::abs(l2Rot.marinePoolLevel[size_t(B)] - levelB) < 1e-5
+                       && std::abs(l2Rot.marinePoolLevel[size_t(D)] - levelD) < 1e-5,
+                   "symmetric Y-fork is invariant to cyclic permutation of neighbor order",
+                   l2Rot.marinePoolLevel[size_t(B)], l2Rot.marinePoolLevel[size_t(D)]);
+
+            // A lake above its sill releases the excess while keeping the freshwater retained behind it.
+            l2.elevation.assign(size_t(g2.cells), 100.0f);
+            l2.elevation[size_t(O)] = -10.0f;
+            l2.elevation[size_t(S1)] = 0.0f;
+            l2.elevation[size_t(A)] = -5.0f;
+            l2.elevation[size_t(S2)] = 0.0f;
+            l2.elevation[size_t(B)] = -10.0f;
+            l2.freshwaterLevel.assign(size_t(g2.cells), float(DryWaterLevel));
+            l2.freshwaterLevel[size_t(A)] = 1.0f;
+            const double preLakeA = 6.0 * g2.area[size_t(A)];
+            l2.surfaceWater = 10.5 * g2.area[size_t(O)] + preLakeA;
+            solveSphereSeaLevel(l2);
+            const double drainTotal = sumModeled(l2);
+            const double expectedB = -10.0 + (0.5 * g2.area[size_t(O)] + 1.0 * g2.area[size_t(A)]) / g2.area[size_t(B)];
+            expect(l2.marinePoolLevel[size_t(A)] == DryWaterLevel && l2.freshwaterLevel[size_t(A)] == 0.0f
+                       && l2.freshwaterVolume == 5.0 * g2.area[size_t(A)]
+                       && std::abs(l2.marinePoolLevel[size_t(B)] - expectedB) < 1e-4
+                       && std::abs(drainTotal - l2.surfaceWater) / l2.surfaceWater < 1e-12,
+                   "drained preexisting lake above breached sill keeps only the freshwater below it",
+                   drainTotal / l2.surfaceWater, l2.marinePoolLevel[size_t(B)]);
+            solveSphereSeaLevel(l2);
+            expect(std::abs(l2.marinePoolLevel[size_t(B)] - expectedB) < 1e-12
+                       && std::abs(sumModeled(l2) - drainTotal) / drainTotal < 1e-12,
+                   "partial overflow retains its reservoirs on a second solve");
+        }
     }
 
     // DREV-014: closed hydrologic mass ledger (ocean + vapour + snowpack + surface + soil) & persisted inland freshwater.

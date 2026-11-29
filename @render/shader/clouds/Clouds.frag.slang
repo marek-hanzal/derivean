@@ -132,7 +132,8 @@ float4 fsMain(FSIn input) : SV_Target0 {
 
     float3 sun = uSky.sunDirAndEclipse.xyz;
     float solarEclipse = uSky.sunDirAndEclipse.w;
-    float3 sunLight = uSky.sunLightAndExp.rgb * (1.0 - solarEclipse * 0.96);
+    // uSky.sunLightAndExp.rgb already includes (1 - solarEclipse) from SkyLight::sunLight; never double-darken (DREV-030).
+    float3 sunLight = uSky.sunLightAndExp.rgb;
     float3 moon = uSky.moonDirAndIllum.xyz;
     float moonIllum = uSky.moonDirAndIllum.w * smoothstep(-0.02, 0.08, moon.y);
     float3 moonLight = float3(0.10, 0.125, 0.175) * moonIllum;

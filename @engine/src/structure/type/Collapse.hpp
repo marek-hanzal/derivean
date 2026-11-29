@@ -12,9 +12,14 @@ struct VoxelPiece {
 
 struct CollapseResult {
     std::vector<VoxelPiece> pieces;
-    std::vector<std::pair<Cell, Material>> loose;   // granular voxels of a fallen piece, each to become a grain of its material
+    std::vector<std::pair<Cell, Material>> loose; // individual loose or crushed voxels, with their original material
 };
 
-CollapseResult collapse(VoxelWorld& world, std::vector<Cell>& changed);
+struct CollapseQueue {
+    std::unordered_map<Cell, Cell, CellHash> waiting; // affected solid seed -> missing chunk to resolve first
+};
+
+CollapseResult collapse(VoxelWorld& world, std::vector<Cell>& changed, CollapseQueue* queue = nullptr, size_t first = 0);
+CollapseResult retryCollapse(VoxelWorld& world, std::vector<Cell>& changed, CollapseQueue& queue);
 
 } // namespace derivean

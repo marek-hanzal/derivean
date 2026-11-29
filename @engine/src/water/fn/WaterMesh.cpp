@@ -45,7 +45,7 @@ FaceMesh meshWater(const WaterState& state, const VoxelWorld& world, Cell chunk)
     const Bounds area = chunkBounds(chunk);
     const Cell first = tileOf(area.min);
     const Cell last = tileOf(area.max - Cell{1, 1, 1});
-    const Cell up{0, 1, 0}, down{0, -1, 0};
+    const Cell down{0, -1, 0};
     for (int ty = first.y; ty <= last.y; ++ty)
         for (int tz = first.z; tz <= last.z; ++tz)
             for (int tx = first.x; tx <= last.x; ++tx) {

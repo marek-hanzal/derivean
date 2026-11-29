@@ -5,6 +5,7 @@
 #include "granular/type/Sand.hpp"
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
+#include "structure/type/Collapse.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/fn/WaterFlow.hpp"
 
@@ -19,9 +20,11 @@ struct DebrisBody {
     JPH::BodyID id;
     float mass;
     bool suspended{};
-    double prevBottom{1e30};
-    bool hasPrevBottom{};
     VoxelPiece piece;   // local-origin copy retained so floating-origin recenter stashes/restores debris (DREV-012)
+    Pose prevPose{};    // prior substep pose & AABB for continuous swept splash SAT (DREV-051)
+    Position prevLo{};
+    Position prevHi{};
+    Position localCenterOfMass{};
 };
 
 // World-space ECEF persistent state surviving floating-origin ENU recenters and global teleports (DREV-012).
@@ -42,6 +45,7 @@ struct EcefVoxelKeyHash {
 struct WorldVoxelEdit {
     sim::Vec3 ecef;
     Material material;
+    uint64_t seq{};
 };
 
 struct StashedWaterCell {
@@ -63,6 +67,10 @@ struct StashedSandGrain {
 
 struct StashedDebris {
     sim::Vec3 ecefPos;
+    sim::Vec3 ecefAxisX{1.0, 0.0, 0.0};
+    sim::Vec3 ecefAxisY{0.0, 1.0, 0.0};
+    sim::Vec3 ecefLinVel{};
+    sim::Vec3 ecefAngVel{};
     VoxelPiece piece;
 };
 
@@ -168,8 +176,15 @@ struct Game {
 
     TerrainStream stream;
     EditStore edits;
+    CollapseQueue supportQueue;
+    std::vector<sim::Vec3> stashedSupportSeeds;
     std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
+    // Active anchor-local cell -> ECEF edit keys projected onto that cell so re-editing a shifted voxel
+    // supersedes its prior ECEF key instead of leaving a ghost neighbor entry (DREV-012).
+    std::unordered_map<Cell, std::vector<EcefVoxelKey>, CellHash> localEditKeys;
+    uint64_t worldEditSeq{};
     std::vector<StashedWaterCell> stashedWater;
+    std::vector<StashedWaterCell> stashedPoreWater; // still accounted in budget.infiltrated
     std::vector<StashedWaterParcel> stashedParcels;
     std::vector<StashedSandGrain> stashedSand;
     std::vector<StashedDebris> stashedDebris;
@@ -208,6 +223,7 @@ struct Game {
     double weatherMapAirTime{-1e18};
     double weatherMapClock{-1e9};
     uint64_t cloudsEpoch{0};
+    std::optional<CloudProjection> latestClouds;
     double mesoCloudCover{};
     bool mesoValid{};
     double windX{};

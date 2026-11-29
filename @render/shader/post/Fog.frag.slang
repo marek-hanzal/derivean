@@ -7,6 +7,7 @@ struct FogFragUniforms {
     float4 fogParams;          // x = density (1/m), y = heightScale (m), z = baseHeight (m), w = nearPlane
     float4 weatherParams;      // x = rain [0..1], y = humidity [0..1], z = windX, w = windZ
     float4 camForward;         // xyz = camera forward unit vector, w = unused
+    float4 rainbowParams;      // x = gated rainbow strength [0..1] (sun-pierce behind observer * curtain), y = rainStartDistM, zw = unused
 };
 
 struct ShadowUniforms {
@@ -26,6 +27,7 @@ struct ShadowUniforms {
 [[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky     : register(b1, space3);
 [[vk::binding(2, 3)]] ConstantBuffer<ShadowUniforms> uShadow : register(b2, space3);
 
+// Shared half-res linear depth (R32F, m; 1e6 for sky) matching HalfDepth.frag & Compose bilateral upsample (DREV-042).
 [[vk::binding(0, 2)]] Sampler2D halfDepthTex : register(t0, space2) : register(s0, space2);
 [[vk::binding(1, 2)]] Sampler2D shadowMap0   : register(t1, space2) : register(s1, space2);
 [[vk::binding(2, 2)]] Sampler2D shadowMap1   : register(t2, space2) : register(s2, space2);
@@ -96,10 +98,13 @@ float vnoise(float3 p) {
     return lerp(lerp(a, b, f.y), lerp(c, d, f.y), f.z);
 }
 
-// Physical 42° primary & 51° secondary rainbow arc gated by scene depth so foreground terrain occludes it (DREV-027).
-float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit, float sceneDist, float eclipseCov) {
-    if (rain < 0.08 || sunLit < 0.05 || sunDir.y <= 0.01 || sunDir.y >= 0.80) return float3(0.0);
-    float depthVis = smoothstep(28.0, 260.0, sceneDist);
+// Physical 42° primary & 51° secondary rainbow arc strictly gated by direct sunlight piercing behind the
+// observer (`strength`) and actual nearest rain-curtain distance (`rainStartDistM`; DREV-027, Met Office).
+float3 evalRainbow(float3 dir, float3 sunDir, float strength, float rainStartDistM, float sunLit, float sceneDist, float eclipseCov) {
+    if (strength < 0.005 || sunLit < 0.05 || sunDir.y <= 0.01 || sunDir.y >= 0.80) return float3(0.0);
+    float rStart = max(rainStartDistM, 22.0);
+    float rFade = max(238.0, rStart * 0.25);
+    float depthVis = smoothstep(rStart, rStart + rFade, sceneDist);
     if (depthVis <= 0.001) return float3(0.0);
     float antiCos = dot(dir, -sunDir);
     float deg = acos(clamp(antiCos, -1.0, 1.0)) * (180.0 / PI);
@@ -110,8 +115,9 @@ float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit, float sc
     float sG = exp(-pow((deg - 51.7) / 1.15, 2.0)) * 0.32;
     float sB = exp(-pow((deg - 52.8) / 1.15, 2.0)) * 0.32;
     float3 bow = float3(pR + sR, pG + sG, pB + sB);
-    float sunCap = smoothstep(0.01, 0.08, sunDir.y) * smoothstep(0.80, 0.56, sunDir.y) * (1.0 - eclipseCov);
-    return bow * (smoothstep(0.08, 0.45, rain) * sunLit * sunCap * depthVis * 0.16 * smoothstep(-0.05, 0.06, dir.y));
+    // sunLit already carries (1 - eclipseCov) from SkyLight::sunLight; only guard strict totality (DREV-030).
+    float sunCap = smoothstep(0.01, 0.08, sunDir.y) * smoothstep(0.80, 0.56, sunDir.y) * ((eclipseCov < 0.995) ? 1.0 : 0.0);
+    return bow * (strength * sunLit * sunCap * depthVis * 0.16 * smoothstep(-0.05, 0.06, dir.y));
 }
 
 // Exact closed-form integral of exp(-max(0, y(t) - baseH) / hScale) over segment length dt from y0 to y1.
@@ -140,15 +146,18 @@ float4 fsMain(FSIn i) : SV_Target0 {
     if (uSky.sunDiscAndPlain.w > 0.5) return float4(0.0, 0.0, 0.0, 1.0);
 
     float3 dir = normalize(i.ray);
+    // Read shared half-res linear depth so Fog march and Compose bilateral weights agree on every texel (DREV-042).
     float linZ = halfDepthTex.SampleLevel(i.uv, 0.0).r;
     float cosFwd = max(dot(dir, uFog.camForward.xyz), 0.1);
-    float maxDist = min(linZ / cosFwd, 4200.0);
+    float sceneDist = (linZ < 5e5) ? (linZ / cosFwd) : 60000.0;
+    float maxDist = min(sceneDist, 4200.0);
 
     float3 sunDir = uSky.sunDirAndEclipse.xyz;
     float sunLum = dot(uSky.sunLightAndExp.rgb, float3(0.2126, 0.7152, 0.0722));
-    // Rainbows require unobstructed direct Sun rays through clouds!
+    // Rainbows require unobstructed direct Sun rays through clouds AND gated behind-observer sunlight + curtain (DREV-027).
     float sunCloudDirect = smoothstep(0.18, 0.75, uShadow.cloudBeyond.x);
-    float3 rainbow = evalRainbow(dir, sunDir, uFog.weatherParams.x, saturate(sunLum * 0.5) * sunCloudDirect, maxDist, uSky.sunDirAndEclipse.w);
+    float3 rainbow = evalRainbow(dir, sunDir, uFog.rainbowParams.x, uFog.rainbowParams.y,
+                                 saturate(sunLum * 0.5) * sunCloudDirect, sceneDist, uSky.sunDirAndEclipse.w);
 
     float baseDens = uFog.fogParams.x;
     if (baseDens <= 1e-6) {

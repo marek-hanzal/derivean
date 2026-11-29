@@ -4,7 +4,11 @@
 
 namespace derivean {
 
+void advanceTerrainGrains(Game& game, Frame& frame, double dt, double lowestMoving);
+void retryTerrainSupport(Game& game, Frame& frame);
 void editTerrain(Game& game, Frame& frame, const RayHit& hit, const Command& command);
 void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece);
+void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece,
+                      Pose pose, Position linearVel, Position angularVel);
 
 } // namespace derivean

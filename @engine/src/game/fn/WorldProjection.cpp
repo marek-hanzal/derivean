@@ -25,17 +25,28 @@ void keepEdits(Game& game) {
     recordEdits(game.edits, journal, game.clock);
     std::optional<Cell> noted;
     for (const VoxelChange& change : journal) {
+        reconcilePoreWater(game.water, game.world, change.point);
         const sim::Vec3 ecef = sim::localToEcef(
             game.anchor,
             (change.point.x + 0.5) * double(VoxelSize),
             (change.point.y + 0.5) * double(VoxelSize),
             (change.point.z + 0.5) * double(VoxelSize));
+        // Supersede any existing ECEF edit(s) currently projected onto this local cell so digging/replacing a
+        // voxel after a sub-voxel anchor shift never resurrects a ghost copy in an adjacent cell (DREV-012).
+        if (const auto prev = game.localEditKeys.find(change.point); prev != game.localEditKeys.end()) {
+            for (const EcefVoxelKey& oldKey : prev->second) game.worldEdits.erase(oldKey);
+            prev->second.clear();
+        }
+        // 0.03125 m (1/4 voxel) quantization ensures adjacent 0.125 m ENU voxels in any orientation
+        // map to distinct ECEF keys without collision (DREV-012).
+        constexpr double EcefEditQuant = 32.0;
         const EcefVoxelKey key{
-            int64_t(std::llround(ecef.x * 8.0)),
-            int64_t(std::llround(ecef.y * 8.0)),
-            int64_t(std::llround(ecef.z * 8.0)),
+            int64_t(std::llround(ecef.x * EcefEditQuant)),
+            int64_t(std::llround(ecef.y * EcefEditQuant)),
+            int64_t(std::llround(ecef.z * EcefEditQuant)),
         };
-        game.worldEdits[key] = {ecef, change.after};
+        game.worldEdits[key] = {ecef, change.after, ++game.worldEditSeq};
+        game.localEditKeys[change.point].push_back(key);
         const Cell chunk = chunkOf(change.point);
         if (noted == chunk) continue;
         noteEdited(game.stream, chunk);

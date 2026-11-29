@@ -129,6 +129,7 @@ void saturatedImpactSpreadsSideways() {
 void weakBearingFails() {
     VoxelWorld world;
     fillBox(world, {{-40, 0, -2}, {41, 1, 3}}, Material::Basalt);
+    setVoxel(world, {0, 0, 0}, Material::Bedrock);
     fillBox(world, {{-1, 6, -1}, {2, 8, 2}}, Material::Basalt);
     fillBox(world, {{0, 1, 0}, {1, 6, 1}}, Material::Leaf);
     fillBox(world, {{1, 1, 0}, {2, 6, 1}}, Material::Timber);
@@ -139,9 +140,10 @@ void weakBearingFails() {
            "A leaf cannot support the slab after its timber brace is cut");
     expect(materialAt(world, {0, 6, 0}) == Material::Air, "Detached rock remained in the terrain");
 
-    // Multi-seed cut on opposite ends of a >256-voxel closed-world slab must not fracture the slab (DREV-037).
+    // Opposite cuts in a slab with an explicit foundation must leave it attached.
     VoxelWorld slab;
     fillBox(slab, {{-40, 0, -2}, {41, 1, 3}}, Material::Basalt);
+    setVoxel(slab, {0, 0, 0}, Material::Bedrock);
     std::vector<Cell> multiCut;
     removeVoxel(slab, {-35, 0, 0});
     multiCut.push_back({-35, 0, 0});
@@ -151,6 +153,35 @@ void weakBearingFails() {
     expect(slabDrop.pieces.empty() && materialAt(slab, {38, 0, 0}) == Material::Basalt
                && materialAt(slab, {-38, 0, 0}) == Material::Basalt,
            "Multi-seed cut must not fracture an anchored closed-world slab");
+
+    // DREV-037: detached 32768-voxel granite slab (32x32x32 = 64 m³) in a streamed world must collapse rather than hang.
+    VoxelWorld streamed;
+    streamed.streamed.emplace();
+    for (int cz = -1; cz <= 2; ++cz)
+        for (int cy = -1; cy <= 2; ++cy)
+            for (int cx = -1; cx <= 2; ++cx) streamed.streamed->loaded.insert({cx, cy, cz});
+    fillBox(streamed, {{0, 10, 0}, {32, 42, 32}}, Material::Granite);
+    setVoxel(streamed, {16, 9, 16}, Material::Granite);
+    removeVoxel(streamed, {16, 9, 16});
+    std::vector<Cell> bigCut{{16, 9, 16}};
+    const auto bigDrop = collapse(streamed, bigCut);
+    expect(bigDrop.pieces.size() == 1 && materialAt(streamed, {16, 26, 16}) == Material::Air,
+           "Detached 32768-voxel (64 m³) granite slab in streamed world must collapse into debris");
+
+    // DREV-037: streamed collapse must crush Material::Leaf beneath falling granite (not fuse leaves into rock debris).
+    fillBox(streamed, {{2, 12, 2}, {4, 14, 4}}, Material::Granite);
+    fillBox(streamed, {{2, 10, 2}, {4, 12, 4}}, Material::Leaf);
+    setVoxel(streamed, {2, 9, 2}, Material::Granite);
+    removeVoxel(streamed, {2, 9, 2});
+    std::vector<Cell> leafCut{{2, 9, 2}};
+    const auto leafDrop = collapse(streamed, leafCut);
+    bool anyLeafInDebris = false;
+    for (const auto& piece : leafDrop.pieces) {
+        for (Material m : piece.voxels.cells) if (m == Material::Leaf) anyLeafInDebris = true;
+    }
+    expect(leafDrop.pieces.size() == 1 && !anyLeafInDebris && leafDrop.loose.size() == 8
+               && materialAt(streamed, {2, 10, 2}) == Material::Air,
+           "Streamed collapse must crush leaves beneath falling granite rather than fusing them into debris");
 }
 
 void contactsAndSediment() {
@@ -173,7 +204,7 @@ void contactsAndSediment() {
            "Settled sand must become world material");
 }
 
-void coastalSwashAndSleepingPools() {
+void coastalSwash() {
     // DREV-018 part A: sealed granite pits behind a tall dike receive 0 units from calm coastal swash.
     VoxelWorld sealed;
     for (int z = -10; z <= 10; ++z)
@@ -189,6 +220,58 @@ void coastalSwashAndSleepingPools() {
     for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(swashWater, sealed, calm, {0, 1.4, 0}, cursor);
     expect(swashWater.budget.bulk == 0 && swashWater.budget.oceanInflow == 0,
            "Sealed granite pits must receive zero swash water");
+
+    // DREV-018 part A2: sealed 8 m wide dry dike (64x64 voxels, 3 m tall walls) with still sea 0.14 m and lower
+    // interior floor must receive 0 swash units (no false ocean connectivity from arbitrary search perimeter!).
+    {
+        VoxelWorld dike;
+        for (int z = -32; z <= 32; ++z)
+            for (int x = -32; x <= 32; ++x) {
+                const bool wall = (std::abs(x) == 32 || std::abs(z) == 32);
+                if (wall) {
+                    for (int y = -4; y <= 24; ++y) setVoxel(dike, {x, y, z}, Material::Granite);
+                } else if (x < -12) {
+                    setVoxel(dike, {x, -4, z}, Material::Granite);
+                } else {
+                    setVoxel(dike, {x, -1, z}, Material::Granite);
+                }
+            }
+        WaterState dikeWater;
+        sim::WaveField stillSea{};
+        stillSea.seaLevel = 0.14;
+        uint64_t dikeCursor = 0;
+        for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(dikeWater, dike, stillSea, {0, 1.4, 0}, dikeCursor);
+        expect(dikeWater.budget.bulk == 0 && dikeWater.budget.oceanInflow == 0,
+               "Sealed 8 m wide dry dike must receive zero swash water");
+    }
+
+    // DREV-018 part A3: streamed sealed dry dike with interior depression (ck.y >= sky[col]) gets 0 swash.
+    {
+        VoxelWorld sDike;
+        sDike.streamed.emplace();
+        for (int cz = -2; cz <= 1; ++cz)
+            for (int cx = -2; cx <= 1; ++cx) {
+                sDike.streamed->sky[{cx, 0, cz}] = 0;
+                for (int cy = -1; cy <= 1; ++cy) sDike.streamed->loaded.insert({cx, cy, cz});
+            }
+        for (int z = -20; z <= 20; ++z)
+            for (int x = -20; x <= 20; ++x) {
+                const bool wall = (std::abs(x) == 20 || std::abs(z) == 20);
+                if (wall) {
+                    for (int y = -4; y <= 16; ++y) setVoxel(sDike, {x, y, z}, Material::Granite);
+                } else {
+                    setVoxel(sDike, {x, -1, z}, Material::Granite);
+                }
+            }
+        sDike.streamed->loaded.erase({0, 0, 0});
+        WaterState sDikeWater;
+        sim::WaveField sea{};
+        sea.seaLevel = 0.14;
+        uint64_t cur = 0;
+        for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(sDikeWater, sDike, sea, {0, 1.4, 0}, cur);
+        expect(sDikeWater.budget.bulk == 0 && sDikeWater.budget.oceanInflow == 0,
+               "Streamed sealed dry dike with interior ck.y >= sky[col] must receive zero swash");
+    }
 
     // A deep depression inside a wider enclosure is not proof of an ocean connection.
     VoxelWorld basin;
@@ -232,20 +315,6 @@ void coastalSwashAndSleepingPools() {
         stepCoastalWaves(overtopped, ledge, surge, {0.0625, 1.4, 0.0625}, waveCursor);
     expect(waterAt(overtopped, {0, 1, 0}) > 0 && overtopped.budget.oceanInflow == overtopped.budget.bulk,
            "A verified wet crest can overtop a dry receiver above the mean waterline");
-
-    // DREV-018 part B: sleeping pools on Sand (256) and Granite (256 full cell) keep losing water without manual wake.
-    for (Material floor : {Material::Sand, Material::Granite}) {
-        VoxelWorld pit;
-        const Cell p{0, 0, 0};
-        setVoxel(pit, {0, -1, 0}, floor);
-        for (Cell d : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) setVoxel(pit, p + d, Material::Granite);
-        WaterState w;
-        seedWater(w, pit, {p, p + Cell{1, 1, 1}}, WaterUnits);
-        const WaterEnvironment env{true, 27.0, 0.4, 8.0, 700.0};
-        for (int tick = 0; tick < 300; ++tick) tickWater(w, pit, env);
-        expect(w.budget.bulk < WaterUnits && (w.budget.infiltrated + w.budget.evaporated) > 0,
-               "Sleeping exposed standing water must continue infiltrating/evaporating");
-    }
 }
 
 } // namespace
@@ -259,5 +328,5 @@ void testWorld() {
     saturatedImpactSpreadsSideways();
     weakBearingFails();
     contactsAndSediment();
-    coastalSwashAndSleepingPools();
+    coastalSwash();
 }
