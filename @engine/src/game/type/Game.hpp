@@ -137,6 +137,7 @@ struct Game {
     EditStore edits;
     std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
     std::vector<StashedWaterCell> stashedWater;
+    std::vector<StashedWaterCell> stashedPoreWater; // still accounted in budget.infiltrated
     std::vector<StashedWaterParcel> stashedParcels;
     std::vector<StashedSandGrain> stashedSand;
     std::vector<StashedDebris> stashedDebris;

@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~520 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~550 lines).
 #include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
@@ -168,6 +168,10 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
         game.stashedWater.push_back({ecef, amount});
         stashedNow += uint64_t(amount);
     });
+    for (const auto& [point, amount] : game.water.poreWater) {
+        const Position local = cellCenter(point);
+        game.stashedPoreWater.push_back({sim::localToEcef(prevAnchor, local[0], local[1], local[2]), amount});
+    }
     for (const WaterParcel& p : game.water.parcels) {
         game.stashedParcels.push_back({
             sim::localToEcef(prevAnchor, p.position[0], p.position[1], p.position[2]),
@@ -190,6 +194,16 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
         game.water.budget.stashed -= uint64_t(placed);
         w.amount -= placed;
         return w.amount <= 0;
+    });
+    // Streamed terrain may still be unknown. Keep the stored pore water intact at its projected
+    // position so loading or moving the origin cannot grant a second pore capacity.
+    std::erase_if(game.stashedPoreWater, [&](const StashedWaterCell& w) {
+        if (!withinLocalProjection(nextAnchor, w.ecef)) return false;
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, w.ecef);
+        const Cell point = cellAt({local.x, local.y, local.z});
+        game.water.poreWater[point] += w.amount;
+        game.water.pendingPoreRelease.insert(point);
+        return true;
     });
     std::erase_if(game.stashedParcels, [&](const StashedWaterParcel& p) {
         if (!withinLocalProjection(nextAnchor, p.ecefPos)) return false;

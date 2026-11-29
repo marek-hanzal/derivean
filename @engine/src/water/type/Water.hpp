@@ -4,6 +4,7 @@
 #include "voxel/type/Mesh.hpp"
 #include "world/type/VoxelWorld.hpp"
 
+#include <functional>
 #include <unordered_set>
 
 namespace derivean {
@@ -27,17 +28,20 @@ struct WaterFoam {
     double maxLife{0.27};
 };
 
-// Local atmospheric & ground environment driving physical infiltration (vsakovani) and evaporation (odparovani).
+// The fixed ambient values also let standalone worlds supply uniform weather.
 // Off by default so closed-box unit tests keep exact bulk+airborne+escaped conservation.
 struct WaterEnvironment {
     bool active{};
     double temperatureC{15.0};
     double humidity{0.5};
     double windSpeed{3.0};
-    double solarIrradiance{300.0};
+    double solarIrradiance{300.0}; // W/m² reaching the surface
+    double pressurePa{101325.0};
+    std::function<double(Cell)> evaporationAt; // outdoor water depth loss in m/s at a tile's representative surface
 };
 
 struct WaterBudget {
+    // Infiltrated water is held in active or stashed pores and returns to bulk if displaced.
     uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{}, oceanInflow{}, rainInflow{}, stashed{};
 };
 
@@ -45,9 +49,15 @@ struct WaterBudget {
 // the next tick has seen it, so a brick stays while it holds water or a wake.
 struct WaterBrick {
     std::array<uint16_t, TerrainTile::CellCount> amount{};
+    std::array<uint8_t, TerrainTile::CellCount> wetSinceExchange{}; // ticks since the preceding brick sample
     std::array<uint64_t, TerrainTile::CellCount / 64> awake{};
     int wet{};          // cells holding water
     bool listed{};      // its key is in WaterState::rousing
+    uint64_t exchangedAt{};
+};
+
+struct WaterExchangeCredit {
+    double evaporation{}, infiltration{}; // fractions of a water unit earned by a wet cell
 };
 
 struct WaterState {
@@ -55,6 +65,9 @@ struct WaterState {
     std::unordered_map<Cell, size_t, CellHash> chunks;       // chunk: its bricks that hold water
     std::vector<Cell> rousing;                               // bricks woken since the last tick, each key once
     std::unordered_set<Cell, CellHash> meshDirty;
+    std::unordered_map<Cell, WaterExchangeCredit, CellHash> exchangeCredit;
+    std::unordered_map<Cell, int, CellHash> poreWater; // occupied water units by porous terrain voxel
+    std::unordered_set<Cell, CellHash> pendingPoreRelease;
     // What brick lookups found; addWater and dropBrick forget the keys they change. Even a const lookup
     // writes it, so the water is read on the game thread only.
     mutable CellCache<WaterBrick> found;
@@ -82,6 +95,8 @@ void seedWater(WaterState& state, const VoxelWorld& world, Bounds area, int fill
 int restoreWater(WaterState& state, Cell point, int amount);
 void wakeWater(WaterState& state, Cell point);
 void wakeWater(WaterState& state, std::span<const Cell> changed);
+void reconcilePoreWater(WaterState& state, const VoxelWorld& world, Cell point);
+double openWaterEvaporation(double temperatureC, double humidity, double windSpeed, double solarIrradiance, double pressurePa);
 bool displaceWater(WaterState& state, const VoxelWorld& world, Cell point);
 void advanceWater(WaterState& state, const VoxelWorld& world, double step,
                   const JoltRuntime* physics = nullptr, double lowestMoving = 1e100,

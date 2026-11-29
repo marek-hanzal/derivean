@@ -148,3 +148,25 @@ Martinec, J. (1975). Snowmelt-runoff model for stream flow forecasts. *Nordic Hy
 U.S. Geological Survey. *The Water Cycle*. https://www.usgs.gov/special-topics/water-science-school/science/water-cycle
 - **Model:** closed planetary reservoir transfer among ocean, atmospheric vapour, snowpack, soil moisture, and surface water runoff.
 - **Used in:** `@simulation/src/sphere/type/SpectralAir.hpp`, `@simulation/src/sphere/fn/SpectralAir.cpp`, `@simulation/src/sphere/fn/SphereSurface.cpp` (DREV-014).
+
+### Voxel water at play time
+
+Penman, H. L. (1948). Natural evaporation from open water, bare soil and grass. *Proceedings of the Royal Society A* 193(1032), 120–145. [DOI](https://doi.org/10.1098/rspa.1948.0037)
+
+Allen, R. G., Pereira, L. S., Raes, D., Smith, M. (1998). *Crop evapotranspiration*. FAO Irrigation and Drainage Paper 56. [FAO](https://www.fao.org/4/x0490e/x0490e06.htm)
+
+- **Model:** `@engine/src/water/fn/SurfaceExchange.cpp` uses Penman's open-water combination and tank wind law. The wind law takes miles per day and the vapour pressure deficit in mmHg and gives mm/day. The saturation pressure curve, pressure-dependent psychrometric constant and latent heat conversion follow FAO-56.
+
+Green, W. H., Ampt, G. A. (1911). Studies on Soil Physics. I. The Flow of Air and Water through Soils. *The Journal of Agricultural Science* 4(1), 1–24. [DOI](https://doi.org/10.1017/S0021859600001441)
+
+- **Model:** `@engine/src/water/fn/SurfaceExchange.cpp` takes the role of hydraulic conductivity and finite pore volume in ponded infiltration. The engine uses a unit-gradient Darcy flux into the top voxel.
+
+Bates, P. D., Horritt, M. S., Fewtrell, T. J. (2010). A simple inertial formulation of the shallow water equations for efficient two-dimensional flood inundation modelling. *Journal of Hydrology* 387(1–2), 33–45. [DOI](https://doi.org/10.1016/j.jhydrol.2010.03.027)
+
+Audusse, E., Bouchut, F., Bristeau, M.-O., Klein, R., Perthame, B. (2004). A fast and stable well-balanced scheme with hydrostatic reconstruction for shallow water flows. *SIAM Journal on Scientific Computing* 25(6), 2050–2065. [DOI](https://doi.org/10.1137/S1064827503431090)
+
+- **Model:** shared face transfers and a level still-water equilibrium guide `@engine/src/water/fn/LateralFlow.cpp` and its tests. The voxel model relaxes differences in head directly and keeps no face momentum.
+
+U.S. Department of Energy (1992). *DOE Fundamentals Handbook, Thermodynamics, Heat Transfer, and Fluid Flow*, vol. 3, DOE-HDBK-1012/3-92, § Head Loss. [DOE](https://www.energy.gov/documents/doe-hdbk-1012-92vol3)
+
+- **Model:** the length-to-diameter term in Darcy–Weisbach motivates the path-length resistance in `@engine/src/water/fn/Backwater.cpp`. The [voxel water contract](../simulation/voxel-water.md) records the effective coefficients and limits.

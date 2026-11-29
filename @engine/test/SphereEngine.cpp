@@ -1,3 +1,4 @@
+// Cohesive spherical engine integration scenarios for boot, streaming, water and frame reanchoring (~300 lines).
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
@@ -222,8 +223,13 @@ void testPolarTransportAndEditPersistence() {
     // Also seed a small water pocket and a 2x2x2 debris boulder and verify exact round-trip survival.
     const Cell waterCell = cellAt({feet[0] - 1.5, *ready.ground + 1.0, feet[2]});
     seedWater(game.water, game.world, {waterCell, waterCell + Cell{1, 1, 1}}, WaterUnits);
+    constexpr int poreUnits = 8;
+    const Cell moistCell = airCell;
+    game.water.poreWater[moistCell] = poreUnits; // eight water quanta fit the placed basalt
+    game.water.budget.infiltrated = poreUnits;
+    game.water.budget.initial += poreUnits;
     const uint64_t waterInitialBefore = game.water.budget.initial;
-    expect(waterInitialBefore == uint64_t(WaterUnits), "Seeded water initial budget recorded");
+    expect(waterInitialBefore == uint64_t(WaterUnits + poreUnits), "Seeded water initial budget recorded");
 
     const Cell debrisMin = cellAt({feet[0] + 3.0, *ready.ground + 4.0, feet[2]});
     VoxelPiece testPiece{Voxels({debrisMin, debrisMin + Cell{2, 2, 2}}), 20.0f, 0.7f};
@@ -246,6 +252,8 @@ void testPolarTransportAndEditPersistence() {
     forEachWater(game.water, [&](Cell, int amt) { awayBricks += uint64_t(amt); });
     expect(awayBricks == game.water.budget.bulk && game.water.budget.bulk == 0 && game.water.budget.stashed == uint64_t(WaterUnits),
            "While away at antipode, active bulk == bricks == 0 and stashed accounts for distant water");
+    expect(game.water.poreWater.empty() && game.stashedPoreWater.size() == 1 && game.water.budget.infiltrated == poreUnits,
+           "Pore water stashes without changing the subsurface budget");
     expect(game.bodies.empty() && game.stashedDebris.size() == 1 && game.debrisEscapedKg == 0.0,
            "Teleport stashing must preserve debris in ECEF without inflating debrisEscapedKg");
 
@@ -270,6 +278,9 @@ void testPolarTransportAndEditPersistence() {
     expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
     expect(materialAt(game.world, airCell) == Material::Basalt, "Placed voxel must remain Basalt after teleport away and back");
     expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore after teleport away and back");
+    expect(game.water.poreWater.contains(moistCell) && game.water.poreWater.at(moistCell) == poreUnits
+               && game.stashedPoreWater.empty() && game.water.budget.infiltrated == poreUnits,
+           "Returning restores pore water and its occupied capacity at the same voxel");
 
     // 3. Recenter > 98,304 m away and verify edits.log is still readable via takeEdits().
     Command farShift = idleCommand();

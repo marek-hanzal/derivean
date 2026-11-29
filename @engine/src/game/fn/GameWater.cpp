@@ -1,7 +1,10 @@
 #include "game/fn/GameWater.hpp"
 
+#include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Tide.hpp"
 #include "game/type/Game.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/SpectralAir.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
 
@@ -117,13 +120,20 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     next.impulses = game.waveImpulses;
     next.vortices = game.waterFlow.vortices;
     game.waves = std::move(next);
-    game.waterEnv = {
-        true,
-        tempC,
-        sample.humidity,
-        std::hypot(windLocal.x, windLocal.z),
-        sample.solarIrradiance,
-    };
+    if (!game.waterEnv.active) {
+        game.waterEnv.active = true;
+        game.waterEnv.evaporationAt = [&game](Cell point) {
+            const auto& world = game.nature.sphere;
+            const Position local = cellCenter(point);
+            const sim::Vec3 ecef = sim::localToEcef(game.anchor, local[0], local[1], local[2]);
+            const double radius = sim::length(ecef);
+            const sim::Vec3 up = ecef * (1.0 / radius);
+            const auto air = sim::sampleSpectralAir(world.air, up, radius - sim::PlanetRadius - sim::weatherDatum(world.planet));
+            // Approximate surface shortwave from top-of-atmosphere insolation and local cloud cover.
+            const double solar = sim::insolation(world.sky, up) * 0.70 * (1.0 - 0.65 * air.cloudCover);
+            return openWaterEvaporation(air.temperature - 273.15, air.humidity, sim::length(air.wind), solar, air.pressure);
+        };
+    }
 }
 
 void projectWaterState(const Game& game, Frame& frame) {

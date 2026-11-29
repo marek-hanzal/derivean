@@ -71,10 +71,16 @@ void addWater(WaterState& state, Cell point, int delta) {
         found = &state.bricks.try_emplace(tile).first->second;
     }
     WaterBrick& brick = *found;
-    uint16_t& cell = brick.amount[cellIndex(point, tile)];
+    const size_t index = cellIndex(point, tile);
+    uint16_t& cell = brick.amount[index];
     const int before = cell, after = before + delta;
-    if (before == 0 && brick.wet++ == 0) ++state.chunks[key];
+    if (before == 0 && brick.wet++ == 0) {
+        ++state.chunks[key];
+        brick.exchangedAt = state.ticks;
+    }
+    if (before == 0) brick.wetSinceExchange[index] = uint8_t(std::min(WaterExchangeTicks, state.ticks - brick.exchangedAt));
     cell = uint16_t(after);
+    if (after == 0) state.exchangeCredit.erase(point);
     if (after == 0 && --brick.wet == 0) {
         const auto chunk = state.chunks.find(key);
         if (--chunk->second == 0) state.chunks.erase(chunk);
