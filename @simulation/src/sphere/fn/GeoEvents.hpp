@@ -16,6 +16,10 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet);
 std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
                                       double calendarSeconds);
 
+// Sources whose ocean waves can still be in flight, independent of earthquake display duration.
+std::vector<GeoEvent> recentTsunamiSources(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+                                           double calendarSeconds, double historySeconds);
+
 // Injects volcanic ash plumes from active eruptions directly into SpectralAir::dust for global wind advection & washout.
 void injectVolcanicAsh(SpectralAir& air, const SpherePlanet& planet, const std::vector<GeoEvent>& events, double dt);
 

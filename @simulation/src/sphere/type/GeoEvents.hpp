@@ -16,8 +16,9 @@ struct GeoSite {
     Vec3 unitDir;
     int32_t cell{};
     GeoEventKind kind{GeoEventKind::Earthquake};
-    bool submarine{};  // ocean-covered or coastal (tsunami-capable)
+    bool submarine{};  // strictly ocean-covered
     double activity{}; // normalized [0..1] tectonic/magmatic recurrence weight
+    bool thrust{};     // compressive fault proxy, see docs/credits/planet.md
 };
 
 // Deterministic live seismic rupture or volcanic eruption active at a given calendar instant.
@@ -30,7 +31,9 @@ struct GeoEvent {
     double magnitude{};    // Moment magnitude Mw (5.5..9.0) for Earthquake; VEI (2..6) for Eruption
     double energyJoules{}; // Radiated energy (J; Kanamori 1977 for Mw, VEI scaling for eruptions)
     double ashFluxKgM3S{}; // Peak atmospheric ash concentration injection rate (kg/m³/s) for Eruption
-    bool submarine{};      // true when ocean-covered or coastal (can launch a tsunami wave packet)
+    bool submarine{};      // strictly ocean-covered
+    int32_t cell{-1};
+    bool tsunamiSource{};  // submerged convergent fault with significant vertical slip proxy
 };
 
 // Local summary of globally active earthquakes and volcanic eruptions relative to an observer on S².

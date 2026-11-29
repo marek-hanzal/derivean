@@ -1,5 +1,7 @@
 // Cohesive spherical engine boot, streaming, terrain, water and frame reanchoring scenarios (~340 lines).
 #include "game/fn/GameWater.hpp"
+#include "sphere/fn/Tsunami.hpp"
+#include "sphere/fn/IcoGrid.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
@@ -120,45 +122,49 @@ void testSphereBootAndStreaming() {
     const Frame tideFrame = advance(game, tideJump);
     const auto water = footingAt(game, tideFrame.eye);
 
-    // Live submarine earthquake tsunami impulse emission + single-fire deduplication + expiry pruning.
+    // The new long-wave state is derived in the world. Publishing from two
+    // viewpoint positions must leave the same geographic sample untouched.
     {
-        game.waveImpulses.clear();
-        game.emittedGeoEvents.clear();
-        const sim::Vec3 epiDir = sim::normalized(game.anchor.up + game.anchor.east * (400000.0 / sim::PlanetRadius));
-        sim::GeoEvent quake{};
-        quake.id = 0x5453554E414D4901ULL;
-        quake.kind = sim::GeoEventKind::Earthquake;
-        quake.unitDir = epiDir;
-        quake.startSeconds = game.nature.sphere.instant.seconds - 2000.0;
-        quake.durationSec = 7200.0;
-        quake.magnitude = 7.8;
-        quake.energyJoules = 3.16e16;
-        quake.submarine = true;
-        game.nature.sphere.activeEvents = {quake};
-
-        sim::SphereTerrainColumn inlandCol = sim::sampleSphereTerrain(planet, game.anchor.up);
-        inlandCol.oceanConnected = false;
-        Frame tmpFrame{};
-        prepareWater(game, tmpFrame, inlandCol);
-        expect(game.waveImpulses.empty() && game.emittedGeoEvents.empty(),
-               "landlocked non-oceanConnected site ignores submarine tsunami without consuming event ID");
-
-        const sim::SphereTerrainColumn seaCol = sim::sampleSphereTerrain(planet, game.anchor.up);
-        prepareWater(game, tmpFrame, seaCol);
-        expect(game.waveImpulses.size() == 1
-               && game.waveImpulses[0].kind == sim::WaveImpulseKind::Earthquake
-               && game.waveImpulses[0].amplitude >= 1.2
-               && std::hypot(game.waveImpulses[0].origin.x - game.physics.eye()[0],
-                             game.waveImpulses[0].origin.z - game.physics.eye()[2]) <= 365.0
-               && game.emittedGeoEvents.contains(quake.id),
-               "arriving submarine earthquake emits one Earthquake tsunami wave impulse within local damping range");
-        prepareWater(game, tmpFrame, seaCol);
-        expect(game.waveImpulses.size() == 1,
-               "same active earthquake ID is deduplicated and does not re-emit on subsequent ticks");
-        game.nature.sphere.activeEvents.clear();
-        prepareWater(game, tmpFrame, seaCol);
-        expect(game.emittedGeoEvents.empty(),
-               "expired earthquake IDs are pruned from emittedGeoEvents cleanly");
+        auto& sphere = game.nature.sphere;
+        auto priorTsunamis = std::move(sphere.tsunamis);
+        const auto originalFeet = game.physics.feet();
+        const int32_t receiver = sim::locateCell(*planet.grid, game.anchor.up);
+        int32_t source = -1;
+        for (uint8_t k = 0; k < planet.grid->degree[size_t(receiver)]; ++k) {
+            const int32_t neighbor = planet.grid->neighbors[size_t(receiver)][k];
+            if (planet.oceanWet[size_t(neighbor)]) { source = neighbor; break; }
+        }
+        expect(source >= 0, "source must be in the same wet region as the receiver");
+        const auto route = sim::routeTsunami(planet, source);
+        const double arrival = route.arrival[size_t(receiver)].seconds;
+        constexpr double period = 300.0;
+        sphere.tsunamis.routes.push_back(route);
+        sphere.tsunamis.sources.push_back({1, 0, sphere.instant.seconds - arrival - period * 2.0 / 3.0,
+                                         period, 1.0, 4000.0, 25000.0});
+        const auto col = sim::sampleSphereTerrain(planet, game.anchor.up);
+        const auto dir = game.anchor.up;
+        const auto before = sim::sampleTsunami(sphere, dir, 10.0, sphere.instant.seconds);
+        const auto surface = footingAt(game, originalFeet, &col);
+        auto lake = col;
+        lake.oceanConnected = false;
+        lake.freshwaterLevel = lake.ground + 10.0;
+        const auto lakeDuring = footingAt(game, originalFeet, &lake);
+        const Position shifted{originalFeet[0] + 40.0, originalFeet[1], originalFeet[2]};
+        game.physics.returnPlayer(shifted);
+        Frame tmp{};
+        projectWaterState(game, tmp);
+        const auto after = sim::sampleTsunami(sphere, dir, 10.0, sphere.instant.seconds);
+        expect(before.height > 0.0 && before.height == after.height && !tmp.waves.tsunamis.empty(),
+               "Moving the eye does not move or relaunch the world tsunami; it updates its render projection");
+        expect(game.waveImpulses.empty(), "The world tsunami must not consume a local mechanical impulse slot");
+        game.physics.returnPlayer(originalFeet);
+        sphere.tsunamis = std::move(priorTsunamis);
+        const auto still = footingAt(game, originalFeet, &col);
+        const auto lakeWithout = footingAt(game, originalFeet, &lake);
+        expect(lakeDuring.water && lakeDuring.water == lakeWithout.water && !lakeDuring.overOcean,
+               "A marine tsunami cannot raise isolated freshwater at the same coordinates");
+        expect(surface.water && still.water && *surface.water > *still.water,
+               "Marine footing must see the world-tsunami crest");
 
         // Nearby earthquake drives Joyner-Boore shaking in Frame::geodynamics and triggers seismic cliff rockfall.
         sim::GeoEvent localQuake{};

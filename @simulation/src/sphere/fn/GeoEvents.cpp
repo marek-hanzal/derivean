@@ -25,23 +25,11 @@ double unitHash(uint64_t h) {
     return (double(m >> 11) + 0.5) * (1.0 / 9007199254740992.0);
 }
 
-bool cellBordersOcean(const SpherePlanet& planet, int32_t c) {
-    if (planet.surfaceWater <= 0.0 || !planet.grid) return false;
-    const IcoGrid& g = *planet.grid;
-    const size_t i = size_t(c);
-    if (planet.oceanWet.size() != size_t(g.cells)) return false;
-    if (planet.oceanWet[i]) return true;
-    const uint8_t deg = g.degree[i];
-    for (uint8_t k = 0; k < deg; ++k) {
-        if (planet.oceanWet[size_t(g.neighbors[i][k])]) return true;
-    }
-    return false;
-}
-
 struct CandidateSite {
     int32_t cell{};
     double score{};
     bool submarine{};
+    bool thrust{};
 };
 
 void pickSpacedSites(const IcoGrid& grid, std::vector<CandidateSite>& cands, GeoEventKind kind,
@@ -71,6 +59,7 @@ void pickSpacedSites(const IcoGrid& grid, std::vector<CandidateSite>& cands, Geo
             .kind = kind,
             .submarine = c.submarine,
             .activity = std::clamp(0.25 + 0.75 * (c.score / maxScore), 0.15, 1.0),
+            .thrust = c.thrust,
         });
     }
 }
@@ -92,19 +81,20 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
         const double strain = double(planet.strainRate[i]);
         const double magma = planet.magmaShare.size() == n ? double(planet.magmaShare[i]) : 0.0;
         const bool isArc = planet.basement[i] == Basement::Arc;
-        const bool nearSea = cellBordersOcean(planet, c);
+        const bool wet = planet.surfaceWater > 0.0 && planet.oceanWet.size() == n && planet.oceanWet[i] != 0;
 
         // Subduction megathrusts (-div) and high-strain transform/collisional faults require solid brittle lithosphere.
         const double quakeScore = std::max(0.0, -div) * 1.4 + strain * 0.65;
         if (planet.tectonics.nucleated && magma < 0.5 && quakeScore > 2.5e-10) {
-            quakeCands.push_back({c, quakeScore, nearSea});
+            // On the resolved grid, compression comparable to total strain selects thrust
+            // candidates. This gate excludes transform faults and dry sources (credits/planet.md).
+            quakeCands.push_back({c, quakeScore, wet, -div >= std::max(2.5e-10, 0.5 * strain)});
         }
 
         // Volcanic arcs, active magmatic hotspots, and spreading rift zones.
         const double volcScore = magma * 3.0 + (isArc ? 0.85 : 0.0) + std::max(0.0, div) * 1.2e9;
         if (volcScore > 0.35) {
-            const bool subVolc = planet.surfaceWater > 0.0 && planet.oceanWet.size() == n && planet.oceanWet[i] != 0;
-            volcCands.push_back({c, volcScore, subVolc});
+            volcCands.push_back({c, volcScore, wet});
         }
     }
 
@@ -113,18 +103,23 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
     return sites;
 }
 
-std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
-                                      double calendarSeconds) {
+namespace {
+
+std::vector<GeoEvent> geoEvents(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+                                double calendarSeconds, double tsunamiHistory) {
     std::vector<GeoEvent> events;
     if (sites.empty() || !std::isfinite(calendarSeconds) || std::abs(calendarSeconds) > 1.0e15) return events;
 
     for (const GeoSite& site : sites) {
         const bool isQuake = site.kind == GeoEventKind::Earthquake;
+        if (tsunamiHistory > 0.0 && !(isQuake && site.submarine && site.thrust)) continue;
         const double windowSec = isQuake ? QuakeWindowSec : EruptionWindowSec;
         const int64_t baseWin = int64_t(std::floor(calendarSeconds / windowSec));
 
-        // Inspect both previous and current cadence windows so events crossing window edges never clip.
-        for (int64_t w = baseWin - 1; w <= baseWin; ++w) {
+        // A rupture can have ended long before its wave reaches another coast.
+        const int64_t firstWin = tsunamiHistory > 0.0
+            ? int64_t(std::floor((calendarSeconds - tsunamiHistory) / windowSec)) : baseWin - 1;
+        for (int64_t w = firstWin; w <= baseWin; ++w) {
             const uint64_t key = planet.seed
                                ^ (uint64_t(site.cell) * 0x9e3779b97f4a7c15ULL)
                                ^ (uint64_t(w) * 0xbf58476d1ce4e5b9ULL)
@@ -143,6 +138,7 @@ std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vec
             ev.unitDir = site.unitDir;
             ev.startSeconds = startSec;
             ev.submarine = site.submarine;
+            ev.cell = site.cell;
 
             if (isQuake) {
                 // Gutenberg & Richter (1944): b = 1.0 exponential tail, Mw in [5.5, 9.0].
@@ -150,10 +146,9 @@ std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vec
                 ev.magnitude = mw;
                 // Kanamori (1977): log10(E_s [J]) = 1.5 * Mw + 4.8.
                 ev.energyJoules = exact::pow(10.0, 1.5 * mw + 4.8);
-                // Submarine earthquakes stay active through ocean-basin tsunami transit (1.5..5.4 h covering up to 3200 km at 200 m/s).
-                ev.durationSec = site.submarine
-                    ? std::min(QuakeWindowSec * 0.9, 5400.0 + 3600.0 * (mw - 5.5))
-                    : (900.0 + 900.0 * (mw - 5.5));
+                ev.durationSec = 900.0 + 900.0 * (mw - 5.5);
+                // Sub-grid weak sources are omitted from the long-wave model (credits/planet.md).
+                ev.tsunamiSource = site.submarine && site.thrust && mw >= 6.5;
             } else {
                 // Newhall & Self (1982): VEI 2..6 exponential frequency distribution.
                 const double vei = std::clamp(2.0 - 1.35 * exact::log10(std::max(1.0e-3, uMag)), 2.0, 6.0);
@@ -164,12 +159,25 @@ std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vec
                 ev.ashFluxKgM3S = 1.4e-10 * exact::pow(4.2, vei - 2.0);
             }
 
-            if (calendarSeconds >= ev.startSeconds && calendarSeconds <= ev.startSeconds + ev.durationSec) {
+            const double age = calendarSeconds - ev.startSeconds;
+            if (age >= 0.0 && (tsunamiHistory > 0.0 ? ev.tsunamiSource && age <= tsunamiHistory : age <= ev.durationSec)) {
                 events.push_back(ev);
             }
         }
     }
     return events;
+}
+
+} // namespace
+
+std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+                                      double calendarSeconds) {
+    return geoEvents(planet, sites, calendarSeconds, 0.0);
+}
+
+std::vector<GeoEvent> recentTsunamiSources(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+                                           double calendarSeconds, double historySeconds) {
+    return geoEvents(planet, sites, calendarSeconds, historySeconds);
 }
 
 void injectVolcanicAsh(SpectralAir& air, const SpherePlanet& planet, const std::vector<GeoEvent>& events, double dt) {

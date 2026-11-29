@@ -2,11 +2,13 @@
 
 #include "astronomy/type/Instant.hpp"
 #include "astronomy/type/Sky.hpp"
+#include "geometry/constant/Sphere.hpp"
 #include "geometry/type/Vec3.hpp"
 #include "material/constant/Materials.hpp"
 #include "sphere/type/GeoEvents.hpp"
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
+#include "sphere/type/Tsunami.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -22,6 +24,7 @@ struct SphereWorld {
     Sky sky;
     std::vector<GeoSite> geoSites;
     std::vector<GeoEvent> activeEvents;
+    TsunamiState tsunamis;
 };
 
 // Complete physical answer at any 3D point in planet-centred Earth-fixed space (ECEF, metres).

@@ -1,6 +1,11 @@
-// Cohesive coastal swash, ocean-path checks and wave-driven spray (about 290 lines).
+// Cohesive coastal swash, ocean-path checks wave-driven spray, and tsunami boundary inflow (about 400 lines).
 #include "water/fn/CoastalWaves.hpp"
+#include "astronomy/fn/Sky.hpp"
+#include "astronomy/fn/Tide.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/Tsunami.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/type/WaterTransfer.hpp"
 
@@ -294,6 +299,105 @@ void stepCoastalWaves(
             life,
             life,
         });
+    }
+}
+
+void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::SphereWorld& sphere,
+                      const sim::TangentAnchor& anchor, double calendarSeconds) {
+    if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
+    const auto& planet = sphere.planet;
+    const double meanSea = planet.seaLevel;
+    sim::Instant coastalInstant = sphere.instant;
+    coastalInstant.seconds = calendarSeconds;
+    const sim::Sky sky = calendarSeconds == sphere.instant.seconds ? sphere.sky : sim::skyAt(coastalInstant);
+    const double tideMean = sim::wetTideMean(sky, planet.tideMoments);
+    const auto bounds = world.streamed ? SolidBoundsXZ{} : solidChunkBoundsXZ(world);
+    OceanBoundary ocean{world, meanSea, bounds, world.streamed ? &planet : nullptr, &anchor};
+    const int low = int(std::floor((meanSea - 8.0) / VoxelSize));
+    const int high = int(std::ceil((meanSea + 16.0) / VoxelSize));
+    std::vector<Cell> chunks;
+    if (world.streamed) {
+        for (const auto& [key, sky] : world.streamed->sky) {
+            // The streamed horizon below sky is either loaded or unknown solid.
+            if (sky * ChunkSide < low) continue;
+            chunks.push_back(key);
+        }
+    } else {
+        for (const auto& [key, chunk] : world.chunks) {
+            if (key.y * ChunkSide > high || (key.y + 1) * ChunkSide <= low || chunk.occupied == 0) continue;
+            chunks.push_back({key.x, 0, key.z});
+        }
+    }
+    std::sort(chunks.begin(), chunks.end(), [](Cell a, Cell b) { return a.x == b.x ? a.z < b.z : a.x < b.x; });
+    chunks.erase(std::unique(chunks.begin(), chunks.end()), chunks.end());
+    for (size_t i = 0; i < chunks.size() && ocean.remaining > 0; ++i) {
+        const Cell key = chunks[(water.ticks + i) % chunks.size()];
+        const int baseX = key.x * ChunkSide, baseZ = key.z * ChunkSide;
+        const auto dir = sim::normalized(sim::localToEcef(anchor, (baseX + ChunkSide / 2) * VoxelSize,
+                                                         0.0, (baseZ + ChunkSide / 2) * VoxelSize));
+        // Look a chunk either side of the front before taking any voxel samples.
+        if (sim::tsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
+        // The pressure and astronomical tide are evaluated at this coast, never
+        // at a player. Hold them constant over a four-metre chunk.
+        const double pressure = sphere.air.pressure.empty() ? 101325.0
+            : sim::sampleSpectralAir(sphere.air, dir, meanSea - sim::weatherDatum(planet)).seaLevelPressure;
+        const double sea = meanSea + sim::computeTideEstimate(
+            sky, dir * (sim::PlanetRadius + meanSea), 1.0, pressure, tideMean).tideHeight;
+        ocean.sea = sea;
+        const int seaCell = int(std::ceil(sea / VoxelSize)) - 1;
+        const int bedMin = seaCell - 4 * VoxelsPerMeter;
+        const int crestMax = seaCell + 12 * VoxelsPerMeter;
+        // One permutation of the 32x32 columns in each loaded chunk every ~9 s.
+        // The range and clock belong to the loaded terrain and water tick.
+        for (uint64_t i = 0; i < 4; ++i) {
+            const uint64_t sample = ((water.ticks * 4 + i) * 345) % (ChunkSide * ChunkSide);
+            const int x = baseX + int(sample % ChunkSide), z = baseZ + int(sample / ChunkSide);
+            const auto top = coastalTop(world, x, z, bedMin, crestMax);
+            if (!top || *top < seaCell) continue;
+            const Cell target{x, *top + 1, z};
+            const int held = waterAt(water, target);
+            if (held == WaterUnits) continue;
+            const double ground = target.y * VoxelSize;
+            double head = ground;
+            for (const Cell off : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) {
+                // On a mild slope the inundating head comes from deeper water,
+                // not the adjacent cell whose depth-limited wave is already small.
+                for (int reach : {1, 2, 4, 8, 16, 32, 64, 128}) {
+                    const Cell donor = target + off * reach;
+                    const auto bottom = coastalTop(world, donor.x, donor.z, bedMin, crestMax);
+                    if (bottom && *bottom >= seaCell) continue;
+                    if (!bottom) {
+                        // A known open column deeper than the band can still
+                        // supply the shore. Use the band depth as a lower-bound proxy.
+                        bool open = true;
+                        for (int y = bedMin; y <= seaCell && open; ++y)
+                            open = materialAt(world, {donor.x, y, donor.z}) == Material::Air;
+                        if (!open) continue;
+                    }
+                    const double h = sea - (bottom ? *bottom + 1 : bedMin) * VoxelSize;
+                    const auto u = sim::normalized(sim::localToEcef(anchor, (donor.x + 0.5) * VoxelSize,
+                                                                    0.0, (donor.z + 0.5) * VoxelSize));
+                    const auto wave = sim::sampleTsunami(sphere, u, h, calendarSeconds);
+                    const auto flow = sim::ecefVectorToLocal(anchor, wave.velocity);
+                    if (wave.height <= 0.0 || flow.x * off.x + flow.z * off.z >= 0.0) continue;
+                    const double surface = sea + wave.height;
+                    if (surface <= head) continue;
+                    const int crest = int(std::ceil(surface / VoxelSize)) - 1;
+                    bool clear = true;
+                    for (int step = 0; step <= reach && clear; ++step)
+                        for (int y = target.y; y <= crest && clear; ++y)
+                            clear = materialAt(world, Cell{x, y, z} + off * step) == Material::Air;
+                    if (clear && hasOceanPath(ocean, donor, seaCell)) head = surface;
+                }
+            }
+            // Treat the exterior as a reservoir. Relax the first air cell towards
+            // the incident head and hand the admitted finite volume to voxel flow.
+            const int fill = int(std::clamp((head - ground) / VoxelSize, 0.0, 1.0) * WaterUnits);
+            if (const int added = fill - held; added > 0) {
+                addWater(water, target, added);
+                water.budget.oceanInflow += uint64_t(added);
+            }
+        }
     }
 }
 

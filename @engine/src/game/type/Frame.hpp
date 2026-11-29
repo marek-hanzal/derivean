@@ -127,6 +127,11 @@ struct CelestialFrame {
     CelestialAurora aurora;
 };
 
+struct TsunamiProjection {
+    double age{}, period{}, amplitude{}, depth{};
+    double slownessX{}, slownessZ{}; // s/m from the frame eye in the current tangent chart
+};
+
 struct WaveFrame {
     double tideHeight{};
     double barometricSurge{};
@@ -146,6 +151,7 @@ struct WaveFrame {
     std::vector<sim::WaterVortex> vortices;
     std::array<double, 3> freshAbsorption{0.37, 0.09, 0.09};
     std::array<double, 3> freshScatter{0.006, 0.017, 0.027};
+    std::vector<TsunamiProjection> tsunamis;
 };
 
 struct WaterFlowProjection {

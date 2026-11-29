@@ -88,8 +88,8 @@ Gutenberg, B., Richter, C. F. (1944). Frequency of earthquakes in California. *B
 
 ### Kanamori 1977: moment magnitude and radiated seismic energy
 Kanamori, H. (1977). The energy release in great earthquakes. *Journal of Geophysical Research* 82(20), 2981–2987. doi:10.1029/JB082i020p02981
-- **Model:** moment magnitude $M_w$ and radiated seismic energy $\log_{10} E_s = 1.5 M_w + 4.8$ (J), scaling submarine earthquake tsunami coupling energy.
-- **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`activeGeoEvents`); `@engine/src/game/fn/GameWater.cpp`.
+- **Model:** moment magnitude $M_w$ and radiated seismic energy $\log_{10} E_s = 1.5 M_w + 4.8$ (J), recorded on the seismic event.
+- **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`activeGeoEvents`).
 
 ### Joyner and Boore 1981: peak ground acceleration attenuation
 Joyner, W. B., Boore, D. M. (1981). Peak horizontal acceleration and velocity from strong-motion records including records from the 1979 Imperial Valley, California, earthquake. *Bulletin of the Seismological Society of America* 71(6), 2011–2038. doi:10.1785/BSSA0710062011
@@ -99,7 +99,7 @@ Joyner, W. B., Boore, D. M. (1981). Peak horizontal acceleration and velocity fr
 ### Wells and Coppersmith 1994: rupture length and slip
 Wells, D. L., Coppersmith, K. J. (1994). New empirical relationships among magnitude, rupture length, rupture width, rupture area, and surface displacement. *Bulletin of the Seismological Society of America* 84(4), 974–1002. doi:10.1785/BSSA0840040974
 - **Model:** rupture length, width, area and displacement against magnitude by fault type.
-- **Used in:** planned, `docs/handoff/README.md:101`.
+- **Used in:** reverse-fault rupture area (Table 2A) in `@simulation/src/sphere/fn/Tsunami.cpp`. Fault geometry beyond the source proxy is planned in the handoff.
 
 ### Okada 1985: ground displacement of a fault
 Okada, Y. (1985). Surface deformation due to shear and tensile faults in a half-space. *Bulletin of the Seismological Society of America* 75(4), 1135–1154. doi:10.1785/BSSA0750041135
@@ -112,3 +112,17 @@ Newmark, N. M. (1965). Effects of earthquakes on dams and embankments. *Géotech
 Keefer, D. K. (1984). Landslides caused by earthquakes. *Geological Society of America Bulletin* 95(4), 406. doi:10.1130/0016-7606(1984)95<406:LCBE>2.0.CO;2
 - **Model:** a slope slides by the displacement of a rigid block shaken past its yield acceleration (Newmark); the area and volume of landslides against magnitude (Keefer).
 - **Used in:** planned, `docs/handoff/README.md:103`.
+
+## Live tsunami
+
+- Hanks, T. C. and Kanamori, H. (1979). A moment magnitude scale. *Journal of Geophysical Research* 84(B5), 2348–2350. [DOI](https://doi.org/10.1029/JB084iB05p02348). Scalar seismic moment in the source slip calculation, using the rounded SI relation $\log_{10} M_0 = 1.5M_w + 9.1$.
+- Tanioka, Y. and Satake, K. (1996). Tsunami generation by horizontal displacement of ocean bottom. *Geophysical Research Letters* 23(8), 861–864. [DOI](https://doi.org/10.1029/96GL00736). The initial water disturbance is driven by seabed deformation. The game uses only the vertical component of its simplified thrust slip.
+- Titov, V. V. and González, F. I. (1997). Implementation and testing of the Method of Splitting Tsunami (MOST) model. NOAA Technical Memorandum ERL PMEL-112. [NOAA](https://repository.library.noaa.gov/view/noaa/10979). Spherical propagation governed by depth and coastal inundation are the physical references. The game uses wet-path travel times and a local voxel boundary condition.
+- Synolakis, C. E. and Skjelbreia, J. E. (1993). Evolution of maximum amplitude of solitary waves on plane beaches. *Journal of Waterway, Port, Coastal, and Ocean Engineering* 119(3), 323–342. [DOI](https://doi.org/10.1061/%28ASCE%290733-950X%281993%29119%3A3%28323%29). Green's law for slow-depth shoaling upstream of breaking.
+- Titov, V. V. and Synolakis, C. E. (1998). Numerical modeling of tidal wave runup. *Journal of Waterway, Port, Coastal, and Ocean Engineering* 124(4), 157–171. [DOI](https://doi.org/10.1061/%28ASCE%290733-950X%281998%29124%3A4%28157%29). Wetting and drying reference for the voxel boundary.
+
+**Source in `GeoEvents.cpp` and `Tsunami.cpp`.** A wet convergent cell qualifies when compression is at least half the resolved strain and at least $2.5\times10^{-10}$ /yr. This selects thrust-like sites without resolving fault planes. The $M_w\ge 6.5$ cutoff drops weak unresolved sources. Rupture area uses Wells & Coppersmith's reverse regression and extrapolates above its calibrated $M_w=7.6$ upper range. With a representative rigidity of 30 GPa and fixed 15° dip, half the inferred vertical slip sets the outgoing amplitude. These are representative material and geometry parameters. The time to cross the rupture-equivalent diameter sets the pulse width. A smooth zero-integral trough–crest pulse supplies a visible and reversible anomaly using a single arrival. Local early uplift, a full fault slip map, volcanic collapse sources, and subsequent reflections are outside this closure.
+
+**Propagation in `Tsunami.cpp`.** Minimum-time routes follow flooded edges only, using $c=\sqrt{gh}$ and linearly varying edge depths. Directions and interpolated travel times are limited by the icosahedral resolution, so sub-grid inlets and shadowing can only be resolved by the local terrain. A one-metre depth floor regularizes travel time at marginal wet cells. The envelope uses radial spreading and Green's law, capped at $0.44h$ before the nearshore linear wave could overturn (Battjes & Janssen 1978 in [coasts](coasts.md)). A 48-calendar-hour source horizon bounds live work. Routes are reused until bathymetry changes. Terrain updates use the current epoch's seabed. The water surface is sampled from world time. Frame render data carries up to eight local tangent-plane projections, faded over 3–4 km. No full spherical momentum, interference, or energy solve is performed.
+
+**Shore in `CoastalWaves.cpp`.** A connected wet donor within 16 m can relax the first dry air voxel toward the positive incident head while the flow points into shore. The search uses the upper 4 m of submerged terrain and a 12 m receiver band. For a known open column with a deeper bed, the submerged search band supplies a lower-bound depth proxy. Wind and tide remain separate from the tsunami signal. The coastal boundary samples the local astronomical tide and pressure at each loaded chunk. It checks loaded solids and a path to the open ocean and records every admitted unit in the exterior-ocean ledger. The voxel solver then transports the admitted water over the drawn terrain. A rolling scan of loaded terrain bounds cost. Calendar jumps evaluate the incident wave at the destination time. Queries of unloaded terrain return the same global incident wave. Past voxel overflow, infiltration, or erosion require a replay outside the current streaming and calendar-jump model.

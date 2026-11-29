@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~687 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~700 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
@@ -152,7 +152,7 @@ void suspendStrays(Game& game) {
     }
 }
 
-void move(Game& game, Frame& frame, const Command& command, double scale, const Footing& footing) {
+void move(Game& game, Frame& frame, const Command& command, double scale, const Footing& footing, double calendarAtStep) {
     streamColliders(game);
     // Keep stray suspension coupled to every 120 Hz substep so chunk-boundary behavior never depends on batching (DREV-040).
     suspendStrays(game);
@@ -191,10 +191,16 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
         }
     }
     advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving, game.waterEnv);
-    if (hasOcean && game.water.ticks != game.lastCoastalTick) {
+    if (game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
-        stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
-                         &game.nature.sphere.planet, &game.anchor, &game.waterFlow);
+        if (hasOcean) {
+            stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
+                             &game.nature.sphere.planet, &game.anchor, &game.waterFlow);
+        }
+        if (calendarAtStep > game.lastTsunamiCoastCalendar) {
+            stepTsunamiCoast(game.water, game.world, game.nature.sphere, game.anchor, calendarAtStep);
+            game.lastTsunamiCoastCalendar = calendarAtStep;
+        }
     }
     advanceTerrainGrains(game, frame, FixedStep, lowestMoving);
     game.accumulator -= FixedStep;
@@ -535,6 +541,7 @@ void recoverPlayer(Game& game) {
 Game::Game(const PlanetOptions& options)
     : nature(NatureOptions{options.seed, options.age, options.threads}), calendar{options.age, 0} {
     calendar.seconds = nature.sphere.instant.seconds;
+    lastTsunamiCoastCalendar = calendar.seconds;
     world.streamed.emplace();
     stream.finished = std::make_shared<Mailbox<ColumnResult>>();
     cubes.reach = std::clamp(options.cubeReach, 64, 256);
@@ -633,13 +640,18 @@ Frame advance(Game& game, const Command& command) {
         const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
         Position cachedPoint = footingAtPos;
         sim::SphereTerrainColumn cachedColumn = column;
+        const double calendarRate = std::clamp(command.timeRate, 0.0, MaxTimeRate);
         while (game.accumulator + 1e-9 >= FixedStep) {
             const Position feet = game.physics.feet();
             if (std::hypot(feet[0] - cachedPoint[0], feet[2] - cachedPoint[2]) >= 1e-4) {
                 cachedColumn = footingColumnAt(game, feet);
                 cachedPoint = feet;
             }
-            move(game, frame, command, scale, footingAt(game, feet, &cachedColumn));
+            // Sample the incident wave at each fixed step's calendar, even
+            // when several water ticks were accrued inside this one frame.
+            const double calendarAtStep = game.calendar.seconds
+                - std::max(0.0, game.accumulator - FixedStep) * calendarRate;
+            move(game, frame, command, scale, footingAt(game, feet, &cachedColumn), calendarAtStep);
         }
         recoverPlayer(game);
         retireDebris(game, frame);

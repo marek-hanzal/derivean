@@ -20,6 +20,7 @@ void testClimate();
 void testAstronomy();
 void testNightSky();
 void testWaves();
+void testTsunami();
 void testClouds();
 void testAtmosphere();
 void testSnow();
@@ -96,6 +97,7 @@ constexpr Test Tests[] = {
     {"testAstronomy", testAstronomy, "unit"},
     {"testNightSky", testNightSky, "unit"},
     {"testWaves", testWaves, "unit"},
+    {"testTsunami", testTsunami, "unit"},
     {"testClouds", testClouds, "weather"},
     {"testAtmosphere", testAtmosphere, "weather"},
     {"testSnow", testSnow, "weather"},

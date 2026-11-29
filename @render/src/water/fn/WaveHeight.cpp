@@ -59,6 +59,13 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
         outWave.impulses[j].wlSpdDamp = glm::vec4(float(imp.wavelength), float(imp.speed),
                                                   float(imp.damping), float(imp.kind));
     }
+    const size_t tsunamiCount = std::min(wf.tsunamis.size(), outWave.tsunamis.size());
+    outWave.tsunamiOrigin = glm::vec4(float(frame.eye[0]), float(frame.eye[2]), float(tsunamiCount), 0.0f);
+    for (size_t i = 0; i < tsunamiCount; ++i) {
+        const auto& wave = wf.tsunamis[i];
+        outWave.tsunamis[i].pulse = glm::vec4(float(wave.age), float(wave.period), float(wave.amplitude), float(wave.depth));
+        outWave.tsunamis[i].slowness = glm::vec4(float(wave.slownessX), float(wave.slownessZ), 0.0f, 0.0f);
+    }
     // The engine already sampled its surface at the eye column, including
     // local bed depth and impulses. Use it for the dive/emerge transition.
     const bool hasGround = frame.ground.has_value();
@@ -82,7 +89,8 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
     // Determine waterMode: 0 = dry high air, 1 = near/below ocean 3D waterline, 2 = inland lake or flat voxel pool.
     const float maxCrestMargin = std::max(1.2f, float(wf.significantHeight) * 1.35f + 0.65f);
     int mode = 0;
-    if (overOcean && (frame.eye[1] < oceanBaseY + double(maxCrestMargin))) {
+    // A tsunami can submerge the camera above the wind-wave crest estimate.
+    if (overOcean && frame.eye[1] < std::max(oceanSurfY + 0.35, oceanBaseY + double(maxCrestMargin))) {
         mode = 1;
     } else if (flatEyeDepth > -0.35) {
         mode = 2;

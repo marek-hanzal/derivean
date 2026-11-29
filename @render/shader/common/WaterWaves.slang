@@ -13,6 +13,11 @@ public struct WaveImpulseGpu {
     public float4 wlSpdDamp;   // x = wavelength m, y = speed m/s, z = damping 1/m, w = kind
 };
 
+public struct TsunamiGpu {
+    public float4 pulse;
+    public float4 slowness;
+};
+
 public struct WaveUniforms {
     public float4 meta;        // x = time s, y = tide+surge m, z = windSpeed m/s, w = seaLevel world m
     public float4 stats;       // x = significantHeight m, y = dominantPeriod s, z = rainIntensity, w = impulseCount
@@ -27,6 +32,8 @@ public struct WaveUniforms {
     public float4 flowMeta;    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = unused
     public WaveCompGpu comps[6];
     public WaveImpulseGpu impulses[8];
+    public float4 tsunamiOrigin;
+    public TsunamiGpu tsunamis[8];
 };
 
 // Manual bilinear sampling keeps the field filterable on devices without float32 texture filtering.
@@ -95,6 +102,35 @@ public struct SurfaceWave {
     public float foam;
 };
 
+// Local planar projection of the world-time pulse (Tsunami.cpp). Fade only the
+// projection beyond its 4 km chart, independently of the short-wave geometric LOD.
+public SurfaceWave sampleTsunamiSurface(float2 xz, WaveUniforms waves, float depth) {
+    SurfaceWave result = {};
+    if (depth <= 0.0 || waves.tsunamiOrigin.z <= 0.0) return result;
+    float2 offset = xz - waves.tsunamiOrigin.xy;
+    float fade = 1.0 - smoothstep(3000.0, 4000.0, length(offset));
+    if (fade <= 0.0) return result;
+    float envelope = 0.0;
+    for (int i = 0; i < int(waves.tsunamiOrigin.z); ++i) {
+        float4 pulse = waves.tsunamis[i].pulse;
+        float2 slowness = waves.tsunamis[i].slowness.xy;
+        float q = (pulse.x - dot(offset, slowness)) / pulse.y;
+        if (q <= 0.0 || q >= 1.0) continue;
+        float amp = min(pulse.z * sqrt(sqrt(pulse.w / max(depth, 0.1))), 0.44 * depth) * 1.53960072;
+        float s, c, sine, cosine;
+        sincos(0.5 * TWO_PI * q, s, c);
+        sincos(TWO_PI * q, sine, cosine);
+        float eta = -amp * sine * s * s;
+        result.height += eta;
+        envelope += abs(eta);
+        result.slope += slowness * (amp * TWO_PI / pulse.y) * (cosine * s * s + sine * s * c);
+    }
+    float scale = fade * min(1.0, 0.44 * depth / max(envelope, 1e-6));
+    result.height *= scale;
+    result.slope *= scale;
+    return result;
+}
+
 public float waveDistanceFade(float range) { return 1.0 - smoothstep(175.0, 400.0, range); }
 
 float waterWaveFilter(float foot, float k) {
@@ -105,7 +141,10 @@ float waterWaveFilter(float foot, float k) {
 // The local depth is held constant when differentiating. Pixel filtering only affects displayed slopes and foam.
 public SurfaceWave sampleSurfaceWave(float2 xz, WaveUniforms waves, float depth, bool ocean, float foot, float fade) {
     SurfaceWave result = {};
-    if (fade <= 0.0 || depth <= 0.0) return result;
+    if (depth <= 0.0) return result;
+    SurfaceWave tsunami = {};
+    if (ocean) tsunami = sampleTsunamiSurface(xz, waves, depth);
+    if (fade <= 0.0) return tsunami;
     float t = waves.meta.x;
     float depthDamp = 0.88 * smoothstep(-0.75, 5.5, depth) + 0.12 * smoothstep(-0.85, 0.35, depth);
     float bound = 0.0;
@@ -163,6 +202,8 @@ public SurfaceWave sampleSurfaceWave(float2 xz, WaveUniforms waves, float depth,
         float whitecap = smoothstep(0.13, 0.32, crest * scale) * smoothstep(6.0, 15.0, waves.meta.z);
         result.foam = max(shore, whitecap);
     }
+    result.height += tsunami.height;
+    result.slope += tsunami.slope;
     return result;
 }
 

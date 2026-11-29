@@ -7,6 +7,7 @@
 
 namespace derivean::sim {
 struct SpherePlanet;
+struct SphereWorld;
 struct TangentAnchor;
 }
 
@@ -34,5 +35,10 @@ void stepCoastalWaves(
     const sim::SpherePlanet* planet = nullptr,
     const sim::TangentAnchor* anchor = nullptr,
     const sim::WaterFlowGrid* flow = nullptr);
+
+// Admit tsunami water at the loaded ocean boundary. Uses world calendar and wet
+// paths, with a stable rolling scan of loaded columns and no observer coordinates.
+void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::SphereWorld& sphere,
+                      const sim::TangentAnchor& anchor, double calendarSeconds);
 
 } // namespace derivean
