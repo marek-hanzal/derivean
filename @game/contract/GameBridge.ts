@@ -328,7 +328,7 @@ export interface Frame {
   target: { voxel: Point; material: number } | null;
   chunks: ChunkMesh[];
   waterMeshes: ChunkMesh[];
-  water: { initial: number; bulk: number; airborne: number; escaped: number; infiltrated?: number; evaporated?: number };
+  water: { initial: number; bulk: number; airborne: number; escaped: number; infiltrated?: number; evaporated?: number; stashed?: number };
   waterDepth: number | null;
   // x, y, z in metres from particleOrigin, cube size in metres, particle kind (water, sand, foam).
   particles: Float32Array;

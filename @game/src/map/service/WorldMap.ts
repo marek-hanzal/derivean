@@ -1,4 +1,4 @@
-// Cohesive 3D planet globe base & map inspector (~643 lines): owns orbital camera state, pointer drag/zoom,
+// Cohesive 3D planet globe base & map inspector (~570 lines): owns orbital camera state, pointer drag/zoom,
 // single-click S² teleport, clean menu preview vs full 7-lens terrain/weather inspector, fixed-height telemetry
 // readout, central geodesic scale bar, and WebGPU globe surface lifecycle. Mode transitions are owned by index.ts.
 /// <reference types="@webgpu/types" />

@@ -1,4 +1,5 @@
 #include "game/type/Game.hpp"
+#include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "Expect.hpp"
 
@@ -190,24 +191,51 @@ void testPolarTransportAndEditPersistence() {
     setVoxel(game.world, solidCell, Material::Air);
     setVoxel(game.world, airCell, Material::Basalt);
     markTerrainChanged(game, std::array{solidCell, airCell});
-    // Also seed a small water pocket and verify its WaterBudget survives recenter/teleport.
+    // Also seed a small water pocket and a 2x2x2 debris boulder and verify exact round-trip survival.
     const Cell waterCell = cellAt({feet[0] - 1.5, *ready.ground + 1.0, feet[2]});
     seedWater(game.water, game.world, {waterCell, waterCell + Cell{1, 1, 1}}, WaterUnits);
     const uint64_t waterInitialBefore = game.water.budget.initial;
     expect(waterInitialBefore == uint64_t(WaterUnits), "Seeded water initial budget recorded");
 
-    // 1. Teleport to the antipode and confirm journal & water budget were NOT wiped.
+    const Cell debrisMin = cellAt({feet[0] + 3.0, *ready.ground + 4.0, feet[2]});
+    VoxelPiece testPiece{Voxels({debrisMin, debrisMin + Cell{2, 2, 2}}), 20.0f, 0.7f};
+    for (int y = debrisMin.y; y < debrisMin.y + 2; ++y)
+        for (int z = debrisMin.z; z < debrisMin.z + 2; ++z)
+            for (int x = debrisMin.x; x < debrisMin.x + 2; ++x)
+                testPiece.voxels[{x, y, z}] = Material::Basalt;
+    Frame spawnFrame{};
+    spawnDebrisPiece(game, spawnFrame, testPiece);
+    expect(game.bodies.size() == 1, "Test debris boulder spawned");
+    const Position debrisPosBefore = game.physics.pose(game.bodies[0].id).position;
+
+    // 1. Teleport to the antipode and confirm journal, stashed water accounting & zero fake debris loss.
     Command toAntipode = idleCommand();
     toAntipode.teleportSphere = sim::Vec3{-originUp.x, -originUp.y, -originUp.z};
     advance(game, toAntipode);
     expect(!game.edits.log.empty(), "Edit journal must survive antipodal teleportSphere");
-    expect(game.water.budget.initial == waterInitialBefore, "Water budget must survive antipodal teleportSphere");
-    expect(game.debrisEscapedKg == 0.0, "Teleport stashing must not inflate debrisEscapedKg");
+    expect(game.water.budget.initial == waterInitialBefore, "Water budget initial must survive antipodal teleportSphere");
+    uint64_t awayBricks = 0;
+    forEachWater(game.water, [&](Cell, int amt) { awayBricks += uint64_t(amt); });
+    expect(awayBricks == game.water.budget.bulk && game.water.budget.bulk == 0 && game.water.budget.stashed == uint64_t(WaterUnits),
+           "While away at antipode, active bulk == bricks == 0 and stashed accounts for distant water");
+    expect(game.bodies.empty() && game.stashedDebris.size() == 1 && game.debrisEscapedKg == 0.0,
+           "Teleport stashing must preserve debris in ECEF without inflating debrisEscapedKg");
 
-    // 2. Teleport back to originUp, stream chunks back in, and verify dug Air + placed Basalt persist!
+    // 2. Teleport back to originUp, stream chunks back in, and verify dug Air, placed Basalt, water & debris position!
     Command backHome = idleCommand();
     backHome.teleportSphere = originUp;
     advance(game, backHome);
+    expect(game.bodies.size() == 1, "Stashed debris must restore upon returning to original anchor");
+    const Position debrisPosAfter = game.physics.pose(game.bodies[0].id).position;
+    const double debrisShift = std::hypot(
+        debrisPosAfter[0] - debrisPosBefore[0],
+        debrisPosAfter[1] - debrisPosBefore[1],
+        debrisPosAfter[2] - debrisPosBefore[2]);
+    expect(debrisShift < 0.01, "Restored debris must return to exact bounds.min origin (zero -half shift)");
+    uint64_t homeBricks = 0;
+    forEachWater(game.water, [&](Cell, int amt) { homeBricks += uint64_t(amt); });
+    expect(homeBricks == game.water.budget.bulk && game.water.budget.bulk == uint64_t(WaterUnits) && game.water.budget.stashed == 0,
+           "Returning home restores exact water bulk == bricks and drains stashed to 0");
     streamUntilReady();
     expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
     expect(materialAt(game.world, airCell) == Material::Basalt, "Placed voxel must remain Basalt after teleport away and back");

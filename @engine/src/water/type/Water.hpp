@@ -38,7 +38,7 @@ struct WaterEnvironment {
 };
 
 struct WaterBudget {
-    uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{}, oceanInflow{}, rainInflow{};
+    uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{}, oceanInflow{}, rainInflow{}, stashed{};
 };
 
 // The water of one tile's cells, and which of them are awake. A cell that dries keeps its wake until
@@ -79,7 +79,7 @@ void forEachWater(const WaterState& state, Visit&& visit) {
     }
 }
 void seedWater(WaterState& state, const VoxelWorld& world, Bounds area, int fill = WaterUnits);
-void restoreWater(WaterState& state, Cell point, int amount);
+int restoreWater(WaterState& state, Cell point, int amount);
 void wakeWater(WaterState& state, Cell point);
 void wakeWater(WaterState& state, std::span<const Cell> changed);
 bool displaceWater(WaterState& state, const VoxelWorld& world, Cell point);

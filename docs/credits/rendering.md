@@ -125,3 +125,8 @@ Schneider, A., Vos, N. (2015). *The Real-Time Volumetric Cloudscapes of Horizon:
 Hillaire, S. (2016). *Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite*. ACM SIGGRAPH 2016.
 - **Model:** 3-band WMO Earth-curved spherical volumetric cloud march with 4-octave Oz multi-scattering, Schneider Beer–Powder dark-edge sculpting, dual-lobe Mie silver-lining phase function, altitude-dependent twilight/Earth-shadow solar transmittance, moonlit silver linings, polar aurora underglow, single-band local shadow + 2D upper-band cast shadow, and IGN temporal reprojection.
 - **Used in:** `@game/src/clouds/fn/marchNode.ts`, `@game/src/clouds/constant/density.ts`, `@game/src/clouds/service/CloudPass.ts`, `@game/src/clouds/service/CloudShadow.ts`.
+
+### Möller and Trumbore 1997: ray-triangle intersection
+Möller, T., Trumbore, B. (1997). Fast, minimum storage ray-triangle intersection. *Journal of Graphics Tools* 2(1), 21–28. doi:10.1080/10867651.1997.10487468
+- **Model:** direct barycentric ray-triangle intersection against the displaced 3D globe icosahedral relief mesh for exact picking and screen-to-globe cursor/teleport alignment.
+- **Used in:** `@game/src/map/fn/globeLookup.ts` (DREV-033).

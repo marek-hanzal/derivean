@@ -59,7 +59,8 @@ struct FullVert {
   let gz = dot(j, vec3f(-0.8676661490, -0.1980763734,  0.4559837762));
   let glon = atan2(gy, gx);
   let mwU = fract(0.5 - glon / 6.28318530718);
-  let mwV = 0.5 - asin(clamp(gz, -1.0, 1.0)) / 3.14159265359;
+  // Three.js uploads the shared Milky Way with flipY = true (North Galactic Pole at v = 1.0, matching radiance.ts; DREV-023).
+  let mwV = 0.5 + asin(clamp(gz, -1.0, 1.0)) / 3.14159265359;
   // mwTex is bound as rgba8unorm-srgb (shared directly with Three.js sky dome), so hardware decodes sRGB -> linear (DREV-023).
   let mwLin = max(textureSampleLevel(mwTex, mwSamp, vec2f(mwU, mwV), 0.0).rgb, vec3f(0.0)) * 0.36;
 

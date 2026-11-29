@@ -77,8 +77,14 @@ export function createCubeScene(canvas: HTMLCanvasElement, failed: (error: unkno
     milkyWayTexture() {
       if (backend !== "WebGPU") return undefined;
       const mw = getMilkyWayTexture().texture;
-      const entry = (renderer.backend as unknown as { get?: (t: Texture) => { texture?: GPUTexture } }).get?.(mw);
-      const tex = entry?.texture;
+      const getGpu = () => (renderer.backend as unknown as { get?: (t: Texture) => { texture?: GPUTexture } }).get?.(mw)?.texture;
+      let tex = getGpu();
+      const img = mw.image as { naturalWidth?: number } | undefined;
+      if ((!tex || tex.width <= 1) && img && (img.naturalWidth ?? 0) > 1) {
+        // Upload the shared 8K Milky Way on demand even while the 3D scene is covered by the startup Menu globe (DREV-023).
+        renderer.initTexture(mw);
+        tex = getGpu();
+      }
       return tex && tex.width > 1 ? tex : undefined;
     },
     load(world: WorldInfo) {

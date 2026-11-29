@@ -1,3 +1,4 @@
+// Cohesive 3D globe icosahedral mesh lookup, displaced-relief Möller–Trumbore ray picker & climate belt classifier (~272 lines).
 import type { Point, SphereWorldInfo } from "../../../contract/GameBridge";
 import type { Extent, GlobeCellSample, GlobeView } from "../type/GlobeView";
 import { globeReliefRadius, normalizePoint, raySphereHit, screenRay } from "./globeMath";

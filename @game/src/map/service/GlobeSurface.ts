@@ -198,7 +198,7 @@ export function createGlobeSurface(
         format: "rgba8unorm-srgb",
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
       });
-      device.queue.copyExternalImageToTexture({ source: img }, { texture: nextTex }, [img.naturalWidth, img.naturalHeight]);
+      device.queue.copyExternalImageToTexture({ source: img, flipY: true }, { texture: nextTex }, [img.naturalWidth, img.naturalHeight]);
       mwOwned?.destroy();
       mwOwned = nextTex;
       mwBound = nextTex;

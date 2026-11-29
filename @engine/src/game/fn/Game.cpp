@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~482 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~497 lines).
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -152,8 +152,10 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
         projectEditIntoLocal(game, cellAt({local.x, local.y, local.z}), edit.material);
     }
 
-    // 2. Stash active local water cells & parcels in ECEF, preserve WaterBudget, and restore nearby water.
-    const WaterBudget savedWaterBudget = game.water.budget;
+    // 2. Stash active local water cells & parcels in ECEF, account them in WaterBudget::stashed so active
+    //    `bulk` / `airborne` always match active bricks / parcels exactly, and restore nearby water (DREV-012).
+    WaterBudget savedWaterBudget = game.water.budget;
+    uint64_t stashedNow = 0;
     forEachWater(game.water, [&](Cell point, int amount) {
         const sim::Vec3 ecef = sim::localToEcef(
             prevAnchor,
@@ -161,6 +163,7 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
             (point.y + 0.5) * double(VoxelSize),
             (point.z + 0.5) * double(VoxelSize));
         game.stashedWater.push_back({ecef, amount});
+        stashedNow += uint64_t(amount);
     });
     for (const WaterParcel& p : game.water.parcels) {
         game.stashedParcels.push_back({
@@ -168,22 +171,30 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
             sim::localVectorToEcef(prevAnchor, {p.velocity[0], p.velocity[1], p.velocity[2]}),
             p.amount,
         });
+        stashedNow += uint64_t(p.amount);
     }
+    savedWaterBudget.stashed += stashedNow;
+    savedWaterBudget.bulk = 0;
+    savedWaterBudget.airborne = 0;
     game.water = WaterState{};
     game.water.budget = savedWaterBudget;
     game.lastWaterProjection = 0;
     game.lastCoastalTick = 0;
-    std::erase_if(game.stashedWater, [&](const StashedWaterCell& w) {
+    std::erase_if(game.stashedWater, [&](StashedWaterCell& w) {
         if (!withinLocalProjection(nextAnchor, w.ecef)) return false;
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, w.ecef);
-        restoreWater(game.water, cellAt({local.x, local.y, local.z}), w.amount);
-        return true;
+        const int placed = restoreWater(game.water, cellAt({local.x, local.y, local.z}), w.amount);
+        game.water.budget.stashed -= uint64_t(placed);
+        w.amount -= placed;
+        return w.amount <= 0;
     });
     std::erase_if(game.stashedParcels, [&](const StashedWaterParcel& p) {
         if (!withinLocalProjection(nextAnchor, p.ecefPos)) return false;
         const sim::Vec3 lp = sim::ecefToLocal(nextAnchor, p.ecefPos);
         const sim::Vec3 lv = sim::ecefVectorToLocal(nextAnchor, p.ecefVel);
         game.water.parcels.push_back({{lp.x, lp.y, lp.z}, {lv.x, lv.y, lv.z}, p.amount});
+        game.water.budget.airborne += uint64_t(p.amount);
+        game.water.budget.stashed -= uint64_t(p.amount);
         return true;
     });
 
@@ -240,8 +251,12 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, d.ecefPos);
         VoxelPiece shifted = d.piece;
         const Bounds b = shifted.voxels.bounds;
-        const Cell half{(b.max.x - b.min.x) / 2, (b.max.y - b.min.y) / 2, (b.max.z - b.min.z) / 2};
-        const Cell targetMin = cellAt({local.x, local.y, local.z}) - half;
+        // JoltRuntime::pose(id).position is the body's bounds.min origin (not center), so restore bounds.min directly (DREV-012).
+        const Cell targetMin{
+            int(std::llround(local.x / double(VoxelSize))),
+            int(std::llround(local.y / double(VoxelSize))),
+            int(std::llround(local.z / double(VoxelSize))),
+        };
         shifted.voxels.bounds = {targetMin, targetMin + (b.max - b.min)};
         spawnDebrisPiece(game, frame, shifted);
         return true;

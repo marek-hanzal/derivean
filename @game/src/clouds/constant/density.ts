@@ -1,3 +1,4 @@
+// Cohesive shared WGSL cloud density reconstruction, manual float32 band filtering & wall-cloud deformation (~286 lines).
 import { BroadRepeat, DetailRepeat, SmallRepeats, StreakStretch } from "./repeats";
 
 // Shares of the sky the cover levels are tabulated for (noiseVolumes).

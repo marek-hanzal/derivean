@@ -335,6 +335,7 @@ Napi::Object renderFrame(Napi::Env env, const Frame& frame) {
     water["escaped"] = double(frame.water.escaped);
     water["infiltrated"] = double(frame.water.infiltrated);
     water["evaporated"] = double(frame.water.evaporated);
+    water["stashed"] = double(frame.water.stashed);
     output["water"] = water;
     output["waterDepth"] = optional(env, frame.waterDepth);
     return natural(env, frame, output);
