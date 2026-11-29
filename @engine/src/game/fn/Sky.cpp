@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~713 lines):
+// Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~728 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -8,7 +8,7 @@
 #include "astronomy/fn/Place.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/Impacts.hpp"
+#include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
 
@@ -589,13 +589,27 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.geodynamics.nearestQuakeMw = shake.nearestMw;
     frame.geodynamics.nearestQuakeKm = shake.nearestKm;
 
-    const sim::ImpactLocalEffect impFx = sim::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds);
+    // Pass ECEF wind vector directly so downwind impact dust plume advection stays invariant across polar anchor rotations.
+    const sim::ImpactLocalEffect impFx = sim::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds, sample.wind);
     frame.geodynamics.impactFlash = impFx.flashIntensity;
     if (impFx.flashIntensity > 0.005) {
         frame.geodynamics.impactDir = toPos(sim::ecefVectorToLocal(game.anchor, impFx.flashDirEcef));
     }
     frame.geodynamics.impactBlastPa = impFx.blastOverpressurePa;
+    frame.geodynamics.impactThermalWm2 = impFx.thermalFluxWm2;
+    frame.geodynamics.impactTempRiseK = impFx.thermalTempRiseK;
+    frame.geodynamics.impactDustKgM3 = impFx.dustPlumeKgM3;
     frame.geodynamics.shakeIntensity = std::max(frame.geodynamics.shakeIntensity, impFx.shakeIntensity);
+    if (impFx.thermalTempRiseK > 0.0) {
+        frame.weather.temperature += impFx.thermalTempRiseK;
+    }
+    if (impFx.dustPlumeKgM3 > 0.0) {
+        frame.sphere.dust += impFx.dustPlumeKgM3;
+        const double impDust01 = std::clamp(impFx.dustPlumeKgM3 / 1.5e-5, 0.0, 1.0);
+        sf.dustStorm = std::clamp(std::max(sf.dustStorm, impDust01), 0.0, 1.0);
+        game.lastStorm = sf;
+        frame.storm = sf;
+    }
     if (!game.emittedImpactBooms.empty()) {
         std::erase_if(game.emittedImpactBooms, [&](uint64_t id) {
             return std::none_of(sw.activeImpacts.begin(), sw.activeImpacts.end(),

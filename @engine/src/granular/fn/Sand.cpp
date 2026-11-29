@@ -72,9 +72,16 @@ void scatterSand(SandState& sand, std::span<const Cell> cells, Material material
     for (Cell point : cells) sand.grains.push_back({cellCenter(point), {}, material});
 }
 
+void launchSandGrain(SandState& sand, Position position, Position velocity, Material material) {
+    sand.grains.push_back({position, velocity, material});
+}
+
 size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt, std::vector<Cell>& landed,
-              const JoltRuntime* physics, double lowestMoving) {
+              const JoltRuntime* physics, double lowestMoving, Position wind) {
     const size_t first = landed.size();
+    const bool hasWind = std::abs(wind[0]) > 1e-4 || std::abs(wind[2]) > 1e-4;
+    // Aerodynamic drag timescale for airborne granular ejecta/sand particles (~2.2 s relaxation toward wind).
+    const double windDrag = hasWind ? (1.0 - std::exp(-0.45 * dt)) : 0.0;
     std::erase_if(sand.grains, [&](SandGrain& grain) {
         // A grain whose own ground is not loaded waits where it is; working it free of that
         // unknown would move it by what happens to be loaded.
@@ -82,6 +89,10 @@ size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt
         const auto clear = recoverGrain(world, grain);
         if (!clear) return false;
         const Position from = *clear;
+        if (hasWind && !hasBearing(world, cellAt(from))) {
+            grain.velocity[0] += (wind[0] - grain.velocity[0]) * windDrag;
+            grain.velocity[2] += (wind[2] - grain.velocity[2]) * windDrag;
+        }
         Position to = from;
         for (int axis = 0; axis < 3; ++axis) to[axis] += grain.velocity[axis] * dt;
         to[1] -= 0.5 * Gravity * dt * dt;

@@ -115,6 +115,8 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     const double nearCraterKm = findNum(record, "Impacts / Nearest crater km").value_or(1e9);
     const double nearCraterDiamKm = findNum(record, "Impacts / Nearest crater diam km").value_or(0.0);
     const double nearCraterAgeMyr = findNum(record, "Impacts / Nearest crater age Myr").value_or(0.0);
+    const double nearCraterAngle = findNum(record, "Impacts / Nearest crater angle deg").value_or(45.0);
+    const double nearCraterEll = findNum(record, "Impacts / Nearest crater ellipticity").value_or(1.0);
     const bool insideCrater = findNum(record, "Impacts / Inside crater").value_or(0.0) > 0.5;
 
     const double solar = findNum(record, "Solar irradiance W/m²").value_or(0.0);
@@ -138,11 +140,16 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
         std::snprintf(geoBuf, sizeof(geoBuf), "Seismic: calm · Volcanic: calm");
     }
 
-    char craterBuf[128];
+    char craterBuf[160];
     if (nCraters > 0 && nearCraterKm < 1e8) {
         if (insideCrater) {
-            std::snprintf(craterBuf, sizeof(craterBuf), "Crater: INSIDE D%.1f km (%.0f Myr · %d on planet)<br/>",
-                          nearCraterDiamKm, nearCraterAgeMyr, nCraters);
+            if (nearCraterEll > 1.05) {
+                std::snprintf(craterBuf, sizeof(craterBuf), "Crater: INSIDE D%.1f km oblique %.0f° a/b=%.1f (%.0f Myr · %d)<br/>",
+                              nearCraterDiamKm, nearCraterAngle, nearCraterEll, nearCraterAgeMyr, nCraters);
+            } else {
+                std::snprintf(craterBuf, sizeof(craterBuf), "Crater: INSIDE D%.1f km (%.0f Myr · %d on planet)<br/>",
+                              nearCraterDiamKm, nearCraterAgeMyr, nCraters);
+            }
         } else {
             std::snprintf(craterBuf, sizeof(craterBuf), "Craters: %d · nearest D%.1f km @ %.0f km<br/>",
                           nCraters, nearCraterDiamKm, nearCraterKm);

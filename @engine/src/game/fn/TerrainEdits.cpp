@@ -50,12 +50,6 @@ void publishCollapse(Game& game, Frame& frame, std::vector<Cell>& changed, Colla
     markTerrainChanged(game, changed);
 }
 
-void resolveTerrainRemovals(Game& game, Frame& frame, std::vector<Cell>& changed, size_t firstRemoval) {
-    const size_t firstCollapse = changed.size();
-    auto detached = collapse(game.world, changed, &game.supportQueue, firstRemoval);
-    publishCollapse(game, frame, changed, std::move(detached), firstCollapse);
-}
-
 // Physical brittle-ductile digging limit: rock deeper than `digFloor` below local ground cannot be dug.
 bool belowDigFloor(const Game& game, Cell point) {
     const double lx = (point.x + 0.5) * double(VoxelSize);
@@ -105,6 +99,12 @@ void place(Game& game, Frame& frame, Cell point) {
 }
 
 } // namespace
+
+void resolveTerrainRemovals(Game& game, Frame& frame, std::vector<Cell>& changed, size_t firstRemoval) {
+    const size_t firstCollapse = changed.size();
+    auto detached = collapse(game.world, changed, &game.supportQueue, firstRemoval);
+    publishCollapse(game, frame, changed, std::move(detached), firstCollapse);
+}
 
 void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece) {
     // Re-anchoring existing resting debris across a floating-origin recenter is not a new collapse impact.
@@ -172,7 +172,8 @@ bool triggerSeismicRockfall(Game& game, Frame& frame, double pgaG) {
 }
 
 void advanceTerrainGrains(Game& game, Frame& frame, double dt, double lowestMoving) {
-    const size_t firstRemoval = stepSand(game.sand, game.world, game.water, dt, game.landed, &game.physics, lowestMoving);
+    const Position wind{game.windX, 0.0, game.windZ};
+    const size_t firstRemoval = stepSand(game.sand, game.world, game.water, dt, game.landed, &game.physics, lowestMoving, wind);
     if (firstRemoval < game.landed.size()) resolveTerrainRemovals(game, frame, game.landed, firstRemoval);
     else markTerrainChanged(game, game.landed);
     game.landed.clear();

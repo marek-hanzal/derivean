@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~604 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~616 lines).
 #include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
@@ -12,6 +12,7 @@
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
+#include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -177,7 +178,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         planet.seed, u, aboveSea, macroGrad, orogenWeight, arcWeight, cratonWeight, meanPrec, meanTemp, filterMeters,
         divergence, strainRate, felsicThick, oceanConnected,
     });
-    const ImpactRelief impRelief = evaluateImpactRelief(planet.craters, u, filterMeters, planet.seed);
+    const ImpactRelief impRelief = evaluateImpactRelief(planet.craters, u, filterMeters, planet.seed, planet.time);
     relief.offset += impRelief.offset;
     const double impSlope = length(impRelief.grad);
     if (impSlope > 1e-4) {
@@ -186,8 +187,8 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
 
     const double ground = macroElev + relief.offset;
     const double relSea = planet.surfaceWater > 0.0 ? (ground - planet.seaLevel) : (ground + 4000.0);
-    // Full signed lapse rate so carved valleys warm naturally & match GlobeMesh 1:1.
-    const double localTemp = meanTemp - 0.0065 * relief.offset;
+    // Full signed lapse rate so carved valleys warm naturally & match GlobeMesh 1:1, plus cooling impact melt heat.
+    const double localTemp = meanTemp - 0.0065 * relief.offset + impRelief.residualHeatK;
     const double warp = sphereStrataWarp(planet.seed, u);
 
     // Slope- & source-rock-aware surface cover (Heimsath et al. 1997): hard crystalline bedrock weathers
@@ -255,9 +256,14 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         surf = (impRelief.meltSheet > 0.45)
             ? Material::Basalt
             : stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 0.5, ground, planet.seaLevel, planet.seaLevel, false, coastalCliff, meanPrec);
+    } else if (impRelief.meteoriteCore > 0.45) {
+        cover = std::min(cover, 0.35);
+        surf = impRelief.meteoriteCoreKind == ImpactorKind::Iron ? Material::IronFormation
+             : impRelief.meteoriteCoreKind == ImpactorKind::Comet ? Material::Ice
+             : Material::Peridotite;
     } else if (impRelief.meltSheet > 0.55) {
         cover = std::min(cover, 0.5);
-        surf = (relief.slope > 0.30) ? Material::Quartzite : Material::Basalt;
+        surf = impRelief.residualHeatK > 45.0 ? Material::Magma : ((relief.slope > 0.30) ? Material::Quartzite : Material::Basalt);
     } else if (impRelief.ejecta > 0.45) {
         surf = (relief.slope > 0.34) ? Material::Scree : Material::Gravel;
     } else if (oceanConnected && relSea < 4.5 && relief.slope < 0.36) {
@@ -309,7 +315,8 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
 
     return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
             orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge,
-            oceanConnected, localTemp, meanPrec, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5};
+            oceanConnected, localTemp, meanPrec, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5,
+            impRelief.residualHeatK};
 }
 
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
@@ -345,7 +352,9 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
         const auto stepEv = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+        const auto stepImp = activeImpactEvents(world.planet, world.instant.seconds);
         injectVolcanicAsh(world.air, world.planet, stepEv, 2.0 * 3600.0);
+        injectImpactEjectaDust(world.air, world.planet, stepImp, 2.0 * 3600.0);
         stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
@@ -381,7 +390,9 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
         const auto stepEv = activeGeoEvents(world.planet, world.geoSites, sub.seconds);
+        const auto stepImp = activeImpactEvents(world.planet, sub.seconds);
         injectVolcanicAsh(world.air, world.planet, stepEv, WeatherStepSeconds);
+        injectImpactEjectaDust(world.air, world.planet, stepImp, WeatherStepSeconds);
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
     world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
@@ -522,7 +533,10 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         : sphereSolidAt(world.planet, col, u, altitude);
 
     s.wind = air.wind;
-    s.temperature = air.temperature;
+    const double heatFade = col.impactHeatK > 0.0
+        ? exact::exp(-std::max(0.0, altitude - col.ground) / 35.0)
+        : 0.0;
+    s.temperature = air.temperature + col.impactHeatK * heatFade;
     s.pressure = air.pressure;
     s.seaLevelPressure = air.seaLevelPressure;
     s.humidity = air.humidity;

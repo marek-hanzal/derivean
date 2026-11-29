@@ -31,6 +31,7 @@ struct SphereTerrainColumn {
     double freshwaterLevel{-1e5}; // inland standing or channel surface elevation (m)
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
     bool marinePool{};           // inland water retained from a marine spill
+    double impactHeatK{};        // K residual surface heating from cooling impact melt sheet (Carslaw & Jaeger 1959)
 };
 
 // Height of the liquid boundary below the air, or DryWaterLevel for a dry column.
