@@ -1,5 +1,5 @@
-// Cohesive physical frame-to-acoustics interpreter & 3D multi-segment thunder scheduler (~330 lines):
-// Maps Frame telemetry (waves, rain, wind, storms, sand avalanches, enclosure & shelter) into smooth targets.
+// Cohesive physical frame-to-acoustics interpreter & 3D multi-segment thunder scheduler (~415 lines):
+// Maps Frame telemetry (waves, rain, wind, storms, sand avalanches, aurora, enclosure & shelter) into smooth targets.
 #include "scene/fn/FrameToAcoustics.hpp"
 
 #include "physics/fn/Acoustics.hpp"
@@ -27,9 +27,12 @@ AcousticSnapshot interpretFrame(const derivean::Frame& frame, const ListenerPose
     s.masterGain = (muted || paused) ? 0.0f : std::clamp(masterVolume, 0.0f, 1.5f);
     s.muted = muted || paused;
 
-    const double tempC = frame.weather.temperature;
-    const double humidity = std::clamp(frame.weather.humidity, 0.05, 1.0);
-    const double pressurePa = (frame.weather.pressure > 1000.0) ? frame.weather.pressure : 101325.0;
+    const double tempC = std::isfinite(frame.weather.temperature) ? frame.weather.temperature : 15.0;
+    const double humidity = std::clamp(std::isfinite(frame.weather.humidity) ? frame.weather.humidity : 0.5, 0.05, 1.0);
+    // Preserve genuine high-altitude stratospheric pressures (< 1000 Pa above ~37 km); only default unset <= 0 Pa.
+    const double pressurePa = (std::isfinite(frame.weather.pressure) && frame.weather.pressure > 0.0)
+        ? frame.weather.pressure
+        : 101325.0;
     const double cMs = speedOfSound(tempC, humidity);
     const double rainMmH = std::max(0.0, frame.weather.rain);
     const double windSpd = std::hypot(frame.weather.windX, frame.weather.windZ);
@@ -173,30 +176,53 @@ AcousticSnapshot interpretFrame(const derivean::Frame& frame, const ListenerPose
         s.rainCutoffHz = 18500.0f * std::pow(1250.0f / 18500.0f, shelter) * (1.0f - 0.22f * groundAbs);
     }
 
-    // 4. Wind, Kaimal (1972) boundary-layer turbulence, Selfridge (2018) Strouhal Aeolian canyon singing.
-    // Atmospheric density ratio derived from local air pressure (works identically on dry planets with seaLevel=-1e5!).
-    const double atmoDensity = std::clamp(pressurePa / 101325.0, 0.01, 2.0);
-    const float highAltWind = frame.flying
+    // 4. Wind, Kaimal (1972) boundary-layer turbulence, Selfridge (2018) Strouhal Aeolian canyon singing,
+    // aerodynamic flight/free-fall airspeed rush, and Arctic blizzard spindrift.
+    // Atmospheric density ratio derived from local air pressure (works identically on dry planets and fades to 0 in near-space!).
+    const double atmoDensity = std::clamp(pressurePa / 101325.0, 0.0, 2.0);
+    const double vx = std::isfinite(frame.playerVelocity[0]) ? frame.playerVelocity[0] : 0.0;
+    const double vy = std::isfinite(frame.playerVelocity[1]) ? frame.playerVelocity[1] : 0.0;
+    const double vz = std::isfinite(frame.playerVelocity[2]) ? frame.playerVelocity[2] : 0.0;
+    const double playerSpd = std::sqrt(vx * vx + vy * vy + vz * vz);
+    const bool airborneFast = !s.underwater && (frame.flying || (!frame.onGround && vy < -5.0));
+    const float flightRush = airborneFast
+        ? float(std::clamp((playerSpd - 9.0) / 55.0, 0.0, 1.0) * std::min(1.15, atmoDensity))
+        : 0.0f;
+    const float highAltWind = (!s.underwater && frame.flying)
         ? float(std::clamp((agl - 120.0) / 1200.0, 0.0, 0.55) * std::min(1.0, atmoDensity))
         : 0.0f;
     const float windNorm = std::clamp(float(windSpd / 24.0) * float(std::min(1.2, atmoDensity)) + highAltWind * 0.6f, 0.0f, 1.0f);
-    const float hurricane = float(std::clamp(frame.storm.hurricaneWind, 0.0, 1.0) * std::min(1.2, atmoDensity));
-    const float dust = float(std::clamp(frame.storm.dustStorm, 0.0, 1.0) * std::exp(-agl / 90.0));
+    const double rawHurr = std::isfinite(frame.storm.hurricaneWind) ? frame.storm.hurricaneWind : 0.0;
+    const double rawDust = std::isfinite(frame.storm.dustStorm) ? frame.storm.dustStorm : 0.0;
+    const float hurricane = float(std::clamp(rawHurr, 0.0, 1.0) * std::min(1.2, atmoDensity));
+    const float dust = float(std::clamp(rawDust, 0.0, 1.0) * std::exp(-agl / 90.0));
     const float windShelter = 1.0f - 0.48f * shelter;
 
-    s.procWindNorm = windNorm;
-    s.procWindMs = static_cast<float>(windSpd * atmoDensity);
+    s.procWindNorm = std::clamp(windNorm + flightRush * 0.55f, 0.0f, 1.0f);
+    s.procWindMs = static_cast<float>(windSpd * atmoDensity + double(flightRush) * 26.0);
     s.procAglMeters = static_cast<float>(std::max(2.0, agl));
     s.procHurricane01 = hurricane;
     s.procEnclosure01 = enclosure;
-    s.procWindGain = (0.34f * std::pow(windNorm, 1.2f) + 0.24f * hurricane) * (1.0f + 0.35f * highAltWind) * windShelter;
-    s.windSampleGain = 0.22f * std::clamp((windNorm - 0.06f) / 0.94f, 0.0f, 1.0f) * windShelter;
+    s.procWindGain = (0.34f * std::pow(windNorm, 1.2f) + 0.24f * hurricane) * (1.0f + 0.35f * highAltWind) * windShelter
+        + 0.30f * flightRush;
+    s.windSampleGain = std::clamp(
+        0.22f * std::clamp((windNorm - 0.06f) / 0.94f, 0.0f, 1.0f) * windShelter + 0.28f * flightRush,
+        0.0f, 0.48f);
     const float whistleDrive = std::max(
         (windNorm - (0.44f - 0.18f * enclosure)) / 0.56f,
-        std::max(hurricane * 0.9f, enclosure * windNorm * 0.72f));
-    s.windWhistleGain = 0.20f * std::clamp(whistleDrive, 0.0f, 1.0f) * windShelter;
-    s.windPitch = (0.86f + 0.30f * windNorm + 0.16f * hurricane) * (1.0f - 0.10f * enclosure);
+        std::max(hurricane * 0.9f, std::max(enclosure * windNorm * 0.72f, flightRush * 0.78f)));
+    s.windWhistleGain = 0.20f * std::clamp(whistleDrive, 0.0f, 1.0f) * (airborneFast ? 1.0f : windShelter);
+    s.windPitch = (0.86f + 0.30f * windNorm + 0.16f * hurricane + 0.34f * flightRush) * (1.0f - 0.10f * enclosure);
     s.procDustGain = dust * (0.45f + 0.55f * windNorm) * windShelter;
+
+    // Arctic snowstorm / blizzard spindrift wind (real CC0 Arctic blizzard recording).
+    const double snowMmH = std::max(0.0, frame.weather.snow);
+    if (snowMmH > 0.04) {
+        const float snowLog = float(std::clamp(std::log1p(snowMmH) / std::log1p(8.0), 0.0, 1.0));
+        s.blizzardGain = 0.34f * snowLog * (0.30f + 0.70f * windNorm) * windShelter;
+        s.blizzardPitch = 0.92f + 0.18f * windNorm;
+        s.blizzardCutoffHz = 18500.0f * std::pow(1400.0f / 18500.0f, shelter);
+    }
 
     // 5. Physically-scaled canyon reflections & stone cave reverberation:
     // Reflection round-trip time scales with actual wallDistance (2*d/c), reflection amplitude drops
@@ -216,19 +242,56 @@ AcousticSnapshot interpretFrame(const derivean::Frame& frame, const ListenerPose
     s.reverbFeedback = std::clamp((0.30f + 0.26f * caveFactor + 0.22f * openCanyon * invWallSpread) * (1.0f - 0.45f * groundAbs), 0.16f, 0.70f);
     s.reverbDamp = std::clamp(0.26f + 0.20f * shelter + 0.38f * groundAbs + airDamp, 0.20f, 0.88f);
 
-    // 6. Spatialized 3D Supercell Tornado vortex roar (Brown & Duda binaural ITD + head shadow).
-    const float torStrength = float(std::clamp(frame.storm.tornadoStrength, 0.0, 1.0));
+    // 6. Spatialized 3D Supercell Tornado "freight train" roar (Bedard 2005 vortex radius/rope-out scaling +
+    // real CC0 sub-bass StormRumble + ISO 9613-1 distance low-pass + Brown & Duda binaural ITD)
+    // AND continuous Hurricane Eyewall fury <-> eerie 360-degree distant "Eye of the Storm" surround rumble.
+    const double rawTorStr = std::isfinite(frame.storm.tornadoStrength) ? frame.storm.tornadoStrength : 0.0;
+    const float torStrength = float(std::clamp(rawTorStr, 0.0, 1.0));
     if (torStrength > 0.02f) {
         const Position tPos = frame.storm.tornadoPos;
         const double dist = std::sqrt(
             (tPos[0] - listener.eye[0]) * (tPos[0] - listener.eye[0]) +
             (tPos[1] - listener.eye[1]) * (tPos[1] - listener.eye[1]) +
             (tPos[2] - listener.eye[2]) * (tPos[2] - listener.eye[2]));
-        const double refRadius = std::clamp(frame.storm.tornadoRadius * 3.5, 60.0, 2000.0);
+        const double rawRad = std::isfinite(frame.storm.tornadoRadius) ? frame.storm.tornadoRadius : 25.0;
+        const double radiusM = std::clamp(rawRad, 8.0, 400.0);
+        const double refRadius = std::clamp(radiusM * 3.5, 60.0, 2000.0);
         const float atten = distanceGain(dist, refRadius, 9500.0);
-        const float tdBoost = 0.45f + 0.55f * float(std::clamp(frame.storm.tornadoTouchdown, 0.0, 1.0));
-        s.procTornadoGain = torStrength * tdBoost * atten * 0.72f;
+        const float td = float(std::clamp(std::isfinite(frame.storm.tornadoTouchdown) ? frame.storm.tornadoTouchdown : 0.0, 0.0, 1.0));
+        const float ropeOut = float(std::clamp(std::isfinite(frame.storm.tornadoRopeOut) ? frame.storm.tornadoRopeOut : 0.0, 0.0, 1.0));
+        const float tdBoost = 0.42f + 0.58f * td;
+        // Bedard (2005): larger funnel radius resonates deeper; thinning rope-out rises in pitch.
+        const float radiusNorm = float(std::clamp(std::log(radiusM / 12.0) / std::log(180.0 / 12.0), 0.0, 1.0));
+        s.tornadoPitch = std::clamp(1.08f - 0.34f * radiusNorm + 0.32f * ropeOut, 0.68f, 1.42f);
+        s.tornadoSampleGain = torStrength * tdBoost * atten * 0.68f;
+        s.procTornadoGain = torStrength * tdBoost * atten * 0.32f; // subtle turbulent swirl texture layered on sample
+        const float airCut = airAbsorptionCutoffHz(dist, humidity, tempC, pressurePa);
+        s.tornadoCutoffHz = std::clamp(airCut * (0.45f + 0.55f * td), 180.0f, 18500.0f);
         s.tornadoAzimuthRad = spatialAzimuthRad(listener.eye, listener.yaw, tPos);
+    }
+
+    const double rawStInt = std::isfinite(frame.storm.intensity) ? frame.storm.intensity : 0.0;
+    if (frame.storm.kind == 1 && rawStInt > 0.10) {
+        // Continuous crossfade between eyewall fury and the eerie calm Eye of the Storm (zero step discontinuities).
+        const float intRamp = float(std::clamp((rawStInt - 0.10) / 0.25, 0.0, 1.0));
+        const float wallW = std::clamp((hurricane - 0.12f) / 0.30f, 0.0f, 1.0f);
+        const double rMax = (std::isfinite(frame.storm.radiusMax) && frame.storm.radiusMax > 200.0) ? frame.storm.radiusMax : 0.0;
+        const double stDist = std::isfinite(frame.storm.distance) ? frame.storm.distance : 1e9;
+        const float eyeZone = (rMax > 200.0)
+            ? float(std::clamp((rMax * 1.25 - stDist) / (rMax * 0.30), 0.0, 1.0))
+            : 0.0f;
+        const float eyeW = eyeZone * (1.0f - wallW);
+
+        const float wallGain = 0.38f * intRamp * wallW * std::clamp(hurricane * 1.15f, 0.0f, 1.0f) * windShelter;
+        const float eyeGain = 0.28f * intRamp * eyeW * (1.0f - 0.35f * shelter);
+        s.eyewallRumbleGain = wallGain + eyeGain;
+
+        const double distToWall = (rMax > 200.0) ? std::max(250.0, rMax - stDist) : 1000.0;
+        const float eyeCut = std::clamp(airAbsorptionCutoffHz(distToWall, humidity, tempC, pressurePa), 180.0f, 750.0f);
+        const float wallCut = std::clamp(1400.0f * (1.0f - 0.50f * shelter), 260.0f, 1600.0f);
+        const float sumW = wallW + eyeW;
+        const float wallFrac = (sumW > 1e-4f) ? (wallW / sumW) : 0.0f;
+        s.eyewallCutoffHz = std::exp(std::log(eyeCut) * (1.0f - wallFrac) + std::log(wallCut) * wallFrac);
     }
 
     // 7. Granular sand avalanche cascade & Song of the Dunes (Douady et al. 2006):
@@ -243,6 +306,17 @@ AcousticSnapshot interpretFrame(const derivean::Frame& frame, const ListenerPose
             const float avalanche = float(std::clamp(std::log1p(double(frame.sandAirborne - 15)) / std::log1p(120.0), 0.0, 1.0));
             s.duneSongGain = 0.30f * avalanche * dryness * altFade * (1.0f - 0.35f * shelter);
         }
+    }
+
+    // 8. Auroral Acoustics (Laine 2016, Aalto University): faint overhead Temperature Inversion Layer
+    // electrostatic micro-crackles during intense geomagnetic aurora under calm, cold, clear night skies.
+    const double rawAurora = std::isfinite(frame.celestial.aurora.localIntensity) ? frame.celestial.aurora.localIntensity : 0.0;
+    const float auroraLocal = float(std::clamp(rawAurora, 0.0, 1.5));
+    if (auroraLocal > 0.35f && frame.sun[1] < -0.08 && !s.underwater
+        && shelter < 0.25f && tempC < 2.0 && windSpd < 7.0 && rainMmH < 0.05) {
+        const float calm = float(std::clamp(1.0 - windSpd / 7.0, 0.0, 1.0));
+        const float auroraEnv = std::clamp((auroraLocal - 0.35f) / 0.65f, 0.0f, 1.0f);
+        s.auroraCrackleGain = 0.045f * auroraEnv * calm * (1.0f - shelter * 4.0f);
     }
 
     return s;

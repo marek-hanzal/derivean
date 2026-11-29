@@ -70,7 +70,7 @@ private:
     void publishSnapshot(const AcousticSnapshot& snap) noexcept;
     const AcousticSnapshot& acquireSnapshot() noexcept;
 
-    static constexpr size_t LoopCount = 11;
+    static constexpr size_t LoopCount = 14;
     static constexpr size_t MaxOneShots = 32;
     static constexpr size_t RingCapacity = 64;
 
@@ -98,6 +98,7 @@ private:
     LiquidPhysics liquid_{};
     GranularAcoustics granular_{};
     BinauralHead oceanHead_{};
+    BinauralHead tornadoHead_{};
     CanyonReverb canyonReverb_{};
     StereoSvf surfaceFilter1_{};
     StereoSvf surfaceFilter2_{};
@@ -119,6 +120,8 @@ private:
     bool footstepRight_{false};
     SoundId lastStepClip_{SoundId::Count};
     SoundId lastImpactClip_{SoundId::Count};
+    double glacierCrackCooldown_{8.0};
+    double tornadoDebrisCooldown_{0.8};
     uint32_t rngState_{0xDEADBEEFu};
     float masterVolume_{0.85f};
     bool muted_{false};

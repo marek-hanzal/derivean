@@ -1,5 +1,5 @@
-// Cohesive standalone @audio unit test binary covering embedded Opus codec, ISO 9613-1/Maekawa/Binaural
-// acoustics, scene interpretation, 3D traveling thunder, real sample foley, and Song of the Dunes (~316 lines).
+// Cohesive standalone @audio unit test binary covering embedded Opus codec, ISO 9613-1/Maekawa/Binaural/CanyonReverb
+// acoustics, scene interpretation, 3D traveling thunder, real sample foley, dunes, and Wave 3 storm/polar physics (~468 lines).
 #include "codec/fn/OpusDecode.hpp"
 #include "dsp/type/BinauralPanner.hpp"
 #include "dsp/type/CanyonReverb.hpp"
@@ -29,9 +29,9 @@ void expect(bool cond, const char* msg) {
 
 void testOpusResourcesAndDecode() {
     using namespace derivean::audio;
-    expect(embeddedAudioCount() == SoundCount, "all 42 CC0/PD Opus assets embedded");
+    expect(embeddedAudioCount() == SoundCount, "all 47 CC0/PD Opus assets embedded");
     SampleBank bank{};
-    expect(loadEmbeddedSampleBank(bank), "all 42 embedded Opus assets decode cleanly");
+    expect(loadEmbeddedSampleBank(bank), "all 47 embedded Opus assets decode cleanly");
     expect(bank.loadedCount == SoundCount, "SampleBank loadedCount == SoundCount");
     for (size_t i = 0; i < SoundCount; ++i) {
         expect(bank.clips[i].sampleRate == 48000 && bank.clips[i].durationSec() > 0.25,
@@ -343,6 +343,111 @@ void testWave2TravelingThunderFoleyAndDunes() {
     engine.destroy();
 }
 
+void testWave3ExtremeStormsFlightAndPolar() {
+    using namespace derivean::audio;
+    const ListenerPose pose{{0.0, 2.0, 0.0}, 0.0f, 0.0f};
+
+    // 1. Bedard (2005) Tornado radius & rope-out pitch scaling + real StormRumble ISO 9613-1 distance filtering.
+    derivean::Frame wedge{};
+    wedge.eye = pose.eye;
+    wedge.weather.temperature = 24.0;
+    wedge.weather.humidity = 0.65;
+    wedge.weather.pressure = 100200.0;
+    wedge.storm.kind = 3;
+    wedge.storm.tornadoStrength = 0.95;
+    wedge.storm.tornadoPos = {240.0, 0.0, 0.0};
+    wedge.storm.tornadoRadius = 150.0;
+    wedge.storm.tornadoTouchdown = 1.0;
+    wedge.storm.tornadoRopeOut = 0.0;
+    const AcousticSnapshot wedgeSnap = interpretFrame(wedge, pose, 0.85f, false, false);
+
+    derivean::Frame rope = wedge;
+    rope.storm.tornadoRadius = 18.0;
+    rope.storm.tornadoRopeOut = 0.9;
+    const AcousticSnapshot ropeSnap = interpretFrame(rope, pose, 0.85f, false, false);
+    expect(wedgeSnap.tornadoSampleGain > 0.35f && wedgeSnap.tornadoAzimuthRad > 1.0f,
+           "nearby touchdown tornado drives binaural real StormRumble to the East");
+    expect(ropeSnap.tornadoPitch > wedgeSnap.tornadoPitch + 0.35f,
+           "Bedard (2005): thinning rope-out tornado rises in pitch vs wide wedge");
+
+    // 2. Hurricane Eyewall fury vs eerie calm Eye of the Storm (360-deg distant low-passed rumble).
+    derivean::Frame eyeFrame{};
+    eyeFrame.eye = pose.eye;
+    eyeFrame.weather.pressure = 94500.0;
+    eyeFrame.weather.windX = 2.0;
+    eyeFrame.storm.kind = 1;
+    eyeFrame.storm.intensity = 0.95;
+    eyeFrame.storm.radiusMax = 14000.0;
+    eyeFrame.storm.distance = 1200.0;
+    eyeFrame.storm.hurricaneWind = 0.05; // calm eye
+    const AcousticSnapshot eyeSnap = interpretFrame(eyeFrame, pose, 0.85f, false, false);
+    expect(eyeSnap.eyewallRumbleGain > 0.15f && eyeSnap.eyewallCutoffHz < 450.0f && eyeSnap.procWindGain < 0.06f,
+           "Eye of the Hurricane hushes local wind while keeping deep distant 360-deg eyewall rumble");
+
+    // 3. Aerodynamic flight / free-fall airspeed rush from playerVelocity (fades in stratosphere & silenced underwater).
+    derivean::Frame flight{};
+    flight.eye = {0.0, 120.0, 0.0};
+    flight.ground = 0.0;
+    flight.weather.pressure = 101325.0;
+    flight.flying = true;
+    flight.playerVelocity = {42.0, 0.0, 0.0};
+    const AcousticSnapshot flightSnap = interpretFrame(flight, {flight.eye, 0.0f, 0.0f}, 0.85f, false, false);
+    expect(flightSnap.windSampleGain > 0.15f && flightSnap.windPitch > 1.05f,
+           "fast flight generates aerodynamic airspeed rush and rising wind pitch");
+    derivean::Frame nearSpace = flight;
+    nearSpace.weather.pressure = 400.0; // > 40 km stratosphere
+    expect(interpretFrame(nearSpace, {nearSpace.eye, 0.0f, 0.0f}, 0.85f, false, false).windSampleGain < 0.01f,
+           "upper stratosphere (< 1000 Pa) stays realistically thin instead of snapping back to sea-level wind");
+    derivean::Frame diveFast = flight;
+    diveFast.eye = {0.0, -2.0, 0.0};
+    diveFast.waterLevel = 0.0;
+    expect(interpretFrame(diveFast, {diveFast.eye, 0.0f, 0.0f}, 0.85f, false, false).windSampleGain < 0.01f,
+           "underwater diving suppresses aerodynamic flight airspeed rush");
+
+    // 4. Arctic blizzard & Laine (2016) Auroral Acoustics (calm cold dark night vs noisy/daytime).
+    derivean::Frame polar{};
+    polar.eye = pose.eye;
+    polar.weather.temperature = -14.0;
+    polar.weather.windX = 12.0;
+    polar.weather.snow = 4.0;
+    const AcousticSnapshot blizzSnap = interpretFrame(polar, pose, 0.85f, false, false);
+    expect(blizzSnap.blizzardGain > 0.12f, "snowstorm + wind engages real CC0 Arctic blizzard bed");
+
+    derivean::Frame auroraNight{};
+    auroraNight.eye = pose.eye;
+    auroraNight.sun = {0.0, -0.35, -0.93};
+    auroraNight.weather.temperature = -12.0;
+    auroraNight.weather.windX = 1.5;
+    auroraNight.celestial.aurora.localIntensity = 0.95;
+    const AcousticSnapshot auroraSnap = interpretFrame(auroraNight, pose, 0.85f, false, false);
+    expect(auroraSnap.auroraCrackleGain > 0.01f,
+           "Laine (2016): strong aurora on calm cold dark night triggers subtle TIL crackles");
+    derivean::Frame auroraDay = auroraNight;
+    auroraDay.sun = {0.0, 0.45, -0.89};
+    expect(interpretFrame(auroraDay, pose, 0.85f, false, false).auroraCrackleGain == 0.0f,
+           "daytime suppresses auroral TIL crackles");
+
+    // 5. End-to-end headless synthesis of Tornado + Hurricane Eye + Blizzard + Aurora + Glacier Ice Cracks.
+    AudioEngine engine;
+    expect(engine.init(false), "headless Wave 3 AudioEngine init");
+    derivean::Frame glacier = auroraNight;
+    glacier.groundMaterial = derivean::Material::Ice;
+    glacier.storm = wedge.storm;
+    for (int i = 0; i < 6; ++i) engine.update(&glacier, pose, 0.2f, false);
+    std::vector<float> pcm(512 * 2, 0.0f);
+    float peak = 0.0f;
+    bool allFinite = true;
+    for (int b = 0; b < 16; ++b) {
+        engine.renderBlock(pcm.data(), 512);
+        for (float v : pcm) {
+            if (!std::isfinite(v)) allFinite = false;
+            peak = std::max(peak, std::abs(v));
+        }
+    }
+    expect(allFinite && peak > 0.02f && peak <= 1.0f, "Wave 3 extreme storm/polar DSP renders finite bounded PCM");
+    engine.destroy();
+}
+
 } // namespace
 
 int main() {
@@ -350,8 +455,9 @@ int main() {
     testIso9613MaekawaAndBinaural();
     testSceneAcousticsAndSynthesis();
     testWave2TravelingThunderFoleyAndDunes();
+    testWave3ExtremeStormsFlightAndPolar();
     if (gFailures == 0) {
-        std::printf("All DeRivean @audio physics tests PASSED (4 suites, 0 failures).\n");
+        std::printf("All DeRivean @audio physics tests PASSED (5 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d @audio test assertions FAILED.\n", gFailures);

@@ -1,3 +1,6 @@
+// Cohesive procedural aeroacoustics & noise generator (~285 lines):
+// Kellet (1999) pink noise, Kaimal (1972) 3-band boundary-layer wind turbulence, Selfridge et al. (2018)
+// Strouhal Aeolian canyon singing, binaural tornado swirl texture, and Laine (2016) auroral TIL crackles.
 #pragma once
 
 #include "dsp/type/BinauralPanner.hpp"
@@ -66,6 +69,7 @@ struct ProceduralAtmosphere {
     SvfFilter aeolian2L{}, aeolian2R{};
     SvfFilter dustBpL{}, dustBpR{};
     SvfFilter tornadoLp{}, tornadoBp{};
+    SvfFilter auroraBpL{}, auroraBpR{};
     BinauralHead tornadoHead{};
 
     // Kaimal (1972) 3-octave boundary-layer turbulence modes (macro swell, inertial -5/3, micro eddy)
@@ -74,6 +78,8 @@ struct ProceduralAtmosphere {
     float kaimalMicro{0.0f};
     float gustSweep{0.0f};
     float vortexPhase{0.0f};
+    float auroraEnvL{0.0f};
+    float auroraEnvR{0.0f};
 
     float liveGustGain{0.75f};
     float liveGustPanL{1.0f};
@@ -86,6 +92,7 @@ struct ProceduralAtmosphere {
     float curEnclosure{0.0f};
     float curDustGain{0.0f};
     float curTornadoGain{0.0f};
+    float curAuroraGain{0.0f};
 
     void init(float sampleRate) noexcept {
         windLpL.reset(); windLpR.reset();
@@ -94,6 +101,7 @@ struct ProceduralAtmosphere {
         aeolian2L.reset(); aeolian2R.reset();
         dustBpL.reset(); dustBpR.reset();
         tornadoLp.reset(); tornadoBp.reset();
+        auroraBpL.reset(); auroraBpR.reset();
         tornadoHead.reset();
 
         windLpL.set(280.0f, 0.707f, sampleRate);
@@ -108,12 +116,15 @@ struct ProceduralAtmosphere {
         dustBpR.set(2900.0f, 0.85f, sampleRate);
         tornadoLp.set(95.0f, 1.1f, sampleRate);
         tornadoBp.set(220.0f, 1.8f, sampleRate);
+        auroraBpL.set(5200.0f, 1.6f, sampleRate);
+        auroraBpR.set(6100.0f, 1.6f, sampleRate);
 
         kaimalMacro = kaimalInertial = kaimalMicro = gustSweep = 0.0f;
+        auroraEnvL = auroraEnvR = 0.0f;
         liveGustGain = 0.75f;
         liveGustPanL = liveGustPanR = 1.0f;
         curWindNorm = curWindMs = curWindGain = curHurricane = curEnclosure = 0.0f;
-        curDustGain = curTornadoGain = 0.0f;
+        curDustGain = curTornadoGain = curAuroraGain = 0.0f;
     }
 
     // Updates Kaimal (1972) turbulence cascade, Strouhal Aeolian tones, and binaural tornado orientation.
@@ -121,6 +132,14 @@ struct ProceduralAtmosphere {
                         float targetHurricane, float targetEnclosure,
                         float dust01, float tornadoGain, float tornadoAzimuthRad,
                         float blockSec, float sampleRate, float cMs) noexcept {
+        if (!std::isfinite(targetWindNorm)) targetWindNorm = 0.0f;
+        if (!std::isfinite(targetWindMs)) targetWindMs = 0.0f;
+        if (!std::isfinite(aglMeters)) aglMeters = 2.0f;
+        if (!std::isfinite(targetHurricane)) targetHurricane = 0.0f;
+        if (!std::isfinite(targetEnclosure)) targetEnclosure = 0.0f;
+        if (!std::isfinite(dust01)) dust01 = 0.0f;
+        if (!std::isfinite(tornadoGain)) tornadoGain = 0.0f;
+        if (!std::isfinite(tornadoAzimuthRad)) tornadoAzimuthRad = 0.0f;
         const float blockAlpha = 1.0f - std::exp(-blockSec / 0.55f);
         curWindNorm += (targetWindNorm - curWindNorm) * blockAlpha;
         curWindMs += (std::max(0.0f, targetWindMs) - curWindMs) * blockAlpha;
@@ -183,7 +202,7 @@ struct ProceduralAtmosphere {
 
         vortexPhase += blockSec * 2.4f;
         if (vortexPhase > 628.318f) vortexPhase -= 628.318f;
-        if (tornadoGain > 0.001f || curTornadoGain > 0.001f) {
+        if (tornadoGain > 0.001f) {
             const float vMod = 1.0f + 0.22f * std::sin(vortexPhase);
             tornadoLp.set(82.0f * vMod, 1.35f, sampleRate);
             tornadoBp.set(190.0f * vMod, 2.2f, sampleRate);
@@ -192,10 +211,18 @@ struct ProceduralAtmosphere {
     }
 
     inline void processSample(float targetWindGain, float targetDustGain, float targetTornadoGain,
-                              float envSmooth, float& outL, float& outR) noexcept {
+                              float targetAuroraGain, float envSmooth, float& outL, float& outR) noexcept {
+        if (!std::isfinite(targetWindGain)) targetWindGain = 0.0f;
+        if (!std::isfinite(targetDustGain)) targetDustGain = 0.0f;
+        if (!std::isfinite(targetTornadoGain)) targetTornadoGain = 0.0f;
+        if (!std::isfinite(targetAuroraGain)) targetAuroraGain = 0.0f;
         curWindGain += (targetWindGain - curWindGain) * envSmooth;
         curDustGain += (targetDustGain - curDustGain) * envSmooth;
         curTornadoGain += (targetTornadoGain - curTornadoGain) * envSmooth;
+        curAuroraGain += (targetAuroraGain - curAuroraGain) * envSmooth;
+        if (curWindGain < 1e-6f && targetWindGain < 1e-6f) curWindGain = 0.0f;
+        if (curDustGain < 1e-6f && targetDustGain < 1e-6f) curDustGain = 0.0f;
+        if (curAuroraGain < 1e-6f && targetAuroraGain < 1e-6f) curAuroraGain = 0.0f;
 
         if (curWindGain > 0.0005f) {
             const float pL = oscL.pink();
@@ -222,9 +249,34 @@ struct ProceduralAtmosphere {
             outR += dustBpR.bandpass(oscR.white()) * dg * 0.24f * liveGustPanR;
         }
         if (curTornadoGain > 0.0005f) {
-            const float raw = oscL.brownNoise() * 0.85f + oscR.pink() * 0.35f;
-            const float roar = tornadoLp.lowpass(raw) * 1.15f + tornadoBp.bandpass(raw) * 0.45f;
+            const float raw = oscL.brownNoise() * 0.75f + oscR.pink() * 0.30f;
+            const float roar = tornadoLp.lowpass(raw) * 0.65f + tornadoBp.bandpass(raw) * 0.35f;
             tornadoHead.processMonoAdd(roar, curTornadoGain, outL, outR);
+        } else if (targetTornadoGain <= 0.0005f && curTornadoGain > 0.0f) {
+            curTornadoGain = 0.0f;
+            tornadoHead.reset();
+            tornadoLp.reset();
+            tornadoBp.reset();
+        }
+        // Laine (2016) Auroral Acoustics: sparse, hushed high-frequency TIL electrostatic micro-crackles
+        // overhead during intense calm-night geomagnetic storms (~2-5 bursts/sec stereo, -30 dBFS whispers).
+        if (curAuroraGain > 0.0005f) {
+            const float r1 = oscL.white();
+            if (r1 > 0.99990f) auroraEnvL = 0.65f + 0.35f * std::abs(oscR.white());
+            const float r2 = oscR.white();
+            if (r2 > 0.99990f) auroraEnvR = 0.65f + 0.35f * std::abs(oscL.white());
+            if (auroraEnvL > 1e-5f) {
+                outL += auroraBpL.bandpass(r1) * auroraEnvL * curAuroraGain;
+                auroraEnvL *= 0.982f;
+            } else {
+                auroraEnvL = 0.0f;
+            }
+            if (auroraEnvR > 1e-5f) {
+                outR += auroraBpR.bandpass(r2) * auroraEnvR * curAuroraGain;
+                auroraEnvR *= 0.982f;
+            } else {
+                auroraEnvR = 0.0f;
+            }
         }
     }
 };

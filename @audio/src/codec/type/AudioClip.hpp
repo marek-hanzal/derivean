@@ -55,6 +55,11 @@ enum class SoundId : uint8_t {
     PlaceRock,
     CollapseRock01,
     CollapseRock02,
+    StormRumble,
+    Blizzard,
+    IceCrack01,
+    IceCrack02,
+    IceCrack03,
     Count,
 };
 
@@ -103,6 +108,11 @@ inline constexpr std::array<std::string_view, SoundCount> SoundResourceKeys = {
     "sfx/place_rock.opus",
     "sfx/collapse_rock_01.opus",
     "sfx/collapse_rock_02.opus",
+    "sfx/storm_rumble.opus",
+    "sfx/blizzard.opus",
+    "sfx/ice_crack_01.opus",
+    "sfx/ice_crack_02.opus",
+    "sfx/ice_crack_03.opus",
 };
 
 // Decoded 48 kHz 16-bit signed PCM clip (compact cache-friendly RAM footprint; zero audio-thread I/O).

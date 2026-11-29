@@ -132,13 +132,13 @@ void testPolarParallelTransport() {
 
 void testAudioResourcesAndCodec() {
     using namespace derivean::audio;
-    expect(embeddedAudioCount() == SoundCount, "all 42 CC0/PD Opus assets must be embedded");
+    expect(embeddedAudioCount() == SoundCount, "all 47 CC0/PD Opus assets must be embedded");
     for (size_t i = 0; i < SoundCount; ++i) {
         const auto view = getAudioResource(SoundResourceKeys[i]);
         expect(!view.empty() && view.size > 1500, SoundResourceKeys[i].data());
     }
     SampleBank bank{};
-    expect(loadEmbeddedSampleBank(bank), "all 42 embedded Opus streams decode cleanly");
+    expect(loadEmbeddedSampleBank(bank), "all 47 embedded Opus streams decode cleanly");
     expect(bank.loadedCount == SoundCount, "SampleBank loadedCount matches SoundCount");
     for (size_t i = 0; i < SoundCount; ++i) {
         const auto& clip = bank.clips[i];

@@ -47,10 +47,21 @@ struct AcousticSnapshot {
     float windSampleGain{};
     float windWhistleGain{};
     float windPitch{1.0f};
+    float blizzardGain{};
+    float blizzardPitch{1.0f};
+    float blizzardCutoffHz{18500.0f};
 
     float streamGain{};
     float underwaterGain{};
     float underwaterRainGain{}; // Nystuen (1986) 14-15 kHz underwater rainfall shimmer
+
+    // Severe storms: Bedard (2005) 3D binaural tornado roar & Hurricane Eyewall / Eye-of-the-Storm rumble
+    float tornadoSampleGain{};
+    float tornadoPitch{1.0f};
+    float tornadoCutoffHz{18500.0f};
+    float eyewallRumbleGain{};
+    float eyewallCutoffHz{1200.0f};
+    float auroraCrackleGain{}; // Laine (2016) Temperature Inversion Layer auroral micro-crackles
 
     // Dynamic organic modulation envelopes & Minnaert (1933) / van den Doel (2005) bubble rates
     float waveSurgeMod{1.0f};

@@ -1,5 +1,5 @@
 // Cohesive real-time SDL3 lock-free audio engine, triple-buffered snapshot exchange, and physical
-// storm/thunder/splash/foley scheduler (~600 lines). Kept in one owner so main-thread event scheduling
+// storm/thunder/splash/foley scheduler (~690 lines). Kept in one owner so main-thread event scheduling
 // and real-time audio-thread DSP callback invariants stay auditable side-by-side.
 #include "service/AudioEngine.hpp"
 
@@ -29,6 +29,9 @@ enum LoopSlot : size_t {
     LoopWindWhistle,
     LoopStream,
     LoopUnderwater,
+    LoopBlizzard,
+    LoopEyewall,
+    LoopTornado,
 };
 
 uint32_t nextPrng(uint32_t& s) noexcept {
@@ -59,11 +62,15 @@ bool AudioEngine::init(bool openDevice) {
     loops_[LoopWindWhistle].configure(SoundId::WindWhistle, 0.89f, 0.084f, sr);
     loops_[LoopStream].configure(SoundId::Stream, 0.29f, 0.067f, sr);
     loops_[LoopUnderwater].configure(SoundId::Underwater, 0.41f, 0.053f, sr);
+    loops_[LoopBlizzard].configure(SoundId::Blizzard, 0.33f, 0.059f, sr);
+    loops_[LoopEyewall].configure(SoundId::StormRumble, 0.13f, 0.047f, sr);
+    loops_[LoopTornado].configure(SoundId::StormRumble, 0.67f, 0.063f, sr);
 
     procAtmo_.init(sr);
     liquid_.init(sr);
     granular_.init(sr);
     oceanHead_.reset();
+    tornadoHead_.reset();
     canyonReverb_.init();
     surfaceFilter1_.set(19500.0f, 0.707f, sr);
     surfaceFilter2_.set(19500.0f, 0.707f, sr);
@@ -90,6 +97,11 @@ void AudioEngine::resetWorld() {
     lastImpulseTime_ = -1.0;
     footstepAccum_ = 0.0f;
     footstepRight_ = false;
+    lastStepClip_ = SoundId::Count;
+    lastImpactClip_ = SoundId::Count;
+    glacierCrackCooldown_ = 8.0;
+    tornadoDebrisCooldown_ = 0.8;
+    lastUnderwater_ = false;
     resetGen_.fetch_add(1u, std::memory_order_release);
     AcousticSnapshot silent{};
     silent.muted = true;
@@ -115,6 +127,7 @@ void AudioEngine::destroy() {
     surfaceFilter1_.reset();
     surfaceFilter2_.reset();
     oceanHead_.reset();
+    tornadoHead_.reset();
     canyonReverb_.reset();
     liquid_.init(float(AudioSampleRate));
     granular_.init(float(AudioSampleRate));
@@ -125,6 +138,8 @@ void AudioEngine::destroy() {
     footstepRight_ = false;
     lastStepClip_ = SoundId::Count;
     lastImpactClip_ = SoundId::Count;
+    glacierCrackCooldown_ = 8.0;
+    tornadoDebrisCooldown_ = 0.8;
     lastUnderwater_ = false;
     activeOneShotCount_.store(0, std::memory_order_relaxed);
     lastPeak_.store(0.0f, std::memory_order_relaxed);
@@ -221,9 +236,11 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
         return;
     }
 
-    lastTempC_ = frame->weather.temperature;
-    lastHumidity_ = std::clamp(frame->weather.humidity, 0.05, 1.0);
-    lastPressurePa_ = (frame->weather.pressure > 1000.0) ? frame->weather.pressure : 101325.0;
+    lastTempC_ = std::isfinite(frame->weather.temperature) ? frame->weather.temperature : 15.0;
+    lastHumidity_ = std::clamp(std::isfinite(frame->weather.humidity) ? frame->weather.humidity : 0.5, 0.05, 1.0);
+    lastPressurePa_ = (std::isfinite(frame->weather.pressure) && frame->weather.pressure > 0.0)
+        ? frame->weather.pressure
+        : 101325.0;
 
     // Discard stale local-ENU thunder positions on floating-origin recenter, globe teleport, or time jumps.
     if (frame->sphere.recentered || frame->timeJumped) {
@@ -324,7 +341,48 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
         footstepAccum_ = 0.0f;
     }
 
-    // 5. Advance delayed physical thunder arrival queue and push ready waves to the audio ring.
+    // 5. Periodic 3D glacier / frozen-lake thermal ice fractures when near glacial ice (gated by AGL).
+    const double aglM = frame->ground.has_value() ? std::max(0.0, listener.eye[1] - *frame->ground) : 1e9;
+    if (frame->groundMaterial == Material::Ice && frame->ground.has_value() && aglM < 120.0
+        && frame->weather.temperature < 2.0 && !snap.underwater) {
+        glacierCrackCooldown_ -= double(dt);
+        if (glacierCrackCooldown_ <= 0.0) {
+            glacierCrackCooldown_ = 14.0 + 20.0 * double(nextRand01(rngState_));
+            const double az = double(nextRand01(rngState_)) * 6.283185307179586;
+            const double horizDist = 18.0 + 92.0 * double(nextRand01(rngState_));
+            const Position crackPos{listener.eye[0] + std::cos(az) * horizDist, *frame->ground, listener.eye[2] + std::sin(az) * horizDist};
+            const double dist3d = std::hypot(horizDist, aglM);
+            constexpr SoundId kIceCracks[3] = {SoundId::IceCrack01, SoundId::IceCrack02, SoundId::IceCrack03};
+            OneShotCommand crack{};
+            crack.sound = kIceCracks[nextPrng(rngState_) % 3];
+            crack.gain = distanceGain(dist3d, 14.0, 160.0) * (0.42f + 0.30f * nextRand01(rngState_));
+            crack.azimuthRad = spatialAzimuthRad(listener.eye, listener.yaw, crackPos);
+            crack.pitchRatio = 0.86f + 0.24f * nextRand01(rngState_);
+            crack.cutoffHz = airAbsorptionCutoffHz(dist3d, lastHumidity_, lastTempC_, lastPressurePa_);
+            crack.speedOfSoundMs = snap.speedOfSoundMs;
+            crack.attackSec = 0.003f;
+            pushOneShot(crack);
+        }
+    }
+
+    // 6. Sporadic 3D flying-debris rock/dirt impacts around a nearby touchdown tornado funnel.
+    if (frame->storm.tornadoStrength > 0.35 && frame->storm.tornadoTouchdown > 0.45 && !snap.underwater) {
+        const Position& tPos = frame->storm.tornadoPos;
+        const double tDist = std::hypot(tPos[0] - listener.eye[0], tPos[2] - listener.eye[2]);
+        if (tDist < 340.0) {
+            tornadoDebrisCooldown_ -= double(dt);
+            if (tornadoDebrisCooldown_ <= 0.0) {
+                tornadoDebrisCooldown_ = (0.35 + 0.95 * double(nextRand01(rngState_))) / std::max(0.4, frame->storm.tornadoStrength);
+                const double ang = double(nextRand01(rngState_)) * 6.283185307179586;
+                const double rad = std::max(10.0, frame->storm.tornadoRadius * (0.7 + 1.4 * double(nextRand01(rngState_))));
+                const Position debPos{tPos[0] + std::cos(ang) * rad, tPos[1] + 2.0 + 18.0 * double(nextRand01(rngState_)), tPos[2] + std::sin(ang) * rad};
+                triggerFoley(debPos, (nextRand01(rngState_) < 0.65f) ? Material::Basalt : Material::Soil,
+                             FoleyAction::Collapse, 0.45f + 0.45f * nextRand01(rngState_));
+            }
+        }
+    }
+
+    // 7. Advance delayed physical thunder arrival queue and push ready waves to the audio ring.
     size_t writeIdx = 0;
     for (size_t i = 0; i < pendingThunders_.size(); ++i) {
         auto& pt = pendingThunders_[i];
@@ -402,15 +460,25 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
     const AcousticSnapshot& snap = acquireSnapshot();
     const float sr = float(AudioSampleRate);
 
-    // Handle world reset cleanly on the audio thread (clears lingering thunder/foley tails, reverb & bubbles).
+    // Handle world reset cleanly on the audio thread (clears lingering loops, storms, reverb, filters & bubbles).
     const uint32_t gen = resetGen_.load(std::memory_order_acquire);
     if (gen != seenResetGen_) {
         seenResetGen_ = gen;
         for (auto& v : oneShots_) v.active = false;
+        for (auto& l : loops_) {
+            l.currentGain = 0.0f;
+            l.targetGain = 0.0f;
+            l.filter.reset();
+        }
+        procAtmo_.init(sr);
         canyonReverb_.reset();
         oceanHead_.reset();
+        tornadoHead_.reset();
         liquid_.init(sr);
         granular_.init(sr);
+        surfaceFilter1_.reset();
+        surfaceFilter2_.reset();
+        smoothSurfaceCutoff_ = 19500.0f;
         OneShotCommand dropped{};
         while (popOneShot(dropped)) {}
     }
@@ -469,8 +537,21 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
     loops_[LoopWindWhistle].targetPanR = procAtmo_.liveGustPanR;
     loops_[LoopStream].targetGain = snap.streamGain;
     loops_[LoopUnderwater].targetGain = snap.underwaterGain;
+    loops_[LoopBlizzard].targetGain = snap.blizzardGain;
+    loops_[LoopBlizzard].pitchRatio = snap.blizzardPitch;
+    loops_[LoopBlizzard].cutoffHz = snap.blizzardCutoffHz;
+    loops_[LoopEyewall].targetGain = snap.eyewallRumbleGain;
+    loops_[LoopEyewall].cutoffHz = snap.eyewallCutoffHz;
+    loops_[LoopTornado].targetGain = snap.tornadoSampleGain;
+    // Hold last tornado pitch, cutoff, and binaural heading during fade-out instead of snapping to center/18.5 kHz.
+    if (snap.tornadoSampleGain > 1e-4f) {
+        loops_[LoopTornado].pitchRatio = snap.tornadoPitch;
+        loops_[LoopTornado].cutoffHz = snap.tornadoCutoffHz;
+        tornadoHead_.configure(snap.tornadoAzimuthRad, sr, 0.92f, snap.speedOfSoundMs);
+    }
 
-    // Mix ocean surf layers through Brown & Duda (1998) wide-horizon binaural head-shadow + ITD.
+    // Mix ocean surf layers through Brown & Duda (1998) wide-horizon binaural head-shadow + ITD,
+    // and real CC0 StormRumble tornado core through its own 3D binaural head-shadow + ITD.
     oceanHead_.configure(snap.oceanAzimuthRad, sr, snap.oceanBinauralWidth, snap.speedOfSoundMs);
     constexpr size_t kSubChunk = 256;
     float oceanScratch[kSubChunk * 2];
@@ -487,6 +568,17 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
             interleavedStereo[(off + i) * 2 + 0] += ol;
             interleavedStereo[(off + i) * 2 + 1] += or_;
         }
+        if (snap.tornadoSampleGain > 1e-4f || loops_[LoopTornado].currentGain > 1e-4f) {
+            std::memset(oceanScratch, 0, n * 2 * sizeof(float));
+            loops_[LoopTornado].renderAdd(bank_, oceanScratch, n, sr, envSmooth, 1.0f);
+            for (size_t i = 0; i < n; ++i) {
+                const float mono = 0.5f * (oceanScratch[i * 2 + 0] + oceanScratch[i * 2 + 1]);
+                tornadoHead_.processMonoAdd(mono, 1.0f, interleavedStereo[(off + i) * 2 + 0], interleavedStereo[(off + i) * 2 + 1]);
+            }
+        } else if (loops_[LoopTornado].currentGain > 0.0f) {
+            loops_[LoopTornado].currentGain = 0.0f;
+            tornadoHead_.reset();
+        }
     }
 
     loops_[LoopRainLight].renderAdd(bank_, interleavedStereo, frames, sr, envSmooth, snap.rainSquallMod);
@@ -495,6 +587,8 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
     loops_[LoopWaterDrops].renderAdd(bank_, interleavedStereo, frames, sr, envSmooth, 1.0f);
     loops_[LoopWindBase].renderAdd(bank_, interleavedStereo, frames, sr, envSmooth, procAtmo_.liveGustGain);
     loops_[LoopWindWhistle].renderAdd(bank_, interleavedStereo, frames, sr, envSmooth, procAtmo_.liveGustGain);
+    loops_[LoopBlizzard].renderAdd(bank_, interleavedStereo, frames, sr, envSmooth, procAtmo_.liveGustGain);
+    loops_[LoopEyewall].renderAdd(bank_, interleavedStereo, frames, sr, envSmooth, 1.0f);
     loops_[LoopStream].renderAdd(bank_, interleavedStereo, frames, sr, envSmooth, 1.0f);
 
     // Minnaert (1933) / van den Doel (2005) stochastic bubbles for streams, overhang drips & foam.
@@ -502,7 +596,8 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
 
     for (size_t i = 0; i < frames; ++i) {
         procAtmo_.processSample(snap.procWindGain, snap.procDustGain, snap.procTornadoGain,
-                                envSmooth, interleavedStereo[i * 2 + 0], interleavedStereo[i * 2 + 1]);
+                                snap.auroraCrackleGain, envSmooth,
+                                interleavedStereo[i * 2 + 0], interleavedStereo[i * 2 + 1]);
     }
 
     // Douady (2006) granular sand avalanche & Song of the Dunes.
