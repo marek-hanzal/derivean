@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/Waves.hpp"
 #include "water/type/Water.hpp"
 
@@ -25,6 +26,8 @@ void stepCoastalWaves(
     const VoxelWorld& world,
     const sim::WaveField& field,
     Position eye,
-    uint64_t& cursor);
+    uint64_t& cursor,
+    const sim::SpherePlanet* planet = nullptr,
+    const sim::TangentAnchor* anchor = nullptr);
 
 } // namespace derivean

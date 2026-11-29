@@ -1,4 +1,5 @@
 #include "water/fn/CoastalWaves.hpp"
+#include "sphere/fn/SphereQuery.hpp"
 #include "water/type/WaterTransfer.hpp"
 
 #include <algorithm>
@@ -12,7 +13,7 @@ namespace {
 constexpr int ShoreRadiusM = 20;
 constexpr int ColumnsPerTick = 96;
 constexpr size_t MaxSwashChunks = 48;
-constexpr int MaxOceanRaySteps = 256;
+constexpr int MaxOceanRaySteps = 320;
 constexpr int MaxOceanBfsRadius = 80;
 constexpr size_t MaxOceanBfsVisited = 16384;
 
@@ -42,12 +43,29 @@ SolidBoundsXZ solidChunkBoundsXZ(const VoxelWorld& world) {
 }
 
 // True only when (vx, passY, vz) has escaped past all enclosing solid walls into the open exterior sea:
-// in streamed worlds, an open-sky air column beyond `loaded` chunks; in closed worlds, air strictly outside
-// the solid terrain bounding box (so sealed dry dikes of ANY width 2 m..100 m never satisfy it; DREV-018).
-bool isOpenExteriorSea(const VoxelWorld& world, int vx, int passY, int vz, const SolidBoundsXZ& solidBounds) {
+// - Streamed worlds: reached outside the loaded horizontal streaming extent (`!loaded && !sky[col]`),
+//   evaluated BEFORE rejecting `Unloaded`, and verified against `SpherePlanet::oceanConnected` when supplied
+//   (so interior `ck.y >= sky[col]` depressions inside sealed dikes never false-positive, and gentle open
+//   beaches reaching the LoadRadius edge never false-negative; DREV-018).
+// - Closed worlds: strictly outside the solid terrain chunk bounding box.
+bool isOpenExteriorSea(const VoxelWorld& world, int vx, int passY, int vz, double baseSea,
+                       const SolidBoundsXZ& solidBounds, const sim::SpherePlanet* planet,
+                       const sim::TangentAnchor* anchor) {
     if (world.streamed) {
         const Cell ck = chunkOf({vx, passY, vz});
-        return !world.streamed->loaded.contains(ck) && materialAt(world, {vx, passY, vz}) == Material::Air;
+        const bool outsideLoadedExtent =
+            !world.streamed->loaded.contains(ck) && !world.streamed->sky.contains({ck.x, 0, ck.z});
+        if (!outsideLoadedExtent) return false;
+        if (planet && anchor) {
+            const sim::Vec3 u = sim::normalized(sim::localToEcef(
+                *anchor,
+                (double(vx) + 0.5) * double(VoxelSize),
+                double(passY) * double(VoxelSize),
+                (double(vz) + 0.5) * double(VoxelSize)));
+            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(*planet, u);
+            return col.oceanConnected && col.ground < baseSea;
+        }
+        return true;
     }
     if (!solidBounds.valid) return true;
     return vx < solidBounds.minX || vx > solidBounds.maxX || vz < solidBounds.minZ || vz > solidBounds.maxZ;
@@ -75,8 +93,10 @@ std::optional<int> coastalTop(const VoxelWorld& world, int vx, int vz, int minY,
 
 // Verifies an unobstructed hydraulic air path at `passY` connecting `start` all the way to the open exterior
 // sea (never treating an interior dry depression or arbitrary search perimeter inside a sealed dike as ocean; DREV-018).
-bool hasOceanPath(const VoxelWorld& world, Cell start, int passY, const SolidBoundsXZ& solidBounds) {
-    if (isOpenExteriorSea(world, start.x, passY, start.z, solidBounds)) return true;
+bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY,
+                  const SolidBoundsXZ& solidBounds, const sim::SpherePlanet* planet,
+                  const sim::TangentAnchor* anchor) {
+    if (isOpenExteriorSea(world, start.x, passY, start.z, baseSea, solidBounds, planet, anchor)) return true;
 
     // 1. Fast path (~< 1 us on open beaches): cast 4 cardinal rays at `passY` to see if any escapes unobstructed.
     constexpr std::array<std::pair<int, int>, 4> Dirs{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
@@ -84,8 +104,8 @@ bool hasOceanPath(const VoxelWorld& world, Cell start, int passY, const SolidBou
         for (int step = 1; step <= MaxOceanRaySteps; ++step) {
             const int vx = start.x + ox * step;
             const int vz = start.z + oz * step;
+            if (isOpenExteriorSea(world, vx, passY, vz, baseSea, solidBounds, planet, anchor)) return true;
             if (materialAt(world, {vx, passY, vz}) != Material::Air) break;
-            if (isOpenExteriorSea(world, vx, passY, vz, solidBounds)) return true;
         }
     }
 
@@ -108,9 +128,9 @@ bool hasOceanPath(const VoxelWorld& world, Cell start, int passY, const SolidBou
             const size_t vi = idxOf(nx, nz);
             if (visited[vi]) continue;
             const int vx = start.x + nx, vz = start.z + nz;
+            if (isOpenExteriorSea(world, vx, passY, vz, baseSea, solidBounds, planet, anchor)) return true;
             if (materialAt(world, {vx, passY, vz}) != Material::Air) continue;
             visited[vi] = 1;
-            if (isOpenExteriorSea(world, vx, passY, vz, solidBounds)) return true;
             queue.emplace_back(nx, nz);
         }
     }
@@ -134,7 +154,9 @@ void stepCoastalWaves(
     const VoxelWorld& world,
     const sim::WaveField& field,
     Position eye,
-    uint64_t& cursor) {
+    uint64_t& cursor,
+    const sim::SpherePlanet* planet,
+    const sim::TangentAnchor* anchor) {
     // Only operate when the world has an ocean and the player is near sea level.
     if (field.seaLevel < -50000.0) return;
     const double baseSea = field.seaLevel + field.tideHeight;
@@ -186,7 +208,7 @@ void stepCoastalWaves(
                     inBasin = inBasin || wallCount >= 2;
                 }
                 const int passY = std::max(airCell.y, int(std::floor(surfaceY / VoxelSize)));
-                if (inBasin && hasOceanPath(world, airCell, passY, solidBounds)) {
+                if (inBasin && hasOceanPath(world, airCell, baseSea, passY, solidBounds, planet, anchor)) {
                     const int targetUnits = std::clamp(int(std::round((overrun / VoxelSize) * double(WaterUnits) * 0.45)), 24, WaterUnits);
                     const int held = waterAt(water, airCell);
                     if (targetUnits > held + 16) {

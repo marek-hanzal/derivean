@@ -212,11 +212,9 @@ int main(int argc, char** argv) {
 
         std::unique_ptr<derivean::Frame> frame;
         derivean::render::CameraInput camIn{};
-        static bool wasFlying = false;
         if (game) {
-            const derivean::Command cmd = derivean::app::buildEngineCommand(input, double(dt), wasFlying);
+            const derivean::Command cmd = derivean::app::buildEngineCommand(input, double(dt), game->flying);
             frame = std::make_unique<derivean::Frame>(derivean::advance(*game, cmd));
-            wasFlying = frame->flying;
             derivean::app::syncInputBasis(input, frame->sphere);
             camIn.worldEye = frame->eye;
             camIn.yaw = input.yaw;

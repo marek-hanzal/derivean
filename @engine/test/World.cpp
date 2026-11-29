@@ -227,6 +227,63 @@ void coastalSwashAndSleepingPools() {
                "Sealed 8 m wide dry dike must receive zero swash water");
     }
 
+    // DREV-018 part A3: streamed sealed dry dike with interior depression (ck.y >= sky[col]) gets 0 swash,
+    // while an open coastal beach (closed & streamed) DOES receive real swash inflow!
+    {
+        // Streamed sealed dry dike with sky[col] == 0 at interior cells (so passY=1 lies above sky!).
+        VoxelWorld sDike;
+        sDike.streamed.emplace();
+        for (int cz = -2; cz <= 1; ++cz)
+            for (int cx = -2; cx <= 1; ++cx) {
+                sDike.streamed->sky[{cx, 0, cz}] = 0;
+                for (int cy = -1; cy <= 1; ++cy) sDike.streamed->loaded.insert({cx, cy, cz});
+            }
+        for (int z = -20; z <= 20; ++z)
+            for (int x = -20; x <= 20; ++x) {
+                const bool wall = (std::abs(x) == 20 || std::abs(z) == 20);
+                if (wall) {
+                    for (int y = -4; y <= 16; ++y) setVoxel(sDike, {x, y, z}, Material::Granite);
+                } else {
+                    setVoxel(sDike, {x, -1, z}, Material::Granite);
+                }
+            }
+        // Drop chunk {0, 0, 0} from loaded while sky[{0,0,0}] == 0 to simulate deep interior depression above sky!
+        sDike.streamed->loaded.erase({0, 0, 0});
+        WaterState sDikeWater;
+        sim::WaveField sea{};
+        sea.seaLevel = 0.14;
+        uint64_t cur = 0;
+        for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(sDikeWater, sDike, sea, {0, 1.4, 0}, cur);
+        expect(sDikeWater.budget.bulk == 0 && sDikeWater.budget.oceanInflow == 0,
+               "Streamed sealed dry dike with interior ck.y >= sky[col] must receive zero swash");
+
+        // Open coastal beach with rock pool pockets facing open sea on -X (both closed & streamed) receives swash.
+        for (bool streamedMode : {false, true}) {
+            VoxelWorld beach;
+            if (streamedMode) {
+                beach.streamed.emplace();
+                for (int cz = -1; cz <= 1; ++cz)
+                    for (int cx = -1; cx <= 1; ++cx) {
+                        beach.streamed->sky[{cx, 0, cz}] = 1;
+                        for (int cy = -1; cy <= 0; ++cy) beach.streamed->loaded.insert({cx, cy, cz});
+                    }
+            }
+            for (int z = -8; z <= 8; ++z)
+                for (int x = -8; x <= 8; ++x) {
+                    setVoxel(beach, {x, -1, z}, Material::Sand);
+                    if (x >= 2 || (x >= 0 && (z % 2 == 0))) setVoxel(beach, {x, 0, z}, Material::Granite);
+                    if (x >= 4) setVoxel(beach, {x, 1, z}, Material::Granite);
+                }
+            WaterState bWater;
+            sim::WaveField swell{};
+            swell.seaLevel = 0.14;
+            uint64_t bCur = 0;
+            for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(bWater, beach, swell, {0, 1.4, 0}, bCur);
+            expect(bWater.budget.oceanInflow > 0,
+                   streamedMode ? "Streamed open coastal beach must receive swash" : "Closed open coastal beach must receive swash");
+        }
+    }
+
     // DREV-018 part B: sleeping pools on Sand (256) and Granite (256 full cell) keep losing water without manual wake.
     for (Material floor : {Material::Sand, Material::Granite}) {
         VoxelWorld pit;

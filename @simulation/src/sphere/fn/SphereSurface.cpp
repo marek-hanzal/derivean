@@ -376,17 +376,20 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
     using HeapNode = std::pair<double, int32_t>;
     std::priority_queue<HeapNode, std::vector<HeapNode>, std::greater<HeapNode>> pq;
     std::vector<uint8_t> queued(n, 0);
+    std::vector<uint8_t> isSeed(n, 0);
     int32_t deepestCell = 0;
     for (size_t i = 0; i < n; ++i) {
         if (planet.elevation[i] < planet.elevation[size_t(deepestCell)]) deepestCell = int32_t(i);
         const double hf = planet.felsic[i] / grid.area[i];
         if (hf < 9000.0) {
             queued[i] = 1;
+            isSeed[i] = 1;
             pq.push({double(planet.elevation[i]), int32_t(i)});
         }
     }
     if (pq.empty()) {
         queued[size_t(deepestCell)] = 1;
+        isSeed[size_t(deepestCell)] = 1;
         pq.push({double(planet.elevation[size_t(deepestCell)]), deepestCell});
     }
 
@@ -491,6 +494,15 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
                 }
             }
         }
+        // Also seed any initial Priority-Flood ocean seed that landed inside [overflowStart, overflowEnd)
+        // (covers `wetEnd == 0` or disconnected oceanic seeds breaching into sub-sill basins; DREV-015).
+        for (size_t k = overflowStart; k < overflowEnd; ++k) {
+            const int32_t c = spillOrder[k].second;
+            if (isSeed[size_t(c)] && !sillVisited[size_t(c)] && double(planet.elevation[size_t(c)]) <= level + 1e-9) {
+                sillVisited[size_t(c)] = 1;
+                sillQueue.push_back(c);
+            }
+        }
 
         double remaining = overflowExcess;
         size_t sillHead = 0;
@@ -562,7 +574,8 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
                     }
                 }
                 for (int32_t c : comp) {
-                    if (double(planet.elevation[size_t(c)]) < subLevel - 1e-9) {
+                    if (double(planet.elevation[size_t(c)]) < subLevel - 1e-9
+                        && float(subLevel) > planet.freshwaterLevel[size_t(c)]) {
                         planet.freshwaterLevel[size_t(c)] = float(subLevel);
                         planet.seaOverflowMask[size_t(c)] = 1;
                     }
@@ -571,8 +584,10 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
             } else {
                 // Basin fills right up to `level` and spills over any adjacent sill crest to downstream basins.
                 for (int32_t c : comp) {
-                    planet.freshwaterLevel[size_t(c)] = float(level);
-                    planet.seaOverflowMask[size_t(c)] = 1;
+                    if (float(level) > planet.freshwaterLevel[size_t(c)]) {
+                        planet.freshwaterLevel[size_t(c)] = float(level);
+                        planet.seaOverflowMask[size_t(c)] = 1;
+                    }
                     const uint8_t deg = grid.degree[size_t(c)];
                     for (uint8_t d = 0; d < deg; ++d) {
                         const int32_t nb = grid.neighbors[size_t(c)][d];

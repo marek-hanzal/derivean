@@ -204,13 +204,14 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
         // footprint (voxel pools, ocean waves, and freshwater lakes; catches edge contacts too; DREV-051).
         const double impactSpeed = (prevBottom - bottom) / FixedStep;
         if (impactSpeed < 0.5) continue;
+        const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
+        const double energy = 0.5 * double(body.mass) * impactSpeed * impactSpeed;
+        if (energy < 20.0 || game.splashedBodies.contains(bodyKey)) continue;
         const auto [lo, hi] = game.physics.extent(body.id);
         const std::optional<SplashHit> hit = findLocalSplashHit(game, lo, hi, prevBottom, bottom, hasOcean);
         if (!hit) continue;
         const Position& pos = hit->contact;
-        const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
-        const double energy = 0.5 * double(body.mass) * impactSpeed * impactSpeed;
-        if (energy >= 20.0 && game.splashedBodies.insert(bodyKey).second) {
+        if (game.splashedBodies.insert(bodyKey).second) {
             emitWaveImpulse(game, pos, energy, sim::WaveImpulseKind::Splash);
             for (int f = 0; f < 10 && game.water.foam.size() < 384; ++f) {
                 const double ang = double(f) * 0.62831853;
@@ -232,7 +233,8 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     }
     if (hasOcean && game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
-        stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor);
+        stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
+                         &game.nature.sphere.planet, &game.anchor);
     }
     stepSand(game.sand, game.world, game.water, FixedStep, game.landed, &game.physics, lowestMoving);
     if (!game.landed.empty()) {
@@ -315,9 +317,11 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
         Cell target = cellAt({local.x, local.y, local.z});
         if (hasSolidEditAt(game.edits, target)) {
             constexpr std::array<Cell, 6> Esc{{{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}};
+            bool foundAir = false;
             for (Cell d : Esc) {
-                if (!hasSolidEditAt(game.edits, target + d)) { target = target + d; break; }
+                if (!hasSolidEditAt(game.edits, target + d)) { target = target + d; foundAir = true; break; }
             }
+            if (!foundAir) return false;
         }
         const int placed = restoreWater(game.water, target, w.amount);
         if (placed > 0) game.waterOrigEcef.try_emplace(target, w.ecef);
