@@ -91,6 +91,11 @@ Kanamori, H. (1977). The energy release in great earthquakes. *Journal of Geophy
 - **Model:** moment magnitude $M_w$ and radiated seismic energy $\log_{10} E_s = 1.5 M_w + 4.8$ (J), scaling submarine earthquake tsunami coupling energy.
 - **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`activeGeoEvents`); `@engine/src/game/fn/GameWater.cpp`.
 
+### Joyner and Boore 1981: peak ground acceleration attenuation
+Joyner, W. B., Boore, D. M. (1981). Peak horizontal acceleration and velocity from strong-motion records including records from the 1979 Imperial Valley, California, earthquake. *Bulletin of the Seismological Society of America* 71(6), 2011–2038. doi:10.1785/BSSA0710062011
+- **Model:** ground-motion prediction equation $\log_{10}(\mathrm{PGA}/g) = -1.02 + 0.249\,M_w - \log_{10} R - 0.00255\,R$ with $R = \sqrt{d^2 + 7.3^2}$ km, driving local camera shake, ground rumble, and cliff rockfall thresholds.
+- **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`seismicShakingAt`); `@engine/src/game/fn/Sky.cpp`; `@engine/src/game/fn/TerrainEdits.cpp`; `@render/src/service/WorldRenderer.cpp`.
+
 ### Wells and Coppersmith 1994: rupture length and slip
 Wells, D. L., Coppersmith, K. J. (1994). New empirical relationships among magnitude, rupture length, rupture width, rupture area, and surface displacement. *Bulletin of the Seismological Society of America* 84(4), 974–1002. doi:10.1785/BSSA0840040974
 - **Model:** rupture length, width, area and displacement against magnitude by fault type.

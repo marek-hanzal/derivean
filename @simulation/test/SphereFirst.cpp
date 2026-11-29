@@ -1150,6 +1150,29 @@ void checkGeoEventsAndAsh() {
     const GeoEventSummary sum = summarizeGeoEvents(oneEruption, sampleEruption.unitDir);
     expect(sum.activeEruptions == 1 && sum.nearestEruptionKm < 1.0 && sum.nearestEruptionVei == sampleEruption.magnitude,
            "summarizeGeoEvents reports exact count, distance, and VEI at vent", sum.nearestEruptionKm);
+
+    // 4. Joyner & Boore (1981) seismic ground-motion attenuation: strong near epicenter, weaker farther away, zero before S-wave arrival.
+    {
+        GeoEvent eq{};
+        eq.id = 0x777ULL;
+        eq.kind = GeoEventKind::Earthquake;
+        eq.unitDir = Vec3{1.0, 0.0, 0.0};
+        eq.startSeconds = 1000.0;
+        eq.durationSec = 3600.0;
+        eq.magnitude = 7.2;
+        const std::vector<GeoEvent> evs{eq};
+        const Vec3 dirNear = normalized(Vec3{1.0, 10.0 / (PlanetRadius * 0.001), 0.0});   // ~10 km away
+        const Vec3 dirMid = normalized(Vec3{1.0, 80.0 / (PlanetRadius * 0.001), 0.0});    // ~80 km away
+        const Vec3 dirFar = normalized(Vec3{0.0, 1.0, 0.0});                              // ~10,000 km away
+        const SeismicShaking preArrive = seismicShakingAt(evs, dirMid, 1005.0);           // S-wave needs ~22.9 s
+        const SeismicShaking nearShake = seismicShakingAt(evs, dirNear, 1006.0);
+        const SeismicShaking midShake = seismicShakingAt(evs, dirMid, 1026.0);
+        const SeismicShaking farShake = seismicShakingAt(evs, dirFar, 1026.0);
+        expect(preArrive.pgaG == 0.0 && farShake.pgaG == 0.0,
+               "no seismic shaking before S-wave arrival or beyond felt range", preArrive.pgaG, farShake.pgaG);
+        expect(nearShake.pgaG > 0.15 && nearShake.intensity01 > 0.5 && nearShake.pgaG > midShake.pgaG * 3.0 && midShake.pgaG > 0.01,
+               "Joyner-Boore GMPE attenuates PGA strongly with epicentral distance", nearShake.pgaG, midShake.pgaG);
+    }
     std::printf("  [GeoEvents] %d seismic (%d sub) + %d volcanic sites | 10d: %d quakes (M%.1f..%.1f), %d eruptions (VEI %.1f..%.1f) | ventDust=%.2e\n",
                 quakeSites, subQuakeSites, volcSites, seenQuakes, minMw, maxMw, seenEruptions, minVei, maxVei, ventDust);
 }

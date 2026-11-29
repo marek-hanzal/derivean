@@ -43,4 +43,13 @@ struct GeoEventSummary {
     double nearestEruptionVei{};
 };
 
+// Local seismic ground-motion estimate from Joyner & Boore (1981) GMPE attenuation.
+struct SeismicShaking {
+    double pgaG{};          // peak ground acceleration in units of g (0 when calm)
+    double intensity01{};   // normalized [0..1] perceptual shake amplitude
+    double nearestMw{};     // magnitude of dominant felt earthquake
+    double nearestKm{1e9};  // epicentral distance (km)
+    uint64_t eventId{};     // dominant felt earthquake ID (0 when calm)
+};
+
 } // namespace derivean::sim

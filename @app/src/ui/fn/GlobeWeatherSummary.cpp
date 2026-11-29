@@ -1,4 +1,4 @@
-// Cohesive live global weather atlas scanner, storm/tornado classifier, and hotspot extractor for the 3D globe map (~350 lines).
+// Cohesive live global weather & geodynamic atlas scanner, storm/quake/volcano classifier, and 3D globe pin extractor (~395 lines).
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "sphere/fn/StormSystems.hpp"
 
@@ -28,14 +28,16 @@ double unitDot(const derivean::sim::Vec3& a, const derivean::sim::Vec3& b) {
 int kindPriority(WeatherMarkerKind k) {
     switch (k) {
         case WeatherMarkerKind::Tornado:      return 0;
-        case WeatherMarkerKind::Hurricane:    return 1;
-        case WeatherMarkerKind::Supercell:    return 2;
-        case WeatherMarkerKind::Thunderstorm: return 3;
-        case WeatherMarkerKind::Cyclone:      return 4;
-        case WeatherMarkerKind::Blizzard:     return 5;
-        case WeatherMarkerKind::HeavyRain:    return 6;
+        case WeatherMarkerKind::Volcano:      return 1;
+        case WeatherMarkerKind::Earthquake:   return 2;
+        case WeatherMarkerKind::Hurricane:    return 3;
+        case WeatherMarkerKind::Supercell:    return 4;
+        case WeatherMarkerKind::Thunderstorm: return 5;
+        case WeatherMarkerKind::Cyclone:      return 6;
+        case WeatherMarkerKind::Blizzard:     return 7;
+        case WeatherMarkerKind::HeavyRain:    return 8;
     }
-    return 7;
+    return 9;
 }
 
 void pushStormMarker(GlobalWeatherDigest& out, int kindCode, const derivean::sim::Vec3& center,
@@ -153,6 +155,34 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
             }
             pushStormMarker(out, kindCode, sc.center, sc.intensity, sc.maxWind,
                             sc.radiusMax * 0.001, sc.radiusOuter * 0.001, tornPtr);
+        }
+        // 1b. Live tectonic earthquakes (EQ / TSUNAMI) & volcanic eruptions (VOLC) from SphereWorld::activeEvents.
+        for (const auto& ev : sphereWorld->activeEvents) {
+            char pbuf[48], dbuf[64];
+            WeatherMarker m{};
+            m.center = ev.unitDir;
+            m.metric = float(ev.magnitude);
+            if (ev.kind == derivean::sim::GeoEventKind::Eruption) {
+                ++out.eruptions;
+                m.kind = WeatherMarkerKind::Volcano;
+                m.category = int(std::round(ev.magnitude));
+                m.intensity = float(std::clamp((ev.magnitude - 1.5) / 4.5, 0.30, 1.0));
+                m.badge = "VOLC";
+                std::snprintf(pbuf, sizeof(pbuf), "VOLC VEI %.0f", ev.magnitude);
+                std::snprintf(dbuf, sizeof(dbuf), "Eruption · VEI %.1f", ev.magnitude);
+            } else {
+                ++out.earthquakes;
+                m.kind = WeatherMarkerKind::Earthquake;
+                m.category = ev.submarine ? 1 : 0;
+                m.intensity = float(std::clamp((ev.magnitude - 5.0) / 4.0, 0.25, 1.0));
+                m.badge = "EQ";
+                const bool tsunami = ev.submarine && ev.magnitude >= 6.8;
+                std::snprintf(pbuf, sizeof(pbuf), tsunami ? "TSUNAMI M%.1f" : "EQ M%.1f", ev.magnitude);
+                std::snprintf(dbuf, sizeof(dbuf), ev.submarine ? "M%.1f · Subsea" : "M%.1f · Fault", ev.magnitude);
+            }
+            m.pinLabel = pbuf;
+            m.detail = dbuf;
+            out.markers.push_back(std::move(m));
         }
     } else {
         for (const auto& st : wx.storms) {
@@ -293,6 +323,11 @@ const char* classifyWeatherPhenomenon(const DecodedWeatherPoint& pt,
     if (outNearestKm) *outNearestKm = bestKm;
 
     if (best) {
+        if (best->kind == WeatherMarkerKind::Volcano && bestKm < 160.0) return "Active Volcanic Eruption";
+        if (best->kind == WeatherMarkerKind::Earthquake && bestKm < 140.0) {
+            if (best->category && best->metric >= 6.8f) return "Submarine Quake / Tsunami";
+            return best->category ? "Submarine Earthquake" : "Active Earthquake";
+        }
         if (best->kind == WeatherMarkerKind::Tornado && bestKm < 55.0) return "Active Tornado";
         if (best->kind == WeatherMarkerKind::Tornado && bestKm < 220.0) return "Tornadic Supercell";
         if (best->kind == WeatherMarkerKind::Hurricane) {
@@ -322,6 +357,8 @@ const char* classifyWeatherPhenomenon(const DecodedWeatherPoint& pt,
 const char* weatherMarkerPinClass(WeatherMarkerKind kind) {
     switch (kind) {
         case WeatherMarkerKind::Tornado:      return "pin-tornado";
+        case WeatherMarkerKind::Volcano:      return "pin-volc";
+        case WeatherMarkerKind::Earthquake:   return "pin-eq";
         case WeatherMarkerKind::Hurricane:    return "pin-hurr";
         case WeatherMarkerKind::Supercell:    return "pin-supercell";
         case WeatherMarkerKind::Thunderstorm: return "pin-tstorm";
@@ -335,6 +372,8 @@ const char* weatherMarkerPinClass(WeatherMarkerKind kind) {
 const char* weatherMarkerBadgeClass(WeatherMarkerKind kind) {
     switch (kind) {
         case WeatherMarkerKind::Tornado:      return "wx-b-tornado";
+        case WeatherMarkerKind::Volcano:      return "wx-b-volc";
+        case WeatherMarkerKind::Earthquake:   return "wx-b-eq";
         case WeatherMarkerKind::Hurricane:    return "wx-b-hurr";
         case WeatherMarkerKind::Supercell:    return "wx-b-supercell";
         case WeatherMarkerKind::Thunderstorm: return "wx-b-tstorm";
@@ -347,6 +386,8 @@ const char* weatherMarkerBadgeClass(WeatherMarkerKind kind) {
 
 bool isSevereWeatherMarker(WeatherMarkerKind kind) {
     return kind == WeatherMarkerKind::Tornado
+        || kind == WeatherMarkerKind::Volcano
+        || kind == WeatherMarkerKind::Earthquake
         || kind == WeatherMarkerKind::Hurricane
         || kind == WeatherMarkerKind::Supercell
         || kind == WeatherMarkerKind::Cyclone;

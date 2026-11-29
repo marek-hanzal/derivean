@@ -11,6 +11,7 @@
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
+#include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "weather/type/LightningState.hpp"
 
@@ -511,6 +512,34 @@ void testInspectorAndEpochs() {
     ev.key.key = SDLK_8;
     handleInputEvent(in, ev, nullptr);
     expect(in.globeView.lens == 7, "pressing 8 on globe selects Ocean / Ice lens #8 (index 7)");
+
+    // Verify active Earthquake & Volcanic Eruption markers surface as severe EQ / VOLC pins on the 3D globe.
+    derivean::GlobalWeatherMap emptyWx{};
+    derivean::sim::SphereWorld mockWorld{};
+    derivean::sim::GeoEvent eq{};
+    eq.id = 1;
+    eq.kind = derivean::sim::GeoEventKind::Earthquake;
+    eq.unitDir = {1.0, 0.0, 0.0};
+    eq.magnitude = 7.6;
+    eq.submarine = true;
+    derivean::sim::GeoEvent volc{};
+    volc.id = 2;
+    volc.kind = derivean::sim::GeoEventKind::Eruption;
+    volc.unitDir = {0.0, 1.0, 0.0};
+    volc.magnitude = 4.2;
+    mockWorld.activeEvents = {eq, volc};
+    const auto digest = analyzeGlobalWeather(emptyWx, &mockWorld, 0.0);
+    expect(digest.earthquakes == 1 && digest.eruptions == 1 && digest.markers.size() == 2,
+           "analyzeGlobalWeather surfaces active Earthquake and Volcanic Eruption markers");
+    expect(digest.markers[0].kind == WeatherMarkerKind::Volcano && digest.markers[0].badge == "VOLC"
+           && isSevereWeatherMarker(digest.markers[0].kind)
+           && std::string_view(weatherMarkerPinClass(digest.markers[0].kind)) == "pin-volc",
+           "Volcano marker has VOLC badge, severe priority, and pin-volc class");
+    expect(digest.markers[1].kind == WeatherMarkerKind::Earthquake && digest.markers[1].badge == "EQ"
+           && digest.markers[1].pinLabel.find("TSUNAMI") != std::string::npos
+           && isSevereWeatherMarker(digest.markers[1].kind)
+           && std::string_view(weatherMarkerPinClass(digest.markers[1].kind)) == "pin-eq",
+           "Submarine M7.6 earthquake surfaces as TSUNAMI/EQ severe pin with pin-eq class");
 }
 
 void testDoubleSpaceFlight() {

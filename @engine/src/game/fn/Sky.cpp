@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, severe-storm & acoustic geometry projection (~605 lines):
+// Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~612 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -7,6 +7,7 @@
 #include "astronomy/fn/NightSky.hpp"
 #include "astronomy/fn/Place.hpp"
 #include "game/fn/SphereClouds.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
 
@@ -553,6 +554,13 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     game.windZ = windLocal.z;
     game.lastStorm = sf;
     frame.storm = sf;
+
+    // Live seismic ground motion (Joyner & Boore 1981 GMPE) projected for camera shake, rumble, and cliff rockfall.
+    const sim::SeismicShaking shake = sim::seismicShakingAt(sw.activeEvents, uEye, sw.instant.seconds);
+    frame.geodynamics.seismicPgaG = shake.pgaG;
+    frame.geodynamics.shakeIntensity = shake.intensity01;
+    frame.geodynamics.nearestQuakeMw = shake.nearestMw;
+    frame.geodynamics.nearestQuakeKm = shake.nearestKm;
 
     // Authoritative 3D lightning discharge emitter (consumed by @audio; available to @render).
     // Uses real-time `game.clock` delta (never floods during calendar timelapse) and places bolts in storm space.

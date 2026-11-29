@@ -159,6 +159,26 @@ void testSphereBootAndStreaming() {
         prepareWater(game, tmpFrame, seaCol);
         expect(game.emittedGeoEvents.empty(),
                "expired earthquake IDs are pruned from emittedGeoEvents cleanly");
+
+        // Nearby earthquake drives Joyner-Boore shaking in Frame::geodynamics and triggers seismic cliff rockfall.
+        sim::GeoEvent localQuake{};
+        localQuake.id = 0x5348414b4501ULL;
+        localQuake.kind = sim::GeoEventKind::Earthquake;
+        localQuake.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (8000.0 / sim::PlanetRadius));
+        localQuake.startSeconds = game.nature.sphere.instant.seconds - 6.0;
+        localQuake.durationSec = 1800.0;
+        localQuake.magnitude = 7.4;
+        game.nature.sphere.activeEvents = {localQuake};
+        Frame shakeFrame{};
+        shakeFrame.eye = game.physics.eye();
+        projectSky(game, shakeFrame, std::nullopt, false, nullptr);
+        expect(shakeFrame.geodynamics.seismicPgaG > 0.15 && shakeFrame.geodynamics.shakeIntensity > 0.5,
+               "nearby active earthquake projects strong Joyner-Boore PGA and shakeIntensity into Frame");
+        game.seismicRockfallClock = -1e9;
+        triggerSeismicRockfall(game, shakeFrame, shakeFrame.geodynamics.seismicPgaG);
+        expect(!shakeFrame.impacts.empty() && shakeFrame.impacts.back().kind == ImpactKind::Collapse,
+               "strong seismic shaking emits physical collapse/rumble impact");
+        game.nature.sphere.activeEvents.clear();
     }
     expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),
            "Calendar jump must refresh water without advancing wave playback time");

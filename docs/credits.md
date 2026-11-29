@@ -22,7 +22,7 @@ The aim is that every physical model carries its source, the model taken, where 
 
 | Domain | File | Entries |
 | --- | --- | --- |
-| Planet, tectonics and earthquakes | [credits/planet.md](credits/planet.md) | 17 |
+| Planet, tectonics and earthquakes | [credits/planet.md](credits/planet.md) | 18 |
 | Landscape and erosion | [credits/landscape.md](credits/landscape.md) | 7 |
 | Hydrology and groundwater | [credits/hydrology.md](credits/hydrology.md) | 24 |
 | Coasts, waves and river mouths | [credits/coasts.md](credits/coasts.md) | 19 |

@@ -1,4 +1,4 @@
-// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (~278 lines).
+// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (~305 lines).
 #pragma once
 
 #include "astronomy/constant/Sky.hpp"
@@ -229,6 +229,20 @@ struct StormFrame {
     double tornadoRopeOut{};    // 0..1 late-stage sinuous thinning & upward dissipation (rope-out death)
 };
 
+// Local live seismic ground motion (Joyner & Boore 1981) and nearest visible volcanic eruption plume (Mastin 2009).
+struct GeodynamicFrame {
+    double seismicPgaG{};      // peak ground acceleration in units of g
+    double shakeIntensity{};   // 0..1 normalized perceptual camera/body shake
+    double nearestQuakeMw{};
+    double nearestQuakeKm{1e9};
+    bool eruptionVisible{};    // true when an active volcanic eruption column lies within 220 km view range
+    Position eruptionPos{};    // local ENU metres of active volcanic vent base
+    double eruptionVei{};      // VEI 2..6
+    double eruptionHeightM{};  // Plinian column top height above vent (m)
+    double eruptionRadiusM{};  // umbrella/plume characteristic radius (m)
+    double eruptionAgeSec{};   // seconds since eruption onset
+};
+
 struct Frame {
     Position eye;
     std::optional<Target> target;
@@ -282,6 +296,7 @@ struct Frame {
     WaveFrame waves;
     std::optional<WaterFlowProjection> waterFlow;
     StormFrame storm;
+    GeodynamicFrame geodynamics;
     AcousticEnvironment acoustics;
     std::vector<LightningBolt> lightningBolts;
     std::vector<MaterialImpact> impacts;
