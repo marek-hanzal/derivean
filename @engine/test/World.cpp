@@ -129,6 +129,7 @@ void saturatedImpactSpreadsSideways() {
 void weakBearingFails() {
     VoxelWorld world;
     fillBox(world, {{-40, 0, -2}, {41, 1, 3}}, Material::Basalt);
+    setVoxel(world, {0, 0, 0}, Material::Bedrock);
     fillBox(world, {{-1, 6, -1}, {2, 8, 2}}, Material::Basalt);
     fillBox(world, {{0, 1, 0}, {1, 6, 1}}, Material::Leaf);
     fillBox(world, {{1, 1, 0}, {2, 6, 1}}, Material::Timber);
@@ -139,9 +140,10 @@ void weakBearingFails() {
            "A leaf cannot support the slab after its timber brace is cut");
     expect(materialAt(world, {0, 6, 0}) == Material::Air, "Detached rock remained in the terrain");
 
-    // Multi-seed cut on opposite ends of a >256-voxel closed-world slab must not fracture the slab (DREV-037).
+    // Opposite cuts in a slab with an explicit foundation must leave it attached.
     VoxelWorld slab;
     fillBox(slab, {{-40, 0, -2}, {41, 1, 3}}, Material::Basalt);
+    setVoxel(slab, {0, 0, 0}, Material::Bedrock);
     std::vector<Cell> multiCut;
     removeVoxel(slab, {-35, 0, 0});
     multiCut.push_back({-35, 0, 0});

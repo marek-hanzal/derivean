@@ -38,3 +38,21 @@ Davy, P., Lague, D. (2009). Fluvial erosion/transport equation of landscape evol
 `@simulation/src/landscape/fn/Process.hpp:50`, `@simulation/src/landscape/fn/Fluvial.cpp:50` and `@simulation/src/landscape/fn/Trunks.cpp:18` use stream-power incision with transport-length deposition and coefficients by rock (sandstone 3 × 10⁻⁶, gneiss 1 × 10⁻⁶ m^(1−2m)/yr). No paper is named for the law, the transport-length term or the coefficients ([gaps](../credits.md#gaps)).
 
 The landscapes the relief is compared with are under [reference data](reference-data.md).
+
+### Voxel support and granular relaxation
+
+Livesley, R. K. (1978). Limit analysis of structures formed from rigid blocks. *International Journal for Numerical Methods in Engineering* 12(12), 1853–1871. [DOI](https://doi.org/10.1002/nme.1620121207)
+
+- **Model:** `@engine/src/structure/fn/Collapse.cpp` uses the distinction between a verified bearing and a finite contact capacity. The voxel rule uses rigid face connectivity and columns of weak contacts, as specified in the [voxel solids contract](../simulation/voxel-solids.md).
+
+Cundall, P. A., Strack, O. D. L. (1979). A discrete numerical model for granular assemblies. *Géotechnique* 29(1), 47–65. [DOI](https://doi.org/10.1680/geot.1979.29.1.47)
+
+Matuttis, H. G., Luding, S., Herrmann, H. J. (2000). Discrete element simulations of dense packings and heaps made of spherical and non-spherical particles. *Powder Technology* 109(1–3), 278–292. [DOI](https://doi.org/10.1016/S0032-5910(99)00243-0)
+
+- **Model:** downward bearing is required for stable deposition in `@engine/src/granular/fn/Sand.cpp`. Heap relaxation and the dependence of repose on the grain material motivate the stencil in `@engine/src/granular/fn/Slope.cpp`. The voxel model does not track inter-grain forces as a discrete element solver would.
+
+Mirtich, B. (1996). Fast and accurate computation of polyhedral mass properties. *Journal of Graphics Tools* 1(2), 31–50. [DOI](https://doi.org/10.1080/10867651.1996.10487458)
+
+Rouwe, J., et al. (2026). *Jolt Physics 5.7.0*, `OffsetCenterOfMassShape` and `EOverrideMassProperties`. [Jolt documentation](https://jrouwe.github.io/JoltPhysicsDocs/5.7.0/)
+
+- **Model:** `@engine/src/physics/fn/DebrisMass.cpp` integrates the rigid-body mass moments directly over constant-density cubes. `@engine/src/physics/service/JoltRuntime.cpp` supplies those moments and offsets the shape's center of mass while retaining the geometry origin.

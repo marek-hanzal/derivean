@@ -65,17 +65,23 @@ void sandBankSettles() {
     WaterState water;
     SandState sand;
     fillBox(world, {{-72, -6, -27}, {72, 0, 35}}, Material::Basalt);
+    setVoxel(world, {0, -6, 0}, Material::Bedrock);
     fillBox(world, {{26, 0, -15}, {53, 2, -5}}, Material::Shale);
     fillBox(world, {{27, 2, -15}, {52, 8, -5}}, Material::Sand);
     std::vector<Cell> cut = carve(world, {38, 1, -6}, 5, BrushShape::Cube);
+    const auto countSand = [&] {
+        const auto terrain = sampleWorld(world, {{-72, -6, -27}, {72, 16, 35}});
+        return std::count(terrain.cells.begin(), terrain.cells.end(), Material::Sand);
+    };
+    const auto initial = countSand();
     releaseSand(sand, world, cut);
     for (const auto& [cell, material] : collapse(world, cut).loose) scatterSand(sand, std::span<const Cell>(&cell, 1), material);
     const uint64_t released = sand.grains.size() + sand.deposited;
     expect(released > 100, "Undercutting a sand bank should release it");
     std::vector<Cell> landed;
     for (int step = 0; step < 960; ++step) stepSand(sand, world, water, 1.0 / 120.0, landed);
-    expect(sand.grains.empty() && sand.escaped == 0 && sand.deposited == released, "Released sand must come to rest, every grain of it");
-    expect(landed.size() == released, "Every settled grain must be reported as changed ground");
+    expect(sand.grains.empty() && sand.escaped == 0 && countSand() == initial, "Released sand must come to rest, every grain of it");
+    expect(landed.size() >= released, "Settling and renewed slumping report changed ground");
     for (const auto& [key, chunk] : world.chunks) {
         expect(chunk.occupied > 0, "An emptied chunk survived");
         for (const TerrainTile& tile : chunk.tiles)

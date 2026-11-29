@@ -1,4 +1,4 @@
-// Cohesive spherical engine integration scenarios for boot, streaming, water and frame reanchoring (~300 lines).
+// Cohesive spherical engine boot, streaming, terrain, water and frame reanchoring scenarios (~340 lines).
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
@@ -129,6 +129,45 @@ void testSphereBootAndStreaming() {
     expect(future.instant.epoch == sim::J2000, "5 Gyr world Instant.epoch must remain J2000");
     expect(future.instant.age == 5.0e9, "5 Gyr world Instant.age must preserve 5.0e9");
     expect(sim::normalized(future.sky.sun).z > 0.35, "5 Gyr world mid-year Sun must illuminate North Pole (not inverted)");
+
+    // Put the fixture away from the camera and test the actual Game::advance retry after arrival.
+    const Cell chunk{1000, 1000, 1000};
+    const Cell missing = chunk + Cell{1, 0, 0};
+    const Cell seed = chunkBounds(chunk).min + Cell{ChunkSide - 1, 10, 10};
+    const Cell brace = seed - Cell{1, 0, 0};
+    game.world.streamed->loaded.insert(chunk);
+    setVoxel(game.world, brace - Cell{1, 0, 0}, Material::Bedrock);
+    setVoxel(game.world, brace, Material::Basalt);
+    setVoxel(game.world, seed, Material::Basalt);
+    auto cut = carve(game.world, brace, 1, BrushShape::Cube);
+    expect(collapse(game.world, cut, &game.supportQueue).pieces.empty() && game.supportQueue.waiting.contains(seed),
+           "A cut that reaches an unknown chunk awaits a support decision");
+    markTerrainChanged(game, cut);
+    loadChunk(game.world, ChunkVoxels{.key = missing});
+    Command paused{};
+    const Frame byArrival = advance(game, paused);
+    expect(materialAt(game.world, seed) == Material::Air && byArrival.spawned.size() == 1 && !game.supportQueue.waiting.contains(seed),
+           "Game publishes a newly unsupported body on chunk arrival without another edit");
+
+    const Cell origin = chunkBounds(chunk).min + Cell{10, 10, 10};
+    const Cell sandSupport = origin + Cell{0, 4, 0}, rock = origin + Cell{0, 5, 0};
+    setVoxel(game.world, origin + Cell{0, 3, 0}, Material::Bedrock);
+    setVoxel(game.world, sandSupport, Material::Till);
+    setVoxel(game.world, rock, Material::Basalt);
+    for (const Cell side : {Cell{-1, 4, 0}, Cell{0, 4, -1}, Cell{0, 4, 1}})
+        setVoxel(game.world, origin + side, Material::Bedrock);
+    for (const Cell floor : {Cell{1, 2, 0}, Cell{2, 1, 0}, Cell{3, 3, 0}, Cell{4, 3, 0}})
+        setVoxel(game.world, origin + floor, Material::Bedrock);
+    // The new deposit is retained by the mouth of the chute while it shortens the Till's slope ray.
+    setVoxel(game.world, origin + Cell{3, 4, -1}, Material::Bedrock);
+    setVoxel(game.world, origin + Cell{3, 4, 1}, Material::Bedrock);
+    const Cell receiver = origin + Cell{3, 4, 0};
+    game.sand.grains.push_back({cellCenter(receiver), {0.0, -1.0, 0.0}, Material::Sand});
+    Frame byDeposition;
+    advanceTerrainGrains(game, byDeposition, 1.0 / 120.0, 1e100);
+    expect(materialAt(game.world, sandSupport) == Material::Air && materialAt(game.world, rock) == Material::Air
+               && byDeposition.spawned.size() == 1,
+           "A new deposit can wake a slope and transfer the newly unsupported rock into physics");
 
     std::printf("  [SphereEngine] boot %.1f ms | streamReady=%d | digFloor=%.0f m | T=%.1f C | recenter ok\n",
                 bootMs, int(frame.streamingReady), frame.sphere.digFloor, frame.weather.temperature);

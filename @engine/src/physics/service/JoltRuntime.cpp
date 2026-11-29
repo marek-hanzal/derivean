@@ -1,8 +1,10 @@
 #include "physics/service/JoltResources.hpp"
+#include "physics/fn/DebrisMass.hpp"
 #include "voxel/type/Mesh.hpp"
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -73,12 +75,14 @@ JPH::BodyID JoltRuntime::addTerrain(const TerrainShape& shape, Cell origin) {
 }
 
 JPH::BodyID JoltRuntime::addDebris(const VoxelPiece& piece) {
-    auto shape = terrainShape(piece.voxels);
+    const DebrisMass mass = debrisMassProperties(piece.voxels, piece.mass);
+    const auto collider = terrainShape(piece.voxels);
+    const TerrainShape shape = new JPH::OffsetCenterOfMassShape(collider, mass.center - collider->GetCenterOfMass());
     JPH::BodyCreationSettings settings(shape, meters(piece.voxels.bounds.min), JPH::Quat::sIdentity(), JPH::EMotionType::Dynamic, MovingLayer);
     settings.mFriction = piece.friction;
     settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
-    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-    settings.mMassPropertiesOverride.mMass = piece.mass;
+    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+    settings.mMassPropertiesOverride = mass.properties;
     settings.mMaxLinearVelocity = 45.0f;
     return resources_->addBody(settings, JPH::EActivation::Activate);
 }

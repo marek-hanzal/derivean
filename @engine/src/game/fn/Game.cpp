@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~550 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~560 lines).
 #include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
@@ -70,7 +70,7 @@ void suspendStrays(Game& game) {
     }
 }
 
-void move(Game& game, const Command& command, double scale, const Footing& footing) {
+void move(Game& game, Frame& frame, const Command& command, double scale, const Footing& footing) {
     streamColliders(game);
     // Keep stray suspension coupled to every 120 Hz substep so chunk-boundary behavior never depends on batching (DREV-040).
     suspendStrays(game);
@@ -122,11 +122,7 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
         stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
                          &game.nature.sphere.planet, &game.anchor, &game.waterFlow);
     }
-    stepSand(game.sand, game.world, game.water, FixedStep, game.landed, &game.physics, lowestMoving);
-    if (!game.landed.empty()) {
-        markTerrainChanged(game, game.landed);
-        game.landed.clear();
-    }
+    advanceTerrainGrains(game, frame, FixedStep, lowestMoving);
     game.accumulator -= FixedStep;
     game.clock += FixedStep;
     game.waves.time = game.clock;
@@ -141,6 +137,18 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     for (Cell key : game.view.water)
         frame.waterMeshes.push_back({key, {key.x * ChunkMeters, key.y * ChunkMeters, key.z * ChunkMeters}, {}});
     game.visible.clear();
+    for (const auto& [seed, missing] : game.supportQueue.waiting) {
+        const Position local = cellCenter(seed);
+        game.stashedSupportSeeds.push_back(sim::localToEcef(prevAnchor, local[0], local[1], local[2]));
+    }
+    game.supportQueue.waiting.clear();
+    std::erase_if(game.stashedSupportSeeds, [&](sim::Vec3 ecef) {
+        if (!withinLocalProjection(nextAnchor, ecef)) return false;
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, ecef);
+        const Cell seed = cellAt({local.x, local.y, local.z});
+        game.supportQueue.waiting.try_emplace(seed, chunkOf(seed));
+        return true;
+    });
     game.dirtyTerrain.clear();
     game.dirtyColliders.clear();
     game.editedTiles.clear();
@@ -322,6 +330,7 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
                   feet, std::hypot(velocity[0], velocity[1], velocity[2]));
     const bool changed = !game.stream.loaded.empty() || !game.stream.dropped.empty();
     if (changed) game.colliders.stale = true;
+    retryTerrainSupport(game, frame);
     suspendStrays(game);
     if (changed || moved || game.flying) resolveOverlap(game);
     frame.generationMs = game.stream.generationMs;
@@ -497,7 +506,7 @@ Frame advance(Game& game, const Command& command) {
                 cachedColumn = footingColumnAt(game, feet);
                 cachedPoint = feet;
             }
-            move(game, command, scale, footingAt(game, feet, &cachedColumn));
+            move(game, frame, command, scale, footingAt(game, feet, &cachedColumn));
         }
         recoverPlayer(game);
         retireDebris(game, frame);
