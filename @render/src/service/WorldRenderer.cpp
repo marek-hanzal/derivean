@@ -164,9 +164,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     SDL_GPURenderPass* waterPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
     terrain_.drawWater(cmd, waterPass, gpu_, waterFlow_.texture(),
                        *frame, cam, skyRes.uniforms, waveUniforms, shadowUniforms, opts.elapsedSec);
-    if (underwater_.eyeDepth <= 0.08f) {
-        atmosphere_.drawPrecipitation(cmd, waterPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
-    }
+    atmosphere_.drawPrecipitation(cmd, waterPass, *frame, cam, skyRes.uniforms, opts.elapsedSec, underwater_.eyeDepth);
     SDL_EndGPURenderPass(waterPass);
 
     atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);

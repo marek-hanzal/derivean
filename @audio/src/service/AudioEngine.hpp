@@ -103,6 +103,7 @@ private:
     StereoSvf surfaceFilter1_{};
     StereoSvf surfaceFilter2_{};
     float smoothSurfaceCutoff_{19500.0f};
+    float smoothReverbAmbSend_{0.0f};
     float smoothMasterGain_{0.0f};
     std::atomic<uint32_t> resetGen_{0};
     uint32_t seenResetGen_{0};

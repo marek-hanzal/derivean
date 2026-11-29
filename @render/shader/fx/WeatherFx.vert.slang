@@ -5,6 +5,7 @@ struct PrecipUniforms {
     float4 eyeAndTime;    // xyz = eye render pos, w = elapsed time s
     float4 camRightAndBox;// xyz = camera right, w = box half-size m
     float4 windAndRates;  // x = windX, y = windZ, z = rain [0..1], w = snow [0..1]
+    float4 driftXZ;       // xy = pre-integrated rain drift (m), zw = pre-integrated snow drift (m)
 };
 
 [[vk::binding(0, 1)]] ConstantBuffer<PrecipUniforms> uPr : register(b0, space1);
@@ -35,7 +36,8 @@ VSOut vsMain(uint vid : SV_VertexID) {
 
     float rain = uPr.windAndRates.z;
     float snow = uPr.windAndRates.w;
-    bool isSnow = (snow > rain * 0.5) && ((id & 1u) == 0u || rain < 0.05);
+    // Static particle partitioning prevents any particle from changing fallSpeed mid-air near 0 C!
+    bool isSnow = (id & 1u) == 0u;
     float rate = isSnow ? snow : rain;
 
     VSOut o;
@@ -44,7 +46,8 @@ VSOut vsMain(uint vid : SV_VertexID) {
     o.fade = 0.0;
 
     float seedActive = hash1(id * 3u + 17u);
-    if (rate <= 0.01 || seedActive > rate) {
+    float activeFade = smoothstep(seedActive, min(1.0, seedActive + 0.08), rate);
+    if (rate <= 0.005 || activeFade <= 0.001) {
         o.pos = float4(2.0, 2.0, 0.0, 1.0);
         return o;
     }
@@ -55,7 +58,8 @@ VSOut vsMain(uint vid : SV_VertexID) {
     float fallSpeed = isSnow ? 1.45 : 13.5;
 
     float3 baseSeed = float3(hash1(id * 7u + 1u), hash1(id * 7u + 2u), hash1(id * 7u + 3u)) * span;
-    float3 drift = float3(uPr.windAndRates.x * (isSnow ? 0.55 : 0.25), -fallSpeed, uPr.windAndRates.y * (isSnow ? 0.55 : 0.25)) * t;
+    float2 horizDrift = isSnow ? uPr.driftXZ.zw : uPr.driftXZ.xy;
+    float3 drift = float3(horizDrift.x, -fallSpeed * t, horizDrift.y);
     if (isSnow) {
         drift.x += sin(t * 1.8 + float(id) * 0.7) * 0.65;
         drift.z += cos(t * 1.5 + float(id) * 1.1) * 0.65;
@@ -71,7 +75,7 @@ VSOut vsMain(uint vid : SV_VertexID) {
 
     float3 offset = uPr.camRightAndBox.xyz * (corners[c].x * wSize) - velDir * (corners[c].y * hSize);
     float dist = length(rel);
-    o.fade = smoothstep(box, box * 0.35, dist) * smoothstep(0.6, 2.0, dist) * saturate(rate * 1.2);
+    o.fade = smoothstep(box, box * 0.35, dist) * smoothstep(0.6, 2.0, dist) * activeFade * saturate(rate * 1.2);
     o.pos = mul(uPr.viewProj, float4(world + offset, 1.0));
     return o;
 }

@@ -91,6 +91,7 @@ struct ProceduralAtmosphere {
     float curHurricane{0.0f};
     float curEnclosure{0.0f};
     float curDustGain{0.0f};
+    float curDust01{0.0f};
     float curTornadoGain{0.0f};
     float curAuroraGain{0.0f};
 
@@ -124,7 +125,7 @@ struct ProceduralAtmosphere {
         liveGustGain = 0.75f;
         liveGustPanL = liveGustPanR = 1.0f;
         curWindNorm = curWindMs = curWindGain = curHurricane = curEnclosure = 0.0f;
-        curDustGain = curTornadoGain = curAuroraGain = 0.0f;
+        curDustGain = curDust01 = curTornadoGain = curAuroraGain = 0.0f;
     }
 
     // Updates Kaimal (1972) turbulence cascade, Strouhal Aeolian tones, and binaural tornado orientation.
@@ -145,6 +146,7 @@ struct ProceduralAtmosphere {
         curWindMs += (std::max(0.0f, targetWindMs) - curWindMs) * blockAlpha;
         curHurricane += (targetHurricane - curHurricane) * blockAlpha;
         curEnclosure += (targetEnclosure - curEnclosure) * blockAlpha;
+        curDust01 += (std::clamp(dust01, 0.0f, 1.0f) - curDust01) * blockAlpha;
 
         // Kaimal (1972) characteristic spectral knee frequency f0 = U / (33 * z), clamped for smooth boundary-layer feel.
         const float zEff = std::clamp(aglMeters, 2.0f, 160.0f);
@@ -196,7 +198,7 @@ struct ProceduralAtmosphere {
         aeolian2L.set(fShed2, std::min(11.8f, aeolQ * 1.08f), sampleRate);
         aeolian2R.set(fShed2 * 1.06f, std::min(11.8f, aeolQ * 1.08f), sampleRate);
 
-        const float dustHz = 1800.0f + 2100.0f * dust01 * (0.55f + 0.65f * gustNorm);
+        const float dustHz = 1800.0f + 2100.0f * curDust01 * (0.55f + 0.65f * gustNorm);
         dustBpL.set(dustHz, 0.9f, sampleRate);
         dustBpR.set(dustHz * 1.06f, 0.9f, sampleRate);
 

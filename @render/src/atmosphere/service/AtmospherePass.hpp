@@ -50,7 +50,7 @@ public:
     // Draws 3D rain & snow precipitation streaks directly into the main HDR+Depth pass.
     void drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
                            const derivean::Frame& frame, const CameraMatrices& cam,
-                           const SkyUniforms& sky, float elapsedSec);
+                           const SkyUniforms& sky, float elapsedSec, float eyeDepth);
 
     [[nodiscard]] SDL_GPUTexture* resolvedCloudsTexture(const GpuContext& gpu) const noexcept {
         return gpu.cloudHistory(historyIdx_);
@@ -93,6 +93,8 @@ private:
     glm::vec3 lastResolveSun_{0.0f, 1.0f, 0.0f};
     bool hasResolveSun_{false};
     glm::dvec2 fogDrift_{0.0, 0.0};
+    glm::dvec2 rainDriftXZ_{0.0, 0.0};
+    glm::dvec2 snowDriftXZ_{0.0, 0.0};
     bool hasFogCal_{false};
     double lastFogCalSec_{0.0};
     double lastAtmoWallSec_{-1.0};
@@ -101,6 +103,8 @@ private:
     float smoothFogHeight_{55.0f};
     float smoothRainRate_{0.0f};
     float smoothSnowRate_{0.0f};
+    float smoothWindX_{0.0f};
+    float smoothWindZ_{0.0f};
     uint32_t lastFullW_{0};
     uint32_t lastFullH_{0};
     uint32_t lastHalfW_{0};

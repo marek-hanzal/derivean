@@ -73,12 +73,15 @@ private:
     std::vector<float> fromLayers_;
     std::vector<float> toLayers_;
     std::vector<float> shownLayers_;
-    std::vector<float> snowLayers_;
+    std::vector<float> fromSnowLayers_;
+    std::vector<float> toSnowLayers_;
+    std::vector<float> shownSnowLayers_;
+    std::vector<float> fromDepth_;
+    std::vector<float> toDepth_;
+    std::vector<float> shownDepth_;
     bool dirtySnowUpload_{false};
     std::array<std::vector<float>, 3> windX_{};
     std::array<std::vector<float>, 3> windZ_{};
-    std::vector<float> latestCover_;
-    std::vector<float> latestDepth_;
 
     double arrivedMs_{0.0};
     double blendDurationMs_{2000.0};

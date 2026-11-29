@@ -608,7 +608,7 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
     // Open-air ambient wind/rain/ocean stays completely free of FDN comb-filtering.
     float oneShotScratch[kSubChunk * 2];
     float reverbSend[kSubChunk * 2];
-    const float ambSend = std::clamp(snap.reverbAmbientSend, 0.0f, 0.35f);
+    const float tgtAmbSend = std::clamp(snap.reverbAmbientSend, 0.0f, 0.35f);
     for (size_t off = 0; off < frames; off += kSubChunk) {
         const size_t n = std::min(kSubChunk, frames - off);
         std::memset(oneShotScratch, 0, n * 2 * sizeof(float));
@@ -618,11 +618,12 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
             }
         }
         for (size_t i = 0; i < n; ++i) {
+            smoothReverbAmbSend_ += (tgtAmbSend - smoothReverbAmbSend_) * envSmooth;
             const size_t dst = (off + i) * 2;
             const float osL = oneShotScratch[i * 2 + 0];
             const float osR = oneShotScratch[i * 2 + 1];
-            reverbSend[i * 2 + 0] = osL + interleavedStereo[dst + 0] * ambSend;
-            reverbSend[i * 2 + 1] = osR + interleavedStereo[dst + 1] * ambSend;
+            reverbSend[i * 2 + 0] = osL + interleavedStereo[dst + 0] * smoothReverbAmbSend_;
+            reverbSend[i * 2 + 1] = osR + interleavedStereo[dst + 1] * smoothReverbAmbSend_;
             interleavedStereo[dst + 0] += osL;
             interleavedStereo[dst + 1] += osR;
         }
@@ -637,18 +638,25 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
     activeOneShotCount_.store(liveVoices, std::memory_order_relaxed);
 
     // 3. Apply cascaded 24 dB/oct surface low-pass when diving underwater, smoothed in log-frequency
-    // with a block-size-invariant time constant; reset filter state cleanly on bypass to avoid dive pops.
+    // and smoothly crossfaded to dry across [16.5..18.5] kHz before bypass so emergence never clicks.
     const float cutoffAlpha = 1.0f - std::exp(-(float(frames) / sr) / 0.085f);
     const float targetCutoff = std::clamp(snap.surfaceLowpassHz, 200.0f, 19500.0f);
     const float logCur = std::log(std::max(smoothSurfaceCutoff_, 200.0f));
     const float logTgt = std::log(targetCutoff);
     smoothSurfaceCutoff_ = std::exp(logCur + (logTgt - logCur) * cutoffAlpha);
-    if (smoothSurfaceCutoff_ < 18000.0f) {
+    if (smoothSurfaceCutoff_ < 18500.0f) {
+        const float wet = std::clamp((18500.0f - smoothSurfaceCutoff_) / 2000.0f, 0.0f, 1.0f);
         surfaceFilter1_.set(smoothSurfaceCutoff_, 0.707f, sr);
         surfaceFilter2_.set(smoothSurfaceCutoff_, 0.707f, sr);
         for (size_t i = 0; i < frames; ++i) {
-            surfaceFilter1_.processLowpass(interleavedStereo[i * 2 + 0], interleavedStereo[i * 2 + 1]);
-            surfaceFilter2_.processLowpass(interleavedStereo[i * 2 + 0], interleavedStereo[i * 2 + 1]);
+            const float dryL = interleavedStereo[i * 2 + 0];
+            const float dryR = interleavedStereo[i * 2 + 1];
+            float fL = dryL;
+            float fR = dryR;
+            surfaceFilter1_.processLowpass(fL, fR);
+            surfaceFilter2_.processLowpass(fL, fR);
+            interleavedStereo[i * 2 + 0] = dryL + (fL - dryL) * wet;
+            interleavedStereo[i * 2 + 1] = dryR + (fR - dryR) * wet;
         }
     } else {
         surfaceFilter1_.reset();

@@ -365,7 +365,8 @@ CloudProjection projectSphereClouds(
             for (int r = 0; r < sim::SnowRungs; ++r) {
                 const double rung = sim::SnowLadder[size_t(r)];
                 const double above = std::max(0.0, rung - snowLine);
-                const double packHere = rung >= snowLine ? authPack : 0.0;
+                // Smooth 300 m transition prevents 400 m elevation bands from flashing when snowLine crosses a rung.
+                const double packHere = smoothstep(snowLine - 150.0, snowLine + 150.0, rung) * authPack;
                 field.snowLadder[idx * sim::SnowRungs + size_t(r)] = float(std::clamp(above * 0.08 + packHere, 0.0, 160.0));
             }
 

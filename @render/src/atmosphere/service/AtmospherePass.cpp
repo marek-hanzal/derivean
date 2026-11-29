@@ -1,4 +1,4 @@
-// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (746 lines).
+// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (774 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -70,6 +70,7 @@ struct alignas(16) PrecipUniforms {
     glm::vec4 eyeAndTime{};
     glm::vec4 camRightAndBox{};
     glm::vec4 windAndRates{};
+    glm::vec4 driftXZ{};
 };
 
 constexpr float kPersistence = 0.93f;
@@ -248,6 +249,8 @@ void AtmospherePass::reset() {
     hasResolveSun_ = false;
     lastResolveSun_ = glm::vec3(0.0f, 1.0f, 0.0f);
     fogDrift_ = glm::dvec2(0.0, 0.0);
+    rainDriftXZ_ = glm::dvec2(0.0, 0.0);
+    snowDriftXZ_ = glm::dvec2(0.0, 0.0);
     hasFogCal_ = false;
     lastFogCalSec_ = 0.0;
     lastAtmoWallSec_ = -1.0;
@@ -256,6 +259,8 @@ void AtmospherePass::reset() {
     smoothFogHeight_ = 55.0f;
     smoothRainRate_ = 0.0f;
     smoothSnowRate_ = 0.0f;
+    smoothWindX_ = 0.0f;
+    smoothWindZ_ = 0.0f;
     cloudFrames_ = 0;
     cloudsActive_ = false;
 }
@@ -315,11 +320,19 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
     const float rawFogHeight = 55.0f + rainFogNorm * 65.0f;
     const float rawRainRate = float(std::clamp(frame.weather.rain / 4.5, 0.0, 1.0));
     const float rawSnowRate = float(std::clamp(frame.weather.snow / 2.5, 0.0, 1.0));
+    const float rawWindX = float(frame.weather.windX);
+    const float rawWindZ = float(frame.weather.windZ);
     if (!hasSmoothWx_ || frame.timeJumped || frame.sphere.recentered) {
         smoothFogDensity_ = rawFogDensity;
         smoothFogHeight_ = rawFogHeight;
         smoothRainRate_ = rawRainRate;
         smoothSnowRate_ = rawSnowRate;
+        smoothWindX_ = rawWindX;
+        smoothWindZ_ = rawWindZ;
+        if (frame.timeJumped) {
+            rainDriftXZ_ = glm::dvec2(0.0, 0.0);
+            snowDriftXZ_ = glm::dvec2(0.0, 0.0);
+        }
         hasSmoothWx_ = true;
     } else if (dtWallSec > 0.0) {
         const float wxAlpha = 1.0f - std::exp(-float(dtWallSec) / 0.45f);
@@ -327,6 +340,17 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
         smoothFogHeight_ += (rawFogHeight - smoothFogHeight_) * wxAlpha;
         smoothRainRate_ += (rawRainRate - smoothRainRate_) * wxAlpha;
         smoothSnowRate_ += (rawSnowRate - smoothSnowRate_) * wxAlpha;
+        smoothWindX_ += (rawWindX - smoothWindX_) * wxAlpha;
+        smoothWindZ_ += (rawWindZ - smoothWindZ_) * wxAlpha;
+    }
+    if (dtWallSec > 0.0) {
+        // Pre-integrate precipitation horizontal wind drift wrapped mod box span (32 m) — eliminates wind(t)*t teleports.
+        constexpr double kPrecipSpan = 32.0;
+        const auto wrapSpan = [](double v) { return v - std::floor(v / kPrecipSpan) * kPrecipSpan; };
+        rainDriftXZ_.x = wrapSpan(rainDriftXZ_.x + double(smoothWindX_) * 0.25 * dtWallSec);
+        rainDriftXZ_.y = wrapSpan(rainDriftXZ_.y + double(smoothWindZ_) * 0.25 * dtWallSec);
+        snowDriftXZ_.x = wrapSpan(snowDriftXZ_.x + double(smoothWindX_) * 0.55 * dtWallSec);
+        snowDriftXZ_.y = wrapSpan(snowDriftXZ_.y + double(smoothWindZ_) * 0.55 * dtWallSec);
     }
 
     // Incrementally integrate fog wind drift in simulation time (prevents wind(t)*t teleports when T42 updates wind).
@@ -716,8 +740,10 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
 
 void AtmospherePass::drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
                                        const derivean::Frame& frame, const CameraMatrices& cam,
-                                       const SkyUniforms& sky, float elapsedSec) {
-    // Vertical precipitation ceiling: zero rain/snow above the Band 0 cloud base (smooth 120 m transition; DREV-021).
+                                       const SkyUniforms& sky, float elapsedSec, float eyeDepth) {
+    // Smooth underwater emergence fade (avoids binary blink when bobbing on waves) + Band 0 cloud-base ceiling (DREV-021).
+    const float dryScale = 1.0f - smoothRange(-0.04f, 0.12f, eyeDepth);
+    if (dryScale <= 0.005f) return;
     float altScale = 1.0f;
     const float eyeY = float(frame.eye[1]);
     if (const auto baseY = (cache_.size > 0) ? cloudBaseAt(cache_, frame.eye[0], frame.eye[2]) : std::nullopt) {
@@ -726,20 +752,22 @@ void AtmospherePass::drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderP
         const float agl = eyeY - float(*frame.ground);
         altScale = 1.0f - smoothRange(3200.0f, 4500.0f, agl);
     }
-    const float rainRate = smoothRainRate_ * altScale;
-    const float snowRate = smoothSnowRate_ * altScale;
-    if (rainRate <= 0.01f && snowRate <= 0.01f) return;
+    const float rainRate = smoothRainRate_ * altScale * dryScale;
+    const float snowRate = smoothSnowRate_ * altScale * dryScale;
+    if (rainRate <= 0.005f && snowRate <= 0.005f) return;
 
     SDL_BindGPUGraphicsPipeline(pass, precipPipeline_);
     PrecipUniforms pu{};
     pu.viewProj = cam.viewProj;
     pu.eyeAndTime = glm::vec4(cam.eyeRender, elapsedSec);
     pu.camRightAndBox = glm::vec4(cam.right, 16.0f);
-    pu.windAndRates = glm::vec4(float(frame.weather.windX), float(frame.weather.windZ), rainRate, snowRate);
+    pu.windAndRates = glm::vec4(smoothWindX_, smoothWindZ_, rainRate, snowRate);
+    pu.driftXZ = glm::vec4(float(rainDriftXZ_.x), float(rainDriftXZ_.y),
+                           float(snowDriftXZ_.x), float(snowDriftXZ_.y));
 
     SDL_PushGPUVertexUniformData(cmd, 0, &pu, sizeof(pu));
     SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
-    constexpr uint32_t kDropCount = 1400;
+    constexpr uint32_t kDropCount = 1600;
     SDL_DrawGPUPrimitives(pass, kDropCount * 6u, 1, 0, 0);
 }
 

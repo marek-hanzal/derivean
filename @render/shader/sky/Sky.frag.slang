@@ -57,8 +57,10 @@ float4 fsMain(VSOut i) : SV_Target {
     float moonAbove = smoothstep(sinDip - moonRad - 0.015, sinDip + 0.004, dir.y);
     if (angMoon < moonRad * 1.15 && moonAbove > 0.001) {
         float mMask = smoothstep(moonRad * 1.04, moonRad * 0.92, angMoon);
-        float3 refUp = abs(moon.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-        float3 mRight = normalize(cross(refUp, moon));
+        // Orient Moon disc via celestial north (j2000Z) so zenith transits in the tropics never snap roll angle.
+        float3 refUp = uSky.j2000Z.xyz;
+        float3 rawRight = cross(refUp, moon);
+        float3 mRight = (dot(rawRight, rawRight) > 1e-6) ? normalize(rawRight) : normalize(cross(float3(1.0, 0.0, 0.0), moon));
         float3 mUp = cross(moon, mRight);
         float2 local2 = float2(dot(dir - moon, mRight), dot(dir - moon, mUp)) / moonRad;
         float r2 = dot(local2, local2);

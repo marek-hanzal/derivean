@@ -1,4 +1,4 @@
-// Cohesive 6-layer WMO cloud weather + 12-rung altitude snowline encoder, seamless cell-shifted blender & wind-drift state (468 lines).
+// Cohesive 6-layer WMO cloud weather + 12-rung altitude snowline encoder, seamless cell-shifted blender & wind-drift state (549 lines).
 #include "clouds/fn/CloudFieldState.hpp"
 #include "gpu/type/GpuContext.hpp"
 
@@ -45,6 +45,47 @@ constexpr std::array<CloudFormSpec, 10> kCloudForms = {{
 }};
 
 double fract(double v) { return v - std::floor(v); }
+
+void remapShiftedGrid(const std::vector<float>& src, const std::vector<float>& fallback,
+                      int size, int layers, int floatsPerCell, int sx, int sz,
+                      std::vector<float>& dst) {
+    dst.resize(fallback.size());
+    const size_t cells = size_t(size) * size_t(size);
+    const size_t stride = size_t(floatsPerCell);
+    for (int layer = 0; layer < layers; ++layer) {
+        const size_t layerOff = size_t(layer) * cells * stride;
+        for (int nz = 0; nz < size; ++nz) {
+            const int oz = nz + sz;
+            for (int nx = 0; nx < size; ++nx) {
+                const int ox = nx + sx;
+                const size_t dstIdx = layerOff + (size_t(nz) * size_t(size) + size_t(nx)) * stride;
+                if (ox >= 0 && ox < size && oz >= 0 && oz < size) {
+                    const size_t srcIdx = layerOff + (size_t(oz) * size_t(size) + size_t(ox)) * stride;
+                    std::memcpy(&dst[dstIdx], &src[srcIdx], stride * sizeof(float));
+                } else {
+                    std::memcpy(&dst[dstIdx], &fallback[dstIdx], stride * sizeof(float));
+                }
+            }
+        }
+    }
+}
+
+float sampleGridBilinear(const float* data, int size, int stride, int channel, double fx, double fz) {
+    const double gx = std::clamp(fx - 0.5, 0.0, double(size - 1));
+    const double gz = std::clamp(fz - 0.5, 0.0, double(size - 1));
+    const int x0 = int(std::floor(gx));
+    const int z0 = int(std::floor(gz));
+    const int x1 = std::min(x0 + 1, size - 1);
+    const int z1 = std::min(z0 + 1, size - 1);
+    const float tx = float(gx - double(x0));
+    const float tz = float(gz - double(z0));
+    const auto at = [&](int x, int z) {
+        return data[(size_t(z) * size_t(size) + size_t(x)) * size_t(stride) + size_t(channel)];
+    };
+    const float a = at(x0, z0) + (at(x1, z0) - at(x0, z0)) * tx;
+    const float b = at(x0, z1) + (at(x1, z1) - at(x0, z1)) * tx;
+    return a + (b - a) * tz;
+}
 
 void encodeCloudLayers(const derivean::sim::CloudField& cf, std::vector<float>& out) {
     const int n = cf.size;
@@ -238,7 +279,37 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
     std::vector<float> encoded;
     encodeCloudLayers(cf, encoded);
 
+    const size_t cells = size_t(size_) * size_t(size_);
+    std::vector<float> nextDepth(cells, 0.0f);
+    for (size_t i = 0; i < cells; ++i) {
+        double depth = 0.0;
+        for (int b = 0; b < kBands; ++b) {
+            if (i < cf.band[size_t(b)].opticalDepth.size()) depth += double(cf.band[size_t(b)].opticalDepth[i]);
+        }
+        nextDepth[i] = float(depth);
+    }
+
+    std::vector<float> encodedSnow;
+    const bool hasNextSnow = cf.snowLine.size() >= cells && cf.snowLadder.size() >= cells * size_t(kSnowRungs);
+    if (hasNextSnow) {
+        encodedSnow.assign(cells * 4u * size_t(kSnowLayers), 0.0f);
+        for (size_t i = 0; i < cells; ++i) {
+            const float* rungs = cf.snowLadder.data() + i * size_t(kSnowRungs);
+            for (int l = 0; l < 3; ++l) {
+                const size_t off = size_t(l) * cells * 4u + i * 4u;
+                encodedSnow[off + 0] = rungs[l * 4 + 0];
+                encodedSnow[off + 1] = rungs[l * 4 + 1];
+                encodedSnow[off + 2] = rungs[l * 4 + 2];
+                encodedSnow[off + 3] = rungs[l * 4 + 3];
+            }
+            const size_t l3 = 3u * cells * 4u + i * 4u;
+            encodedSnow[l3 + 0] = cf.snowLine[i];
+        }
+    }
+
     bool remappedShift = false;
+    int shiftX = 0;
+    int shiftZ = 0;
     if (!dimsChanged && !snap && originMoved && shownLayers_.size() == encoded.size()) {
         const double cellsX = dOrigX / nextCell;
         const double cellsZ = dOrigZ / nextCell;
@@ -246,27 +317,20 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
         const long long sz = std::llround(cellsZ);
         if (std::abs(cellsX - double(sx)) < 1e-3 && std::abs(cellsZ - double(sz)) < 1e-3
             && std::abs(sx) < size_ && std::abs(sz) < size_) {
+            shiftX = int(sx);
+            shiftZ = int(sz);
             // Reproject currently shown cells by (-sx, -sz) into the new grid origin so crossing a 12 km boundary has zero snap!
-            fromLayers_.resize(encoded.size());
-            const size_t cells = size_t(size_) * size_t(size_);
-            for (int layer = 0; layer < kTotalLayers; ++layer) {
-                const size_t layerOff = size_t(layer) * cells * 4u;
-                for (int nz = 0; nz < size_; ++nz) {
-                    const int oz = nz + int(sz);
-                    for (int nx = 0; nx < size_; ++nx) {
-                        const int ox = nx + int(sx);
-                        const size_t dst = layerOff + (size_t(nz) * size_t(size_) + size_t(nx)) * 4u;
-                        if (ox >= 0 && ox < size_ && oz >= 0 && oz < size_) {
-                            const size_t src = layerOff + (size_t(oz) * size_t(size_) + size_t(ox)) * 4u;
-                            std::memcpy(&fromLayers_[dst], &shownLayers_[src], 4u * sizeof(float));
-                        } else {
-                            std::memcpy(&fromLayers_[dst], &encoded[dst], 4u * sizeof(float));
-                        }
-                    }
-                }
-            }
+            remapShiftedGrid(shownLayers_, encoded, size_, kTotalLayers, 4, shiftX, shiftZ, fromLayers_);
             shownLayers_ = fromLayers_;
             toLayers_ = std::move(encoded);
+            if (shownDepth_.size() == nextDepth.size()) {
+                remapShiftedGrid(shownDepth_, nextDepth, size_, 1, 1, shiftX, shiftZ, fromDepth_);
+                shownDepth_ = fromDepth_;
+            } else {
+                fromDepth_ = nextDepth;
+                shownDepth_ = nextDepth;
+            }
+            toDepth_ = std::move(nextDepth);
             blendDurationMs_ = std::clamp(nowMs - arrivedMs_, 320.0, 2200.0);
             arrivedMs_ = nowMs;
             share_ = 0.0f;
@@ -280,51 +344,40 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
         fromLayers_ = encoded;
         toLayers_ = encoded;
         shownLayers_ = encoded;
+        fromDepth_ = nextDepth;
+        toDepth_ = nextDepth;
+        shownDepth_ = nextDepth;
         share_ = 1.0f;
         arrivedMs_ = nowMs;
         blendDurationMs_ = 1000.0;
     } else {
         fromLayers_ = shownLayers_;
         toLayers_ = std::move(encoded);
+        fromDepth_ = (shownDepth_.size() == nextDepth.size()) ? shownDepth_ : nextDepth;
+        toDepth_ = std::move(nextDepth);
         blendDurationMs_ = std::clamp(nowMs - arrivedMs_, 320.0, 2200.0);
         arrivedMs_ = nowMs;
         share_ = 0.0f;
     }
 
-    const size_t cells = size_t(size_) * size_t(size_);
     for (int b = 0; b < kBands; ++b) {
         windX_[size_t(b)] = cf.band[size_t(b)].windX;
         windZ_[size_t(b)] = cf.band[size_t(b)].windZ;
     }
-    latestCover_.assign(cells, 0.0f);
-    latestDepth_.assign(cells, 0.0f);
-    for (size_t i = 0; i < cells; ++i) {
-        double clear = 1.0;
-        double depth = 0.0;
-        for (int b = 0; b < kBands; ++b) {
-            const float c = (i < cf.band[size_t(b)].cover.size()) ? std::clamp(cf.band[size_t(b)].cover[i], 0.0f, 1.0f) : 0.0f;
-            const float d = (i < cf.band[size_t(b)].opticalDepth.size()) ? cf.band[size_t(b)].opticalDepth[i] : 0.0f;
-            clear *= (1.0 - double(c));
-            depth += double(d);
-        }
-        latestCover_[i] = float(1.0 - clear);
-        latestDepth_[i] = float(depth);
-    }
 
-    // Encode 12-rung altitude snowLadder + snowLine per weather cell into 4 RGBA32F array layers.
-    if (cf.snowLine.size() >= cells && cf.snowLadder.size() >= cells * size_t(kSnowRungs)) {
-        snowLayers_.assign(cells * 4u * size_t(kSnowLayers), 0.0f);
-        for (size_t i = 0; i < cells; ++i) {
-            const float* rungs = cf.snowLadder.data() + i * size_t(kSnowRungs);
-            for (int l = 0; l < 3; ++l) {
-                const size_t off = size_t(l) * cells * 4u + i * 4u;
-                snowLayers_[off + 0] = rungs[l * 4 + 0];
-                snowLayers_[off + 1] = rungs[l * 4 + 1];
-                snowLayers_[off + 2] = rungs[l * 4 + 2];
-                snowLayers_[off + 3] = rungs[l * 4 + 3];
-            }
-            const size_t l3 = 3u * cells * 4u + i * 4u;
-            snowLayers_[l3 + 0] = cf.snowLine[i];
+    // Mirror smooth snapshot blending + cell-shift remapping for 12-rung altitude snowLadder + snowLine.
+    if (hasNextSnow) {
+        if (remappedShift && hasSnow_ && shownSnowLayers_.size() == encodedSnow.size()) {
+            remapShiftedGrid(shownSnowLayers_, encodedSnow, size_, kSnowLayers, 4, shiftX, shiftZ, fromSnowLayers_);
+            shownSnowLayers_ = fromSnowLayers_;
+            toSnowLayers_ = std::move(encodedSnow);
+        } else if (!hasSnow_ || dimsChanged || originMoved || snap || shownSnowLayers_.size() != encodedSnow.size()) {
+            fromSnowLayers_ = encodedSnow;
+            toSnowLayers_ = encodedSnow;
+            shownSnowLayers_ = std::move(encodedSnow);
+        } else {
+            fromSnowLayers_ = shownSnowLayers_;
+            toSnowLayers_ = std::move(encodedSnow);
         }
         hasSnow_ = true;
         dirtySnowUpload_ = true;
@@ -339,11 +392,6 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
                              CloudSkyGpu& outSky, CloudOverhead& outOverhead) {
     if (!hasField_ || size_ <= 0) return false;
 
-    if (dirtySnowUpload_ && !snowLayers_.empty()) {
-        uploadSnow(device, snowLayers_.data(), size_);
-        dirtySnowUpload_ = false;
-    }
-
     if (share_ < 1.0f && (nowMs - lastUploadMs_ >= kBlendUploadMs || dirtyUpload_)) {
         share_ = float(std::clamp((nowMs - arrivedMs_) / std::max(blendDurationMs_, 1.0), 0.0, 1.0));
         const size_t n = toLayers_.size();
@@ -351,13 +399,33 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
         for (size_t i = 0; i < n; ++i) {
             shownLayers_[i] = fromLayers_[i] + (toLayers_[i] - fromLayers_[i]) * share_;
         }
+        if (fromDepth_.size() == toDepth_.size()) {
+            shownDepth_.resize(toDepth_.size());
+            for (size_t i = 0; i < toDepth_.size(); ++i) {
+                shownDepth_[i] = fromDepth_[i] + (toDepth_[i] - fromDepth_[i]) * share_;
+            }
+        }
         uploadBands(device, shownLayers_.data(), size_);
+        if (hasSnow_ && fromSnowLayers_.size() == toSnowLayers_.size() && !toSnowLayers_.empty()) {
+            const size_t sn = toSnowLayers_.size();
+            shownSnowLayers_.resize(sn);
+            for (size_t i = 0; i < sn; ++i) {
+                shownSnowLayers_[i] = fromSnowLayers_[i] + (toSnowLayers_[i] - fromSnowLayers_[i]) * share_;
+            }
+            uploadSnow(device, shownSnowLayers_.data(), size_);
+            dirtySnowUpload_ = false;
+        }
         lastUploadMs_ = nowMs;
         dirtyUpload_ = false;
     } else if (dirtyUpload_) {
         uploadBands(device, shownLayers_.data(), size_);
         lastUploadMs_ = nowMs;
         dirtyUpload_ = false;
+    }
+
+    if (dirtySnowUpload_ && !shownSnowLayers_.empty()) {
+        uploadSnow(device, shownSnowLayers_.data(), size_);
+        dirtySnowUpload_ = false;
     }
 
     const double span = cell_ * double(size_);
@@ -368,11 +436,25 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
         float(size_));
     outSky.steerDatum.z = float(renderOrigin[1]);
 
-    const int cx = std::clamp(int(std::floor((worldEye[0] - origin_[0]) / cell_)), 0, size_ - 1);
-    const int cz = std::clamp(int(std::floor((worldEye[2] - origin_[1]) / cell_)), 0, size_ - 1);
+    const double fx = (worldEye[0] - origin_[0]) / cell_;
+    const double fz = (worldEye[2] - origin_[1]) / cell_;
+    const int cx = std::clamp(int(std::floor(fx)), 0, size_ - 1);
+    const int cz = std::clamp(int(std::floor(fz)), 0, size_ - 1);
     const size_t eyeIdx = size_t(cz) * size_t(size_) + size_t(cx);
-    outOverhead.cover = (eyeIdx < latestCover_.size()) ? latestCover_[eyeIdx] : 0.0f;
-    outOverhead.opticalDepth = (eyeIdx < latestDepth_.size()) ? latestDepth_[eyeIdx] : 0.0f;
+    const size_t cells = size_t(size_) * size_t(size_);
+    // Bilinearly sample already-blended shownLayers_ & shownDepth_ so sky/water/fog ambient never steps at cell or snapshot boundaries.
+    double clearBilinear = 1.0;
+    for (int b = 0; b < kBands; ++b) {
+        const size_t shapeOff = size_t(b * kBandLayers) * cells * 4u;
+        if (shapeOff + cells * 4u <= shownLayers_.size()) {
+            const float c = std::clamp(sampleGridBilinear(shownLayers_.data() + shapeOff, size_, 4, 0, fx, fz), 0.0f, 1.0f);
+            clearBilinear *= (1.0 - double(c));
+        }
+    }
+    outOverhead.cover = float(1.0 - clearBilinear);
+    outOverhead.opticalDepth = (shownDepth_.size() == cells)
+        ? std::max(0.0f, sampleGridBilinear(shownDepth_.data(), size_, 1, 0, fx, fz))
+        : 0.0f;
 
     const double dtWallSec = (lastUpdateMs_ > -1e8)
         ? std::clamp((nowMs - lastUpdateMs_) * 0.001, 0.0, 0.25)
@@ -382,7 +464,6 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
     const double dOrigZ = hasPrevOrigin_ ? (renderOrigin[2] - prevRenderOrigin_[1]) : 0.0;
     double maxMoveM = 0.0;
 
-    const size_t cells = size_t(size_) * size_t(size_);
     bool anyActive = false;
     for (int b = 0; b < kBands; ++b) {
         float low = 1e9f;

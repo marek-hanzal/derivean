@@ -25,6 +25,8 @@ struct CanyonReverb {
     std::array<float, 4> curDelay_{1200.0f, 1550.0f, 1960.0f, 2510.0f};
     std::array<float, 4> lp_{};
     float curWet_{0.0f};
+    float curFb_{0.21f};
+    float curDamp_{0.45f};
 
     void init() {
         if (buf_.size() != 4 * DelaySize) {
@@ -76,9 +78,12 @@ struct CanyonReverb {
         }
 
         // Hadamard-normalized feedback gain strictly < 0.5 per row -> unconditionally stable.
-        const float fb = std::clamp(feedback01, 0.12f, 0.74f) * 0.5f;
-        const float damp = std::clamp(damp01, 0.15f, 0.90f);
-        const float keep = 1.0f - damp;
+        const float tgtFb = std::clamp(feedback01, 0.12f, 0.74f) * 0.5f;
+        const float tgtDamp = std::clamp(damp01, 0.15f, 0.90f);
+        if (curWet_ < 1e-4f) {
+            curFb_ = tgtFb;
+            curDamp_ = tgtDamp;
+        }
         constexpr float kDelaySlew = 0.0004f; // smooth ~50 ms glide avoids Doppler warble while walking
 
         float* const line0 = buf_.data() + 0 * DelaySize;
@@ -88,6 +93,11 @@ struct CanyonReverb {
 
         for (size_t i = 0; i < frames; ++i) {
             curWet_ += (tgtWet - curWet_) * smoothCoeff;
+            curFb_ += (tgtFb - curFb_) * smoothCoeff;
+            curDamp_ += (tgtDamp - curDamp_) * smoothCoeff;
+            const float fb = curFb_;
+            const float damp = curDamp_;
+            const float keep = 1.0f - damp;
             for (size_t k = 0; k < 4; ++k) {
                 curDelay_[k] += (tgtDelay[k] - curDelay_[k]) * kDelaySlew;
             }

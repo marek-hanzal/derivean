@@ -32,24 +32,28 @@ float auroraHash(float2 p) {
     return frac((q.x + d) * (q.y + d));
 }
 
-float auroraNoise(float2 p) {
+float auroraNoisePeriodic(float2 p, float periodX) {
     float2 i = floor(p);
     float2 f = frac(p);
     float2 u = f * f * (3.0 - 2.0 * f);
-    float a = auroraHash(i);
-    float b = auroraHash(i + float2(1.0, 0.0));
-    float c = auroraHash(i + float2(0.0, 1.0));
-    float d = auroraHash(i + float2(1.0, 1.0));
+    float ix0 = i.x - floor(i.x / periodX) * periodX;
+    float ix1 = (i.x + 1.0) - floor((i.x + 1.0) / periodX) * periodX;
+    float a = auroraHash(float2(ix0, i.y));
+    float b = auroraHash(float2(ix1, i.y));
+    float c = auroraHash(float2(ix0, i.y + 1.0));
+    float d = auroraHash(float2(ix1, i.y + 1.0));
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
 }
 
 float auroraCurtain(float lon, float latNorm, float t) {
-    float warp = auroraNoise(float2(lon * 2.6 + t * 0.06, latNorm * 1.4 - t * 0.03)) * 1.15;
+    // Periodic longitude coordinates & integer harmonics eliminate the vertical seam at magnetic midnight (lon = +-PI).
+    float lon01 = lon * (1.0 / TWO_PI);
+    float warp = auroraNoisePeriodic(float2(lon01 * 16.0 + t * 0.06, latNorm * 1.4 - t * 0.03), 16.0) * 1.15;
     float fold1 = sin(latNorm * 5.2 + warp * 3.8 + sin(lon * 4.0 - t * 0.14) * 1.2);
     float ribbon1 = pow(saturate(1.0 - abs(fold1)), 3.4);
-    float fold2 = sin(latNorm * 8.5 - warp * 2.9 + cos(lon * 6.5 + t * 0.19) * 1.1);
+    float fold2 = sin(latNorm * 8.5 - warp * 2.9 + cos(lon * 6.0 + t * 0.19) * 1.1);
     float ribbon2 = pow(saturate(1.0 - abs(fold2)), 4.0) * 0.65;
-    float rays = 0.55 + 0.45 * auroraNoise(float2(lon * 38.0 + t * 0.45, latNorm * 3.2 + warp));
+    float rays = 0.55 + 0.45 * auroraNoisePeriodic(float2(lon01 * 240.0 + t * 0.45, latNorm * 3.2 + warp), 240.0);
     float diffuseVeil = 0.16 * (0.65 + 0.35 * warp);
     return (ribbon1 + ribbon2) * rays + diffuseVeil;
 }

@@ -94,10 +94,9 @@ AcousticSnapshot interpretFrame(const derivean::Frame& frame, const ListenerPose
     const float groundAbs = std::clamp(baseGroundAbs + (0.82f - baseGroundAbs) * snowCov, 0.03f, 0.85f);
     const double tClock = frame.waves.time;
 
-    // Dominant Gerstner wave period drives natural surf surge/recede sets (never monotonous flat volume).
-    const double domLambda = std::max(6.0, frame.waves.components[0].wavelength);
-    const double domSpeed = std::max(1.5, frame.waves.components[0].speed);
-    const double waveFreq = std::clamp(domSpeed / domLambda, 0.07, 0.22); // ~4.5..14 s period
+    // Dominant wave period drives natural surf surge/recede sets (uses live dominantPeriod, never dormant band 0).
+    const double domPeriod = std::clamp(frame.waves.dominantPeriod > 0.5 ? frame.waves.dominantPeriod : 7.5, 4.5, 14.0);
+    const double waveFreq = 1.0 / domPeriod;
     const double primarySwell = 0.5 + 0.5 * std::sin(tClock * waveFreq * 6.283185307179586);
     const double setBeat = 0.5 + 0.5 * std::sin(tClock * waveFreq * 2.31 + 1.1);
     s.waveSurgeMod = float(0.62 + 0.48 * primarySwell + 0.22 * setBeat);
@@ -126,9 +125,8 @@ AcousticSnapshot interpretFrame(const derivean::Frame& frame, const ListenerPose
         const float snowSoft = 1.0f - 0.30f * groundAbs;
         s.oceanCutoffHz = std::clamp(baseCut * float(0.78 + 0.36 * primarySwell) * (1.0f - 0.55f * shelter) * snowSoft, 180.0f, 19500.0f);
 
-        // Binaural horizon steering toward the ocean when on shore; directional coherence naturally
-        // collapses to centered immersion on small islands surrounded by sea or when standing in water.
-        if (oceanHorizDist > 1.0) {
+        // Smoothly collapse binaural width down to 0 as observer enters surf (no 1.0 m hard snap).
+        if (oceanHorizDist > 0.05) {
             const double dirLen = std::hypot(frame.acoustics.oceanDirX, frame.acoustics.oceanDirZ);
             if (dirLen > 0.05) {
                 const double ux = frame.acoustics.oceanDirX / dirLen;
