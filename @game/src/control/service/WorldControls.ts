@@ -1,5 +1,6 @@
 import { Euler, Vector3 } from "three/webgpu";
 import type { BrushShape, Frame, Point, WorldInfo } from "../../../contract/GameBridge";
+import { reprojectYaw } from "../fn/reprojectYaw";
 import type { Pilot, Steering } from "../type/Pilot";
 
 const CutInterval = 180;
@@ -22,6 +23,7 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
   let flyQueued = false;
   let lastCut = -Infinity;
   let lastSpace = -Infinity;
+  let lastBasis: { east: Point; south: Point } | undefined;
 
   const locked = () => document.pointerLockElement === canvas;
   const held = (...codes: string[]) => codes.some((code) => keys.has(code));
@@ -91,6 +93,12 @@ export function createWorldControls(canvas: HTMLCanvasElement, onLock: (locked: 
   document.addEventListener("keyup", (event) => keys.delete(event.code));
 
   function command(elapsed: number, time: number, frame: Frame | undefined): Steering {
+    if (frame?.sphere) {
+      if (frame.sphere.recentered && lastBasis) {
+        yaw = reprojectYaw(yaw, lastBasis.east, lastBasis.south, frame.sphere.east, frame.sphere.south);
+      }
+      lastBasis = { east: frame.sphere.east, south: frame.sphere.south };
+    }
     const active = locked();
     const flying = frame?.flying ?? false;
     const sideways = Number(keys.has("KeyD")) - Number(keys.has("KeyA"));

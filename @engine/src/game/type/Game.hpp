@@ -20,6 +20,49 @@ struct DebrisBody {
     bool suspended{};
     double prevBottom{1e30};
     bool hasPrevBottom{};
+    VoxelPiece piece;   // local-origin copy retained so floating-origin recenter stashes/restores debris (DREV-012)
+};
+
+// World-space ECEF persistent state surviving floating-origin ENU recenters and global teleports (DREV-012).
+struct EcefVoxelKey {
+    int64_t x{}, y{}, z{};
+    bool operator==(const EcefVoxelKey&) const = default;
+};
+
+struct EcefVoxelKeyHash {
+    size_t operator()(const EcefVoxelKey& k) const noexcept {
+        uint64_t h = uint64_t(k.x) * 0x9e3779b97f4a7c15ULL;
+        h ^= uint64_t(k.y) * 0xbf58476d1ce4e5b9ULL + (h << 6) + (h >> 2);
+        h ^= uint64_t(k.z) * 0x94d049bb133111ebULL + (h << 6) + (h >> 2);
+        return size_t(h);
+    }
+};
+
+struct WorldVoxelEdit {
+    sim::Vec3 ecef;
+    Material material;
+};
+
+struct StashedWaterCell {
+    sim::Vec3 ecef;
+    int amount{};
+};
+
+struct StashedWaterParcel {
+    sim::Vec3 ecefPos;
+    sim::Vec3 ecefVel;
+    int amount{};
+};
+
+struct StashedSandGrain {
+    sim::Vec3 ecefPos;
+    sim::Vec3 ecefVel;
+    Material material{Material::Sand};
+};
+
+struct StashedDebris {
+    sim::Vec3 ecefPos;
+    VoxelPiece piece;
 };
 
 struct ShapeResult {
@@ -91,6 +134,11 @@ struct Game {
 
     TerrainStream stream;
     EditStore edits;
+    std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
+    std::vector<StashedWaterCell> stashedWater;
+    std::vector<StashedWaterParcel> stashedParcels;
+    std::vector<StashedSandGrain> stashedSand;
+    std::vector<StashedDebris> stashedDebris;
     FarCubes cubes;
     ColliderQueue colliders;
     CloudQueue cloudJobs;

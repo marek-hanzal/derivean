@@ -179,9 +179,14 @@ test("the calendar drives the sun, moon and spectral weather", { timeout: 300_00
   const { seconds, dayOfYear } = frame.calendar;
   frame = step({ time: { rate: 0, jump: 86400 } });
   assert.equal(frame.calendar.seconds, seconds + 86400);
+  assert.equal(frame.calendar.jumped, true, "explicit +86400 s jump flags calendar.jumped (DREV-021)");
   assert.ok(Math.abs(((frame.calendar.dayOfYear - dayOfYear + 365) % 365) - 1) < 1e-6, "a day's jump turns the calendar a day");
-  assert.equal(frame.weather.lag, 0, "the spectral atmosphere steps directly with zero lag");
-  assert.equal(step({ time: { rate: 0, jump: 0 } }).calendar.seconds, seconds + 86400, "at rate zero the calendar stands still");
+  assert.ok(frame.weather.lag > 0, "large +24h jump exposes honest remaining catch-up lag instead of discarding steps (DREV-013)");
+  // Two more ticks catch up the remaining 16 canonical hourly steps to zero lag while calendar stands still at rate 0.
+  for (let i = 0; i < 4 && frame.weather.lag > 0; i++) frame = step({ time: { rate: 0, jump: 0 } });
+  assert.equal(frame.weather.lag, 0, "canonical hourly catch-up reaches zero lag");
+  assert.equal(frame.calendar.seconds, seconds + 86400, "at rate zero the calendar stands still");
+  assert.equal(frame.calendar.jumped, false, "continuous ticks without jump clear calendar.jumped");
 
   const sunBefore = frame.sun.slice();
   for (let i = 0; i < 360; i++) frame = step({ time: { rate: 3600, jump: 0 } });

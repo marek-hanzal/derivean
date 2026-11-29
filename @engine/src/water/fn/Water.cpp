@@ -90,6 +90,22 @@ void addWater(WaterState& state, Cell point, int delta) {
     }
 }
 
+void restoreWater(WaterState& state, Cell point, int amount) {
+    int remaining = amount;
+    Cell target = point;
+    for (int lift = 0; lift < 8 && remaining > 0; ++lift) {
+        const int room = WaterUnits - waterAt(state, target);
+        const int take = std::min(remaining, room);
+        if (take > 0) {
+            const uint64_t bulkBefore = state.budget.bulk;
+            addWater(state, target, take);
+            state.budget.bulk = bulkBefore;
+            remaining -= take;
+        }
+        ++target.y;
+    }
+}
+
 void seedWater(WaterState& state, const VoxelWorld& world, Bounds area, int fill) {
     for (int y = area.min.y; y < area.max.y; ++y)
         for (int z = area.min.z; z < area.max.z; ++z)

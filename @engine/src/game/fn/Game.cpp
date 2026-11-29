@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~360 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~482 lines).
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -15,6 +15,27 @@ namespace {
 
 constexpr double FixedStep = 1.0 / 120.0;
 constexpr double RecenterThreshold = 98304.0;   // m horizontal offset (~0.88° arc) before floating-origin ENU anchor shifts
+// Cosine of ~110 km arc on Earth (cos(110000 / 6371000) ≈ 0.999851): bounds local ENU projection of ECEF persistent state.
+constexpr double LocalProjectionCos = 0.99985;
+
+bool withinLocalProjection(const sim::TangentAnchor& anchor, sim::Vec3 ecef) {
+    const double r = sim::length(ecef);
+    if (r < 1e-6) return false;
+    return sim::dot(ecef * (1.0 / r), anchor.up) >= LocalProjectionCos;
+}
+
+void projectEditIntoLocal(Game& game, Cell point, Material material) {
+    const Cell chunk = chunkOf(point);
+    auto& edits = game.edits.chunks[chunk];
+    if (!edits) {
+        edits = std::make_unique<ChunkEdits>();
+        edits->fill(Untouched);
+        game.edits.levels[{chunk.x, 0, chunk.z}].push_back(chunk.y);
+    }
+    const Cell local = point - chunk * ChunkSide;
+    (*edits)[size_t((local.y * ChunkSide + local.z) * ChunkSide + local.x)] = uint8_t(material);
+    game.editedTiles.insert(tileOf(point));
+}
 
 using Clock = std::chrono::steady_clock;
 
@@ -108,7 +129,10 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     game.clock += FixedStep;
 }
 
-void invalidateLoadedFrame(Game& game, Frame& frame) {
+// Rebuilds transient anchor-local chunk/collider/mesh caches after an ENU anchor shift while preserving all
+// persistent world-space state (voxel edits, TakeEdits journal, water, sand, debris, and wave impulses; DREV-012).
+void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame& frame) {
+    const sim::TangentAnchor& nextAnchor = game.anchor;
     resetStream(game.stream, game.world, game.anchorEpoch);
     for (Cell key : game.visible) frame.unloaded.push_back(key);
     for (Cell key : game.view.water)
@@ -117,13 +141,82 @@ void invalidateLoadedFrame(Game& game, Frame& frame) {
     game.dirtyTerrain.clear();
     game.dirtyColliders.clear();
     game.editedTiles.clear();
+
+    // 1. Preserve edits.log verbatim and reproject nearby ECEF voxel overrides into the new local anchor frame.
+    std::vector<Edit> savedLog = std::move(game.edits.log);
     game.edits = EditStore{};
+    game.edits.log = std::move(savedLog);
+    for (const auto& [key, edit] : game.worldEdits) {
+        if (!withinLocalProjection(nextAnchor, edit.ecef)) continue;
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, edit.ecef);
+        projectEditIntoLocal(game, cellAt({local.x, local.y, local.z}), edit.material);
+    }
+
+    // 2. Stash active local water cells & parcels in ECEF, preserve WaterBudget, and restore nearby water.
+    const WaterBudget savedWaterBudget = game.water.budget;
+    forEachWater(game.water, [&](Cell point, int amount) {
+        const sim::Vec3 ecef = sim::localToEcef(
+            prevAnchor,
+            (point.x + 0.5) * double(VoxelSize),
+            (point.y + 0.5) * double(VoxelSize),
+            (point.z + 0.5) * double(VoxelSize));
+        game.stashedWater.push_back({ecef, amount});
+    });
+    for (const WaterParcel& p : game.water.parcels) {
+        game.stashedParcels.push_back({
+            sim::localToEcef(prevAnchor, p.position[0], p.position[1], p.position[2]),
+            sim::localVectorToEcef(prevAnchor, {p.velocity[0], p.velocity[1], p.velocity[2]}),
+            p.amount,
+        });
+    }
     game.water = WaterState{};
+    game.water.budget = savedWaterBudget;
     game.lastWaterProjection = 0;
     game.lastCoastalTick = 0;
-    game.waveImpulses.clear();
+    std::erase_if(game.stashedWater, [&](const StashedWaterCell& w) {
+        if (!withinLocalProjection(nextAnchor, w.ecef)) return false;
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, w.ecef);
+        restoreWater(game.water, cellAt({local.x, local.y, local.z}), w.amount);
+        return true;
+    });
+    std::erase_if(game.stashedParcels, [&](const StashedWaterParcel& p) {
+        if (!withinLocalProjection(nextAnchor, p.ecefPos)) return false;
+        const sim::Vec3 lp = sim::ecefToLocal(nextAnchor, p.ecefPos);
+        const sim::Vec3 lv = sim::ecefVectorToLocal(nextAnchor, p.ecefVel);
+        game.water.parcels.push_back({{lp.x, lp.y, lp.z}, {lv.x, lv.y, lv.z}, p.amount});
+        return true;
+    });
+
+    // 3. Transform wave impulse origins into the new local frame.
+    std::erase_if(game.waveImpulses, [&](sim::WaveImpulse& imp) {
+        const sim::Vec3 ecef = sim::localToEcef(prevAnchor, imp.origin.x, imp.origin.y, imp.origin.z);
+        if (!withinLocalProjection(nextAnchor, ecef)) return true;
+        imp.origin = sim::ecefToLocal(nextAnchor, ecef);
+        return false;
+    });
     game.splashedBodies.clear();
+
+    // 4. Stash sand grains in ECEF, preserve deposited/escaped counters, and restore nearby grains.
+    const uint64_t savedSandDeposited = game.sand.deposited;
+    const uint64_t savedSandEscaped = game.sand.escaped;
+    for (const SandGrain& g : game.sand.grains) {
+        game.stashedSand.push_back({
+            sim::localToEcef(prevAnchor, g.position[0], g.position[1], g.position[2]),
+            sim::localVectorToEcef(prevAnchor, {g.velocity[0], g.velocity[1], g.velocity[2]}),
+            g.material,
+        });
+    }
     game.sand = SandState{};
+    game.sand.deposited = savedSandDeposited;
+    game.sand.escaped = savedSandEscaped;
+    std::erase_if(game.stashedSand, [&](const StashedSandGrain& g) {
+        if (!withinLocalProjection(nextAnchor, g.ecefPos)) return false;
+        const sim::Vec3 lp = sim::ecefToLocal(nextAnchor, g.ecefPos);
+        const sim::Vec3 lv = sim::ecefVectorToLocal(nextAnchor, g.ecefVel);
+        game.sand.grains.push_back({{lp.x, lp.y, lp.z}, {lv.x, lv.y, lv.z}, g.material});
+        return true;
+    });
+
     game.view = StreamView{};
     for (const auto& [key, body] : game.terrain) {
         if (!body.IsInvalid()) game.physics.removeBody(body);
@@ -132,11 +225,27 @@ void invalidateLoadedFrame(Game& game, Frame& frame) {
     game.colliders.pending.clear();
     game.colliders.stale = true;
     game.colliderCenters.clear();
+
+    // 5. Stash active debris in ECEF without incrementing debrisEscapedKg, and restore nearby debris.
     for (const DebrisBody& body : game.bodies) {
+        const Pose pose = game.physics.pose(body.id);
+        const sim::Vec3 ecef = sim::localToEcef(prevAnchor, pose.position[0], pose.position[1], pose.position[2]);
+        if (!body.piece.voxels.cells.empty()) game.stashedDebris.push_back({ecef, body.piece});
         frame.retired.push_back(body.id.GetIndexAndSequenceNumber());
         game.physics.removeBody(body.id);
     }
     game.bodies.clear();
+    std::erase_if(game.stashedDebris, [&](const StashedDebris& d) {
+        if (!withinLocalProjection(nextAnchor, d.ecefPos)) return false;
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, d.ecefPos);
+        VoxelPiece shifted = d.piece;
+        const Bounds b = shifted.voxels.bounds;
+        const Cell half{(b.max.x - b.min.x) / 2, (b.max.y - b.min.y) / 2, (b.max.z - b.min.z) / 2};
+        const Cell targetMin = cellAt({local.x, local.y, local.z}) - half;
+        shifted.voxels.bounds = {targetMin, targetMin + (b.max - b.min)};
+        spawnDebrisPiece(game, frame, shifted);
+        return true;
+    });
     resetCubes(game.cubes, game.anchorEpoch, frame.cubes);
 }
 
@@ -152,8 +261,11 @@ bool maybeRecenter(Game& game, Frame& frame) {
     const Position feet = game.physics.feet();
     if (std::hypot(feet[0], feet[2]) <= RecenterThreshold) return false;
 
-    const sim::Vec3 ecefFeet = sim::localToEcef(game.anchor, feet[0], feet[1], feet[2]);
-    const sim::TangentAnchor next = sim::anchorAt(sim::normalized(ecefFeet));
+    const sim::TangentAnchor prevAnchor = game.anchor;
+    flushEdits(game);
+    const sim::Vec3 ecefFeet = sim::localToEcef(prevAnchor, feet[0], feet[1], feet[2]);
+    // Parallel-transport the local tangent basis smoothly across poles with zero 90° yaw jump (DREV-034).
+    const sim::TangentAnchor next = sim::transportAnchor(prevAnchor, sim::normalized(ecefFeet));
     const sim::Vec3 localFeet = sim::ecefToLocal(next, ecefFeet);
 
     ensurePlayableFloor(game.world, localFeet.y);
@@ -161,7 +273,7 @@ bool maybeRecenter(Game& game, Frame& frame) {
     ++game.anchorEpoch;
     game.physics.returnPlayer({localFeet.x, localFeet.y, localFeet.z});
     game.spawn = {0.0, localFeet.y, 0.0};
-    invalidateLoadedFrame(game, frame);
+    reanchorLoadedFrame(game, prevAnchor, frame);
     return true;
 }
 
@@ -258,6 +370,8 @@ Frame advance(Game& game, const Command& command) {
     bool recentered = false;
     bool teleported = command.teleport.has_value();
     if (command.teleportSphere) {
+        const sim::TangentAnchor prevAnchor = game.anchor;
+        flushEdits(game);
         const sim::Vec3 u = sim::normalized(*command.teleportSphere);
         const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
         const double surface = col.oceanConnected
@@ -269,7 +383,7 @@ Frame advance(Game& game, const Command& command) {
         ++game.anchorEpoch;
         game.spawn = {0.0, feetY, 0.0};
         game.physics.returnPlayer(game.spawn);
-        invalidateLoadedFrame(game, frame);
+        reanchorLoadedFrame(game, prevAnchor, frame);
         recentered = true;
     } else if (command.teleport) {
         game.physics.returnPlayer(*command.teleport);
@@ -278,11 +392,13 @@ Frame advance(Game& game, const Command& command) {
             teleported = true;
             ensurePlayableFloor(game.world, dest->localFeet[1]);
             if (dest->recenter) {
-                game.anchor = sim::anchorAt(dest->sphereDir);
+                const sim::TangentAnchor prevAnchor = game.anchor;
+                flushEdits(game);
+                game.anchor = sim::transportAnchor(prevAnchor, dest->sphereDir);
                 ++game.anchorEpoch;
                 game.spawn = dest->localFeet;
                 game.physics.returnPlayer(game.spawn);
-                invalidateLoadedFrame(game, frame);
+                reanchorLoadedFrame(game, prevAnchor, frame);
                 recentered = true;
             } else {
                 game.physics.returnPlayer(dest->localFeet);
@@ -293,9 +409,11 @@ Frame advance(Game& game, const Command& command) {
     turnCalendar(game, command);
     const bool geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
     if (geologyChanged) {
+        const sim::TangentAnchor prevAnchor = game.anchor;
+        flushEdits(game);
         game.nature.publishPlanetSnapshot();
         ++game.anchorEpoch;
-        invalidateLoadedFrame(game, frame);
+        reanchorLoadedFrame(game, prevAnchor, frame);
     }
     if (command.active && command.fly) {
         game.flying = !game.flying;

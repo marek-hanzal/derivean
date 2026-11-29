@@ -22,11 +22,29 @@ struct TangentAnchor {
 
 inline TangentAnchor anchorAt(Vec3 direction, double radius = PlanetRadius) {
     const Vec3 up = normalized(direction);
-    // Avoid degeneracy at exact poles (|up.z| near 1).
-    const Vec3 ref = std::abs(up.z) < 0.999 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+    // Avoid degeneracy only right at the exact poles (|up.z| >= 0.999999; DREV-034).
+    const Vec3 ref = std::abs(up.z) < 0.999999 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
     const Vec3 east = normalized(cross(ref, up));
     const Vec3 south = cross(east, up);   // right-handed: cross(east, up) = south => X × Y = Z
     return {up, east, south, radius};
+}
+
+// Exact minimal-arc geodesic parallel transport on S² (DREV-034):
+// Rotates `prev.east` by the minimal rotation mapping `prev.up -> nextDir` without any polar singularity
+// or 90° yaw jump, maintaining a right-handed orthonormal (east, up, south = cross(east, up)) basis across poles.
+inline TangentAnchor transportAnchor(const TangentAnchor& prev, Vec3 nextDir, double radius = PlanetRadius) {
+    const Vec3 u0 = normalized(prev.up);
+    const Vec3 u1 = normalized(nextDir);
+    const double c = dot(u0, u1);
+    if (c > 0.999999999999 || c < -0.999999) {
+        const Vec3 east = normalized(prev.east - u1 * dot(prev.east, u1));
+        return {u1, east, cross(east, u1), radius};
+    }
+    const Vec3 sum = u0 + u1;
+    const Vec3 transported = prev.east - sum * (dot(prev.east, u1) / (1.0 + c));
+    const Vec3 east = normalized(transported - u1 * dot(transported, u1));
+    const Vec3 south = cross(east, u1);
+    return {u1, east, south, radius};
 }
 
 // Local tangent-space point (x=east, y=altitude above anchor radius, z=south) → ECEF point in metres.

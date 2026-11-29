@@ -79,6 +79,7 @@ void forEachWater(const WaterState& state, Visit&& visit) {
     }
 }
 void seedWater(WaterState& state, const VoxelWorld& world, Bounds area, int fill = WaterUnits);
+void restoreWater(WaterState& state, Cell point, int amount);
 void wakeWater(WaterState& state, Cell point);
 void wakeWater(WaterState& state, std::span<const Cell> changed);
 bool displaceWater(WaterState& state, const VoxelWorld& world, Cell point);

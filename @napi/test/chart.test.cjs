@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
-const { Session } = require("../../.out/addon/derivean.node");
+const { Session, world } = require("../../.out/addon/derivean.node");
 
 // A young planet and a given place to stand keep the start short; charts need no shore.
 const options = { seed: 42, age: 3e8, spawn: [0, 0] };
@@ -74,7 +74,7 @@ test("a chart is promised at once and read while the session goes on advancing",
   assert.ok(chart.waters.every((kind, pixel) => kind !== 1 || chart.ground[pixel] < info.seaLevel), "sea only exists below sea level (dry sub-sea basins stay dry)");
   assert.ok(chart.water.every((level) => Number.isNaN(level) || Math.abs(level - info.seaLevel) < 0.01), "ocean water matches seaLevel");
   const coverNames = new Set(["Air", "Soil", "Moss", "Snow", "Ice"]);
-  assert.ok(chart.bedrock.every((m) => !coverNames.has(info.materials[m]?.name)), "chart.bedrock reports underlying rock, not surface cover");
+  assert.ok(chart.bedrock.every((m) => !coverNames.has(world.materials[m]?.name)), "chart.bedrock reports underlying rock, not surface cover");
   planet = chart;
 });
 

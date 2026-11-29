@@ -1,6 +1,7 @@
 #include "game/type/WorldProjection.hpp"
 
 #include <chrono>
+#include <cmath>
 
 namespace derivean {
 namespace {
@@ -17,13 +18,24 @@ int distance(Cell a, Cell b) {
 Position chunkOrigin(Cell chunk) { return {chunk.x * ChunkMeters, chunk.y * ChunkMeters, chunk.z * ChunkMeters}; }
 
 // Every voxel write is journalled; this is where the journal becomes the edits that outlive the
-// chunk and the record the simulation will read.
+// chunk, the persistent ECEF world-edit map (surviving anchor shifts; DREV-012), and the simulation log.
 void keepEdits(Game& game) {
     auto& journal = game.world.streamed->journal;
     if (journal.empty()) return;
     recordEdits(game.edits, journal, game.clock);
     std::optional<Cell> noted;
     for (const VoxelChange& change : journal) {
+        const sim::Vec3 ecef = sim::localToEcef(
+            game.anchor,
+            (change.point.x + 0.5) * double(VoxelSize),
+            (change.point.y + 0.5) * double(VoxelSize),
+            (change.point.z + 0.5) * double(VoxelSize));
+        const EcefVoxelKey key{
+            int64_t(std::llround(ecef.x * 8.0)),
+            int64_t(std::llround(ecef.y * 8.0)),
+            int64_t(std::llround(ecef.z * 8.0)),
+        };
+        game.worldEdits[key] = {ecef, change.after};
         const Cell chunk = chunkOf(change.point);
         if (noted == chunk) continue;
         noteEdited(game.stream, chunk);
@@ -164,6 +176,8 @@ std::optional<VoxelBox> voxelBox(const Game& game, Cell center) {
 }
 
 } // namespace
+
+void flushEdits(Game& game) { keepEdits(game); }
 
 void projectScene(Game& game, Frame& frame) {
     StreamView& view = game.view;

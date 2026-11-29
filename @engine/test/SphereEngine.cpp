@@ -1,4 +1,5 @@
 #include "game/type/Game.hpp"
+#include "game/type/WorldProjection.hpp"
 #include "Expect.hpp"
 
 #include <chrono>
@@ -146,9 +147,87 @@ void testColumnDeterminism() {
     expect(maxStep < 2.0, "Terrain ground height must stay C0-continuous across Voronoi/Orogen boundaries and 3D noise octaves");
 }
 
+void testPolarTransportAndEditPersistence() {
+    // DREV-034: minimal-arc geodesic parallel transport stays smooth across |up.z| > 0.999 and directly over the pole.
+    sim::TangentAnchor cur = sim::anchorAt(sim::normalized(sim::Vec3{0.0, 0.06, 0.9982}));
+    for (int step = 1; step <= 12; ++step) {
+        const double y = 0.06 - double(step) * 0.01;
+        const sim::Vec3 nextDir = sim::normalized(sim::Vec3{0.0, y, std::sqrt(std::max(0.0, 1.0 - y * y))});
+        const sim::TangentAnchor next = sim::transportAnchor(cur, nextDir);
+        const double eastCont = sim::dot(cur.east, next.east);
+        const double det = sim::dot(sim::cross(next.east, next.up), next.south);
+        expect(eastCont > 0.99, "Parallel transport must keep East continuous across North Pole (no 90 deg jump)");
+        expect(std::abs(det - 1.0) < 1e-12, "Parallel-transported TangentAnchor must stay right-handed orthonormal");
+        cur = next;
+    }
+
+    // DREV-012: voxel edits, EditStore journal, and water budget survive teleportSphere away+back & recenter > 98.3 km.
+    PlanetOptions opts{};
+    opts.seed = 42;
+    opts.age = 4.6e9;
+    opts.cubeReach = 64;
+    Game game(opts);
+    const sim::Vec3 originUp = game.anchor.up;
+    const auto streamUntilReady = [&]() {
+        Frame f{};
+        for (int s = 0; s < 120; ++s) {
+            f = advance(game, idleCommand());
+            if (f.streamingReady && game.world.chunks.size() > 0 && f.pendingChunks == 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return f;
+    };
+    Frame ready = streamUntilReady();
+    expect(ready.streamingReady && ready.ground.has_value(), "Initial stream ready before editing");
+
+    // Pick a solid voxel directly under the player's feet and an air voxel just beside/above it to test dig + place.
+    const Position feet = game.physics.feet();
+    const Cell solidCell = cellAt({feet[0] + 1.5, *ready.ground - 0.5, feet[2]});
+    const Cell airCell = cellAt({feet[0] + 1.5, *ready.ground + 1.25, feet[2]});
+    expect(materialAt(game.world, solidCell) != Material::Air, "Probe cell below ground must be solid");
+    expect(materialAt(game.world, airCell) == Material::Air, "Probe cell above ground must be Air");
+
+    setVoxel(game.world, solidCell, Material::Air);
+    setVoxel(game.world, airCell, Material::Basalt);
+    markTerrainChanged(game, std::array{solidCell, airCell});
+    // Also seed a small water pocket and verify its WaterBudget survives recenter/teleport.
+    const Cell waterCell = cellAt({feet[0] - 1.5, *ready.ground + 1.0, feet[2]});
+    seedWater(game.water, game.world, {waterCell, waterCell + Cell{1, 1, 1}}, WaterUnits);
+    const uint64_t waterInitialBefore = game.water.budget.initial;
+    expect(waterInitialBefore == uint64_t(WaterUnits), "Seeded water initial budget recorded");
+
+    // 1. Teleport to the antipode and confirm journal & water budget were NOT wiped.
+    Command toAntipode = idleCommand();
+    toAntipode.teleportSphere = sim::Vec3{-originUp.x, -originUp.y, -originUp.z};
+    advance(game, toAntipode);
+    expect(!game.edits.log.empty(), "Edit journal must survive antipodal teleportSphere");
+    expect(game.water.budget.initial == waterInitialBefore, "Water budget must survive antipodal teleportSphere");
+    expect(game.debrisEscapedKg == 0.0, "Teleport stashing must not inflate debrisEscapedKg");
+
+    // 2. Teleport back to originUp, stream chunks back in, and verify dug Air + placed Basalt persist!
+    Command backHome = idleCommand();
+    backHome.teleportSphere = originUp;
+    advance(game, backHome);
+    streamUntilReady();
+    expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
+    expect(materialAt(game.world, airCell) == Material::Basalt, "Placed voxel must remain Basalt after teleport away and back");
+    expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore after teleport away and back");
+
+    // 3. Recenter > 98,304 m away and verify edits.log is still readable via takeEdits().
+    Command farShift = idleCommand();
+    farShift.teleport = Position{105000.0, *ready.ground + 100.0, 0.0};
+    const Frame rec = advance(game, farShift);
+    expect(rec.sphere.recentered, "Moving > 98304 m must recenter");
+    const auto logged = takeEdits(game);
+    expect(!logged.empty(), "takeEdits() must still return player edits after recenter");
+    std::printf("  [SphereEngine] DREV-034 polar transport & DREV-012 persistent edits/water verified (%zu edits)\n",
+                logged.size());
+}
+
 } // namespace
 
 void testSphereEngine() {
     testSphereBootAndStreaming();
     testColumnDeterminism();
+    testPolarTransportAndEditPersistence();
 }

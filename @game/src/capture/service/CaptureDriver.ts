@@ -1,4 +1,4 @@
-// 275 lines: one state machine over a shot's phases, which share the shot's bookkeeping; split by phase, that
+// 301 lines: one state machine over a shot's phases, which share the shot's bookkeeping; split by phase, that
 // state would pass through a layer that only forwards it.
 import type { Frame, Point } from "../../../contract/GameBridge";
 import type { WorldClock } from "../../calendar/service/WorldClock";
@@ -68,7 +68,14 @@ export function createCaptureDriver(bridge: CaptureBridge, plan: CapturePlan, ho
   let playable: number | undefined;
   let finished = "";
   let notes: Record<string, unknown> = {};
-  let cruise: { from: Point; pendingChunks: number; pendingPatches: number; generationMs: number } | undefined;
+  let cruise: {
+    from: Point;
+    lastEcef?: Point;
+    metres: number;
+    pendingChunks: number;
+    pendingPatches: number;
+    generationMs: number;
+  } | undefined;
   let strokes = 0;
   // When the view of a turning shot began to turn.
   let turning: number | undefined;
@@ -211,7 +218,14 @@ export function createCaptureDriver(bridge: CaptureBridge, plan: CapturePlan, ho
         if (unready.length) notes.unready = unready;
         notes.waitedSeconds = Number(((time - began) / 1000).toFixed(1));
         if (current.cruise) {
-          cruise = { from: frame.eye, pendingChunks: 0, pendingPatches: 0, generationMs: 0 };
+          cruise = {
+            from: frame.eye,
+            lastEcef: frame.sphere?.ecefEye,
+            metres: 0,
+            pendingChunks: 0,
+            pendingPatches: 0,
+            generationMs: 0,
+          };
           host.startLap();
           enter("cruise", time);
         } else if (current.brush) {
@@ -233,9 +247,21 @@ export function createCaptureDriver(bridge: CaptureBridge, plan: CapturePlan, ho
       cruise.pendingChunks = Math.max(cruise.pendingChunks, frame.pending.chunks);
       cruise.pendingPatches = Math.max(cruise.pendingPatches, frame.pending.patches);
       cruise.generationMs = Math.max(cruise.generationMs, frame.generationMs);
+      if (frame.sphere?.ecefEye) {
+        if (cruise.lastEcef) {
+          cruise.metres += Math.hypot(
+            frame.sphere.ecefEye[0] - cruise.lastEcef[0],
+            frame.sphere.ecefEye[1] - cruise.lastEcef[1],
+            frame.sphere.ecefEye[2] - cruise.lastEcef[2],
+          );
+        }
+        cruise.lastEcef = frame.sphere.ecefEye;
+      }
       if (time - since >= current.cruise.seconds * 1000) {
         const seconds = (time - since) / 1000;
-        const travelled = Math.hypot(...frame.eye.map((value, axis) => value - cruise!.from[axis]));
+        const travelled = cruise.lastEcef
+          ? cruise.metres
+          : Math.hypot(...frame.eye.map((value, axis) => value - cruise!.from[axis]));
         save(current, frame, {
           ...host.measure(true),
           cruise: {

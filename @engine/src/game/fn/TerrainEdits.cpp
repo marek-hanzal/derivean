@@ -12,7 +12,7 @@ void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece) {
             for (int x = bounds.min.x; x < bounds.max.x; ++x)
                 halo[{x, y, z}] = piece.voxels[{x, y, z}];
     const auto body = game.physics.addDebris(piece);
-    game.bodies.push_back({body, piece.mass});
+    game.bodies.push_back({body, piece.mass, false, 1e30, false, piece});
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
 }
 
@@ -55,6 +55,10 @@ void place(Game& game, Cell point) {
 }
 
 } // namespace
+
+void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece) {
+    spawnDebris(game, frame, piece);
+}
 
 void editTerrain(Game& game, Frame& frame, const RayHit& hit, const Command& command) {
     if (!hit.terrain) return;
