@@ -132,6 +132,22 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
     if (!hasMolten) return meshFaces(padded, area);
 
     const double bulkK = std::clamp(planet.surfaceKelvin, 1320.0, 1780.0);
+    // Precompute continuous primordial exposure & melt once per (x, z) column for seamless crust/magma shorelines.
+    std::array<double, ChunkSide * ChunkSide> colExposure{};
+    std::array<uint8_t, ChunkSide * ChunkSide> colPrimordial{};
+    {
+        int32_t hint = -1;
+        for (int lz = 0; lz < ChunkSide; ++lz) {
+            const double cz = (double(area.min.z + lz) + 0.5) * double(VoxelSize);
+            for (int lx = 0; lx < ChunkSide; ++lx) {
+                const double cx = (double(area.min.x + lx) + 0.5) * double(VoxelSize);
+                const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
+                const sim::SphereTerrainColumn c = sim::sampleSphereTerrain(planet, u, &hint);
+                colExposure[size_t(lz * ChunkSide + lx)] = c.primordialExposure;
+                colPrimordial[size_t(lz * ChunkSide + lx)] = c.primordialMeltFraction > 0.35 ? 1 : 0;
+            }
+        }
+    }
     ChunkThermal thermal;
     for (int y = area.min.y; y < area.max.y; ++y) {
         for (int z = area.min.z; z < area.max.z; ++z) {
@@ -148,16 +164,18 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
                 }
                 if (exposed == 0) continue;
                 const bool molten = sim::voxelIsMolten(m);
-                if (!molten && !touchesMolten) continue;
+                const size_t colIdx = size_t((z - area.min.z) * ChunkSide + (x - area.min.x));
+                if (!molten && !touchesMolten && !colPrimordial[colIdx]) continue;
                 const double cx = (double(p.x) + 0.5) * double(VoxelSize);
                 const double cy = (double(p.y) + 0.5) * double(VoxelSize);
                 const double cz = (double(p.z) + 0.5) * double(VoxelSize);
                 const sim::Vec3 dir = sim::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
                 const sim::Vec3 ecef = dir * (anchor.radius + cy);
                 const double solidusK = moltenSolidusKelvin(m);
+                const double exp01 = colExposure[colIdx];
                 const double k = molten
-                    ? convectiveLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed)
-                    : thinCrustOverLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed);
+                    ? convectiveLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed, exp01)
+                    : thinCrustOverLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed, exp01);
                 if (const uint8_t code = encodeThermal(k)) {
                     thermal.emplace(coverIndex(p - area.min), code);
                 }

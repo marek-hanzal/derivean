@@ -433,14 +433,15 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
         }
     }
     planet.tideMoments = moments;
-    // Dilate visual oceanMask by 1 ring onto immediate shoreline cells touching open ocean so coastal coves, beaches &
-    // fjords flood naturally, while atmosphere evaporation & tide volume conservation strictly read `oceanWet`!
+    // Dilate visual oceanMask by 1 ring onto immediate low coastal cells (< +180 m) touching open ocean
+    // so coastal coves & fjords flood naturally without flooding landlocked interior canyons behind ridges.
     for (size_t i = 0; i < n; ++i) {
         if (planet.oceanWet[i]) {
             planet.oceanMask[i] = 1.0f;
             continue;
         }
         if (planet.marinePoolLevel[i] != DryWaterLevel) continue;
+        if (double(planet.elevation[i]) > planet.seaLevel + 180.0) continue;
         const uint8_t deg = grid.degree[i];
         for (uint8_t k = 0; k < deg; ++k) {
             if (planet.oceanWet[size_t(grid.neighbors[i][k])]) {

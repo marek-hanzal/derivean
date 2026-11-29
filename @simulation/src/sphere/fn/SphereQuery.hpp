@@ -38,6 +38,7 @@ struct SphereTerrainColumn {
     double preVolcanicCoverM{};
     double primordialSilicaMassFraction{};
     double primordialMeltFraction{};
+    double primordialExposure{1.0}; // continuous [0..1] melt exposure (0.5 = crust/magma shoreline)
     double primordialCrustM{};
     double impactHeatK{};        // K residual surface heating from cooling impact melt sheet (Carslaw & Jaeger 1959)
 };

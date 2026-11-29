@@ -63,6 +63,11 @@ void shiftPackedFaces(std::vector<PackedFace>& faces, std::array<int32_t, 3> del
         const int32_t plane = signExt16(f.w0 & 0xFFFFu) + deltaCubes[axis];
         const int32_t lowU = signExt16((f.w0 >> 16) & 0xFFFFu) + deltaCubes[(axis + 1) % 3];
         const int32_t lowV = signExt16(f.w1 & 0xFFFFu) + deltaCubes[(axis + 2) % 3];
+        // Prevent silent int16 modulo-65536 wraparound teleporting distant faces into mid-air.
+        if (plane < -32000 || plane > 32000 || lowU < -32000 || lowU > 32000 || lowV < -32000 || lowV > 32000) {
+            f.w1 &= 0x0000FFFFu; // sizeU = 0 culls face cleanly in vertex shader
+            continue;
+        }
         f.w0 = maskBits(plane, 16) | (maskBits(lowU, 16) << 16);
         f.w1 = maskBits(lowV, 16) | (sizeU << 16);
     }

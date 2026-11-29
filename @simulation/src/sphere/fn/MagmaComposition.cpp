@@ -38,16 +38,22 @@ double primordialMeltSilica(double primitiveSilica, double meltFraction) {
     return partialMeltSilica(primitiveSilica, meltFraction);
 }
 
-bool primordialMeltExposed(uint64_t seed, Vec3 u, double meltFraction) {
-    if (meltFraction <= 0.35) return false;
-    // Multi-scale brittle fracture perturbation (~75 m and ~24 m) breaks up macro lake/fissure edges
-    // so floating Hadean crust plates meet open magma along organic jagged margins, not straight lines.
-    const double edgeBreak = 0.14 * gradientNoise3(seed ^ 0x3c9cULL, u.x * 85000.0, u.y * 85000.0, u.z * 85000.0)
-                           + 0.07 * gradientNoise3(seed ^ 0x4dadULL, u.x * 260000.0, u.y * 260000.0, u.z * 260000.0);
+double primordialMeltExposure(uint64_t seed, Vec3 u, double meltFraction) {
+    if (meltFraction <= 0.35) return 0.0;
+    // Broad organic crust-raft margins (~140 m fracture scale) without punching tiny oval holes
+    // through active convective rivers.
+    const double edgeBreak = 0.10 * gradientNoise3(seed ^ 0x3c9cULL, u.x * 45000.0, u.y * 45000.0, u.z * 45000.0);
     const double fissure = std::abs(gradientNoise3(seed ^ 0x1a7aULL, u.x * 14000.0, u.y * 14000.0, u.z * 14000.0) + edgeBreak * 0.65);
     const double lake = gradientNoise3(seed ^ 0x2b8bULL, u.x * 2200.0, u.y * 2200.0, u.z * 2200.0) + edgeBreak;
-    const double opening = std::lerp(0.25, 0.80, (meltFraction - 0.35) / 0.65);
-    return fissure < 0.24 * opening || lake < opening * 1.15 - 0.55;
+    const double opening = std::lerp(0.25, 0.88, (meltFraction - 0.35) / 0.65);
+    const double fissureMargin = (0.24 * opening) - fissure;
+    const double lakeMargin = (opening * 1.15 - 0.55) - lake;
+    const double margin = std::max(fissureMargin, lakeMargin);
+    return std::clamp(0.5 + margin * 2.2, 0.0, 1.0);
+}
+
+bool primordialMeltExposed(uint64_t seed, Vec3 u, double meltFraction) {
+    return primordialMeltExposure(seed, u, meltFraction) >= 0.5;
 }
 
 double primordialCrustDepth(double meltFraction) {

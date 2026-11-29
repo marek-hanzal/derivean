@@ -423,10 +423,11 @@ float4 fsMain(FSIn i) : SV_Target0 {
         // (zero stretched world-noise cheat across vertical walls or viewing angles; NIST SP 250-43).
         float voxelK = 500.0 + float(thermalCode - 1u) * (1302.0 / 62.0);
         float cellVar = 0.86 + 0.28 * own;
-        float3 darkCrust = lerp(float3(0.024, 0.021, 0.021), pal.rgb * 0.30, 0.24) * cellVar;
-        // Molten rock always uses dark glassy basalt crust; cooling solid rock & impact-heated
-        // bedrock blend smoothly from their natural albedo so cooling past 500 K never pops.
-        float crustBlend = isMagma ? 1.0 : smoothstep(540.0, 860.0, voxelK);
+        float3 darkCrust = lerp(float3(0.036, 0.031, 0.030), pal.rgb * 0.42, 0.30) * cellVar;
+        // Molten rock always uses dark glassy basalt crust; cooling solid rock blends smoothly from
+        // natural rock albedo into dark volcanic crust across [540..780 K] so heated primordial crust
+        // slabs match adjacent lava without sunlit olive-green contour lines.
+        float crustBlend = isMagma ? 1.0 : smoothstep(540.0, 780.0, voxelK);
         float3 thermalAlbedo = lerp(albedo, darkCrust, crustBlend);
         float3 baseLit = thermalAlbedo * light * INV_PI + wetSpec * (1.0 - crustBlend);
         // Subtle glassy obsidian Fresnel sheen on cool crust + warm crimson rim bounce near glowing voxels.

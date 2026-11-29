@@ -218,6 +218,15 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         resetWorld(device);
     }
 
+    // Remove dropped far chunks BEFORE anchor shift so stale far chunks never wrap int16 coords.
+    for (uint32_t id : frame.cubes.removed) {
+        if (auto it = farChunkLevel_.find(id); it != farChunkLevel_.end()) {
+            const int lvl = it->second;
+            terrainBatches_[lvl].removeChunk(id);
+            waterBatches_[lvl].removeChunk(id);
+            farChunkLevel_.erase(it);
+        }
+    }
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
         terrainBatches_[lvl].ensureAnchorNear(frame.eye);
         waterBatches_[lvl].ensureAnchorNear(frame.eye);
@@ -281,14 +290,6 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
     }
 
     // 2. Far-cube LOD chunks (levels 1..14) + ocean/lake standing water sheets.
-    for (uint32_t id : frame.cubes.removed) {
-        if (auto it = farChunkLevel_.find(id); it != farChunkLevel_.end()) {
-            const int lvl = it->second;
-            terrainBatches_[lvl].removeChunk(id);
-            waterBatches_[lvl].removeChunk(id);
-            farChunkLevel_.erase(it);
-        }
-    }
     for (const auto& fc : frame.cubes.added) {
         if (fc.level < 1 || fc.level >= int(MaxCubeLevels)) continue;
         farChunkLevel_[fc.id] = fc.level;
@@ -315,7 +316,7 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
                 };
                 packEngineFaces(sheet.faces, fc.level, relHome, rise, packedWater, sheet.openOcean, sheet.saline);
             }
-            wb.setPackedChunk(fc.id, packedWater);
+            wb.setPackedChunk(fc.id, packedWater, home);
         } else {
             waterBatches_[fc.level].removeChunk(fc.id);
         }

@@ -122,5 +122,10 @@ public bool faceOpenOcean(uint2 faceZW) { return (faceZW.y & (1u << 16u)) != 0u;
 // Detached marine pools use seawater optics without open-ocean dynamics.
 public bool faceSalineWater(uint2 faceZW) { return (faceZW.y & (1u << 17u)) != 0u; }
 
-// Bits 26..31 carry per-voxel quantized physical temperature (0 = unencoded, 1..63 = 500..1802 K).
+// Bits 26..31 carry per-voxel quantized physical temperature (0 = unencoded, 1..63 = 500..1802 K)
+// on terrain faces, or local bathymetry (0 = unencoded, 1 = 0 m dry apron, 2..63 = 1..62 m) on water sheets.
 public uint faceThermal(uint2 faceZW) { return (faceZW.y >> 26u) & 63u; }
+public float faceWaterBedDepth(uint2 faceZW) {
+    uint code = faceThermal(faceZW);
+    return code == 0u ? -1.0 : float(code - 1u);
+}

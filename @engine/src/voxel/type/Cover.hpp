@@ -87,12 +87,13 @@ void setThermal(TerrainThermal& thermal, Cell cell, uint8_t code);
 // World-anchored deterministic convective surface skin temperature (K) shared identically by near
 // 12.5 cm voxels (`ViscousLava`) and far horizon cubes (`CubeChunk`) so per-voxel thermal shading
 // stays seamless across LOD rings without stretched world-noise shaders.
+// `exposure` in [0, 1] tapers open magma temperatures gracefully toward floating crust plate shores.
 double convectiveLavaKelvin(double wx, double wy, double wz, double bulkK, double solidusK,
-                            double cellEdgeM, int exposedAirFaces = 1);
+                            double cellEdgeM, int exposedAirFaces = 1, double exposure = 1.0);
 
 // Conducted skin temperature (K) on a thin solid primordial crust plate directly overlying molten
 // magma, shared identically by near voxels and far cubes so crust slabs blend with zero LOD seam.
 double thinCrustOverLavaKelvin(double wx, double wy, double wz, double bulkK, double solidusK,
-                               double cellEdgeM, int exposedAirFaces = 1);
+                               double cellEdgeM, int exposedAirFaces = 1, double exposure = 0.45);
 
 } // namespace derivean

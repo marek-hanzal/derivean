@@ -71,6 +71,12 @@ VSOut vsMain(uint vid : SV_VertexID) {
     if (uCube.scaleAndClip.z > 0.5 && (tsunami || (fade > 0.0 && (ocean || uWave.stats.w > 0.5)))) {
         bedDepth = ocean ? sampleWaterBed(waterFlowTex, worldBaseXZ, uWave).x
                          : sampleWaterCurrent(waterFlowTex, worldBaseXZ, uWave, false).w;
+        float packedDepth = faceWaterBedDepth(raw.zw);
+        if (packedDepth >= 0.0) {
+            // Clamp by local face bathymetry so waves & tsunamis beyond the 512 m WaterFlowGrid
+            // never fall back to 60 m depth and heave through coastal cliffs.
+            bedDepth = min(bedDepth, packedDepth);
+        }
         float disp = sampleSurfaceWave(worldBaseXZ, uWave, bedDepth, ocean, 0.0, fade).height;
         if (!ocean) {
             float4 inl = sampleInlandWater(waterFlowTex, worldBaseXZ, uWave);

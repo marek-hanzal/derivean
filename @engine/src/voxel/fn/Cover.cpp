@@ -80,7 +80,7 @@ void setThermal(TerrainThermal& thermal, Cell cell, uint8_t code) {
 }
 
 double convectiveLavaKelvin(double wx, double wy, double wz, double bulkK, double solidusK,
-                            double cellEdgeM, int exposedAirFaces) {
+                            double cellEdgeM, int exposedAirFaces, double exposure) {
     const double edge = std::max(cellEdgeM, 0.125);
     const double medFade = 1.0 - smooth01(6.0, 28.0, edge);
     const double fineFade = 1.0 - smooth01(0.75, 4.5, edge);
@@ -104,7 +104,10 @@ double convectiveLavaKelvin(double wx, double wy, double wz, double bulkK, doubl
 
     const double poolDriver = n0 * 0.62 + n1 * 0.38;
     const double pool = smooth01(0.55, 0.85, poolDriver);
-    const double aperture = std::clamp(std::max(pool * 0.94, std::max(crack1, crack2 * 0.78)), 0.0, 1.0);
+    // Gentle shoreline taper only right along crust plate edges (exposure in [0.50, 0.62]) keeps
+    // vibrant golden rivers across the open magma ocean while preventing razor-sharp cliffs at crust edges.
+    const double shoreOpen = smooth01(0.46, 0.64, exposure);
+    const double aperture = std::clamp(std::max(pool * 0.94, std::max(crack1, crack2 * 0.78)) * (0.48 + 0.52 * shoreOpen), 0.0, 1.0);
 
     // Calibrated radiative skin temperature: ~60% dark obsidian crust (560-760 K), crimson fractured
     // rims (820-1160 K), molten orange rivers (1180-1400 K), rare golden cores (1440-1550 K).
@@ -122,12 +125,14 @@ double convectiveLavaKelvin(double wx, double wy, double wz, double bulkK, doubl
 }
 
 double thinCrustOverLavaKelvin(double wx, double wy, double wz, double bulkK, double solidusK,
-                               double cellEdgeM, int exposedAirFaces) {
-    const double meltK = convectiveLavaKelvin(wx, wy, wz, bulkK, solidusK, cellEdgeM, exposedAirFaces);
-    // Steady-state conductive attenuation through a thin chilled basalt/komatiite lid: mostly dark
-    // volcanic crust (540-700 K) warming to deep cherry-crimson (up to 840 K) over hot upwellings.
-    const double t = std::clamp((meltK - 520.0) / 1060.0, 0.0, 1.0);
-    return 540.0 + t * t * 300.0;
+                               double cellEdgeM, int exposedAirFaces, double exposure) {
+    // Solid floating Hadean crust over active magma always stays in the dark volcanic crust thermal
+    // regime (>= 545 K) threaded by conducted crimson fractures (up to 1080 K near open magma edges)
+    // so contour risers never flash unheated olive-green and crust never looks like a flat black cutout.
+    const double meltK = convectiveLavaKelvin(wx, wy, wz, bulkK, solidusK, cellEdgeM, exposedAirFaces, 0.54);
+    const double edgeWarmth = 0.25 + 0.75 * smooth01(0.05, 0.50, exposure);
+    const double t = std::clamp((meltK - 520.0) / 860.0, 0.0, 1.0);
+    return std::clamp(545.0 + edgeWarmth * (55.0 + std::pow(t, 1.35) * 480.0), 545.0, 1080.0);
 }
 
 } // namespace derivean

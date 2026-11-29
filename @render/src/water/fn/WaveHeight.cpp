@@ -84,11 +84,16 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
     const bool standingOnFrozenLake = !overOcean && wf.freshwaterIceThicknessM >= 0.10
         && lakeSurfY > -1e8 && frame.eye[1] >= lakeSurfY;
     const double effectiveLakeY = standingOnFrozenLake ? -1e9 : lakeSurfY;
-    // `frame.waterDepth` is sampled at player feet (`eye.y - (PlayerEyeHeight - 0.035)`), not eye level!
+    // `frame.waterDepth` is sampled at player feet (`eye.y - (PlayerEyeHeight - 0.035)`), while
+    // `frame.eyeWaterDepth` directly measures voxel water above the camera lens (even when feet are dry).
     constexpr double kFeetBelowEye = 1.62 - 0.035;
-    const double voxelSurfY = (frame.waterDepth.has_value() && *frame.waterDepth > 0.005f)
+    const double feetVoxelSurfY = (frame.waterDepth.has_value() && *frame.waterDepth > 0.005f)
         ? ((frame.eye[1] - kFeetBelowEye) + double(*frame.waterDepth))
         : -1e9;
+    const double eyeVoxelSurfY = (frame.eyeWaterDepth.has_value() && *frame.eyeWaterDepth > 0.005f)
+        ? (frame.eye[1] + double(*frame.eyeWaterDepth))
+        : -1e9;
+    const double voxelSurfY = std::max(feetVoxelSurfY, eyeVoxelSurfY);
     const double flatSurfY = std::max(effectiveLakeY, voxelSurfY);
 
     const double oceanEyeDepth = oceanSurfY - frame.eye[1];

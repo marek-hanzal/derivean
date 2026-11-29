@@ -256,10 +256,12 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     const double bio = std::clamp(planet.state.landFlora, 0.0, 1.0);
     Material surf = bio > 0.25 ? Material::Soil : Material::Regolith;
     double primordialCrust = 0.0;
+    double primordialExposure = 1.0;
     if (base == Basement::Primordial) {
         surf = sourceRock;
         if (magma > 0.35) {
-            if (primordialMeltExposed(planet.seed, u, magma)) surf = moltenMaterial(surf);
+            primordialExposure = primordialMeltExposure(planet.seed, u, magma);
+            if (primordialExposure >= 0.5) surf = moltenMaterial(surf);
             else primordialCrust = primordialCrustDepth(magma);
             cover = primordialCrust;
         } else if (oceanConnected && relSea <= 0.0) {
@@ -347,18 +349,27 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         // lake would slope its surface. The procedural ground still defines the local shoreline.
         if (standingShare > 0.5) {
             if (standing > ground + 0.10) freshwaterLevel = standing;
-        } else if (planet.riverLevel.size() == size_t(grid.cells) && relief.valley > 0.45 && riverDischarge > 5e9) {
-            double stages = 0.0, weight = 0.0;
+        } else if (planet.riverLevel.size() == size_t(grid.cells) && relief.valley > 0.52 && riverDischarge > 5e9) {
+            double weight = 0.0;
             for (int k = 0; k < 3; ++k) {
-                const double level = planet.riverLevel[size_t(tri.v[k])];
-                if (level == DryWaterLevel) continue;
-                stages += tri.w[k] * level;
-                weight += tri.w[k];
+                if (planet.riverLevel[size_t(tri.v[k])] != DryWaterLevel) weight += tri.w[k];
             }
             if (weight > 0.5) {
-                const double channel = stages / weight;
-                if (channel > ground + 0.10 && channel < ground + 12.0 && (!oceanConnected || channel > planet.seaLevel + 0.5))
-                    freshwaterLevel = channel;
+                // Anchor river stage to the locally carved valley floor (Leopold & Maddock hydraulic geometry)
+                // instead of coarse 110 km macro elevation so rivers never float above hillsides, and meet
+                // seaLevel seamlessly at river mouths with zero 0.5 m cliff cutoff.
+                const double tValley = std::clamp((relief.valley - 0.52) / 0.26, 0.0, 1.0);
+                const double smoothV = tValley * tValley * (3.0 - 2.0 * tValley);
+                const double channelDepth = std::clamp(0.45 + 0.65 * std::log10(riverDischarge / 5e9 + 1.0), 0.45, 4.2) * smoothV;
+                if (channelDepth > 0.15) {
+                    double channel = ground + channelDepth;
+                    if (oceanConnected && ground < planet.seaLevel + 0.15) {
+                        channel = std::max(channel, planet.seaLevel + 0.02);
+                    }
+                    if (!oceanConnected || ground >= planet.seaLevel - 0.15) {
+                        freshwaterLevel = channel;
+                    }
+                }
             }
         }
     }
@@ -369,6 +380,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
                                volcanic.riseM, volcanic.silicic};
     column.primordialSilicaMassFraction = primordialSilica;
     column.primordialMeltFraction = base == Basement::Primordial ? magma : 0.0;
+    column.primordialExposure = base == Basement::Primordial ? primordialExposure : 0.0;
     column.primordialCrustM = primordialCrust;
     column.impactHeatK = impRelief.residualHeatK;
     if (!planet.volcanicDeposits) return column;

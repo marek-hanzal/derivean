@@ -134,6 +134,19 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
     if (alreadyMeshed && !nearPlayer) return;
 
     const double bulkK = std::clamp(game.nature.planetSnapshot ? game.nature.planetSnapshot->surfaceKelvin : 1620.0, 1320.0, 1780.0);
+    std::array<double, ChunkSide * ChunkSide> colExposure{};
+    colExposure.fill(1.0);
+    if (game.nature.planetSnapshot) {
+        int32_t hint = -1;
+        for (int lz = 0; lz < ChunkSide; ++lz) {
+            const double cz = (double(box.min.z + lz) + 0.5) * double(VoxelSize);
+            for (int lx = 0; lx < ChunkSide; ++lx) {
+                const double cx = (double(box.min.x + lx) + 0.5) * double(VoxelSize);
+                const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
+                colExposure[size_t(lz * ChunkSide + lx)] = sim::sampleSphereTerrain(*game.nature.planetSnapshot, u, &hint).primordialExposure;
+            }
+        }
+    }
     bool touched = false;
 
     for (int ty = 0; ty < TerrainChunk::TileSide; ++ty) {
@@ -165,11 +178,14 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
                             if (thermalAt(game.world.thermal, p) == 0) {
                                 const sim::Vec3 ecef = cellEcefMeters(game.anchor, p);
                                 const double solidusK = moltenSolidusKelvin(m);
+                                const double exp01 = colExposure[size_t((p.z - box.min.z) * ChunkSide + (p.x - box.min.x))];
                                 const double initK = molten
-                                    ? convectiveLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed)
-                                    : thinCrustOverLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed);
-                                setThermal(game.world.thermal, p, encodeThermal(initK));
-                                touched = true;
+                                    ? convectiveLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed, exp01)
+                                    : thinCrustOverLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed, exp01);
+                                if (const uint8_t code = encodeThermal(initK)) {
+                                    setThermal(game.world.thermal, p, code);
+                                    touched = true;
+                                }
                             }
                             if (molten && nearPlayer) {
                                 const Position c = cellCenter(p);
