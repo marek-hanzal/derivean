@@ -1,0 +1,458 @@
+// Cohesive 15-level packed voxel & far-cube terrain, 4-cascade sun shadow, and standing water renderer (~458 lines).
+#include "cubes/service/TerrainRenderer.hpp"
+#include "horizon/type/CubeChunk.hpp"
+#include "voxel/constant/Materials.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace derivean::render {
+namespace {
+
+uint64_t packCellKey(derivean::Cell c) {
+    constexpr uint64_t m = (1ULL << 21) - 1ULL;
+    return (uint64_t(c.x) & m) | ((uint64_t(c.y) & m) << 21) | ((uint64_t(c.z) & m) << 42);
+}
+
+float srgbToLinear(float c) {
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+glm::mat4 buildOrthoLightMatrix(const glm::vec3& eye, const glm::vec3& sunDir, float halfExtent, uint32_t texSize) {
+    const glm::vec3 up = std::abs(sunDir.y) > 0.96f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 dir = glm::normalize(sunDir);
+    const glm::mat4 lightView = glm::lookAt(eye + dir * (halfExtent * 2.5f + 400.0f), eye, up);
+
+    // Snap light-space origin to shadow texel grid to eliminate shadow edge shimmering when moving.
+    const float texelWorld = (2.0f * halfExtent) / float(texSize);
+    glm::vec4 originLs = lightView * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+    originLs.x = std::floor(originLs.x / texelWorld) * texelWorld - originLs.x;
+    originLs.y = std::floor(originLs.y / texelWorld) * texelWorld - originLs.y;
+
+    const float zNear = 1.0f;
+    const float zFar = halfExtent * 5.0f + 1200.0f;
+    glm::mat4 proj = glm::orthoRH_ZO(-halfExtent, halfExtent, -halfExtent, halfExtent, zNear, zFar);
+    proj[3][0] += originLs.x / halfExtent;
+    proj[3][1] += originLs.y / halfExtent;
+    return proj * lightView;
+}
+
+} // namespace
+
+bool TerrainRenderer::init(GpuContext& gpu) {
+    SDL_GPUDevice* dev = gpu.device();
+
+    // Populate material albedo palette directly from compile-time `derivean::Materials`.
+    for (size_t i = 0; i < std::min<size_t>(derivean::Materials.size(), palette_.colors.size()); ++i) {
+        const auto& mat = derivean::Materials[i];
+        const float r = srgbToLinear(float((mat.color >> 16) & 0xFFu) / 255.0f);
+        const float g = srgbToLinear(float((mat.color >> 8) & 0xFFu) / 255.0f);
+        const float b = srgbToLinear(float(mat.color & 0xFFu) / 255.0f);
+        const float loose = (mat.matter == derivean::Matter::Granular) ? 1.0f : 0.0f;
+        palette_.colors[i] = glm::vec4(r, g, b, loose);
+        if (mat.name == "Magma" || mat.name == "magma") {
+            magmaId_ = float(i);
+        }
+    }
+
+    // Initialize level 0 (0.125 m voxels) + levels 1..14 (0.25 m .. 2048 m far cubes).
+    terrainBatches_[0].init(0, derivean::VoxelSize, derivean::VoxelSize);
+    waterBatches_[0].init(0, derivean::VoxelSize, derivean::VoxelSize);
+    for (int lvl = 1; lvl < int(MaxCubeLevels); ++lvl) {
+        const int clamped = std::min(lvl, derivean::CoarsestCubes);
+        terrainBatches_[lvl].init(lvl, derivean::edgeOf(clamped), derivean::yEdgeOf(clamped));
+        waterBatches_[lvl].init(lvl, derivean::edgeOf(clamped), derivean::yEdgeOf(clamped));
+    }
+
+    // 1. Opaque terrain pipeline (reversed-Z GREATER, back-face culled).
+    SDL_GPUShader* cVs = loadEmbeddedShader(dev, {"shader/terrain/Cube.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
+    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 0, 4});
+    if (!cVs || !cFs) return false;
+
+    SDL_GPUColorTargetDescription hdrTarget{};
+    hdrTarget.format = gpu.hdrFormat();
+
+    SDL_GPUGraphicsPipelineCreateInfo cp{};
+    cp.vertex_shader = cVs;
+    cp.fragment_shader = cFs;
+    cp.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    cp.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    cp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+    cp.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    cp.depth_stencil_state.enable_depth_test = true;
+    cp.depth_stencil_state.enable_depth_write = true;
+    cp.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER;
+    cp.target_info.color_target_descriptions = &hdrTarget;
+    cp.target_info.num_color_targets = 1;
+    cp.target_info.depth_stencil_format = gpu.depthFormat();
+    cp.target_info.has_depth_stencil_target = true;
+
+    cubePipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &cp);
+    SDL_ReleaseGPUShader(dev, cVs);
+    SDL_ReleaseGPUShader(dev, cFs);
+    if (!cubePipeline_) {
+        std::fprintf(stderr, "[terrain] Failed to create cubePipeline: %s\n", SDL_GetError());
+        return false;
+    }
+
+    // 2. Depth-only 4-cascade Sun shadow map pipeline (standard ortho LESS, front-face culled to prevent peter-panning).
+    SDL_GPUShader* sVs = loadEmbeddedShader(dev, {"shader/terrain/Shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
+    SDL_GPUShader* sFs = loadEmbeddedShader(dev, {"shader/terrain/Shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 0});
+    if (!sVs || !sFs) return false;
+
+    SDL_GPUGraphicsPipelineCreateInfo sp{};
+    sp.vertex_shader = sVs;
+    sp.fragment_shader = sFs;
+    sp.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    sp.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    sp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    sp.rasterizer_state.depth_bias_constant_factor = 1.5f;
+    sp.rasterizer_state.depth_bias_slope_factor = 2.0f;
+    sp.rasterizer_state.enable_depth_bias = true;
+    sp.depth_stencil_state.enable_depth_test = true;
+    sp.depth_stencil_state.enable_depth_write = true;
+    sp.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+    sp.target_info.num_color_targets = 0;
+    sp.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    sp.target_info.has_depth_stencil_target = true;
+
+    shadowPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &sp);
+    SDL_ReleaseGPUShader(dev, sVs);
+    SDL_ReleaseGPUShader(dev, sFs);
+    if (!shadowPipeline_) {
+        std::fprintf(stderr, "[terrain] Failed to create shadowPipeline: %s\n", SDL_GetError());
+        return false;
+    }
+
+    // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write OFF).
+    SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
+    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 2});
+    if (!wVs || !wFs) return false;
+
+    SDL_GPUColorTargetDescription waterTarget{};
+    waterTarget.format = gpu.hdrFormat();
+    waterTarget.blend_state.enable_blend = true;
+    waterTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    waterTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    waterTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    waterTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    waterTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    waterTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+    SDL_GPUGraphicsPipelineCreateInfo wp = cp;
+    wp.vertex_shader = wVs;
+    wp.fragment_shader = wFs;
+    wp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    wp.depth_stencil_state.enable_depth_write = false;
+    wp.target_info.color_target_descriptions = &waterTarget;
+
+    waterPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &wp);
+    SDL_ReleaseGPUShader(dev, wVs);
+    SDL_ReleaseGPUShader(dev, wFs);
+    if (!waterPipeline_) {
+        std::fprintf(stderr, "[terrain] Failed to create waterPipeline: %s\n", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+void TerrainRenderer::resetWorld() {
+    for (auto& b : terrainBatches_) b.clear();
+    for (auto& b : waterBatches_) b.clear();
+    farChunkLevel_.clear();
+}
+
+void TerrainRenderer::destroy(SDL_GPUDevice* device) {
+    if (!device) return;
+    for (auto& b : terrainBatches_) b.destroy(device);
+    for (auto& b : waterBatches_) b.destroy(device);
+    farChunkLevel_.clear();
+    if (cubePipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, cubePipeline_); cubePipeline_ = nullptr; }
+    if (shadowPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, shadowPipeline_); shadowPipeline_ = nullptr; }
+    if (waterPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, waterPipeline_); waterPipeline_ = nullptr; }
+}
+
+void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatrices&,
+                                  SDL_GPUDevice* device, SDL_GPUCopyPass* copyPass,
+                                  std::vector<SDL_GPUTransferBuffer*>& frameStaging) {
+    if (frame.sphere.recentered) {
+        resetWorld();
+    }
+
+    for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
+        terrainBatches_[lvl].ensureAnchorNear(frame.eye);
+        waterBatches_[lvl].ensureAnchorNear(frame.eye);
+    }
+
+    // 1. Level 0 voxel chunks (unloaded + updated solid & water meshes).
+    for (const auto& cell : frame.unloaded) {
+        const uint64_t k = packCellKey(cell);
+        terrainBatches_[0].removeChunk(k);
+        waterBatches_[0].removeChunk(k);
+    }
+    for (const auto& chunk : frame.chunks) {
+        const std::array<int32_t, 3> home = {
+            chunk.key.x * derivean::ChunkSide,
+            chunk.key.y * derivean::ChunkSide,
+            chunk.key.z * derivean::ChunkSide,
+        };
+        terrainBatches_[0].setChunk(packCellKey(chunk.key), chunk.faces, home);
+    }
+    for (const auto& wchunk : frame.waterMeshes) {
+        const std::array<int32_t, 3> home = {
+            wchunk.key.x * derivean::ChunkSide,
+            wchunk.key.y * derivean::ChunkSide,
+            wchunk.key.z * derivean::ChunkSide,
+        };
+        waterBatches_[0].setChunk(packCellKey(wchunk.key), wchunk.faces, home);
+    }
+
+    // 2. Far-cube LOD chunks (levels 1..14) + ocean/lake standing water sheets.
+    for (uint32_t id : frame.cubes.removed) {
+        if (auto it = farChunkLevel_.find(id); it != farChunkLevel_.end()) {
+            const int lvl = it->second;
+            terrainBatches_[lvl].removeChunk(id);
+            waterBatches_[lvl].removeChunk(id);
+            farChunkLevel_.erase(it);
+        }
+    }
+    for (const auto& fc : frame.cubes.added) {
+        if (fc.level < 1 || fc.level >= int(MaxCubeLevels)) continue;
+        farChunkLevel_[fc.id] = fc.level;
+        const std::array<int32_t, 3> home = {
+            fc.at.x * derivean::CubeSide,
+            fc.at.y * derivean::CubeSide,
+            fc.at.z * derivean::CubeSide,
+        };
+        terrainBatches_[fc.level].setChunk(fc.id, fc.faces, home);
+
+        if (!fc.water.empty()) {
+            auto& wb = waterBatches_[fc.level];
+            const auto anchor = wb.anchorCubes();
+            const double yEdge = wb.yEdge();
+            std::vector<PackedFace> packedWater;
+            for (const auto& sheet : fc.water) {
+                const double yExact = sheet.level / yEdge;
+                const int32_t yCube = int32_t(std::floor(yExact));
+                const uint8_t rise = uint8_t(std::clamp(std::lround((yExact - double(yCube)) * 256.0), 0L, 255L));
+                const std::array<int32_t, 3> relHome = {
+                    fc.at.x * derivean::CubeSide - anchor[0],
+                    yCube - anchor[1],
+                    fc.at.z * derivean::CubeSide - anchor[2],
+                };
+                packEngineFaces(sheet.faces, fc.level, relHome, rise, packedWater);
+            }
+            wb.setPackedChunk(fc.id, packedWater);
+        } else {
+            waterBatches_[fc.level].removeChunk(fc.id);
+        }
+    }
+
+    // 3. Upload all dirty spans to GPU.
+    stats_.terrainFaces = 0;
+    stats_.waterFaces = 0;
+    for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
+        terrainBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
+        waterBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
+        stats_.terrainFaces += terrainBatches_[lvl].liveFaceCount();
+        stats_.waterFaces += waterBatches_[lvl].liveFaceCount();
+    }
+}
+
+void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraMatrices& cam,
+                                     std::array<LevelRowGpu, MaxCubeLevels>& outRows) const {
+    const auto toRender = [&](const derivean::Position& p) {
+        return glm::vec3(float(p[0] - cam.renderOrigin[0]),
+                         float(p[1] - cam.renderOrigin[1]),
+                         float(p[2] - cam.renderOrigin[2]));
+    };
+
+    const glm::vec3 hugeMin(-1e9f);
+    const glm::vec3 hugeMax(1e9f);
+    const glm::vec3 emptyMin(1e9f);
+    const glm::vec3 emptyMax(-1e9f);
+
+    for (uint32_t i = 0; i < MaxCubeLevels; ++i) {
+        const float edge = float(terrainBatches_[i].edge());
+        const float yEdge = float(terrainBatches_[i].yEdge());
+        outRows[i].ownMinAndEdge = glm::vec4(hugeMin, edge);
+        outRows[i].ownMaxAndPad = glm::vec4(hugeMax, 0.0f);
+        outRows[i].innerMinAndZero = glm::vec4(emptyMin, 0.0f);
+        outRows[i].innerMaxAndYEdge = glm::vec4(emptyMax, yEdge);
+    }
+
+    // Level 0 voxel box.
+    glm::vec3 prevMin = emptyMin;
+    glm::vec3 prevMax = emptyMax;
+    if (frame.voxelBox) {
+        prevMin = toRender(frame.voxelBox->min);
+        prevMax = toRender(frame.voxelBox->max);
+        outRows[0].ownMinAndEdge = glm::vec4(prevMin, derivean::VoxelSize);
+        outRows[0].ownMaxAndPad = glm::vec4(prevMax, 0.0f);
+    }
+
+    // Far-cube level boxes (each level clips out the active finer level's box).
+    for (const auto& lv : frame.cubeLevels) {
+        if (lv.level < 1 || lv.level >= int(MaxCubeLevels)) continue;
+        auto& row = outRows[lv.level];
+        row.innerMinAndZero = glm::vec4(prevMin, 0.0f);
+        row.innerMaxAndYEdge.x = prevMax.x;
+        row.innerMaxAndYEdge.y = prevMax.y;
+        row.innerMaxAndYEdge.z = prevMax.z;
+        if (lv.box) {
+            const glm::vec3 bMin = toRender(lv.box->min);
+            const glm::vec3 bMax = toRender(lv.box->max);
+            row.ownMinAndEdge.x = bMin.x;
+            row.ownMinAndEdge.y = bMin.y;
+            row.ownMinAndEdge.z = bMin.z;
+            row.ownMaxAndPad.x = bMax.x;
+            row.ownMaxAndPad.y = bMax.y;
+            row.ownMaxAndPad.z = bMax.z;
+            row.ownMaxAndPad.w = float(terrainBatches_[lv.level].edge()) * 0.5f;
+            prevMin = bMin;
+            prevMax = bMax;
+        }
+    }
+}
+
+void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                                  const CameraMatrices& cam, const SkyUniforms& sky,
+                                  ShadowFragUniforms& outShadow) {
+    const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
+    const bool sunAbove = sunDir.y > 0.015f && sky.sunDirAndEclipse.w < 0.98f;
+    outShadow.cascadeSplits = glm::vec4(48.0f, 220.0f, 1200.0f, 6500.0f);
+    outShadow.shadowParams = glm::vec4(1.0f / float(ShadowCascadeSizes[0]), 0.0018f, sunAbove ? 1.0f : 0.0f, 0.0f);
+    if (!sunAbove) return;
+
+    constexpr std::array<float, 4> kHalfExtents = {56.0f, 240.0f, 1250.0f, 6800.0f};
+    constexpr std::array<int, 4> kMinLevel = {0, 1, 3, 6};
+    constexpr std::array<int, 4> kMaxLevel = {2, 5, 9, 12};
+
+    for (int c = 0; c < ShadowCascadeCount; ++c) {
+        outShadow.lightViewProj[c] = buildOrthoLightMatrix(cam.eyeRender, sunDir, kHalfExtents[c], ShadowCascadeSizes[c]);
+
+        SDL_GPUDepthStencilTargetInfo ds{};
+        ds.texture = gpu.shadowMap(c);
+        ds.clear_depth = 1.0f;
+        ds.load_op = SDL_GPU_LOADOP_CLEAR;
+        ds.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &ds);
+        SDL_BindGPUGraphicsPipeline(pass, shadowPipeline_);
+
+        for (int lvl = kMinLevel[c]; lvl <= kMaxLevel[c]; ++lvl) {
+            const auto& batch = terrainBatches_[lvl];
+            if (!batch.buffer() || batch.activeFaceLimit() == 0) continue;
+            const auto anc = batch.anchorCubes();
+            const glm::vec3 anchorRender(
+                float(double(anc[0]) * batch.edge() - cam.renderOrigin[0]),
+                float(double(anc[1]) * batch.yEdge() - cam.renderOrigin[1]),
+                float(double(anc[2]) * batch.edge() - cam.renderOrigin[2]));
+
+            ShadowVertUniforms sv{};
+            sv.lightViewProj = outShadow.lightViewProj[c];
+            sv.anchorAndScale = glm::vec4(anchorRender, float(batch.edge()));
+            sv.extra = glm::vec4(float(batch.yEdge()), sky.skyGlowAndRadius.w, cam.eyeRender.x, cam.eyeRender.z);
+
+            SDL_PushGPUVertexUniformData(cmd, 0, &sv, sizeof(sv));
+            SDL_GPUBuffer* buf = batch.buffer();
+            SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
+            SDL_DrawGPUPrimitives(pass, batch.activeFaceLimit() * 6u, 1, 0, 0);
+        }
+        SDL_EndGPURenderPass(pass);
+    }
+}
+
+void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
+                                  const derivean::Frame& frame, const CameraMatrices& cam,
+                                  const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
+                                  float elapsedSec) {
+    CubeUniforms cu{};
+    cu.viewProj = cam.viewProj;
+    cu.view = cam.view;
+    cu.eyeAndRadius = glm::vec4(cam.eyeRender, float(frame.sphere.radius));
+    cu.grainAnchor = glm::vec4(
+        float(std::fmod(cam.renderOrigin[0], 4096.0)),
+        float(std::fmod(cam.renderOrigin[1], 4096.0)),
+        float(std::fmod(cam.renderOrigin[2], 4096.0)),
+        magmaId_);
+    buildLevelRows(frame, cam, cu.levels);
+
+    ShadowFragUniforms sh = shadowUniforms;
+    sh.shadowParams.w = float(std::clamp(frame.weather.snowpack / 12.0, 0.0, 1.0));
+
+    SDL_BindGPUGraphicsPipeline(pass, cubePipeline_);
+    SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
+    SDL_PushGPUFragmentUniformData(cmd, 2, &sh, sizeof(sh));
+    SDL_PushGPUFragmentUniformData(cmd, 3, &palette_, sizeof(palette_));
+
+    SDL_GPUTextureSamplerBinding sMaps[4] = {
+        {gpu.shadowMap(0), gpu.nearestClamp()},
+        {gpu.shadowMap(1), gpu.nearestClamp()},
+        {gpu.shadowMap(2), gpu.nearestClamp()},
+        {gpu.shadowMap(3), gpu.nearestClamp()},
+    };
+    SDL_BindGPUFragmentSamplers(pass, 0, sMaps, 4);
+
+    stats_.drawCalls = 0;
+    for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
+        const auto& batch = terrainBatches_[lvl];
+        if (!batch.buffer() || batch.activeFaceLimit() == 0) continue;
+        const auto anc = batch.anchorCubes();
+        cu.anchorAndTime = glm::vec4(
+            float(double(anc[0]) * batch.edge() - cam.renderOrigin[0]),
+            float(double(anc[1]) * batch.yEdge() - cam.renderOrigin[1]),
+            float(double(anc[2]) * batch.edge() - cam.renderOrigin[2]),
+            elapsedSec);
+        cu.scaleAndClip = glm::vec4(float(batch.edge()), float(batch.yEdge()), 1.0f, float(lvl));
+
+        SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_GPUBuffer* buf = batch.buffer();
+        SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
+        SDL_DrawGPUPrimitives(pass, batch.activeFaceLimit() * 6u, 1, 0, 0);
+        ++stats_.drawCalls;
+    }
+}
+
+void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
+                                const derivean::Frame& frame, const CameraMatrices& cam,
+                                const SkyUniforms& sky, float elapsedSec) {
+    CubeUniforms cu{};
+    cu.viewProj = cam.viewProj;
+    cu.view = cam.view;
+    cu.eyeAndRadius = glm::vec4(cam.eyeRender, float(frame.sphere.radius));
+    cu.grainAnchor = glm::vec4(
+        float(std::fmod(cam.renderOrigin[0], 4096.0)),
+        float(std::fmod(cam.renderOrigin[1], 4096.0)),
+        float(std::fmod(cam.renderOrigin[2], 4096.0)),
+        -1.0f);
+    buildLevelRows(frame, cam, cu.levels);
+
+    SDL_BindGPUGraphicsPipeline(pass, waterPipeline_);
+    SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
+
+    for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
+        const auto& batch = waterBatches_[lvl];
+        if (!batch.buffer() || batch.activeFaceLimit() == 0) continue;
+        const auto anc = batch.anchorCubes();
+        cu.anchorAndTime = glm::vec4(
+            float(double(anc[0]) * batch.edge() - cam.renderOrigin[0]),
+            float(double(anc[1]) * batch.yEdge() - cam.renderOrigin[1]),
+            float(double(anc[2]) * batch.edge() - cam.renderOrigin[2]),
+            elapsedSec);
+        cu.scaleAndClip = glm::vec4(float(batch.edge()), float(batch.yEdge()), 1.0f, float(lvl));
+
+        SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_GPUBuffer* buf = batch.buffer();
+        SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
+        SDL_DrawGPUPrimitives(pass, batch.activeFaceLimit() * 6u, 1, 0, 0);
+        ++stats_.drawCalls;
+    }
+}
+
+} // namespace derivean::render

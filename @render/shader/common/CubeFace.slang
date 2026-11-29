@@ -1,0 +1,101 @@
+module CubeFace;
+
+// 15 cube levels: level 0 = 0.125 m voxels, levels 1..14 = 0.25 m .. 2048 m far cubes.
+public static const uint MAX_CUBE_LEVELS = 16u;
+
+public struct LevelRow {
+    public float4 ownMinAndEdge;   // xyz = own box min (render space), w = horizontal edge m
+    public float4 ownMaxAndPad;    // xyz = own box max (render space), w = max outward margin m
+    public float4 innerMinAndZero; // xyz = finer-level box min (render space), w = unused
+    public float4 innerMaxAndYEdge;// xyz = finer-level box max (render space), w = vertical edge m
+};
+
+public struct CubeUniforms {
+    public float4x4 viewProj;
+    public float4x4 view;
+    public float4 eyeAndRadius;    // xyz = camera pos (render space), w = sphereRadius m
+    public float4 anchorAndTime;   // xyz = batch origin in render space, w = elapsed time s
+    public float4 grainAnchor;     // xyz = render origin modulo ground repeat (world grain stability), w = magmaId
+    public float4 scaleAndClip;    // x = edge m, y = yEdge m, z = clipEnabled [0/1], w = levelIdx (for batch override)
+    public LevelRow levels[MAX_CUBE_LEVELS];
+};
+
+public struct UnpackedFace {
+    public float3 corner;   // corner in local cubes from batch anchor
+    public float3 middle;   // face center in local cubes from batch anchor
+    public float3 normal;   // axis-aligned face normal
+    public float2 across;   // 0..1 across quad (lowU/lowV at 0)
+    public uint level;
+    public float halfSpan;
+    public bool held;
+    public bool isTop;
+};
+
+int signExtend16(uint v) {
+    return (v >= 32768u) ? (int(v) - 65536) : int(v);
+}
+
+// Unpacks one quad vertex (cornerIdx in 0..5 for two CCW triangles) from the 4-word packed face format.
+public UnpackedFace unpackFace(uint4 f, uint cornerIdx) {
+    // Two triangles covering [0,1]x[0,1]: (0,0)-(1,0)-(1,1) and (0,0)-(1,1)-(0,1)
+    static const float2 quadPos[6] = {
+        float2(0.0, 0.0), float2(1.0, 0.0), float2(1.0, 1.0),
+        float2(0.0, 0.0), float2(1.0, 1.0), float2(0.0, 1.0)
+    };
+
+    float plane = float(signExtend16(f.x & 0xFFFFu));
+    float lowU  = float(signExtend16((f.x >> 16u) & 0xFFFFu));
+    float lowV  = float(signExtend16(f.y & 0xFFFFu));
+    float sizeU = float((f.y >> 16u) & 0xFFFFu);
+    float sizeV = float(f.z & 0xFFFFu);
+
+    uint axis     = f.w & 3u;
+    bool negative = ((f.w >> 2u) & 1u) == 1u;
+    uint level    = (f.w >> 3u) & 15u;
+    float rise    = float((f.w >> 7u) & 255u) / 256.0;
+    float cap     = float((f.w >> 15u) & 1u);
+
+    float facing = negative ? -1.0 : 1.0;
+    float p = plane - facing * cap / 64.0;
+
+    float2 gp = quadPos[cornerIdx];
+    float2 across = float2(negative ? (1.0 - gp.x) : gp.x, gp.y);
+    float u = lowU + across.x * sizeU;
+    float v = lowV + across.y * sizeV;
+    float midU = lowU + sizeU * 0.5;
+    float midV = lowV + sizeV * 0.5;
+
+    float3 corner;
+    float3 middle;
+    float3 normal;
+    if (axis == 0u) {
+        corner = float3(p, u, v);
+        middle = float3(p, midU, midV);
+        normal = float3(facing, 0.0, 0.0);
+    } else if (axis == 1u) {
+        corner = float3(v, p, u);
+        middle = float3(midV, p, midU);
+        normal = float3(0.0, facing, 0.0);
+    } else {
+        corner = float3(u, v, p);
+        middle = float3(midU, midV, p);
+        normal = float3(0.0, 0.0, facing);
+    }
+    corner.y += rise;
+    middle.y += rise;
+
+    UnpackedFace outF;
+    outF.corner = corner;
+    outF.middle = middle;
+    outF.normal = normal;
+    outF.across = across;
+    outF.level = level;
+    outF.halfSpan = max(sizeU, sizeV) * 0.5;
+    outF.held = sizeU > 0.0;
+    outF.isTop = (axis == 1u) && !negative;
+    return outF;
+}
+
+public uint faceMaterial(uint2 zw) { return (zw.x >> 16u) & 255u; }
+public uint faceOcclusion(uint2 zw) { return (zw.x >> 24u) & 255u; }
+public uint faceLevel(uint2 zw) { return (zw.y >> 3u) & 15u; }

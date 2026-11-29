@@ -1,0 +1,32 @@
+#pragma once
+
+#include "camera/type/Camera.hpp"
+#include "gpu/type/GpuContext.hpp"
+#include "sky/type/GpuUniforms.hpp"
+
+#include <cstdint>
+
+namespace derivean::render {
+
+// Renders the clear sky dome, Sun disc, Moon disc (phases + lunar eclipse), 8K Gaia Milky Way, Aurora, and 9,096 BSC5 stars.
+class SkyRenderer {
+public:
+    SkyRenderer() = default;
+    ~SkyRenderer() = default;
+
+    bool init(GpuContext& gpu);
+    void destroy(SDL_GPUDevice* device);
+
+    void draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
+              const CameraMatrices& cam, const SkyUniforms& sky, float pixelScale);
+
+private:
+    SDL_GPUGraphicsPipeline* skyPipeline_{};
+    SDL_GPUGraphicsPipeline* starPipeline_{};
+    SDL_GPUTexture* milkyWayTex_{};
+    SDL_GPUTexture* moonTex_{};
+    SDL_GPUBuffer* starBuffer_{};
+    uint32_t starCount_{};
+};
+
+} // namespace derivean::render

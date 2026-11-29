@@ -1,0 +1,69 @@
+#pragma once
+
+#include "camera/type/Camera.hpp"
+#include "cubes/type/CubeBatch.hpp"
+#include "game/type/Frame.hpp"
+#include "gpu/type/GpuContext.hpp"
+#include "sky/type/GpuUniforms.hpp"
+
+#include <array>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace derivean::render {
+
+struct TerrainStats {
+    uint64_t terrainFaces{};
+    uint64_t waterFaces{};
+    uint32_t drawCalls{};
+};
+
+// Manages packed 4-word GPU storage batches for voxels (level 0), 14 far-cube LOD rings, water sheets, and 4-cascade sun shadows.
+class TerrainRenderer {
+public:
+    bool init(GpuContext& gpu);
+    void resetWorld();
+    void destroy(SDL_GPUDevice* device);
+
+    // Consumes incremental chunk/far-cube deltas from `@engine::Frame` and uploads dirty GPU spans.
+    void ingestFrame(const derivean::Frame& frame, const CameraMatrices& cam,
+                     SDL_GPUDevice* device, SDL_GPUCopyPass* copyPass,
+                     std::vector<SDL_GPUTransferBuffer*>& frameStaging);
+
+    // Renders 4 orthographic sun shadow cascades into `gpu.shadowMap(0..3)`.
+    void drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                     const CameraMatrices& cam, const SkyUniforms& sky,
+                     ShadowFragUniforms& outShadowUniforms);
+
+    // Draws opaque voxel & far-cube terrain into the active HDR+Depth render pass.
+    void drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
+                     const derivean::Frame& frame, const CameraMatrices& cam,
+                     const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
+                     float elapsedSec);
+
+    // Draws alpha-blended standing ocean/lake water & voxel water into the active HDR+Depth render pass.
+    void drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
+                   const derivean::Frame& frame, const CameraMatrices& cam,
+                   const SkyUniforms& sky, float elapsedSec);
+
+    [[nodiscard]] TerrainStats stats() const noexcept { return stats_; }
+
+private:
+    void buildLevelRows(const derivean::Frame& frame, const CameraMatrices& cam,
+                        std::array<LevelRowGpu, MaxCubeLevels>& outRows) const;
+
+    SDL_GPUGraphicsPipeline* cubePipeline_{};
+    SDL_GPUGraphicsPipeline* shadowPipeline_{};
+    SDL_GPUGraphicsPipeline* waterPipeline_{};
+
+    std::array<CubeLevelBatch, MaxCubeLevels> terrainBatches_{};
+    std::array<CubeLevelBatch, MaxCubeLevels> waterBatches_{};
+    std::unordered_map<uint32_t, int> farChunkLevel_;
+
+    PaletteUniforms palette_{};
+    float magmaId_{-1.0f};
+    TerrainStats stats_{};
+};
+
+} // namespace derivean::render

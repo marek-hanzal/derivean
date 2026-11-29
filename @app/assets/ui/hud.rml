@@ -1,0 +1,88 @@
+<rml>
+<head>
+    <title>DeRivean HUD</title>
+    <link type="text/rcss" href="hud.rcss"/>
+</head>
+<body>
+    <div id="topbar">
+        <div class="pill">
+            <span id="hud-mode" class="badge">WALK</span>
+            <span id="hud-coords" class="value mono">0.0°N 0.0°E</span>
+            <span class="sep">|</span>
+            <span id="hud-alt" class="value mono">0 m</span>
+        </div>
+
+        <div class="pill pill-col">
+            <div style="display: flex; align-items: center; gap: 8dp;">
+                <span id="hud-clock" class="value mono">01 Jan 2026 · 12:00 UTC</span>
+                <span id="hud-rate" class="badge">1x</span>
+            </div>
+            <span id="hud-weather" class="label">15.0°C · Clear · 2.0 m/s</span>
+        </div>
+
+        <div class="pill">
+            <span id="hud-light" class="badge">LIGHT OFF</span>
+            <span class="sep">|</span>
+            <span id="hud-stock" class="value mono">128</span>
+            <span class="label">stock</span>
+        </div>
+    </div>
+
+    <div id="crosshair">
+        <div id="crosshair-h"></div>
+        <div id="crosshair-v"></div>
+    </div>
+
+    <div id="perf-panel" class="hidden mono">
+        <div class="perf-title">DeRivean Native Diagnostics (F3)</div>
+        <div id="perf-body">Initializing...</div>
+    </div>
+
+    <div id="hint-bar">
+        WASD Move · Space Jump/Up · F Fly · Shift Boost · L Light · C Zoom · [ / ] Time · F3 Perf · Esc Menu
+    </div>
+
+    <div id="loading-overlay">
+        <div class="card">
+            <div class="brand">DeRivean</div>
+            <div id="loading-status" class="subtitle">Evolving spherical planet &amp; atmosphere...</div>
+        </div>
+    </div>
+
+    <div id="menu-overlay" class="hidden">
+        <div class="card">
+            <div class="brand">DeRivean</div>
+            <div id="menu-world-info" class="subtitle mono">Seed 42 · Native SDL_GPU + Slang + RmlUi</div>
+
+            <div class="btn-row">
+                <button id="btn-resume" class="primary">Resume Game (Esc)</button>
+                <button id="btn-new-world">New Random Planet</button>
+            </div>
+
+            <div class="section-label">Solar Time Jump</div>
+            <div class="btn-row">
+                <button id="btn-jump-1h">+1 Hour</button>
+                <button id="btn-jump-6h">+6 Hours</button>
+                <button id="btn-jump-day">+1 Day</button>
+                <button id="btn-jump-month">+30 Days</button>
+            </div>
+
+            <div class="section-label">Time Flow Rate</div>
+            <div class="btn-row">
+                <button id="btn-rate-0">Pause</button>
+                <button id="btn-rate-1">1x</button>
+                <button id="btn-rate-60">60x</button>
+                <button id="btn-rate-600">600x</button>
+                <button id="btn-rate-3600">3600x</button>
+            </div>
+
+            <div class="section-label">Visual &amp; System</div>
+            <div class="btn-row">
+                <button id="btn-toggle-plain">Toggle Plain Shading (P)</button>
+                <button id="btn-toggle-perf">Diagnostics (F3)</button>
+                <button id="btn-quit" class="danger">Quit</button>
+            </div>
+        </div>
+    </div>
+</body>
+</rml>

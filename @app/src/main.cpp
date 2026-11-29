@@ -1,0 +1,239 @@
+#include "game/type/Game.hpp"
+#include "input/type/InputState.hpp"
+#include "service/WorldRenderer.hpp"
+#include "ui/service/GameUi.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <thread>
+
+namespace {
+
+struct AsyncWorldLoader {
+    std::mutex mu;
+    std::unique_ptr<derivean::Game> built;
+    std::atomic<bool> ready{false};
+    std::atomic<bool> loading{false};
+    std::thread worker;
+
+    ~AsyncWorldLoader() {
+        if (worker.joinable()) worker.join();
+    }
+
+    void start(uint64_t seed) {
+        if (worker.joinable()) worker.join();
+        ready.store(false);
+        loading.store(true);
+        worker = std::thread([this, seed] {
+            derivean::PlanetOptions opts{};
+            opts.seed = seed;
+            opts.age = 4.6e9;
+            auto g = std::make_unique<derivean::Game>(opts);
+            {
+                std::lock_guard<std::mutex> lock(mu);
+                built = std::move(g);
+            }
+            ready.store(true);
+            loading.store(false);
+        });
+    }
+
+    std::unique_ptr<derivean::Game> takeIfReady() {
+        if (!ready.load()) return nullptr;
+        std::lock_guard<std::mutex> lock(mu);
+        ready.store(false);
+        return std::move(built);
+    }
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    uint64_t worldSeed = 42;
+    bool smokeExit = false;
+    const char* screenshotPath = nullptr;
+    double jumpHours = 0.0;
+    float startYawDeg = 0.0f;
+    bool openPerfOnStart = false;
+    bool openMenuOnStart = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--smoke") smokeExit = true;
+        else if (arg == "--seed" && i + 1 < argc) worldSeed = std::strtoull(argv[++i], nullptr, 10);
+        else if (arg == "--screenshot" && i + 1 < argc) { screenshotPath = argv[++i]; smokeExit = true; }
+        else if (arg == "--jump-hours" && i + 1 < argc) jumpHours = std::strtod(argv[++i], nullptr);
+        else if (arg == "--yaw" && i + 1 < argc) startYawDeg = std::strtof(argv[++i], nullptr);
+        else if (arg == "--perf") openPerfOnStart = true;
+        else if (arg == "--menu") openMenuOnStart = true;
+    }
+
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    SDL_WindowFlags winFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (smokeExit) winFlags |= SDL_WINDOW_HIDDEN;
+
+    SDL_Window* window = SDL_CreateWindow("DeRivean", 1440, 900, winFlags);
+    if (!window) {
+        std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+
+    derivean::render::WorldRenderer renderer;
+    if (!renderer.init(window)) {
+        std::fprintf(stderr, "WorldRenderer init failed\n");
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    int pxW = 1440, pxH = 900, logW = 1440, logH = 900;
+    SDL_GetWindowSizeInPixels(window, &pxW, &pxH);
+    SDL_GetWindowSize(window, &logW, &logH);
+    float pixelScale = logW > 0 ? float(pxW) / float(logW) : 1.0f;
+
+    derivean::app::InputState input{};
+    input.yaw = startYawDeg * 0.0174532925f;
+    input.showPerf = openPerfOnStart;
+    input.menuOpen = openMenuOnStart;
+    input.queuedTimeJump = jumpHours * 3600.0;
+    std::unique_ptr<derivean::Game> game;
+    AsyncWorldLoader loader;
+    loader.start(worldSeed);
+
+    std::mt19937_64 rng(std::random_device{}());
+
+    derivean::app::GameUi ui;
+    derivean::app::UiCallbacks uiCb{};
+    uiCb.onResume = [&] {
+        input.menuOpen = false;
+        SDL_SetWindowRelativeMouseMode(window, true);
+    };
+    uiCb.onNewWorld = [&] {
+        worldSeed = rng() & 0xFFFFFFULL;
+        game.reset();
+        renderer.resetWorld();
+        input.menuOpen = false;
+        SDL_SetWindowRelativeMouseMode(window, false);
+        loader.start(worldSeed);
+    };
+    uiCb.onTimeJump = [&](double sec) { input.queuedTimeJump += sec; };
+    uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
+    uiCb.onTogglePlain = [&] { input.plainShading = !input.plainShading; };
+    uiCb.onTogglePerf = [&] { input.showPerf = !input.showPerf; };
+    uiCb.onQuit = [&] { input.quitRequested = true; };
+
+    if (!ui.init(renderer.device(), renderer.swapchainFormat(), uint32_t(pxW), uint32_t(pxH), pixelScale, std::move(uiCb))) {
+        std::fprintf(stderr, "GameUi init failed\n");
+        renderer.destroy();
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    auto lastTime = std::chrono::steady_clock::now();
+    const auto startTime = lastTime;
+    float currentFov = 62.0f;
+    float smoothFps = 60.0f;
+    float smoothMs = 16.6f;
+    int smokeFrames = 0;
+
+    while (!input.quitRequested) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            derivean::app::handleInputEvent(input, ev, window);
+            if (input.menuOpen || !game) {
+                ui.handleEvent(ev, pixelScale);
+            }
+        }
+
+        if (!game) {
+            if (auto loaded = loader.takeIfReady()) {
+                game = std::move(loaded);
+                if (!smokeExit) {
+                    SDL_SetWindowRelativeMouseMode(window, true);
+                }
+            }
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        const float dt = std::clamp(std::chrono::duration<float>(now - lastTime).count(), 0.001f, 0.05f);
+        const float elapsedSec = std::chrono::duration<float>(now - startTime).count();
+        lastTime = now;
+
+        smoothMs = smoothMs * 0.92f + (dt * 1000.0f) * 0.08f;
+        smoothFps = smoothMs > 0.01f ? (1000.0f / smoothMs) : 60.0f;
+
+        SDL_GetWindowSizeInPixels(window, &pxW, &pxH);
+        SDL_GetWindowSize(window, &logW, &logH);
+        pixelScale = logW > 0 ? float(pxW) / float(logW) : 1.0f;
+
+        const float desiredFov = derivean::app::targetFovDeg(input);
+        currentFov += (desiredFov - currentFov) * std::min(1.0f, dt * 12.0f);
+
+        std::unique_ptr<derivean::Frame> frame;
+        derivean::render::CameraInput camIn{};
+        if (game) {
+            const derivean::Command cmd = derivean::app::buildEngineCommand(input, double(dt));
+            frame = std::make_unique<derivean::Frame>(derivean::advance(*game, cmd));
+            camIn.worldEye = frame->eye;
+            camIn.yaw = input.yaw;
+            camIn.pitch = input.pitch;
+            camIn.fovDeg = currentFov;
+        }
+
+        derivean::render::RenderOptions rOpts{};
+        rOpts.plain = input.plainShading;
+        rOpts.flashlight = input.flashlight;
+        rOpts.elapsedSec = elapsedSec;
+        rOpts.pixelScale = pixelScale;
+
+        ui.update(frame.get(), input, renderer.diagnostics(), worldSeed, smoothFps, smoothMs,
+                  uint32_t(pxW), uint32_t(pxH), pixelScale);
+
+        renderer.renderFrame(frame.get(), camIn, rOpts, dt,
+                             [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* swap, uint32_t sw, uint32_t sh) {
+                                 ui.render(cmdBuf, swap, sw, sh);
+                             });
+
+        if (smokeExit && game) {
+            if (++smokeFrames >= (screenshotPath ? 45 : 5)) {
+                if (screenshotPath) {
+                    // Warm up and capture crisp 1440x900 native screenshot including RmlUi overlay.
+                    ui.update(frame.get(), input, renderer.diagnostics(), worldSeed, smoothFps, smoothMs,
+                              1440, 900, 1.0f);
+                    const bool saved = renderer.captureFramePng(
+                        screenshotPath, 1440, 900, frame.get(), camIn, rOpts, dt,
+                        [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* target, uint32_t sw, uint32_t sh) {
+                            ui.render(cmdBuf, target, sw, sh);
+                        });
+                    std::printf("Screenshot %s: %s\n", screenshotPath, saved ? "OK" : "FAILED");
+                }
+                const auto d = renderer.diagnostics();
+                std::printf("DeRivean native smoke OK | driver=%s | faces=%llu | water=%llu | draws=%u | exp=%.2f\n",
+                            d.gpuDriver,
+                            static_cast<unsigned long long>(d.terrainFaces),
+                            static_cast<unsigned long long>(d.waterFaces),
+                            d.drawCalls, d.exposure);
+                break;
+            }
+        }
+    }
+
+    ui.destroy();
+    renderer.destroy();
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}

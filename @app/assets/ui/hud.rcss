@@ -1,0 +1,250 @@
+body {
+    font-family: Inter;
+    font-size: 13dp;
+    color: #e6eef8;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.mono {
+    font-family: JetBrainsMono;
+}
+
+.hidden {
+    display: none;
+}
+
+/* Top 3-column dark-glass HUD bar */
+#topbar {
+    position: absolute;
+    top: 14dp;
+    left: 16dp;
+    right: 16dp;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+.pill {
+    background-color: rgba(11, 16, 24, 178);
+    border: 1dp rgba(255, 255, 255, 34);
+    border-radius: 10dp;
+    padding: 7dp 13dp;
+    display: flex;
+    align-items: center;
+    gap: 10dp;
+}
+
+.pill-col {
+    flex-direction: column;
+    align-items: center;
+    gap: 2dp;
+}
+
+.label {
+    color: #93a7be;
+    font-size: 11dp;
+}
+
+.value {
+    color: #f3f7fc;
+    font-size: 13dp;
+    font-weight: 500;
+}
+
+.badge {
+    background-color: rgba(88, 166, 255, 42);
+    border: 1dp rgba(120, 188, 255, 95);
+    border-radius: 6dp;
+    padding: 2dp 7dp;
+    font-size: 11dp;
+    color: #c8e4ff;
+    font-weight: 600;
+}
+
+.badge-warn {
+    background-color: rgba(255, 190, 88, 45);
+    border: 1dp rgba(255, 200, 110, 110);
+    color: #ffe3b0;
+}
+
+.sep {
+    color: rgba(255, 255, 255, 55);
+}
+
+/* Subtle crosshair */
+#crosshair {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 14dp;
+    height: 14dp;
+    margin-left: -7dp;
+    margin-top: -7dp;
+}
+
+#crosshair-h {
+    position: absolute;
+    left: 0;
+    top: 6dp;
+    width: 14dp;
+    height: 2dp;
+    background-color: rgba(255, 255, 255, 150);
+}
+
+#crosshair-v {
+    position: absolute;
+    left: 6dp;
+    top: 0;
+    width: 2dp;
+    height: 14dp;
+    background-color: rgba(255, 255, 255, 150);
+}
+
+/* F3 Diagnostics Panel */
+#perf-panel {
+    position: absolute;
+    left: 16dp;
+    top: 68dp;
+    width: 310dp;
+    background-color: rgba(9, 13, 20, 198);
+    border: 1dp rgba(255, 255, 255, 36);
+    border-radius: 10dp;
+    padding: 10dp 14dp;
+    font-size: 11.5dp;
+    line-height: 1.45;
+    color: #cfe0f2;
+}
+
+.perf-title {
+    display: block;
+    color: #7cc0ff;
+    font-weight: 600;
+    margin-bottom: 4dp;
+}
+
+/* Bottom controls hint */
+#hint-bar {
+    position: absolute;
+    bottom: 14dp;
+    left: 50%;
+    width: 580dp;
+    margin-left: -290dp;
+    text-align: center;
+    background-color: rgba(10, 15, 22, 145);
+    border: 1dp rgba(255, 255, 255, 24);
+    border-radius: 8dp;
+    padding: 5dp 12dp;
+    font-size: 11.5dp;
+    color: #a9bdd3;
+}
+
+/* Loading Overlay */
+#loading-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(8, 12, 19, 232);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    pointer-events: auto;
+}
+
+.card {
+    background-color: rgba(14, 20, 31, 240);
+    border: 1dp rgba(255, 255, 255, 44);
+    border-radius: 14dp;
+    padding: 26dp 34dp;
+    width: 440dp;
+    display: flex;
+    flex-direction: column;
+    gap: 14dp;
+    pointer-events: auto;
+}
+
+.brand {
+    font-size: 26dp;
+    font-weight: 700;
+    color: #f4f8ff;
+    letter-spacing: 1dp;
+}
+
+.subtitle {
+    font-size: 13dp;
+    color: #8fa6c2;
+}
+
+/* Pause / World / Clock Menu */
+#menu-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(7, 11, 18, 165);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    pointer-events: auto;
+}
+
+.section-label {
+    font-size: 11dp;
+    color: #7ea3cc;
+    text-transform: uppercase;
+    letter-spacing: 0.8dp;
+    margin-top: 4dp;
+}
+
+.btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8dp;
+}
+
+button {
+    background-color: rgba(32, 46, 68, 210);
+    border: 1dp rgba(140, 185, 235, 70);
+    border-radius: 8dp;
+    padding: 8dp 13dp;
+    color: #eef5ff;
+    font-family: Inter;
+    font-size: 12.5dp;
+    font-weight: 500;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+button:hover {
+    background-color: rgba(54, 82, 122, 235);
+    border-color: rgba(170, 212, 255, 160);
+}
+
+button:active {
+    background-color: rgba(72, 112, 168, 245);
+}
+
+button.primary {
+    background-color: rgba(46, 118, 214, 225);
+    border-color: rgba(140, 200, 255, 180);
+    font-weight: 600;
+}
+
+button.primary:hover {
+    background-color: rgba(62, 136, 235, 245);
+}
+
+button.danger {
+    background-color: rgba(140, 42, 48, 200);
+    border-color: rgba(230, 110, 115, 120);
+}
+
+button.danger:hover {
+    background-color: rgba(175, 54, 62, 230);
+}

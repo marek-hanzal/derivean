@@ -1,0 +1,34 @@
+[tools]
+"github:xmake-io/xmake" = "3.1.2"
+"github:shader-slang/slang" = "2026.23"
+
+[tasks.build]
+description = "Build standalone single-binary native DeRivean game (release)"
+run = "xmake f -m release -y && xmake build derivean"
+
+[tasks.build-debug]
+description = "Build native DeRivean game (debug)"
+run = "xmake f -m debug -y && xmake build derivean"
+
+[tasks.run]
+description = "Build and launch native DeRivean game"
+depends = ["build"]
+run = "../.out/app/derivean"
+
+[tasks.smoke]
+description = "Headless smoke test of planet boot, terrain/sky/post GPU passes, and embedded RmlUi"
+depends = ["build"]
+run = "../.out/app/derivean --smoke"
+
+[tasks.verify-single-binary]
+description = "Verify zero non-system dynamic library dependencies on macOS"
+depends = ["build"]
+run = """
+ls -lh ../.out/app/derivean
+otool -L ../.out/app/derivean
+if otool -L ../.out/app/derivean | tail -n +2 | grep -v -E '^[[:space:]]+(/System/Library/|/usr/lib/)'; then
+    echo "ERROR: Found non-system dynamic library dependency!"
+    exit 1
+fi
+echo "OK: 100% single-binary static link (system frameworks only)."
+"""

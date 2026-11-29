@@ -1,5 +1,7 @@
 .DS_Store
 .out/
+.xmake/
+build/
 node_modules/
 dist/
 
