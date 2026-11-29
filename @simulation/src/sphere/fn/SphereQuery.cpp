@@ -1,5 +1,6 @@
 // Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~449 lines).
 #include "sphere/fn/SphereQuery.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
@@ -330,8 +331,8 @@ Vec3 findSphereSpawn(const SphereWorld& world) {
         const double prec = double(planet.precipitation[size_t(c)]);
         const double temp = double(planet.temperature[size_t(c)]);
         const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
-        const double mild = std::exp(-std::pow((temp - 289.0) / 14.0, 2.0));
-        const double lowBonus = std::exp(-std::pow((realH - 75.0) / 120.0, 2.0));
+        const double mild = exact::exp(-exact::pow((temp - 289.0) / 14.0, 2.0));
+        const double lowBonus = exact::exp(-exact::pow((realH - 75.0) / 120.0, 2.0));
         const double flatBonus = std::max(0.0, 1.0 - col.slope * 3.0) * 140.0;
         const double score = (nearSea ? 650.0 : 0.0) + std::min(maxDiff, 850.0) * 0.75
                            + lush * 320.0 + mild * 240.0 + lowBonus * 180.0 + flatBonus
@@ -377,8 +378,8 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     SphereSample s;
     s.unitDir = u;
     s.altitude = altitude;
-    s.latitude = std::asin(std::clamp(u.z, -1.0, 1.0));
-    s.longitude = std::atan2(u.y, u.x);
+    s.latitude = exact::asin(std::clamp(u.z, -1.0, 1.0));
+    s.longitude = exact::atan2(u.y, u.x);
     s.groundHeight = col.ground;
     s.rockHeight = col.rock;
     s.seaLevel = world.planet.seaLevel;

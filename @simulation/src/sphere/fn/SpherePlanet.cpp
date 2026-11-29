@@ -2,6 +2,7 @@
 // Archean supercontinent assembly -> brittle rifting & rigid SO(3) Euler-pole continental drift ->
 // subduction cordilleras, collision sutures, mid-ocean ridges & Priority-Flood river erosion.
 #include "sphere/fn/SpherePlanet.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
 #include "climate/type/Climate.hpp"
@@ -65,7 +66,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Wor
     planet.time += dtYears;
     planet.surfaceKelvin = coolingSurface(planet.time);
     planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(planet.time));
-    planet.salinity = MatureSalinity * (1.0 - std::exp(-std::max(0.0, planet.time - RainStart) / SalinityTime));
+    planet.salinity = MatureSalinity * (1.0 - exact::exp(-std::max(0.0, planet.time - RainStart) / SalinityTime));
 }
 
 } // namespace
@@ -174,7 +175,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.time = time;
     planet.surfaceKelvin = coolingSurface(time);
     planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(time));
-    planet.salinity = MatureSalinity * (1.0 - std::exp(-std::max(0.0, time - RainStart) / SalinityTime));
+    planet.salinity = MatureSalinity * (1.0 - exact::exp(-std::max(0.0, time - RainStart) / SalinityTime));
 
     // Final high-precision rasterization + exact sea level + global Priority-Flood fluvial valley & delta erosion!
     rasterizeTectonicsToPlanet(planet, workers);

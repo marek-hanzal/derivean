@@ -4,6 +4,7 @@
 // with stepped cascade benches, collapsed volcanic calderas, karst sinkholes/cenotes, submarine shelf
 // canyons, coastal sea cliffs, wind-aligned erg dunes, and Quilez derivative-eroded alpine peaks (~545 lines).
 #include "sphere/fn/SphereRelief.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
@@ -82,7 +83,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
     Vec3 totalGrad = in.macroGrad;
 
     // 1. Regional coastal & tectonic indentation (wavelengths ~145 km -> ~54 km, properly Nyquist-mipped).
-    const double coastalBand = std::exp(-std::pow(macroAbove / 900.0, 2.0));
+    const double coastalBand = exact::exp(-exact::pow(macroAbove / 900.0, 2.0));
     const double rawLand = smooth01(-320.0, 220.0, macroAbove);
     const double indentWeight = coastalBand + 0.35 * rawLand * (1.0 - coastalBand);
 
@@ -268,11 +269,11 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
             // Steep flat-floored graben profile with stepped normal-fault staircase benches (45-65 deg walls!).
             const double s0 = t * t * (3.0 - 2.0 * t);
             const double ds0dt = 6.0 * t * (1.0 - t);
-            const double baseMask = std::pow(std::max(s0, 1e-6), 0.58);
-            const double dBaseDt = 0.58 * std::pow(std::max(s0, 1e-6), -0.42) * ds0dt;
+            const double baseMask = exact::pow(std::max(s0, 1e-6), 0.58);
+            const double dBaseDt = 0.58 * exact::pow(std::max(s0, 1e-6), -0.42) * ds0dt;
             const double benchPhase = 2.0 * std::numbers::pi * 2.5 * baseMask;
-            const double stepMod = baseMask - 0.052 * std::sin(benchPhase);
-            const double dStepDt = dBaseDt * (1.0 - 0.052 * 5.0 * std::numbers::pi * std::cos(benchPhase));
+            const double stepMod = baseMask - 0.052 * exact::sin(benchPhase);
+            const double dStepDt = dBaseDt * (1.0 - 0.052 * 5.0 * std::numbers::pi * exact::cos(benchPhase));
             const double dStepDn = -(dStepDt / width) * (rn.v / d);
             const double effD = depth * mip;
             offset -= effD * stepMod;
@@ -296,7 +297,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
                 const ValGrad fn = noiseTangRot(s ^ salt, u, uw, freq, rotStep);
                 // High-steepness C∞ logistic escarpment `tanh(6.2 * v)` concentrates drop into a sheer cliff face.
                 constexpr double K = 6.2;
-                const double th = std::tanh(K * fn.v);
+                const double th = exact::tanh(K * fn.v);
                 const double sech2 = 1.0 - th * th;
                 const double w = amp * scarpW * mip;
                 offset += w * th;
@@ -318,8 +319,8 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
                 if (d < W) {
                     const double t = (W - d) / W;
                     const double s0 = t * t * (3.0 - 2.0 * t);
-                    const double mask = std::pow(std::max(s0, 1e-6), 0.54);
-                    const double dmdn = -(0.54 * std::pow(std::max(s0, 1e-6), -0.46) * 6.0 * t * (1.0 - t) / W) * (ck1.v / d);
+                    const double mask = exact::pow(std::max(s0, 1e-6), 0.54);
+                    const double dmdn = -(0.54 * exact::pow(std::max(s0, 1e-6), -0.46) * 6.0 * t * (1.0 - t) / W) * (ck1.v / d);
                     const double depth = (38.0 + 56.0 * effExtRift + 28.0 * shearSlip) * crackW * mC1;
                     offset -= depth * mask;
                     totalGrad = totalGrad - ck1.g * (depth * dmdn);
@@ -335,8 +336,8 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
                 if (d < W) {
                     const double t = (W - d) / W;
                     const double s0 = t * t * (3.0 - 2.0 * t);
-                    const double mask = std::pow(std::max(s0, 1e-6), 0.56);
-                    const double dmdn = -(0.56 * std::pow(std::max(s0, 1e-6), -0.44) * 6.0 * t * (1.0 - t) / W) * (ck2.v / d);
+                    const double mask = exact::pow(std::max(s0, 1e-6), 0.56);
+                    const double dmdn = -(0.56 * exact::pow(std::max(s0, 1e-6), -0.44) * 6.0 * t * (1.0 - t) / W) * (ck2.v / d);
                     const double depth = (18.0 + 28.0 * effExtRift) * crackW * mC2;
                     offset -= depth * mask;
                     totalGrad = totalGrad - ck2.g * (depth * dmdn);
@@ -367,8 +368,8 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
             const double s0 = t * t * (3.0 - 2.0 * t);
             const double ds0dt = 6.0 * t * (1.0 - t);
             const double pExp = 1.0 - 0.46 * steepness;
-            const double mask = steepness > 0.01 ? std::pow(std::max(s0, 1e-6), pExp) : s0;
-            const double dmdS0 = steepness > 0.01 ? pExp * std::pow(std::max(s0, 1e-5), pExp - 1.0) : 1.0;
+            const double mask = steepness > 0.01 ? exact::pow(std::max(s0, 1e-6), pExp) : s0;
+            const double dmdS0 = steepness > 0.01 ? pExp * exact::pow(std::max(s0, 1e-5), pExp - 1.0) : 1.0;
             const double dmdn = -(dmdS0 * ds0dt / width) * (vn.v / d);
             // Dry inland canyons & rifts may carve freely down to -380 m ASL; coastal fjords down to -240 m!
             const double floorTarget = !in.oceanConnected
@@ -388,8 +389,8 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
                     const double ti = (innerWidth - d) / innerWidth;
                     const double si = ti * ti * (3.0 - 2.0 * ti);
                     const double dsi = 6.0 * ti * (1.0 - ti);
-                    const double iMask = std::pow(std::max(si, 1e-6), 0.48);
-                    const double diDn = -(0.48 * std::pow(std::max(si, 1e-5), -0.52) * dsi / innerWidth) * (vn.v / d);
+                    const double iMask = exact::pow(std::max(si, 1e-6), 0.48);
+                    const double diDn = -(0.48 * exact::pow(std::max(si, 1e-5), -0.52) * dsi / innerWidth) * (vn.v / d);
                     const double remAvail = std::max(0.0, (macroAbove + offset) - floorTarget);
                     const double effIn = std::min(innerDepth * valleyEnv, remAvail * 0.85) * innerMip;
                     offset -= effIn * iMask;
@@ -421,9 +422,9 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
             const double phase = Kb * strataH + varPhase;
             const double cascW = smooth01(0.14, 0.58, vHere) * (0.55 + 0.45 * std::max(canyonProv, tect)) * cascMip;
             const double amp = (0.68 / Kb) * cascW;
-            offset -= amp * std::sin(phase);
-            totalGrad = totalGrad * (1.0 - amp * Kb * std::cos(phase));
-            cliffIndex = std::max(cliffIndex, cascW * std::max(0.0, -std::cos(phase)));
+            offset -= amp * exact::sin(phase);
+            totalGrad = totalGrad * (1.0 - amp * Kb * exact::cos(phase));
+            cliffIndex = std::max(cliffIndex, cascW * std::max(0.0, -exact::cos(phase)));
         }
     }
 
@@ -439,7 +440,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
             if (cn.v > 0.34) {
                 const double q = std::clamp((cn.v - 0.34) / 0.44, 0.0, 1.0);
                 // Outer raised volcanic rim around q ~ 0.25, steep collapse pit for q > 0.42!
-                const double rim = std::exp(-std::pow((q - 0.24) / 0.16, 2.0));
+                const double rim = exact::exp(-exact::pow((q - 0.24) / 0.16, 2.0));
                 const double drimDq = rim * (-2.0 * (q - 0.24) / (0.16 * 0.16));
                 const double pitT = smooth01(0.32, 0.88, q);
                 const double dpitDq = (q > 0.32 && q < 0.88) ? (6.0 * ((q - 0.32) / 0.56) * (1.0 - (q - 0.32) / 0.56) / 0.56) : 0.0;
@@ -468,8 +469,8 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
                 // Sheer vertical-walled sinkhole / pit funnel (`q^0.55` after smoothstep).
                 const double s0 = q * q * (3.0 - 2.0 * q);
                 const double ds0 = 6.0 * q * (1.0 - q);
-                const double hole = std::pow(std::max(s0, 1e-6), 0.55);
-                const double dholeDq = 0.55 * std::pow(std::max(s0, 1e-6), -0.45) * ds0;
+                const double hole = exact::pow(std::max(s0, 1e-6), 0.55);
+                const double dholeDq = 0.55 * exact::pow(std::max(s0, 1e-6), -0.45) * ds0;
                 const double d = depth * karstW;
                 offset -= d * hole;
                 totalGrad = totalGrad - kn.g * (d * dholeDq / span);
@@ -549,10 +550,10 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
             const double bedVar = 1.15 * gradientNoise3(s ^ 0x8222ULL, uRot1.x * 3800.0, uRot1.y * 3800.0, uRot1.z * 3800.0);
             const double phase = K * strataH + bedVar;
             const double amp = (0.48 / K) * terrW;
-            offset -= amp * std::sin(phase);
-            const double slopeFactor = 1.0 - amp * K * std::cos(phase);
+            offset -= amp * exact::sin(phase);
+            const double slopeFactor = 1.0 - amp * K * exact::cos(phase);
             totalGrad = totalGrad * slopeFactor;
-            cliffIndex = std::max(cliffIndex, terrW * std::max(0.0, -std::cos(phase)));
+            cliffIndex = std::max(cliffIndex, terrW * std::max(0.0, -exact::cos(phase)));
         }
     }
 
@@ -571,9 +572,9 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
         if (duneW > 1e-4) {
             // Anisotropic 3D coordinate stretched 3.2× along local wind direction so dune crests curve,
             // branch, merge and terminate into organic barchan/star/transverse erg fields without polar artifacts.
-            const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
+            const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
             const SurfaceFrame sf = geographicFrame(u);
-            const Vec3 windDir = normalized(sf.first * (-std::cos(lat * 4.0)) + sf.second * (-0.32 * std::sin(lat * 6.0) * std::cos(lat)));
+            const Vec3 windDir = normalized(sf.first * (-exact::cos(lat * 4.0)) + sf.second * (-0.32 * exact::sin(lat * 6.0) * exact::cos(lat)));
             const ValGrad dWarp = noiseTangRot(s ^ 0x9222ULL, u, u, 5400.0, 1);
             // Warp along wind & cross-wind using 3D noise; primary crest noise + rotated secondary barchan crest.
             const Vec3 pAniso = u + windDir * (0.00018 * dWarp.v);

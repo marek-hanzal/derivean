@@ -2,6 +2,7 @@
 // continental blocks on S². All fracture curves live in material rest coordinates so sibling
 // blocks remain exact jigsaw complements with zero Eulerian numerical diffusion.
 #include "sphere/fn/SphereTectonics.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
@@ -31,7 +32,7 @@ Vec3 fibonacciDir(int idx, int total) {
     const double z = 1.0 - 2.0 * (double(idx) + 0.5) / double(total);
     const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
     const double phi = GoldenAngle * double(idx);
-    return {r * std::cos(phi), r * std::sin(phi), z};
+    return {r * exact::cos(phi), r * exact::sin(phi), z};
 }
 
 void tangentBasis(Vec3 axis, Vec3& north, Vec3& east) {
@@ -60,7 +61,7 @@ Mat3 rodriguesMat(Vec3 omega, double dt) {
     const double angle = speed * dt;
     if (angle < 1e-12) return {};
     const Vec3 k = omega * (1.0 / speed);
-    const double c = std::cos(angle), s = std::sin(angle), t = 1.0 - c;
+    const double c = exact::cos(angle), s = exact::sin(angle), t = 1.0 - c;
     return {
         {c + k.x * k.x * t,       k.x * k.y * t - k.z * s, k.x * k.z * t + k.y * s},
         {k.y * k.x * t + k.z * s, c + k.y * k.y * t,       k.y * k.z * t - k.x * s},
@@ -87,7 +88,7 @@ double evalRiftSignedDist(const RiftCut& cut, Vec3 u0) {
     const double macro = (cut.bendAmp * 1.85) * gradientNoise3(s ^ 0x4444444ULL, uw.x * 1.9, uw.y * 1.9, uw.z * 1.9);
     const double meso  = (cut.stepAmp * 2.25) * fractalNoise3(s ^ 0x5555555ULL, uw.x * 4.2, uw.y * 4.2, uw.z * 4.2, 2, 0.56);
     const double micro = (cut.roughAmp * 1.05) * fractalNoise3(s ^ 0x9e3779b9ULL, uw.x * 8.6, uw.y * 8.6, uw.z * 8.6, 2, 0.54);
-    const double base = std::asin(std::clamp(dot(u0, cut.axis), -1.0, 1.0)) - cut.offset;
+    const double base = exact::asin(std::clamp(dot(u0, cut.axis), -1.0, 1.0)) - cut.offset;
     return cut.sign * (base - (macro + meso + micro));
 }
 
@@ -95,7 +96,7 @@ double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
     double sd = -std::numbers::pi;
     for (const CratonLobe& lobe : block.lobes) {
         if (lobe.isBasin) continue;
-        const double d = std::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
+        const double d = exact::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
         const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
         const double tLen = length(tang);
         double effR = lobe.radius;
@@ -104,7 +105,7 @@ double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
             const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
             const double rx = lobe.radius * std::sqrt(lobe.aspect);
             const double ry = lobe.radius / std::sqrt(lobe.aspect);
-            effR = 1.0 / std::hypot(ca / rx, sa / ry);
+            effR = 1.0 / exact::hypot(ca / rx, sa / ry);
         }
         // Independent 3-axis domain warp (eliminates single-scalar diagonal shear) capped below L6 Nyquist.
         const double wx = 0.36 * fractalNoise3(lobe.lobeSeed ^ 0xabcdULL, u0.x * 3.1, u0.y * 3.1, u0.z * 3.1, 2, 0.54);
@@ -124,7 +125,7 @@ double evalBlockBasin(const CrustBlock& block, Vec3 u0) {
     double depth = 0.0;
     for (const CratonLobe& lobe : block.lobes) {
         if (!lobe.isBasin) continue;
-        const double d = std::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
+        const double d = exact::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
         const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
         const double tLen = length(tang);
         double effR = lobe.radius;
@@ -133,7 +134,7 @@ double evalBlockBasin(const CrustBlock& block, Vec3 u0) {
             const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
             const double rx = lobe.radius * std::sqrt(lobe.aspect);
             const double ry = lobe.radius / std::sqrt(lobe.aspect);
-            effR = 1.0 / std::hypot(ca / rx, sa / ry);
+            effR = 1.0 / exact::hypot(ca / rx, sa / ry);
         }
         const double jag = 0.085 * fractalNoise3(lobe.lobeSeed, u0.x * 6.5, u0.y * 6.5, u0.z * 6.5, 4, 0.56);
         const double inside = std::clamp((effR + jag - d) / std::max(0.04, effR * 0.65), 0.0, 1.0);
@@ -149,7 +150,7 @@ double evalBlockSuture(const CrustBlock& block, Vec3 u0) {
     Vec3 c1{}, c2{};
     for (const CratonLobe& lobe : block.lobes) {
         if (lobe.isBasin) continue;
-        const double d = std::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
+        const double d = exact::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
         if (d > lobe.radius * 1.65) continue;
         const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
         const double tLen = length(tang);
@@ -159,7 +160,7 @@ double evalBlockSuture(const CrustBlock& block, Vec3 u0) {
             const double sa = std::sqrt(std::max(0.0, 1.0 - ca * ca));
             const double rx = lobe.radius * std::sqrt(lobe.aspect);
             const double ry = lobe.radius / std::sqrt(lobe.aspect);
-            effR = 1.0 / std::hypot(ca / rx, sa / ry);
+            effR = 1.0 / exact::hypot(ca / rx, sa / ry);
         }
         const double jag = 0.065 * gradientNoise3(lobe.lobeSeed ^ 0x507eULL, u0.x * 7.5, u0.y * 7.5, u0.z * 7.5);
         const double sd = effR + jag - d;
@@ -171,11 +172,11 @@ double evalBlockSuture(const CrustBlock& block, Vec3 u0) {
         }
     }
     if (top2 <= 0.005) return 0.0;
-    const double sep = std::acos(std::clamp(dot(c1, c2), -1.0, 1.0));
+    const double sep = exact::acos(std::clamp(dot(c1, c2), -1.0, 1.0));
     if (sep < 0.34) return 0.0;
     const double widthVar = 0.018 + 0.014 * (0.5 + 0.5 * gradientNoise3(block.id * 0x9e37ULL ^ 0x507fULL, u0.x * 4.8, u0.y * 4.8, u0.z * 4.8));
     const double alongMod = 0.22 + 0.78 * std::clamp(0.5 + 0.65 * gradientNoise3(block.id * 0x85ebULL ^ 0x5080ULL, u0.x * 5.6, u0.y * 5.6, u0.z * 5.6), 0.0, 1.0);
-    const double seam = std::exp(-std::pow((top1 - top2) / widthVar, 2.0)) * alongMod;
+    const double seam = exact::exp(-exact::pow((top1 - top2) / widthVar, 2.0)) * alongMod;
     const double depthIn = std::clamp((top2 - 0.005) / 0.055, 0.0, 1.0);
     const double sepW = std::clamp((sep - 0.34) / 0.16, 0.0, 1.0);
     return seam * depthIn * depthIn * (3.0 - 2.0 * depthIn) * sepW;

@@ -1,6 +1,7 @@
 // Cohesive parallel rasterization of Lagrangian rigid plates, jigsaw rift coastlines, segmented
 // cordilleras, collision sutures, mid-ocean ridges & volcanic island arcs onto IcoGrid (~350 lines).
 #include "sphere/fn/SphereTectonics.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
@@ -62,7 +63,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     std::vector<double> cosBound(nBlocks);
     for (size_t b = 0; b < nBlocks; ++b) {
         worldCenter[b] = mulMat(tec.blocks[b].rot, tec.blocks[b].restCenter);
-        cosBound[b] = std::cos(std::min(std::numbers::pi, tec.blocks[b].restBoundRad));
+        cosBound[b] = exact::cos(std::min(std::numbers::pi, tec.blocks[b].restBoundRad));
     }
     const std::vector<GlobalPlate> globalPlates = buildGlobalPlates(planet);
 
@@ -131,7 +132,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                 // alternating with localized craton shields & worn highlands (+500..+1500 m).
                 const double inland = smoothstep(0.025, 0.28, bestSd);
                 const double shieldRaw = fractalNoise3(relSeed, bestU0.x * 5.2, bestU0.y * 5.2, bestU0.z * 5.2, 3, 0.54);
-                const double shieldHigh = std::pow(std::max(0.0, shieldRaw + 0.04), 1.55);
+                const double shieldHigh = exact::pow(std::max(0.0, shieldRaw + 0.04), 1.55);
                 const double cratonRelief = 0.90 + 0.05 * inland + 0.055 * shieldRaw + 0.58 * shieldHigh * (0.35 + 0.65 * inland);
                 const double basin = evalBlockBasin(blk, bestU0);
                 hf = BaseCratonFelsic * landMask * cratonRelief - basin * 14000.0 * smoothstep(0.0, 0.035, bestSd);
@@ -172,33 +173,33 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                     if (convW > 0.002) {
                         const double c1 = 0.024 + offsetShift;
                         const double w1 = 0.028 * widthMod;
-                        const double spine1 = std::exp(-std::pow((sSigned - c1) / w1, 2.0)) * (0.12 + 0.88 * strikeEnv);
+                        const double spine1 = exact::exp(-exact::pow((sSigned - c1) / w1, 2.0)) * (0.12 + 0.88 * strikeEnv);
                         const double c2 = 0.066 + offsetShift * 1.15;
                         const double w2 = 0.032 * widthMod;
-                        const double spine2 = std::exp(-std::pow((sSigned - c2) / w2, 2.0)) * (0.08 + 0.92 * strikeEnv2);
+                        const double spine2 = exact::exp(-exact::pow((sSigned - c2) / w2, 2.0)) * (0.08 + 0.92 * strikeEnv2);
                         // Smooth union (no C⁰ parallel groove from `max(spine1, spine2)`).
                         const double belt = std::clamp(spine1 + 0.62 * spine2 * (1.0 - 0.55 * spine1), 0.0, 1.15);
                         const double uplift = 43000.0 * convW * belt * (0.20 + 0.80 * fold);
                         // Subduction foreland trench & coastal trough on the subducting flank (`sSigned < 0.01`).
-                        const double foreTrough = std::exp(-std::pow((sSigned + 0.014 - offsetShift * 0.5) / (0.020 * widthMod), 2.0))
+                        const double foreTrough = exact::exp(-exact::pow((sSigned + 0.014 - offsetShift * 0.5) / (0.020 * widthMod), 2.0))
                             * (0.35 + 0.65 * strikeEnv);
                         // Localized Tibetan/Altiplano high plateaus (never an unmodulated concentric ribbon!).
                         const double platPatch = smoothstep(0.38, 0.78,
                             0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x999dULL, u.x * 3.8, u.y * 3.8, u.z * 3.8));
                         const double plateau = 8200.0 * convW * platPatch
-                            * std::exp(-std::pow((sSigned - (0.095 + offsetShift)) / (0.044 * widthMod), 2.0));
+                            * exact::exp(-exact::pow((sSigned - (0.095 + offsetShift)) / (0.044 * widthMod), 2.0));
                         hf = std::clamp(hf + uplift + plateau - 12500.0 * convW * foreTrough, 0.0, MaxOrogenFelsic);
                         if (uplift > 5500.0) base = Basement::Orogen;
-                        div = std::min(div, -8.5e-8 * convW * std::max(foreTrough, std::exp(-std::pow(pb.margin / (0.024 * widthMod), 2.0))));
+                        div = std::min(div, -8.5e-8 * convW * std::max(foreTrough, exact::exp(-exact::pow(pb.margin / (0.024 * widthMod), 2.0))));
                         strain = std::max(strain, 9.0e-8 * convW * std::max(belt, foreTrough));
                     }
                     if (divW > 0.002) {
                         // Deep East-African / Red-Sea style continental rift graben (carves sub-sea rift valleys!)
                         // framed by steep upturned rift-shoulder escarpments.
                         const double riftEnv = 0.30 + 0.70 * strikeEnv;
-                        const double trough = std::exp(-std::pow((pb.margin - offsetShift * 0.4) / (0.024 * widthMod), 2.0)) * riftEnv;
+                        const double trough = exact::exp(-exact::pow((pb.margin - offsetShift * 0.4) / (0.024 * widthMod), 2.0)) * riftEnv;
                         const double shOff = (pb.overriding ? 0.045 : 0.039) + offsetShift * 0.7;
-                        const double shoulder = std::exp(-std::pow((pb.margin - shOff) / (0.025 * widthMod), 2.0))
+                        const double shoulder = exact::exp(-exact::pow((pb.margin - shOff) / (0.025 * widthMod), 2.0))
                             * (0.20 + 0.80 * strikeEnv2);
                         hf = std::max(0.0, hf - 18500.0 * divW * trough + 15000.0 * divW * shoulder * (0.28 + 0.72 * fold));
                         if (shoulder * divW > 0.38) base = Basement::Orogen;
@@ -209,8 +210,8 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                         // Transform shear zone: releasing bends carve deep Dead-Sea-style sub-sea pull-apart basins
                         // while restraining bends push up steep transpressional ridges along strike!
                         const double bendSign = gradientNoise3(foldSeed ^ 0x999eULL, u.x * 6.4, u.y * 6.4, u.z * 6.4);
-                        const double fault = std::exp(-std::pow(pb.margin / (0.023 * widthMod), 2.0));
-                        const double ridgeSide = std::exp(-std::pow((pb.margin - (0.029 + offsetShift * 0.5)) / (0.024 * widthMod), 2.0));
+                        const double fault = exact::exp(-exact::pow(pb.margin / (0.023 * widthMod), 2.0));
+                        const double ridgeSide = exact::exp(-exact::pow((pb.margin - (0.029 + offsetShift * 0.5)) / (0.024 * widthMod), 2.0));
                         const double sag = std::max(0.0, -bendSign + 0.12) * 13500.0 * fault;
                         const double transp = std::max(0.0, bendSign + 0.22) * 11000.0 * ridgeSide * (0.25 + 0.75 * fold);
                         hf = std::max(0.0, hf - shearW * sag + shearW * transp);
@@ -224,7 +225,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                     const double seamDist = std::abs(bestSd - secondSd);
                     const double overlap = smoothstep(-0.024, 0.022, std::min(bestSd, secondSd));
                     const double seamW = 0.026 + 0.014 * (0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x7778ULL, u.x * 4.6, u.y * 4.6, u.z * 4.6));
-                    const double seamEnv = std::exp(-std::pow(seamDist / seamW, 2.0))
+                    const double seamEnv = exact::exp(-exact::pow(seamDist / seamW, 2.0))
                         * (0.22 + 0.78 * smoothstep(0.15, 0.85, 0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x7779ULL, u.x * 5.8, u.y * 5.8, u.z * 5.8)));
                     const double fold = ridgedFold3(foldSeed ^ 0x7777ULL, u, 6.6)
                                       * (0.50 + 0.50 * ridgedFold3(foldSeed ^ 0x8888ULL, u, 11.2));
@@ -252,7 +253,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                         const double spreadAge = std::clamp((pb.margin * PlanetRadius) / 0.020, 1.0 * Myr, 180.0 * Myr);
                         ageYr = std::min(ageYr, mix(ageYr, spreadAge, divW));
                         if (pb.margin < 0.055) {
-                            const double rf = std::exp(-std::pow(pb.margin / (0.024 * widthMod), 2.0)) * divW;
+                            const double rf = exact::exp(-exact::pow(pb.margin / (0.024 * widthMod), 2.0)) * divW;
                             div = std::max(div, 7.0e-8 * rf);
                             strain = std::max(strain, 6.0e-8 * rf);
                             if (ms.temp > 28.0) {
@@ -268,13 +269,13 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                         const double trenchMod = 0.45 + 0.55 * smoothstep(0.15, 0.85,
                             0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x4a52ULL, u.x * 5.8, u.y * 5.8, u.z * 5.8));
                         if (pb.margin < 0.065) {
-                            const double cf = std::exp(-std::pow(pb.margin / (0.022 * widthMod), 2.0)) * convW * trenchMod;
+                            const double cf = exact::exp(-exact::pow(pb.margin / (0.022 * widthMod), 2.0)) * convW * trenchMod;
                             div = std::min(div, -8.0e-8 * cf);
                             strain = std::max(strain, 8.5e-8 * cf);
                         }
                         // Continuous signed-distance volcanic island arc on overriding oceanic plate (zero hard clip at 0.016!).
                         if (sSigned > -0.02 && sSigned < 0.11) {
-                            const double arcBelt = std::exp(-std::pow((sSigned - 0.044) / (0.020 * widthMod), 2.0)) * convW;
+                            const double arcBelt = exact::exp(-exact::pow((sSigned - 0.044) / (0.020 * widthMod), 2.0)) * convW;
                             const double beads = smoothstep(0.30, 0.72, 0.5 + 0.5 * gradientNoise3(foldSeed ^ 0x4a50ULL, u.x * 16.0, u.y * 16.0, u.z * 16.0));
                             const double island = arcBelt * beads;
                             if (island > 0.01) {
@@ -293,7 +294,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                 // beads kept below L6 Nyquist (freq = 16).
                 for (const OceanicArc& arc : tec.arcs) {
                     if (!arc.isHotspot) continue;
-                    const double dc = std::acos(std::clamp(dot(u, arc.center), -1.0, 1.0));
+                    const double dc = exact::acos(std::clamp(dot(u, arc.center), -1.0, 1.0));
                     if (dc > arc.lengthRad * 0.72 + arc.widthRad * 2.5) continue;
                     const Vec3 perp = cross(arc.center, arc.dir);
                     const double along = dot(u - arc.center, arc.dir);
@@ -302,7 +303,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                     if (std::abs(along) > halfL) continue;
                     const double normAlong = along / halfL;
                     const double curvedAcross = across - arc.curvature * (normAlong * normAlong - 0.33) * halfL;
-                    const double crossMask = std::exp(-0.5 * std::pow(curvedAcross / std::max(0.022, arc.widthRad), 2.0));
+                    const double crossMask = exact::exp(-0.5 * exact::pow(curvedAcross / std::max(0.022, arc.widthRad), 2.0));
                     const double endMask = 1.0 - normAlong * normAlong;
                     const double beads = 0.5 + 0.5 * gradientNoise3(arc.arcSeed, u.x * 16.0, u.y * 16.0, u.z * 16.0);
                     const double islandMask = smoothstep(0.24, 0.66, beads) * crossMask * std::sqrt(std::max(0.0, endMask));

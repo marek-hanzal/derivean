@@ -1,6 +1,7 @@
 // Cohesive S2 night-sky ephemeris solver (~255 lines): computes J2000->ECEF orientation, Standish planets,
 // Mallama & Hilton visual magnitudes, periodic/long-period comets, IMO meteor showers, and Moon eclipses in one pass.
 #include "astronomy/fn/NightSky.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/constant/NightSky.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -33,10 +34,10 @@ double wrapDeg180(double deg) {
 }
 
 double solveKepler(double meanAnomaly, double e) {
-    double E = meanAnomaly + e * std::sin(meanAnomaly);
+    double E = meanAnomaly + e * exact::sin(meanAnomaly);
     for (int i = 0; i < 8; ++i) {
-        const double f = E - e * std::sin(E) - meanAnomaly;
-        const double fp = 1.0 - e * std::cos(E);
+        const double f = E - e * exact::sin(E) - meanAnomaly;
+        const double fp = 1.0 - e * exact::cos(E);
         const double d = f / std::max(fp, 1e-8);
         E -= d;
         if (std::abs(d) < 1e-11) break;
@@ -46,9 +47,9 @@ double solveKepler(double meanAnomaly, double e) {
 
 // Rotates an orbital-plane vector (x', y', 0) into J2000 heliocentric ecliptic coordinates.
 Vec3 orbitalToEcliptic(double xp, double yp, double argP, double inc, double node) {
-    const double cw = std::cos(argP), sw = std::sin(argP);
-    const double ci = std::cos(inc), si = std::sin(inc);
-    const double co = std::cos(node), so = std::sin(node);
+    const double cw = exact::cos(argP), sw = exact::sin(argP);
+    const double ci = exact::cos(inc), si = exact::sin(inc);
+    const double co = exact::cos(node), so = exact::sin(node);
     const double x = (cw * co - sw * so * ci) * xp + (-sw * co - cw * so * ci) * yp;
     const double y = (cw * so + sw * co * ci) * xp + (-sw * so + cw * co * ci) * yp;
     const double z = (sw * si) * xp + (cw * si) * yp;
@@ -57,7 +58,7 @@ Vec3 orbitalToEcliptic(double xp, double yp, double argP, double inc, double nod
 
 // Mallama & Hilton (2018) apparent visual magnitude V for major planets (r, delta in AU; phaseDeg in [0, 180]).
 double planetMagnitude(uint8_t id, double r, double delta, double phaseDeg) {
-    const double base = 5.0 * std::log10(std::max(1e-6, r * delta));
+    const double base = 5.0 * exact::log10(std::max(1e-6, r * delta));
     const double a = std::clamp(phaseDeg, 0.0, 179.0);
     const double a2 = a * a, a3 = a2 * a;
     switch (id) {
@@ -100,10 +101,10 @@ void evalCometOrbit(double q, double e, double inc, double argP, double node, do
     double xp = 0.0, yp = 0.0, vx = 0.0, vy = 0.0;
     if (e < 0.995) {
         const double a = q / (1.0 - e);
-        const double n = kGauss / std::pow(a, 1.5);
+        const double n = kGauss / exact::pow(a, 1.5);
         const double M = wrapPi(n * dtDays);
         const double E = solveKepler(M, e);
-        const double sE = std::sin(E), cE = std::cos(E);
+        const double sE = exact::sin(E), cE = exact::cos(E);
         const double b = std::sqrt(1.0 - e * e);
         xp = a * (cE - e);
         yp = a * b * sE;
@@ -112,8 +113,8 @@ void evalCometOrbit(double q, double e, double inc, double argP, double node, do
     } else {
         // Barker's equation for parabolic long-period comet: D + D^3/3 = (k / (sqrt(2) * q^(3/2))) * dt.
         // With y = cbrt(W + sqrt(W^2 + 1)) and D = y - 1/y, we have D + D^3/3 = (2/3) * W, so W = 1.5 * k / (sqrt(2) * q^(3/2)) * dt.
-        const double W = (1.5 * kGauss / std::sqrt(2.0)) * dtDays / std::pow(q, 1.5);
-        const double y = std::cbrt(W + std::sqrt(W * W + 1.0));
+        const double W = (1.5 * kGauss / std::sqrt(2.0)) * dtDays / exact::pow(q, 1.5);
+        const double y = exact::cbrt(W + std::sqrt(W * W + 1.0));
         const double D = y - 1.0 / y;
         xp = q * (1.0 - D * D);
         yp = 2.0 * q * D;
@@ -131,14 +132,14 @@ void pushCometIfVisible(uint8_t id, const Vec3& helioPos, const Vec3& helioVelDi
     const double delta = length(geo);
     if (r < 0.05 || delta < 0.01 || r > 4.2) return;
 
-    const double mag = h0 + 5.0 * std::log10(delta) + 2.5 * slopeN * std::log10(r);
+    const double mag = h0 + 5.0 * exact::log10(delta) + 2.5 * slopeN * exact::log10(r);
     if (mag > 8.2) return;
 
     const Vec3 antiSolar = normalized(helioPos);
     // Ion tail streams radially away from the Sun; dust tail lags behind the comet's orbital motion.
     const Vec3 dustEcl = normalized(antiSolar * 0.72 - helioVelDir * 0.68);
     const double tailAu = std::clamp(0.18 / (r * r), 0.01, 0.55);
-    const double tailRad = std::clamp(std::atan(tailAu / delta) * std::clamp((8.5 - mag) / 4.5, 0.25, 1.6), 0.008, 0.22);
+    const double tailRad = std::clamp(exact::atan(tailAu / delta) * std::clamp((8.5 - mag) / 4.5, 0.25, 1.6), 0.008, 0.22);
 
     out.push_back({
         id,
@@ -190,14 +191,14 @@ NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, Vec3 observerEc
         const double argP = wBar - node;
         const double M = wrapPi(L - wBar);
         const double E = solveKepler(M, p.e);
-        const double xp = p.a * (std::cos(E) - p.e);
-        const double yp = p.a * std::sqrt(1.0 - p.e * p.e) * std::sin(E);
+        const double xp = p.a * (exact::cos(E) - p.e);
+        const double yp = p.a * std::sqrt(1.0 - p.e * p.e) * exact::sin(E);
         const Vec3 helio = orbitalToEcliptic(xp, yp, argP, inc, node);
         const Vec3 geo = helio - earthHelio;
         const double r = length(helio);
         const double delta = length(geo);
         const double cosPhase = std::clamp(dot(helio, geo) / std::max(1e-9, r * delta), -1.0, 1.0);
-        const double phaseDeg = std::acos(cosPhase) / Deg;
+        const double phaseDeg = exact::acos(cosPhase) / Deg;
 
         state.planets[i] = {
             uint8_t(i),
@@ -229,7 +230,7 @@ NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, Vec3 observerEc
         const double dt = jd - tPeri;
         if (std::abs(dt) > 260.0) continue;
         const double q = 0.25 + 0.95 * unitRand(key + 2);
-        const double inc = std::acos(1.0 - 2.0 * unitRand(key + 3));
+        const double inc = exact::acos(1.0 - 2.0 * unitRand(key + 3));
         const double argP = TwoPi * unitRand(key + 4);
         const double node = TwoPi * unitRand(key + 5);
         const double h0 = 3.5 + 3.5 * unitRand(key + 6);
@@ -244,11 +245,11 @@ NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, Vec3 observerEc
         const auto& sh = ImoShowers[i];
         const double dLon = std::abs(wrapDeg180(sunLonDeg - sh.peakLonDeg));
         if (dLon > sh.fwhmDeg * 4.5) continue;
-        const double activeZhr = sh.zhr * std::exp2(-dLon / sh.fwhmDeg);
+        const double activeZhr = sh.zhr * exact::exp2(-dLon / sh.fwhmDeg);
         if (activeZhr < 1.0) continue;
         const double ra = sh.radiantRaDeg * Deg;
         const double dec = sh.radiantDecDeg * Deg;
-        const Vec3 j2000Rad{std::cos(dec) * std::cos(ra), std::cos(dec) * std::sin(ra), std::sin(dec)};
+        const Vec3 j2000Rad{exact::cos(dec) * exact::cos(ra), exact::cos(dec) * exact::sin(ra), exact::sin(dec)};
         const Vec3 ecefRad = normalized(eclipticToEarth(inertialToEcliptic(j2000Rad), sky.precession, sky.rotation));
         state.showers.push_back({uint8_t(i), ecefRad, activeZhr, sh.speedKmS, sh.popIndex});
     }

@@ -1,5 +1,6 @@
 // Cohesive Gauss-Legendre quadrature, orthonormal P_lm and radix-2 FFT transform owner (~300 lines).
 #include "sphere/fn/SpectralBasis.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 
@@ -25,7 +26,7 @@ void fftRadix2(double* re, double* im, int n, bool inverse) {
     const double sign = inverse ? 1.0 : -1.0;
     for (int len = 2; len <= n; len <<= 1) {
         const double ang = sign * 2.0 * std::numbers::pi / double(len);
-        const double wStepRe = std::cos(ang), wStepIm = std::sin(ang);
+        const double wStepRe = exact::cos(ang), wStepIm = exact::sin(ang);
         const int half = len >> 1;
         for (int i = 0; i < n; i += len) {
             double wRe = 1.0, wIm = 0.0;
@@ -55,7 +56,7 @@ void gaussLegendre(int n, std::vector<double>& mu, std::vector<double>& weight) 
     const int half = (n + 1) / 2;
     for (int i = 0; i < half; ++i) {
         // Descending from north (+1) to south (-1).
-        double x = std::cos(std::numbers::pi * (double(i) + 0.75) / (double(n) + 0.5));
+        double x = exact::cos(std::numbers::pi * (double(i) + 0.75) / (double(n) + 0.5));
         double dp = 0;
         for (int iter = 0; iter < 16; ++iter) {
             double p0 = 1.0, p1 = x;
@@ -98,7 +99,7 @@ SpectralBasis makeSpectralBasis(int truncation) {
     b.lat.resize(size_t(b.nLat));
     b.cosLat.resize(size_t(b.nLat));
     for (int j = 0; j < b.nLat; ++j) {
-        b.lat[size_t(j)] = std::asin(std::clamp(b.mu[size_t(j)], -1.0, 1.0));
+        b.lat[size_t(j)] = exact::asin(std::clamp(b.mu[size_t(j)], -1.0, 1.0));
         b.cosLat[size_t(j)] = std::sqrt(std::max(0.0, 1.0 - b.mu[size_t(j)] * b.mu[size_t(j)]));
     }
 

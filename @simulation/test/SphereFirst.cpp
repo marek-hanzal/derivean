@@ -1,8 +1,9 @@
-// Cohesive end-to-end verification suite for the sphere-first planetary simulation (~522 lines):
+// Cohesive end-to-end verification suite for the sphere-first planetary simulation (~551 lines):
 // checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
+#include "core/service/Workers.hpp"
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "astronomy/fn/Tide.hpp"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <numbers>
 
 using namespace derivean::sim;
@@ -693,10 +695,38 @@ void checkSphereWorld() {
                 buildMs, landShare * 100.0, world.planet.seaLevel, err, airMs);
 }
 
+void checkSphereBitDeterminism() {
+    // CORE-MATH exact:: + thread-order-independent loops must make 1-thread and 4-thread worlds bit-identical.
+    Workers pool(4);
+    const SphereWorld single = makeSphereWorld(77, 4.6e9, 4, 21, nullptr);
+    const SphereWorld multi = makeSphereWorld(77, 4.6e9, 4, 21, &pool);
+
+    auto sameVec = [](const auto& a, const auto& b) {
+        return a.size() == b.size()
+            && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+    };
+    expect(std::memcmp(&single.planet.seaLevel, &multi.planet.seaLevel, sizeof(double)) == 0,
+           "1-thread vs 4-thread seaLevel bit-identical");
+    expect(sameVec(single.planet.elevation, multi.planet.elevation), "1-thread vs 4-thread elevation bit-identical");
+    expect(sameVec(single.planet.oceanWet, multi.planet.oceanWet), "1-thread vs 4-thread oceanWet bit-identical");
+    expect(sameVec(single.planet.freshwaterLevel, multi.planet.freshwaterLevel),
+           "1-thread vs 4-thread freshwaterLevel bit-identical");
+    expect(sameVec(single.planet.riverDischarge, multi.planet.riverDischarge),
+           "1-thread vs 4-thread riverDischarge bit-identical");
+    expect(sameVec(single.planet.temperature, multi.planet.temperature),
+           "1-thread vs 4-thread climate temperature bit-identical");
+    expect(sameVec(single.planet.precipitation, multi.planet.precipitation),
+           "1-thread vs 4-thread climate precipitation bit-identical");
+    expect(sameVec(single.air.temperature, multi.air.temperature), "1-thread vs 4-thread T21 air temp bit-identical");
+    expect(sameVec(single.air.moisture, multi.air.moisture), "1-thread vs 4-thread T21 air moisture bit-identical");
+    expect(sameVec(single.air.cloudCover, multi.air.cloudCover), "1-thread vs 4-thread T21 air clouds bit-identical");
+}
+
 } // namespace
 
 void testSphereFirst() {
     checkIcoGrid();
     checkSpectralBasis();
     checkSphereWorld();
+    checkSphereBitDeterminism();
 }

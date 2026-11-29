@@ -3,6 +3,7 @@
 // distance field whose `margin == 0` graph is strictly unbroken (zero splatters, zero dead ends)
 // and directly drives cordilleras, trenches, volcanic island arcs, mid-ocean ridges & rift canyons.
 #include "sphere/fn/SpherePlates.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
@@ -41,14 +42,14 @@ Vec3 warpPlateDir(uint64_t seed, Vec3 u) {
 // Bounded `tanh` craton bias (max slope 0.55 < 1.0) nudges boundaries toward continental margins
 // without ever flattening `sA - sB` inside collisions (zero red splatters, zero dotted breaks!).
 double plateScore(const SpherePlanet& planet, const GlobalPlate& p, Vec3 u, Vec3 uw) {
-    const double ang = std::acos(std::clamp(dot(uw, p.center), -1.0, 1.0));
+    const double ang = exact::acos(std::clamp(dot(uw, p.center), -1.0, 1.0));
     double score = p.weight - ang;
     if (p.blockIndex >= 0 && size_t(p.blockIndex) < planet.tectonics.blocks.size()) {
         const CrustBlock& blk = planet.tectonics.blocks[size_t(p.blockIndex)];
         const Vec3 wc = mulMat(blk.rot, blk.restCenter);
-        if (dot(u, wc) > std::cos(std::min(std::numbers::pi, blk.restBoundRad + 0.08))) {
+        if (dot(u, wc) > exact::cos(std::min(std::numbers::pi, blk.restBoundRad + 0.08))) {
             const double sd = evalBlockSignedDist(blk, mulMatT(blk.rot, u));
-            score += 0.11 * std::tanh(sd * 5.0);
+            score += 0.11 * exact::tanh(sd * 5.0);
         } else {
             score -= 0.11;
         }
@@ -78,7 +79,7 @@ std::vector<GlobalPlate> buildGlobalPlates(const SpherePlanet& planet) {
     //    mantle downwelling spontaneously nucleates an independent oceanic plate until all ocean basins
     //    are partitioned by coherent convective cells.
     const double vigor = std::clamp(planet.mantle.radiogenicHeat, 0.7, 3.5);
-    const double bucklingRad = std::clamp(0.76 / std::pow(vigor, 0.28), 0.46, 0.82);
+    const double bucklingRad = std::clamp(0.76 / exact::pow(vigor, 0.28), 0.46, 0.82);
     while (plates.size() < 16) {
         Vec3 bestDir{};
         double bestScore = -1e9;
@@ -88,7 +89,7 @@ std::vector<GlobalPlate> buildGlobalPlates(const SpherePlanet& planet) {
             bool onLand = false;
             for (const CrustBlock& b : tec.blocks) {
                 const Vec3 wc = mulMat(b.rot, b.restCenter);
-                if (dot(u, wc) > std::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.05) {
+                if (dot(u, wc) > exact::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.05) {
                     onLand = true;
                     break;
                 }
@@ -96,7 +97,7 @@ std::vector<GlobalPlate> buildGlobalPlates(const SpherePlanet& planet) {
             if (onLand) continue;
             double minD = std::numbers::pi;
             for (const GlobalPlate& p : plates) {
-                minD = std::min(minD, std::acos(std::clamp(dot(u, p.center), -1.0, 1.0)));
+                minD = std::min(minD, exact::acos(std::clamp(dot(u, p.center), -1.0, 1.0)));
             }
             if (minD < bucklingRad) continue;
             // Cold dense oceanic lithosphere (mantle downwelling, negative `ms.temp`) buckles first.
@@ -118,7 +119,7 @@ std::vector<GlobalPlate> buildGlobalPlates(const SpherePlanet& planet) {
             Vec3 n0, e0;
             tangentBasis(bestDir, n0, e0);
             const double az = ranged(hash(stream(planet.seed, 0x4f43504c), uint64_t(plates.size()), 1), 0.0, 2.0 * std::numbers::pi);
-            om = normalized(n0 * std::cos(az) + e0 * std::sin(az)) * (0.018 / PlanetRadius);
+            om = normalized(n0 * exact::cos(az) + e0 * exact::sin(az)) * (0.018 / PlanetRadius);
         } else if (sp > MaxOceanOmega) {
             om = om * (MaxOceanOmega / sp);
         }
@@ -194,7 +195,7 @@ PlateBoundarySample sampleGlobalPlate(const SpherePlanet& planet,
         const double vT = length(vRel - nAB * vN);
         out.convergence = vN;
         out.shear = vT;
-        const double speed = std::hypot(vN, vT);
+        const double speed = exact::hypot(vN, vT);
         if (speed > 1e-4) {
             out.kind = std::clamp(-vN / speed, -1.0, 1.0);
         }

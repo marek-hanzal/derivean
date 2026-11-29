@@ -1,4 +1,5 @@
 #include "sphere/fn/SphereSurface.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -76,7 +77,7 @@ void updateSphereElevation(SpherePlanet& planet) {
             const double rVal = std::abs(gradientNoise3(planet.seed ^ 0x6b11ULL, uw.x * 7.2, uw.y * 7.2, uw.z * 7.2));
             const double trough = std::clamp((0.15 - rVal) / 0.15, 0.0, 1.0);
             const double troughS = trough * trough * (3.0 - 2.0 * trough);
-            const double shoulder = std::exp(-std::pow((rVal - 0.21) / 0.085, 2.0));
+            const double shoulder = exact::exp(-exact::pow((rVal - 0.21) / 0.085, 2.0));
             cratonBasin += (240.0 * shoulder - 1150.0 * troughS) * riftProv * contInterior;
 
             // B. Closed endorheic tectonic depression basins (~160-280 km across, dropping -600..-1050 m).

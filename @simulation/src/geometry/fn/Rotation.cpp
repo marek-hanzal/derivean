@@ -1,4 +1,5 @@
 #include "geometry/fn/Rotation.hpp"
+#include "core/fn/Exact.hpp"
 
 #include <cmath>
 
@@ -6,18 +7,18 @@ namespace derivean::sim {
 
 Rotation rotationAbout(Vec3 axis, double angle) {
     const Vec3 unit = normalized(axis);
-    const double half = 0.5 * angle, sine = std::sin(half);
-    return {std::cos(half), unit.x * sine, unit.y * sine, unit.z * sine};
+    const double half = 0.5 * angle, sine = exact::sin(half);
+    return {exact::cos(half), unit.x * sine, unit.y * sine, unit.z * sine};
 }
 
 Rotation rotationOf(Vec3 euler, double time) {
     const double rate = length(euler);
     const double half = 0.5 * rate * time;
-    // sin(half) / half: std::sin keeps full relative precision for any small half, so the quotient
+    // sin(half) / half: exact::sin keeps full relative precision for any small half, so the quotient
     // does too; only half = 0 needs the limit.
-    const double sinc = half == 0 ? 1.0 : std::sin(half) / half;
+    const double sinc = half == 0 ? 1.0 : exact::sin(half) / half;
     const double scale = 0.5 * time * sinc;
-    return {std::cos(half), euler.x * scale, euler.y * scale, euler.z * scale};
+    return {exact::cos(half), euler.x * scale, euler.y * scale, euler.z * scale};
 }
 
 Rotation compose(Rotation a, Rotation b) {
@@ -34,7 +35,7 @@ Rotation renormalized(Rotation q) {
     return {q.w * scale, q.x * scale, q.y * scale, q.z * scale};
 }
 
-double angleOf(Rotation q) { return 2 * std::atan2(std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z), std::abs(q.w)); }
+double angleOf(Rotation q) { return 2 * exact::atan2(std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z), std::abs(q.w)); }
 
 Vec3 rotate(Rotation q, Vec3 v) {
     const Vec3 u{q.x, q.y, q.z};

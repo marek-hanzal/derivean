@@ -1,4 +1,5 @@
 #include "astronomy/fn/Place.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 
@@ -17,7 +18,7 @@ double turns(double angle) {
 }
 
 // Longitude in the Earth frame.
-double longitudeOf(Vec3 v) { return std::atan2(v.y, v.x); }
+double longitudeOf(Vec3 v) { return exact::atan2(v.y, v.x); }
 
 } // namespace
 
@@ -25,17 +26,17 @@ Vec3 sunDirection(const Sky& sky) { return normalized(sky.sun); }
 
 Vec3 moonDirection(const Sky& sky, Vec3 observer) { return normalized(sky.moon - observer); }
 
-double sunElevation(const Sky& sky, Vec3 up) { return std::asin(std::clamp(dot(up, sunDirection(sky)), -1.0, 1.0)); }
+double sunElevation(const Sky& sky, Vec3 up) { return exact::asin(std::clamp(dot(up, sunDirection(sky)), -1.0, 1.0)); }
 
 double moonElevation(const Sky& sky, Vec3 observer) {
-    return std::asin(std::clamp(dot(normalized(observer), moonDirection(sky, observer)), -1.0, 1.0));
+    return exact::asin(std::clamp(dot(normalized(observer), moonDirection(sky, observer)), -1.0, 1.0));
 }
 
-double sunDeclination(const Sky& sky) { return std::asin(std::clamp(sunDirection(sky).z, -1.0, 1.0)); }
+double sunDeclination(const Sky& sky) { return exact::asin(std::clamp(sunDirection(sky).z, -1.0, 1.0)); }
 
-double sunAngularRadius(const Sky& sky) { return std::asin(SunRadius / length(sky.sun)); }
+double sunAngularRadius(const Sky& sky) { return exact::asin(SunRadius / length(sky.sun)); }
 
-double moonAngularRadius(const Sky& sky, Vec3 observer) { return std::asin(MoonRadius / length(sky.moon - observer)); }
+double moonAngularRadius(const Sky& sky, Vec3 observer) { return exact::asin(MoonRadius / length(sky.moon - observer)); }
 
 // The hour angle is how far west of the meridian the Sun stands.
 double solarTime(const Sky& sky, Vec3 up) { return 24 * turns(longitudeOf(up) - longitudeOf(sky.sun) + std::numbers::pi); }
@@ -68,7 +69,7 @@ double dailyMeanInsolation(const Sky& sky, Vec3 up) {
     // cos h₀ = −steady / swing, clamped: at or past the polar circle the Sun stays up or down.
     if (steady >= swing) return irradiance(sky) * steady;
     if (steady <= -swing) return 0;
-    const double halfDay = std::acos(-steady / swing);
+    const double halfDay = exact::acos(-steady / swing);
     const double cosHalfDay = steady / swing;
     const double sinHalfDay = std::sqrt(std::max(0.0, 1 - cosHalfDay * cosHalfDay));
     // Each product its own statement (docs/windows.md, Determinism).
