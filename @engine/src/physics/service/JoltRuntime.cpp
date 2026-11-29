@@ -143,6 +143,11 @@ std::pair<Position, Position> JoltRuntime::bodyVelocity(JPH::BodyID id) const {
     };
 }
 
+Position JoltRuntime::localCenterOfMass(JPH::BodyID id) const {
+    const auto shape = resources_->system.GetBodyInterfaceNoLock().GetShape(id);
+    return asPosition(JPH::RVec3(shape->GetCenterOfMass()));
+}
+
 std::pair<Position, Position> JoltRuntime::extent(JPH::BodyID id) const {
     JPH::BodyLockRead lock(resources_->system.GetBodyLockInterfaceNoLock(), id);
     const auto& box = lock.GetBody().GetWorldSpaceBounds();

@@ -65,6 +65,7 @@ public:
     // pose, extent and verticalExtent take no lock: they are called on the game thread only, never
     // during an update, when Jolt's own jobs move the bodies.
     Pose pose(JPH::BodyID id) const;
+    Position localCenterOfMass(JPH::BodyID id) const;
     std::pair<Position, Position> bodyVelocity(JPH::BodyID id) const;
     std::pair<Position, Position> extent(JPH::BodyID id) const;   // corners of the body's bounds
     Position eye() const;

@@ -22,7 +22,8 @@ void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImp
         : game.physics.addDebris(piece);
     const auto [initLo, initHi] = game.physics.extent(body);
     const Pose initPose = game.physics.pose(body);
-    game.bodies.push_back({body, piece.mass, false, initLo[1], true, piece, initPose, initLo, initHi});
+    game.bodies.push_back({body, piece.mass, false, piece, initPose, initLo, initHi,
+                           game.physics.localCenterOfMass(body)});
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
     if (emitImpact) {
         const Position pos{

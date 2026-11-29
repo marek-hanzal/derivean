@@ -75,6 +75,7 @@ struct WaterState {
 };
 
 int waterAt(const WaterState& state, Cell point);
+bool exposedWaterTop(const WaterState& state, const VoxelWorld& world, Cell point, int amount);
 // Every cell that holds water, brick by brick.
 template<typename Visit>
 void forEachWater(const WaterState& state, Visit&& visit) {

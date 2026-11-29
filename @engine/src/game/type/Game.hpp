@@ -19,12 +19,11 @@ struct DebrisBody {
     JPH::BodyID id;
     float mass;
     bool suspended{};
-    double prevBottom{1e30};
-    bool hasPrevBottom{};
     VoxelPiece piece;   // local-origin copy retained so floating-origin recenter stashes/restores debris (DREV-012)
     Pose prevPose{};    // prior substep pose & AABB for continuous swept splash SAT (DREV-051)
     Position prevLo{};
     Position prevHi{};
+    Position localCenterOfMass{};
 };
 
 // World-space ECEF persistent state surviving floating-origin ENU recenters and global teleports (DREV-012).

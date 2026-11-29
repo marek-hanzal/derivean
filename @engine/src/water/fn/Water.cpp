@@ -45,6 +45,12 @@ int waterAt(const WaterState& state, Cell point) {
     return brick ? brick->amount[cellIndex(point, tile)] : 0;
 }
 
+bool exposedWaterTop(const WaterState& state, const VoxelWorld& world, Cell point, int amount) {
+    const Cell above = point + Cell{0, 1, 0};
+    return amount > 0 && (amount < WaterUnits
+        || (waterAt(state, above) == 0 && materialAt(world, above) == Material::Air));
+}
+
 void wakeWater(WaterState& state, Cell point) {
     rouse(state, point);
     for (Cell direction : Neighbors) rouse(state, point + direction);
