@@ -182,15 +182,17 @@ void checkSphereWorld() {
     int drySubSea = 0;
     for (int32_t c = 0; c < grid.cells; ++c) {
         const double d = world.planet.seaLevel - double(world.planet.elevation[size_t(c)]);
-        const bool isSea = d > 0 && world.planet.oceanMask[size_t(c)] > 0.5f;
+        const bool isSea = world.planet.oceanWet[size_t(c)] != 0;
         if (isSea) oceanVol += d * grid.area[size_t(c)];
         else {
             landArea += grid.area[size_t(c)];
             if (d > 5.0) ++drySubSea;
         }
     }
-    const double volErr = std::abs(oceanVol - world.planet.surfaceWater) / world.planet.surfaceWater;
-    expect(volErr < 1e-6, "closed connected ocean volume holds", volErr);
+    for (size_t c = 0; c < size_t(grid.cells); ++c)
+        oceanVol += std::max(0.0, world.planet.marinePoolLevel[c] - world.planet.elevation[c]) * grid.area[c];
+    const double volErr = std::abs(oceanVol + world.planet.freshwaterVolume - world.planet.surfaceWater) / world.planet.surfaceWater;
+    expect(volErr < 1e-11, "connected sea and inland storage close the condensed water inventory", volErr);
     expect(drySubSea > 0, "mature continents hold dry sub-sea-level basins", double(drySubSea));
     const double landShare = landArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
     expect(landShare > 0.15 && landShare < 0.55, "Earth-like bimodal land share", landShare);
@@ -418,9 +420,20 @@ void checkSphereWorld() {
                 wetVol += std::max(0.0, sillPlanet.seaLevel - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
             }
         }
-        const double jumpErr = std::abs(wetVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
-        expect(jumpErr < 1e-12 && sillPlanet.oceanWet[size_t(isolated)] == 0 && sillPlanet.oceanMask[size_t(isolated)] == 0.0f,
-               "sub-sill overflow jump conserves volume exactly and keeps isolated basin dry", jumpErr, sillPlanet.seaLevel);
+        const double pool = sillPlanet.marinePoolLevel[size_t(subBasin)];
+        const double poolVol = (pool - sillPlanet.elevation[size_t(subBasin)]) * g1.area[size_t(subBasin)];
+        const double jumpErr = std::abs(wetVol + poolVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
+        expect(jumpErr < 1e-12 && sillPlanet.oceanWet[size_t(isolated)] == 0 && sillPlanet.oceanMask[size_t(isolated)] == 0.0f
+                   && !sillPlanet.oceanWet[size_t(subBasin)] && !sillPlanet.oceanWet[size_t(saddle)]
+                   && sillPlanet.tideMoments.wetArea == g1.area[size_t(ocean)] && sillPlanet.seaLevel == 0
+                   && pool > -5.0 && pool < 0.0,
+               "partial overflow conserves volume while the dry saddle excludes the pool from tides", jumpErr, sillPlanet.seaLevel, pool);
+        const double crestVolume = 10.0 * g1.area[size_t(ocean)] + 5.0 * g1.area[size_t(subBasin)];
+        sillPlanet.surfaceWater = crestVolume + g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        expect(sillPlanet.seaLevel > 0 && sillPlanet.oceanWet[size_t(saddle)] && sillPlanet.oceanWet[size_t(subBasin)]
+                   && sillPlanet.marinePoolLevel[size_t(subBasin)] == DryWaterLevel,
+               "marine pool joins the ocean after the sill becomes submerged", sillPlanet.seaLevel);
     }
 
     // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.

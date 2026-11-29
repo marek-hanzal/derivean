@@ -15,7 +15,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel = 6, Wo
 bool stepSpherePlanet(SpherePlanet& planet, double dtYears);
 
 // Solves exact global sea level conserving `planet.surfaceWater` over exact spherical Voronoi areas.
-void solveSphereSeaLevel(SpherePlanet& planet);
+void solveSphereSeaLevel(SpherePlanet& planet, double freshwaterVolume = 0.0);
 
 // Returns relative mass conservation error across felsic + sediment + basalt + mantle reservoirs.
 double budgetError(const SpherePlanet& planet);

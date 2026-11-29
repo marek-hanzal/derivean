@@ -1,4 +1,4 @@
-// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~434 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~449 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "astronomy/fn/Place.hpp"
@@ -133,7 +133,21 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     const double felsicThick = tri.w[0] * (planet.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
                              + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
                              + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
-    const bool oceanConnected = planet.surfaceWater > 0.0
+    const bool hasLakes = planet.freshwaterLevel.size() == size_t(grid.cells);
+    const bool hasPools = planet.marinePoolLevel.size() == size_t(grid.cells);
+    const size_t dominant = size_t(tri.v[dom]);
+    const double pool = hasPools ? planet.marinePoolLevel[dominant] : DryWaterLevel;
+    const bool marinePool = pool != DryWaterLevel;
+    const double standing = marinePool ? pool : hasLakes ? planet.freshwaterLevel[dominant] : DryWaterLevel;
+    double standingShare = 0.0;
+    if (standing != DryWaterLevel) {
+        for (size_t k = 0; k < 3; ++k) {
+            const size_t i = size_t(tri.v[k]);
+            const double level = marinePool ? planet.marinePoolLevel[i] : planet.freshwaterLevel[i];
+            if (level == standing) standingShare += tri.w[k];
+        }
+    }
+    const bool oceanConnected = planet.surfaceWater > 0.0 && standingShare <= 0.5
         && (planet.oceanMask.empty() ? true : sampleField(planet.oceanMask, tri) > 0.30);
 
     const SphereReliefSample relief = sampleSphereRelief({
@@ -192,37 +206,32 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     }
 
     double riverDischarge = 0.0;
-    double freshwaterLevel = -1e5;
-    if (planet.surfaceWater > 0.0 && planet.freshwaterLevel.size() == size_t(grid.cells)) {
+    double freshwaterLevel = DryWaterLevel;
+    if (planet.surfaceWater > 0.0) {
         riverDischarge = planet.riverDischarge.size() == size_t(grid.cells) ? sampleField(planet.riverDischarge, tri) : 0.0;
-        double fwSum = 0.0, fwW = 0.0;
-        bool hasLowerDry = false;
-        double minDryElev = 1e9;
-        for (int k = 0; k < 3; ++k) {
-            const size_t vi = size_t(tri.v[k]);
-            const double lv = double(planet.freshwaterLevel[vi]);
-            if (lv > -5e4) {
-                fwSum += lv * tri.w[k];
-                fwW += tri.w[k];
-            } else {
-                minDryElev = std::min(minDryElev, double(planet.elevation[vi]));
+        // A standing body has a constant head. Interpolating it with a channel or with another
+        // lake would slope its surface. The procedural ground still defines the local shoreline.
+        if (standingShare > 0.5) {
+            if (standing > ground + 0.10) freshwaterLevel = standing;
+        } else if (planet.riverLevel.size() == size_t(grid.cells) && relief.valley > 0.45 && riverDischarge > 5e9) {
+            double stages = 0.0, weight = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                const double level = planet.riverLevel[size_t(tri.v[k])];
+                if (level == DryWaterLevel) continue;
+                stages += tri.w[k] * level;
+                weight += tri.w[k];
             }
-        }
-        if (fwW > 0.5) {
-            const double cand = fwSum / fwW;
-            // A basin lake cannot cantilever in mid-air past a lower dry rim vertex; only rising dry shores bound it.
-            hasLowerDry = (fwW < 0.999 && minDryElev < cand - 0.5);
-            const bool isLake = !hasLowerDry && cand > macroElev + 0.5 && cand < ground + 85.0;
-            const bool isRiver = !hasLowerDry && riverDischarge > 5e9 && relief.valley > 0.45 && cand < ground + 12.0;
-            if ((isLake || isRiver) && cand > ground + 0.10 && (!oceanConnected || cand > planet.seaLevel + 0.5)) {
-                freshwaterLevel = cand;
+            if (weight > 0.5) {
+                const double channel = stages / weight;
+                if (channel > ground + 0.10 && channel < ground + 12.0 && (!oceanConnected || channel > planet.seaLevel + 0.5))
+                    freshwaterLevel = channel;
             }
         }
     }
 
     return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
             orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge,
-            oceanConnected, localTemp, freshwaterLevel, riverDischarge};
+            oceanConnected, localTemp, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5};
 }
 
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
@@ -403,7 +412,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.surfaceWater = air.surfaceWater;
     s.cloudCover = air.cloudCover;
     s.dust = air.dust;
-    s.salinity = inOcean ? world.planet.salinity : 0.0;
+    s.salinity = inOcean || (inFresh && col.marinePool) ? world.planet.salinity : 0.0;
 
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;

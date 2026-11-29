@@ -47,13 +47,17 @@ double seaLevelAt(const Setting& setting, double time);
 
 inline constexpr float StormShare = 0.06f;
 
+inline float evaporativeDemand(float temperature) {
+    return std::clamp(0.25f + 0.035f * temperature, 0.05f, 1.6f);
+}
+
 // Annual runoff in m/yr from precipitation and the local annual mean temperature.
 // The mean balance (Budyko) says how much is left after evaporation; on top of it a fixed share
 // of whatever falls runs off in storms before the air can take it back, which is the water that
 // shapes a desert.
 inline float runoffOf(float rain, float temperature) {
     if (rain <= 1e-4f) return 0;
-    const float demand = std::clamp(0.25f + 0.035f * temperature, 0.05f, 1.6f);
+    const float demand = evaporativeDemand(temperature);
     return rain * (StormShare + (1.0f - StormShare) * std::exp(-demand / rain));
 }
 

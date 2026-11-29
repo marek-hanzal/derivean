@@ -26,6 +26,13 @@ constexpr double AirDensity = 1.225;       // kg/m³
 constexpr double AlbedoOcean = 0.08;
 constexpr double AlbedoLand = 0.25;
 constexpr double HyperViscosity = 6.0e15;  // m⁴/s biharmonic damping (analytic exp(-ν k⁴ dt))
+constexpr double WaterDensity = 1000.0;    // kg/m³ freshwater-equivalent stock
+
+void reserveLakes(WaterCycleLedger& ledger, double volume) {
+    const double delta = std::min(ledger.oceanMassKg, volume * WaterDensity - ledger.lakeMassKg);
+    ledger.lakeMassKg += delta;
+    ledger.oceanMassKg -= delta;
+}
 
 // Clausius-Clapeyron column moisture capacity (kg/m²) at surface temperature T (K).
 double vapourCapacity(double kelvin) {
@@ -184,7 +191,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     // Initialize closed global hydrologic mass ledger across ocean, vapour, snowpack, surface water & soil (DREV-014).
     const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(b.nLon);
     WaterCycleLedger ledger{};
-    ledger.oceanMassKg = std::max(0.0, planet.surfaceWater) * 1000.0;
+    air.condensedReferenceKg = std::max(0.0, planet.surfaceWater) * WaterDensity;
     for (int j = 0; j < b.nLat; ++j) {
         const double cellArea = b.weight[size_t(j)] * areaScale;
         for (int i = 0; i < b.nLon; ++i) {
@@ -195,12 +202,26 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             ledger.soilMassKg += air.soilMoisture[idx] * cellArea;
         }
     }
+    const double available = std::max(0.0, planet.ledger.waterInventory) * WaterDensity;
+    const double seeded = ledger.totalMassKg();
+    const double uncondensed = std::max(0.0, available - air.condensedReferenceKg);
+    ledger.uncondensedMassKg = std::max(0.0, uncondensed - seeded);
+    ledger.oceanMassKg = std::max(0.0, air.condensedReferenceKg - std::max(0.0, seeded - uncondensed));
+    reserveLakes(ledger, planet.freshwaterVolume);
     ledger.initialMassKg = ledger.totalMassKg();
     air.waterLedger = ledger;
     return air;
 }
 
 void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
+    // Add only newly condensed water. Rebinding the absolute ocean mass would overwrite weather's
+    // evaporation and precipitation, and calling synchronization twice would change the budget.
+    const double target = std::max(0.0, planet.surfaceWater) * WaterDensity;
+    const double condensed = std::min(air.waterLedger.uncondensedMassKg, std::max(0.0, target - air.condensedReferenceKg));
+    air.waterLedger.uncondensedMassKg -= condensed;
+    air.waterLedger.oceanMassKg += condensed;
+    air.condensedReferenceKg = target;
+    reserveLakes(air.waterLedger, planet.freshwaterVolume);
     const SpectralBasis& b = air.basis;
     const IcoGrid& grid = *planet.grid;
     air.rotation = planet.mantle.omega;

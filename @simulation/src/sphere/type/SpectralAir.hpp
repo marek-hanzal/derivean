@@ -45,15 +45,17 @@ struct AirSample {
     double surfaceWater{}; // kg/m² authoritative land surface water reservoir (DREV-014)
 };
 
-// Closed global hydrologic mass balance ledger across ocean, vapour, snowpack, surface water & soil (kg; DREV-014).
+// Closed water inventory in kg, including the primordial stock still unavailable to the weather.
 struct WaterCycleLedger {
     double initialMassKg{};
+    double uncondensedMassKg{};
     double oceanMassKg{};
+    double lakeMassKg{};        // reserved geological standing water
     double vapourMassKg{};
     double snowpackMassKg{};
     double surfaceMassKg{};
     double soilMassKg{};
-    double totalMassKg() const { return oceanMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
+    double totalMassKg() const { return uncondensedMassKg + oceanMassKg + lakeMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
 };
 
 // Pure spectral Y_lm + FFT global atmosphere state (no cubed-sphere stencils, no CG, no seams).
@@ -82,6 +84,7 @@ struct SpectralAir {
     std::vector<double> cloudCover;    // 0..1
     std::vector<double> dust;          // kg/m³
     WaterCycleLedger waterLedger;
+    double condensedReferenceKg{};     // last geological condensation target, before weather transfers
 
     // Living Lagrangian mesoscale/synoptic storm vortices (hurricanes, comma cyclones, supercells).
     std::vector<StormCell> storms;

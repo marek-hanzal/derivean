@@ -18,8 +18,8 @@ Christensen, N. I., Mooney, W. D. (1995). Seismic velocity structure and composi
 
 ### Parsons and Sclater 1977: thermal subsidence of ageing oceanic lithosphere
 Parsons, B., Sclater, J. G. (1977). An analysis of the variation of ocean floor bathymetry and heat flow with age. *Journal of Geophysical Research* 82(5), 803–827. doi:10.1029/JB082i005p00803
-- **Model:** seafloor depth increases proportionally to √age away from mid-ocean spreading ridges as oceanic lithosphere cools and thickens.
-- **Used in:** `@simulation/src/sphere/fn/SphereSurface.cpp` (`updateSphereElevation`), `@simulation/src/sphere/fn/SphereRasterize.cpp` (mid-ocean ridge seafloor age).
+- **Model:** young seafloor depth increases as 2,500 m + 350 m/√Myr × √age through 70 Myr, then approaches an asymptote exponentially.
+- **Used in:** `@simulation/src/sphere/fn/SphereSurface.cpp` (`updateSphereElevation`, [tuned amplitude and cap](../simulation/sphere-surface.md#erosion-and-isostasy)), `@simulation/src/sphere/fn/SphereRasterize.cpp` (mid-ocean ridge seafloor age).
 
 ## Plates on the sphere (S3b)
 

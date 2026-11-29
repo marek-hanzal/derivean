@@ -355,6 +355,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
 
     if (planet.tectonicFelsic.size() != n || planet.tectonicBasalt.size() != n) {
         planet.sediment.assign(n, 0.0);
+        planet.basaltSediment.assign(n, 0.0);
         planet.felsic = newTectF;
         planet.basalt = newTectB;
         planet.tectonicFelsic = std::move(newTectF);
@@ -380,7 +381,9 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                 }
                 const double dB = newTectB[i] - planet.tectonicBasalt[i];
                 if (dB < 0.0) {
-                    planet.basalt[i] = std::max(0.0, planet.basalt[i] + dB);
+                    const double fromBasalt = std::min(planet.basalt[i], -dB);
+                    planet.basalt[i] -= fromBasalt;
+                    planet.basaltSediment[i] = std::max(0.0, planet.basaltSediment[i] + dB + fromBasalt);
                 } else {
                     posB += dB;
                 }
@@ -388,7 +391,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
             double curF = 0.0, curB = 0.0;
             for (size_t i = 0; i < n; ++i) {
                 curF += planet.felsic[i] + planet.sediment[i];
-                curB += planet.basalt[i];
+                curB += planet.basalt[i] + planet.basaltSediment[i];
             }
             const double availF = std::max(0.0, planet.ledger.initialFelsic - curF);
             const double addScaleF = posF > 0.0 ? std::min(1.0, availF / posF) : 0.0;
@@ -408,7 +411,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     double placedF = 0.0, placedB = 0.0;
     for (size_t i = 0; i < n; ++i) {
         placedF += planet.felsic[i] + planet.sediment[i];
-        placedB += planet.basalt[i];
+        placedB += planet.basalt[i] + planet.basaltSediment[i];
     }
     planet.ledger.interiorFelsic = std::max(0.0, planet.ledger.initialFelsic - placedF);
     planet.ledger.interiorBasalt = std::max(0.0, planet.ledger.initialBasalt - placedB);
