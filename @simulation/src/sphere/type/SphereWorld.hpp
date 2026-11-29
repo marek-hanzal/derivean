@@ -70,6 +70,8 @@ struct SphereSample {
     double seaSurfaceTemp{}; // K coupled sea surface temperature
     double oceanUpwelling{}; // m/s Ekman upwelling velocity
     double seaIce{};         // 0..1 polar sea-ice concentration (zero on dry land or warm ocean)
+    double freshwaterIce{};  // 0..1 seasonal freshwater lake/river ice cover (Stefan 1891; Ashton 1986)
+    double freshwaterIceThicknessM{}; // m seasonal freshwater lake/river ice thickness
     GeoEventSummary geoEvents; // live global seismic & volcanic activity relative to this site
 
     // Space & Gravity

@@ -55,6 +55,7 @@ void WaterFlowGpu::sync(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const deri
             packed_[inlandLayer + at] = 1.0f;
             packed_[inlandLayer + at + 1] = g.windFetch[i];
             packed_[inlandLayer + at + 2] = g.bankFoam[i];
+            packed_[inlandLayer + at + 3] = (i < g.iceCover.size()) ? g.iceCover[i] : 0.0f;
         } else if (g.medium[i] == derivean::sim::WaterMedium::Marine) {
             packed_[marineLayer + at] = g.velX[i];
             packed_[marineLayer + at + 1] = g.velZ[i];

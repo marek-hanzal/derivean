@@ -101,6 +101,7 @@ struct WaterFlowJobResult {
     Position origin{};
     double calendar{};
     double tide{};
+    double tempC{15.0};
     sim::WaterFlowGrid grid;
     sim::WaterFlowTerrain terrain;
     sim::WaveForcing forcing;
@@ -213,6 +214,9 @@ struct Game {
     double lastFlowTimeSec{-1e9};
     double waterFlowCalendar{};
     double waterFlowTide{};
+    double waterFlowTempC{15.0};
+    double lastFreshwaterIce{};
+    double lastFreshwaterIceThicknessM{};
     sim::WaveForcing waveForcing;
     double waveForcingTime{-1e9};
     double waveForcingTide{};

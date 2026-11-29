@@ -32,6 +32,17 @@ struct SkyLightResult {
     float exposure{1.0f};
 };
 
+// Atmospheric ice-crystal optical weights for 22-degree halos, parhelia (sundogs), and upper tangent arc (Tape 1994).
+struct IceOpticsState {
+    float haloStrength{};     // 0..1 circular 22-deg ice halo optical weight (cirrostratus + diamond dust)
+    float parheliaStrength{}; // 0..1 horizontally-aligned plate crystal weight (sundogs + upper tangent arc)
+};
+
+// Computes physical 22-deg ice-halo and parhelia weights from Band 2 cirrus/cirrostratus, lower-cloud occlusion, and diamond dust.
+IceOpticsState computeIceOptics(float cirrusCover, float cirrusDepth, float lowMidDepth,
+                                double tempC, double humidity, double snowMmH,
+                                double windSpdMs, double altitudeM);
+
 // Converts Johnson B-V color index to normalized linear sRGB (Ballesteros 2012).
 glm::vec3 bvToLinearRgb(float bv);
 

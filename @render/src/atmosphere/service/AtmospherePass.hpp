@@ -5,6 +5,7 @@
 #include "clouds/fn/NoiseVolumes.hpp"
 #include "game/type/Frame.hpp"
 #include "gpu/type/GpuContext.hpp"
+#include "sky/fn/SkyLight.hpp"
 #include "sky/type/GpuUniforms.hpp"
 #include "weather/service/StormFxPass.hpp"
 
@@ -71,6 +72,9 @@ public:
         if (!cloudsActive_) return 1.0f;
         return 1.0f - overhead_.cover * (1.0f - std::exp(-overhead_.opticalDepth * 0.65f));
     }
+
+    // Evaluates physical 22-deg ice-halo & parhelia optical weights from cached Band 2 cirrus + diamond dust.
+    [[nodiscard]] IceOpticsState iceOpticsFor(const derivean::Frame& frame, const SkyUniforms& sky) const;
 
 private:
     struct ShadowCascadeState {

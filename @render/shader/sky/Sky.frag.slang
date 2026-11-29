@@ -18,6 +18,89 @@ float3 j2000ToGalactic(float3 eq) {
     return float3(gx, gy, gz);
 }
 
+// Asymmetric hexagonal-prism minimum-deviation caustic profile (Tape 1994; Greenler 1980):
+// sharp inner dark cutoff below thetaMinDeg (minimum deviation) and soft skew-ray outer decay tail.
+float iceHaloBand(float angDeg, float thetaMinDeg) {
+    float innerEdge = smoothstep(thetaMinDeg - 0.65, thetaMinDeg + 0.08, angDeg);
+    float d = max(0.0, angDeg - thetaMinDeg);
+    float peak = exp(-pow((angDeg - (thetaMinDeg + 0.16)) / 0.52, 2.0)) * 0.65;
+    float tail = exp(-d / 1.45) * 0.62;
+    return innerEdge * (peak + tail);
+}
+
+// Bravais effective refractive index horizontal minimum-deviation azimuth (rad) for parhelia/sundogs (Tape 1994).
+float parhelionAzimuthRad(float sinElev, float nIce) {
+    float sin2 = sinElev * sinElev;
+    float cos2 = max(1.0 - sin2, 0.05);
+    float nEff = sqrt(max(1.0, (nIce * nIce - sin2) / cos2));
+    if (nEff >= 1.98) return -1.0;
+    return 2.0 * asin(clamp(nEff * 0.5, 0.0, 0.999)) - (PI / 3.0);
+}
+
+// Physical 22-deg ice-crystal halo, elevation-shifted Bravais parhelia (sundogs), and upper tangent arc.
+float3 evalIceOptics(float3 dir, float3 lightDir, float haloStr, float parhStr, float3 lightCol, bool isLunar) {
+    if (haloStr <= 0.004 && parhStr <= 0.004) return float3(0.0);
+    float angDeg = acos(clamp(dot(dir, lightDir), -1.0, 1.0)) * (180.0 / PI);
+    float3 outCol = float3(0.0);
+
+    // 1. Circular 22-deg halo (n = 1.3078 R / 1.3108 G / 1.3157 B -> 21.62 / 21.92 / 22.40 deg).
+    if (haloStr > 0.004 && angDeg > 19.5 && angDeg < 29.0) {
+        float3 ring = float3(
+            iceHaloBand(angDeg, 21.62),
+            iceHaloBand(angDeg, 21.92),
+            iceHaloBand(angDeg, 22.40));
+        if (isLunar) {
+            float lum = dot(ring, float3(0.2126, 0.7152, 0.0722));
+            ring = lerp(float3(lum), ring, 0.35);
+        }
+        outCol += lightCol * ring * (haloStr * (isLunar ? 0.24 : 0.14));
+    }
+
+    // 2. Parhelia (sundogs / mock suns) + Upper Tangent Arc from horizontally aligned hexagonal crystals.
+    if (!isLunar && parhStr > 0.004 && lightDir.y > -0.02 && lightDir.y < 0.85) {
+        float lightHoriz = length(lightDir.xz);
+        float dirHoriz = length(dir.xz);
+        if (lightHoriz > 0.05 && dirHoriz > 0.05) {
+            float cosAz = clamp(dot(dir.xz, lightDir.xz) / (dirHoriz * lightHoriz), -1.0, 1.0);
+            float absAz = acos(cosAz); // unsigned horizontal azimuth separation from Sun (rad)
+            float dirElev = asin(clamp(dir.y, -1.0, 1.0));
+            float sunElev = asin(clamp(lightDir.y, -1.0, 1.0));
+            float dElev = dirElev - sunElev;
+
+            // Elevation-dependent Bravais sundogs drifting outward along the parhelic circle.
+            float azR = parhelionAzimuthRad(max(lightDir.y, 0.0), 1.3078);
+            float azG = parhelionAzimuthRad(max(lightDir.y, 0.0), 1.3108);
+            float azB = parhelionAzimuthRad(max(lightDir.y, 0.0), 1.3157);
+            if (azR > 0.0 && azB > 0.0) {
+                float elevFade = smoothstep(-0.015, 0.04, lightDir.y) * smoothstep(0.84, 0.56, lightDir.y);
+                float vertEnv = exp(-pow(dElev / 0.024, 2.0));
+                float dR = (absAz - azR) * (180.0 / PI);
+                float dG = (absAz - azG) * (180.0 / PI);
+                float dB = (absAz - azB) * (180.0 / PI);
+                float3 dogCore = float3(
+                    smoothstep(-0.9, 0.1, dR) * (exp(-pow(max(0.0, dR) / 1.35, 2.0)) + 0.45 * exp(-max(0.0, dR) / 3.8)),
+                    smoothstep(-0.9, 0.1, dG) * (exp(-pow(max(0.0, dG) / 1.45, 2.0)) + 0.45 * exp(-max(0.0, dG) / 3.8)),
+                    smoothstep(-0.9, 0.1, dB) * (exp(-pow(max(0.0, dB) / 1.55, 2.0)) + 0.45 * exp(-max(0.0, dB) / 3.8)));
+                outCol += lightCol * dogCore * (vertEnv * elevFade * parhStr * 0.52);
+            }
+
+            // Upper tangent arc kissing the top of the 22-deg solar halo above the Sun.
+            if (absAz < 0.42 && sunElev > 0.03 && sunElev < 0.72) {
+                float cuspElev = sunElev + 0.382 + 0.068 * sin(min(absAz * 2.8, PI * 0.5)) * (1.0 - smoothstep(0.08, 0.55, sunElev));
+                float dArcDeg = (dirElev - cuspElev) * (180.0 / PI);
+                float azWeight = exp(-pow(absAz / 0.16, 2.0));
+                float3 arc = float3(
+                    smoothstep(-0.6, 0.1, dArcDeg + 0.25) * exp(-max(0.0, dArcDeg + 0.25) / 1.15),
+                    smoothstep(-0.6, 0.1, dArcDeg) * exp(-max(0.0, dArcDeg) / 1.20),
+                    smoothstep(-0.6, 0.1, dArcDeg - 0.35) * exp(-max(0.0, dArcDeg - 0.35) / 1.25));
+                float arcGate = smoothstep(0.03, 0.14, sunElev) * smoothstep(0.72, 0.48, sunElev);
+                outCol += lightCol * arc * (azWeight * arcGate * parhStr * 0.22);
+            }
+        }
+    }
+    return outCol;
+}
+
 [shader("fragment")]
 float4 fsMain(VSOut i) : SV_Target {
     float3 dir = normalize(i.ray);
@@ -52,6 +135,22 @@ float4 fsMain(VSOut i) : SV_Target {
     float sunVis = 1.0 - eclipseCov;
     col += uSky.sunDiscAndPlain.rgb * (discMask * limbDark * 12.0 * moonOcc + (innerAureole + sunsetCrimson) * sunVis) * aboveEarth;
     col += float3(0.92, 0.95, 1.0) * (corona * 1.8 * aboveEarth);
+
+    // 1b. Physical 22-deg solar/lunar ice-crystal halos, Bravais parhelia (sundogs), and upper tangent arc (Tape 1994).
+    float haloStr = uSky.j2000X.w;
+    float parhStr = uSky.j2000Y.w;
+    if ((haloStr > 0.004 || parhStr > 0.004) && aboveEarth > 0.001) {
+        if (sun.y > -0.02 && sunVis > 0.02) {
+            // uSky.sunLightAndExp.rgb already includes linear (1 - eclipseCov) attenuation from SkyLight.cpp.
+            float3 sunHaloCol = uSky.sunLightAndExp.rgb * (0.45 + 0.55 * smoothstep(-0.01, 0.14, sun.y));
+            col += evalIceOptics(dir, sun, haloStr, parhStr, sunHaloCol, false) * aboveEarth;
+        } else if (sun.y <= -0.02 && moon.y > 0.04 && uSky.moonDirAndIllum.w > 0.30) {
+            float mPhase = pow(saturate(uSky.moonDirAndIllum.w), 1.35) * (1.0 - uSky.moonSunwardAndUmbra.w * 0.92);
+            float mNight = smoothstep(-0.02, -0.09, sun.y) * smoothstep(0.04, 0.18, moon.y);
+            float3 moonHaloCol = float3(0.11, 0.13, 0.17) * (mPhase * mNight) * trans;
+            col += evalIceOptics(dir, moon, haloStr, 0.0, moonHaloCol, true) * aboveEarth;
+        }
+    }
 
     // 2. Real Moon disc with sunlit phase, Mare albedo texture, earthshine, and blood-red lunar eclipse umbra (DREV-048).
     float moonAbove = smoothstep(sinDip - moonRad - 0.015, sinDip + 0.004, dir.y);

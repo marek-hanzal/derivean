@@ -71,7 +71,13 @@ VSOut vsMain(uint vid : SV_VertexID) {
     if (uCube.scaleAndClip.z > 0.5 && (tsunami || (fade > 0.0 && (ocean || uWave.stats.w > 0.5)))) {
         bedDepth = ocean ? sampleWaterBed(waterFlowTex, worldBaseXZ, uWave).x
                          : sampleWaterCurrent(waterFlowTex, worldBaseXZ, uWave, false).w;
-        displaced.y += sampleSurfaceWave(worldBaseXZ, uWave, bedDepth, ocean, 0.0, fade).height;
+        float disp = sampleSurfaceWave(worldBaseXZ, uWave, bedDepth, ocean, 0.0, fade).height;
+        if (!ocean) {
+            float4 inl = sampleInlandWater(waterFlowTex, worldBaseXZ, uWave);
+            float iceCov = (inl.x > 0.05) ? saturate(inl.w / max(inl.x, 0.01)) : uWave.flowMeta.w;
+            disp *= (1.0 - iceCov);
+        }
+        displaced.y += disp;
     }
 
     float drop = horizonDrop(displaced, uCube.eyeAndRadius.xyz, uCube.eyeAndRadius.w);

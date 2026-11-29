@@ -42,6 +42,7 @@ struct PlayerMove {
     float externalLift{};                 // m/s² vertical tornado updraft acceleration (> 9.81 lifts off ground!)
     bool jump{};
     float lift{};                         // share of gravity standing water carries; above one it pushes up
+    float iceFloorY{-1e9f};               // m local ENU Y of solid walkable freshwater ice crust (-1e9 = none)
 };
 
 // Collider of a block of voxels, relative to its minimum corner. Safe on any thread once a

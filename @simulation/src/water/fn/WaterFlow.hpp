@@ -20,6 +20,7 @@ struct WaterFlowTerrain {
         double riverDischarge;
         bool oceanConnected;
         Material material{Material::Bedrock};
+        bool marinePool{false};
     };
 
     uint64_t planetSeed{};
@@ -72,7 +73,9 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain = nullptr,
-    Workers* pool = nullptr);
+    Workers* pool = nullptr,
+    double refAirTempC = 15.0,
+    double refElevM = 0.0);
 
 WaterFlowGrid buildWaterFlowGrid(
     const SphereWorld& world,
@@ -86,7 +89,9 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain = nullptr,
-    Workers* pool = nullptr);
+    Workers* pool = nullptr,
+    double refAirTempC = 15.0,
+    double refElevM = 0.0);
 
 // Evaluates an analytic vortex field in unrestricted water. Use sampleWaterFlow for terrain-aware queries.
 void evalVorticesAt(

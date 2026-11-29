@@ -111,6 +111,7 @@ struct WaterFlowGrid {
     std::vector<float> rapids;         // 0..1 Froude-based river rapids
     std::vector<float> bankFoam;       // 0..1 resolved freshwater bank-impact aeration
     std::vector<float> windFetch;      // m effective upwind reach in inland water
+    std::vector<float> iceCover;       // 0..1 seasonal freshwater lake/river ice lid (Stefan 1891; Ashton 1986)
     std::vector<WaterVortex> vortices; // explicit vortices supplied separately from the resolved current
 };
 
@@ -129,6 +130,7 @@ struct WaterFlowSample {
     double funnelDrop{0.0};       // m free-surface depression (> 0) from explicit vortex cores
     double vorticity{0.0};
     double rapids{0.0};
+    double iceCover{0.0};
     bool valid{false};
 };
 

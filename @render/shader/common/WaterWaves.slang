@@ -21,15 +21,15 @@ public struct TsunamiGpu {
 public struct WaveUniforms {
     public float4 meta;        // x = time s, y = tide+surge m, z = windSpeed m/s, w = seaLevel world m
     public float4 stats;       // x = significantHeight m, y = dominantPeriod s, z = rainIntensity, w = impulseCount
-    public float4 absorption;  // rgb = Beer-Lambert k(R,G,B)
+    public float4 absorption;  // rgb = Beer-Lambert k(R,G,B), w = eyeGroundY reference (m)
     public float4 scatter;     // rgb = backscatter albedo
-    public float4 freshAbsorption;
-    public float4 freshScatter;
+    public float4 freshAbsorption; // rgb = fresh k(R,G,B), w = local air temperature (C)
+    public float4 freshScatter;    // rgb = fresh backscatter, w = snowpack frost cover [0..1]
     public float4 origin;      // xyz = renderOrigin world m, w = eyeDepthCenter m
     public float4 camFwdNear;  // xyz = camForward, w = nearPlane m
     public float4 screenInv;   // xy = 1/w, 1/h, zw = tan half horizontal/vertical FOV
     public float4 flowGrid;    // xy = flow originXZ (world m), z = 1/span (1/m)
-    public float4 flowMeta;    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = unused
+    public float4 flowMeta;    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = local freshwaterIce [0..1]
     public WaveCompGpu comps[6];
     public WaveImpulseGpu impulses[8];
     public float4 tsunamiOrigin;
@@ -63,9 +63,9 @@ public float4 sampleWaterCurrent(Sampler2DArray flowTex, float2 worldXZ, WaveUni
     return sampleFlowLayer(flowTex, worldXZ, waves, ocean ? 1.0 : 2.0, float4(0.0));
 }
 
-// Inland layer: wet coverage, wind fetch (m), bank aeration.
-public float3 sampleInlandWater(Sampler2DArray flowTex, float2 worldXZ, WaveUniforms waves) {
-    return sampleFlowLayer(flowTex, worldXZ, waves, 3.0, float4(0.0)).xyz;
+// Inland layer: wet coverage, wind fetch (m), bank aeration, seasonal freshwater ice cover [0..1].
+public float4 sampleInlandWater(Sampler2DArray flowTex, float2 worldXZ, WaveUniforms waves) {
+    return sampleFlowLayer(flowTex, worldXZ, waves, 3.0, float4(0.0));
 }
 
 public float waveHash(float2 p) {

@@ -203,6 +203,19 @@ void testSphereBootAndStreaming() {
                && volcFrame.storm.lightningRate >= 0.25,
                "nearby VEI 4.5 eruption projects Mastin Plinian column and boosts volcanic lightning rate");
         game.nature.sphere.activeEvents.clear();
+
+        // Walkable frozen freshwater lake (>= 0.10 m black ice) supports player feet on iceFloorY without swimming lift.
+        Footing frozenFooting{};
+        const Position iceFeet = game.physics.feet();
+        frozenFooting.ground = iceFeet[1] - 6.0;
+        frozenFooting.water = iceFeet[1];
+        frozenFooting.overOcean = false;
+        frozenFooting.freshwaterIceCover = 1.0;
+        frozenFooting.freshwaterIceThicknessM = 0.34;
+        frozenFooting.walkableIce = true;
+        const PlayerMove iceMove = playerMove(game, idleCommand(), 1.0, frozenFooting);
+        expect(iceMove.lift == 0.0f && std::abs(iceMove.iceFloorY - float(iceFeet[1])) < 1e-4f,
+               "walkable frozen lake ice supports player via iceFloorY without swimming buoyancy or current drag");
     }
     expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),
            "Calendar jump must refresh water without advancing wave playback time");

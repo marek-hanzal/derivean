@@ -496,12 +496,20 @@ void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereT
     frame.playerVelocity = velocity;
     // Clear ocean waterLevel only when player is actually beneath a solid cave roof below the natural bed.
     const Position feetNow = game.physics.feet();
+    const bool inRoofedCave = footing.ground && feetNow[1] <= *footing.ground - 1.0
+        && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
     const Cell underFeet = cellAt({feetNow[0], feetNow[1] - 0.18, feetNow[2]});
     const Material voxelUnder = known(game.world, chunkOf(underFeet)) ? materialAt(game.world, underFeet) : Material::Air;
-    frame.groundMaterial = (voxelUnder != Material::Air)
-        ? voxelUnder
-        : footing.column.surface;
-    frame.onGround = !game.flying && !game.held && game.physics.onGround();
+    const bool physicsGrounded = game.physics.onGround();
+    const bool onFrozenLake = !inRoofedCave && !physicsGrounded && voxelUnder == Material::Air
+        && footing.walkableIce && !footing.overOcean && footing.water
+        && velocity[1] <= 0.15
+        && feetNow[1] <= *footing.water + 0.06
+        && feetNow[1] >= *footing.water - 0.15;
+    frame.groundMaterial = onFrozenLake
+        ? Material::Ice
+        : ((voxelUnder != Material::Air) ? voxelUnder : footing.column.surface);
+    frame.onGround = !game.flying && !game.held && (physicsGrounded || onFrozenLake);
     if (!recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2) {
         const float landEnergy = static_cast<float>(std::clamp((-game.lastVelY - 2.0) / 10.0, 0.25, 1.0));
         frame.impacts.push_back({feetNow, frame.groundMaterial, landEnergy, ImpactKind::Land});
@@ -509,8 +517,6 @@ void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereT
     game.lastOnGround = frame.onGround;
     game.lastVelY = velocity[1];
 
-    const bool inRoofedCave = footing.ground && feetNow[1] <= *footing.ground - 1.0
-        && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
     frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
     frame.overOcean = !inRoofedCave && footing.overOcean;
     frame.overMarinePool = frame.waterLevel.has_value() && !frame.overOcean && footing.column.marinePool;

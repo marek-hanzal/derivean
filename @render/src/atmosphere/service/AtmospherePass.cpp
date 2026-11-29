@@ -1,4 +1,4 @@
-// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, tornado/fog, rainbow & precipitation (~835 lines).
+// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, tornado/fog, rainbow, ice halos & precipitation (~882 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -835,6 +835,48 @@ void AtmospherePass::drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderP
     SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
     constexpr uint32_t kDropCount = 1600;
     SDL_DrawGPUPrimitives(pass, kDropCount * 6u, 1, 0, 0);
+}
+
+IceOpticsState AtmospherePass::iceOpticsFor(const derivean::Frame& frame, const SkyUniforms& sky) const {
+    if (sky.sunDiscAndPlain.w > 0.5f) return {};
+    const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
+    const glm::vec3 moonDir(sky.moonDirAndIllum.x, sky.moonDirAndIllum.y, sky.moonDirAndIllum.z);
+    const bool useSun = sunDir.y > -0.02f;
+    const bool useMoon = !useSun && moonDir.y > 0.04f && sky.moonDirAndIllum.w > 0.30f;
+    if (!useSun && !useMoon) return {};
+
+    const glm::vec3 lightDir = useSun ? sunDir : moonDir;
+    float b2Cov = 0.0f;
+    float b2Depth = 0.0f;
+    float lowMidDepth = float(std::clamp(frame.weather.cloudCover, 0.0, 1.0)) * 2.5f;
+    if (cache_.size > 0 && !cache_.b2Cover.empty()) {
+        const size_t overIdx = cloudCellIdx(cache_, frame.eye[0], frame.eye[2]);
+        const auto at = [](const std::vector<float>& v, size_t idx) { return idx < v.size() ? v[idx] : 0.0f; };
+        float overCov = at(cache_.b2Cover, overIdx);
+        float overTau = at(cache_.b2Depth, overIdx);
+        float overLow = at(cache_.b0Depth, overIdx) + at(cache_.b1Depth, overIdx);
+
+        const double horiz = std::hypot(double(lightDir.x), double(lightDir.z));
+        if (horiz > 0.03) {
+            const double reach = std::min(36000.0, 9000.0 / std::max(double(lightDir.y), 0.14));
+            const size_t rayIdx = cloudCellIdx(
+                cache_,
+                frame.eye[0] + (double(lightDir.x) / horiz) * reach,
+                frame.eye[2] + (double(lightDir.z) / horiz) * reach);
+            b2Cov = 0.60f * at(cache_.b2Cover, rayIdx) + 0.40f * overCov;
+            b2Depth = 0.60f * at(cache_.b2Depth, rayIdx) + 0.40f * overTau;
+            lowMidDepth = 0.60f * (at(cache_.b0Depth, rayIdx) + at(cache_.b1Depth, rayIdx)) + 0.40f * overLow;
+        } else {
+            b2Cov = overCov;
+            b2Depth = overTau;
+            lowMidDepth = overLow;
+        }
+    }
+    const double windSpd = std::hypot(frame.weather.windX, frame.weather.windZ);
+    return computeIceOptics(
+        b2Cov, b2Depth, lowMidDepth,
+        frame.weather.temperature, frame.weather.humidity,
+        frame.weather.snow, windSpd, frame.sphere.altitude);
 }
 
 } // namespace derivean::render

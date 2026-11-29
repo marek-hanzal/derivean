@@ -121,6 +121,9 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
 
     SkyBuildOptions skyOpts{opts.plain, opts.flashlight, opts.elapsedSec, 260000.0f};
     SkyLightResult skyRes = buildSkyUniforms(*frame, cam, skyOpts);
+    const IceOpticsState iceOpt = opts.plain ? IceOpticsState{} : atmosphere_.iceOpticsFor(*frame, skyRes.uniforms);
+    skyRes.uniforms.j2000X.w = iceOpt.haloStrength;
+    skyRes.uniforms.j2000Y.w = iceOpt.parheliaStrength;
 
     // Step transient celestial (planets, comets, IMO meteors/fireballs) & 3D storm lightning before lighting passes.
     const float skyBright = skyRes.skyLuminance * skyRes.uniforms.skyZenithAndScale.w;

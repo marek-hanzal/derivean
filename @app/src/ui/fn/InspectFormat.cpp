@@ -102,6 +102,8 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     const double ocUpw = findNum(record, "Ocean / Upwelling m/day").value_or(0.0);
     const double ocSal = findNum(record, "Ocean / Salinity kg/m³").value_or(0.0);
     const double ocIce = findNum(record, "Ocean / Sea ice fraction").value_or(0.0) * 100.0;
+    const double freshIcePct = findNum(record, "Hydrology / Freshwater ice cover").value_or(0.0) * 100.0;
+    const double freshIceM = findNum(record, "Hydrology / Freshwater ice m").value_or(0.0);
 
     const int nQuakes = int(std::lround(findNum(record, "Seismic / Active quakes").value_or(0.0)));
     const double nearQuakeKm = findNum(record, "Seismic / Nearest quake km").value_or(1e9);
@@ -131,7 +133,14 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
         std::snprintf(geoBuf, sizeof(geoBuf), "Seismic: calm · Volcanic: calm");
     }
 
-    char buf[1792];
+    char iceBuf[96];
+    if (freshIceM > 0.005) {
+        std::snprintf(iceBuf, sizeof(iceBuf), "Freshwater ice: %.0f%% (%.2f m)<br/>", freshIcePct, freshIceM);
+    } else {
+        iceBuf[0] = '\0';
+    }
+
+    char buf[1920];
     std::snprintf(buf, sizeof(buf),
                   "<span class=\"insp-sec\">TERRAIN &amp; LITHOLOGY</span><br/>"
                   "Pos: %.3f°%c %.3f°%c<br/>"
@@ -145,7 +154,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   "Day: %.2f h · Gravity: %.2f m/s²<br/>"
                   "<span class=\"insp-sec\">OCEAN CIRCULATION</span><br/>"
                   "Current: %.2f m/s · SST: %.1f°C · Ice: %.0f%%<br/>"
-                  "Upwelling: %+.2f m/d · Salt: %.1f kg/m³<br/>"
+                  "Upwelling: %+.2f m/d · Salt: %.1f kg/m³<br/>%s"
                   "<span class=\"insp-sec\">ATMOSPHERE &amp; SKY</span><br/>"
                   "Air: %.1f°C · %.0f hPa · RH %.0f%%<br/>"
                   "Wind: %.1f m/s · Cloud: %.0f%%<br/>"
@@ -160,7 +169,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   geoBuf,
                   dayH, grav,
                   ocCur, ocSst, ocIce,
-                  ocUpw, ocSal,
+                  ocUpw, ocSal, iceBuf,
                   airC, pressHpa, rhPct,
                   std::hypot(wE, wS), cloudPct,
                   rain, snow, solar);

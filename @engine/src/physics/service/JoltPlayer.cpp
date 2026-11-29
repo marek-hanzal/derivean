@@ -48,9 +48,15 @@ void JoltRuntime::movePlayer(float dt, const PlayerMove& move) {
     } else {
         const auto previous = walker.GetLinearVelocity();
         const auto floor = walker.GetGroundVelocity();
-        const bool grounded = walker.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
-            && previous.GetY() <= floor.GetY() + 0.1f;
-        JPH::Vec3 velocity = grounded ? floor : JPH::Vec3(0, previous.GetY(), 0);
+        const auto posNow = walker.GetPosition();
+        const bool onIce = move.iceFloorY > -1e8f
+            && posNow.GetY() <= double(move.iceFloorY) + 0.015
+            && posNow.GetY() >= double(move.iceFloorY) - 0.45
+            && previous.GetY() <= 0.15f;
+        const bool grounded = onIce
+            || (walker.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
+                && previous.GetY() <= floor.GetY() + 0.1f);
+        JPH::Vec3 velocity = onIce ? JPH::Vec3::sZero() : (grounded ? floor : JPH::Vec3(0, previous.GetY(), 0));
         if (move.lift > 0) {
             velocity.SetY(velocity.GetY() * std::max(0.0f, 1 - WaterDamping * move.lift * dt));
             if (std::abs(asked.GetY()) > 0.01f) {
@@ -67,11 +73,24 @@ void JoltRuntime::movePlayer(float dt, const PlayerMove& move) {
             velocity.SetY(std::min(22.0f, velocity.GetY() + move.externalLift * dt));
         }
         const bool liftingOff = move.externalLift > 9.6f || velocity.GetY() > 0.4f;
-        walker.SetLinearVelocity(velocity + JPH::Vec3(asked.GetX(), 0, asked.GetZ()) + windPush + gravity * (dt * (1 - move.lift)));
+        const float gravScale = (onIce && !liftingOff) ? 0.0f : (1.0f - move.lift);
+        walker.SetLinearVelocity(velocity + JPH::Vec3(asked.GetX(), 0, asked.GetZ()) + windPush + gravity * (dt * gravScale));
         JPH::CharacterVirtual::ExtendedUpdateSettings settings;
         settings.mWalkStairsStepUp = JPH::Vec3(0, 0.27f, 0);
-        settings.mStickToFloorStepDown = liftingOff ? JPH::Vec3::sZero() : JPH::Vec3(0, -0.28f, 0);
-        walker.ExtendedUpdate(dt, gravity, settings, broadPhase, layers, self, {}, simulation.arena);
+        settings.mStickToFloorStepDown = (liftingOff || onIce) ? JPH::Vec3::sZero() : JPH::Vec3(0, -0.28f, 0);
+        walker.ExtendedUpdate(dt, (onIce && !liftingOff) ? JPH::Vec3::sZero() : gravity, settings, broadPhase, layers, self, {}, simulation.arena);
+        if (move.iceFloorY > -1e8f && !liftingOff) {
+            const auto afterPos = walker.GetPosition();
+            // Catch any downward crossing from above the ice (including fast cliff/flight drops) without snapping up swimmers underneath.
+            if (posNow.GetY() >= double(move.iceFloorY) - 0.55 && afterPos.GetY() < double(move.iceFloorY)) {
+                walker.SetPosition(JPH::RVec3(afterPos.GetX(), double(move.iceFloorY), afterPos.GetZ()));
+                auto afterVel = walker.GetLinearVelocity();
+                if (afterVel.GetY() < 0.0f) {
+                    afterVel.SetY(0.0f);
+                    walker.SetLinearVelocity(afterVel);
+                }
+            }
+        }
     }
     simulation.system.Update(dt, 1, &simulation.arena, &simulation.jobs);
 }

@@ -316,4 +316,19 @@ Schott, T., Landsea, C., Hafele, G., Lorens, J., Taylor, A., Thurm, H., Ward, B.
 - **Model:** 1-minute sustained tropical cyclone wind thresholds (33, 43, 50, 58, 70 m/s for Categories 1–5) used to classify live hurricane intensity on the 3D globe weather overview.
 - **Used in:** `@app/src/ui/fn/GlobeWeatherSummary.cpp`.
 
+### Tape 1994: atmospheric ice-crystal halos, Bravais parhelia and diamond dust
+Tape, W. (1994). *Atmospheric Halos*. Antarctic Research Series, Vol. 64. American Geophysical Union. doi:10.1029/AR064
+- **Model:** 22° circular minimum-deviation refraction through 60° hexagonal ice prisms ($n_{\text{ice}} \approx 1.3078\text{–}1.3157$), elevation-dependent horizontal parhelia (sundogs) via Bravais effective refractive index $n'(h) = \sqrt{(n^2 - \sin^2 h)/(1 - \sin^2 h)}$, upper tangent arc, and cold-air diamond-dust crystal optics.
+- **Used in:** `@render/src/sky/fn/SkyLight.cpp` (`computeIceOptics`), `@render/src/atmosphere/service/AtmospherePass.cpp`, `@render/shader/sky/Sky.frag.slang`.
+
+### Greenler 1980: ice-halo dispersion and optical geometry
+Greenler, R. (1980). *Rainbows, Halos, and Glories*. Cambridge University Press. ISBN 0-521-23605-3.
+- **Model:** chromatic inner-red / outer-blue dispersion and sharp inner dark boundary of the 22° halo, parhelia tail along the parhelic circle, and tangent-arc cusp geometry.
+- **Used in:** `@render/shader/sky/Sky.frag.slang` (`evalIceOptics`).
+
+### Minnaert 1954: Belt of Venus, Earth's shadow and lunar halos
+Minnaert, M. (1954). *The Nature of Light and Colour in the Open Air*. Dover Publications. ISBN 0-486-20196-1.
+- **Model:** anti-solar civil-twilight Earth's shadow arch rising geometrically at roughly twice solar depression beneath the pink-lilac backscattered Belt of Venus band, plus scotopic silvery lunar 22° halos in thin cirrostratus.
+- **Used in:** `@render/shader/common/Atmosphere.slang` (`evalSkyRadiance`), `@render/shader/sky/Sky.frag.slang`.
+
 Firn densification (Herron and Langway 1980) is under [ice](ice.md).

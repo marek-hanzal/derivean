@@ -1,4 +1,4 @@
-// Cohesive physical Rayleigh + Mie + Chappuis Ozone + cervanky sky radiometry, AgX exposure, and transient sky light (~290 lines).
+// Cohesive physical Rayleigh + Mie + Chappuis Ozone + cervanky sky radiometry, AgX exposure, ice-halo optics & transient light (~320 lines).
 #include "sky/fn/SkyLight.hpp"
 
 #include <algorithm>
@@ -285,6 +285,36 @@ void applyTransientSkyLight(SkyUniforms& uniforms, const TransientSkyLight& ligh
     uniforms.skySideAndTime = glm::vec4(glm::vec3(uniforms.skySideAndTime) + add * 0.85f, uniforms.skySideAndTime.w);
     uniforms.skyAntiAndBright = glm::vec4(glm::vec3(uniforms.skyAntiAndBright) + add * 0.42f, uniforms.skyAntiAndBright.w);
     uniforms.groundLightAndVeil = glm::vec4(glm::vec3(uniforms.groundLightAndVeil) + add * 0.16f, uniforms.groundLightAndVeil.w);
+}
+
+IceOpticsState computeIceOptics(float cirrusCover, float cirrusDepth, float lowMidDepth,
+                                double tempC, double humidity, double snowMmH,
+                                double windSpdMs, double altitudeM) {
+    // Lower/mid optically thick liquid clouds block direct collimated rays and suppress ice halos (Tape 1994).
+    const double lowMidTrans = std::exp(-std::max(0.0, double(lowMidDepth)) * 0.45);
+    const double tropoFade = 1.0 - smooth(10500.0, 14500.0, std::max(0.0, altitudeM));
+
+    // Pathway 1: High-tropospheric thin-to-moderate Cirrus / Cirrostratus ice-crystal veil (tau ~ 0.25..1.1).
+    const double b2Cov = std::clamp(double(cirrusCover), 0.0, 1.0);
+    const double b2Tau = std::max(0.0, double(cirrusDepth));
+    const double tauPeak = smooth(0.04, 0.28, b2Tau) * (1.0 - 0.72 * smooth(1.15, 3.4, b2Tau));
+    const double cirrusHalo = smooth(0.08, 0.42, b2Cov) * tauPeak * lowMidTrans * tropoFade;
+    const double calmPlate = 1.0 - smooth(7.0, 22.0, std::max(0.0, windSpdMs));
+    const double cirrusParhelia = cirrusHalo * (0.42 + 0.58 * calmPlate);
+
+    // Pathway 2: Near-surface diamond dust (suspended hexagonal plates in frigid humid or light-snow air; Tape 1994).
+    const double coldDrive = smooth(-6.5, -18.0, tempC);
+    const double humDrive = smooth(0.60, 0.86, std::clamp(humidity, 0.0, 1.0));
+    const double lightSnowDrive = smooth(0.005, 0.14, std::max(0.0, snowMmH))
+                                * (1.0 - 0.78 * smooth(1.0, 3.8, std::max(0.0, snowMmH)));
+    const double lowAirFade = 1.0 - smooth(4500.0, 7500.0, std::max(0.0, altitudeM));
+    const double diamondDust = coldDrive * std::max(humDrive, lightSnowDrive) * lowMidTrans * lowAirFade;
+    const double diamondParhelia = diamondDust * (0.68 + 0.32 * (1.0 - smooth(3.0, 12.0, std::max(0.0, windSpdMs))));
+
+    return {
+        float(std::clamp(std::max(cirrusHalo, diamondDust * 0.92), 0.0, 1.0)),
+        float(std::clamp(std::max(cirrusParhelia, diamondParhelia), 0.0, 1.0)),
+    };
 }
 
 } // namespace derivean::render

@@ -1,7 +1,11 @@
-// Cohesive player locomotion, swimming, water-current/vortex drift, wind/storm drag, and collision recovery (~260 lines).
+// Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (~302 lines).
 #include "game/type/Player.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/Tsunami.hpp"
+#include "water/fn/FreshwaterIce.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
 
@@ -97,11 +101,28 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
         // The persistent inland sheet has a fixed datum and only local event
         // packets change physical height. Wind ripples are material detail.
         const double depth = col.freshwaterLevel - col.ground;
+        const auto& sw = game.nature.sphere;
+        const sim::Vec3 u = sim::normalized(sim::localToEcef(game.anchor, point[0], col.freshwaterLevel, point[2]));
+        const auto air = sim::sampleSpectralAir(sw.air, u, col.freshwaterLevel - sim::weatherDatum(sw.planet));
+        double meanTempC = air.temperature - 273.15;
+        if (sw.planet.grid && sw.planet.temperature.size() == size_t(sw.planet.grid->cells)) {
+            const sim::TriangleSample tri = sim::locateTriangle(*sw.planet.grid, u, game.terrainCellHint);
+            meanTempC = sim::sampleField(sw.planet.temperature, tri) - 273.15;
+        }
+        const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, point[0], point[2], sim::WaterMedium::Fresh);
+        // WaterFlowGrid damps surface velocity by (1 - 0.85 * iceCover); undo lid drag to recover open-channel speed.
+        const double lidScale = std::max(0.15, 1.0 - 0.85 * std::clamp(flow.iceCover, 0.0, 1.0));
+        const double flowSpd = flow.valid ? (std::hypot(flow.velX, flow.velZ) / lidScale) : -1.0;
+        const sim::FreshwaterIce fIce = sim::freshwaterIceState(
+            air.temperature - 273.15, meanTempC, col.riverDischarge, depth, col.marinePool, flowSpd);
         const auto wave = sim::sampleWaveField(game.waves, point[0], point[2], depth, false, 0.0, &game.waterFlow);
-        const double riverSurf = std::max(col.ground, col.freshwaterLevel + wave.height);
+        const double riverSurf = std::max(col.ground, col.freshwaterLevel + wave.height * (1.0 - fIce.cover));
         if (!footing.water || riverSurf > *footing.water) {
             footing.water = riverSurf;
             footing.overOcean = false;
+            footing.freshwaterIceCover = fIce.cover;
+            footing.freshwaterIceThicknessM = fIce.thicknessM;
+            footing.walkableIce = fIce.walkable;
         }
     }
     return footing;
@@ -134,7 +155,11 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     const Position wading{feet[0], feet[1] + 0.035, feet[2]};
     double depth = waterDepth(game.water, wading).value_or(0);
     double naturalDepth = 0.0;
-    if (footing.water && footing.ground) {
+    const bool aboveWalkableIce = footing.walkableIce && !footing.overOcean && footing.water
+        && feet[1] >= *footing.water - 0.55;
+    if (aboveWalkableIce) {
+        move.iceFloorY = float(*footing.water);
+    } else if (footing.water && footing.ground) {
         const bool aboveBed = feet[1] > *footing.ground - BedDepth;
         const bool openToSea = materialAt(game.world, cellAt({feet[0], feet[1] + PlayerHeight + 0.25, feet[2]})) == Material::Air;
         if (aboveBed || openToSea) {

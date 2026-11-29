@@ -3,6 +3,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
+#include "water/fn/FreshwaterIce.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
 
@@ -361,6 +362,37 @@ void testWaves() {
                                           0.0, 0.0, 5.0, 0.0, 0.0, &river);
     require(still.bankFoam[bank] == 0.0f && still.plumeTurbidity[index(30, 32)] == 0.0f,
             "the same still shallow bed has no contact foam or resuspended sediment");
+
+    // 7. Freshwater lake & river freezing (Stefan 1891; Ashton 1986; Gold 1971; Millero 1978).
+    const auto warmLake = freshwaterIceState(8.0, 10.0, 0.0, 12.0, false);
+    const auto coldLake = freshwaterIceState(-10.0, -6.0, 0.0, 12.0, false);
+    const auto arcticLake = freshwaterIceState(-22.0, -14.0, 0.0, 12.0, false);
+    const auto mildLake = freshwaterIceState(-2.0, -2.0, 0.0, 4.0, false);
+    const auto fastRiverMild = freshwaterIceState(-2.0, -2.0, 120.0 * 31557600.0, 4.0, false, 1.5);
+    const auto fastRiverArctic = freshwaterIceState(-15.0, -10.0, 120.0 * 31557600.0, 4.0, false, 1.5);
+    const auto salineMild = freshwaterIceState(-1.2, -1.2, 0.0, 4.0, true);
+    const auto shallowPond = freshwaterIceState(-18.0, -12.0, 0.0, 0.08, false);
+    require(warmLake.cover == 0.0 && warmLake.thicknessM == 0.0 && !warmLake.walkable,
+            "warm freshwater lake remains ice-free");
+    require(coldLake.cover == 1.0 && coldLake.thicknessM >= 0.35 && coldLake.walkable
+                && arcticLake.thicknessM > coldLake.thicknessM && coldLake.thicknessM > mildLake.thicknessM,
+            "Stefan-law freshwater ice grows monotonically with coldness and becomes walkable >= 0.10 m");
+    require(mildLake.cover > 0.5 && fastRiverMild.cover == 0.0 && fastRiverArctic.cover > 0.5,
+            "fast turbulent river resists freezing at -2 C where a still lake freezes, but freezes in deep Arctic cold");
+    require(salineMild.cover == 0.0 && freshwaterIceState(-1.2, -1.2, 0.0, 4.0, false).cover > 0.5,
+            "saline inland pool uses Millero freezing-point depression below 0 C");
+    require(shallowPond.thicknessM <= 0.08 * 0.90 + 1e-9 && !shallowPond.walkable,
+            "shallow puddle ice thickness never exceeds available water depth");
+
+    // WaterFlowGrid spatially resolves freezing in cold air (quiet lake freezes solid and damps surface flow).
+    for (auto& cell : river.centers) {
+        if (cell.freshwaterLevel > DryWaterLevel) cell.riverDischarge = 0.0;
+    }
+    const auto frozenStill = buildWaterFlowGrid(world, anchor, 0.0, 0.0, world.planet.seaLevel,
+                                                0.0, 0.0, 5.0, 0.0, 0.0, &river, nullptr, -18.0, 8.0);
+    require(frozenStill.iceCover.size() == size_t(n) * size_t(n) && frozenStill.iceCover[middle] >= 0.99f
+                && frozenStill.iceCover[dry] == 0.0f,
+            "cold WaterFlowGrid populates freshwater iceCover on wet inland cells only");
 
     std::cout << "PASS [Waves] springTide=" << springCalm.tideHeight << "m stormHs=" << storm.significantHeight
               << "m bayHs=" << bayWaves.significantHeight << "m oceanHs=" << oceanWaves.significantHeight

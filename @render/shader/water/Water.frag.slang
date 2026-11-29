@@ -1,4 +1,4 @@
-// Cohesive surface optics for ocean, inland and voxel water (358 lines).
+// Cohesive surface optics for ocean, inland, freshwater-ice and voxel water (406 lines).
 import Common;
 import Atmosphere;
 import CubeFace;
@@ -150,7 +150,7 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     bool sheet = lvl != 0u;
     float4 localBed = sheet ? sampleWaterBed(waterFlowTex, worldPosAbs.xz, uWave) : float4(0.0);
     float4 current = sheet ? sampleWaterCurrent(waterFlowTex, worldPosAbs.xz, uWave, ocean) : float4(0.0);
-    float3 inland = sheet && !ocean ? sampleInlandWater(waterFlowTex, worldPosAbs.xz, uWave) : float3(0.0);
+    float4 inland = sheet && !ocean ? sampleInlandWater(waterFlowTex, worldPosAbs.xz, uWave) : float4(0.0);
     float2 waterFlowVel = current.xy;
     float coverage = ocean ? current.z : inland.x;
     float column = current.w / max(coverage, 0.01);
@@ -159,8 +159,24 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float depth = lerp(screenDepth, max(column, 0.0), depthTrust);
     float fetchMeters = inland.y / max(inland.x, 0.01);
 
-    float plume = saturate(localBed.w) * 0.82;
+    // Spatially resolved freshwater lake/river ice lid (Stefan 1891; Ashton 1986):
+    // inside the 512 m WaterFlowGrid use per-cell flow-aware iceCover; outside use lapse-adjusted live air temp.
     bool saline = faceSalineWater(i.faceZW);
+    float freshIce = 0.0;
+    if (!ocean) {
+        float freezePoint = saline ? -1.91 : 0.0;
+        float farTempC = uWave.freshAbsorption.w - 0.0065 * (worldPosAbs.y - uWave.absorption.w);
+        float farIce = smoothstep(freezePoint - 0.15, freezePoint - 3.6, farTempC);
+        if (sheet) {
+            float gridIce = saturate(inland.w / max(inland.x, 0.01));
+            freshIce = lerp(farIce, gridIce, depthTrust);
+        } else {
+            // Calm shallow voxel puddles skim-freeze directly with local air temperature.
+            freshIce = smoothstep(freezePoint - 0.2, freezePoint - 4.0, farTempC);
+        }
+    }
+
+    float plume = saturate(localBed.w) * 0.82;
     float3 baseAbsorb = saline ? uWave.absorption.rgb : uWave.freshAbsorption.rgb;
     float3 baseScatter = saline ? uWave.scatter.rgb : uWave.freshScatter.rgb;
     float3 localAbsorb = lerp(baseAbsorb, float3(0.64, 0.36, 0.32), plume);
@@ -179,11 +195,12 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         }
         float2 windDir = uWave.comps[2].dirAmpK.xy;
         if (length(windDir) < 0.1) windDir = float2(0.8, 0.6);
-        float2 ripple = waterDetailSlope(worldPosAbs.xz, waterFlowVel, uWave.meta.x, uWave.meta.z, windDir, foot, depth, fetchMeters, ocean);
-        float2 rain = rainRippleSlope(worldPosAbs.xz, uWave.meta.x, uWave.stats.z, range, foot);
-        float2 slope = wave.slope + ripple + rain;
+        float openFrac = 1.0 - freshIce;
+        float2 ripple = waterDetailSlope(worldPosAbs.xz, waterFlowVel, uWave.meta.x, uWave.meta.z, windDir, foot, depth, fetchMeters, ocean) * openFrac;
+        float2 rain = rainRippleSlope(worldPosAbs.xz, uWave.meta.x, uWave.stats.z, range, foot) * openFrac;
+        float2 slope = wave.slope * openFrac + ripple + rain;
         normal = normalize(float3(-slope.x, 1.0, -slope.y));
-        aeration = ocean ? wave.foam : max(current.z * 0.70, inland.z * 0.82);
+        aeration = ocean ? wave.foam : max(current.z * 0.70, inland.z * 0.82) * openFrac;
     }
 
     // Integrate a small angular footprint across the critical-angle boundary.
@@ -230,7 +247,12 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         float3 tirLight = uSky.skyAmbientAndSea.rgb * lerp(0.66, 0.30, down)
                         + sun * max(sunDir.y, 0.0) * (0.18 + 0.22 * pow(saturate(dot(tirRay, sunDir * float3(1.0, -1.0, 1.0))), 7.0));
         float3 tirLiquid = localScatter * 5.0 * tirLight;
-        return float4(lerp(tirLiquid, windowSky, windowTransmit), 1.0);
+        float3 underOut = lerp(tirLiquid, windowSky, windowTransmit);
+        if (freshIce > 0.01) {
+            float3 iceCeiling = float3(0.56, 0.72, 0.82) * (uSky.skyAmbientAndSea.rgb * 0.45 + sun * 0.22);
+            underOut = lerp(underOut, iceCeiling, freshIce * 0.76);
+        }
+        return float4(underOut, 1.0);
     }
 
     // Refraction offsets a shallow bed sample in screen space. Its hit is
@@ -349,6 +371,32 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
                    * (uSky.skyAmbientAndSea.rgb + sun * foamCos + flashIrr) * INV_PI;
     float3 waterFlash = (localScatter * 0.95 + float3(0.06, 0.08, 0.09)) * (flashIrr * 0.35);
     float3 aboveColor = lerp(waterLit + waterFlash, foamLit, foam);
+
+    // Physical freshwater lake & river ice crust (translucent dark-blue black ice + hairline thermal
+    // pressure cracks + windblown snow-frost patches + crisp dielectric grazing reflection).
+    if (freshIce > 0.01 && i.geomNormal.y > 0.5) {
+        float iceMask = smoothstep(0.04, 0.85, freshIce);
+        float nBroad = waveNoise(worldPosAbs.xz * 0.065);
+        float nMed = waveNoise(worldPosAbs.xz * 0.32 + float2(11.3, 4.7));
+        float crackA = abs(waveNoise(worldPosAbs.xz * 0.55 + float2(nBroad * 1.4, -nBroad * 1.1)) - 0.5);
+        float crackB = abs(waveNoise(worldPosAbs.xz * 1.45 + float2(-nMed * 0.9, nBroad * 1.6) + float2(23.1, 17.4)) - 0.5);
+        float crackDetail = 1.0 - smoothstep(0.6, 5.5, foot);
+        float cracks = max(1.0 - smoothstep(0.008, 0.032, crackA),
+                           (1.0 - smoothstep(0.007, 0.026, crackB)) * 0.65) * crackDetail;
+        float frostNoise = smoothstep(0.34, 0.78, nBroad * 0.65 + nMed * 0.35);
+        float snowFrost = saturate(uWave.freshScatter.w * 0.85 * frostNoise + freshIce * 0.14 * frostNoise);
+
+        // Shallow frozen shorelines remain semi-translucent dark black ice revealing submerged rocks beneath.
+        float3 blackIceAlbedo = lerp(float3(0.14, 0.24, 0.32), float3(0.32, 0.45, 0.54), nBroad * 0.55 + nMed * 0.25);
+        float3 iceAlbedo = lerp(blackIceAlbedo, float3(0.76, 0.83, 0.88), saturate(snowFrost + cracks * 0.68));
+        float iceCos = max(dot(i.geomNormal, sunDir), 0.0);
+        float3 iceDiffuse = iceAlbedo * (uSky.skyAmbientAndSea.rgb + sun * iceCos + flashIrr) * INV_PI;
+        float iceFresnel = dielectricFresnel(facing, sqrt(max(0.0, 1.0 - (1.0 - facing * facing) / (1.309 * 1.309))), 1.309);
+        float3 iceSpecular = lerp(reflectedSky, uSky.sunLightAndExp.rgb * 0.38, sunGlint * 0.65) * (1.0 - snowFrost * 0.72);
+        float3 crystalCore = lerp(underwater * 0.58 + iceDiffuse * 0.48, iceDiffuse, saturate(0.45 + snowFrost * 0.55 + cracks * 0.35));
+        float3 iceLit = lerp(crystalCore, iceSpecular, saturate(iceFresnel * (0.82 - 0.55 * snowFrost)));
+        aboveColor = lerp(aboveColor, iceLit, iceMask);
+    }
 
     float3 relief = lerp(float3(0.20, 0.36, 0.52), float3(0.07, 0.15, 0.30), 1.0 - exp(-depth / 12.0));
     float shoreFeather = smoothstep(0.0, 0.14, screenDepth);

@@ -152,6 +152,8 @@ struct WaveFrame {
     std::array<double, 3> freshAbsorption{0.37, 0.09, 0.09};
     std::array<double, 3> freshScatter{0.006, 0.017, 0.027};
     std::vector<TsunamiProjection> tsunamis;
+    double freshwaterIce{};           // 0..1 local freshwater ice cover fallback (Stefan 1891; Ashton 1986)
+    double freshwaterIceThicknessM{}; // m local freshwater ice thickness
 };
 
 struct WaterFlowProjection {

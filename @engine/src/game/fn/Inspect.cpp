@@ -57,6 +57,8 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Ocean / Upwelling m/day", s.oceanUpwelling * 86400.0);
     record.emplace_back("Ocean / Salinity kg/m³", s.salinity);
     record.emplace_back("Ocean / Sea ice fraction", s.seaIce);
+    record.emplace_back("Hydrology / Freshwater ice cover", s.freshwaterIce);
+    record.emplace_back("Hydrology / Freshwater ice m", s.freshwaterIceThicknessM);
     record.emplace_back("Seismic / Active quakes", double(s.geoEvents.activeQuakes));
     record.emplace_back("Seismic / Nearest quake km", s.geoEvents.nearestQuakeKm);
     record.emplace_back("Seismic / Nearest quake Mw", s.geoEvents.nearestQuakeMw);

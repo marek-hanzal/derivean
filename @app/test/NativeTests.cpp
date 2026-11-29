@@ -557,6 +557,72 @@ void testTsunamiWaterline() {
     updateWaterAndUnderwater(state, frame, nullptr, {}, {}, 1.0f / 60.0f, 1920, 1080, waves, underwater);
     expect(state.waterMode == 1 && state.eyeDepth == 1.0f && waves.tsunamiOrigin.z == 1.0f,
            "A marine tsunami crest above the wind-wave envelope enables the underwater pass");
+
+    // Standing atop solid walkable frozen freshwater ice stays dry (no false underwater pass) and packs thermal uniforms.
+    derivean::Frame iceFrame{};
+    iceFrame.eye = {0.0, 11.62, 0.0};
+    iceFrame.ground = 2.0;
+    iceFrame.overOcean = false;
+    iceFrame.waterLevel = 10.0;
+    iceFrame.weather.temperature = -14.0;
+    iceFrame.weather.snowpack = 12.0;
+    iceFrame.waves.freshwaterIce = 1.0;
+    iceFrame.waves.freshwaterIceThicknessM = 0.38;
+    UnderwaterState iceState;
+    WaveUniforms iceWaves;
+    UnderwaterUniforms iceUw;
+    updateWaterAndUnderwater(iceState, iceFrame, nullptr, {}, {}, 1.0f / 60.0f, 1920, 1080, iceWaves, iceUw);
+    expect(iceState.waterMode == 0 && !iceState.wasSubmerged
+           && iceWaves.flowMeta.w == 1.0f && std::abs(iceWaves.freshAbsorption.w - (-14.0f)) < 1e-4f
+           && iceWaves.freshScatter.w > 0.5f && std::abs(iceWaves.absorption.w - 10.0f) < 1e-4f,
+           "Walkable frozen lake keeps underwater pass dry and packs freshwater ice/temp/snow/refElev uniforms");
+
+    // Camera submerged 5 cm beneath frozen lake ceiling MUST still enter underwater mode (no dry-air flash).
+    derivean::Frame subIceFrame = iceFrame;
+    subIceFrame.eye = {0.0, 9.95, 0.0};
+    UnderwaterState subIceState;
+    WaveUniforms subIceWaves;
+    UnderwaterUniforms subIceUw;
+    updateWaterAndUnderwater(subIceState, subIceFrame, nullptr, {}, {}, 1.0f / 60.0f, 1920, 1080, subIceWaves, subIceUw);
+    expect(subIceState.waterMode == 2 && subIceState.wasSubmerged,
+           "Camera submerged beneath a frozen lake surface activates the underwater pass");
+
+    // Deep-ocean observer (seabed -3000 m, sea surface 0 m) anchors lapse reference at waterLevel (0 m), never seabed.
+    derivean::Frame deepSeaFrame{};
+    deepSeaFrame.eye = {0.0, 12.0, 0.0};
+    deepSeaFrame.ground = -3000.0;
+    deepSeaFrame.overOcean = true;
+    deepSeaFrame.waterLevel = 0.0;
+    deepSeaFrame.weather.temperature = 18.0;
+    UnderwaterState deepSeaState;
+    WaveUniforms deepSeaWaves;
+    UnderwaterUniforms deepSeaUw;
+    updateWaterAndUnderwater(deepSeaState, deepSeaFrame, nullptr, {}, {}, 1.0f / 60.0f, 1920, 1080, deepSeaWaves, deepSeaUw);
+    expect(std::abs(deepSeaWaves.absorption.w - 0.0f) < 1e-4f,
+           "Deep-ocean observer anchors lapse reference at sea surface rather than submerged seabed");
+
+    // Physical 22-deg ice halo & parhelia optics (Tape 1994; Greenler 1980).
+    const auto clearWarm = computeIceOptics(0.0f, 0.0f, 0.0f, 18.0, 0.45, 0.0, 4.0, 100.0);
+    const auto thinCirrus = computeIceOptics(0.60f, 0.55f, 0.05f, 5.0, 0.55, 0.0, 4.0, 100.0);
+    const auto blockedOvercast = computeIceOptics(0.60f, 0.55f, 8.5f, 5.0, 0.80, 0.0, 4.0, 100.0);
+    const auto diamondDust = computeIceOptics(0.0f, 0.0f, 0.0f, -20.0, 0.85, 0.05, 2.0, 200.0);
+    expect(clearWarm.haloStrength == 0.0f && clearWarm.parheliaStrength == 0.0f,
+           "clear warm sky produces zero ice halo or sundogs");
+    expect(thinCirrus.haloStrength > 0.5f && thinCirrus.parheliaStrength > 0.35f,
+           "thin cirrostratus produces strong 22-deg halo and parhelia");
+    expect(blockedOvercast.haloStrength < 0.05f && blockedOvercast.parheliaStrength < 0.05f,
+           "thick lower overcast suppresses cirrus 22-deg halo and parhelia");
+    expect(diamondDust.haloStrength > 0.65f && diamondDust.parheliaStrength > 0.65f,
+           "polar diamond dust produces strong 22-deg halo and vivid sundogs even without cirrus");
+
+    // Field Inspector formats freshwater ice thickness when present.
+    derivean::Inspection iceInsp{
+        {"Hydrology / Freshwater ice cover", 0.95},
+        {"Hydrology / Freshwater ice m", 0.28},
+    };
+    const std::string iceRml = derivean::app::formatInspectionRml(iceInsp);
+    expect(iceRml.find("Freshwater ice: 95% (0.28 m)") != std::string::npos,
+           "Field Inspector displays freshwater ice cover and thickness when frozen");
 }
 
 void testDoubleSpaceFlight() {

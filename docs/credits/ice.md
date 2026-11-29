@@ -63,7 +63,7 @@ Herron, M. M., Langway, C. C. (1980). Firn densification: an empirical model. *J
 ### Millero 1978: freezing point of seawater
 Millero, F. J. (1978). Freezing point of seawater. Annex 6 in *Eighth Report of the Joint Panel on Oceanographic Tables and Standards*, UNESCO Technical Papers in Marine Science 28, 29–35.
 - **Model:** salinity-dependent seawater freezing-point depression $T_f(S) \approx 273.15 - 0.054\,S$ K for ocean salinity $S$ in g/kg.
-- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`; `@simulation/src/water/fn/FreshwaterIce.cpp`; `@render/shader/water/Water.frag.slang`.
 
 ### Budyko 1969; Sellers 1969: ice–albedo climate feedback
 Budyko, M. I. (1969). The effect of solar radiation variations on the climate of the Earth. *Tellus* 21(5), 611–619. doi:10.3402/tellusa.v21i5.10109
@@ -81,3 +81,20 @@ Perovich, D. K., Grenfell, T. C., Light, B., Hobbs, P. V. (2002). Seasonal evolu
 Squire, V. A., Dugan, J. P., Wadhams, P., Rottier, P. J., Liu, A. K. (1995). Of ocean waves and sea ice. *Annual Review of Fluid Mechanics* 27, 115–168. doi:10.1146/annurev.fl.27.010195.000555
 - **Model:** strong attenuation of wind-sea and ocean swell amplitude under pack ice while astronomical tides continue to propagate beneath floating ice.
 - **Used in:** `@engine/src/game/fn/GameWater.cpp`.
+
+## Seasonal freshwater lake and river ice
+
+### Stefan 1891: freezing-degree-day ice thickness growth
+Stefan, J. (1891). Über die Theorie der Eisbildung, insbesondere über die Eisbildung im Polarmeere. *Annalen der Physik* 278(2), 269–286. doi:10.1002/andp.18912780206
+- **Model:** conductive freshwater ice sheet thickness grows proportionally to the square root of accumulated freezing degree-days, $h_i = \alpha \sqrt{\mathrm{FDD}}$.
+- **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`.
+
+### Ashton 1986: river and lake ice engineering
+Ashton, G. D. (Ed.) (1986). *River and Lake Ice Engineering*. Water Resources Publications, Littleton, CO. ISBN 0-918334-59-4.
+- **Model:** empirical freshwater lake Stefan coefficient ($\alpha \approx 0.027\text{ m}\cdot(^\circ\text{C}\cdot\text{day})^{-1/2}$), depth thermal inertia against brief frosts, and turbulent river-flow delay of surface freeze-up.
+- **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`; `@simulation/src/water/fn/WaterFlow.cpp`; `@render/shader/water/Water.frag.slang`.
+
+### Gold 1971: safe bearing capacity of freshwater black ice
+Gold, L. W. (1971). Use of ice covers for transportation. *Canadian Geotechnical Journal* 8(2), 170–181. doi:10.1139/t71-018
+- **Model:** safe foot-bearing black-ice thickness threshold ($h_i \ge 0.10\text{ m}$) separating thin unsafe skim ice from walkable frozen lakes and rivers.
+- **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`; `@engine/src/game/fn/Player.cpp`; `@engine/src/physics/service/JoltPlayer.cpp`.

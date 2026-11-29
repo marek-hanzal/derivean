@@ -88,6 +88,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             game.waterFlowEpoch = latest->epoch;
             game.waterFlowCalendar = latest->calendar;
             game.waterFlowTide = latest->tide;
+            game.waterFlowTempC = latest->tempC;
             if (latest->hasForcing) {
                 game.waveForcing = latest->forcing;
                 game.waveForcingTime = game.clock;
@@ -97,13 +98,20 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         }
     }
 
+    const double airTempC = sample.temperature - 273.15;
+    // sample.temperature is evaluated at max(ground, sphereWaterSurface(column)) in SphereQuery.cpp (never at submerged seabed).
+    const double refAirElev = std::max(column.ground, sim::sphereWaterSurface(column));
+    game.lastFreshwaterIce = sample.freshwaterIce;
+    game.lastFreshwaterIceThicknessM = sample.freshwaterIceThicknessM;
     const double moved = std::hypot(eye[0] - game.waterFlowOrigin[0], eye[2] - game.waterFlowOrigin[2]);
     const bool changedAnchor = game.waterFlowEpoch != game.anchorEpoch;
     const bool movedOrigin = moved >= FlowRefreshMeters || changedAnchor;
     const bool tideHeightChanged = hasOcean && std::abs(tide.tideHeight - game.waterFlowTide) > FlowTideTolerance;
     const bool tidePhaseChanged = hasOcean && std::abs(calendarTime - game.waterFlowCalendar) >= FlowTideRefreshSeconds;
+    const bool freezeTempChanged = (airTempC < 4.0 || game.waterFlowTempC < 4.0)
+        && std::abs(airTempC - game.waterFlowTempC) >= 1.5;
     const bool timeRefresh = game.clock - game.lastFlowTimeSec >= FlowRefreshSeconds;
-    const bool flowDue = movedOrigin || timeRefresh || tideHeightChanged || tidePhaseChanged || frame.timeJumped;
+    const bool flowDue = movedOrigin || timeRefresh || tideHeightChanged || tidePhaseChanged || freezeTempChanged || frame.timeJumped;
     const bool flowSyncDue = game.waterFlowVersion == 0 || changedAnchor || frame.timeJumped;
 
     if (flowSyncDue) {
@@ -114,10 +122,12 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         sim::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
         game.waterFlow = sim::buildWaterFlowGrid(
             sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
-            tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain, fastPool);
+            tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain,
+            fastPool, airTempC, refAirElev);
         game.waterFlowEpoch = game.anchorEpoch;
         game.waterFlowCalendar = calendarTime;
         game.waterFlowTide = tide.tideHeight;
+        game.waterFlowTempC = airTempC;
         game.lastFlowTimeSec = game.clock;
         frame.waterFlow = WaterFlowProjection{++game.waterFlowVersion, game.waterFlow};
 
@@ -141,6 +151,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             const double tideH = tide.tideHeight;
             const double springNeap = tide.springNeap;
             const double wx = windLocal.x, wz = windLocal.z;
+            const double refElev = refAirElev;
             const bool eyeIsMarine = column.oceanConnected && column.ground < seaLvl + tideH - 0.15;
             auto planetSnap = game.nature.planetSnapshot;
             auto mailbox = game.waterFlowJobs.finished;
@@ -148,16 +159,16 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             auto terrainCache = std::make_shared<sim::WaterFlowTerrain>(std::move(game.waterFlowTerrain));
             game.waterFlowJobs.inFlight = true;
             pool->submit([ticket, epoch, nextOrigin, eye, anchor, moonDir, seaLvl, tideH, springNeap,
-                          wx, wz, calendarTime, eyeIsMarine, planetSnap = std::move(planetSnap),
+                          wx, wz, calendarTime, airTempC, refElev, eyeIsMarine, planetSnap = std::move(planetSnap),
                           terrainCache = std::move(terrainCache), mailbox = std::move(mailbox)]() mutable {
                 sim::WaterFlowGrid grid = sim::buildWaterFlowGrid(
                     *planetSnap, moonDir, anchor, nextOrigin[0], nextOrigin[2], seaLvl,
-                    tideH, springNeap, wx, wz, calendarTime, terrainCache.get());
+                    tideH, springNeap, wx, wz, calendarTime, terrainCache.get(), nullptr, airTempC, refElev);
                 const Position point = eyeIsMarine ? eye : marineForcingPoint(grid, eye);
                 sim::WaveForcing forcing = sim::computeWaveForcing(
                     *planetSnap, anchor, point[0], point[2], wx, wz, seaLvl, tideH);
                 mailbox->post(WaterFlowJobResult{
-                    ticket, epoch, nextOrigin, calendarTime, tideH,
+                    ticket, epoch, nextOrigin, calendarTime, tideH, airTempC,
                     std::move(grid), std::move(*terrainCache), forcing, true,
                 });
             }, -4);
@@ -165,10 +176,12 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             if (movedOrigin) game.waterFlowOrigin = eye;
             game.waterFlow = sim::buildWaterFlowGrid(
                 sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
-                tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain);
+                tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain,
+                nullptr, airTempC, refAirElev);
             game.waterFlowEpoch = game.anchorEpoch;
             game.waterFlowCalendar = calendarTime;
             game.waterFlowTide = tide.tideHeight;
+            game.waterFlowTempC = airTempC;
             frame.waterFlow = WaterFlowProjection{++game.waterFlowVersion, game.waterFlow};
 
             const Position point = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight - 0.15
@@ -255,6 +268,8 @@ void projectWaterState(const Game& game, Frame& frame) {
         fresh.absorption,
         fresh.scatter,
         {},
+        game.lastFreshwaterIce,
+        game.lastFreshwaterIceThicknessM,
     };
     // Project the world signal around the camera for drawing only. The calendar,
     // propagation and all gameplay queries stay in SphereWorld.

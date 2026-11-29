@@ -25,10 +25,16 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
     const size_t nImp = std::min<size_t>(wf.impulses.size(), outWave.impulses.size());
     outWave.stats = glm::vec4(float(wf.significantHeight), float(std::max(1.5, wf.dominantPeriod)),
                               float(wf.rainIntensity), float(nImp));
-    outWave.absorption = glm::vec4(float(wf.absorption[0]), float(wf.absorption[1]), float(wf.absorption[2]), 0.0f);
+    // Match SphereQuery.cpp airHeight = max(ground, waterSurface) so submerged deep-ocean seabeds never lapse-freeze warm lakes.
+    double refAirElev = frame.ground.value_or(frame.eye[1] - 1.62);
+    if (frame.waterLevel) refAirElev = std::max(refAirElev, *frame.waterLevel);
+    const float refGroundY = float(refAirElev);
+    const float airTempC = std::isfinite(frame.weather.temperature) ? float(frame.weather.temperature) : 15.0f;
+    const float snowDust = float(std::clamp(frame.weather.snowpack / 20.0, 0.0, 1.0));
+    outWave.absorption = glm::vec4(float(wf.absorption[0]), float(wf.absorption[1]), float(wf.absorption[2]), refGroundY);
     outWave.scatter = glm::vec4(float(wf.scatter[0]), float(wf.scatter[1]), float(wf.scatter[2]), 0.0f);
-    outWave.freshAbsorption = glm::vec4(float(wf.freshAbsorption[0]), float(wf.freshAbsorption[1]), float(wf.freshAbsorption[2]), 0.0f);
-    outWave.freshScatter = glm::vec4(float(wf.freshScatter[0]), float(wf.freshScatter[1]), float(wf.freshScatter[2]), 0.0f);
+    outWave.freshAbsorption = glm::vec4(float(wf.freshAbsorption[0]), float(wf.freshAbsorption[1]), float(wf.freshAbsorption[2]), airTempC);
+    outWave.freshScatter = glm::vec4(float(wf.freshScatter[0]), float(wf.freshScatter[1]), float(wf.freshScatter[2]), snowDust);
     outWave.camFwdNear = glm::vec4(cam.forward, cam.nearPlane);
     outWave.screenInv = glm::vec4(1.0f / float(std::max(width, 1u)), 1.0f / float(std::max(height, 1u)),
                                   cam.tanHalfFovY * cam.aspect, cam.tanHalfFovY);
@@ -44,7 +50,7 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
         flowValid ? float(flowGrid->size) : float(derivean::sim::WaterFlowGridSize),
         flowValid ? 1.0f : 0.0f,
         float(wf.fetchMeters),
-        0.0f);
+        float(std::clamp(wf.freshwaterIce, 0.0, 1.0)));
 
     for (size_t k = 0; k < std::min<size_t>(wf.components.size(), outWave.comps.size()); ++k) {
         const auto& c = wf.components[k];
@@ -75,12 +81,15 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
     const bool overOcean = hasOcean && frame.overOcean;
     const double oceanSurfY = overOcean ? frame.waterLevel.value_or(-1e9) : -1e9;
     const double lakeSurfY = (frame.waterLevel.has_value() && !overOcean) ? *frame.waterLevel : -1e9;
+    const bool standingOnFrozenLake = !overOcean && wf.freshwaterIceThicknessM >= 0.10
+        && lakeSurfY > -1e8 && frame.eye[1] >= lakeSurfY;
+    const double effectiveLakeY = standingOnFrozenLake ? -1e9 : lakeSurfY;
     // `frame.waterDepth` is sampled at player feet (`eye.y - (PlayerEyeHeight - 0.035)`), not eye level!
     constexpr double kFeetBelowEye = 1.62 - 0.035;
     const double voxelSurfY = (frame.waterDepth.has_value() && *frame.waterDepth > 0.005f)
         ? ((frame.eye[1] - kFeetBelowEye) + double(*frame.waterDepth))
         : -1e9;
-    const double flatSurfY = std::max(lakeSurfY, voxelSurfY);
+    const double flatSurfY = std::max(effectiveLakeY, voxelSurfY);
 
     const double oceanEyeDepth = oceanSurfY - frame.eye[1];
     const double flatEyeDepth = flatSurfY - frame.eye[1];

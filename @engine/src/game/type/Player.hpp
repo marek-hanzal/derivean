@@ -9,6 +9,9 @@ struct Footing {
     std::optional<double> ground;
     std::optional<double> water;
     bool overOcean{};
+    double freshwaterIceCover{};
+    double freshwaterIceThicknessM{};
+    bool walkableIce{};
     sim::SphereTerrainColumn column{};
 };
 

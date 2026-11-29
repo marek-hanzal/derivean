@@ -20,8 +20,8 @@ public struct SkyUniforms {
     public float4 airHaze;             // x = haze/thickness (1/m), y = top (m), z = veil optical depth, w = viewDistance
     public float4 airHazeSpectrum;     // rgb = haze spectrum, w = moonAngularRadius (rad)
     public float4 airVeilColor;        // rgb = overcast veil radiance, w = moonUmbraPenumbra
-    public float4 j2000X;              // xyz = J2000 +X in ENU
-    public float4 j2000Y;              // xyz = J2000 +Y in ENU
+    public float4 j2000X;              // xyz = J2000 +X in ENU, w = 22-deg ice halo optical weight [0..1]
+    public float4 j2000Y;              // xyz = J2000 +Y in ENU, w = parhelia/tangent-arc plate weight [0..1]
     public float4 j2000Z;              // xyz = J2000 +Z in ENU
     public float4 auroraParams;        // rgb = aurora dipole/tint, w = local aurora intensity
     public float4 flashOrigin;         // xyz = flashlight render pos, w = range
@@ -74,15 +74,20 @@ public float3 evalSkyRadiance(SkyUniforms sky, float3 dir) {
     float hg = ((1.0 - g2) / pow(max(0.03, 1.0 + g2 - 2.0 * g * toSun), 1.5)) * 0.075;
     float horizonBand = exp(-up * 6.5) * pow(max(toSun * 0.5 + 0.5, 0.0), 2.5);
 
-    float civilTwilight = smoothstep(-0.08, -0.015, sun.y) * smoothstep(0.04, -0.005, sun.y);
-    float antiSun = pow(max(-toSun, 0.0), 1.4);
-    float shadowTop = clamp(-sun.y * 1.6 + 0.03, 0.02, 0.14);
-    float earthShadow = smoothstep(shadowTop + 0.06, shadowTop - 0.03, up) * antiSun * civilTwilight;
-    float venusArch = exp(-pow((up - (shadowTop + 0.06)) / 0.11, 2.0)) * antiSun * civilTwilight;
+    // Belt of Venus & Earth's shadow anti-solar twilight arch (Minnaert 1954): rises geometrically at ~2x solar
+    // depression in clear sky during civil twilight, suppressed under heavy cloud veil or total solar eclipse.
+    float notEclipsedSky = 1.0 - sky.sunDirAndEclipse.w;
+    float clearTwilight = saturate(1.0 - sky.groundLightAndVeil.w * 1.45) * notEclipsedSky;
+    float civilTwilight = smoothstep(-0.105, -0.012, sun.y) * smoothstep(0.045, -0.004, sun.y) * clearTwilight;
+    float antiSun = pow(max(-toSun, 0.0), 1.35);
+    float shadowTop = clamp(-sun.y * 2.0 + 0.018, 0.015, 0.19);
+    float earthShadow = smoothstep(shadowTop + 0.055, shadowTop - 0.028, up) * antiSun * civilTwilight;
+    float venusArch = exp(-pow((up - (shadowTop + 0.052)) / 0.095, 2.0)) * antiSun * civilTwilight;
     float horizonLum = max(sky.skyHorizonAndAlt.r, max(sky.skyHorizonAndAlt.g, sky.skyHorizonAndAlt.b));
+    float3 shadowTint = lerp(baseDome * 0.42, float3(0.032, 0.048, 0.088) * max(horizonLum, 0.08), 0.35);
 
-    float3 solarDome = baseDome * (1.0 - earthShadow * 0.55)
-        + float3(0.95, 0.44, 0.48) * (horizonLum * venusArch * 0.28)
+    float3 solarDome = lerp(baseDome, shadowTint, earthShadow * 0.72)
+        + float3(0.96, 0.46, 0.56) * (horizonLum * venusArch * 0.36)
         + sky.skyGlowAndRadius.rgb * (horizonBand * 0.58)
         + sky.skyGlowAndRadius.rgb * (hg * 0.45 * smoothstep(-0.08, 0.05, sun.y));
 

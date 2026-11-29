@@ -16,6 +16,7 @@
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRelief.hpp"
 #include "sphere/fn/SphereSurface.hpp"
+#include "water/fn/FreshwaterIce.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -538,6 +539,16 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         s.seaSurfaceTemp = hasOceanFields ? sampleField(world.planet.seaSurfaceTemp, tri) : air.temperature;
         s.oceanUpwelling = 0.0;
         s.seaIce = 0.0;
+    }
+
+    if (!overOcean && freshDepth > 0.05) {
+        const double meanTempC = world.planet.temperature.size() == nCells
+            ? (sampleField(world.planet.temperature, tri) - 273.15)
+            : (air.temperature - 273.15);
+        const FreshwaterIce fIce = freshwaterIceState(
+            air.temperature - 273.15, meanTempC, col.riverDischarge, freshDepth, col.marinePool);
+        s.freshwaterIce = fIce.cover;
+        s.freshwaterIceThicknessM = fIce.thicknessM;
     }
 
     s.geoEvents = summarizeGeoEvents(world.activeEvents, u);

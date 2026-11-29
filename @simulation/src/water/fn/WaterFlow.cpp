@@ -1,11 +1,13 @@
 // Cohesive local water projection: wet geometry and connectivity, tidal/Ekman/river currents,
-// estuarine plumes, and their terrain-aware point queries (635 lines).
+// estuarine plumes, freshwater ice lid, and terrain-aware point queries (~698 lines).
 // Building and sampling share wet faces for current and plume transport.
 #include "water/fn/WaterFlow.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "geometry/fn/Frame.hpp"
+#include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "water/fn/FreshwaterIce.hpp"
 
 #include <algorithm>
 #include <array>
@@ -100,7 +102,7 @@ Surface wetSurface(const WaterFlowTerrain::Column& col, bool hasOcean, double se
 WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const TangentAnchor& anchor,
                                    double x, double z, int32_t& hint, double footprint) {
     const auto col = sampleSphereTerrain(planet, localUnitDir(anchor, x, z), &hint, footprint);
-    return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface};
+    return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface, col.marinePool};
 }
 
 // Manning bed stress and a Shields onset (credits/coasts.md). A small,
@@ -227,7 +229,9 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain,
-    Workers* pool) {
+    Workers* pool,
+    double refAirTempC,
+    double refElevM) {
     WaterFlowGrid g{};
     const bool hasOcean = planet.surfaceWater > 0.0 && seaLevel > -50000.0;
     if (!hasOcean && std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
@@ -284,9 +288,21 @@ WaterFlowGrid buildWaterFlowGrid(
     g.rapids.assign(cells, 0.0f);
     g.bankFoam.assign(cells, 0.0f);
     g.windFetch.assign(cells, 0.0f);
+    g.iceCover.assign(cells, 0.0f);
 
     const double baseSea = seaLevel + tideHeight;
     const Vec3 centerDir = localUnitDir(anchor, centerX, centerZ);
+    double centerMeanC = refAirTempC;
+    double centerMacroElev = refElevM;
+    if (planet.grid && planet.temperature.size() == size_t(planet.grid->cells)) {
+        const TriangleSample cTri = locateTriangle(*planet.grid, centerDir, -1);
+        centerMeanC = sampleField(planet.temperature, cTri) - 273.15;
+        if (planet.elevation.size() == size_t(planet.grid->cells)) {
+            centerMacroElev = sampleField(planet.elevation, cTri);
+            // Ocean cells store SST in planet.temperature at sea level, never at submerged seabed elevation.
+            if (hasOcean) centerMacroElev = std::max(centerMacroElev, seaLevel);
+        }
+    }
     const double sinLat = centerDir.z;
     // Steady linear drag regularizes wind drift as f approaches zero at the equator.
     // Complex mobility is proportional to (1 + i*f/r)/(1 + (f/r)^2).
@@ -457,6 +473,23 @@ WaterFlowGrid buildWaterFlowGrid(
                 const double impact = exact::hypot(incomingX - vx, incomingZ - vz);
                 g.bankFoam[idx] = float(smoothstepD(0.35, 1.5, impact)
                     * smoothstepD(0.25, 0.95, impact / gravitySpeed));
+
+                // Seasonal lake/river freezing (Stefan 1891; Ashton 1986): quiet banks freeze first while
+                // fast turbulent channels remain open until deeper sub-zero temperatures.
+                const double airLapse = 6.5e-3 * (surface[idx] - refElevM);
+                const double meanLapse = 6.5e-3 * (surface[idx] - centerMacroElev);
+                const FreshwaterIce fIce = freshwaterIceState(
+                    refAirTempC - airLapse, centerMeanC - meanLapse, discharge[idx],
+                    g.waterDepth[idx], cached.centers[idx].marinePool, speed);
+                if (fIce.cover > 0.0) {
+                    g.iceCover[idx] = float(fIce.cover);
+                    const float openFrac = float(1.0 - fIce.cover);
+                    g.rapids[idx] *= openFrac;
+                    g.bankFoam[idx] *= openFrac;
+                    const float lidDrag = float(1.0 - 0.85 * fIce.cover);
+                    g.velX[idx] *= lidDrag;
+                    g.velZ[idx] *= lidDrag;
+                }
             }
             if (medium != WaterMedium::Any) {
                 const double sediment = bedSediment(cached.centers[idx].material, g.waterDepth[idx], speed);
@@ -526,10 +559,12 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain,
-    Workers* pool) {
+    Workers* pool,
+    double refAirTempC,
+    double refElevM) {
     return buildWaterFlowGrid(
         world.planet, world.sky.moon, anchor, centerX, centerZ, seaLevel, tideHeight,
-        springNeap, windX, windZ, calendarSeconds, terrain, pool);
+        springNeap, windX, windZ, calendarSeconds, terrain, pool, refAirTempC, refElevM);
 }
 
 namespace {
@@ -643,6 +678,7 @@ WaterFlowSample sampleWaterFlow(const WaterFlowGrid& grid, double x, double z, W
         s.velZ += weight * grid.velZ[i];
         s.vorticity += weight * grid.vorticity[i];
         s.rapids += weight * grid.rapids[i];
+        if (i < grid.iceCover.size()) s.iceCover += weight * grid.iceCover[i];
     }
     if (total > 0.0) {
         s.waterDepth /= total;
@@ -651,6 +687,7 @@ WaterFlowSample sampleWaterFlow(const WaterFlowGrid& grid, double x, double z, W
         s.velZ /= total;
         s.vorticity /= total;
         s.rapids /= total;
+        s.iceCover /= total;
     }
     limitPointFlow(grid, cell, x, z, s.velX, s.velZ);
     const auto vortex = sampleWaterVortices(grid, x, z, expected);
