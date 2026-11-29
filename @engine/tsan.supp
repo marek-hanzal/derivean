@@ -1,0 +1,10 @@
+# ThreadSanitizer suppressions for prebuilt uninstrumented third-party libraries.
+#
+# JPH::TempAllocatorImpl is header-inline and instrumented by TSan in our translation units,
+# while Jolt's internal JobSystemThreadPool / JobSystemWithBarrier synchronization lives inside
+# prebuilt uninstrumented libJolt.a. Because TSan cannot observe happens-before edges across
+# uninstrumented library atomics, Jolt's sequential job phases reusing TempAllocatorImpl trigger
+# false-positive data-race reports on mTop. All DeRivean code (Workers, TerrainStream, Nature,
+# VoxelWorld, SphereWorld, AudioEngine) remains fully checked.
+race:JPH::TempAllocatorImpl
+race:JPH::TempAllocatorImplWithMallocFallback

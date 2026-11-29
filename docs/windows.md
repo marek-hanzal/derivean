@@ -69,3 +69,10 @@ The authoritative simulation must give the same bits on every supported machine 
 Other sources checked and found harmless: the sorts that order results use total orders or break ties by index, and the one `nth_element` takes a median value; the unordered containers (`Atlas`, `Aquifers`, `BuildKeys`) are looked up, never iterated for results; no `<random>` distribution is used.
 
 Upgrading a compiler on either platform can change any of this. After an upgrade, compare planet and tile digests on both machines from the same commit; the hand-over says how.
+
+## Sanitizers
+
+Standing sanitizer tasks run out of isolated build directories under `.out/sanitizers/` so release builds are untouched:
+
+- `mise run sanitize-asan` (macOS and Windows): builds and runs `simulation-tests` (`SphereFirst Astronomy NightSky Waves Exact Geometry`), `engine-tests`, and `derivean-tests` under ASan + UBSan (`-fno-sanitize-recover=undefined`, `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`).
+- `mise run sanitize-tsan` (macOS only; `clang-cl` has no TSan): builds and runs `simulation-tests` (`SphereFirst WorkersClaim`) and `engine-tests` under ThreadSanitizer (`halt_on_error=1`). Known third-party false positive: header-inline `JPH::TempAllocatorImpl` called from prebuilt uninstrumented `libJolt.a`'s `JobSystemThreadPool` is narrowly suppressed in [`@engine/tsan.supp`](../@engine/tsan.supp); all DeRivean code remains fully checked.
