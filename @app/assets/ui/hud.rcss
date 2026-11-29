@@ -1,4 +1,4 @@
-/* Cohesive RmlUi HUD, loading overlay, pause/clock/world/epoch menu, F3 diagnostics, Field Inspector (I) & 3D globe stylesheet (~555 lines). */
+/* Cohesive RmlUi HUD, loading overlay, compact Esc world menu, F3 diagnostics, Field Inspector (I) & 3D globe stylesheet (~667 lines). */
 body {
     font-family: Inter;
     font-size: 13dp;
@@ -192,9 +192,82 @@ body {
 }
 
 .menu-card {
-    width: 520dp;
-    padding: 22dp 28dp;
+    width: 340dp;
+    padding: 24dp 26dp;
+    gap: 14dp;
+}
+
+.menu-header {
+    display: flex;
+    flex-direction: column;
+    gap: 4dp;
+}
+
+.menu-divider {
+    height: 1dp;
+    background-color: rgba(255, 255, 255, 22);
+}
+
+.field-group {
+    display: flex;
+    flex-direction: column;
     gap: 10dp;
+}
+
+.field-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10dp;
+}
+
+.field-label {
+    width: 44dp;
+    font-size: 12dp;
+    color: #9bb3cc;
+    font-weight: 500;
+}
+
+.field-control {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6dp;
+}
+
+input.text-input {
+    flex: 1;
+    height: 30dp;
+    line-height: 30dp;
+    padding: 0 10dp;
+    background-color: rgba(8, 12, 20, 230);
+    border: 1dp rgba(140, 185, 235, 75);
+    border-radius: 7dp;
+    color: #f3f8ff;
+    font-size: 12.5dp;
+    cursor: text;
+    pointer-events: auto;
+    caret-color: #7cc0ff;
+}
+
+input.text-input:focus {
+    border-color: rgba(124, 192, 255, 220);
+    background-color: rgba(11, 18, 30, 245);
+}
+
+.full-btn {
+    width: 100%;
+    text-align: center;
+}
+
+.menu-footer {
+    display: flex;
+    gap: 8dp;
+}
+
+.footer-btn {
+    flex: 1;
+    text-align: center;
 }
 
 .brand {

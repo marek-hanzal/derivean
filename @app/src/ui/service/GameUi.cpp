@@ -1,9 +1,11 @@
-// Cohesive RmlUi HUD, pause/world/clock/epoch menu, F3 perf overlay, Field Inspector (I), and 3D globe controller (~676 lines).
+// Cohesive RmlUi HUD, compact Esc world menu with text inputs, F3 perf overlay, Field Inspector (I), and 3D globe controller (~748 lines).
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "voxel/constant/Materials.hpp"
+
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 
 #include <algorithm>
 #include <cmath>
@@ -60,6 +62,44 @@ const char* skyConditionLabel(const derivean::LocalWeather& w) {
     return "Clear";
 }
 
+int rmlKeyModifiers(SDL_Keymod mod) {
+    int out = 0;
+    if (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) out |= Rml::Input::KM_CTRL;
+    if (mod & SDL_KMOD_SHIFT) out |= Rml::Input::KM_SHIFT;
+    if (mod & SDL_KMOD_ALT) out |= Rml::Input::KM_ALT;
+    if (mod & SDL_KMOD_CAPS) out |= Rml::Input::KM_CAPSLOCK;
+    if (mod & SDL_KMOD_NUM) out |= Rml::Input::KM_NUMLOCK;
+    return out;
+}
+
+Rml::Input::KeyIdentifier sdlKeyToRml(SDL_Keycode key) {
+    if (key >= SDLK_A && key <= SDLK_Z) {
+        return static_cast<Rml::Input::KeyIdentifier>(Rml::Input::KI_A + (key - SDLK_A));
+    }
+    if (key >= SDLK_0 && key <= SDLK_9) {
+        return static_cast<Rml::Input::KeyIdentifier>(Rml::Input::KI_0 + (key - SDLK_0));
+    }
+    switch (key) {
+        case SDLK_BACKSPACE:    return Rml::Input::KI_BACK;
+        case SDLK_TAB:          return Rml::Input::KI_TAB;
+        case SDLK_RETURN:       return Rml::Input::KI_RETURN;
+        case SDLK_KP_ENTER:     return Rml::Input::KI_NUMPADENTER;
+        case SDLK_ESCAPE:       return Rml::Input::KI_ESCAPE;
+        case SDLK_SPACE:        return Rml::Input::KI_SPACE;
+        case SDLK_DELETE:       return Rml::Input::KI_DELETE;
+        case SDLK_LEFT:         return Rml::Input::KI_LEFT;
+        case SDLK_RIGHT:        return Rml::Input::KI_RIGHT;
+        case SDLK_UP:           return Rml::Input::KI_UP;
+        case SDLK_DOWN:         return Rml::Input::KI_DOWN;
+        case SDLK_HOME:         return Rml::Input::KI_HOME;
+        case SDLK_END:          return Rml::Input::KI_END;
+        case SDLK_PERIOD:       return Rml::Input::KI_OEM_PERIOD;
+        case SDLK_COMMA:        return Rml::Input::KI_OEM_COMMA;
+        case SDLK_MINUS:        return Rml::Input::KI_OEM_MINUS;
+        default:                return Rml::Input::KI_UNKNOWN;
+    }
+}
+
 } // namespace
 
 bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, uint32_t pxW, uint32_t pxH,
@@ -97,26 +137,17 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     }
 
     bindClick("btn-resume", [this] { if (callbacks_.onResume) callbacks_.onResume(); });
-    bindClick("btn-new-world", [this] { if (callbacks_.onNewWorld) callbacks_.onNewWorld(); });
-    for (int e = 0; e < int(kEpochPresets.size()); ++e) {
-        char eid[24];
-        std::snprintf(eid, sizeof(eid), "btn-epoch-%d", e);
-        bindClick(eid, [this, e] { stagedAge_ = kEpochPresets[size_t(e)].ageYears; });
-    }
-    bindClick("btn-seed-prev", [this] { stagedSeed_ = (stagedSeed_ > 1) ? (stagedSeed_ - 1) : 1; });
-    bindClick("btn-seed-next", [this] { stagedSeed_ = (stagedSeed_ == UINT64_MAX) ? 1 : (stagedSeed_ + 1); });
-    bindClick("btn-seed-42", [this] { stagedSeed_ = 42; });
     bindClick("btn-seed-rand", [this] {
-        // Deterministic splitmix step mixed with elapsed clock so repeated clicks produce fresh seeds.
         uint64_t x = stagedSeed_ ^ uint64_t(sys_.GetElapsedTime() * 1e6) ^ 0x9e3779b97f4a7c15ULL;
         x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
         x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
         stagedSeed_ = ((x ^ (x >> 31)) & 0xFFFFFFULL);
         if (stagedSeed_ == 0) stagedSeed_ = 1;
+        setInputValue("input-seed", std::to_string(stagedSeed_));
     });
-    bindClick("btn-evolve-world", [this] {
-        if (callbacks_.onBuildWorld) callbacks_.onBuildWorld(stagedSeed_, stagedAge_);
-    });
+    bindClick("btn-generate-world", [this] { submitWorldInputs(); });
+    bindEnter("input-seed", [this] { submitWorldInputs(); });
+    bindEnter("input-age", [this] { submitWorldInputs(); });
     bindClick("btn-season-spring", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(80.0); });
     bindClick("btn-season-summer", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(172.0); });
     bindClick("btn-season-autumn", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(266.0); });
@@ -131,9 +162,6 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-rate-600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(600.0); });
     bindClick("btn-rate-3600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(3600.0); });
     bindClick("btn-toggle-audio", [this] { if (callbacks_.onToggleMute) callbacks_.onToggleMute(); });
-    bindClick("btn-toggle-inspect", [this] { if (callbacks_.onToggleInspect) callbacks_.onToggleInspect(); });
-    bindClick("btn-toggle-plain", [this] { if (callbacks_.onTogglePlain) callbacks_.onTogglePlain(); });
-    bindClick("btn-toggle-perf", [this] { if (callbacks_.onTogglePerf) callbacks_.onTogglePerf(); });
     bindClick("btn-quit", [this] { if (callbacks_.onQuit) callbacks_.onQuit(); });
 
     for (int l = 0; l < 8; ++l) {
@@ -191,10 +219,43 @@ void GameUi::destroy() {
 void GameUi::bindClick(const char* id, std::function<void()> fn) {
     if (!doc_) return;
     if (auto* el = doc_->GetElementById(id)) {
-        auto listener = std::make_unique<ClickListener>(std::move(fn));
+        auto listener = std::make_unique<EventFnListener>([f = std::move(fn)](Rml::Event&) { if (f) f(); });
         el->AddEventListener(Rml::EventId::Click, listener.get());
         listeners_.push_back(std::move(listener));
     }
+}
+
+void GameUi::bindEnter(const char* id, std::function<void()> fn) {
+    if (!doc_) return;
+    if (auto* el = doc_->GetElementById(id)) {
+        auto listener = std::make_unique<EventFnListener>([f = std::move(fn)](Rml::Event& ev) {
+            const int ki = ev.GetParameter<int>("key_identifier", 0);
+            if ((ki == Rml::Input::KI_RETURN || ki == Rml::Input::KI_NUMPADENTER) && f) f();
+        });
+        el->AddEventListener(Rml::EventId::Keydown, listener.get());
+        listeners_.push_back(std::move(listener));
+    }
+}
+
+void GameUi::setInputValue(const char* id, const std::string& val) {
+    if (!doc_) return;
+    if (auto* inp = dynamic_cast<Rml::ElementFormControlInput*>(doc_->GetElementById(id))) {
+        inp->SetValue(val);
+    }
+}
+
+std::string GameUi::getInputValue(const char* id) const {
+    if (!doc_) return {};
+    if (auto* inp = dynamic_cast<Rml::ElementFormControlInput*>(doc_->GetElementById(id))) {
+        return inp->GetValue();
+    }
+    return {};
+}
+
+void GameUi::submitWorldInputs() {
+    stagedSeed_ = parseSeedInput(getInputValue("input-seed"), stagedSeed_);
+    stagedAge_ = parseAgeYearsInput(getInputValue("input-age"), stagedAge_);
+    if (callbacks_.onBuildWorld) callbacks_.onBuildWorld(stagedSeed_, stagedAge_);
 }
 
 void GameUi::setText(const char* id, const std::string& text) {
@@ -245,12 +306,26 @@ void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
         ctx_->ProcessMouseMove(int(ev.motion.x * pixelScale), int(ev.motion.y * pixelScale), 0);
     } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         const int btn = (ev.button.button == SDL_BUTTON_LEFT) ? 0 : (ev.button.button == SDL_BUTTON_RIGHT ? 1 : 2);
-        ctx_->ProcessMouseButtonDown(btn, 0);
+        ctx_->ProcessMouseButtonDown(btn, rmlKeyModifiers(SDL_GetModState()));
     } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
         const int btn = (ev.button.button == SDL_BUTTON_LEFT) ? 0 : (ev.button.button == SDL_BUTTON_RIGHT ? 1 : 2);
-        ctx_->ProcessMouseButtonUp(btn, 0);
+        ctx_->ProcessMouseButtonUp(btn, rmlKeyModifiers(SDL_GetModState()));
     } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
-        ctx_->ProcessMouseWheel(-ev.wheel.y, 0);
+        ctx_->ProcessMouseWheel(-ev.wheel.y, rmlKeyModifiers(SDL_GetModState()));
+    } else if (ev.type == SDL_EVENT_TEXT_INPUT) {
+        if (ev.text.text && ev.text.text[0] != '\0') {
+            ctx_->ProcessTextInput(Rml::String(ev.text.text));
+        }
+    } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+        const Rml::Input::KeyIdentifier ki = sdlKeyToRml(ev.key.key);
+        if (ki != Rml::Input::KI_UNKNOWN) {
+            ctx_->ProcessKeyDown(ki, rmlKeyModifiers(ev.key.mod));
+        }
+    } else if (ev.type == SDL_EVENT_KEY_UP) {
+        const Rml::Input::KeyIdentifier ki = sdlKeyToRml(ev.key.key);
+        if (ki != Rml::Input::KI_UNKNOWN) {
+            ctx_->ProcessKeyUp(ki, rmlKeyModifiers(ev.key.mod));
+        }
     }
 }
 
@@ -277,6 +352,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     if (input.menuOpen && !wasMenuOpen_) {
         stagedSeed_ = worldSeed;
         stagedAge_ = worldAge;
+        setInputValue("input-seed", std::to_string(stagedSeed_));
+        setInputValue("input-age", formatEpochLabel(stagedAge_));
     }
     wasMenuOpen_ = input.menuOpen;
 
@@ -353,32 +430,18 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         std::snprintf(buf, sizeof(buf), "%u", unsigned(frame->buildStock));
         setText("hud-stock", buf);
 
-        std::snprintf(buf, sizeof(buf), "Seed %llu · %s · Native (%s)",
-                      static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str(), diag.gpuDriver);
+        std::snprintf(buf, sizeof(buf), "Seed %llu · %s",
+                      static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
         setText("menu-world-info", buf);
-
-        if (input.menuOpen) {
-            const int activeEpoch = nearestEpochPreset(stagedAge_);
-            const double presetAge = kEpochPresets[size_t(activeEpoch)].ageYears;
-            const bool exactPreset = std::abs(stagedAge_ - presetAge) <= presetAge * 0.01;
-            const std::string ageDesc = exactPreset
-                ? std::string(kEpochPresets[size_t(activeEpoch)].fullLabel)
-                : ("Custom (" + formatEpochLabel(stagedAge_) + ")");
-            std::snprintf(buf, sizeof(buf), "Selected: Seed %llu · %s",
-                          static_cast<unsigned long long>(stagedSeed_),
-                          ageDesc.c_str());
-            setText("menu-staged-world", buf);
-            for (int e = 0; e < int(kEpochPresets.size()); ++e) {
-                char eid[24];
-                std::snprintf(eid, sizeof(eid), "btn-epoch-%d", e);
-                setActiveClass(eid, exactPreset && e == activeEpoch);
-            }
-        }
-
         setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
-        setText("btn-toggle-inspect", input.showInspect ? "Inspector: On (I)" : "Field Inspector (I)");
 
         if (input.globeOpen) {
+            setText("globe-time-rate", formatTimeRate(input.timeRate));
+            setActiveClass("btn-rate-0", input.timeRate <= 0.001);
+            setActiveClass("btn-rate-1", std::abs(input.timeRate - 1.0) < 0.5);
+            setActiveClass("btn-rate-60", std::abs(input.timeRate - 60.0) < 1.0);
+            setActiveClass("btn-rate-600", std::abs(input.timeRate - 600.0) < 1.0);
+            setActiveClass("btn-rate-3600", std::abs(input.timeRate - 3600.0) < 1.0);
             const int lens = std::clamp(input.globeView.lens, 0, 7);
             setText("globe-lens-name", kLensNames[lens]);
             setText("globe-lens-hint", kLensHints[lens]);

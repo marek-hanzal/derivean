@@ -26,15 +26,11 @@ namespace derivean::app {
 
 struct UiCallbacks {
     std::function<void()> onResume;
-    std::function<void()> onNewWorld;
     std::function<void(uint64_t, double)> onBuildWorld;
     std::function<void(double)> onJumpToSeasonDay;
     std::function<void(double)> onTimeJump;
     std::function<void(double)> onSetTimeRate;
     std::function<void()> onToggleMute;
-    std::function<void()> onToggleInspect;
-    std::function<void()> onTogglePlain;
-    std::function<void()> onTogglePerf;
     std::function<void()> onQuit;
     std::function<void(int)> onSetGlobeLens;
     std::function<void()> onToggleGlobePlates;
@@ -70,15 +66,19 @@ public:
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);
 
 private:
-    class ClickListener final : public Rml::EventListener {
+    class EventFnListener final : public Rml::EventListener {
     public:
-        explicit ClickListener(std::function<void()> fn) : fn_(std::move(fn)) {}
-        void ProcessEvent(Rml::Event&) override { if (fn_) fn_(); }
+        explicit EventFnListener(std::function<void(Rml::Event&)> fn) : fn_(std::move(fn)) {}
+        void ProcessEvent(Rml::Event& ev) override { if (fn_) fn_(ev); }
     private:
-        std::function<void()> fn_;
+        std::function<void(Rml::Event&)> fn_;
     };
 
     void bindClick(const char* id, std::function<void()> fn);
+    void bindEnter(const char* id, std::function<void()> fn);
+    void setInputValue(const char* id, const std::string& val);
+    std::string getInputValue(const char* id) const;
+    void submitWorldInputs();
     void setText(const char* id, const std::string& text);
     void setVisible(const char* id, bool visible);
     void setClassAttr(const char* id, const std::string& cls);
@@ -96,7 +96,7 @@ private:
     Rml::Context* ctx_{};
     Rml::ElementDocument* doc_{};
     bool rmlInitialised_{false};
-    std::vector<std::unique_ptr<ClickListener>> listeners_;
+    std::vector<std::unique_ptr<EventFnListener>> listeners_;
     std::unordered_map<std::string, std::string> textCache_;
     std::unordered_map<std::string, std::string> classCache_;
     std::unordered_map<std::string, bool> activeCache_;

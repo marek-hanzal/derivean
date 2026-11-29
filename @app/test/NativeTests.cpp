@@ -452,6 +452,17 @@ void testInspectorAndEpochs() {
     expect(formatEpochLabel(25000.0) == "25 kyr", "kyr age formats cleanly");
     expect(formatEpochLabel(0.0) == "0 yr" && formatEpochLabel(-100.0) == "0 yr", "zero/negative age clamps cleanly");
     expect(formatEpochLabel(std::nan("")) == "4.60 Gyr", "NaN age falls back to 4.60 Gyr");
+    expect(parseSeedInput("42") == 42ULL && parseSeedInput("  007  ") == 7ULL && parseSeedInput("0") == 1ULL,
+           "parseSeedInput parses numeric seeds and maps 0 to 1");
+    expect(parseSeedInput("") == 42ULL && parseSeedInput("earth") == parseSeedInput("earth")
+           && parseSeedInput("earth") != parseSeedInput("mars"),
+           "parseSeedInput falls back on empty and hashes text seeds deterministically");
+    expect(std::abs(parseAgeYearsInput("4.6") - 4.6e9) < 1.0
+           && std::abs(parseAgeYearsInput("4,6 Gyr") - 4.6e9) < 1.0
+           && std::abs(parseAgeYearsInput("5 Myr") - 5.0e6) < 1.0
+           && std::abs(parseAgeYearsInput("80m") - 80.0e6) < 1.0
+           && std::abs(parseAgeYearsInput("bad", 4.6e9) - 4.6e9) < 1.0,
+           "parseAgeYearsInput defaults to Gyr, supports Myr/comma, and falls back cleanly");
     expect(nearestEpochPreset(5.0e6) == 0 && nearestEpochPreset(80.0e6) == 1
            && nearestEpochPreset(1.5e9) == 2 && nearestEpochPreset(3.0e9) == 3
            && nearestEpochPreset(4.6e9) == 4 && nearestEpochPreset(std::nan("")) == 4,

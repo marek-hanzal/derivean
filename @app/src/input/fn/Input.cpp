@@ -112,9 +112,6 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 in.flashlight = derivean::render::FlashlightMode(next);
                 break;
             }
-            case SDLK_P:
-                in.plainShading = !in.plainShading;
-                break;
             case SDLK_I:
                 in.showInspect = !in.showInspect;
                 break;

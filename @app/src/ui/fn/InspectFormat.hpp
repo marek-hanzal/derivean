@@ -26,6 +26,12 @@ inline constexpr std::array<EpochPreset, 5> kEpochPresets{{
 // Formats a planetary age in years as a compact human-readable label (e.g. "5 Myr", "4.6 Gyr").
 std::string formatEpochLabel(double ageYears);
 
+// Parses user seed input: numeric seeds map directly (0 -> 1); arbitrary text hashes deterministically.
+uint64_t parseSeedInput(std::string_view text, uint64_t fallback = 42);
+
+// Parses user planetary age input (default unit Gyr, supports Myr/Gyr/kyr/yr suffixes and ',' decimal separator).
+double parseAgeYearsInput(std::string_view text, double fallbackYears = 4.6e9);
+
 // Returns the index [0..4] of the preset closest to `ageYears` in log-time space.
 int nearestEpochPreset(double ageYears);
 

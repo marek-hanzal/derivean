@@ -248,8 +248,6 @@ int main(int argc, char** argv) {
     derivean::sim::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
     double lastDayOfYear = 172.0;
 
-    std::mt19937_64 rng(std::random_device{}());
-
     derivean::audio::AudioEngine audio;
     audio.init(!smokeExit);
 
@@ -285,11 +283,6 @@ int main(int argc, char** argv) {
         input.menuOpen = false;
         SDL_SetWindowRelativeMouseMode(window, true);
     };
-    uiCb.onNewWorld = [&] {
-        uint64_t nextSeed = rng() & 0xFFFFFFULL;
-        if (nextSeed == 0) nextSeed = 1;
-        startPlanetLoad(nextSeed, worldAge);
-    };
     uiCb.onBuildWorld = [&](uint64_t nextSeed, double nextAge) {
         startPlanetLoad(nextSeed == 0 ? 1 : nextSeed, nextAge);
     };
@@ -301,9 +294,6 @@ int main(int argc, char** argv) {
     uiCb.onTimeJump = [&](double sec) { input.queuedTimeJump += sec; };
     uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
     uiCb.onToggleMute = [&] { audio.setMuted(!audio.isMuted()); };
-    uiCb.onToggleInspect = [&] { input.showInspect = !input.showInspect; };
-    uiCb.onTogglePlain = [&] { input.plainShading = !input.plainShading; };
-    uiCb.onTogglePerf = [&] { input.showPerf = !input.showPerf; };
     uiCb.onQuit = [&] { input.quitRequested = true; };
     uiCb.onSetGlobeLens = [&](int lens) { input.globeView.lens = std::clamp(lens, 0, 7); };
     uiCb.onToggleGlobePlates = [&] { input.globeView.showPlates = !input.globeView.showPlates; };
@@ -349,6 +339,7 @@ int main(int argc, char** argv) {
     const bool benchmarkPausedSeek = bench.enabled() && jumpHours > 0.0 && startTimeRate <= 0.001;
 
     int exitCode = 0;
+    bool textInputActive = false;
     while (!input.quitRequested) {
         const auto frameStart = std::chrono::steady_clock::now();
         SDL_Event ev;
@@ -363,6 +354,12 @@ int main(int argc, char** argv) {
             if (input.menuOpen || input.globeOpen || !simThread.active()) {
                 ui.handleEvent(ev, pixelScale);
             }
+        }
+        const bool wantTextInput = input.menuOpen && !smokeExit;
+        if (wantTextInput != textInputActive) {
+            textInputActive = wantTextInput;
+            if (textInputActive) SDL_StartTextInput(window);
+            else SDL_StopTextInput(window);
         }
 
         if (!simThread.active()) {
@@ -452,7 +449,6 @@ int main(int argc, char** argv) {
         const derivean::Inspection* inspPtr = (step && step->inspection) ? &(*step->inspection) : nullptr;
 
         derivean::render::RenderOptions rOpts{};
-        rOpts.plain = input.plainShading;
         rOpts.globeMode = input.globeOpen;
         rOpts.globeView = input.globeView;
         rOpts.flashlight = input.flashlight;

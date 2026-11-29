@@ -149,6 +149,32 @@
             </div>
         </div>
 
+        <div id="globe-time-card" class="globe-card">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">TIME &amp; SEASON</span>
+                <span id="globe-time-rate" class="badge">1x</span>
+            </div>
+            <div class="globe-toggle-row">
+                <button id="btn-rate-0" class="chip">Pause</button>
+                <button id="btn-rate-1" class="chip active">1x</button>
+                <button id="btn-rate-60" class="chip">60x</button>
+                <button id="btn-rate-600" class="chip">600x</button>
+                <button id="btn-rate-3600" class="chip">3600x</button>
+            </div>
+            <div class="globe-toggle-row">
+                <button id="btn-jump-1h" class="chip">+1h</button>
+                <button id="btn-jump-6h" class="chip">+6h</button>
+                <button id="btn-jump-day" class="chip">+1d</button>
+                <button id="btn-jump-month" class="chip">+30d</button>
+            </div>
+            <div class="globe-toggle-row">
+                <button id="btn-season-spring" class="chip">Spring</button>
+                <button id="btn-season-summer" class="chip">Summer</button>
+                <button id="btn-season-autumn" class="chip">Autumn</button>
+                <button id="btn-season-winter" class="chip">Winter</button>
+            </div>
+        </div>
+
         <div id="globe-weather-card" class="globe-card">
             <div class="globe-head">
                 <span class="section-label" style="margin-top: 0;">WEATHER OVERVIEW</span>
@@ -201,59 +227,37 @@
 
     <div id="menu-overlay" class="hidden">
         <div class="card menu-card">
-            <div class="brand">DeRivean</div>
-            <div id="menu-world-info" class="subtitle mono">Seed 42 · 4.60 Gyr · Native SDL_GPU + Slang + RmlUi</div>
-
-            <div class="btn-row">
-                <button id="btn-resume" class="primary">Resume Game (Esc)</button>
-                <button id="btn-new-world">New Random Planet</button>
+            <div class="menu-header">
+                <div class="brand">DeRivean</div>
+                <div id="menu-world-info" class="subtitle mono">Seed 42 · 4.6 Gyr</div>
             </div>
 
-            <div class="section-label">Geological Epoch &amp; Seed</div>
-            <div id="menu-staged-world" class="label mono">Selected: Seed 42 · Present Earth (4.6 Gyr)</div>
-            <div class="btn-row">
-                <button id="btn-epoch-0" class="chip">5 Myr Hadean</button>
-                <button id="btn-epoch-1" class="chip">80 Myr Early Sea</button>
-                <button id="btn-epoch-2" class="chip">1.5 Gyr Archean</button>
-                <button id="btn-epoch-3" class="chip">3.0 Gyr Proter.</button>
-                <button id="btn-epoch-4" class="chip active">4.6 Gyr Present</button>
-            </div>
-            <div class="btn-row">
-                <button id="btn-seed-prev">Seed -1</button>
-                <button id="btn-seed-next">Seed +1</button>
-                <button id="btn-seed-42">Seed 42</button>
-                <button id="btn-seed-rand">Random Seed</button>
-                <button id="btn-evolve-world" class="primary">Evolve World</button>
+            <button id="btn-resume" class="primary full-btn">Resume (Esc)</button>
+
+            <div class="menu-divider"></div>
+
+            <div class="field-group">
+                <div class="field-row">
+                    <span class="field-label">Seed</span>
+                    <div class="field-control">
+                        <input id="input-seed" type="text" class="text-input mono" value="42"/>
+                        <button id="btn-seed-rand" class="chip">Rnd</button>
+                    </div>
+                </div>
+                <div class="field-row">
+                    <span class="field-label">Age</span>
+                    <div class="field-control">
+                        <input id="input-age" type="text" class="text-input mono" value="4.6 Gyr"/>
+                    </div>
+                </div>
+                <button id="btn-generate-world" class="primary full-btn">Generate</button>
             </div>
 
-            <div class="section-label">Solar Time &amp; Season Jump</div>
-            <div class="btn-row">
-                <button id="btn-jump-1h">+1h</button>
-                <button id="btn-jump-6h">+6h</button>
-                <button id="btn-jump-day">+1d</button>
-                <button id="btn-jump-month">+30d</button>
-                <button id="btn-season-spring" class="chip">Spring</button>
-                <button id="btn-season-summer" class="chip">Summer</button>
-                <button id="btn-season-autumn" class="chip">Autumn</button>
-                <button id="btn-season-winter" class="chip">Winter</button>
-            </div>
+            <div class="menu-divider"></div>
 
-            <div class="section-label">Time Flow Rate</div>
-            <div class="btn-row">
-                <button id="btn-rate-0">Pause</button>
-                <button id="btn-rate-1">1x</button>
-                <button id="btn-rate-60">60x</button>
-                <button id="btn-rate-600">600x</button>
-                <button id="btn-rate-3600">3600x</button>
-            </div>
-
-            <div class="section-label">Visual &amp; System</div>
-            <div class="btn-row">
-                <button id="btn-toggle-audio">Audio: On</button>
-                <button id="btn-toggle-inspect">Field Inspector (I)</button>
-                <button id="btn-toggle-plain">Plain Shading (P)</button>
-                <button id="btn-toggle-perf">Diagnostics (F3)</button>
-                <button id="btn-quit" class="danger">Quit</button>
+            <div class="menu-footer">
+                <button id="btn-toggle-audio" class="footer-btn">Audio: On</button>
+                <button id="btn-quit" class="danger footer-btn">Quit</button>
             </div>
         </div>
     </div>

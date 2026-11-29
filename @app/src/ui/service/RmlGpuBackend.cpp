@@ -45,6 +45,19 @@ bool RmlSdlSystem::LogMessage(Rml::Log::Type type, const Rml::String& message) {
     return true;
 }
 
+void RmlSdlSystem::SetClipboardText(const Rml::String& text) {
+    SDL_SetClipboardText(text.c_str());
+}
+
+void RmlSdlSystem::GetClipboardText(Rml::String& text) {
+    if (char* raw = SDL_GetClipboardText()) {
+        text = raw;
+        SDL_free(raw);
+    } else {
+        text.clear();
+    }
+}
+
 Rml::FileHandle RmlEmbeddedFiles::Open(const Rml::String& path) {
     const std::string key = normalizePath(path);
     const AppResourceView res = getAppResource(key);

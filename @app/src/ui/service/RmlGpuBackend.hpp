@@ -9,11 +9,13 @@
 
 namespace derivean::app {
 
-// RmlUi SystemInterface backed by SDL3 timers & logging.
+// RmlUi SystemInterface backed by SDL3 timers, clipboard & logging.
 class RmlSdlSystem final : public Rml::SystemInterface {
 public:
     double GetElapsedTime() override;
     bool LogMessage(Rml::Log::Type type, const Rml::String& message) override;
+    void SetClipboardText(const Rml::String& text) override;
+    void GetClipboardText(Rml::String& text) override;
 };
 
 // RmlUi FileInterface backed 100% by build-time embedded binary resources (`AppResources`).
