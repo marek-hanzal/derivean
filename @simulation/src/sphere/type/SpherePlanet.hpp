@@ -13,7 +13,9 @@
 
 namespace derivean::sim {
 
-// Closed mass and energy ledger for the self-consistent sphere planet (m³ of solid rock & water).
+inline constexpr double DryWaterLevel = -1e5;
+
+// Solid ledgers use m³ of original rock per lithology. The water ledger uses m³ of liquid equivalent.
 struct SphereLedger {
     double initialFelsic{};     // m³ total finite felsic inventory (crust + sediment + interior)
     double initialBasalt{};     // m³ total finite basalt inventory (crust + interior)
@@ -35,7 +37,8 @@ struct SpherePlanet {
     double time{};                 // yr since planet formation (0 = molten Hadean)
     double pendingYears{};         // yr accumulated during real-time play toward next geological update
     double seaLevel{};             // m above PlanetRadius
-    double surfaceWater{};         // m³ condensed liquid ocean
+    double surfaceWater{};         // m³ condensed liquid geometry inventory (marine and fresh)
+    double freshwaterVolume{};     // m³ of that inventory reserved in standing freshwater
     double surfaceKelvin{1800.0};  // K mean radiating surface temperature
     double salinity{};             // kg/m³ ocean salinity
     std::shared_ptr<const IcoGrid> grid;
@@ -46,7 +49,8 @@ struct SpherePlanet {
     // Conservative finite-volume crust reservoirs per Voronoi cell (m³).
     std::vector<double> felsic;    // m³ buoyant continental crust (0 everywhere at t = 0)
     std::vector<double> basalt;    // m³ dense mafic oceanic crust
-    std::vector<double> sediment;  // m³ weathered & transported cover
+    std::vector<double> sediment;  // m³ of felsic source rock now in transported cover
+    std::vector<double> basaltSediment; // m³ of basaltic source rock now in transported cover
     // Last rasterized tectonic baseline per cell (m³) so subsequent tectonic remappings apply incremental
     // deltas and preserve accumulated fluvial erosion & deposited sediment (DREV-035).
     std::vector<double> tectonicFelsic;
@@ -67,6 +71,7 @@ struct SpherePlanet {
     std::vector<float> elevation;     // m above PlanetRadius
     std::vector<uint8_t> oceanWet;    // 1 = strictly flooded connected ocean cell (no shoreline dilation; DREV-015/041)
     std::vector<float> oceanMask;     // 1.0 = hydrologically ocean-connected (or 1-ring shoreline), 0.0 = landlocked interior
+    std::vector<double> marinePoolLevel; // retained overflow below its sill, excluded from oceanWet
     WetTideMoments tideMoments;       // exact degree-1/2/3 moments of `oceanWet` for O(1) volume-conserving tide mean
     std::vector<Vec3> macroGrad;      // m/m smooth per-vertex tangent-plane elevation gradient (zero triangle seams)
     std::vector<float> crust;         // m total crust thickness (felsic + basalt + sediment) / area
@@ -75,9 +80,8 @@ struct SpherePlanet {
     std::vector<float> geotherm;      // K/m crustal geothermal gradient
     std::vector<float> digFloor;      // m below surface (physical brittle-ductile limit)
     std::vector<float> riverDischarge;// m³/yr persisted Priority-Flood river discharge (DREV-014)
-    std::vector<float> freshwaterLevel;// m above PlanetRadius (-1e5 when dry; lakes & rivers; DREV-014)
-    std::vector<uint8_t> seaOverflowMask;// 1 = cell whose freshwaterLevel was raised by solveSphereSeaLevel sill overflow (DREV-015)
-    std::vector<float> seaOverflowPrev;  // prior freshwaterLevel before sill overflow so re-solves restore pre-existing lakes
+    std::vector<float> freshwaterLevel;// m above PlanetRadius, standing freshwater only
+    std::vector<float> riverLevel;    // m above PlanetRadius, channel stage only
 };
 
 } // namespace derivean::sim

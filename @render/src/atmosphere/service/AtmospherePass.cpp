@@ -1,4 +1,4 @@
-// Cohesive 1:1 volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation (~575 lines).
+// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (~665 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -13,6 +13,15 @@ struct alignas(16) CloudVertUniforms {
 };
 
 struct alignas(16) HalfDepthUniforms {
+    glm::vec4 params{};
+};
+
+struct alignas(16) GtaoUniforms {
+    glm::vec4 lensAndFull{};
+    glm::vec4 halfAndRef{};
+};
+
+struct alignas(16) GtaoBlurUniforms {
     glm::vec4 params{};
 };
 
@@ -49,6 +58,7 @@ struct alignas(16) CloudShadowGenUniforms {
 
 struct alignas(16) FogFragUniforms {
     glm::vec4 eyeWorldAndTime{};
+    glm::vec4 eyeRenderAndRadius{};
     glm::vec4 fogParams{};
     glm::vec4 weatherParams{};
     glm::vec4 camForward{};
@@ -155,6 +165,16 @@ bool AtmospherePass::init(GpuContext& gpu) {
         {"shader/post/Compose.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0},
         {"shader/post/HalfDepth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 1},
         SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
+    gtaoPipeline_ = buildFullscreenPipeline(
+        dev,
+        {"shader/post/Compose.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0},
+        {"shader/post/GtaoSsgi.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 0, 1},
+        gpu.hdrFormat());
+    gtaoBlurPipeline_ = buildFullscreenPipeline(
+        dev,
+        {"shader/post/Compose.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0},
+        {"shader/post/GtaoBlur.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 0, 1},
+        gpu.hdrFormat());
     cloudPipeline_ = buildFullscreenPipeline(
         dev,
         {"shader/clouds/Clouds.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1},
@@ -173,9 +193,10 @@ bool AtmospherePass::init(GpuContext& gpu) {
     fogPipeline_ = buildFullscreenPipeline(
         dev,
         {"shader/post/Fog.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1},
-        {"shader/post/Fog.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 2},
+        {"shader/post/Fog.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 7, 0, 0, 3},
         gpu.hdrFormat());
-    if (!halfDepthPipeline_ || !cloudPipeline_ || !cloudResolvePipeline_ || !cloudShadowPipeline_ || !fogPipeline_) {
+    if (!halfDepthPipeline_ || !gtaoPipeline_ || !gtaoBlurPipeline_ || !cloudPipeline_ ||
+        !cloudResolvePipeline_ || !cloudShadowPipeline_ || !fogPipeline_) {
         return false;
     }
 
@@ -231,6 +252,8 @@ void AtmospherePass::destroy(SDL_GPUDevice* device) {
         if (p) { SDL_ReleaseGPUGraphicsPipeline(device, p); p = nullptr; }
     };
     rel(halfDepthPipeline_);
+    rel(gtaoPipeline_);
+    rel(gtaoBlurPipeline_);
     rel(cloudPipeline_);
     rel(cloudResolvePipeline_);
     rel(cloudShadowPipeline_);
@@ -262,6 +285,7 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
     }
     field_.apply(frame, nowMs);
     cloudsActive_ = field_.update(gpu.device(), cam.renderOrigin, frame.eye, nowMs, currentSky_, overhead_);
+    field_.fillSnowUniforms(cam.renderOrigin, frame.sphere.seaLevel, ioShadow.snowPlace, ioShadow.snowGrid);
 
     if (frame.sphere.recentered || frame.timeJumped) {
         cloudFrames_ = 0;
@@ -269,16 +293,31 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
     }
 
     const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
-    const bool lit = cloudsActive_ && (sunDir.y > 0.015f) && (sky.sunDirAndEclipse.w < 0.98f) && (sky.sunDiscAndPlain.w < 0.5f);
-    if (!lit) {
+    const glm::vec3 moonDir(sky.moonDirAndIllum.x, sky.moonDirAndIllum.y, sky.moonDirAndIllum.z);
+    const float fallbackCov = float(std::clamp(frame.weather.cloudCover, 0.0, 1.0));
+    const float sunCloudTrans = (sunDir.y > -0.02f)
+        ? field_.slantTransmittance(frame.eye, sunDir, fallbackCov) : 0.0f;
+    const float moonCloudTrans = (moonDir.y > 0.0f)
+        ? field_.slantTransmittance(frame.eye, moonDir, fallbackCov) : 0.0f;
+    const float auroraCloudTrans = field_.slantTransmittance(frame.eye, glm::vec3(0.0f, 1.0f, 0.0f), fallbackCov);
+    const float overheadCov = cloudsActive_ ? std::clamp(overhead_.cover, 0.0f, 1.0f) : fallbackCov;
+    ioShadow.cloudBeyond = glm::vec4(sunCloudTrans, moonCloudTrans, auroraCloudTrans, overheadCov);
+
+    // Project 2-cascade cloud shadow maps along Sun by day/sunset, Moon on moonlit nights, or zenith on moonless aurora nights!
+    const bool sunLit = cloudsActive_ && (sunDir.y > 0.005f) && (sky.sunDirAndEclipse.w < 0.98f)
+        && (sky.sunDiscAndPlain.w < 0.5f);
+    const bool moonLit = !sunLit && cloudsActive_ && (sunDir.y <= -0.02f) && (moonDir.y > 0.015f)
+        && (sky.moonDirAndIllum.w > 0.04f) && (sky.moonSunwardAndUmbra.w < 0.92f) && (sky.sunDiscAndPlain.w < 0.5f);
+    const bool auroraLit = !sunLit && !moonLit && cloudsActive_ && (sunDir.y <= -0.02f)
+        && (sky.auroraParams.w > 0.02f) && (sky.sunDiscAndPlain.w < 0.5f);
+    if (!sunLit && !moonLit && !auroraLit) {
         ioShadow.cloudPlace0 = glm::vec4(0.0f);
         ioShadow.cloudPlace1 = glm::vec4(0.0f);
-        ioShadow.cloudBeyond = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
         for (auto& c : shadowCascades_) c.lastMs = -1e9;
         return;
     }
 
-    ioShadow.cloudBeyond = glm::vec4(1.0f - overhead_.cover * (1.0f - sunThrough(overhead_.opticalDepth)), 0.0f, 0.0f, 0.0f);
+    const glm::vec3 activeLightDir = sunLit ? sunDir : (moonLit ? moonDir : glm::vec3(0.0f, 1.0f, 0.0f));
     const float groundY = float(frame.ground.value_or(frame.sphere.seaLevel));
     const glm::vec4 vortex = makeTornadoVortex(frame, cam, elapsedSec);
 
@@ -291,11 +330,11 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
 
     for (int i = 0; i < CloudShadowCascadeCount; ++i) {
         auto& cas = shadowCascades_[size_t(i)];
-        const float cosAng = std::clamp(glm::dot(glm::normalize(cas.lastSun), glm::normalize(sunDir)), -1.0f, 1.0f);
-        const bool sunMoved = (cas.lastMs > -1e8) && (std::acos(cosAng) > 0.08f);
-        if (cas.lastMs < -1e8 || sunMoved || (nowMs - cas.lastMs >= cas.refreshMs)) {
+        const float cosAng = std::clamp(glm::dot(glm::normalize(cas.lastSun), glm::normalize(activeLightDir)), -1.0f, 1.0f);
+        const bool lightMoved = (cas.lastMs > -1e8) && (std::acos(cosAng) > 0.08f);
+        if (cas.lastMs < -1e8 || lightMoved || (nowMs - cas.lastMs >= cas.refreshMs)) {
             cas.lastMs = nowMs;
-            cas.lastSun = sunDir;
+            cas.lastSun = activeLightDir;
             const double texel = double(cas.span) / double(CloudShadowSize);
             cas.centre = glm::vec3(
                 float(std::round(frame.eye[0] / texel) * texel),
@@ -315,7 +354,7 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
 
             SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
             SDL_BindGPUGraphicsPipeline(pass, cloudShadowPipeline_);
-            CloudShadowGenUniforms gu{currentSky_, place, glm::vec4(sunDir, 0.0f), vortex};
+            CloudShadowGenUniforms gu{currentSky_, place, glm::vec4(activeLightDir, 0.0f), vortex};
             SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
             SDL_BindGPUFragmentSamplers(pass, 0, tex, 4);
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
@@ -334,7 +373,8 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
 
 void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                                            const derivean::Frame& frame, const CameraMatrices& cam,
-                                           const SkyUniforms& sky, float elapsedSec) {
+                                           const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
+                                           float elapsedSec) {
     ++frameIdx_;
     const uint32_t fw = gpu.width();
     const uint32_t fh = gpu.height();
@@ -361,6 +401,47 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         SDL_PushGPUFragmentUniformData(cmd, 0, &hu, sizeof(hu));
         SDL_GPUTextureSamplerBinding dep{gpu.sceneDepth(), gpu.nearestClamp()};
         SDL_BindGPUFragmentSamplers(pass, 0, &dep, 1);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+    }
+
+    // 0b. Half-res GTAO + 1-bounce SSGI + 3x3 cross-bilateral denoise reading shared depthHalf.
+    {
+        const float refLum = std::max(0.2126f * sky.skyAmbientAndSea.x + 0.7152f * sky.skyAmbientAndSea.y + 0.0722f * sky.skyAmbientAndSea.z
+                                    + (0.2126f * sky.sunLightAndExp.x + 0.7152f * sky.sunLightAndExp.y + 0.0722f * sky.sunLightAndExp.z) * std::max(sky.sunDirAndEclipse.y, 0.0f) * 0.4f,
+                                      0.012f);
+        SDL_GPUColorTargetInfo target{};
+        target.texture = gpu.aoRaw();
+        target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, gtaoPipeline_);
+        GtaoUniforms gu{};
+        gu.lensAndFull = glm::vec4(cam.tanHalfFovY * cam.aspect, cam.tanHalfFovY, float(gpu.width()), float(gpu.height()));
+        gu.halfAndRef = glm::vec4(float(hw), float(hh), refLum, 1e6f);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
+        SDL_GPUTextureSamplerBinding tex[2] = {
+            {gpu.depthHalf(), gpu.nearestClamp()},
+            {gpu.hdrColor(), gpu.linearClamp()},
+        };
+        SDL_BindGPUFragmentSamplers(pass, 0, tex, 2);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+    }
+    {
+        SDL_GPUColorTargetInfo target{};
+        target.texture = gpu.aoBlur();
+        target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, gtaoBlurPipeline_);
+        GtaoBlurUniforms bu{glm::vec4(float(hw), float(hh), 1e6f, 0.0f)};
+        SDL_PushGPUFragmentUniformData(cmd, 0, &bu, sizeof(bu));
+        SDL_GPUTextureSamplerBinding tex[2] = {
+            {gpu.aoRaw(), gpu.linearClamp()},
+            {gpu.depthHalf(), gpu.nearestClamp()},
+        };
+        SDL_BindGPUFragmentSamplers(pass, 0, tex, 2);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     }
@@ -525,6 +606,7 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
 
         FogFragUniforms ff{};
         ff.eyeWorldAndTime = glm::vec4(float(frame.eye[0]), float(frame.eye[1]), float(frame.eye[2]), elapsedSec);
+        ff.eyeRenderAndRadius = glm::vec4(cam.eyeRender, float(frame.sphere.radius));
         ff.fogParams = glm::vec4(fogDensity, 55.0f + rainNorm * 65.0f, baseH, cam.nearPlane);
         ff.weatherParams = glm::vec4(rainNorm, hum, float(frame.weather.windX), float(frame.weather.windZ));
         ff.camForward = glm::vec4(cam.forward, 0.0f);
@@ -533,12 +615,19 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         SDL_PushGPUVertexUniformData(cmd, 0, &fv, sizeof(fv));
         SDL_PushGPUFragmentUniformData(cmd, 0, &ff, sizeof(ff));
         SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
+        SDL_PushGPUFragmentUniformData(cmd, 2, &shadowUniforms, sizeof(shadowUniforms));
 
-        // Bind shared half-res linear depth so Fog march and Compose bilateral upsample agree on every texel (DREV-042).
-        SDL_GPUTextureSamplerBinding tex[1] = {
+        // Bind shared half-res linear depth + terrain/cloud shadows (DREV-042).
+        SDL_GPUTextureSamplerBinding tex[7] = {
             {gpu.depthHalf(), gpu.nearestClamp()},
+            {gpu.shadowMap(0), gpu.nearestClamp()},
+            {gpu.shadowMap(1), gpu.nearestClamp()},
+            {gpu.shadowMap(2), gpu.nearestClamp()},
+            {gpu.shadowMap(3), gpu.nearestClamp()},
+            {gpu.cloudShadowMap(0), gpu.linearClamp()},
+            {gpu.cloudShadowMap(1), gpu.linearClamp()},
         };
-        SDL_BindGPUFragmentSamplers(pass, 0, tex, 1);
+        SDL_BindGPUFragmentSamplers(pass, 0, tex, 7);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     }

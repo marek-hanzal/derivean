@@ -2,6 +2,7 @@
 
 #include "game/type/Frame.hpp"
 #include "input/type/InputState.hpp"
+#include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
 
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -22,9 +24,15 @@ struct UiCallbacks {
     std::function<void()> onNewWorld;
     std::function<void(double)> onTimeJump;
     std::function<void(double)> onSetTimeRate;
+    std::function<void()> onToggleMute;
     std::function<void()> onTogglePlain;
     std::function<void()> onTogglePerf;
     std::function<void()> onQuit;
+    std::function<void(int)> onSetGlobeLens;
+    std::function<void()> onToggleGlobePlates;
+    std::function<void()> onToggleGlobeGrid;
+    std::function<void()> onToggleGlobeUnlit;
+    std::function<void()> onGlobeCentre;
 };
 
 // Manages the embedded RmlUi HUD, loading overlay, F3 diagnostics, and Pause/World/Clock menu.
@@ -35,8 +43,10 @@ public:
     void destroy();
 
     void handleEvent(const SDL_Event& ev, float pixelScale);
-    void update(const derivean::Frame* frame, const InputState& input,
+    void update(const derivean::Frame* frame, const derivean::sim::SphereWorld* sphereWorld,
+                const InputState& input,
                 const derivean::render::RenderDiagnostics& diag,
+                const derivean::audio::AudioStats& audio,
                 uint64_t worldSeed, float fps, float frameMs,
                 uint32_t pxW, uint32_t pxH, float pixelScale);
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);
@@ -63,6 +73,7 @@ private:
     std::vector<std::unique_ptr<ClickListener>> listeners_;
     std::unordered_map<std::string, std::string> textCache_;
     std::unordered_map<std::string, bool> visCache_;
+    std::optional<derivean::GlobalWeatherMap> cachedWeather_;
     UiCallbacks callbacks_{};
 
     uint32_t lastW_{};

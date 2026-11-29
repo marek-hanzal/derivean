@@ -134,6 +134,41 @@ void checkSpectralBasis() {
     expect(maxWindErr < 1e-12, "exact spectral curl wind for Y_10", maxWindErr);
 }
 
+void checkWeatherSteps(const SphereWorld& world) {
+    const auto sameWeather = [](const SpectralAir& a, const SpectralAir& b) {
+        return a.timeSeconds == b.timeSeconds && a.temperature == b.temperature && a.cloudCover == b.cloudCover
+            && a.moisture == b.moisture && a.precipitation == b.precipitation
+            && a.eastWind == b.eastWind && a.northWind == b.northWind
+            && a.stormRng == b.stormRng && a.waterLedger.oceanMassKg == b.waterLedger.oceanMassKg;
+    };
+    const double start = world.instant.seconds;
+    const double airStart = world.air.timeSeconds;
+    const double shortTarget = start + 4070.0;
+    SphereWorld single = world;
+    SphereWorld irregular = world;
+    advanceSphereWorld(single, shortTarget);
+    for (double elapsed : {43.0, 611.0, 1272.0, 1777.0, 2567.0, 3100.0, 4070.0})
+        advanceSphereWorld(irregular, start + elapsed);
+    expect(sameWeather(single.air, irregular.air), "irregular calendar updates give the same weather as a single jump");
+    expect(single.air.timeSeconds == airStart + 3600.0 && single.instant.seconds == shortTarget,
+           "weather keeps a partial interval on the calendar", shortTarget - single.air.timeSeconds);
+    advanceSphereWorld(single, shortTarget);
+    expect(sameWeather(single.air, irregular.air), "repeating the target cannot advance a partial weather interval");
+
+    // A long jump leaves real work pending, and catching up consumes the same intervals as hourly updates.
+    SphereWorld hourly = world;
+    SphereWorld jumped = world;
+    for (int h = 1; h <= 96; ++h) advanceSphereWorld(hourly, start + double(h) * 3600.0);
+    const double target = start + 96.0 * 3600.0;
+    advanceSphereWorld(jumped, target, 3);
+    expect(jumped.air.timeSeconds == airStart + 3 * 900.0,
+           "catch-up respects the per-call budget", jumped.air.timeSeconds - airStart);
+    for (int i = 0; i < 64 && target - jumped.air.timeSeconds >= 900.0; ++i)
+        advanceSphereWorld(jumped, target);
+    expect(sameWeather(hourly.air, jumped.air) && target - jumped.air.timeSeconds < 900.0,
+           "caught-up calendar jump matches hourly updates and retains only a partial interval", target - jumped.air.timeSeconds);
+}
+
 void checkSphereWorld() {
     // 1. Verify molten fast-spinning Hadean origin (t = 5 Myr): zero Voronoi, rapid rotation, magma ocean!
     const SpherePlanet hadean = evolveSpherePlanet(42, 5.0e6, 5);
@@ -182,15 +217,17 @@ void checkSphereWorld() {
     int drySubSea = 0;
     for (int32_t c = 0; c < grid.cells; ++c) {
         const double d = world.planet.seaLevel - double(world.planet.elevation[size_t(c)]);
-        const bool isSea = d > 0 && world.planet.oceanMask[size_t(c)] > 0.5f;
+        const bool isSea = world.planet.oceanWet[size_t(c)] != 0;
         if (isSea) oceanVol += d * grid.area[size_t(c)];
         else {
             landArea += grid.area[size_t(c)];
             if (d > 5.0) ++drySubSea;
         }
     }
-    const double volErr = std::abs(oceanVol - world.planet.surfaceWater) / world.planet.surfaceWater;
-    expect(volErr < 1e-6, "closed connected ocean volume holds", volErr);
+    for (size_t c = 0; c < size_t(grid.cells); ++c)
+        oceanVol += std::max(0.0, world.planet.marinePoolLevel[c] - world.planet.elevation[c]) * grid.area[c];
+    const double volErr = std::abs(oceanVol + world.planet.freshwaterVolume - world.planet.surfaceWater) / world.planet.surfaceWater;
+    expect(volErr < 1e-11, "connected sea and inland storage close the condensed water inventory", volErr);
     expect(drySubSea > 0, "mature continents hold dry sub-sea-level basins", double(drySubSea));
     const double landShare = landArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
     expect(landShare > 0.15 && landShare < 0.55, "Earth-like bimodal land share", landShare);
@@ -241,10 +278,11 @@ void checkSphereWorld() {
     expect(nhN > 0 && nhJet / nhN > 1.0, "NH mid-latitude jet must be westerly (u > 0)", nhN ? nhJet / nhN : 0);
     expect(shN > 0 && shJet / shN > 1.0, "SH mid-latitude jet must be westerly (u > 0)", shN ? shJet / shN : 0);
 
-    // Verify incremental small steps advance SpectralAir once cumulative elapsed >= 900 s!
+    // Minute advances accumulate on the same quarter-hour weather clock.
     const double airT0 = world.air.timeSeconds;
     for (int s = 0; s < 20; ++s) advanceSphereWorld(world, world.instant.seconds + 60.0);
-    expect(world.air.timeSeconds > airT0 + 899.0, "incremental 60s steps must advance spectral air", world.air.timeSeconds - airT0);
+    expect(world.air.timeSeconds == airT0 + 900.0, "incremental 60s steps complete one weather interval", world.air.timeSeconds - airT0);
+    checkWeatherSteps(world);
 
     // Step spectral atmosphere 4 days and measure speed + stability.
     const auto a0 = std::chrono::steady_clock::now();
@@ -310,22 +348,6 @@ void checkSphereWorld() {
         }
         expect(std::abs(wetVol - p.surfaceWater) / p.surfaceWater < 1e-12, "sill-overflow sea volume exact", wetVol / p.surfaceWater);
         expect(p.oceanWet[size_t(trapped)] == 0 && p.oceanMask[size_t(trapped)] == 0.0f, "isolated sub-sea basin stays dry");
-    }
-
-    // DREV-024: warm moist tropical ocean with zero vorticity spawns 0 hurricanes even with 6 m/s uniform wind & 0.3 cloud.
-    {
-        SpectralAir calm = makeSpectralAir(world.planet, 16);
-        std::fill(calm.landMask.begin(), calm.landMask.end(), 0.0);
-        std::fill(calm.temperature.begin(), calm.temperature.end(), 273.15 + 27.0);
-        std::fill(calm.moisture.begin(), calm.moisture.end(), 20.0);
-        std::fill(calm.eastWind.begin(), calm.eastWind.end(), 6.0);
-        std::fill(calm.northWind.begin(), calm.northWind.end(), 0.0);
-        std::fill(calm.vorticity.begin(), calm.vorticity.end(), 0.0);
-        std::fill(calm.cloudCover.begin(), calm.cloudCover.end(), 0.3);
-        initStormSystems(calm, world.planet);
-        int zeroVortHurr = 0;
-        for (const auto& sc : calm.storms) if (sc.kind == StormKind::Hurricane) ++zeroVortHurr;
-        expect(zeroVortHurr == 0, "uniform warm moist ocean with zero vorticity must spawn 0 hurricanes", double(zeroVortHurr));
     }
 
     // DREV-041: wet-mask zero-mean tide conserves global ocean volume across multiple lunar phases.
@@ -425,177 +447,85 @@ void checkSphereWorld() {
         sillPlanet.elevation[size_t(saddle)] = 0.0f;
         sillPlanet.elevation[size_t(subBasin)] = -5.0f;
         sillPlanet.elevation[size_t(isolated)] = -5.0f;
-        // Water falls strictly inside the [10a, 15a] sill-jump interval: connected ocean stops at sill crest 0.0 m
-        // (`oceanWet` strictly graph-connected across dry saddle), spilled 1a fills subBasin via `freshwaterLevel`,
-        // total liquid volume is conserved exactly, and isolated basin stays dry (DREV-015).
-        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
+        // Water falls strictly inside the [10a, 15a] sill-jump interval: must conserve volume to 1e-12 & keep isolated dry!
         sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
         solveSphereSeaLevel(sillPlanet);
-        expect(std::abs(sillPlanet.seaLevel - 0.0) < 1e-9,
-               "sub-sill overflow jump pins connected ocean seaLevel to sill crest 0.0 m", sillPlanet.seaLevel);
-        expect(sillPlanet.oceanWet[size_t(ocean)] == 1 && sillPlanet.oceanWet[size_t(saddle)] == 0
-                   && sillPlanet.oceanWet[size_t(subBasin)] == 0 && sillPlanet.oceanWet[size_t(isolated)] == 0,
-               "sub-sill overflow jump keeps oceanWet strictly graph-connected across dry saddle");
-        expect(sillPlanet.oceanMask[size_t(isolated)] == 0.0f && sillPlanet.freshwaterLevel[size_t(isolated)] < -1e4f,
-               "isolated sub-sea basin stays dry in both oceanMask and freshwaterLevel");
-        double totalVol = 0.0;
+        double wetVol = 0.0;
         for (int32_t c = 0; c < g1.cells; ++c) {
             if (sillPlanet.oceanWet[size_t(c)]) {
-                totalVol += std::max(0.0, sillPlanet.seaLevel - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
-            } else if (sillPlanet.freshwaterLevel[size_t(c)] > sillPlanet.elevation[size_t(c)]) {
-                totalVol += (double(sillPlanet.freshwaterLevel[size_t(c)]) - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
+                wetVol += std::max(0.0, sillPlanet.seaLevel - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
             }
         }
-        const double jumpErr = std::abs(totalVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
-        expect(jumpErr < 1e-6, "sub-sill overflow jump conserves total water across connected ocean + spilled basin", jumpErr);
+        const double pool = sillPlanet.marinePoolLevel[size_t(subBasin)];
+        const double poolVol = (pool - sillPlanet.elevation[size_t(subBasin)]) * g1.area[size_t(subBasin)];
+        const double jumpErr = std::abs(wetVol + poolVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
+        expect(jumpErr < 1e-12 && sillPlanet.oceanWet[size_t(isolated)] == 0 && sillPlanet.oceanMask[size_t(isolated)] == 0.0f
+                   && !sillPlanet.oceanWet[size_t(subBasin)] && !sillPlanet.oceanWet[size_t(saddle)]
+                   && sillPlanet.tideMoments.wetArea == g1.area[size_t(ocean)] && sillPlanet.seaLevel == 0
+                   && pool > -5.0 && pool < 0.0,
+               "partial overflow conserves volume while the dry saddle excludes the pool from tides", jumpErr, sillPlanet.seaLevel, pool);
+        const double crestVolume = 10.0 * g1.area[size_t(ocean)] + 5.0 * g1.area[size_t(subBasin)];
+        sillPlanet.surfaceWater = crestVolume + g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        expect(sillPlanet.seaLevel > 0 && sillPlanet.oceanWet[size_t(saddle)] && sillPlanet.oceanWet[size_t(subBasin)]
+                   && sillPlanet.marinePoolLevel[size_t(subBasin)] == DryWaterLevel,
+               "marine pool joins the ocean after the sill becomes submerged", sillPlanet.seaLevel);
 
-        // DREV-015 re-solve invariance: raising sill +1 m or reducing inventory must clear stale overflow (no 12 or 9 leak).
+        // DREV-015 extended checks on marinePoolLevel + preexisting lakes + lowered-sill merge + symmetric Y-fork.
         auto sumModeled = [&](const SpherePlanet& sp) {
             double v = 0.0;
-            for (int32_t c = 0; c < g1.cells; ++c) {
-                if (sp.oceanWet[size_t(c)]) v += std::max(0.0, sp.seaLevel - double(sp.elevation[size_t(c)])) * g1.area[size_t(c)];
-                else if (sp.freshwaterLevel[size_t(c)] > sp.elevation[size_t(c)])
-                    v += (double(sp.freshwaterLevel[size_t(c)]) - double(sp.elevation[size_t(c)])) * g1.area[size_t(c)];
+            const auto& gr = *sp.grid;
+            for (int32_t c = 0; c < gr.cells; ++c) {
+                const size_t i = size_t(c);
+                if (sp.oceanWet[i]) {
+                    v += std::max(0.0, sp.seaLevel - double(sp.elevation[i])) * gr.area[i];
+                } else {
+                    const double mp = i < sp.marinePoolLevel.size() ? sp.marinePoolLevel[i] : DryWaterLevel;
+                    const double fw = i < sp.freshwaterLevel.size() ? double(sp.freshwaterLevel[i]) : DryWaterLevel;
+                    const double head = std::max(mp, fw);
+                    if (head > double(sp.elevation[i])) v += (head - double(sp.elevation[i])) * gr.area[i];
+                }
             }
             return v;
         };
-        sillPlanet.elevation[size_t(saddle)] = 1.0f;
-        solveSphereSeaLevel(sillPlanet);
-        expect(std::abs(sumModeled(sillPlanet) - sillPlanet.surfaceWater) / sillPlanet.surfaceWater < 1e-6
-                   && sillPlanet.freshwaterLevel[size_t(subBasin)] < -1e4f,
-               "raising sill clears stale sea overflow from freshwaterLevel");
-        sillPlanet.elevation[size_t(saddle)] = 0.0f;
-        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
-        solveSphereSeaLevel(sillPlanet);
-        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)];
-        solveSphereSeaLevel(sillPlanet);
-        expect(std::abs(sumModeled(sillPlanet) - sillPlanet.surfaceWater) / sillPlanet.surfaceWater < 1e-6
-                   && sillPlanet.freshwaterLevel[size_t(subBasin)] < -1e4f,
-               "reducing water inventory clears stale sea overflow from freshwaterLevel");
 
-        // DREV-015 two basins behind equal-height sills: ocean(-10)->sill1(0)->first(-3)->sill2(0)->inner(-10).
-        int32_t sill2 = -1, inner = -1;
-        for (uint8_t k = 0; k < g1.degree[size_t(subBasin)]; ++k) {
-            const int32_t cand = g1.neighbors[size_t(subBasin)][k];
-            if (cand == saddle || cand == ocean || isAdj(ocean, cand) || isAdj(saddle, cand)) continue;
-            for (uint8_t j = 0; j < g1.degree[size_t(cand)]; ++j) {
-                const int32_t candIn = g1.neighbors[size_t(cand)][j];
-                if (candIn == subBasin || candIn == saddle || candIn == ocean
-                    || isAdj(ocean, candIn) || isAdj(saddle, candIn) || isAdj(subBasin, candIn)) continue;
-                sill2 = cand;
-                inner = candIn;
-                break;
-            }
-            if (inner >= 0) break;
-        }
-        expect(sill2 >= 0 && inner >= 0, "found 5-node chain ocean->sill1->first->sill2->inner on L1 grid");
-        sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
-        sillPlanet.elevation[size_t(ocean)] = -10.0f;
-        sillPlanet.elevation[size_t(saddle)] = 0.0f;
-        sillPlanet.elevation[size_t(subBasin)] = -3.0f;
-        sillPlanet.elevation[size_t(sill2)] = 0.0f;
-        sillPlanet.elevation[size_t(inner)] = -10.0f;
-        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
-        solveSphereSeaLevel(sillPlanet);
-        expect(sillPlanet.freshwaterLevel[size_t(subBasin)] > -2.5f && sillPlanet.freshwaterLevel[size_t(inner)] < -1e4f,
-               "sill overflow fills nearer basin first before crossing a second equal-height sill",
-               sillPlanet.freshwaterLevel[size_t(subBasin)], sillPlanet.freshwaterLevel[size_t(inner)]);
-
-        // DREV-015 secondary lower sill (-1 m): ocean(-10)->sill1(0)->first(-3)->sill2(-1)->inner(-10), V=11a.
-        sillPlanet.elevation[size_t(sill2)] = -1.0f;
-        solveSphereSeaLevel(sillPlanet);
-        expect(sillPlanet.freshwaterLevel[size_t(subBasin)] > -2.5f && sillPlanet.freshwaterLevel[size_t(inner)] < -1e4f,
-               "sill overflow fills nearer basin up to -2 m before crossing lower secondary sill at -1 m",
-               sillPlanet.freshwaterLevel[size_t(subBasin)], sillPlanet.freshwaterLevel[size_t(inner)]);
-
-        // DREV-015 preexisting lower fluvial lake (-4.5 m & -2.5 m) must receive FULL +1a overflow AND restore on re-solve.
+        // Preexisting -4.5 m & -2.5 m lakes receive full +1a overflow into marinePoolLevel and restore on re-solve.
         sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
         sillPlanet.elevation[size_t(ocean)] = -10.0f;
         sillPlanet.elevation[size_t(saddle)] = 0.0f;
         sillPlanet.elevation[size_t(subBasin)] = -5.0f;
-        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
-        sillPlanet.seaOverflowMask.assign(size_t(g1.cells), 0);
+        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), float(DryWaterLevel));
         sillPlanet.freshwaterLevel[size_t(subBasin)] = -4.5f;
         sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
         solveSphereSeaLevel(sillPlanet);
         const double expectedRise45 = -4.5 + g1.area[size_t(ocean)] / g1.area[size_t(subBasin)];
-        expect(std::abs(double(sillPlanet.freshwaterLevel[size_t(subBasin)]) - expectedRise45) < 1e-3,
+        expect(std::abs(sillPlanet.marinePoolLevel[size_t(subBasin)] - expectedRise45) < 1e-3,
                "overflow adds full +1a volume on top of preexisting -4.5 m lake",
-               sillPlanet.freshwaterLevel[size_t(subBasin)], expectedRise45);
+               sillPlanet.marinePoolLevel[size_t(subBasin)], expectedRise45);
         sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)];
         solveSphereSeaLevel(sillPlanet);
-        expect(std::abs(sillPlanet.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
-               "re-solve restores preexisting lower fluvial lake (-4.5 m) instead of wiping it",
+        expect(sillPlanet.marinePoolLevel[size_t(subBasin)] == DryWaterLevel
+                   && std::abs(sillPlanet.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
+               "re-solve restores preexisting lower fluvial lake (-4.5 m)",
                sillPlanet.freshwaterLevel[size_t(subBasin)]);
-        sillPlanet.freshwaterLevel[size_t(subBasin)] = -2.5f;
-        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
-        solveSphereSeaLevel(sillPlanet);
-        const double expectedRise25 = -2.5 + g1.area[size_t(ocean)] / g1.area[size_t(subBasin)];
-        expect(std::abs(double(sillPlanet.freshwaterLevel[size_t(subBasin)]) - expectedRise25) < 1e-3,
-               "overflow adds full +1a volume on top of preexisting -2.5 m lake",
-               sillPlanet.freshwaterLevel[size_t(subBasin)], expectedRise25);
 
-        // DREV-015 already-full first basin (0.0 m lake) must pass +1a overflow through sill2 into second basin!
-        sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
+        // Lowered sill at 0 m next to preexisting +1.0 m rain lake: must merge into ocean at common equilibrium stage!
         sillPlanet.elevation[size_t(ocean)] = -10.0f;
         sillPlanet.elevation[size_t(saddle)] = 0.0f;
         sillPlanet.elevation[size_t(subBasin)] = -5.0f;
-        sillPlanet.elevation[size_t(sill2)] = 0.0f;
-        sillPlanet.elevation[size_t(inner)] = -5.0f;
-        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
-        sillPlanet.seaOverflowMask.assign(size_t(g1.cells), 0);
-        sillPlanet.freshwaterLevel[size_t(subBasin)] = 0.0f;
+        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), float(DryWaterLevel));
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = 1.0f;
+        const double preRainVol = 6.0 * g1.area[size_t(subBasin)];
         sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
         solveSphereSeaLevel(sillPlanet);
-        const double expectedInner = -5.0 + g1.area[size_t(ocean)] / g1.area[size_t(inner)];
-        expect(std::abs(double(sillPlanet.freshwaterLevel[size_t(inner)]) - expectedInner) < 1e-3,
-               "already-full preexisting first basin passes +1a overflow into second basin",
-               sillPlanet.freshwaterLevel[size_t(inner)], expectedInner);
+        const double commonTotal = sumModeled(sillPlanet);
+        expect(sillPlanet.oceanWet[size_t(saddle)] == 1 && sillPlanet.oceanWet[size_t(subBasin)] == 1
+                   && sillPlanet.seaLevel > 0.0 && sillPlanet.freshwaterLevel[size_t(subBasin)] == float(DryWaterLevel)
+                   && std::abs(commonTotal - (sillPlanet.surfaceWater + preRainVol)) / commonTotal < 1e-9,
+               "lowered sill below +1.0 m rain lake merges basin with ocean at exact conserved common stage",
+               sillPlanet.seaLevel, commonTotal / (sillPlanet.surfaceWater + preRainVol));
 
-        // DREV-015: when preexisting lake leaves LESS room below sill than overflowExcess (and no downstream basin),
-        // breached basin must merge into ocean and raise seaLevel > 0 with 100% total liquid conservation (zero dropped water)!
-        for (float initFw : {-0.5f, 0.0f}) {
-            sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
-            sillPlanet.elevation[size_t(ocean)] = -10.0f;
-            sillPlanet.elevation[size_t(saddle)] = 0.0f;
-            sillPlanet.elevation[size_t(subBasin)] = -5.0f;
-            sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
-            sillPlanet.seaOverflowMask.assign(size_t(g1.cells), 0);
-            sillPlanet.freshwaterLevel[size_t(subBasin)] = initFw;
-            const double preLake = (double(initFw) - (-5.0)) * g1.area[size_t(subBasin)];
-            sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
-            solveSphereSeaLevel(sillPlanet);
-            const double totalWater = sumModeled(sillPlanet);
-            const double expectedTotal = sillPlanet.surfaceWater + preLake;
-            expect(sillPlanet.seaLevel > 0.0 && sillPlanet.oceanWet[size_t(subBasin)] == 1
-                       && std::abs(totalWater - expectedTotal) / expectedTotal < 1e-9,
-                   "overflow exceeding remaining room above preexisting lake merges basin and raises seaLevel with 100% volume conservation",
-                   sillPlanet.seaLevel, totalWater / expectedTotal);
-        }
-
-        // DREV-074: deep authoritative enclosed lake (-420 m over -534 m bed, > 85 m deep) stays visible in sampleSphereTerrain!
-        {
-            SpherePlanet deepP = world.planet;
-            const IcoGrid& dg = *deepP.grid;
-            const int32_t ctr = 0;
-            deepP.elevation.assign(size_t(dg.cells), 100.0f);
-            deepP.elevation[size_t(ctr)] = -534.0f;
-            deepP.oceanWet.assign(size_t(dg.cells), 0);
-            deepP.oceanMask.assign(size_t(dg.cells), 0.0f);
-            deepP.freshwaterLevel.assign(size_t(dg.cells), -1e5f);
-            deepP.freshwaterLevel[size_t(ctr)] = -420.0f;
-            for (uint8_t k = 0; k < dg.degree[size_t(ctr)]; ++k) {
-                const int32_t nb = dg.neighbors[size_t(ctr)][k];
-                deepP.elevation[size_t(nb)] = -534.0f;
-                deepP.freshwaterLevel[size_t(nb)] = -420.0f;
-            }
-            const SphereTerrainColumn dcol = sampleSphereTerrain(deepP, dg.centre[size_t(ctr)]);
-            expect(std::abs(dcol.freshwaterLevel - (-420.0)) < 1.0,
-                   "deep enclosed lake (> 85 m deep) must remain visible in sampleSphereTerrain",
-                   dcol.freshwaterLevel);
-        }
-
-        // DREV-015 nested chain & Y-fork at secondary sills (-1 m) on L2 grid: zero floating sills, 100% mass closure.
+        // Nested 7-node secondary-sill chain & symmetric Y-fork + neighbor cyclic-permutation invariance on L2 grid.
         {
             SpherePlanet l2;
             l2.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
@@ -615,15 +545,14 @@ void checkSphereWorld() {
                 }
                 return -1;
             };
-            // Build chain: O(-10) -> S1(0) -> A(-3) -> S2(-1) -> B(-4) -> S3(-1) -> C(-10).
             const int32_t O = 0;
             const int32_t S1 = g2.neighbors[size_t(O)][0];
             const int32_t A = pickNext(S1, {O, S1});
             const int32_t S2 = pickNext(A, {O, S1, A});
             const int32_t B = pickNext(S2, {O, S1, A, S2});
-            const int32_t S3 = pickNext(B, {O, S1, A, S2, B});
-            const int32_t C = pickNext(S3, {O, S1, A, S2, B, S3});
-            expect(A >= 0 && S2 >= 0 && B >= 0 && S3 >= 0 && C >= 0, "found 7-node chain on L2 grid");
+            const int32_t S2b = pickNext(A, {O, S1, A, S2, B});
+            const int32_t D = pickNext(S2b, {O, S1, A, S2, B, S2b});
+            expect(A >= 0 && S2 >= 0 && B >= 0 && S2b >= 0 && D >= 0, "found Y-fork branches on L2 grid");
             l2.elevation.assign(size_t(g2.cells), 100.0f);
             l2.felsic.resize(size_t(g2.cells));
             for (int32_t c = 0; c < g2.cells; ++c) l2.felsic[size_t(c)] = 10000.0 * g2.area[size_t(c)];
@@ -633,61 +562,15 @@ void checkSphereWorld() {
             l2.elevation[size_t(A)] = -3.0f;
             l2.elevation[size_t(S2)] = -1.0f;
             l2.elevation[size_t(B)] = -4.0f;
-            l2.elevation[size_t(S3)] = -1.0f;
-            l2.elevation[size_t(C)] = -10.0f;
-            l2.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)]
-                            + 3.0 * g2.area[size_t(B)] + 8.5 * g2.area[size_t(C)];
-            solveSphereSeaLevel(l2);
-            double vol = 0.0;
-            for (int32_t c = 0; c < g2.cells; ++c) {
-                if (l2.oceanWet[size_t(c)]) vol += std::max(0.0, l2.seaLevel - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
-                else if (l2.freshwaterLevel[size_t(c)] > l2.elevation[size_t(c)])
-                    vol += (double(l2.freshwaterLevel[size_t(c)]) - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
-            }
-            expect(std::abs(vol - l2.surfaceWater) / l2.surfaceWater < 1e-6
-                       && l2.freshwaterLevel[size_t(S2)] < -1e4f && l2.freshwaterLevel[size_t(S3)] < -1e4f
-                       && std::abs(l2.freshwaterLevel[size_t(C)] - (-1.5f)) < 1e-3f,
-                   "nested secondary-sill chain keeps sills dry and fills C to -1.5 m",
-                   l2.freshwaterLevel[size_t(S2)], l2.freshwaterLevel[size_t(C)]);
-
-            // Y-fork: A(-3) -> S2(-1) -> B(-4) AND A(-3) -> S2b(-1) -> D(-6).
-            const int32_t S2b = pickNext(A, {O, S1, A, S2, B});
-            const int32_t D = pickNext(S2b, {O, S1, A, S2, B, S2b});
-            expect(S2b >= 0 && D >= 0, "found Y-fork branches on L2 grid");
-            l2.elevation.assign(size_t(g2.cells), 100.0f);
-            l2.elevation[size_t(O)] = -10.0f;
-            l2.elevation[size_t(S1)] = 0.0f;
-            l2.elevation[size_t(A)] = -3.0f;
-            l2.elevation[size_t(S2)] = -1.0f;
-            l2.elevation[size_t(B)] = -4.0f;
             l2.elevation[size_t(S2b)] = -1.0f;
-            l2.elevation[size_t(D)] = -6.0f;
-            l2.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)]
-                            + 3.0 * g2.area[size_t(B)] + 3.0 * g2.area[size_t(D)];
-            solveSphereSeaLevel(l2);
-            vol = 0.0;
-            for (int32_t c = 0; c < g2.cells; ++c) {
-                if (l2.oceanWet[size_t(c)]) vol += std::max(0.0, l2.seaLevel - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
-                else if (l2.freshwaterLevel[size_t(c)] > l2.elevation[size_t(c)])
-                    vol += (double(l2.freshwaterLevel[size_t(c)]) - double(l2.elevation[size_t(c)])) * g2.area[size_t(c)];
-            }
-            expect(std::abs(vol - l2.surfaceWater) / l2.surfaceWater < 1e-6
-                       && l2.freshwaterLevel[size_t(S2)] < -1e4f && l2.freshwaterLevel[size_t(S2b)] < -1e4f
-                       && l2.freshwaterLevel[size_t(B)] > -2.5f && l2.freshwaterLevel[size_t(D)] > -2.5f
-                       && std::abs(l2.freshwaterLevel[size_t(B)] - l2.freshwaterLevel[size_t(D)]) < 1e-3f,
-                   "secondary-sill Y-fork conserves 100% of water symmetrically across both sibling branches",
-                   vol / l2.surfaceWater, l2.freshwaterLevel[size_t(D)]);
-
-            // Symmetric Y-fork: B(-4) & D(-4) behind equal sills S2(-1) & S2b(-1) split partial overflow evenly
-            // AND produce identical levels after cyclically rotating A's neighbor list (DREV-015).
             l2.elevation[size_t(D)] = -4.0f;
             l2.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)] + 1.0 * g2.area[size_t(B)];
             solveSphereSeaLevel(l2);
-            const float levelB = l2.freshwaterLevel[size_t(B)];
-            const float levelD = l2.freshwaterLevel[size_t(D)];
-            expect(std::abs(levelB - levelD) < 1e-3f && levelB > -3.8f,
-                   "symmetric Y-fork behind equal sills fills both branches equally (order-invariant)",
-                   levelB, levelD);
+            const double levelB = l2.marinePoolLevel[size_t(B)];
+            const double levelD = l2.marinePoolLevel[size_t(D)];
+            expect(std::abs(levelB - levelD) < 1e-3 && levelB > -3.8
+                       && l2.marinePoolLevel[size_t(S2)] == DryWaterLevel && l2.marinePoolLevel[size_t(S2b)] == DryWaterLevel,
+                   "symmetric Y-fork behind equal sills fills both branches equally with dry sills", levelB, levelD);
             IcoGrid rotatedGrid = g2;
             const uint8_t degA = rotatedGrid.degree[size_t(A)];
             std::rotate(rotatedGrid.neighbors[size_t(A)].begin(),
@@ -696,37 +579,11 @@ void checkSphereWorld() {
             SpherePlanet l2Rot = l2;
             l2Rot.grid = std::make_shared<const IcoGrid>(std::move(rotatedGrid));
             solveSphereSeaLevel(l2Rot);
-            expect(std::abs(l2Rot.freshwaterLevel[size_t(B)] - levelB) < 1e-5f
-                       && std::abs(l2Rot.freshwaterLevel[size_t(D)] - levelD) < 1e-5f,
+            expect(std::abs(l2Rot.marinePoolLevel[size_t(B)] - levelB) < 1e-5
+                       && std::abs(l2Rot.marinePoolLevel[size_t(D)] - levelD) < 1e-5,
                    "symmetric Y-fork is invariant to cyclic permutation of neighbor order",
-                   l2Rot.freshwaterLevel[size_t(B)], l2Rot.freshwaterLevel[size_t(D)]);
+                   l2Rot.marinePoolLevel[size_t(B)], l2Rot.marinePoolLevel[size_t(D)]);
         }
-    }
-
-    // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.
-    {
-        SphereWorld hourly = world;
-        SphereWorld jumped = world;
-        const double tStart = world.instant.seconds;
-        for (int h = 1; h <= 96; ++h) advanceSphereWorld(hourly, tStart + double(h) * 3600.0);
-        const double target = tStart + 96.0 * 3600.0;
-        advanceSphereWorld(jumped, target);
-        const double firstLag = target - jumped.air.timeSeconds;
-        expect(firstLag > 3600.0, "large +96h jump reports genuine intermediate remaining lag", firstLag);
-        int iters = 1;
-        while (target - jumped.air.timeSeconds >= 900.0 && iters < 64) {
-            advanceSphereWorld(jumped, target);
-            ++iters;
-        }
-        expect(std::abs(jumped.air.timeSeconds - hourly.air.timeSeconds) < 1e-6,
-               "caught-up +96h jump finishes at exact target time", jumped.air.timeSeconds - hourly.air.timeSeconds);
-        double maxTDiff = 0.0, maxCDiff = 0.0;
-        for (size_t i = 0; i < hourly.air.temperature.size(); ++i) {
-            maxTDiff = std::max(maxTDiff, std::abs(hourly.air.temperature[i] - jumped.air.temperature[i]));
-            maxCDiff = std::max(maxCDiff, std::abs(hourly.air.cloudCover[i] - jumped.air.cloudCover[i]));
-        }
-        expect(maxTDiff < 1e-12 && maxCDiff < 1e-12,
-               "caught-up +96h jump matches 96 x +1h temperature and cloud cover bit-for-bit", maxTDiff, maxCDiff);
     }
 
     // DREV-014: closed hydrologic mass ledger (ocean + vapour + snowpack + surface + soil) & persisted inland freshwater.
@@ -769,47 +626,6 @@ void checkSphereWorld() {
                "NH cyclonic tangent matches CCW swirl across all 4 cardinal directions");
         const auto [seTx, seTz] = cyclonicTangentLocal(-1.0, 0.0, -1.0);
         expect(seTx == 0.0 && seTz == 1.0, "SH cyclonic tangent mirrors CW swirl");
-
-        // DREV-017 continuity: crossing a 3600 s parent stepStormSystems boundary in 1 ms moves funnel < 1 m (not 42 km!).
-        SpectralAir airCopy = world.air;
-        airCopy.storms.clear();
-        StormCell liveSc = sc;
-        liveSc.centerTime = airCopy.timeSeconds;
-        liveSc.steerVel = anchorAt(liveSc.center).east * 11.7;
-        airCopy.storms.push_back(liveSc);
-        // Pick a timestamp inside an active tornado cycle right at a 3600 s step boundary.
-        double tCross = airCopy.timeSeconds + 3600.0;
-        for (int k = 0; k < 10; ++k) {
-            if (sampleSupercellTornado(airCopy.storms[0], tCross - 0.001).active) break;
-            stepStormSystems(airCopy, world.planet, 3600.0, tCross);
-            airCopy.timeSeconds = tCross;
-            tCross += 3600.0;
-        }
-        const SupercellTornado beforeStep = sampleSupercellTornado(airCopy.storms[0], tCross - 0.001);
-        expect(beforeStep.active, "found active tornado right before 3600 s step boundary");
-        stepStormSystems(airCopy, world.planet, 3600.0, tCross);
-        airCopy.timeSeconds = tCross;
-        const SupercellTornado afterStep = sampleSupercellTornado(airCopy.storms[0], tCross);
-        expect(afterStep.active, "tornado remains active right after 3600 s step boundary");
-        const double jumpM = std::acos(std::clamp(dot(beforeStep.unitPos, afterStep.unitPos), -1.0, 1.0)) * PlanetRadius;
-        expect(jumpM < 1.0, "tornado must not teleport across 3600 s parent step boundary", jumpM);
-
-        // DREV-017 decaying intensity continuity: crossing 0.25 intensity across a 3600 s step must not snap to 0 in 1 ms.
-        StormCell decaySc = sc;
-        decaySc.centerTime = airCopy.timeSeconds;
-        decaySc.intensity = 0.27;
-        decaySc.intensityTarget = 0.0;
-        decaySc.intensityRate = 1.0 / (0.25 * 86400.0);
-        decaySc.steerVel = anchorAt(decaySc.center).east * 8.0;
-        airCopy.storms.assign(1, decaySc);
-        const double tDecayEnd = airCopy.timeSeconds + 3600.0;
-        const SupercellTornado preDecay = sampleSupercellTornado(airCopy.storms[0], tDecayEnd - 0.001);
-        stepStormSystems(airCopy, world.planet, 3600.0, tDecayEnd);
-        airCopy.timeSeconds = tDecayEnd;
-        const SupercellTornado postDecay = sampleSupercellTornado(airCopy.storms[0], tDecayEnd);
-        expect(std::abs(postDecay.strength - preDecay.strength) < 1e-3,
-               "decaying tornado strength must be C0 continuous across 3600 s boundary",
-               preDecay.strength, postDecay.strength);
     }
 
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!

@@ -19,12 +19,14 @@ struct InputState {
     bool globeDragging{false};
     float globeDragStartX{};
     float globeDragStartY{};
+    float globeMouseX{-1.0f};
+    float globeMouseY{-1.0f};
     bool globeDragged{};
+    bool globeCentreRequested{false};
     derivean::render::GlobeView globeView{};
 
     bool showPerf{false};
     bool plainShading{false};
-    bool zoomToggle{false};
     bool zoomHold{false};
     derivean::render::FlashlightMode flashlight{derivean::render::FlashlightMode::Off};
 
@@ -32,7 +34,6 @@ struct InputState {
     derivean::BrushShape brushShape{derivean::BrushShape::Sphere};
     bool digHolding{false};
     double lastCutTimeSec{-1e9};
-    double lastSpaceDownSec{-1e9};
 
     double timeRate{1.0};
     double queuedTimeJump{0.0};

@@ -32,7 +32,7 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("longitude °", s.longitude * radToDeg);
     record.emplace_back("ground", s.groundHeight);
     record.emplace_back("rock", s.rockHeight);
-    record.emplace_back("water", s.waterDepth > 0 ? s.seaLevel : s.groundHeight - 1.0);
+    record.emplace_back("water", s.waterDepth > 0 ? s.groundHeight + s.waterDepth : s.groundHeight - 1.0);
     record.emplace_back("seaLevel", s.seaLevel);
     record.emplace_back("bedrock", std::string(basementName(s.basement)));
     record.emplace_back("surface", std::string(materialInfo(s.surface).name));

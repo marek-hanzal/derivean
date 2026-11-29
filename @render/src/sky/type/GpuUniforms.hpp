@@ -47,6 +47,8 @@ struct alignas(16) StarVertUniforms {
     glm::vec4 j2000X{};
     glm::vec4 j2000Y{};
     glm::vec4 j2000Z{};
+    std::array<glm::vec4, 7> planetDirMag{}; // xyz = ENU unit dir, w = visual magnitude V (99 = inactive)
+    std::array<glm::vec4, 7> planetColor{};  // rgb = B-V linear color, w = starCount
 };
 
 struct alignas(16) StarGpuData {
@@ -84,7 +86,11 @@ struct alignas(16) ShadowFragUniforms {
     glm::vec4 shadowParams{1.0f / 2048.0f, 0.0018f, 1.0f, 0.0f};
     glm::vec4 cloudPlace0{}; // xy = centreXZ (render space), z = span m (0 = inactive), w = plane Y (render space)
     glm::vec4 cloudPlace1{};
-    glm::vec4 cloudBeyond{1.0f, 0.0f, 0.0f, 0.0f}; // x = fallback transmittance beyond far map
+    glm::vec4 cloudBeyond{1.0f, 1.0f, 1.0f, 0.0f}; // x = sun cloud trans, y = moon cloud trans, z = aurora cloud trans, w = overhead cover
+    glm::vec4 snowPlace{};   // xy = fract offset on snow grid, zw = wrapped floor cell (cx0, cz0)
+    glm::vec4 snowGrid{};    // x = 1/cell, y = cells, z = active [0/1], w = seaLevel in render space
+    glm::vec4 shoreGrid{};   // xy = flow originXZ in render space, z = 1/span (1/m), w = active [0/1]
+    glm::vec4 shoreWave{};   // x = instantaneous seaWaterY in render space (m), y = significantHeight m, z = time s, w = windSpeed m/s
 };
 
 struct alignas(16) PaletteUniforms {
@@ -92,15 +98,46 @@ struct alignas(16) PaletteUniforms {
 };
 
 struct alignas(16) WaveCompGpu {
-    glm::vec4 dirAmpLen{};
-    glm::vec4 spdSteepPh{};
+    glm::vec4 dirAmpK{};     // x = dirX, y = dirZ, z = amplitude m, w = k (2*pi/wavelength)
+    glm::vec4 spdSteepPh{};  // x = speed m/s, y = steepness Q, z = phase rad, w = unused
 };
 
+struct alignas(16) WaveImpulseGpu {
+    glm::vec4 origTimeAmp{}; // xy = originXZ (world), z = startTime s, w = amplitude m
+    glm::vec4 wlSpdDamp{};   // x = wavelength m, y = speed m/s, z = damping 1/m, w = kind
+};
+
+struct alignas(16) WaterVortexGpu {
+    glm::vec4 posRadGamma{}; // xy = worldXZ m, z = coreRadius m, w = signed circulation Gamma (m^2/s)
+    glm::vec4 depSucKind{};  // x = funnelDepth m, y = inward suction m/s, z = kind (0/1/2), w = active
+};
+
+// Exact std140 mirror of `WaterWaves.WaveUniforms` (shared by Water.vert, Water.frag, and Underwater.frag).
 struct alignas(16) WaveUniforms {
-    glm::vec4 meta{};
+    glm::vec4 meta{};        // x = time s, y = tide+surge m, z = windSpeed m/s, w = seaLevel world m
+    glm::vec4 stats{};       // x = significantHeight m, y = dominantPeriod s, z = rainIntensity, w = impulseCount
     glm::vec4 absorption{0.36f, 0.055f, 0.018f, 0.0f};
     glm::vec4 scatter{0.0016f, 0.014f, 0.032f, 0.0f};
+    glm::vec4 origin{};      // xyz = renderOrigin world m, w = eyeDepthCenter m (>0 underwater)
+    glm::vec4 camFwdNear{};  // xyz = camera forward unit dir, w = nearPlane m
+    glm::vec4 screenInv{};   // xy = 1/fullW, 1/fullH, z = fullW, w = fullH
+    glm::vec4 flowGrid{};    // xy = flow originXZ (world m), z = 1/span (1/m), w = vortexCount (0..8)
+    glm::vec4 flowMeta{};    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = unused
     std::array<WaveCompGpu, 6> comps{};
+    std::array<WaveImpulseGpu, 8> impulses{};
+    std::array<WaterVortexGpu, 8> vortices{};
+};
+
+struct alignas(16) UnderwaterUniforms {
+    glm::vec4 camRight{};    // xyz = camera right, w = tanHalfFovX
+    glm::vec4 camUp{};       // xyz = camera up, w = tanHalfFovY
+    glm::vec4 camFwd{};      // xyz = camera forward, w = nearPlane m
+    glm::vec4 eyeWorld{};    // xyz = eye world m, w = aspect
+    glm::vec4 renderOrigin{};// xyz = renderOrigin world m, w = unused
+    glm::vec4 waterMeta{};   // x = flatVoxelWaterY (-1e9 if none), y = eyeDepthCenter m, z = waveTime s, w = waterMode (0/1/2)
+    glm::vec4 blurMeta{};    // x = diveBlur, y = emergeBlur, z = aspect, w = rayGain
+    glm::vec4 shoreInfo{};   // x = bedDepth m, yz = shoreSlope, w = hasShore [0/1]
+    glm::vec4 auroraUnder{}; // rgb = aurora underwater tint, w = strength
 };
 
 struct alignas(16) ComposeUniforms {
@@ -109,7 +146,7 @@ struct alignas(16) ComposeUniforms {
     glm::vec4 sunColorAndSize{};
     glm::vec4 screenSize{};
     glm::vec4 depthParams{}; // x = nearPlane, y = halfW, z = halfH, w = cloudsActive [0/1]
-    std::array<glm::vec4, 6> bleach{};
+    glm::vec4 giParams{};    // x = refLum, y = plain [0/1], z = aoActive [0/1], w = unused
 };
 
 } // namespace derivean::render

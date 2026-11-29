@@ -1,17 +1,6 @@
 import Common;
 import CubeFace;
-
-struct WaveCompGpu {
-    float4 dirAmpLen;  // x = dirX, y = dirZ, z = amplitude m, w = wavelength m
-    float4 spdSteepPh; // x = speed m/s, y = steepness Q, z = phase rad, w = unused
-};
-
-struct WaveUniforms {
-    float4 meta;       // x = time s, y = tideHeight m, z = windSpeed m/s, w = significantHeight m
-    float4 absorption; // rgb = Beer-Lambert k(R,G,B), w = rainIntensity
-    float4 scatter;    // rgb = backscatter albedo, w = unused
-    WaveCompGpu comps[6];
-};
+import WaterWaves;
 
 #ifdef DERIVEAN_DXIL
 [[vk::binding(0, 1)]] ConstantBuffer<CubeUniforms> uCube : register(b0, space1);
@@ -24,11 +13,12 @@ struct WaveUniforms {
 #endif
 
 struct VSOut {
-    float4 pos      : SV_Position;
-    float3 worldPos : TEXCOORD0;
-    float3 normal   : TEXCOORD1;
-    float  foam     : TEXCOORD2;
+    float4 pos        : SV_Position;
+    float3 worldPos   : TEXCOORD0; // render-space displaced vertex position
+    float3 geomNormal : TEXCOORD1; // axis-aligned geometric face normal (+Y for sheets, side for voxel water)
+    float2 baseYDrop  : TEXCOORD2; // x = world baseY (m), y = horizon drop (m)
     nointerpolation uint2 faceZW : TEXCOORD3;
+    float2 baseXZ     : TEXCOORD4; // undisplaced render-space XZ for seamless LOD ring clipping
 };
 
 [shader("vertex")]
@@ -40,9 +30,10 @@ VSOut vsMain(uint vid : SV_VertexID) {
 
     VSOut o;
     o.worldPos = float3(0.0);
-    o.normal = f.normal;
-    o.foam = 0.0;
+    o.geomNormal = f.normal;
+    o.baseYDrop = float2(0.0);
     o.faceZW = raw.zw;
+    o.baseXZ = float2(0.0);
 
     if (!f.held) {
         o.pos = float4(2.0, 2.0, 0.0, 1.0);
@@ -65,43 +56,21 @@ VSOut vsMain(uint vid : SV_VertexID) {
         }
     }
 
-    float3 world = uCube.anchorAndTime.xyz + f.corner * scale;
+    float3 renderBase = uCube.anchorAndTime.xyz + f.corner * scale;
+    float2 worldBaseXZ = renderBase.xz + uWave.origin.xz;
+    float worldBaseY = renderBase.y + uWave.origin.y;
+    float vertRange = length(renderBase - uCube.eyeAndRadius.xyz);
 
-    // Apply authoritative 6-component Gerstner wave spectrum on upward-facing water surfaces near the camera.
-    float dist = length(world.xz - uCube.eyeAndRadius.xz);
-    float waveMask = (f.normal.y > 0.5) ? (1.0 - smoothstep(140.0, 720.0, dist)) : 0.0;
-
-    float3 disp = float3(0.0);
-    float3 nAccum = float3(0.0, 1.0, 0.0);
-    float crest = 0.0;
-    if (waveMask > 0.005) {
-        float2 pWorld = world.xz + uCube.grainAnchor.xz;
-        float t = uWave.meta.x;
-        for (int k = 0; k < 6; ++k) {
-            float amp = uWave.comps[k].dirAmpLen.z * waveMask;
-            if (amp <= 0.001) continue;
-            float2 d = uWave.comps[k].dirAmpLen.xy;
-            float wl = max(uWave.comps[k].dirAmpLen.w, 1.0);
-            float wn = TWO_PI / wl;
-            float ph = wn * dot(d, pWorld) - uWave.comps[k].spdSteepPh.x * wn * t + uWave.comps[k].spdSteepPh.z;
-            float s = sin(ph);
-            float c = cos(ph);
-            float q = clamp(uWave.comps[k].spdSteepPh.y, 0.0, 0.75) / max(wn * amp * 6.0, 1.0);
-            disp.x += q * amp * d.x * c;
-            disp.z += q * amp * d.y * c;
-            disp.y += amp * s;
-            nAccum.x -= d.x * wn * amp * c;
-            nAccum.z -= d.y * wn * amp * c;
-            crest += max(0.0, s) * (amp / max(wl * 0.08, 0.25));
-        }
-        world += disp;
-        world.y += uWave.meta.y * waveMask;
-        o.normal = normalize(nAccum);
-        o.foam = saturate((crest - 0.55) * 1.4) * waveMask;
+    float3 displaced = renderBase;
+    if (f.normal.y > 0.5 && uCube.scaleAndClip.z > 0.5) {
+        float4 disp = evalWaveDisplace(worldBaseXZ, worldBaseY, vertRange, uWave);
+        displaced += disp.xyz;
     }
 
-    float drop = horizonDrop(world, uCube.eyeAndRadius.xyz, uCube.eyeAndRadius.w);
-    o.worldPos = world;
-    o.pos = mul(uCube.viewProj, float4(world.x, world.y - drop, world.z, 1.0));
+    float drop = horizonDrop(displaced, uCube.eyeAndRadius.xyz, uCube.eyeAndRadius.w);
+    o.worldPos = displaced;
+    o.baseYDrop = float2(worldBaseY, drop);
+    o.baseXZ = renderBase.xz;
+    o.pos = mul(uCube.viewProj, float4(displaced.x, displaced.y - drop, displaced.z, 1.0));
     return o;
 }

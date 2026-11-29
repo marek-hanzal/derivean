@@ -224,6 +224,8 @@ void stepSphereMantle(SphereMantle& m,
     }
     toGrid(b, tRe, tIm, m.temp);
     toGrid(b, m.vortRe, m.vortIm, m.vorticity);
+    // Derived divergence and winds describe the end of the step, like the evolved temperatures.
+    updateDeepTimeState(m, timeYears + dtYears, hasOcean);
     refreshMantleVelocity(m);
 }
 

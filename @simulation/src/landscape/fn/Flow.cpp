@@ -5,6 +5,7 @@
 #include "groundwater/fn/Sinking.hpp"
 #include "groundwater/fn/Spill.hpp"
 #include "groundwater/type/Sinking.hpp"
+#include "landscape/fn/Forcing.hpp"
 
 namespace derivean::sim {
 namespace {
@@ -130,7 +131,7 @@ void routeWater(Domain& domain, FlowScratch& scratch) {
         // Open water gives back to the air what the climate can take; a lake in a dry basin passes
         // on only what is left, and none at all once its surface loses as much as it receives.
         if (standing && here > sea + 0.5f) {
-            const float demand = std::clamp(0.25f + 0.035f * domain.warmthNow[size_t(cell)], 0.05f, 1.6f);
+            const float demand = evaporativeDemand(domain.warmthNow[size_t(cell)]);
             domain.discharge[size_t(cell)] = std::max(0.0f, domain.discharge[size_t(cell)] - std::max(0.0f, demand - domain.rain[size_t(cell)]) * area);
         }
         // Soluble rock takes in what its bed or the floor under standing water lets through.

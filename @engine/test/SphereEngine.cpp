@@ -1,4 +1,5 @@
 #include "game/type/Game.hpp"
+#include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "water/type/WaterTransfer.hpp"
@@ -92,6 +93,31 @@ void testSphereBootAndStreaming() {
     const double sunMove = std::hypot(later.sun[0] - sunBefore[0], later.sun[1] - sunBefore[1], later.sun[2] - sunBefore[2]);
     expect(sunMove > 0.3, "6-hour time jump must move S2 Sun across the sky");
 
+    const auto& planet = game.nature.sphere.planet;
+    sim::Vec3 offshore{};
+    for (const sim::Vec3 u : planet.grid->centre) {
+        const auto candidate = sim::sampleSphereTerrain(planet, u);
+        if (candidate.oceanConnected && candidate.ground < planet.seaLevel - 100.0) {
+            offshore = u;
+            break;
+        }
+    }
+    expect(sim::length(offshore) > 0.0, "Water publication fixture requires an open-ocean column");
+    Command toSea{};
+    toSea.teleportSphere = offshore;
+    advance(game, toSea);
+    const double playbackTime = game.clock;
+    Command tideJump{};
+    tideJump.timeJump = 22357.0;
+    const Frame tideFrame = advance(game, tideJump);
+    const auto water = footingAt(game, tideFrame.eye);
+    expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),
+           "Calendar jump must refresh water without advancing wave playback time");
+    expect(tideFrame.overOcean && tideFrame.waterLevel && water.water
+               && std::abs(*tideFrame.waterLevel - *water.water) < 1e-8,
+           "Frame water level and engine footing must use the same tide and wave state");
+
+
     Command halfYear = idleCommand();
     halfYear.timeJump = 182.62 * 86400.0;
     advance(game, halfYear);
@@ -170,10 +196,12 @@ void testPolarTransportAndEditPersistence() {
     opts.cubeReach = 64;
     Game game(opts);
     const sim::Vec3 originUp = game.anchor.up;
-    const auto streamUntilReady = [&]() {
+    const auto streamUntilReady = [&](bool active = true) {
         Frame f{};
+        Command idle = idleCommand();
+        idle.active = active;
         for (int s = 0; s < 120; ++s) {
-            f = advance(game, idleCommand());
+            f = advance(game, idle);
             if (f.streamingReady && game.world.chunks.size() > 0 && f.pendingChunks == 0) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
@@ -240,6 +268,7 @@ void testPolarTransportAndEditPersistence() {
     // 2. Teleport back to originUp, stream chunks back in, and verify dug Air, adjacent placed Basalt/Granite,
     //    water & exact sub-voxel debris position + velocity!
     Command backHome = idleCommand();
+    backHome.active = false;
     backHome.teleportSphere = originUp;
     advance(game, backHome);
     expect(game.bodies.size() == 1, "Stashed debris must restore upon returning to original anchor");
@@ -271,35 +300,39 @@ void testPolarTransportAndEditPersistence() {
     expect(homeBricks == game.water.budget.bulk && game.water.budget.bulk == uint64_t(WaterUnits) && game.water.budget.stashed == 0,
            "Returning home restores exact water bulk == bricks and drains stashed to 0");
     expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore at exact cell after teleport away and back");
-    streamUntilReady();
+    // This fixture tests restoration. Its floating water is deliberately free to fall once play resumes.
+    streamUntilReady(false);
     expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
     expect(materialAt(game.world, airCell) == Material::Basalt, "Placed Basalt voxel must remain after teleport away and back");
     expect(materialAt(game.world, adjAirCell) == Material::Granite, "Adjacent placed Granite voxel must survive without ECEF key collision");
 
     // 2b. DREV-051: 1 m wide falling slab whose EDGE (not center!) intersects a local voxel water pool must emit Splash!
     {
-        const Cell poolOrigin = cellAt({feet[0] - 4.0, *ready.ground + 3.0, feet[2] - 4.0});
+        auto clearAirHeight = [&](double x, double z) {
+            const sim::Vec3 u = sim::normalized(sim::localToEcef(game.anchor, x, 0.0, z));
+            return std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, u).ground) + 12.0;
+        };
+        const Cell poolOrigin = cellAt({feet[0] - 4.0, clearAirHeight(feet[0] - 4.0, feet[2] - 4.0), feet[2] - 4.0});
         for (int dz = -2; dz <= 2; ++dz)
             for (int dx = -2; dx <= 2; ++dx) {
                 setVoxel(game.world, poolOrigin + Cell{dx, -1, dz}, Material::Granite);
-                if (std::abs(dx) == 2 || std::abs(dz) == 2) {
-                    setVoxel(game.world, poolOrigin + Cell{dx, 0, dz}, Material::Granite);
-                    setVoxel(game.world, poolOrigin + Cell{dx, 1, dz}, Material::Granite);
-                } else {
-                    setVoxel(game.world, poolOrigin + Cell{dx, 0, dz}, Material::Air);
-                    setVoxel(game.world, poolOrigin + Cell{dx, 1, dz}, Material::Air);
-                }
+                setVoxel(game.world, poolOrigin + Cell{dx, 0, dz}, Material::Air);
+                setVoxel(game.world, poolOrigin + Cell{dx, 1, dz}, Material::Air);
             }
         // Seed water only at the western edge cell of the 1 m (8-voxel) slab while center lies over dry air.
-        seedWater(game.water, game.world, {poolOrigin + Cell{0, 0, 0}, poolOrigin + Cell{1, 2, 1}}, WaterUnits);
-        const Cell dropMin = poolOrigin + Cell{0, 14, -4};
+        seedWater(game.water, game.world, {poolOrigin, poolOrigin + Cell{1, 1, 1}}, WaterUnits);
+        const Cell dropMin = poolOrigin + Cell{0, 2, -4};
         VoxelPiece slab{Voxels({dropMin, dropMin + Cell{8, 2, 8}}), 40.0f, 0.7f};
         for (int y = dropMin.y; y < dropMin.y + 2; ++y)
             for (int z = dropMin.z; z < dropMin.z + 8; ++z)
                 for (int x = dropMin.x; x < dropMin.x + 8; ++x)
                     slab.voxels[{x, y, z}] = Material::Basalt;
+        const Pose slabPose{
+            {double(dropMin.x) * VoxelSize, double(dropMin.y) * VoxelSize, double(dropMin.z) * VoxelSize},
+            {0.0f, 0.0f, 0.0f, 1.0f},
+        };
         Frame sf{};
-        spawnDebrisPiece(game, sf, slab);
+        spawnDebrisPiece(game, sf, slab, slabPose, {0.0, -3.5, 0.0}, {});
         const size_t impulsesBefore = game.waveImpulses.size();
         Command fallCmd = idleCommand();
         fallCmd.elapsed = 0.05;
@@ -308,7 +341,7 @@ void testPolarTransportAndEditPersistence() {
                "Falling 1 m slab hitting a local voxel water pool with its edge must emit a Splash impulse");
 
         // Also verify rotated thin 1 x 0.125 m slab does NOT trigger a false splash from an empty AABB corner!
-        const Cell rotPool = cellAt({feet[0] - 8.0, *ready.ground + 3.0, feet[2] - 8.0});
+        const Cell rotPool = cellAt({feet[0] - 8.0, clearAirHeight(feet[0] - 8.0, feet[2] - 8.0), feet[2] - 8.0});
         for (int dz = -2; dz <= 2; ++dz)
             for (int dx = -2; dx <= 2; ++dx) {
                 setVoxel(game.world, rotPool + Cell{dx, -1, dz}, Material::Granite);
@@ -338,7 +371,7 @@ void testPolarTransportAndEditPersistence() {
                "Rotated thin slab must not emit a false Splash from an empty AABB corner");
 
         // DREV-051: partial horizontal overlap (3.75 cm) must STILL emit Splash via exact OBB-vs-AABB intersection!
-        const Cell partialPool = cellAt({feet[0] - 12.0, *ready.ground + 3.0, feet[2] - 8.0});
+        const Cell partialPool = cellAt({feet[0] - 12.0, clearAirHeight(feet[0] - 12.0, feet[2] - 8.0), feet[2] - 8.0});
         for (int dz = -2; dz <= 2; ++dz)
             for (int dx = -2; dx <= 2; ++dx) {
                 setVoxel(game.world, partialPool + Cell{dx, -1, dz}, Material::Granite);
@@ -363,7 +396,7 @@ void testPolarTransportAndEditPersistence() {
                "3.75 cm partial horizontal overlap of a falling voxel with wet cell must emit Splash");
 
         // DREV-051: 45-deg tilted voxel whose rotated bottom corner (2.59 cm deeper) crosses a wet surface must emit Splash!
-        const Cell tiltPool = cellAt({feet[0] - 14.0, *ready.ground + 3.0, feet[2] - 8.0});
+        const Cell tiltPool = cellAt({feet[0] - 14.0, clearAirHeight(feet[0] - 14.0, feet[2] - 8.0), feet[2] - 8.0});
         for (int dz = -2; dz <= 2; ++dz)
             for (int dx = -2; dx <= 2; ++dx) {
                 setVoxel(game.world, tiltPool + Cell{dx, -1, dz}, Material::Granite);
@@ -389,6 +422,54 @@ void testPolarTransportAndEditPersistence() {
         advance(game, shortCmd);
         expect(game.waveImpulses.size() > impulsesBeforeTilt,
                "45-degree tilted falling voxel crossing wet surface with its bottom corner must emit Splash");
+
+        // DREV-051: fast vertical pitched cube whose WING (not tip!) sweeps through an adjacent wet cell mid-substep.
+        const Cell wingPool = cellAt({feet[0] - 16.0, clearAirHeight(feet[0] - 16.0, feet[2] - 8.0), feet[2] - 8.0});
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx) {
+                setVoxel(game.world, wingPool + Cell{dx, -3, dz}, Material::Granite);
+                for (int dy = -2; dy <= 2; ++dy) setVoxel(game.world, wingPool + Cell{dx, dy, dz}, Material::Air);
+            }
+        // Wet cell at (wingPool.x, wingPool.y, wingPool.z + 1); cube's tip falls through dry wingPool.z while its
+        // +Z tilted wing (extending +0.0884 m in Z) sweeps right through wingPool.z + 1 at mid-substep!
+        seedWater(game.water, game.world, {wingPool + Cell{0, 0, 1}, wingPool + Cell{1, 1, 2}}, WaterUnits);
+        const Cell wingMin = wingPool + Cell{0, 2, 0};
+        VoxelPiece wingCube{Voxels({wingMin, wingMin + Cell{1, 1, 1}}), 20.0f, 0.7f};
+        wingCube.voxels[wingMin] = Material::Basalt;
+        const double wingSurfY = double(wingPool.y + 1) * double(VoxelSize);
+        const Pose wingPose{
+            {double(wingPool.x) * double(VoxelSize), wingSurfY + 0.10, double(wingPool.z) * double(VoxelSize)},
+            {0.38268343f, 0.0f, 0.0f, 0.92387953f}, // +45 deg around X: center Z = wingPool.z + 0.0884, wing reaches z + 0.1768 > z + 0.125!
+        };
+        Frame wsf{};
+        spawnDebrisPiece(game, wsf, wingCube, wingPose, {0.0, -40.0, 0.0}, {});
+        const size_t impulsesBeforeWing = game.waveImpulses.size();
+        advance(game, shortCmd);
+        expect(game.waveImpulses.size() > impulsesBeforeWing,
+               "Fast vertical pitched cube whose tilted wing sweeps a wet cell mid-substep must emit Splash");
+
+        // DREV-051: fast diagonal cube starting before and ending past a wet cell in a single substep must emit Splash!
+        const Cell diagPool = cellAt({feet[0] - 18.0, clearAirHeight(feet[0] - 18.0, feet[2] - 8.0), feet[2] - 8.0});
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx) {
+                setVoxel(game.world, diagPool + Cell{dx, -2, dz}, Material::Granite);
+                for (int dy = -1; dy <= 2; ++dy) setVoxel(game.world, diagPool + Cell{dx, dy, dz}, Material::Air);
+            }
+        seedWater(game.water, game.world, {diagPool, diagPool + Cell{1, 1, 1}}, WaterUnits);
+        const Cell diagMin = diagPool + Cell{0, 2, 0};
+        VoxelPiece diagCube{Voxels({diagMin, diagMin + Cell{1, 1, 1}}), 20.0f, 0.7f};
+        diagCube.voxels[diagMin] = Material::Basalt;
+        const double diagSurfY = double(diagPool.y + 1) * double(VoxelSize);
+        const Pose diagPose{
+            {double(diagPool.x) * double(VoxelSize) - 0.17, diagSurfY + 0.010, double(diagPool.z) * double(VoxelSize)},
+            {0.0f, 0.0f, 0.0f, 1.0f},
+        };
+        Frame dsf{};
+        spawnDebrisPiece(game, dsf, diagCube, diagPose, {42.0, -3.0, 0.0}, {});
+        const size_t impulsesBeforeDiag = game.waveImpulses.size();
+        advance(game, shortCmd);
+        expect(game.waveImpulses.size() > impulsesBeforeDiag,
+               "Fast diagonal cube sweeping through a wet cell mid-substep must emit Splash");
     }
 
     // 2d. DREV-012 sub-voxel anchor shift + dig & silent reanchor water loop (0 -> 0.05 -> 0.08 -> 0 m).
@@ -398,7 +479,9 @@ void testPolarTransportAndEditPersistence() {
         const auto shiftUp = [&](double metersEast) {
             return sim::normalized(baseUp * sim::PlanetRadius + east * metersEast);
         };
-        const Cell editCell = cellAt({feet[0] + 2.0, *ready.ground + 3.0, feet[2] + 2.0});
+        const sim::Vec3 uEdit = sim::normalized(sim::localToEcef(game.anchor, feet[0] + 2.0, 0.0, feet[2] + 2.0));
+        const double editAirY = std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, uEdit).ground) + 10.0;
+        const Cell editCell = cellAt({feet[0] + 2.0, editAirY, feet[2] + 2.0});
         const Cell waterLoopCell = editCell + Cell{-1, 0, 0};
         setVoxel(game.world, editCell, Material::Basalt);
         markTerrainChanged(game, std::array{editCell});

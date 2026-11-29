@@ -1,6 +1,8 @@
 # The simulated world
 
-[`@simulation`](../@simulation) owns the natural world: its data, physical properties, history and spatial queries. It has no dependency on the voxel engine, the renderer or Electron; the `terra` command line in [`@simulation/tool`](../@simulation/tool) and the tests read the same world the game does.
+The native game uses the [spherical surface and water model](simulation/sphere-surface.md). The flat tiled simulation below is used by the legacy diagnostics and its regression tests.
+
+[`@simulation`](../@simulation) owns the natural world: its data, physical properties, history and spatial queries. It has no dependency on the voxel engine, the renderer or Electron; the `terra` command line in [`@simulation/tool`](../@simulation/tool) and the tests can run the tiled model independently.
 
 A world is a function of the model version, a seed, a position and an age. Nothing in it depends on the order in which places are asked for, the number of threads, or whether a place was visited before.
 

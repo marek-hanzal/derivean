@@ -4,21 +4,35 @@
 namespace derivean {
 namespace {
 
-void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece,
+void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImpact,
                  std::optional<Pose> explicitPose = std::nullopt,
                  Position linearVel = {}, Position angularVel = {}) {
     const Bounds bounds = piece.voxels.bounds;
     Voxels halo(bounds.padded(1));
+    Material dominant = Material::Basalt;
     for (int y = bounds.min.y; y < bounds.max.y; ++y)
         for (int z = bounds.min.z; z < bounds.max.z; ++z)
-            for (int x = bounds.min.x; x < bounds.max.x; ++x)
-                halo[{x, y, z}] = piece.voxels[{x, y, z}];
+            for (int x = bounds.min.x; x < bounds.max.x; ++x) {
+                const Material m = piece.voxels[{x, y, z}];
+                halo[{x, y, z}] = m;
+                if (m != Material::Air) dominant = m;
+            }
     const auto body = explicitPose
         ? game.physics.addDebris(piece, *explicitPose, linearVel, angularVel)
         : game.physics.addDebris(piece);
-    const double initialBottom = game.physics.verticalExtent(body).first;
-    game.bodies.push_back({body, piece.mass, false, initialBottom, true, piece});
+    const auto [initLo, initHi] = game.physics.extent(body);
+    const Pose initPose = game.physics.pose(body);
+    game.bodies.push_back({body, piece.mass, false, initLo[1], true, piece, initPose, initLo, initHi});
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
+    if (emitImpact) {
+        const Position pos{
+            (bounds.min.x + bounds.max.x) * 0.5 * double(VoxelSize),
+            (bounds.min.y + bounds.max.y) * 0.5 * double(VoxelSize),
+            (bounds.min.z + bounds.max.z) * 0.5 * double(VoxelSize),
+        };
+        const float energy = static_cast<float>(std::clamp(std::log1p(piece.mass * 0.01) / 5.0, 0.25, 1.0));
+        frame.impacts.push_back({pos, dominant, energy, ImpactKind::Collapse});
+    }
 }
 
 // Physical brittle-ductile digging limit: rock deeper than `digFloor` below local ground cannot be dug.
@@ -40,40 +54,54 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
     const sim::SphereTerrainColumn ccol = sim::sampleSphereTerrain(game.nature.sphere.planet, cu);
     const double margin = double(radius) * double(VoxelSize) + 16.0;
     const bool nearFloor = (ccol.ground - cy) + margin >= ccol.digFloor;
+    const Material dugMat = materialAt(game.world, center);
     auto changed = nearFloor
         ? carve(game.world, center, radius, shape, &game.excavatedKg, [&](Cell p) { return !belowDigFloor(game, p); })
         : carve(game.world, center, radius, shape, &game.excavatedKg);
     if (changed.empty()) return;
+    frame.impacts.push_back({
+        {cx, cy, cz},
+        dugMat != Material::Air ? dugMat : ccol.surface,
+        static_cast<float>(std::clamp(0.32 + 0.08 * std::log1p(double(changed.size())), 0.30, 1.0)),
+        ImpactKind::Dig,
+    });
     releaseSand(game.sand, game.world, changed);
     auto detached = collapse(game.world, changed);
     for (const auto& [cell, material] : detached.loose) scatterSand(game.sand, std::span<const Cell>(&cell, 1), material);
     markTerrainChanged(game, changed);
-    for (const auto& piece : detached.pieces) spawnDebris(game, frame, piece);
+    for (const auto& piece : detached.pieces) spawnDebris(game, frame, piece, true);
 }
 
-void place(Game& game, Cell point) {
+void place(Game& game, Frame& frame, Cell point) {
     if (!game.buildStock || materialAt(game.world, point) != Material::Air ||
         game.physics.overlapsMovingVoxel(point) || !displaceWater(game.water, game.world, point)) return;
     setVoxel(game.world, point, Material::Basalt);
     --game.buildStock;
     markTerrainChanged(game, std::span<const Cell>(&point, 1));
+    frame.impacts.push_back({
+        {(point.x + 0.5) * double(VoxelSize), (point.y + 0.5) * double(VoxelSize), (point.z + 0.5) * double(VoxelSize)},
+        Material::Basalt,
+        0.55f,
+        ImpactKind::Place,
+    });
 }
 
 } // namespace
 
 void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece) {
-    spawnDebris(game, frame, piece);
+    // Re-anchoring existing resting debris across a floating-origin recenter is not a new collapse impact.
+    spawnDebris(game, frame, piece, false);
 }
 
 void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece,
                       Pose pose, Position linearVel, Position angularVel) {
-    spawnDebris(game, frame, piece, pose, linearVel, angularVel);
+    spawnDebris(game, frame, piece, false, pose, linearVel, angularVel);
 }
 
 void editTerrain(Game& game, Frame& frame, const RayHit& hit, const Command& command) {
     if (!hit.terrain) return;
     if (command.dig) dig(game, frame, hit.voxel, std::clamp(command.radius, 1, MaxBrushRadius), command.shape);
-    else if (command.place && hit.face != Cell{}) place(game, hit.voxel + hit.face);
+    else if (command.place && hit.face != Cell{}) place(game, frame, hit.voxel + hit.face);
 }
 
 } // namespace derivean

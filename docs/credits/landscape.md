@@ -19,8 +19,20 @@ See [hydrology](hydrology.md#budyko-1974-the-mean-water-balance); used by the la
 ### Barnes, Lehman and Mulla 2014: priority flood
 Barnes, R., Lehman, C., Mulla, D. (2014). Priority-flood: an optimal depression-filling and watershed-labeling algorithm for digital elevation models. *Computers & Geosciences* 62, 117–127. doi:10.1016/j.cageo.2013.04.024
 - **Model:** cells taken in rising order of water level from the open rim, so every depression fills to its spill point and drains to its outlet; the bucket queue of the integer case.
-- **Used in:** `@simulation/src/landscape/fn/Flood.cpp:11`, `@simulation/src/landscape/fn/Drainage.cpp:58`, `@simulation/src/landscape/fn/TrunkFlow.hpp:19`, `@simulation/src/sphere/fn/SphereSurface.cpp:344`; `docs/simulation.md:71`.
+- **Used in:** `@simulation/src/landscape/fn/Flood.cpp:11`, `@simulation/src/landscape/fn/Drainage.cpp:58`, `@simulation/src/landscape/fn/TrunkFlow.hpp:19`, `@simulation/src/sphere/fn/SphereSea.cpp`, `@simulation/src/sphere/fn/SphereRivers.cpp`; `docs/simulation.md:71`.
 - **Note:** the code names the method but cites no paper; this is the standard reference for it, added here, not a source the code's author named.
+
+### Barnes, Callaghan and Wickert 2021: Fill–Spill–Merge
+Barnes, R., Callaghan, K. L., Wickert, A. D. (2021). Computing water flow through complex landscapes – Part 3: Fill–Spill–Merge: flow routing in depression hierarchies. *Earth Surface Dynamics* 9, 105–121. doi:10.5194/esurf-9-105-2021
+- **Model:** a depression has its own storage and stage. It spills at its sill, and reservoirs merge once sufficient water connects them.
+- **Used in:** `@simulation/src/sphere/fn/SphereSea.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#water-storage-and-routing) describes its equal-spill-group approximation.
+
+### Spherical stream power and sediment transport
+Whipple, K. X., Tucker, G. E. (1999). Dynamics of the stream-power river incision model: Implications for height limits of mountain ranges, landscape response timescales, and research needs. *Journal of Geophysical Research* 104(B8), 17661–17674. doi:10.1029/1999JB900120
+
+Davy, P., Lague, D. (2009). Fluvial erosion/transport equation of landscape evolution models revisited. *Journal of Geophysical Research: Earth Surface* 114, F03007. doi:10.1029/2008JF001146
+- **Model:** incision increases with discharge and slope. A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
+- **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` and `SphereSurface.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#erosion-and-isostasy) gives the game's coefficients and approximations.
 
 ### Stream-power incision
 `@simulation/src/landscape/fn/Process.hpp:50`, `@simulation/src/landscape/fn/Fluvial.cpp:50` and `@simulation/src/landscape/fn/Trunks.cpp:18` use stream-power incision with transport-length deposition and coefficients by rock (sandstone 3 × 10⁻⁶, gneiss 1 × 10⁻⁶ m^(1−2m)/yr). No paper is named for the law, the transport-length term or the coefficients ([gaps](../credits.md#gaps)).

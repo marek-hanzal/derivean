@@ -22,6 +22,10 @@ Position JoltRuntime::velocity() const {
     return {velocity.GetX(), velocity.GetY(), velocity.GetZ()};
 }
 
+bool JoltRuntime::onGround() const {
+    return resources_->walker->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+}
+
 void JoltRuntime::returnPlayer(Position feet) {
     resources_->walker->SetPosition(JPH::RVec3(feet[0], feet[1], feet[2]));
     resources_->walker->SetLinearVelocity(JPH::Vec3::sZero());

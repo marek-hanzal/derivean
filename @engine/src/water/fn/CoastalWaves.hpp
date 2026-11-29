@@ -1,10 +1,14 @@
 #pragma once
 
-#include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/Waves.hpp"
 #include "water/type/Water.hpp"
 
 #include <vector>
+
+namespace derivean::sim {
+struct SpherePlanet;
+struct TangentAnchor;
+}
 
 namespace derivean {
 
@@ -28,6 +32,7 @@ void stepCoastalWaves(
     Position eye,
     uint64_t& cursor,
     const sim::SpherePlanet* planet = nullptr,
-    const sim::TangentAnchor* anchor = nullptr);
+    const sim::TangentAnchor* anchor = nullptr,
+    const sim::WaterFlowGrid* flow = nullptr);
 
 } // namespace derivean

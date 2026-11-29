@@ -12,6 +12,7 @@
 
 void testBuildGraph();
 void testSphereFirst();
+void testSphereHydrology();
 void testMaterials();
 void testAeolian();
 void testClimate();
@@ -86,6 +87,7 @@ struct Test {
 constexpr Test Tests[] = {
     {"testBuildGraph", testBuildGraph, "unit"},
     {"testSphereFirst", testSphereFirst, "unit"},
+    {"testSphereHydrology", testSphereHydrology, "unit"},
     {"testMaterials", testMaterials, "unit"},
     {"testAeolian", testAeolian, "unit"},
     {"testClimate", testClimate, "weather"},

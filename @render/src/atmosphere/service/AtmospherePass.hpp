@@ -8,6 +8,7 @@
 #include "sky/type/GpuUniforms.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -43,7 +44,8 @@ public:
     // Extracts half-res linear depth, marches 3D volumetric clouds + temporal resolve, and renders valley fog/rainbow.
     void drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                                const derivean::Frame& frame, const CameraMatrices& cam,
-                               const SkyUniforms& sky, float elapsedSec);
+                               const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
+                               float elapsedSec);
 
     // Draws 3D rain & snow precipitation streaks directly into the main HDR+Depth pass.
     void drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
@@ -53,7 +55,12 @@ public:
     [[nodiscard]] SDL_GPUTexture* resolvedCloudsTexture(const GpuContext& gpu) const noexcept {
         return gpu.cloudHistory(historyIdx_);
     }
+    [[nodiscard]] SDL_GPUTexture* snowTexture() const noexcept { return field_.snowTexture(); }
     [[nodiscard]] bool cloudsActive() const noexcept { return cloudsActive_; }
+    [[nodiscard]] float overheadSunTrans() const noexcept {
+        if (!cloudsActive_) return 1.0f;
+        return 1.0f - overhead_.cover * (1.0f - std::exp(-overhead_.opticalDepth * 0.65f));
+    }
 
 private:
     struct ShadowCascadeState {
@@ -70,6 +77,8 @@ private:
     CloudOverhead overhead_{};
 
     SDL_GPUGraphicsPipeline* halfDepthPipeline_{};
+    SDL_GPUGraphicsPipeline* gtaoPipeline_{};
+    SDL_GPUGraphicsPipeline* gtaoBlurPipeline_{};
     SDL_GPUGraphicsPipeline* cloudPipeline_{};
     SDL_GPUGraphicsPipeline* cloudResolvePipeline_{};
     SDL_GPUGraphicsPipeline* cloudShadowPipeline_{};

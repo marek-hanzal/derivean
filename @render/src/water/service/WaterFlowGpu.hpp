@@ -1,0 +1,31 @@
+#pragma once
+
+#include "game/type/Frame.hpp"
+#include "gpu/type/GpuContext.hpp"
+
+#include <cstdint>
+
+namespace derivean::render {
+
+// Owns the 64x64x2 RGBA32F GPU coastal bathymetry, current velocity, estuarine plume, and vorticity array texture.
+class WaterFlowGpu {
+public:
+    bool init(GpuContext& gpu);
+    void sync(SDL_GPUDevice* device, const derivean::Frame& frame);
+    void reset(SDL_GPUDevice* device);
+    void destroy(SDL_GPUDevice* device);
+
+    [[nodiscard]] SDL_GPUTexture* texture() const noexcept { return flowTex_; }
+    [[nodiscard]] const derivean::sim::WaterFlowGrid& grid() const noexcept { return grid_; }
+    [[nodiscard]] bool active() const noexcept {
+        return flowTex_ != nullptr && grid_.size > 0
+            && grid_.bedDepth.size() == size_t(grid_.size) * size_t(grid_.size);
+    }
+
+private:
+    SDL_GPUTexture* flowTex_{};
+    derivean::sim::WaterFlowGrid grid_{};
+    uint64_t uploadedVersion_{0};
+};
+
+} // namespace derivean::render

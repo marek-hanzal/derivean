@@ -38,8 +38,41 @@
         <div id="perf-body">Initializing...</div>
     </div>
 
+    <div id="globe-panel" class="hidden">
+        <div class="globe-card">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">TELEMETRY</span>
+                <span id="globe-subject" class="badge">PLAYER</span>
+            </div>
+            <div id="globe-readout" class="globe-readout mono">0.00°N 0.00°E</div>
+        </div>
+
+        <div class="globe-card">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">INSPECTOR</span>
+                <span id="globe-lens-name" class="value">Natural</span>
+            </div>
+            <div class="globe-lens-grid">
+                <button id="btn-lens-0" class="chip active">1 Natural</button>
+                <button id="btn-lens-1" class="chip">2 Sub-Sea / Elev</button>
+                <button id="btn-lens-2" class="chip">3 Slope / Mtns</button>
+                <button id="btn-lens-3" class="chip">4 Holes / Ridges</button>
+                <button id="btn-lens-4" class="chip">5 Climate Belts</button>
+                <button id="btn-lens-5" class="chip">6 Crust / Plates</button>
+                <button id="btn-lens-6" class="chip">7 Weather / Radar</button>
+            </div>
+            <div id="globe-lens-hint" class="label">Biomes, snowline &amp; ocean bathymetry</div>
+            <div class="globe-toggle-row">
+                <button id="btn-globe-plates" class="chip">T Plates</button>
+                <button id="btn-globe-grid" class="chip active">G Grid</button>
+                <button id="btn-globe-unlit" class="chip">F Unlit</button>
+                <button id="btn-globe-centre" class="chip">C Centre</button>
+            </div>
+        </div>
+    </div>
+
     <div id="hint-bar">
-        WASD Move · Space Jump/Up · F Fly · M Globe · L Light · C Zoom · [ / ] Time · F3 Perf · Esc Menu
+        WASD Move · F Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · L Light · Z Zoom · F3 Perf · Esc Menu
     </div>
 
     <div id="loading-overlay">
@@ -78,6 +111,7 @@
 
             <div class="section-label">Visual &amp; System</div>
             <div class="btn-row">
+                <button id="btn-toggle-audio">Audio: On</button>
                 <button id="btn-toggle-plain">Toggle Plain Shading (P)</button>
                 <button id="btn-toggle-perf">Diagnostics (F3)</button>
                 <button id="btn-quit" class="danger">Quit</button>

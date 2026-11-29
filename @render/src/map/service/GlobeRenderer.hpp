@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cstdint>
 #include <optional>
 
 namespace derivean::render {
@@ -13,23 +14,28 @@ namespace derivean::render {
 struct GlobeView {
     float yaw{0.0f};      // longitude orbit angle (rad)
     float pitch{0.35f};   // latitude orbit angle (rad)
-    float distance{2.85f};// distance from planet center in planet radii (1.35..5.0)
+    float distance{2.85f};// distance from planet center in planet radii (1.18..5.5)
+    int lens{0};          // 0=Natural, 1=Sub-Sea/Elev, 2=Slope/Mtns, 3=Holes/Ridges, 4=Climate, 5=Crust/Plates, 6=Weather/Radar
+    bool showPlates{false};
+    bool showGrid{true};
+    bool unlit{false};
 };
 
-// Analytic ray-traced 3D Orbital Globe renderer with live weather clouds, day/night terminator, and click-to-teleport.
+// 1:1 3D Orbital Globe renderer: 8K NASA Gaia Milky Way backdrop + relief-displaced icosahedral planet mesh
+// with all 7 analytical lenses, live 2-half stacked weather/radar/LIC wind atlas, tectonic plates & OVATION aurora.
 class GlobeRenderer {
 public:
     bool init(GpuContext& gpu);
     void reset();
     void destroy(SDL_GPUDevice* device);
 
-    // Bakes a 512x256 equirectangular planet relief/biome/ocean texture directly from `@simulation::SpherePlanet`.
-    void bakePlanet(SDL_GPUDevice* device, const derivean::sim::SpherePlanet& planet);
+    // Builds and uploads the subdivided ~55 km relief-displaced icosahedral mesh directly from `SphereWorld`.
+    void bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world);
 
-    // Uploads live equirectangular global weather/cloud atlas when `@engine` updates it.
+    // Uploads live 2-half stacked GlobalWeatherMap atlas (top: cloud/precip/pres/rh, bottom: u/v/T/vort).
     void syncWeather(SDL_GPUDevice* device, const derivean::GlobalWeatherMap& weather);
 
-    // Raycasts a normalized screen click [0..1] onto the unit ECEF planet sphere for instant click-to-teleport.
+    // Raycasts normalized screen coordinates [0..1] onto the unit ECEF planet sphere (for hover telemetry & teleport).
     [[nodiscard]] static std::optional<derivean::sim::Vec3> raycast(float normX, float normY, float aspect, const GlobeView& view);
 
     void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
@@ -37,10 +43,17 @@ public:
               const GlobeView& view, float aspect, float elapsedSec);
 
 private:
-    SDL_GPUGraphicsPipeline* pipeline_{};
-    SDL_GPUTexture* planetAtlas_{};
+    SDL_GPUGraphicsPipeline* backdropPipeline_{};
+    SDL_GPUGraphicsPipeline* meshPipeline_{};
+    SDL_GPUBuffer* vertexBuf_{};
+    SDL_GPUBuffer* indexBuf_{};
+    uint32_t indexCount_{};
+
     SDL_GPUTexture* weatherAtlas_{};
     bool hasWeather_{};
+    bool isHadean_{};
+    float planetRadius_{6371000.0f};
+    float seaLevel_{0.0f};
 };
 
 } // namespace derivean::render

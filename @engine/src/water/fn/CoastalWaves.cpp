@@ -1,5 +1,7 @@
+// Cohesive coastal swash, ocean-path checks and wave-driven spray (about 290 lines).
 #include "water/fn/CoastalWaves.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "terrain/type/TerrainStream.hpp"
 #include "water/type/WaterTransfer.hpp"
 
 #include <algorithm>
@@ -13,9 +15,10 @@ namespace {
 constexpr int ShoreRadiusM = 20;
 constexpr int ColumnsPerTick = 96;
 constexpr size_t MaxSwashChunks = 48;
-constexpr int MaxOceanRaySteps = 320;
+constexpr int MaxOceanRaySteps = 2 * (LoadRadius + 1) * ChunkSide;
 constexpr int MaxOceanBfsRadius = 80;
-constexpr size_t MaxOceanBfsVisited = 16384;
+constexpr size_t MaxOceanBfsVisited = 4096;
+constexpr int MaxCoastalPathChecks = 8192;
 
 struct SolidBoundsXZ {
     int minX{1}, maxX{-1}, minZ{1}, maxZ{-1};
@@ -42,15 +45,21 @@ SolidBoundsXZ solidChunkBoundsXZ(const VoxelWorld& world) {
     return b;
 }
 
+struct OceanBoundary {
+    const VoxelWorld& world;
+    double sea;
+    SolidBoundsXZ solidBounds;
+    const sim::SpherePlanet* planet;
+    const sim::TangentAnchor* anchor;
+    int remaining{MaxCoastalPathChecks};
+};
+
 // True only when (vx, passY, vz) has escaped past all enclosing solid walls into the open exterior sea:
 // - Streamed worlds: reached outside the loaded horizontal streaming extent (`!loaded && !sky[col]`),
-//   evaluated BEFORE rejecting `Unloaded`, and verified against `SpherePlanet::oceanConnected` when supplied
-//   (so interior `ck.y >= sky[col]` depressions inside sealed dikes never false-positive, and gentle open
-//   beaches reaching the LoadRadius edge never false-negative; DREV-018).
+//   evaluated before rejecting unknown voxels and checked against the planet ocean mask.
 // - Closed worlds: strictly outside the solid terrain chunk bounding box.
-bool isOpenExteriorSea(const VoxelWorld& world, int vx, int passY, int vz, double baseSea,
-                       const SolidBoundsXZ& solidBounds, const sim::SpherePlanet* planet,
-                       const sim::TangentAnchor* anchor) {
+bool isOpenExteriorSea(const OceanBoundary& ocean, int vx, int passY, int vz) {
+    const auto& [world, baseSea, solidBounds, planet, anchor, remaining] = ocean;
     if (world.streamed) {
         const Cell ck = chunkOf({vx, passY, vz});
         const bool outsideLoadedExtent =
@@ -65,7 +74,7 @@ bool isOpenExteriorSea(const VoxelWorld& world, int vx, int passY, int vz, doubl
             const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(*planet, u);
             return col.oceanConnected && col.ground < baseSea;
         }
-        return true;
+        return false;
     }
     if (!solidBounds.valid) return true;
     return vx < solidBounds.minX || vx > solidBounds.maxX || vz < solidBounds.minZ || vz > solidBounds.maxZ;
@@ -93,24 +102,30 @@ std::optional<int> coastalTop(const VoxelWorld& world, int vx, int vz, int minY,
 
 // Verifies an unobstructed hydraulic air path at `passY` connecting `start` all the way to the open exterior
 // sea (never treating an interior dry depression or arbitrary search perimeter inside a sealed dike as ocean; DREV-018).
-bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY,
-                  const SolidBoundsXZ& solidBounds, const sim::SpherePlanet* planet,
-                  const sim::TangentAnchor* anchor) {
-    if (isOpenExteriorSea(world, start.x, passY, start.z, baseSea, solidBounds, planet, anchor)) return true;
+bool hasOceanPath(OceanBoundary& ocean, Cell start, int passY) {
+    auto& remaining = ocean.remaining;
+    const VoxelWorld& world = ocean.world;
+    if (remaining <= 0) return false;
+    if (isOpenExteriorSea(ocean, start.x, passY, start.z)) return true;
+    if (materialAt(world, {start.x, passY, start.z}) != Material::Air) return false;
 
-    // 1. Fast path (~< 1 us on open beaches): cast 4 cardinal rays at `passY` to see if any escapes unobstructed.
     constexpr std::array<std::pair<int, int>, 4> Dirs{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
-    for (const auto [ox, oz] : Dirs) {
-        for (int step = 1; step <= MaxOceanRaySteps; ++step) {
-            const int vx = start.x + ox * step;
-            const int vz = start.z + oz * step;
-            if (isOpenExteriorSea(world, vx, passY, vz, baseSea, solidBounds, planet, anchor)) return true;
-            if (materialAt(world, {vx, passY, vz}) != Material::Air) break;
+    const auto reachesSeaByRay = [&](int x, int z) {
+        for (const auto [ox, oz] : Dirs) {
+            for (int step = 1; step <= MaxOceanRaySteps && remaining > 0; ++step) {
+                --remaining;
+                const int vx = x + ox * step;
+                const int vz = z + oz * step;
+                if (isOpenExteriorSea(ocean, vx, passY, vz)) return true;
+                if (materialAt(world, {vx, passY, vz}) != Material::Air) break;
+            }
         }
-    }
+        return false;
+    };
+    if (reachesSeaByRay(start.x, start.z)) return true;
 
-    // 2. Curved-cove fallback: bounded 2D BFS at `passY`. Exhausting the enclosure or budget returns false
-    //    (conservative: never invent ocean inflow inside an enclosed dry basin of any size; DREV-018).
+    // Search around nearby corners, with occasional rays to the exterior. Exhausting the budget
+    // leaves the connection unknown and does not supply water.
     constexpr int Side = 2 * MaxOceanBfsRadius + 1;
     std::vector<uint8_t> visited(size_t(Side * Side), 0);
     std::vector<std::pair<int, int>> queue;
@@ -120,21 +135,55 @@ bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY
     };
     visited[idxOf(0, 0)] = 1;
     queue.emplace_back(0, 0);
-    for (size_t head = 0; head < queue.size() && queue.size() < MaxOceanBfsVisited; ++head) {
+    for (size_t head = 0; head < queue.size() && queue.size() < MaxOceanBfsVisited && remaining > 0; ++head) {
         const auto [dx, dz] = queue[head];
+        if (head > 0 && (head < 12 || (dx % 16 == 0 && dz % 16 == 0))
+            && reachesSeaByRay(start.x + dx, start.z + dz)) return true;
         for (const auto [ox, oz] : Dirs) {
             const int nx = dx + ox, nz = dz + oz;
             if (std::abs(nx) > MaxOceanBfsRadius || std::abs(nz) > MaxOceanBfsRadius) continue;
             const size_t vi = idxOf(nx, nz);
             if (visited[vi]) continue;
             const int vx = start.x + nx, vz = start.z + nz;
-            if (isOpenExteriorSea(world, vx, passY, vz, baseSea, solidBounds, planet, anchor)) return true;
-            if (materialAt(world, {vx, passY, vz}) != Material::Air) continue;
+            if (isOpenExteriorSea(ocean, vx, passY, vz)) return true;
             visited[vi] = 1;
+            if (remaining <= 0) return false;
+            --remaining;
+            if (materialAt(world, {vx, passY, vz}) != Material::Air) continue;
             queue.emplace_back(nx, nz);
         }
     }
     return false;
+}
+
+// An emerged receiver has no local wave. A wet approach column can supply a crest
+// head through a clear path at that elevation, while the receiver remains dry otherwise.
+double approachingCrest(OceanBoundary& ocean, const sim::WaveField& field, const sim::WaterFlowGrid* flow,
+                        Cell target, int minY, int maxY) {
+    const VoxelWorld& world = ocean.world;
+    const double baseSea = ocean.sea;
+    double surface = baseSea;
+    const int submergedY = int(std::ceil(baseSea / VoxelSize)) - 1;
+    for (Cell direction : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) {
+        for (int reach : {1, 4, 8, 16}) {
+            const Cell donor = target + direction * reach;
+            const auto top = coastalTop(world, donor.x, donor.z, minY, maxY);
+            if (!top) continue;
+            const double depth = baseSea - double(*top + 1) * VoxelSize;
+            if (depth <= 0.0) continue;
+            const double x = (double(donor.x) + 0.5) * VoxelSize;
+            const double z = (double(donor.z) + 0.5) * VoxelSize;
+            const double crest = field.seaLevel + sim::sampleWaveField(field, x, z, depth, true, 0.34, flow).height;
+            if (crest <= surface) continue;
+            const int y = int(std::floor(crest / VoxelSize));
+            if (y < target.y) continue;
+            bool clear = true;
+            for (int step = 0; step < reach && clear; ++step)
+                clear = materialAt(world, Cell{target.x, y, target.z} + direction * step) == Material::Air;
+            if (clear && hasOceanPath(ocean, donor, submergedY)) surface = crest;
+        }
+    }
+    return surface;
 }
 
 } // namespace
@@ -156,7 +205,8 @@ void stepCoastalWaves(
     Position eye,
     uint64_t& cursor,
     const sim::SpherePlanet* planet,
-    const sim::TangentAnchor* anchor) {
+    const sim::TangentAnchor* anchor,
+    const sim::WaterFlowGrid* flow) {
     // Only operate when the world has an ocean and the player is near sea level.
     if (field.seaLevel < -50000.0) return;
     const double baseSea = field.seaLevel + field.tideHeight;
@@ -169,10 +219,11 @@ void stepCoastalWaves(
     const int maxY = int(std::floor((baseSea + 4.0) / VoxelSize));
 
     // Scan a strided golden-angle spiral of voxel columns around the player so shoreline swash & surf
-    // foam stay evenly distributed across 360 degrees at < 0.1 ms per tick.
+    // foam stay distributed across 360 degrees with a bounded number of path checks.
     constexpr double GoldenAngle = 2.39996322972865332;
     const bool allowSwash = water.chunks.size() < MaxSwashChunks;
-    const SolidBoundsXZ solidBounds = world.streamed ? SolidBoundsXZ{} : solidChunkBoundsXZ(world);
+    OceanBoundary ocean{world, baseSea, !world.streamed && allowSwash ? solidChunkBoundsXZ(world) : SolidBoundsXZ{},
+                        planet, anchor};
 
     for (int i = 0; i < ColumnsPerTick; ++i) {
         const uint64_t idx = cursor++;
@@ -188,16 +239,16 @@ void stepCoastalWaves(
         const double wz = (double(vz) + 0.5) * VoxelSize;
         const double groundY = double(*top + 1) * VoxelSize;
         const double bedDepth = std::max(0.0, baseSea - groundY);
-        const sim::WaveSample sample = sim::sampleWaveField(field, wx, wz, std::max(0.05, bedDepth), true);
+        const sim::WaveSample sample = sim::sampleWaveField(field, wx, wz, bedDepth, true, 0.34, flow);
         const double surfaceY = field.seaLevel + sample.height;
 
-        // 1. Shoreline voxel swash (hydraulically connected overtopping — never floods sealed dikes/pits; DREV-018):
-        const double overrun = surfaceY - groundY;
-        const bool energeticOvertop = (sample.height > field.tideHeight + 0.04) || (baseSea > groundY + 0.04);
-        if (allowSwash && energeticOvertop && groundY >= baseSea - 0.15 && overrun > 0.12 && overrun < 1.6) {
+        // Voxel water enters only from a verified ocean path. A crest measured above a
+        // wet donor may overtop a receiver above the mean waterline.
+        if (allowSwash && ocean.remaining > 0 && groundY >= baseSea - 0.15) {
             const Cell airCell{vx, *top + 1, vz};
-            if (materialAt(world, airCell) == Material::Air) {
-                bool inBasin = waterAt(water, airCell) > 0;
+            const int held = waterAt(water, airCell);
+            if (held < WaterUnits - 16 && materialAt(world, airCell) == Material::Air) {
+                bool inBasin = held > 0;
                 if (!inBasin) {
                     int wallCount = 0;
                     for (Cell off : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) {
@@ -207,14 +258,20 @@ void stepCoastalWaves(
                     }
                     inBasin = inBasin || wallCount >= 2;
                 }
-                const int passY = std::max(airCell.y, int(std::floor(surfaceY / VoxelSize)));
-                if (inBasin && hasOceanPath(world, airCell, baseSea, passY, solidBounds, planet, anchor)) {
-                    const int targetUnits = std::clamp(int(std::round((overrun / VoxelSize) * double(WaterUnits) * 0.45)), 24, WaterUnits);
-                    const int held = waterAt(water, airCell);
-                    if (targetUnits > held + 16) {
-                        const int inject = std::min(targetUnits - held, WaterUnits / 3);
-                        addWater(water, airCell, inject);
-                        water.budget.oceanInflow += uint64_t(inject);
+                if (inBasin) {
+                    const bool emerged = groundY >= baseSea;
+                    const double swashY = emerged && groundY - baseSea < 1.6
+                        && (field.significantHeight > 0.0 || !field.impulses.empty())
+                        ? approachingCrest(ocean, field, flow, airCell, minY, maxY) : surfaceY;
+                    const double swashDepth = swashY - groundY;
+                    if (swashDepth > 0.12 && swashDepth < 1.6) {
+                        const int target = std::clamp(int(std::round(swashDepth / VoxelSize * WaterUnits * 0.45)), 24, WaterUnits);
+                        const int passY = int(std::floor(swashY / VoxelSize));
+                        if (target > held + 16 && (emerged || hasOceanPath(ocean, airCell, passY))) {
+                            const int inject = std::min(target - held, WaterUnits / 3);
+                            addWater(water, airCell, inject);
+                            water.budget.oceanInflow += uint64_t(inject);
+                        }
                     }
                 }
             }
@@ -223,7 +280,7 @@ void stepCoastalWaves(
         // 2. Fine airy sea-spray droplets (2.2..4.4 cm translucent mist, NEVER giant floating blocks!)
         //    spawned strictly on energetic breaking surf crests (sample.breaking > 0.52).
         if (water.foam.size() >= 384) continue;
-        if (overrun <= -0.02 || bedDepth > 1.5 || sample.breaking < 0.52) continue;
+        if (bedDepth <= 0.0 || surfaceY - groundY <= -0.02 || bedDepth > 1.5 || sample.breaking < 0.52) continue;
         if (hash01(idx * 7ULL + 19ULL) > (sample.breaking - 0.45) * 0.35) continue;
 
         const uint64_t kh = idx * 31ULL + 5ULL;

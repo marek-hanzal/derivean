@@ -1,3 +1,4 @@
+// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (~278 lines).
 #pragma once
 
 #include "astronomy/constant/Sky.hpp"
@@ -134,12 +135,51 @@ struct WaveFrame {
     double windSpeed{};
     double waveEnergy{};
     double significantHeight{};
+    double fetchMeters{180000.0};
+    double dominantPeriod{8.0};
     double time{};
     double seaLevel{};
     std::array<double, 3> absorption{0.36, 0.055, 0.018};
     std::array<double, 3> scatter{0.0016, 0.014, 0.032};
     std::array<sim::WaveComponent, sim::WaveComponentCount> components{};
     std::vector<sim::WaveImpulse> impulses;
+    std::vector<sim::WaterVortex> vortices;
+};
+
+struct WaterFlowProjection {
+    uint64_t version{};
+    sim::WaterFlowGrid grid;
+};
+
+// Local terrain-derived acoustic geometry around the player (cached per 1.5 m movement).
+struct AcousticEnvironment {
+    double oceanDistance{1e9};  // horizontal m to nearest ocean shoreline (0 in ocean, 1e9 inland)
+    double oceanDirX{};         // unit ENU east component pointing toward nearest ocean shoreline
+    double oceanDirZ{};         // unit ENU south component pointing toward nearest ocean shoreline
+    double oceanBarrierDelta{}; // Maekawa (1968) excess diffraction path delta (m) over intervening cliffs/dunes
+    double canyonEnclosure{};   // 0 = flat open plain/sea, 1 = steep canyon/gorge walls around listener
+    double wallDistance{220.0}; // mean physical distance (m) to nearest reflective rock/voxel walls (2.5..220 m)
+    double overheadShelter{};   // 0 = open sky above, 1 = under solid rock overhang / inside cave
+    double groundAbsorption{0.15}; // Delany-Bazley (1970) surface acoustic absorption (0.03 rock .. 0.82 deep snow)
+};
+
+// Authoritative 3D electrical discharge emitted by @engine (consumed by @audio; available to @render).
+struct LightningBolt {
+    Position base{};       // lower terminus (ground strike or cloud base) in local ENU metres
+    Position top{};        // upper terminus in storm cloud (slanted with wind shear) in local ENU metres
+    float intensity{1.0f};
+    bool sheetOnly{false};
+    uint32_t seed{};       // deterministic seed for fractal channel branching & acoustic segmentation
+};
+
+enum class ImpactKind : uint8_t { Dig = 0, Place = 1, Collapse = 2, Land = 3 };
+
+// Discrete physical material impact emitted by @engine for physically-modulated foley playback.
+struct MaterialImpact {
+    Position pos{};
+    Material material{Material::Basalt};
+    float energy01{0.5f};
+    ImpactKind kind{ImpactKind::Dig};
 };
 
 struct CloudProjection {
@@ -200,6 +240,7 @@ struct Frame {
     Position particleOrigin{};
     WaterBudget water;
     std::optional<float> waterDepth;
+    std::optional<float> eyeWaterDepth;  // depth in voxel water at the camera, independently of the feet
     size_t editedTiles{}, visibleChunks{}, bodies{};
     uint64_t sandAirborne{}, sandDeposited{}, sandEscaped{};
     double debrisEscapedKg{}, excavatedKg{}, nativeMs{};
@@ -213,6 +254,7 @@ struct Frame {
     std::optional<VoxelBox> voxelBox;
     std::optional<double> ground;
     std::optional<double> waterLevel;
+    bool overOcean{};
     bool siteReady{true}, localReady{true}, regionReady{true};
     bool farReady{true};
     std::array<uint32_t, FarDataLevels> tilesWanted{}, tilesFinished{};
@@ -235,7 +277,14 @@ struct Frame {
     SphereFrame sphere;
     CelestialFrame celestial;
     WaveFrame waves;
+    std::optional<WaterFlowProjection> waterFlow;
     StormFrame storm;
+    AcousticEnvironment acoustics;
+    std::vector<LightningBolt> lightningBolts;
+    std::vector<MaterialImpact> impacts;
+    Position playerVelocity{};
+    Material groundMaterial{Material::Air};
+    bool onGround{false};
 };
 
 } // namespace derivean

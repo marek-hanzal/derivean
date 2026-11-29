@@ -70,6 +70,7 @@ public:
     Position eye() const;
     Position feet() const;
     Position velocity() const;
+    bool onGround() const;
     void returnPlayer(Position feet);
     std::pair<double, double> verticalExtent(JPH::BodyID id) const;
     std::optional<MovingContact> sweepMoving(Position from, Position to, double half) const;

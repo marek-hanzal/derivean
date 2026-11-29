@@ -1,6 +1,8 @@
+// Cohesive 1:1 3D orbital globe renderer (space backdrop + subdivided icosahedral relief mesh + 7 lenses + weather sync, 308 lines).
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "voxel/constant/Materials.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -10,67 +12,147 @@
 namespace derivean::render {
 namespace {
 
-constexpr double kPi = 3.14159265358979323846;
-constexpr float kTanHalfFov = 0.46630766f; // ~50° orbital FOV
+constexpr float kTanHalfFov = 0.46630766f; // ~50 deg orbital FOV
+
+struct alignas(16) GlobeVertexGpu {
+    glm::vec4 posElev{};   // xyz = unitPos, w = elev (m)
+    glm::vec4 normOcean{}; // xyz = smoothN, w = ocean [0/1]
+    glm::vec4 colCrust{};  // rgb = linear biome albedo, w = crust (m)
+    glm::vec4 diag{};      // x = slope, y = tpi, z = tempC, w = precip
+    glm::vec4 plate{};     // x = plateDist, y = plateKind, zw = unused
+};
+static_assert(sizeof(GlobeVertexGpu) == 80);
 
 struct alignas(16) GlobeUniforms {
-    glm::vec4 camPosAndDist{};
-    glm::vec4 camRightAndFov{};
-    glm::vec4 camUpAndWeather{};
-    glm::vec4 camFwdAndTime{};
-    glm::vec4 sunEcefAndLens{};
-    glm::vec4 playerEcefAndRad{};
-    glm::vec4 j2000EcefX{};
-    glm::vec4 j2000EcefY{};
-    glm::vec4 j2000EcefZ{};
+    glm::mat4 viewProj{1.0f};
+    glm::vec4 eye{};
+    glm::vec4 sun{};
+    glm::vec4 right{};
+    glm::vec4 up{};
+    glm::vec4 forward{};
+    glm::vec4 j2000X{};
+    glm::vec4 j2000Y{};
+    glm::vec4 j2000Z{};
+    glm::vec4 auroraDipole{};
+    glm::vec4 auroraParams{};
+    glm::vec4 inspectParams{};
+    glm::vec4 playerEcef{};
 };
 
 void globeBasis(const GlobeView& view, glm::vec3& pos, glm::vec3& right, glm::vec3& up, glm::vec3& fwd) {
-    const float cp = std::cos(view.pitch);
-    const float sp = std::sin(view.pitch);
+    const float pitch = std::clamp(view.pitch, -1.52f, 1.52f);
+    const float cp = std::cos(pitch);
+    const float sp = std::sin(pitch);
     const float cy = std::cos(view.yaw);
     const float sy = std::sin(view.yaw);
     const glm::vec3 dir(cp * cy, cp * sy, sp);
-    pos = dir * std::clamp(view.distance, 1.32f, 5.5f);
+    pos = dir * std::clamp(view.distance, 1.18f, 5.5f);
     fwd = -glm::normalize(pos);
     const glm::vec3 worldZ(0.0f, 0.0f, 1.0f);
     right = glm::normalize(glm::cross(fwd, worldZ));
     up = glm::normalize(glm::cross(right, fwd));
 }
 
+// Reversed-Z perspective matrix matching the exact orbital camera basis (near = 0.04, far = 20.0 -> z in [0..1]).
+glm::mat4 buildGlobeViewProj(const glm::vec3& pos, const glm::vec3& right, const glm::vec3& up,
+                             const glm::vec3& fwd, float aspect) {
+    glm::mat4 view(1.0f);
+    view[0][0] = right.x; view[1][0] = right.y; view[2][0] = right.z; view[3][0] = -glm::dot(right, pos);
+    view[0][1] = up.x;    view[1][1] = up.y;    view[2][1] = up.z;    view[3][1] = -glm::dot(up, pos);
+    view[0][2] = -fwd.x;  view[1][2] = -fwd.y;  view[2][2] = -fwd.z;  view[3][2] = glm::dot(fwd, pos);
+
+    const float f = 1.0f / kTanHalfFov;
+    const float nearZ = 0.04f;
+    glm::mat4 proj(0.0f);
+    proj[0][0] = f / std::max(aspect, 0.25f);
+    proj[1][1] = f;
+    proj[2][3] = -1.0f;
+    proj[3][2] = nearZ; // Infinite reversed-Z: z_ndc = nearZ / viewDepth (1 at near, 0 at infinity).
+    return proj * view;
+}
+
 } // namespace
 
 bool GlobeRenderer::init(GpuContext& gpu) {
     SDL_GPUDevice* dev = gpu.device();
-    SDL_GPUShader* vs = loadEmbeddedShader(dev, {"shader/map/Globe.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0});
-    SDL_GPUShader* fs = loadEmbeddedShader(dev, {"shader/map/Globe.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 0, 1});
-    if (!vs || !fs) {
-        if (vs) SDL_ReleaseGPUShader(dev, vs);
-        if (fs) SDL_ReleaseGPUShader(dev, fs);
+
+    // 1. Space backdrop pipeline (8K Gaia Milky Way + atmospheric limb halo, depth write OFF).
+    SDL_GPUShader* bVs = loadEmbeddedShader(dev, {"shader/map/Globe.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0});
+    SDL_GPUShader* bFs = loadEmbeddedShader(dev, {"shader/map/Globe.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 1});
+    if (!bVs || !bFs) {
+        if (bVs) SDL_ReleaseGPUShader(dev, bVs);
+        if (bFs) SDL_ReleaseGPUShader(dev, bFs);
         return false;
     }
 
     SDL_GPUColorTargetDescription target{};
     target.format = gpu.swapchainFormat();
 
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vs;
-    info.fragment_shader = fs;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    info.target_info.color_target_descriptions = &target;
-    info.target_info.num_color_targets = 1;
-    pipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &info);
-    SDL_ReleaseGPUShader(dev, vs);
-    SDL_ReleaseGPUShader(dev, fs);
-    if (!pipeline_) return false;
+    SDL_GPUGraphicsPipelineCreateInfo bp{};
+    bp.vertex_shader = bVs;
+    bp.fragment_shader = bFs;
+    bp.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    bp.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    bp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    bp.depth_stencil_state.enable_depth_test = false;
+    bp.depth_stencil_state.enable_depth_write = false;
+    bp.target_info.color_target_descriptions = &target;
+    bp.target_info.num_color_targets = 1;
+    bp.target_info.depth_stencil_format = gpu.depthFormat();
+    bp.target_info.has_depth_stencil_target = true;
+    backdropPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &bp);
+    SDL_ReleaseGPUShader(dev, bVs);
+    SDL_ReleaseGPUShader(dev, bFs);
+    if (!backdropPipeline_) return false;
 
-    const uint8_t fallbackPlanet[4] = {24, 62, 118, 0};
-    planetAtlas_ = createTextureRgba8(dev, fallbackPlanet, 1, 1, true);
-    const uint8_t fallbackWx[4] = {0, 0, 0, 0};
+    // 2. Relief-displaced icosahedral planet mesh pipeline (reversed-Z GREATER, back-face culled).
+    SDL_GPUShader* mVs = loadEmbeddedShader(dev, {"shader/map/GlobeMesh.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
+    SDL_GPUShader* mFs = loadEmbeddedShader(dev, {"shader/map/GlobeMesh.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 1});
+    if (!mVs || !mFs) {
+        if (mVs) SDL_ReleaseGPUShader(dev, mVs);
+        if (mFs) SDL_ReleaseGPUShader(dev, mFs);
+        return false;
+    }
+
+    SDL_GPUVertexBufferDescription vbufDesc{};
+    vbufDesc.slot = 0;
+    vbufDesc.pitch = sizeof(GlobeVertexGpu);
+    vbufDesc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+    SDL_GPUVertexAttribute vattrs[5]{};
+    for (uint32_t i = 0; i < 5; ++i) {
+        vattrs[i].location = i;
+        vattrs[i].buffer_slot = 0;
+        vattrs[i].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+        vattrs[i].offset = i * uint32_t(sizeof(glm::vec4));
+    }
+
+    SDL_GPUGraphicsPipelineCreateInfo mp{};
+    mp.vertex_shader = mVs;
+    mp.fragment_shader = mFs;
+    mp.vertex_input_state.vertex_buffer_descriptions = &vbufDesc;
+    mp.vertex_input_state.num_vertex_buffers = 1;
+    mp.vertex_input_state.vertex_attributes = vattrs;
+    mp.vertex_input_state.num_vertex_attributes = 5;
+    mp.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    mp.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    mp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+    mp.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    mp.depth_stencil_state.enable_depth_test = true;
+    mp.depth_stencil_state.enable_depth_write = true;
+    mp.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER;
+    mp.target_info.color_target_descriptions = &target;
+    mp.target_info.num_color_targets = 1;
+    mp.target_info.depth_stencil_format = gpu.depthFormat();
+    mp.target_info.has_depth_stencil_target = true;
+    meshPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &mp);
+    SDL_ReleaseGPUShader(dev, mVs);
+    SDL_ReleaseGPUShader(dev, mFs);
+    if (!meshPipeline_) return false;
+
+    const uint8_t fallbackWx[4] = {0, 0, 178, 102};
     weatherAtlas_ = createTextureRgba8(dev, fallbackWx, 1, 1, false);
-    return true;
+    return weatherAtlas_ != nullptr;
 }
 
 void GlobeRenderer::reset() {
@@ -79,61 +161,46 @@ void GlobeRenderer::reset() {
 
 void GlobeRenderer::destroy(SDL_GPUDevice* device) {
     if (!device) return;
-    if (pipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, pipeline_); pipeline_ = nullptr; }
-    if (planetAtlas_) { SDL_ReleaseGPUTexture(device, planetAtlas_); planetAtlas_ = nullptr; }
+    if (backdropPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, backdropPipeline_); backdropPipeline_ = nullptr; }
+    if (meshPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, meshPipeline_); meshPipeline_ = nullptr; }
+    if (vertexBuf_) { SDL_ReleaseGPUBuffer(device, vertexBuf_); vertexBuf_ = nullptr; }
+    if (indexBuf_) { SDL_ReleaseGPUBuffer(device, indexBuf_); indexBuf_ = nullptr; }
     if (weatherAtlas_) { SDL_ReleaseGPUTexture(device, weatherAtlas_); weatherAtlas_ = nullptr; }
+    indexCount_ = 0;
 }
 
-void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::sim::SpherePlanet& planet) {
+void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world) {
     if (!device) return;
-    constexpr int W = 512;
-    constexpr int H = 256;
-    std::vector<uint8_t> rgba(size_t(W) * H * 4u, 255);
-    const double sea = planet.seaLevel;
+    const derivean::sim::GlobeMeshData mesh = derivean::sim::buildGlobeMesh(world);
+    const size_t nVerts = mesh.elevations.size();
+    if (nVerts == 0 || mesh.indices.empty()) return;
 
-    int32_t hint = -1;
-    for (int y = 0; y < H; ++y) {
-        const double lat = (0.5 - (double(y) + 0.5) / double(H)) * kPi;
-        const double cl = std::cos(lat);
-        const double sl = std::sin(lat);
-        for (int x = 0; x < W; ++x) {
-            const double lon = ((double(x) + 0.5) / double(W) - 0.5) * 2.0 * kPi;
-            const derivean::sim::Vec3 dir{cl * std::cos(lon), cl * std::sin(lon), sl};
-            const auto col = derivean::sim::sampleSphereTerrain(planet, dir, &hint, 50000.0);
-
-            uint8_t r = 20, g = 55, b = 110, landFlag = 0;
-            if (col.oceanConnected && col.ground < sea) {
-                const double depth = std::clamp((sea - col.ground) / 4500.0, 0.0, 1.0);
-                r = uint8_t(std::lerp(24.0, 7.0, depth));
-                g = uint8_t(std::lerp(88.0, 26.0, depth));
-                b = uint8_t(std::lerp(138.0, 68.0, depth));
-                landFlag = 0;
-            } else {
-                const auto& m = derivean::materialInfo(col.surface);
-                const double elevBoost = std::clamp((col.ground - sea) / 4500.0, 0.0, 1.0);
-                const double polarIce = std::clamp((std::abs(lat) * 180.0 / kPi - 68.0) / 14.0, 0.0, 1.0);
-                double mr = double((m.color >> 16) & 0xFFu);
-                double mg = double((m.color >> 8) & 0xFFu);
-                double mb = double(m.color & 0xFFu);
-                // Snow-capped peaks & polar ice sheets.
-                const double snow = std::max(polarIce, std::clamp((elevBoost - 0.55) / 0.35, 0.0, 1.0));
-                r = uint8_t(std::clamp(std::lerp(mr, 232.0, snow), 0.0, 255.0));
-                g = uint8_t(std::clamp(std::lerp(mg, 238.0, snow), 0.0, 255.0));
-                b = uint8_t(std::clamp(std::lerp(mb, 246.0, snow), 0.0, 255.0));
-                landFlag = 255;
-            }
-            const size_t off = (size_t(y) * W + size_t(x)) * 4u;
-            rgba[off + 0] = r;
-            rgba[off + 1] = g;
-            rgba[off + 2] = b;
-            rgba[off + 3] = landFlag;
-        }
+    std::vector<GlobeVertexGpu> verts(nVerts);
+    for (size_t i = 0; i < nVerts; ++i) {
+        auto& v = verts[i];
+        v.posElev = glm::vec4(mesh.positions[i * 3 + 0], mesh.positions[i * 3 + 1], mesh.positions[i * 3 + 2], mesh.elevations[i]);
+        v.normOcean = glm::vec4(mesh.normals[i * 3 + 0], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2], mesh.ocean[i]);
+        v.colCrust = glm::vec4(mesh.colors[i * 3 + 0], mesh.colors[i * 3 + 1], mesh.colors[i * 3 + 2], mesh.crust[i]);
+        v.diag = glm::vec4(mesh.diagnostics[i * 4 + 0], mesh.diagnostics[i * 4 + 1], mesh.diagnostics[i * 4 + 2], mesh.diagnostics[i * 4 + 3]);
+        v.plate = glm::vec4(mesh.tectonics[i * 2 + 0], mesh.tectonics[i * 2 + 1], 0.0f, 0.0f);
     }
 
-    SDL_GPUTexture* tex = createTextureRgba8(device, rgba.data(), W, H, true);
-    if (tex) {
-        if (planetAtlas_) SDL_ReleaseGPUTexture(device, planetAtlas_);
-        planetAtlas_ = tex;
+    SDL_GPUBuffer* vb = createBufferWithData(device, SDL_GPU_BUFFERUSAGE_VERTEX, verts.data(),
+                                             uint32_t(verts.size() * sizeof(GlobeVertexGpu)));
+    SDL_GPUBuffer* ib = createBufferWithData(device, SDL_GPU_BUFFERUSAGE_INDEX, mesh.indices.data(),
+                                             uint32_t(mesh.indices.size() * sizeof(uint32_t)));
+    if (vb && ib) {
+        if (vertexBuf_) SDL_ReleaseGPUBuffer(device, vertexBuf_);
+        if (indexBuf_) SDL_ReleaseGPUBuffer(device, indexBuf_);
+        vertexBuf_ = vb;
+        indexBuf_ = ib;
+        indexCount_ = uint32_t(mesh.indices.size());
+        planetRadius_ = float(mesh.radius);
+        seaLevel_ = float(mesh.seaLevel);
+        isHadean_ = (world.planet.surfaceWater <= 0.0) || (mesh.seaLevel < -50000.0);
+    } else {
+        if (vb) SDL_ReleaseGPUBuffer(device, vb);
+        if (ib) SDL_ReleaseGPUBuffer(device, ib);
     }
 }
 
@@ -170,7 +237,6 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     glm::vec3 ro, right, up, fwd;
     globeBasis(view, ro, right, up, fwd);
 
-    // Transform local ENU Sun direction into ECEF using the frame's orthonormal tangent anchor!
     const glm::vec3 east(float(frame.sphere.east[0]), float(frame.sphere.east[1]), float(frame.sphere.east[2]));
     const glm::vec3 upE(float(frame.sphere.up[0]), float(frame.sphere.up[1]), float(frame.sphere.up[2]));
     const glm::vec3 south(float(frame.sphere.south[0]), float(frame.sphere.south[1]), float(frame.sphere.south[2]));
@@ -182,33 +248,61 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     if (glm::length(playerEcef) > 1.0f) playerEcef = glm::normalize(playerEcef);
     else playerEcef = upE;
 
+    const auto& au = frame.celestial.aurora;
+    glm::vec3 dipole(float(au.dipoleNorthEcef[0]), float(au.dipoleNorthEcef[1]), float(au.dipoleNorthEcef[2]));
+    if (glm::length(dipole) < 1e-4f) dipole = glm::vec3(0.0f, 0.0f, 1.0f);
+    dipole = glm::normalize(dipole);
+
     GlobeUniforms gu{};
-    gu.camPosAndDist = glm::vec4(ro, std::max(aspect, 0.25f));
-    gu.camRightAndFov = glm::vec4(right, kTanHalfFov);
-    gu.camUpAndWeather = glm::vec4(up, hasWeather_ ? 1.0f : 0.0f);
-    gu.camFwdAndTime = glm::vec4(fwd, elapsedSec);
-    gu.sunEcefAndLens = glm::vec4(sunEcef, 0.0f);
-    gu.playerEcefAndRad = glm::vec4(playerEcef, 1.0f);
-    gu.j2000EcefX = glm::vec4(float(frame.celestial.j2000EcefX[0]), float(frame.celestial.j2000EcefX[1]), float(frame.celestial.j2000EcefX[2]), 0.0f);
-    gu.j2000EcefY = glm::vec4(float(frame.celestial.j2000EcefY[0]), float(frame.celestial.j2000EcefY[1]), float(frame.celestial.j2000EcefY[2]), 0.0f);
-    gu.j2000EcefZ = glm::vec4(float(frame.celestial.j2000EcefZ[0]), float(frame.celestial.j2000EcefZ[1]), float(frame.celestial.j2000EcefZ[2]), 0.0f);
+    gu.viewProj = buildGlobeViewProj(ro, right, up, fwd, aspect);
+    gu.eye = glm::vec4(ro, std::max(aspect, 0.25f));
+    gu.sun = glm::vec4(sunEcef, seaLevel_);
+    gu.right = glm::vec4(right, kTanHalfFov);
+    gu.up = glm::vec4(up, isHadean_ ? 1.0f : 0.0f);
+    gu.forward = glm::vec4(fwd, planetRadius_);
+    gu.j2000X = glm::vec4(float(frame.celestial.j2000EcefX[0]), float(frame.celestial.j2000EcefX[1]), float(frame.celestial.j2000EcefX[2]), float(gpu.width()));
+    gu.j2000Y = glm::vec4(float(frame.celestial.j2000EcefY[0]), float(frame.celestial.j2000EcefY[1]), float(frame.celestial.j2000EcefY[2]), float(gpu.height()));
+    gu.j2000Z = glm::vec4(float(frame.celestial.j2000EcefZ[0]), float(frame.celestial.j2000EcefZ[1]), float(frame.celestial.j2000EcefZ[2]), view.showPlates ? 1.0f : 0.0f);
+    gu.auroraDipole = glm::vec4(dipole, float(au.ovalLatRad));
+    gu.auroraParams = glm::vec4(float(au.ovalWidthRad), float(au.intensity), float(au.oxygenShare), elapsedSec);
+    gu.inspectParams = glm::vec4(float(std::clamp(view.lens, 0, 6)), view.showGrid ? 1.0f : 0.0f,
+                                 view.unlit ? 1.0f : 0.0f, hasWeather_ ? 1.0f : 0.0f);
+    gu.playerEcef = glm::vec4(playerEcef, 1.0f);
 
-    SDL_GPUColorTargetInfo target{};
-    target.texture = swapchain;
-    target.load_op = SDL_GPU_LOADOP_DONT_CARE;
-    target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUColorTargetInfo colorTarget{};
+    colorTarget.texture = swapchain;
+    colorTarget.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
 
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-    SDL_BindGPUGraphicsPipeline(pass, pipeline_);
+    SDL_GPUDepthStencilTargetInfo depthTarget{};
+    depthTarget.texture = gpu.sceneDepth();
+    depthTarget.clear_depth = 0.0f; // Reversed-Z: 0.0 = far plane.
+    depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+    depthTarget.store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
+
+    // 1. Space backdrop (8K NASA Gaia Milky Way + orbital limb halo).
+    SDL_BindGPUGraphicsPipeline(pass, backdropPipeline_);
     SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
-
-    SDL_GPUTextureSamplerBinding tex[3] = {
-        {planetAtlas_, gpu.linearWrap()},
-        {weatherAtlas_, gpu.linearWrap()},
-        {sharedMilkyWay ? sharedMilkyWay : weatherAtlas_, gpu.linearWrap()},
-    };
-    SDL_BindGPUFragmentSamplers(pass, 0, tex, 3);
+    SDL_GPUTextureSamplerBinding mwBind{sharedMilkyWay ? sharedMilkyWay : weatherAtlas_, gpu.linearWrap()};
+    SDL_BindGPUFragmentSamplers(pass, 0, &mwBind, 1);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+
+    // 2. Relief-displaced subdivided icosahedral planet mesh with all 7 analytical lenses.
+    if (vertexBuf_ && indexBuf_ && indexCount_ > 0) {
+        SDL_BindGPUGraphicsPipeline(pass, meshPipeline_);
+        SDL_PushGPUVertexUniformData(cmd, 0, &gu, sizeof(gu));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
+        SDL_GPUTextureSamplerBinding wxBind{weatherAtlas_, gpu.linearClamp()};
+        SDL_BindGPUFragmentSamplers(pass, 0, &wxBind, 1);
+        SDL_GPUBufferBinding vbind{vertexBuf_, 0};
+        SDL_GPUBufferBinding ibind{indexBuf_, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &vbind, 1);
+        SDL_BindGPUIndexBuffer(pass, &ibind, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        SDL_DrawGPUIndexedPrimitives(pass, indexCount_, 1, 0, 0, 0);
+    }
+
     SDL_EndGPURenderPass(pass);
 }
 

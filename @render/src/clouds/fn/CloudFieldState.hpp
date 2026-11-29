@@ -42,15 +42,28 @@ public:
                 CloudSkyGpu& outSky, CloudOverhead& outOverhead);
 
     [[nodiscard]] SDL_GPUTexture* bandsTexture() const noexcept { return bandsTex_; }
+    [[nodiscard]] SDL_GPUTexture* snowTexture() const noexcept { return snowTex_; }
     [[nodiscard]] bool hasField() const noexcept { return hasField_; }
+
+    // Populates per-cell altitude snowline grid coordinates for Cube.frag.slang.
+    void fillSnowUniforms(const std::array<double, 3>& renderOrigin, double seaLevel,
+                          glm::vec4& outPlace, glm::vec4& outGrid) const noexcept;
+
+    // Evaluates physical 3-band slant cloud transmittance along unit ENU ray `dir` from `worldEye` (0 = opaque, 1 = clear).
+    [[nodiscard]] float slantTransmittance(const std::array<double, 3>& worldEye,
+                                           const glm::vec3& dir, float fallbackCover) const noexcept;
 
 private:
     bool uploadBands(SDL_GPUDevice* device, const float* rgba32f, int size);
+    bool uploadSnow(SDL_GPUDevice* device, const float* rgba32f, int size);
 
     SDL_GPUTexture* bandsTex_{};
+    SDL_GPUTexture* snowTex_{};
     int texSize_{};
+    int snowTexSize_{};
 
     bool hasField_{};
+    bool hasSnow_{};
     int size_{};
     double cell_{12000.0};
     double span_{192000.0};
@@ -59,6 +72,8 @@ private:
     std::vector<float> fromLayers_;
     std::vector<float> toLayers_;
     std::vector<float> shownLayers_;
+    std::vector<float> snowLayers_;
+    bool dirtySnowUpload_{false};
     std::array<std::vector<float>, 3> windX_{};
     std::array<std::vector<float>, 3> windZ_{};
     std::vector<float> latestCover_;

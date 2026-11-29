@@ -30,19 +30,24 @@ constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust +
 constexpr double MatureSalinity = 35.0;              // kg/m³
 constexpr double SalinityTime = 1.5e9;               // yr
 
-int erosionPassesFor(double time) {
-    return std::clamp(int(time / (450.0 * Myr)), 1, 10);
+void publishHydrology(SpherePlanet& planet) {
+    // The full-stock marine mask is an upper envelope. Reserving inland freshwater can only
+    // remove marine cells, so published inland bodies cannot overlap with the published ocean.
+    erodeSphereSurface(planet, 0.0);
+    if (planet.freshwaterVolume > 0.0) solveSphereSeaLevel(planet, planet.freshwaterVolume);
 }
 
 void runFluvialErosion(SpherePlanet& planet) {
     if (planet.surfaceWater <= 0.0) return;
-    // Compute initial climate first so Priority-Flood stream-power incision respects real rain shadows & oceans.
+    // Relax the young relief for a tenth of its wet age, at most 450 Myr. This is a
+    // startup approximation for missing erosion during the coarse tectonic history.
+    constexpr double PassYears = 45.0 * Myr;
+    const double exposure = std::clamp((planet.time - RainStart) * 0.1, 0.0, 10 * PassYears);
     finalizeSphereClimate(planet);
-    const int passes = erosionPassesFor(planet.time);
-    for (int ep = 0; ep < passes; ++ep) {
-        erodeSphereSurface(planet, 45.0 * Myr);
+    for (double elapsed = 0.0; elapsed < exposure; elapsed += PassYears) {
+        erodeSphereSurface(planet, std::min(PassYears, exposure - elapsed));
         updateSphereElevation(planet);
-        if (ep % 3 == 2 || ep + 1 == passes) solveSphereSeaLevel(planet);
+        solveSphereSeaLevel(planet);
     }
 }
 
@@ -99,6 +104,7 @@ bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
             solveSphereSeaLevel(planet);
         }
         if (rasterDue || waterAppeared) finalizeSphereClimate(planet);
+        publishHydrology(planet);
     }
     const double liveTime = planet.time + planet.pendingYears;
     const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
@@ -123,6 +129,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.felsic.assign(n, 0.0);
     planet.basalt.assign(n, 0.0);
     planet.sediment.assign(n, 0.0);
+    planet.basaltSediment.assign(n, 0.0);
     planet.crustAge.assign(n, 0.0f);
     planet.meltTime.assign(n, 0.0f);
     planet.magmaShare.assign(n, 1.0f);
@@ -142,7 +149,6 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.geotherm.assign(n, 0.06f);
     planet.digFloor.assign(n, 3000.0f);
     planet.riverDischarge.assign(n, 0.0f);
-    planet.freshwaterLevel.assign(n, -1e5f);
 
     planet.ledger.waterInventory = EarthOceanVolume * ranged(hash(stream(seed, 0x57415452), 1), 0.96, 1.04);
     planet.ledger.initialFelsic = TotalFelsicInventory * ranged(hash(stream(seed, 0x46454c53), 1), 0.92, 1.08);
@@ -162,10 +168,9 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
 
     if (time > 0.0) {
         const int steps = std::max(1, int(std::ceil(time / StepYears)));
-        const double dt = time / double(steps);
         for (int s = 0; s < steps; ++s) {
-            const bool needRaster = (s % 6 == 0) || (s + 1 == steps);
-            runGeologicalStep(planet, dt, needRaster, workers);
+            // A different requested age shares the same prefix. Only the last interval is shortened.
+            runGeologicalStep(planet, std::min(StepYears, time - planet.time), s % 6 == 0, workers);
         }
     }
     planet.time = time;
@@ -179,6 +184,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     solveSphereSeaLevel(planet);
     runFluvialErosion(planet);
     finalizeSphereClimate(planet);
+    publishHydrology(planet);
     return planet;
 }
 

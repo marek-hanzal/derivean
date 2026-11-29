@@ -1,16 +1,14 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~435 lines):
+// Cohesive per-frame planetary sky, weather, celestial, severe-storm & acoustic geometry projection (~605 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
-// dust-storm saltation, convective lightning rate, and supercell tornado telemetry into Frame.
+// dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/NightSky.hpp"
 #include "astronomy/fn/Place.hpp"
-#include "astronomy/fn/Tide.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
-#include "water/fn/Waves.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,33 +56,7 @@ void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Positi
 
 } // namespace
 
-void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
-                const sim::SphereTerrainColumn* groundColumn) {
-    const sim::Calendar& calendar = game.calendar;
-    frame.calendar = calendar;
-    frame.dayOfYear = sim::dayOfYear(calendar);
-    frame.hour = sim::hourOfDay(calendar);
-    const sim::SphereWorld& sw = game.nature.sphere;
-    frame.calendarEpoch = sw.instant.epoch;
-    frame.utcHour = sim::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
-    frame.equationOfTime = sim::equationOfTime(sw.sky);
-    frame.solarDay = sim::solarDay(sw.sky.deep.siderealDay);
-
-    const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
-    const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
-    const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
-    const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
-
-    // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
-    const sim::Vec3 eyeSunDir = sim::normalized(sw.sky.sun - ecefEye);
-    const sim::Vec3 eyeMoonDir = sim::moonDirection(sw.sky, ecefEye);
-    const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
-    const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
-    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
-
-    frame.sun = toPos(sunLocal);
-    frame.moon = toPos(moonLocal);
-
+void prepareClouds(Game& game, Frame& frame, bool recentered) {
     // Collect any completed off-thread 32x32 cloud projection before deciding whether a new one is due.
     if (game.cloudJobs.finished) {
         auto done = game.cloudJobs.finished->collect();
@@ -148,6 +120,34 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         // Re-sample the cached cloud grid at the player's live feet every frame so crossing a 12 km cell updates immediately (DREV-050).
         sampleMesoCloudsAt(game, feetNow);
     }
+}
+
+void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
+                const sim::SphereTerrainColumn* groundColumn) {
+    const sim::Calendar& calendar = game.calendar;
+    frame.calendar = calendar;
+    frame.dayOfYear = sim::dayOfYear(calendar);
+    frame.hour = sim::hourOfDay(calendar);
+    const sim::SphereWorld& sw = game.nature.sphere;
+    frame.calendarEpoch = sw.instant.epoch;
+    frame.utcHour = sim::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
+    frame.equationOfTime = sim::equationOfTime(sw.sky);
+    frame.solarDay = sim::solarDay(sw.sky.deep.siderealDay);
+
+    const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
+    const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
+    const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
+    const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
+
+    // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
+    const sim::Vec3 eyeSunDir = sim::normalized(sw.sky.sun - ecefEye);
+    const sim::Vec3 eyeMoonDir = sim::moonDirection(sw.sky, ecefEye);
+    const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
+    const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
+    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
+
+    frame.sun = toPos(sunLocal);
+    frame.moon = toPos(moonLocal);
 
     // Repack and transmit the 65 KB global weather atlas when T42 stepped, throttled to <= 4 Hz during fast timelapse (DREV-022).
     const double airTime = game.nature.sphere.air.timeSeconds;
@@ -273,65 +273,188 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         ns.aurora.localIntensity,
     };
 
-    // Authoritative sea/lake wave spectrum, astronomical Moon+Sun tide, inverse barometer storm surge,
-    // liquid raindrop ripple intensity, local biogeochemical water optics, and active radial impulses.
-    const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
-    const double liquidRainMmH = localRainMmH;
+    const bool hasOcean = sw.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
     const Material bedMat = sample.surface;
-    const double sedTurb =
-        (bedMat == Material::Clay || bedMat == Material::Silt || bedMat == Material::Mudstone) ? 0.72
-        : (bedMat == Material::Soil || bedMat == Material::Shale || bedMat == Material::Till) ? 0.42
-        : (bedMat == Material::Sand) ? 0.08
-        : 0.02;
-    const double carb =
-        (bedMat == Material::Chalk || bedMat == Material::Limestone || bedMat == Material::Travertine || bedMat == Material::Marble)
-            ? 0.85
-            : (bedMat == Material::Sand ? 0.25 : 0.0);
-    const double ironMin =
-        std::clamp(sample.geotherm * 6.0 + sample.magmaShare * 0.9
-            + ((bedMat == Material::IronFormation || bedMat == Material::Sinter || bedMat == Material::Hyaloclastite) ? 0.55 : 0.0),
-            0.0, 1.0);
-    const sim::WaterChemistry chem{
-        tempC,
-        sample.salinity > 0.0 ? sample.salinity : game.nature.sphere.planet.salinity,
-        sedTurb,
-        carb,
-        ironMin,
-        game.nature.sphere.planet.time * 1e-9,
-        sample.waterDepth,
+    // Continuous local acoustic geometry (cached per 1.5 m step or recenter):
+    // 1. Horizontal distance & ENU direction to nearest ocean shoreline (smooth beach/cliff surf transitions).
+    // 2. Canyon/valley wall enclosure angle (0 = flat open plain, 1 = steep rocky canyon/gorge).
+    // 3. Voxel overhead shelter (0 = open sky, 1 = rock overhang or cave roof).
+    const double moved3 = std::sqrt(
+        (frame.eye[0] - game.acousticsProbePos[0]) * (frame.eye[0] - game.acousticsProbePos[0]) +
+        (frame.eye[1] - game.acousticsProbePos[1]) * (frame.eye[1] - game.acousticsProbePos[1]) +
+        (frame.eye[2] - game.acousticsProbePos[2]) * (frame.eye[2] - game.acousticsProbePos[2]));
+    if (moved3 >= 1.5 || game.acousticsProbeEpoch != game.anchorEpoch) {
+        game.acousticsProbePos = frame.eye;
+        game.acousticsProbeEpoch = game.anchorEpoch;
+        AcousticEnvironment env{};
+
+        const auto sampleColAt = [&](double dx, double dz) {
+            const sim::Vec3 pEcef = sim::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
+            return sim::sampleSphereTerrain(game.nature.sphere.planet, sim::normalized(pEcef));
+        };
+        const auto isOceanCol = [&](const sim::SphereTerrainColumn& col) {
+            return hasOcean && col.oceanConnected && col.ground < col.seaLevel + game.waves.tideHeight + 0.15;
+        };
+
+        // Canyon / gorge topographic enclosure & physical distance to nearest reflective walls (m):
+        // Checks 8 horizontal directions for nearby solid voxel walls (<= 24 m, e.g. caves/pits/narrow gorges)
+        // and steep macro terrain cliffs (12..200 m where rise/run > 0.42, i.e. > 23 deg rock walls).
+        // Uses solid terrain `col.ground` (never the flat ocean surface overhead when diving underwater).
+        constexpr double kTopoRings[4] = {14.0, 36.0, 85.0, 175.0};
+        double sumElevRad = 0.0;
+        double invWallSum = 0.0;
+        int wallHits = 0;
+        for (int k = 0; k < 8; ++k) {
+            const double a = k * 0.7853981633974483;
+            const double cx = std::cos(a), sz = std::sin(a);
+            double maxAngle = 0.0;
+            double nearestWall = 220.0;
+
+            // 1. Voxel wall ray up to 24 m (detects caves, dug pits, narrow slots, built stone walls).
+            for (int step = 2; step <= 24; step += 2) {
+                const double dist = double(step);
+                const Cell c1 = cellAt({frame.eye[0] + cx * dist, frame.eye[1] + 0.4, frame.eye[2] + sz * dist});
+                const Cell c2 = cellAt({frame.eye[0] + cx * dist, frame.eye[1] + 2.2, frame.eye[2] + sz * dist});
+                const bool hit1 = known(game.world, chunkOf(c1)) && materialAt(game.world, c1) != Material::Air
+                    && materialInfo(materialAt(game.world, c1)).matter != Matter::Liquid;
+                const bool hit2 = known(game.world, chunkOf(c2)) && materialAt(game.world, c2) != Material::Air
+                    && materialInfo(materialAt(game.world, c2)).matter != Matter::Liquid;
+                if (hit1 && hit2) {
+                    nearestWall = dist;
+                    break;
+                }
+            }
+
+            // 2. Macro terrain horizon angles & steep cliff wall distance (only walls steeper than ~23 deg).
+            for (double r : kTopoRings) {
+                const auto col = sampleColAt(cx * r, sz * r);
+                const double dh = col.ground - eyeAlt;
+                if (dh > 0.0) {
+                    maxAngle = std::max(maxAngle, std::atan2(dh, r));
+                    if (dh > r * 0.42 && r < nearestWall) {
+                        nearestWall = r;
+                    }
+                }
+            }
+            sumElevRad += maxAngle;
+            if (nearestWall < 219.0) {
+                invWallSum += 1.0 / std::max(2.5, nearestWall);
+                ++wallHits;
+            }
+        }
+        const double avgDeg = (sumElevRad / 8.0) * (180.0 / 3.14159265358979323846);
+        env.canyonEnclosure = std::clamp((avgDeg - 4.0) / 34.0, 0.0, 1.0);
+        // Harmonic mean wall distance weighted across all 8 directions (open directions pull mean outward).
+        const double meanInvDist = (invWallSum + double(8 - wallHits) / 220.0) / 8.0;
+        env.wallDistance = std::clamp(1.0 / std::max(meanInvDist, 1.0 / 220.0), 2.5, 220.0);
+
+        // Continuous ocean shoreline distance, coherent direction vector, and Maekawa barrier excess delta.
+        // Skipped during high-altitude flight (> 340 m above sea level) where coastal surf is inaudible.
+        if (hasOcean && (eyeAlt - sample.seaLevel) < 340.0) {
+            const bool hereOcean = groundColumn
+                ? isOceanCol(*groundColumn)
+                : isOceanCol(sampleColAt(0.0, 0.0));
+            if (hereOcean) {
+                env.oceanDistance = 0.0;
+            } else {
+                constexpr double kOceanRings[7] = {3.0, 8.0, 18.0, 38.0, 80.0, 165.0, 320.0};
+                double prevR = 0.0;
+                for (double r : kOceanRings) {
+                    double sumX = 0.0, sumZ = 0.0;
+                    double anyHitX = 1.0, anyHitZ = 0.0;
+                    int hits = 0;
+                    for (int k = 0; k < 8; ++k) {
+                        const double a = k * 0.7853981633974483;
+                        const double cx = std::cos(a), sz = std::sin(a);
+                        if (isOceanCol(sampleColAt(cx * r, sz * r))) {
+                            sumX += cx;
+                            sumZ += sz;
+                            anyHitX = cx;
+                            anyHitZ = sz;
+                            ++hits;
+                        }
+                    }
+                    if (hits > 0) {
+                        // Mean direction preserves directional coherence (|dir| -> 0 on a small surrounded island).
+                        const double meanX = sumX / double(hits);
+                        const double meanZ = sumZ / double(hits);
+                        const double meanLen = std::hypot(meanX, meanZ);
+                        // Bisect along mean direction when coherent, else along an actual hitting ray.
+                        const double bx = meanLen > 0.25 ? (meanX / meanLen) : anyHitX;
+                        const double bz = meanLen > 0.25 ? (meanZ / meanLen) : anyHitZ;
+                        double lo = prevR, hi = r;
+                        for (int b = 0; b < 4; ++b) {
+                            const double mid = 0.5 * (lo + hi);
+                            if (isOceanCol(sampleColAt(bx * mid, bz * mid))) hi = mid;
+                            else lo = mid;
+                        }
+                        env.oceanDistance = 0.5 * (lo + hi);
+                        env.oceanDirX = meanX;
+                        env.oceanDirZ = meanZ;
+
+                        // Maekawa (1968) barrier diffraction path excess delta (m) over intervening ridges/cliffs
+                        // along the line of sight from listener eye to the ocean shoreline.
+                        if (env.oceanDistance > 4.0) {
+                            const double shoreH = sample.seaLevel + game.waves.tideHeight;
+                            const double dDirect = std::hypot(env.oceanDistance, eyeAlt - shoreH);
+                            double maxDelta = 0.0;
+                            constexpr double kFracs[3] = {0.25, 0.50, 0.75};
+                            for (double f : kFracs) {
+                                const double distM = env.oceanDistance * f;
+                                const auto midCol = sampleColAt(bx * distM, bz * distM);
+                                const double lineY = eyeAlt + (shoreH - eyeAlt) * f;
+                                if (midCol.ground > lineY + 0.5) {
+                                    const double d1 = std::hypot(distM, midCol.ground - eyeAlt);
+                                    const double d2 = std::hypot(env.oceanDistance - distM, midCol.ground - shoreH);
+                                    maxDelta = std::max(maxDelta, (d1 + d2) - dDirect);
+                                }
+                            }
+                            env.oceanBarrierDelta = maxDelta;
+                        }
+                        break;
+                    }
+                    prevR = r;
+                }
+            }
+        }
+
+        // Delany & Bazley (1970) base mineral surface absorption (live snowpack is combined dynamically in @audio
+        // so snow accumulation or melt updates reflections even while standing still).
+        double baseAbs = 0.06;
+        if (bedMat == Material::Snow) baseAbs = 0.78;
+        else if (bedMat == Material::Sand || bedMat == Material::Silt || bedMat == Material::Soil
+                 || bedMat == Material::Regolith || bedMat == Material::Gravel) baseAbs = 0.34;
+        else if (bedMat == Material::Clay || bedMat == Material::Till) baseAbs = 0.24;
+        else if (bedMat == Material::Ice) baseAbs = 0.04;
+        env.groundAbsorption = baseAbs;
+        game.cachedAcoustics = env;
+    }
+
+    // Overhead voxel shelter refreshed every frame (5 short cached-chunk checks): guards `known(world, chunk)`
+    // so unloaded chunks during boot, flying, or teleport NEVER falsely register as solid cave rock.
+    constexpr double kRayDirs[5][3] = {
+        {0.0, 1.0, 0.0},
+        {0.55, 0.835, 0.0},
+        {-0.55, 0.835, 0.0},
+        {0.0, 0.835, 0.55},
+        {0.0, 0.835, -0.55},
     };
-    sim::pruneWaveImpulses(game.waveImpulses, game.clock);
-    const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
-    // Evaluate astronomical tide at the sea-surface radius matching `tideMoments.radius` (zero volume bias; DREV-041).
-    const sim::Vec3 ecefSea = hasOcean
-        ? sim::normalized(ecefGround) * (sim::PlanetRadius + sample.seaLevel)
-        : ecefGround;
-    game.waves = sim::computeWaveField(
-        sw.sky, ecefSea, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
-        hasOcean ? 1.0 : 0.0, sample.seaLevelPressure, liquidRainMmH, chem, tideMean);
-    game.waves.impulses = game.waveImpulses;
-    game.waterEnv = {
-        true,
-        tempC,
-        sample.humidity,
-        std::hypot(windLocal.x, windLocal.z),
-        sample.solarIrradiance,
-    };
-    frame.waves = {
-        game.waves.tideHeight,
-        game.waves.barometricSurge,
-        game.waves.rainIntensity,
-        game.waves.springNeap,
-        game.waves.windSpeed,
-        game.waves.waveEnergy,
-        game.waves.significantHeight,
-        game.waves.time,
-        game.waves.seaLevel,
-        game.waves.absorption,
-        game.waves.scatter,
-        game.waves.components,
-        game.waves.impulses,
-    };
+    int blockedRays = 0;
+    for (const auto& d : kRayDirs) {
+        for (int step = 1; step <= 14; ++step) {
+            const double dist = double(step);
+            const Position pt{frame.eye[0] + d[0] * dist, frame.eye[1] + d[1] * dist, frame.eye[2] + d[2] * dist};
+            const Cell vc = cellAt(pt);
+            if (!known(game.world, chunkOf(vc))) break;
+            if (materialAt(game.world, vc) != Material::Air) {
+                ++blockedRays;
+                break;
+            }
+        }
+    }
+    game.cachedAcoustics.overheadShelter = double(blockedRays) / 5.0;
+
+    frame.acoustics = game.cachedAcoustics;
 
     // Authoritative local severe-weather telemetry: nearest live Hurricane / Cyclone / Supercell vortex,
     // physical saltation dust/sandstorm intensity, convective lightning activity, and visible Supercell tornado!
@@ -432,6 +555,51 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     game.windZ = windLocal.z;
     game.lastStorm = sf;
     frame.storm = sf;
+
+    // Authoritative 3D lightning discharge emitter (consumed by @audio; available to @render).
+    // Uses real-time `game.clock` delta (never floods during calendar timelapse) and places bolts in storm space.
+    const double dtReal = (game.lightningClock >= 0.0) ? std::clamp(game.clock - game.lightningClock, 0.0, 0.25) : 0.0;
+    game.lightningClock = game.clock;
+    if (sf.lightningRate > 0.05 && !recentered && dtReal > 0.0) {
+        game.lightningCooldown -= dtReal;
+        if (game.lightningCooldown <= 0.0) {
+            auto nextL = [&]() -> uint32_t {
+                game.lightningRng = game.lightningRng * 1664525u + 1013904223u;
+                return game.lightningRng;
+            };
+            auto rand01 = [&]() -> double { return double(nextL() >> 8) / 16777216.0; };
+            const double rate = std::clamp(sf.lightningRate, 0.05, 1.0);
+            game.lightningCooldown = (13.0 - 9.8 * rate) * (0.45 + 1.10 * rand01());
+
+            const double az = rand01() * 6.283185307179586;
+            const bool nearTornado = sf.tornadoStrength > 0.05;
+            const double dist = nearTornado
+                ? (240.0 + 1300.0 * rand01())
+                : (380.0 + (4600.0 - 2400.0 * rate) * rand01());
+            const double cx = nearTornado ? sf.tornadoPos[0] : frame.eye[0];
+            const double cz = nearTornado ? sf.tornadoPos[2] : frame.eye[2];
+            const double bx = cx + std::cos(az) * dist;
+            const double bz = cz + std::sin(az) * dist;
+            const double baseY = nearTornado
+                ? sf.tornadoPos[1]
+                : standing.value_or(hasOcean ? sample.seaLevel : frame.eye[1]);
+
+            const bool sheetOnly = rand01() < 0.34;
+            const double cloudBase = baseY + (sheetOnly ? (1400.0 + 900.0 * rand01()) : 0.0);
+            const double channelH = sheetOnly ? (1100.0 + 1400.0 * rand01()) : (2200.0 + 2400.0 * rand01());
+            // Slant upper channel along local wind shear so thunder acoustically sweeps across the sky!
+            const double shearX = windLocal.x * 45.0 + (rand01() - 0.5) * 1400.0;
+            const double shearZ = windLocal.z * 45.0 + (rand01() - 0.5) * 1400.0;
+
+            LightningBolt bolt{};
+            bolt.base = {bx, cloudBase, bz};
+            bolt.top = {bx + shearX, cloudBase + channelH, bz + shearZ};
+            bolt.intensity = static_cast<float>(0.65 + 0.55 * rate * rand01());
+            bolt.sheetOnly = sheetOnly;
+            bolt.seed = nextL();
+            frame.lightningBolts.push_back(bolt);
+        }
+    }
 }
 
 } // namespace derivean

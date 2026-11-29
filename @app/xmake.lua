@@ -17,7 +17,7 @@ if is_plat("windows") then
     end
 end
 
-includes("../@simulation", "../@engine", "../@render")
+includes("../@simulation", "../@engine", "../@render", "../@audio")
 
 add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = false, svg = false}})
 
@@ -25,7 +25,7 @@ target("derivean")
     set_kind("binary")
     add_files("src/**.cpp")
     add_includedirs("src")
-    add_deps("derivean-engine", "derivean-render")
+    add_deps("derivean-engine", "derivean-render", "derivean-audio")
     add_packages("libsdl3", "rmlui")
     set_targetdir("../.out/app")
 
@@ -104,7 +104,7 @@ target("derivean-tests")
     set_default(false)
     add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp")
     add_includedirs("src")
-    add_deps("derivean-engine", "derivean-render", "derivean")
+    add_deps("derivean-engine", "derivean-render", "derivean-audio", "derivean")
     add_packages("libsdl3")
     set_targetdir("../.out/app")
     if is_plat("macosx") then

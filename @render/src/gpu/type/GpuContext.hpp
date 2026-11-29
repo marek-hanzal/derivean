@@ -42,8 +42,12 @@ public:
     [[nodiscard]] SDL_GPUTextureFormat depthFormat() const noexcept { return SDL_GPU_TEXTUREFORMAT_D32_FLOAT; }
 
     [[nodiscard]] SDL_GPUTexture* hdrColor() const noexcept { return hdrColor_; }
+    [[nodiscard]] SDL_GPUTexture* bedColor() const noexcept { return bedColor_; }
     [[nodiscard]] SDL_GPUTexture* sceneDepth() const noexcept { return sceneDepth_; }
+    [[nodiscard]] SDL_GPUTexture* bedDepth() const noexcept { return bedDepth_; }
     [[nodiscard]] SDL_GPUTexture* depthHalf() const noexcept { return depthHalf_; }
+    [[nodiscard]] SDL_GPUTexture* aoRaw() const noexcept { return aoRaw_; }
+    [[nodiscard]] SDL_GPUTexture* aoBlur() const noexcept { return aoBlur_; }
     [[nodiscard]] SDL_GPUTexture* cloudColor() const noexcept { return cloudColor_; }
     [[nodiscard]] SDL_GPUTexture* cloudHistory(int i) const noexcept { return cloudHistory_[i]; }
     [[nodiscard]] SDL_GPUTexture* fogColor() const noexcept { return fogColor_; }
@@ -65,8 +69,12 @@ private:
     SDL_GPUTextureFormat swapchainFormat_{SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM};
 
     SDL_GPUTexture* hdrColor_{};
+    SDL_GPUTexture* bedColor_{};
     SDL_GPUTexture* sceneDepth_{};
+    SDL_GPUTexture* bedDepth_{};
     SDL_GPUTexture* depthHalf_{};
+    SDL_GPUTexture* aoRaw_{};
+    SDL_GPUTexture* aoBlur_{};
     SDL_GPUTexture* cloudColor_{};
     std::array<SDL_GPUTexture*, 2> cloudHistory_{};
     SDL_GPUTexture* fogColor_{};

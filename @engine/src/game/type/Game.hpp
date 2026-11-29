@@ -6,6 +6,7 @@
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
 #include "terrain/type/TerrainStream.hpp"
+#include "water/fn/WaterFlow.hpp"
 
 #include <string>
 #include <variant>
@@ -21,6 +22,9 @@ struct DebrisBody {
     double prevBottom{1e30};
     bool hasPrevBottom{};
     VoxelPiece piece;   // local-origin copy retained so floating-origin recenter stashes/restores debris (DREV-012)
+    Pose prevPose{};    // prior substep pose & AABB for continuous swept splash SAT (DREV-051)
+    Position prevLo{};
+    Position prevHi{};
 };
 
 // World-space ECEF persistent state surviving floating-origin ENU recenters and global teleports (DREV-012).
@@ -157,7 +161,19 @@ struct Game {
     // Authoritative ocean/lake wave field, extensible impulse sources (splashes, landslides, earthquakes, volcanoes),
     // and coastal weather environment for porous infiltration and evaporation.
     sim::WaveField waves;
+    std::optional<sim::TangentAnchor> waveAnchor;
     std::vector<sim::WaveImpulse> waveImpulses;
+    sim::WaterFlowGrid waterFlow;
+    sim::WaterFlowTerrain waterFlowTerrain;
+    Position waterFlowOrigin{1e12, 0.0, 1e12};
+    uint64_t waterFlowEpoch{};
+    uint64_t waterFlowVersion{};
+    double lastFlowTimeSec{-1e9};
+    double waterFlowCalendar{};
+    double waterFlowTide{};
+    sim::WaveForcing waveForcing;
+    double waveForcingTime{-1e9};
+    double waveForcingTide{};
     WaterEnvironment waterEnv;
     uint64_t coastalCursor{};
     uint64_t lastCoastalTick{};
@@ -175,6 +191,14 @@ struct Game {
     double windX{};
     double windZ{};
     StormFrame lastStorm{};
+    Position acousticsProbePos{1e30, 1e30, 1e30};
+    uint64_t acousticsProbeEpoch{0};
+    AcousticEnvironment cachedAcoustics{};
+    double lightningClock{-1.0};
+    double lightningCooldown{2.0};
+    uint32_t lightningRng{0x570A4123u};
+    bool lastOnGround{true};
+    double lastVelY{0.0};
 };
 
 Frame advance(Game& game, const Command& command);

@@ -1,4 +1,4 @@
-// Cohesive 15-level packed voxel & far-cube terrain, 4-cascade curved sun shadow, and Gerstner water renderer (~530 lines).
+// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and Gerstner water renderer (632 lines).
 #include "cubes/service/TerrainRenderer.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -70,7 +70,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
 
     // 1. Opaque terrain pipeline (reversed-Z GREATER, back-face culled).
     SDL_GPUShader* cVs = loadEmbeddedShader(dev, {"shader/terrain/Cube.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
-    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 6, 0, 0, 4});
+    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 0, 0, 4});
     if (!cVs || !cFs) {
         if (cVs) SDL_ReleaseGPUShader(dev, cVs);
         if (cFs) SDL_ReleaseGPUShader(dev, cFs);
@@ -136,9 +136,9 @@ bool TerrainRenderer::init(GpuContext& gpu) {
         return false;
     }
 
-    // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write OFF).
+    // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write ON for Snell/underwater occlusion).
     SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 2});
-    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 0, 4});
+    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 0, 0, 4});
     if (!wVs || !wFs) {
         if (wVs) SDL_ReleaseGPUShader(dev, wVs);
         if (wFs) SDL_ReleaseGPUShader(dev, wFs);
@@ -159,7 +159,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
     wp.vertex_shader = wVs;
     wp.fragment_shader = wFs;
     wp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    wp.depth_stencil_state.enable_depth_write = false;
+    wp.depth_stencil_state.enable_depth_write = true;
     wp.target_info.color_target_descriptions = &waterTarget;
 
     waterPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &wp);
@@ -172,10 +172,13 @@ bool TerrainRenderer::init(GpuContext& gpu) {
     return true;
 }
 
-void TerrainRenderer::resetWorld() {
+void TerrainRenderer::resetWorld(SDL_GPUDevice* device) {
     for (auto& b : terrainBatches_) b.clear();
     for (auto& b : waterBatches_) b.clear();
-    for (auto& [k, vw] : voxelWater_) vw.faceCount = 0;
+    for (auto& [k, vw] : voxelWater_) {
+        if (device && vw.buf) SDL_ReleaseGPUBuffer(device, vw.buf);
+    }
+    voxelWater_.clear();
     farChunkLevel_.clear();
 }
 
@@ -197,7 +200,7 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
                                   SDL_GPUDevice* device, SDL_GPUCopyPass* copyPass,
                                   std::vector<SDL_GPUTransferBuffer*>& frameStaging) {
     if (frame.sphere.recentered) {
-        resetWorld();
+        resetWorld(device);
     }
 
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
@@ -447,10 +450,16 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
                                   const derivean::Frame& frame, const CameraMatrices& cam,
                                   const SkyUniforms& sky, ShadowFragUniforms& outShadow) {
     const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
-    const bool sunAbove = sunDir.y > 0.015f && sky.sunDirAndEclipse.w < 0.98f;
+    const glm::vec3 moonDir(sky.moonDirAndIllum.x, sky.moonDirAndIllum.y, sky.moonDirAndIllum.z);
+    const bool sunAbove = sunDir.y > 0.005f && sky.sunDirAndEclipse.w < 0.98f;
+    // At night (`sunDir.y <= -0.02`), repurpose the 4 terrain shadow cascades for Moon occlusion on the ocean!
+    const bool moonAbove = !sunAbove && (sunDir.y <= -0.02f) && (moonDir.y > 0.02f)
+        && (sky.moonDirAndIllum.w > 0.04f) && (sky.moonSunwardAndUmbra.w < 0.92f);
+    const bool castShadows = sunAbove || moonAbove;
     outShadow.cascadeSplits = glm::vec4(48.0f, 220.0f, 1200.0f, 6500.0f);
-    outShadow.shadowParams = glm::vec4(1.0f / float(ShadowCascadeSizes[0]), 0.0022f, sunAbove ? 1.0f : 0.0f, 0.0f);
-    if (!sunAbove) return;
+    outShadow.shadowParams = glm::vec4(1.0f / float(ShadowCascadeSizes[0]), 0.0022f, castShadows ? 1.0f : 0.0f, 0.0f);
+    if (!castShadows) return;
+    const glm::vec3 lightDir = sunAbove ? sunDir : moonDir;
 
     std::array<LevelRowGpu, MaxCubeLevels> rows{};
     buildLevelRows(frame, cam, rows);
@@ -460,7 +469,7 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
     constexpr std::array<int, 4> kMaxLevel = {4, 6, 9, 13};
 
     for (int c = 0; c < ShadowCascadeCount; ++c) {
-        outShadow.lightViewProj[c] = buildOrthoLightMatrix(cam.eyeRender, sunDir, kHalfExtents[c], ShadowCascadeSizes[c]);
+        outShadow.lightViewProj[c] = buildOrthoLightMatrix(cam.eyeRender, lightDir, kHalfExtents[c], ShadowCascadeSizes[c]);
 
         SDL_GPUDepthStencilTargetInfo ds{};
         ds.texture = gpu.shadowMap(c);
@@ -496,6 +505,7 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
 }
 
 void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
+                                  SDL_GPUTexture* snowTex, SDL_GPUTexture* waterFlowTex,
                                   const derivean::Frame& frame, const CameraMatrices& cam,
                                   const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
                                   float elapsedSec) {
@@ -510,23 +520,26 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
         magmaId_);
     buildLevelRows(frame, cam, cu.levels);
 
+    if (!snowTex || !waterFlowTex) return;
     ShadowFragUniforms sh = shadowUniforms;
-    sh.shadowParams.w = float(std::clamp(frame.weather.snowpack / 12.0, 0.0, 1.0));
+    sh.shadowParams.w = float(std::clamp(frame.weather.snowpack / 20.0, 0.0, 1.0));
 
     SDL_BindGPUGraphicsPipeline(pass, cubePipeline_);
     SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
     SDL_PushGPUFragmentUniformData(cmd, 2, &sh, sizeof(sh));
     SDL_PushGPUFragmentUniformData(cmd, 3, &palette_, sizeof(palette_));
 
-    SDL_GPUTextureSamplerBinding sMaps[6] = {
+    SDL_GPUTextureSamplerBinding sMaps[8] = {
         {gpu.shadowMap(0), gpu.nearestClamp()},
         {gpu.shadowMap(1), gpu.nearestClamp()},
         {gpu.shadowMap(2), gpu.nearestClamp()},
         {gpu.shadowMap(3), gpu.nearestClamp()},
         {gpu.cloudShadowMap(0), gpu.linearClamp()},
         {gpu.cloudShadowMap(1), gpu.linearClamp()},
+        {snowTex, gpu.nearestClamp()},
+        {waterFlowTex, gpu.nearestClamp()},
     };
-    SDL_BindGPUFragmentSamplers(pass, 0, sMaps, 6);
+    SDL_BindGPUFragmentSamplers(pass, 0, sMaps, 8);
 
     stats_.drawCalls = 0;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
@@ -550,8 +563,11 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
 }
 
 void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
+                                SDL_GPUTexture* waterFlowTex,
                                 const derivean::Frame& frame, const CameraMatrices& cam,
-                                const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms, float elapsedSec) {
+                                const SkyUniforms& sky, const WaveUniforms& waveUniforms,
+                                const ShadowFragUniforms& shadowUniforms, float elapsedSec) {
+    if (!waterFlowTex) return;
     CubeUniforms cu{};
     cu.viewProj = cam.viewProj;
     cu.view = cam.view;
@@ -563,29 +579,23 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         -1.0f);
     buildLevelRows(frame, cam, cu.levels, true);
 
-    WaveUniforms wu{};
-    wu.meta = glm::vec4(float(frame.waves.time), float(frame.waves.tideHeight),
-                        float(frame.waves.windSpeed), float(frame.waves.significantHeight));
-    wu.absorption = glm::vec4(float(frame.waves.absorption[0]), float(frame.waves.absorption[1]),
-                              float(frame.waves.absorption[2]), float(frame.waves.rainIntensity));
-    wu.scatter = glm::vec4(float(frame.waves.scatter[0]), float(frame.waves.scatter[1]),
-                           float(frame.waves.scatter[2]), 0.0f);
-    for (size_t k = 0; k < std::min<size_t>(frame.waves.components.size(), wu.comps.size()); ++k) {
-        const auto& c = frame.waves.components[k];
-        wu.comps[k].dirAmpLen = glm::vec4(float(c.dirX), float(c.dirZ), float(c.amplitude), float(c.wavelength));
-        wu.comps[k].spdSteepPh = glm::vec4(float(c.speed), float(c.steepness), float(c.phase), 0.0f);
-    }
-
     SDL_BindGPUGraphicsPipeline(pass, waterPipeline_);
-    SDL_PushGPUVertexUniformData(cmd, 1, &wu, sizeof(wu));
+    SDL_PushGPUVertexUniformData(cmd, 1, &waveUniforms, sizeof(waveUniforms));
     SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
-    SDL_PushGPUFragmentUniformData(cmd, 2, &wu, sizeof(wu));
+    SDL_PushGPUFragmentUniformData(cmd, 2, &waveUniforms, sizeof(waveUniforms));
     SDL_PushGPUFragmentUniformData(cmd, 3, &shadowUniforms, sizeof(shadowUniforms));
-    SDL_GPUTextureSamplerBinding wCloudMaps[2] = {
+    SDL_GPUTextureSamplerBinding wTex[9] = {
+        {gpu.bedColor(), gpu.linearClamp()},
+        {gpu.bedDepth(), gpu.nearestClamp()},
+        {gpu.shadowMap(0), gpu.nearestClamp()},
+        {gpu.shadowMap(1), gpu.nearestClamp()},
+        {gpu.shadowMap(2), gpu.nearestClamp()},
+        {gpu.shadowMap(3), gpu.nearestClamp()},
         {gpu.cloudShadowMap(0), gpu.linearClamp()},
         {gpu.cloudShadowMap(1), gpu.linearClamp()},
+        {waterFlowTex, gpu.nearestClamp()},
     };
-    SDL_BindGPUFragmentSamplers(pass, 0, wCloudMaps, 2);
+    SDL_BindGPUFragmentSamplers(pass, 0, wTex, 9);
 
     // 1. Per-chunk sub-voxel flowing water meshes (edge = VoxelSize / WaterUnits = 1/2048 m, no LOD clip).
     constexpr float kWaterUnitEdge = float(derivean::VoxelSize) / float(derivean::WaterUnits);

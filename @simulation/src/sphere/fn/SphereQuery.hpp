@@ -26,8 +26,9 @@ struct SphereTerrainColumn {
     double ridge{};    // 0..1 sharp crest / alpine arête index
     bool oceanConnected{true}; // false inside landlocked continental interiors (dry sub-0 basins & canyons)
     double temperatureK{288.15}; // local annual mean temperature (K) at ground elevation (DREV-032)
-    double freshwaterLevel{-1e5}; // inland Priority-Flood lake or river channel surface elevation (m; DREV-014)
+    double freshwaterLevel{-1e5}; // inland standing or channel surface elevation (m)
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
+    bool marinePool{};           // inland water retained from a marine spill
 };
 
 // Unified snow cover fraction [0..1] shared identically by SphereQuery (3D terrain cover & Snow/Ice),
@@ -38,7 +39,7 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
 
 // Advances the astronomical clock, continuous planetary physics and spectral atmosphere toward `calendarSeconds`.
-// Integrates up to `maxAirSteps` canonical hourly steps per call without discarding remaining lag (DREV-013).
+// Integrates complete quarter-hour weather intervals, up to `maxAirSteps` per call, retaining any lag.
 // Returns true if a geological surface step updated planet elevation / sea level.
 bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps = 8);
 

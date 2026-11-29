@@ -1,4 +1,5 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~831 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~898 lines).
+#include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -68,11 +69,30 @@ Rotation basisToQuat(sim::Vec3 ax, sim::Vec3 ay, sim::Vec3 az) {
     return {float(x / len), float(y / len), float(z / len), float(w / len)};
 }
 
-// Exact 15-axis Separating Axis Test (Ericson 2004, §4.4.1) between a rotated voxel cube (center `oc`,
-// orthonormal axes `u`, uniform half-extent `h`) and an axis-aligned wet water box (`ac`, `ae`; DREV-051).
-bool obbIntersectsAabb(sim::Vec3 oc, const std::array<sim::Vec3, 3>& u, double h, sim::Vec3 ac, sim::Vec3 ae) {
-    const sim::Vec3 t = oc - ac;
-    const double tArr[3]{t.x, t.y, t.z};
+// Exact continuous 15-axis Dynamic Separating Axis Test (Ericson 2004, §4.4.1 & §5.5.8) between a rotated
+// voxel cube translating linearly from `p0` to `p1` (orthonormal axes `u`, uniform half-extent `h`) and a
+// stationary axis-aligned wet water box (`ac`, `ae`) over `t in [0, 1]`. Returns entry `tEnter` when hit (DREV-051).
+std::optional<double> sweptObbIntersectsAabb(sim::Vec3 p0, sim::Vec3 p1, const std::array<sim::Vec3, 3>& u, double h,
+                                             sim::Vec3 ac, sim::Vec3 ae) {
+    const sim::Vec3 t0 = p0 - ac;
+    const sim::Vec3 d = p1 - p0;
+    double tEnter = 0.0;
+    double tExit = 1.0;
+
+    const auto clipAxis = [&](sim::Vec3 axis, double ra, double rb) -> bool {
+        const double rSum = ra + rb;
+        const double s0 = sim::dot(t0, axis);
+        const double ds = sim::dot(d, axis);
+        if (std::abs(ds) < 1e-12) return std::abs(s0) <= rSum;
+        double loT = (-rSum - s0) / ds;
+        double hiT = (rSum - s0) / ds;
+        if (loT > hiT) std::swap(loT, hiT);
+        tEnter = std::max(tEnter, loT);
+        tExit = std::min(tExit, hiT);
+        return tEnter <= tExit;
+    };
+
+    constexpr sim::Vec3 eAxes[3]{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
     const double aeArr[3]{ae.x, ae.y, ae.z};
     const double uArr[3][3]{
         {u[0].x, u[0].y, u[0].z},
@@ -82,49 +102,50 @@ bool obbIntersectsAabb(sim::Vec3 oc, const std::array<sim::Vec3, 3>& u, double h
     // 3 world axes.
     for (int i = 0; i < 3; ++i) {
         const double rb = h * (std::abs(uArr[0][i]) + std::abs(uArr[1][i]) + std::abs(uArr[2][i]));
-        if (std::abs(tArr[i]) > aeArr[i] + rb) return false;
+        if (!clipAxis(eAxes[i], aeArr[i], rb)) return std::nullopt;
     }
     // 3 OBB face axes.
     for (int k = 0; k < 3; ++k) {
         const double ra = ae.x * std::abs(u[k].x) + ae.y * std::abs(u[k].y) + ae.z * std::abs(u[k].z);
-        if (std::abs(sim::dot(t, u[k])) > ra + h) return false;
+        if (!clipAxis(u[k], ra, h)) return std::nullopt;
     }
     // 9 edge cross-product axes (e_i x u_k).
-    constexpr sim::Vec3 eAxes[3]{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
     for (int i = 0; i < 3; ++i) {
         for (int k = 0; k < 3; ++k) {
             const sim::Vec3 axis = sim::cross(eAxes[i], u[k]);
             if (sim::dot(axis, axis) < 1e-12) continue;
             const double ra = ae.x * std::abs(axis.x) + ae.y * std::abs(axis.y) + ae.z * std::abs(axis.z);
             const double rb = h * (std::abs(sim::dot(axis, u[0])) + std::abs(sim::dot(axis, u[1])) + std::abs(sim::dot(axis, u[2])));
-            if (std::abs(sim::dot(t, axis)) > ra + rb) return false;
+            if (!clipAxis(axis, ra, rb)) return std::nullopt;
         }
     }
-    return true;
+    if (tEnter <= tExit && tExit >= 0.0 && tEnter <= 1.0) return tEnter;
+    return std::nullopt;
 }
 
 // Resolves the actual local liquid surface elevation (m) crossed by a falling rigid body during this substep:
-// - O(1) fast-out in dry air (1 macro terrain check + water chunk/tile culling; < 0.03 ms even for 16x16 m slabs).
-// - Inverted wet-cell -> body-local exact 15-axis OBB-vs-AABB intersection catches partial horizontal overlaps
-//   (e.g. 3.75 cm) and tilted voxel bottom corners while rejecting empty AABB corners (DREV-051).
+// - O(1) fast-out in dry air (1 macro terrain check + swept water chunk culling; ~0.02 ms even for 16x16 m slabs).
+// - Inverted wet-cell -> body-local exact continuous 15-axis Dynamic OBB-vs-AABB SAT over `t in (0, 1]` catches
+//   partial horizontal overlaps, pitched bottom/wing contacts, and fast diagonal passes while rejecting empty AABB
+//   corners and already-submerged cells (DREV-051).
 struct SplashHit {
     Position contact;
 };
 
-std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& body, const Pose& pose,
-                                            Position lo, Position hi, double prevBottom, double bottom, bool hasOcean) {
-    const double drop = std::max(0.0, prevBottom - bottom);
+std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& body,
+                                            const Pose& prevPose, const Pose& pose,
+                                            Position sweepLo, Position sweepHi,
+                                            double prevBottom, double bottom, bool hasOcean) {
     const Bounds b = body.piece.voxels.bounds;
     const Cell sz = b.size();
     if (sz.x <= 0 || sz.y <= 0 || sz.z <= 0) return std::nullopt;
 
     std::optional<SplashHit> best;
 
-    // 1. Local voxel water: iterate ONLY over wet bricks & cells inside the body's swept AABB (0 work in dry air!).
+    // 1. Local voxel water: iterate ONLY over wet bricks & cells inside the body's 3D swept AABB (0 work in dry air!).
     if (!game.water.chunks.empty()) {
-        const double sweepTop = hi[1] + drop;
-        const Cell cMin = chunkOf(cellAt({lo[0], bottom - double(VoxelSize), lo[2]}));
-        const Cell cMax = chunkOf(cellAt({hi[0], sweepTop + double(VoxelSize), hi[2]}));
+        const Cell cMin = chunkOf(cellAt({sweepLo[0], sweepLo[1] - double(VoxelSize), sweepLo[2]}));
+        const Cell cMax = chunkOf(cellAt({sweepHi[0], sweepHi[1] + double(VoxelSize), sweepHi[2]}));
         bool anyWaterChunk = false;
         for (int cy = cMin.y; cy <= cMax.y && !anyWaterChunk; ++cy)
             for (int cz = cMin.z; cz <= cMax.z && !anyWaterChunk; ++cz)
@@ -132,18 +153,26 @@ std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& 
                     anyWaterChunk = game.water.chunks.contains({cx, cy, cz});
 
         if (anyWaterChunk) {
+            const sim::Vec3 prevOrigin{prevPose.position[0], prevPose.position[1], prevPose.position[2]};
             const sim::Vec3 origin{pose.position[0], pose.position[1], pose.position[2]};
+            const std::array<sim::Vec3, 3> prevAxes{
+                rotateByQuat(prevPose.rotation, {1.0, 0.0, 0.0}),
+                rotateByQuat(prevPose.rotation, {0.0, 1.0, 0.0}),
+                rotateByQuat(prevPose.rotation, {0.0, 0.0, 1.0}),
+            };
             const std::array<sim::Vec3, 3> axes{
                 rotateByQuat(pose.rotation, {1.0, 0.0, 0.0}),
                 rotateByQuat(pose.rotation, {0.0, 1.0, 0.0}),
                 rotateByQuat(pose.rotation, {0.0, 0.0, 1.0}),
             };
+            const Rotation prevInvRot{-prevPose.rotation[0], -prevPose.rotation[1], -prevPose.rotation[2], prevPose.rotation[3]};
             const Rotation invRot{-pose.rotation[0], -pose.rotation[1], -pose.rotation[2], pose.rotation[3]};
             const double halfVox = 0.5 * double(VoxelSize);
+            const double prevHalfWorldY = halfVox * (std::abs(prevAxes[0].y) + std::abs(prevAxes[1].y) + std::abs(prevAxes[2].y));
             const double halfWorldY = halfVox * (std::abs(axes[0].y) + std::abs(axes[1].y) + std::abs(axes[2].y));
 
-            const Cell wMin = cellAt({lo[0], bottom - double(VoxelSize), lo[2]});
-            const Cell wMax = cellAt({hi[0], sweepTop + double(VoxelSize), hi[2]});
+            const Cell wMin = cellAt({sweepLo[0], sweepLo[1] - double(VoxelSize), sweepLo[2]});
+            const Cell wMax = cellAt({sweepHi[0], sweepHi[1] + double(VoxelSize), sweepHi[2]});
             const Cell tMin = tileOf(wMin), tMax = tileOf(wMax);
 
             for (int ty = tMin.y; ty <= tMax.y; ++ty) {
@@ -168,7 +197,7 @@ std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& 
                                     const int wx = baseX + lx;
                                     const double cellBottomY = double(wy) * double(VoxelSize);
                                     const double surfaceY = cellBottomY + (double(amt) / double(WaterUnits)) * double(VoxelSize);
-                                    if (surfaceY < bottom - 1e-6 || surfaceY > sweepTop + 1e-6) continue;
+                                    if (surfaceY < sweepLo[1] - 1e-6 || cellBottomY > sweepHi[1] + 1e-6) continue;
                                     if (best && surfaceY <= best->contact[1]) continue;
 
                                     const double xMinW = double(wx) * double(VoxelSize);
@@ -178,19 +207,20 @@ std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& 
                                     const sim::Vec3 wCenter{0.5 * (xMinW + xMaxW), 0.5 * (cellBottomY + surfaceY), 0.5 * (zMinW + zMaxW)};
                                     const sim::Vec3 wHalf{halfVox, 0.5 * (surfaceY - cellBottomY), halfVox};
 
-                                    // Transform swept wet-cell AABB corners into body-local voxel space to bound candidate solid voxels
-                                    // (extending Y downward by `drop` so fast substeps across thin 1-voxel puddles are never missed).
+                                    // Transform wet-cell AABB corners into body-local voxel space at BOTH `prevPose` and
+                                    // `pose` so every solid voxel whose swept path intersects the wet cell is covered.
                                     double lMinX = 1e9, lMaxX = -1e9, lMinY = 1e9, lMaxY = -1e9, lMinZ = 1e9, lMaxZ = -1e9;
                                     for (int c = 0; c < 8; ++c) {
                                         const sim::Vec3 corner{
                                             (c & 1) ? xMaxW : xMinW,
-                                            (c & 2) ? surfaceY : (cellBottomY - drop),
+                                            (c & 2) ? surfaceY : cellBottomY,
                                             (c & 4) ? zMaxW : zMinW,
                                         };
-                                        const sim::Vec3 lp = rotateByQuat(invRot, corner - origin) * (1.0 / double(VoxelSize));
-                                        lMinX = std::min(lMinX, lp.x); lMaxX = std::max(lMaxX, lp.x);
-                                        lMinY = std::min(lMinY, lp.y); lMaxY = std::max(lMaxY, lp.y);
-                                        lMinZ = std::min(lMinZ, lp.z); lMaxZ = std::max(lMaxZ, lp.z);
+                                        const sim::Vec3 lp0 = rotateByQuat(prevInvRot, corner - prevOrigin) * (1.0 / double(VoxelSize));
+                                        const sim::Vec3 lp1 = rotateByQuat(invRot, corner - origin) * (1.0 / double(VoxelSize));
+                                        lMinX = std::min({lMinX, lp0.x, lp1.x}); lMaxX = std::max({lMaxX, lp0.x, lp1.x});
+                                        lMinY = std::min({lMinY, lp0.y, lp1.y}); lMaxY = std::max({lMaxY, lp0.y, lp1.y});
+                                        lMinZ = std::min({lMinZ, lp0.z, lp1.z}); lMaxZ = std::max({lMaxZ, lp0.z, lp1.z});
                                     }
                                     const int bx0 = std::max(b.min.x, b.min.x + int(std::floor(lMinX)));
                                     const int bx1 = std::min(b.max.x - 1, b.min.x + int(std::floor(lMaxX)));
@@ -205,16 +235,17 @@ std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& 
                                         for (int bz = bz0; bz <= bz1 && !hitThisCell; ++bz) {
                                             for (int bx = bx0; bx <= bx1 && !hitThisCell; ++bx) {
                                                 if (body.piece.voxels[{bx, by, bz}] == Material::Air) continue;
-                                                const sim::Vec3 vCenter = origin
-                                                    + axes[0] * ((double(bx - b.min.x) + 0.5) * double(VoxelSize))
-                                                    + axes[1] * ((double(by - b.min.y) + 0.5) * double(VoxelSize))
-                                                    + axes[2] * ((double(bz - b.min.z) + 0.5) * double(VoxelSize));
-                                                const double vBottom = vCenter.y - halfWorldY;
-                                                if (vBottom > surfaceY || vBottom + drop <= surfaceY) continue;
-                                                const double entryCenterY = std::clamp(surfaceY + halfWorldY - 1e-4, vCenter.y, vCenter.y + drop);
-                                                const sim::Vec3 vAtEntry{vCenter.x, entryCenterY, vCenter.z};
-                                                if (obbIntersectsAabb(vCenter, axes, halfVox, wCenter, wHalf)
-                                                    || obbIntersectsAabb(vAtEntry, axes, halfVox, wCenter, wHalf)) {
+                                                const double lx = (double(bx - b.min.x) + 0.5) * double(VoxelSize);
+                                                const double ly = (double(by - b.min.y) + 0.5) * double(VoxelSize);
+                                                const double lz = (double(bz - b.min.z) + 0.5) * double(VoxelSize);
+                                                const sim::Vec3 p0 = prevOrigin + prevAxes[0] * lx + prevAxes[1] * ly + prevAxes[2] * lz;
+                                                const sim::Vec3 p1 = origin + axes[0] * lx + axes[1] * ly + axes[2] * lz;
+                                                if (p1.y >= p0.y) continue;
+                                                if (p1.y - halfWorldY > surfaceY || p0.y - prevHalfWorldY <= cellBottomY) continue;
+                                                const auto hitT = sweptObbIntersectsAabb(p0, p1, axes, halfVox, wCenter, wHalf);
+                                                // Require fresh entry during (0, 1] (or crossing from above surfaceY) so
+                                                // already-submerged voxels never fire spurious splashes.
+                                                if (hitT && (*hitT > 1e-9 || p0.y - prevHalfWorldY > surfaceY)) {
                                                     best = SplashHit{{wCenter.x, surfaceY, wCenter.z}};
                                                     hitThisCell = true;
                                                 }
@@ -231,8 +262,8 @@ std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& 
     }
 
     // 2. Macro ocean waves / inland freshwater lakes: ONE terrain query at body center (O(1) cost!).
-    const double cx = 0.5 * (lo[0] + hi[0]);
-    const double cz = 0.5 * (lo[2] + hi[2]);
+    const double cx = 0.5 * (sweepLo[0] + sweepHi[0]);
+    const double cz = 0.5 * (sweepLo[2] + sweepHi[2]);
     const sim::Vec3 uBody = sim::normalized(sim::localToEcef(game.anchor, cx, bottom, cz));
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, uBody);
     std::optional<double> macroSurface;
@@ -331,23 +362,32 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     double lowestMoving = game.physics.feet()[1] + 0.035;
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
     for (auto& body : game.bodies) {
-        const double bottom = game.physics.verticalExtent(body.id).first;
+        const auto [lo, hi] = game.physics.extent(body.id);
+        const Pose bodyPose = game.physics.pose(body.id);
+        const double bottom = lo[1];
         lowestMoving = std::min(lowestMoving, bottom);
         const double prevBottom = body.prevBottom;
+        const Pose prevPose = body.prevPose;
+        const Position prevLo = body.prevLo;
+        const Position prevHi = body.prevHi;
         const bool hadPrev = body.hasPrevBottom;
         body.prevBottom = bottom;
+        body.prevPose = bodyPose;
+        body.prevLo = lo;
+        body.prevHi = hi;
         body.hasPrevBottom = true;
         if (body.suspended || !hadPrev) continue;
-        // Require actual downward crossing of the true local water surface anywhere across the body's horizontal
-        // footprint (voxel pools, ocean waves, and freshwater lakes; catches edge contacts too; DREV-051).
+        // Require actual downward crossing of the true local water surface anywhere across the body's 3D swept
+        // trajectory (voxel pools, ocean waves, and freshwater lakes; catches edge, wing & diagonal hits; DREV-051).
         const double impactSpeed = (prevBottom - bottom) / FixedStep;
         if (impactSpeed < 0.5) continue;
         const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
         const double energy = 0.5 * double(body.mass) * impactSpeed * impactSpeed;
         if (energy < 20.0 || game.splashedBodies.contains(bodyKey)) continue;
-        const auto [lo, hi] = game.physics.extent(body.id);
-        const Pose bodyPose = game.physics.pose(body.id);
-        const std::optional<SplashHit> hit = findLocalSplashHit(game, body, bodyPose, lo, hi, prevBottom, bottom, hasOcean);
+        const Position sweepLo{std::min(prevLo[0], lo[0]), std::min(prevLo[1], lo[1]), std::min(prevLo[2], lo[2])};
+        const Position sweepHi{std::max(prevHi[0], hi[0]), std::max(prevHi[1], hi[1]), std::max(prevHi[2], hi[2])};
+        const std::optional<SplashHit> hit =
+            findLocalSplashHit(game, body, prevPose, bodyPose, sweepLo, sweepHi, prevBottom, bottom, hasOcean);
         if (!hit) continue;
         const Position& pos = hit->contact;
         if (game.splashedBodies.insert(bodyKey).second) {
@@ -369,7 +409,7 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     if (hasOcean && game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
         stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
-                         &game.nature.sphere.planet, &game.anchor);
+                         &game.nature.sphere.planet, &game.anchor, &game.waterFlow);
     }
     stepSand(game.sand, game.world, game.water, FixedStep, game.landed, &game.physics, lowestMoving);
     if (!game.landed.empty()) {
@@ -378,6 +418,7 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     }
     game.accumulator -= FixedStep;
     game.clock += FixedStep;
+    game.waves.time = game.clock;
 }
 
 // Rebuilds transient anchor-local chunk/collider/mesh caches after an ENU anchor shift while preserving all
@@ -620,19 +661,15 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
                             if (materialAt(game.world, p) != Material::Air) overlapped.push_back(p);
                         }
                         for (Cell p : overlapped) {
+                            // Displace strictly through connected open air (`displaceWater`). Never jump through a
+                            // solid barrier/roof; if completely trapped in solid rock, infiltrate into pores cleanly
+                            // so zero water coexists with solid voxels and the budget ledger remains closed (DREV-012).
                             if (displaceWater(game.water, game.world, p)) continue;
                             const int held = waterAt(game.water, p);
-                            int rem = held;
-                            for (int lift = 1; lift <= 16 && rem > 0; ++lift) {
-                                const Cell above{p.x, p.y + lift, p.z};
-                                if (materialAt(game.world, above) != Material::Air) continue;
-                                const int take = std::min(rem, WaterUnits - waterAt(game.water, above));
-                                if (take > 0) {
-                                    addWater(game.water, above, take);
-                                    rem -= take;
-                                }
+                            if (held > 0) {
+                                addWater(game.water, p, -held);
+                                game.water.budget.infiltrated += uint64_t(held);
                             }
-                            if (rem < held) addWater(game.water, p, -(held - rem));
                         }
                     }
         }
@@ -643,10 +680,10 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
     frame.streamingMs += millisecondsSince(start);
 }
 
-void projectNature(Game& game, Frame& frame, bool recentered, const Footing* cachedFooting) {
+void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereTerrainColumn* cachedColumn) {
     const auto start = Clock::now();
     projectScene(game, frame);
-    const Footing footing = cachedFooting ? *cachedFooting : footingAt(game, frame.eye);
+    const Footing footing = footingAt(game, frame.eye, cachedColumn);
     const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
     const Position velocity = game.physics.velocity();
     advanceCubes(game.cubes, game.nature, game.anchor, game.anchorEpoch, frame.eye, clearance,
@@ -658,18 +695,34 @@ void projectNature(Game& game, Frame& frame, bool recentered, const Footing* cac
     frame.streamingMs += millisecondsSince(start);
 
     frame.ground = footing.ground;
+    frame.playerVelocity = velocity;
     // Clear ocean waterLevel only when player is actually beneath a solid cave roof below the natural bed.
     const Position feetNow = game.physics.feet();
+    const Cell underFeet = cellAt({feetNow[0], feetNow[1] - 0.18, feetNow[2]});
+    const Material voxelUnder = known(game.world, chunkOf(underFeet)) ? materialAt(game.world, underFeet) : Material::Air;
+    frame.groundMaterial = (voxelUnder != Material::Air)
+        ? voxelUnder
+        : footing.column.surface;
+    frame.onGround = !game.flying && !game.held && game.physics.onGround();
+    if (!recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2) {
+        const float landEnergy = static_cast<float>(std::clamp((-game.lastVelY - 2.0) / 10.0, 0.25, 1.0));
+        frame.impacts.push_back({feetNow, frame.groundMaterial, landEnergy, ImpactKind::Land});
+    }
+    game.lastOnGround = frame.onGround;
+    game.lastVelY = velocity[1];
+
     const bool inRoofedCave = footing.ground && feetNow[1] <= *footing.ground - 1.0
         && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
     frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
+    frame.overOcean = !inRoofedCave && footing.overOcean;
     frame.siteReady = frame.localReady = frame.regionReady = true;
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();
     frame.pendingCubes = game.cubes.missing;
     frame.farReady = game.cubes.whole;
     frame.farData = game.cubes.shownByData;
     frame.streamingReady = !game.held;
-    projectSky(game, frame, footing.ground, recentered, footing.hasColumn ? &footing.column : nullptr);
+    projectWaterState(game, frame);
+    projectSky(game, frame, footing.ground, recentered, &footing.column);
 }
 
 void turnCalendar(Game& game, const Command& command) {
@@ -765,24 +818,39 @@ Frame advance(Game& game, const Command& command) {
     if (command.active && command.fly) {
         game.flying = !game.flying;
         if (!game.flying) game.physics.returnPlayer(game.physics.feet());
+        game.lastOnGround = true;
+        game.lastVelY = 0.0;
     }
     recentered = maybeRecenter(game, frame) || recentered;
+    if (teleported || recentered) {
+        game.lastOnGround = true;
+        game.lastVelY = 0.0;
+    }
     streamTerrain(game, frame, teleported || recentered);
     streamColliders(game);
     game.held = awaitsGround(game);
-    std::optional<Footing> tickFooting;
-    Position footingAtPos{};
+    if (command.active && (command.dig || command.place)) {
+        if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
+        streamColliders(game);
+    }
+    prepareClouds(game, frame, recentered);
+    const Position footingAtPos = game.physics.feet();
+    const sim::SphereTerrainColumn column = footingColumnAt(game, footingAtPos);
+    prepareWater(game, frame, column);
     if (command.active) {
-        if (command.dig || command.place) {
-            if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
-            streamColliders(game);
-        }
         game.jumpQueued |= command.jump;
         game.accumulator += std::clamp(command.elapsed, 0.0, 0.1);
         const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
-        footingAtPos = game.physics.feet();
-        tickFooting = footingAt(game, footingAtPos);
-        while (game.accumulator + 1e-9 >= FixedStep) move(game, command, scale, *tickFooting);
+        Position cachedPoint = footingAtPos;
+        sim::SphereTerrainColumn cachedColumn = column;
+        while (game.accumulator + 1e-9 >= FixedStep) {
+            const Position feet = game.physics.feet();
+            if (std::hypot(feet[0] - cachedPoint[0], feet[2] - cachedPoint[2]) >= 1e-4) {
+                cachedColumn = footingColumnAt(game, feet);
+                cachedPoint = feet;
+            }
+            move(game, command, scale, footingAt(game, feet, &cachedColumn));
+        }
         recoverPlayer(game);
         retireDebris(game, frame);
         streamColliders(game);
@@ -794,9 +862,8 @@ Frame advance(Game& game, const Command& command) {
     }
 
     frame.eye = game.physics.eye();
-    const bool reuseFooting = tickFooting.has_value()
-        && std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
-    projectNature(game, frame, recentered, reuseFooting ? &*tickFooting : nullptr);
+    const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
+    projectNature(game, frame, recentered, reuseColumn ? &column : nullptr);
     const Bounds view = particleView(frame.eye);
     const Cell pAnchor = chunkBounds(chunkOf(cellAt(frame.eye))).min;
     frame.particleOrigin = {pAnchor.x * double(VoxelSize), pAnchor.y * double(VoxelSize), pAnchor.z * double(VoxelSize)};
@@ -804,6 +871,7 @@ Frame advance(Game& game, const Command& command) {
     projectSand(frame.particles, game.sand, view, frame.particleOrigin);
     frame.water = game.water.budget;
     frame.waterDepth = waterDepth(game.water, {frame.eye[0], frame.eye[1] - (PlayerEyeHeight - 0.035), frame.eye[2]});
+    frame.eyeWaterDepth = waterDepth(game.water, frame.eye);
     for (const auto& body : game.bodies)
         frame.debris.push_back({body.id.GetIndexAndSequenceNumber(), game.physics.pose(body.id)});
     frame.flying = game.flying;
@@ -822,6 +890,7 @@ Frame advance(Game& game, const Command& command) {
 
 void emitWaveImpulse(Game& game, Position origin, double energyJoules, sim::WaveImpulseKind kind) {
     pushWaveImpulse(game.waveImpulses, origin, game.clock, energyJoules, kind);
+    game.waves.impulses = game.waveImpulses;
 }
 
 std::vector<Edit> takeEdits(Game& game) { return takeEdits(game.edits); }

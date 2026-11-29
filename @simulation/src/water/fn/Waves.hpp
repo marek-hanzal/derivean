@@ -7,10 +7,25 @@
 
 namespace derivean::sim {
 
+struct TideEstimate {
+    double tideHeight{};      // m total sea-level shift (astroTide + barometricSurge)
+    double barometricSurge{}; // m inverse barometer surge
+    double springNeap{0.5};   // 0 (neap) .. 1 (spring)
+};
+
+// Single-source-of-truth volume-conserving Moon+Sun tide, inverse barometer surge, and spring-neap factor.
+TideEstimate computeTideEstimate(
+    const Sky& sky,
+    Vec3 ecefObserver,
+    double seaScale = 1.0,
+    double pressurePa = 101325.0,
+    double eqTideMean = 0.0);
+
 // Computes the authoritative astronomical tide (Moon + Sun degree-2/3 potential with IERS Love
 // factor, coastal shelf amplification, and wet-ocean-mask mean `eqTideMean` subtracted to conserve
-// global ocean volume), spring-neap lunar phase factor, and 6 wind-driven Pierson-Moskowitz /
-// JONSWAP Gerstner wave components for the local ENU frame. `pressurePa` is MSL synoptic pressure.
+// global ocean volume), spring-neap lunar phase factor, and 6 directional Gerstner wave components
+// (2 distant-storm ocean swell bands + 4 fetch-limited JONSWAP wind-sea bands) on the positive group
+// velocity branch of finite-depth dispersion with current.
 WaveField computeWaveField(
     const Sky& sky,
     Vec3 ecefObserver,
@@ -22,7 +37,13 @@ WaveField computeWaveField(
     double pressurePa = 101325.0,
     double rainMmH = 0.0,
     const WaterChemistry& chemistry = {},
-    double eqTideMean = 0.0);
+    double eqTideMean = 0.0,
+    const WaveForcing& forcing = {});
+
+// Preserve each carrier and envelope at one physical point, expressed in the previous and next
+// ENU frames. The previous spectrum advances to next.time before the new parameters take effect.
+void rebaseWaveField(WaveField& next, const WaveField& previous,
+                     double previousX, double previousZ, double nextX, double nextZ);
 
 // Constructs a radial dispersive wave impulse from event energy (Joules) and kind, ready to inject
 // into oceans or inland lakes from splashes, landslides, earthquakes, or volcanic eruptions.
@@ -33,13 +54,14 @@ void pruneWaveImpulses(std::vector<WaveImpulse>& impulses, double waveTime);
 
 // Evaluates the authoritative 3D wave displacement, normal, surface orbital velocity, and breaking
 // intensity at local ENU coordinates (x, z) over water depth `bedDepth` (m). Set `isOcean = false`
-// for inland lakes (removes ocean tide and reduces wind fetch while preserving full impulse waves).
+// for inland lakes (omits tide and ocean swell, scales wind fetch, and keeps local impulses).
 WaveSample sampleWaveField(
     const WaveField& field,
     double x,
     double z,
     double bedDepth,
     bool isOcean = true,
-    double lakeFetch = 0.34);
+    double lakeFetch = 0.34,
+    const WaterFlowGrid* localFlow = nullptr);
 
 } // namespace derivean::sim

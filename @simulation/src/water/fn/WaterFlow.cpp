@@ -1,0 +1,628 @@
+// Cohesive local water projection: wet geometry and connectivity, tidal/Ekman/river currents,
+// estuarine plumes, coherent vortices, and their terrain-aware point queries (~630 lines).
+// Building and sampling share the same wet faces so current, plume and vortex respect one topology.
+#include "water/fn/WaterFlow.hpp"
+
+#include "geometry/fn/Frame.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace derivean::sim {
+namespace {
+
+constexpr double kGravity = 9.80665;
+constexpr double kTwoPi = 6.28318530717958647692;
+constexpr double kCoreShape = 1.15;
+constexpr double kManningN = 0.035; // natural gravel/cobble river channel roughness (Chow 1959)
+
+double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
+
+double smoothstepD(double a, double b, double x) {
+    const double t = clamp01((x - a) / (b - a));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// Projects a world-space point (x, z) in local ENU onto the unit sphere S^2.
+Vec3 localUnitDir(const TangentAnchor& anchor, double x, double z) {
+    return normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
+}
+
+struct FlowCell {
+    int x;
+    int z;
+};
+
+enum Face : uint8_t { West = 1, East = 2, North = 4, South = 8 };
+
+struct Neighbor {
+    FlowCell offset;
+    Face face;
+    Face reverse;
+};
+
+constexpr std::array<Neighbor, 4> neighbors{{
+    {{-1, 0}, West, East}, {{1, 0}, East, West}, {{0, -1}, North, South}, {{0, 1}, South, North},
+}};
+
+FlowCell operator+(FlowCell a, FlowCell b) { return {a.x + b.x, a.z + b.z}; }
+
+bool inside(const WaterFlowGrid& grid, FlowCell cell) {
+    return cell.x >= 0 && cell.z >= 0 && cell.x < grid.size && cell.z < grid.size;
+}
+
+size_t indexOf(const WaterFlowGrid& grid, FlowCell cell) {
+    return size_t(cell.z) * size_t(grid.size) + size_t(cell.x);
+}
+
+FlowCell cellAt(const WaterFlowGrid& grid, double x, double z) {
+    return {int(std::floor((x - grid.originX) / grid.cell)),
+            int(std::floor((z - grid.originZ) / grid.cell))};
+}
+
+bool hasWetGeometry(const WaterFlowGrid& grid) {
+    const auto cells = size_t(grid.size) * size_t(grid.size);
+    return grid.size > 1 && grid.cell > 0.0 && grid.waterBody.size() == cells
+        && grid.medium.size() == cells && grid.openFaces.size() == cells && grid.waterDepth.size() == cells;
+}
+
+bool covered(const WaterFlowGrid& grid, double x, double z) {
+    const double span = grid.size * grid.cell;
+    return x >= grid.originX && x < grid.originX + span && z >= grid.originZ && z < grid.originZ + span;
+}
+
+bool allows(const WaterFlowGrid& grid, FlowCell cell, Face face) {
+    return (grid.openFaces[indexOf(grid, cell)] & face) != 0;
+}
+
+bool matches(const WaterFlowGrid& grid, FlowCell cell, WaterMedium medium) {
+    const size_t i = indexOf(grid, cell);
+    return grid.waterBody[i] != 0 && (medium == WaterMedium::Any || grid.medium[i] == medium);
+}
+
+struct Surface {
+    WaterMedium medium{WaterMedium::Any};
+    double height{};
+};
+
+Surface wetSurface(const WaterFlowTerrain::Column& col, bool hasOcean, double sea) {
+    const bool marine = hasOcean && col.oceanConnected && sea > col.ground;
+    const bool fresh = col.freshwaterLevel > col.ground + 0.04;
+    if (fresh && (!marine || col.freshwaterLevel > sea)) return {WaterMedium::Fresh, col.freshwaterLevel};
+    if (marine) return {WaterMedium::Marine, sea};
+    return {};
+}
+
+WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const TangentAnchor& anchor,
+                                   double x, double z, int32_t& hint, double footprint) {
+    const auto col = sampleSphereTerrain(planet, localUnitDir(anchor, x, z), &hint, footprint);
+    return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected};
+}
+
+bool sameAnchor(const TangentAnchor& a, const TangentAnchor& b) {
+    const auto same = [](Vec3 u, Vec3 v) { return u.x == v.x && u.y == v.y && u.z == v.z; };
+    return a.radius == b.radius && same(a.up, b.up) && same(a.east, b.east) && same(a.south, b.south);
+}
+
+// Supercover of the ray: at a grid corner both adjacent faces must pass. This also
+// rejects a straight shortcut through a headland joining two points of the same bay.
+bool clearWaterRay(const WaterFlowGrid& grid, double x, double z, double endX, double endZ) {
+    FlowCell cell = cellAt(grid, x, z);
+    const FlowCell end = cellAt(grid, endX, endZ);
+    if (!inside(grid, cell) || !inside(grid, end)) return false;
+    const double dx = endX - x, dz = endZ - z;
+    const int sx = dx >= 0.0 ? 1 : -1, sz = dz >= 0.0 ? 1 : -1;
+    const Face xf = sx > 0 ? East : West, zf = sz > 0 ? South : North;
+    const double inf = std::numeric_limits<double>::infinity();
+    const double xStep = dx != 0.0 ? grid.cell / std::abs(dx) : inf;
+    const double zStep = dz != 0.0 ? grid.cell / std::abs(dz) : inf;
+    double xt = dx != 0.0 ? (grid.originX + (cell.x + (sx > 0)) * grid.cell - x) / dx : inf;
+    double zt = dz != 0.0 ? (grid.originZ + (cell.z + (sz > 0)) * grid.cell - z) / dz : inf;
+    while (cell.x != end.x || cell.z != end.z) {
+        if (cell.x == end.x) xt = inf;
+        if (cell.z == end.z) zt = inf;
+        if (std::abs(xt - zt) <= 1e-10) {
+            if (!allows(grid, cell, xf) || !allows(grid, cell, zf)
+                || !allows(grid, {cell.x + sx, cell.z}, zf) || !allows(grid, {cell.x, cell.z + sz}, xf)) return false;
+            cell = {cell.x + sx, cell.z + sz};
+            xt += xStep;
+            zt += zStep;
+        } else if (xt < zt) {
+            if (!allows(grid, cell, xf)) return false;
+            cell.x += sx;
+            xt += xStep;
+        } else {
+            if (!allows(grid, cell, zf)) return false;
+            cell.z += sz;
+            zt += zStep;
+        }
+    }
+    return true;
+}
+
+void limitNormalFlow(const WaterFlowGrid& grid, FlowCell cell, double& vx, double& vz) {
+    if ((vx < 0.0 && cell.x > 0 && !allows(grid, cell, West))
+        || (vx > 0.0 && cell.x + 1 < grid.size && !allows(grid, cell, East))) vx = 0.0;
+    if ((vz < 0.0 && cell.z > 0 && !allows(grid, cell, North))
+        || (vz > 0.0 && cell.z + 1 < grid.size && !allows(grid, cell, South))) vz = 0.0;
+}
+
+void limitPointFlow(const WaterFlowGrid& grid, FlowCell cell, double x, double z, double& vx, double& vz) {
+    limitNormalFlow(grid, cell, vx, vz);
+    const double insideX = (x - grid.originX) / grid.cell - cell.x;
+    const double insideZ = (z - grid.originZ) / grid.cell - cell.z;
+    // The closed face itself has zero normal velocity in both signs.
+    if (cell.x > 0 && !allows(grid, cell, West)) vx *= clamp01(2.0 * insideX);
+    if (cell.x + 1 < grid.size && !allows(grid, cell, East)) vx *= clamp01(2.0 * (1.0 - insideX));
+    if (cell.z > 0 && !allows(grid, cell, North)) vz *= clamp01(2.0 * insideZ);
+    if (cell.z + 1 < grid.size && !allows(grid, cell, South)) vz *= clamp01(2.0 * (1.0 - insideZ));
+}
+
+} // namespace
+
+WaterFlowGrid buildWaterFlowGrid(
+    const SphereWorld& world,
+    const TangentAnchor& anchor,
+    double centerX,
+    double centerZ,
+    double seaLevel,
+    double tideHeight,
+    double springNeap,
+    double windX,
+    double windZ,
+    double calendarSeconds,
+    WaterFlowTerrain* terrain) {
+    WaterFlowGrid g{};
+    const bool hasOcean = world.planet.surfaceWater > 0.0 && seaLevel > -50000.0;
+    if (!hasOcean && std::none_of(world.planet.freshwaterLevel.begin(), world.planet.freshwaterLevel.end(),
+                                  [](float height) { return height > -50000.0f; })) return g;
+    const int n = WaterFlowGridSize;
+    const size_t cells = size_t(n) * size_t(n);
+    g.size = n;
+    g.cell = 8.0;
+    g.originX = std::floor(centerX / g.cell) * g.cell - 0.5 * double(n) * g.cell;
+    g.originZ = std::floor(centerZ / g.cell) * g.cell - 0.5 * double(n) * g.cell;
+
+    WaterFlowTerrain scratch;
+    auto& cached = terrain ? *terrain : scratch;
+    int32_t hint = -1;
+    if (cached.planet != &world.planet || cached.planetTime != world.planet.time || !sameAnchor(cached.anchor, anchor)
+        || cached.originX != g.originX || cached.originZ != g.originZ
+        || cached.centers.size() != cells || cached.midpoints.size() != 2 * cells) {
+        cached.planet = &world.planet;
+        cached.planetTime = world.planet.time;
+        cached.anchor = anchor;
+        cached.originX = g.originX;
+        cached.originZ = g.originZ;
+        cached.centers.clear();
+        cached.centers.reserve(cells);
+        cached.midpoints.assign(2 * cells, std::nullopt);
+        for (int z = 0; z < n; ++z) {
+            const double wz = g.originZ + (z + 0.5) * g.cell;
+            for (int x = 0; x < n; ++x) {
+                const double wx = g.originX + (x + 0.5) * g.cell;
+                cached.centers.push_back(terrainAt(world.planet, anchor, wx, wz, hint, g.cell * 0.65));
+            }
+        }
+    }
+
+    g.bedDepth.assign(cells, -60.0f);
+    g.waterDepth.assign(cells, 0.0f);
+    g.medium.assign(cells, WaterMedium::Any);
+    g.waterBody.assign(cells, 0);
+    g.openFaces.assign(cells, 0);
+    g.slopeX.assign(cells, 0.0f);
+    g.slopeZ.assign(cells, 0.0f);
+    g.plumeTurbidity.assign(cells, 0.0f);
+    g.velX.assign(cells, 0.0f);
+    g.velZ.assign(cells, 0.0f);
+    g.vorticity.assign(cells, 0.0f);
+    g.rapids.assign(cells, 0.0f);
+
+    const double baseSea = seaLevel + tideHeight;
+    const Vec3 centerDir = localUnitDir(anchor, centerX, centerZ);
+    const double sinLat = centerDir.z;
+    // Steady linear drag regularizes wind drift as f approaches zero at the equator.
+    // Complex mobility is proportional to (1 + i*f/r)/(1 + (f/r)^2).
+    const double coriolisDrag = 2.0 * sinLat;
+    const double ekmanGain = 0.024 / (1.0 + coriolisDrag * coriolisDrag);
+    const double ekmanX = (windX - windZ * coriolisDrag) * ekmanGain;
+    const double ekmanZ = (windZ + windX * coriolisDrag) * ekmanGain;
+
+    // Force the semidiurnal approximation with the Moon's local hour angle, not play time.
+    const SurfaceFrame frame = geographicFrame(centerDir);
+    const Vec3 equator = normalized(Vec3{centerDir.x, centerDir.y, 0.0});
+    const double moonEast = dot(world.sky.moon, frame.first);
+    const double moonMeridian = dot(world.sky.moon, equator);
+    const double phase = std::hypot(moonEast, moonMeridian) > 1.0
+        ? 2.0 * std::atan2(-moonEast, moonMeridian)
+        : kTwoPi * std::remainder(calendarSeconds, 44714.0) / 44714.0;
+    const double tideAmp = hasOcean ? (0.28 + 0.42 * clamp01(springNeap)) * std::hypot(centerDir.x, centerDir.y) : 0.0;
+    const Vec3 tide = frame.first * (std::cos(phase) * tideAmp)
+        - frame.second * (std::sin(phase) * tideAmp * 0.72 * std::clamp(2.0 * sinLat, -1.0, 1.0));
+    const double tideUx = dot(tide, anchor.east), tideUz = dot(tide, anchor.south);
+
+    std::vector<double> ground(cells, baseSea - 40.0);
+    std::vector<double> surface(cells, 0.0);
+    std::vector<double> discharge(cells, 0.0);
+
+    for (size_t idx = 0; idx < cells; ++idx) {
+        const auto& col = cached.centers[idx];
+        ground[idx] = col.ground;
+        discharge[idx] = std::max(0.0, col.riverDischarge);
+        if (hasOcean && col.oceanConnected) g.bedDepth[idx] = float(baseSea - col.ground);
+        const Surface wet = wetSurface(col, hasOcean, baseSea);
+        g.medium[idx] = wet.medium;
+        surface[idx] = wet.height;
+        if (wet.medium != WaterMedium::Any) g.waterDepth[idx] = float(wet.height - col.ground);
+    }
+
+    // A wet face must have a shared liquid interval. Probe shallow faces at their midpoint
+    // to catch ridges between the 8 m cell centres without doubling deep-ocean terrain work.
+    for (int z = 0; z < n; ++z) {
+        for (int x = 0; x < n; ++x) {
+            const FlowCell here{x, z};
+            const size_t idx = indexOf(g, here);
+            if (g.medium[idx] == WaterMedium::Any) continue;
+            for (const size_t d : {1u, 3u}) {
+                const auto& nb = neighbors[d];
+                const FlowCell there = here + nb.offset;
+                if (!inside(g, there)) continue;
+                const size_t next = indexOf(g, there);
+                if (g.medium[next] == WaterMedium::Any) continue;
+                const double top = std::min(surface[idx], surface[next]);
+                const double bottom = std::max(ground[idx], ground[next]);
+                if (top <= bottom) continue;
+                if (top - bottom < 24.0 || g.medium[idx] != g.medium[next]) {
+                    auto& column = cached.midpoints[idx * 2 + (d == 3u)];
+                    if (!column) {
+                        const double wx = g.originX + (x + 0.5 + 0.5 * nb.offset.x) * g.cell;
+                        const double wz = g.originZ + (z + 0.5 + 0.5 * nb.offset.z) * g.cell;
+                        column = terrainAt(world.planet, anchor, wx, wz, hint, 0.0);
+                    }
+                    const Surface mid = wetSurface(*column, hasOcean, baseSea);
+                    if (mid.medium == WaterMedium::Any || std::min(mid.height, top) <= std::max(column->ground, bottom)) continue;
+                }
+                g.openFaces[idx] |= nb.face;
+                g.openFaces[next] |= nb.reverse;
+            }
+        }
+    }
+
+    std::vector<FlowCell> queue;
+    queue.reserve(cells);
+    uint16_t body = 0;
+    for (int z = 0; z < n; ++z) {
+        for (int x = 0; x < n; ++x) {
+            const size_t idx = indexOf(g, {x, z});
+            if (g.medium[idx] == WaterMedium::Any || g.waterBody[idx] != 0) continue;
+            g.waterBody[idx] = ++body;
+            queue.assign(1, {x, z});
+            for (size_t i = 0; i < queue.size(); ++i) {
+                const FlowCell here = queue[i];
+                for (const auto& nb : neighbors) {
+                    if (!allows(g, here, nb.face)) continue;
+                    const FlowCell there = here + nb.offset;
+                    auto& label = g.waterBody[indexOf(g, there)];
+                    if (label != 0) continue;
+                    label = body;
+                    queue.push_back(there);
+                }
+            }
+        }
+    }
+
+    // 2. Compute smooth C^1 uphill terrain gradients (Snell refraction normal & Manning slope) + local flow velocities.
+    const double inv2Cell = 1.0 / (2.0 * g.cell);
+    for (int z = 0; z < n; ++z) {
+        const int zm = std::max(0, z - 1), zp = std::min(n - 1, z + 1);
+        for (int x = 0; x < n; ++x) {
+            const int xm = std::max(0, x - 1), xp = std::min(n - 1, x + 1);
+            const size_t idx = size_t(z) * size_t(n) + size_t(x);
+            const double gx = (ground[size_t(z) * size_t(n) + size_t(xp)] - ground[size_t(z) * size_t(n) + size_t(xm)]) * inv2Cell;
+            const double gz = (ground[size_t(zp) * size_t(n) + size_t(x)] - ground[size_t(zm) * size_t(n) + size_t(x)]) * inv2Cell;
+            g.slopeX[idx] = float(gx);
+            g.slopeZ[idx] = float(gz);
+
+            const double depth = double(g.bedDepth[idx]);
+            const double slopeMag = std::hypot(gx, gz);
+            double vx = 0.0, vz = 0.0;
+            double rapidVal = 0.0;
+            double plume = 0.0;
+
+            const auto medium = g.medium[idx];
+            if (medium == WaterMedium::Marine) {
+                // Ocean Ekman + tidal shelf current, accelerated by Bernoulli continuity in shallow/constricted channels
+                // and projected tangentially along coastlines (no-penetration boundary condition U . n = 0).
+                const double dSafe = std::max(0.35, depth);
+                const double straitBoost = 1.0 + 2.4 * smoothstepD(28.0, 2.5, dSafe) * smoothstepD(0.015, 0.14, slopeMag);
+                const double shallowDrag = smoothstepD(0.05, 2.2, depth);
+                vx = (ekmanX + tideUx * straitBoost) * shallowDrag;
+                vz = (ekmanZ + tideUz * straitBoost) * shallowDrag;
+
+                if (slopeMag > 0.012 && depth < 18.0) {
+                    const double nx = gx / slopeMag, nz = gz / slopeMag;
+                    const double vn = vx * nx + vz * nz;
+                    const double wallShare = smoothstepD(18.0, 1.5, dSafe) * smoothstepD(0.012, 0.08, slopeMag);
+                    vx -= nx * vn * wallShare;
+                    vz -= nz * vn * wallShare;
+                }
+            }
+
+            // Manning uses hydraulic head, not the local bed normal. In the wide-sheet
+            // approximation R_h is the actual depth, and discharge is an upper flux bound.
+            const double qM3s = discharge[idx] / 31557600.0;
+            if (qM3s > 0.05 && medium == WaterMedium::Fresh) {
+                const FlowCell here{x, z};
+                const auto slope = [&](Face minus, Face plus, size_t stride) {
+                    const bool readMinus = allows(g, here, minus), readPlus = allows(g, here, plus);
+                    if (readMinus && readPlus) return (surface[idx + stride] - surface[idx - stride]) * inv2Cell;
+                    if (readPlus) return (surface[idx + stride] - surface[idx]) / g.cell;
+                    if (readMinus) return (surface[idx] - surface[idx - stride]) / g.cell;
+                    return 0.0;
+                };
+                const double sx = slope(West, East, 1), sz = slope(North, South, size_t(n));
+                const double energySlope = std::hypot(sx, sz);
+                if (energySlope > 1e-8) {
+                    const double wetDepth = g.waterDepth[idx];
+                    const double manning = std::pow(wetDepth, 2.0 / 3.0) * std::sqrt(energySlope) / kManningN;
+                    const double speed = std::min({manning, qM3s / (g.cell * wetDepth), 6.5});
+                    vx = -sx * speed / energySlope;
+                    vz = -sz * speed / energySlope;
+                    const double froude = speed / std::sqrt(kGravity * wetDepth);
+                    rapidVal = smoothstepD(0.8, 1.35, froude);
+                    plume = clamp01(std::log10(1.0 + qM3s * 0.25) * 0.42);
+                }
+            }
+            limitNormalFlow(g, {x, z}, vx, vz);
+
+            g.velX[idx] = float(std::clamp(vx, -7.0, 7.0));
+            g.velZ[idx] = float(std::clamp(vz, -7.0, 7.0));
+            g.rapids[idx] = float(rapidVal);
+            g.plumeTurbidity[idx] = float(plume);
+        }
+    }
+
+    // A plume can backtrace only through water. Dry terrain between source and destination
+    // blocks the advection even when both endpoints belong to the same estuary.
+    if (std::any_of(g.plumeTurbidity.begin(), g.plumeTurbidity.end(), [](float value) { return value > 0.0f; })) {
+        const auto source = g.plumeTurbidity;
+        auto next = source;
+        for (int iter = 0; iter < 4; ++iter) {
+            for (int z = 1; z < n - 1; ++z) {
+                for (int x = 1; x < n - 1; ++x) {
+                    const size_t idx = indexOf(g, {x, z});
+                    if (g.waterBody[idx] == 0) continue;
+                    const double sx = std::clamp(x - g.velX[idx] * 0.45, 0.0, double(n - 1));
+                    const double sz = std::clamp(z - g.velZ[idx] * 0.45, 0.0, double(n - 1));
+                    const int ix = std::min(int(sx), n - 2), iz = std::min(int(sz), n - 2);
+                    const double fx = sx - ix, fz = sz - iz;
+                    const double wx = g.originX + (x + 0.5) * g.cell;
+                    const double wz = g.originZ + (z + 0.5) * g.cell;
+                    const auto contribution = [&](FlowCell from, double weight) {
+                        const size_t i = indexOf(g, from);
+                        if (weight <= 0.0 || g.plumeTurbidity[i] <= 0.0f || g.waterBody[i] != g.waterBody[idx]) return 0.0;
+                        const double fromX = g.originX + (from.x + 0.5) * g.cell;
+                        const double fromZ = g.originZ + (from.z + 0.5) * g.cell;
+                        return clearWaterRay(g, wx, wz, fromX, fromZ) ? weight * g.plumeTurbidity[i] : 0.0;
+                    };
+                    const double advected = contribution({ix, iz}, (1.0 - fx) * (1.0 - fz))
+                        + contribution({ix + 1, iz}, fx * (1.0 - fz))
+                        + contribution({ix, iz + 1}, (1.0 - fx) * fz)
+                        + contribution({ix + 1, iz + 1}, fx * fz);
+                    next[idx] = std::max({source[idx], g.plumeTurbidity[idx] * 0.80f, float(advected * 0.90)});
+                }
+            }
+            g.plumeTurbidity.swap(next);
+        }
+    }
+
+    // 4. Discrete vorticity zeta = dUz/dx - dUx/dz & Okubo-Weiss parameter W = sn^2 + ss^2 - zeta^2 (Okubo 1970, Weiss 1991).
+    //    Where W < 0 (rotation dominates strain) in ocean or inland rivers, coherent eddies & maelstroms emerge!
+    struct Candidate {
+        double score;
+        int x, z;
+        double zeta;
+        double depth;
+        bool isRiver;
+    };
+    std::vector<Candidate> candidates;
+    for (int z = 2; z < n - 2; ++z) {
+        for (int x = 2; x < n - 2; ++x) {
+            const size_t idx = size_t(z) * size_t(n) + size_t(x);
+            // The four-point strain/curl stencil must sample liquid across every face.
+            if (g.openFaces[idx] != (West | East | North | South)) continue;
+            const double duXdx = double(g.velX[idx + 1] - g.velX[idx - 1]) * inv2Cell;
+            const double duXdz = double(g.velX[idx + size_t(n)] - g.velX[idx - size_t(n)]) * inv2Cell;
+            const double duZdx = double(g.velZ[idx + 1] - g.velZ[idx - 1]) * inv2Cell;
+            const double duZdz = double(g.velZ[idx + size_t(n)] - g.velZ[idx - size_t(n)]) * inv2Cell;
+            const double zeta = duZdx - duXdz;
+            const double sn = duXdx - duZdz;
+            const double ss = duZdx + duXdz;
+            const double okuboWeiss = sn * sn + ss * ss - zeta * zeta;
+            g.vorticity[idx] = float(zeta);
+
+            // Use real local water depth (freshwater depth in inland rivers/lakes, ocean depth in seas).
+            const double depth = g.waterDepth[idx];
+            const double spd = std::hypot(double(g.velX[idx]), double(g.velZ[idx]));
+            const bool isRiver = g.medium[idx] == WaterMedium::Fresh;
+            const double minDepth = isRiver ? 0.8 : 1.8;
+            // Rotation-dominated vortex core criterion: W < 0 and |zeta| > 0.035 /s over sufficient water depth.
+            if (okuboWeiss < -0.0008 && std::abs(zeta) > 0.035 && depth > minDepth && spd > 0.25) {
+                candidates.push_back({-okuboWeiss * std::min(depth, 24.0), x, z, zeta, depth, isRiver});
+            }
+        }
+    }
+
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        return a.score != b.score ? a.score > b.score : (a.z != b.z ? a.z < b.z : a.x < b.x);
+    });
+
+    // Non-maximum suppression extracts up to MaxWaterVortices physically separated coherent vortices / maelstroms.
+    for (const auto& cand : candidates) {
+        if (g.vortices.size() >= MaxWaterVortices) break;
+        const double vxW = g.originX + (double(cand.x) + 0.5) * g.cell;
+        const double vzW = g.originZ + (double(cand.z) + 0.5) * g.cell;
+        const auto bodyId = g.waterBody[indexOf(g, {cand.x, cand.z})];
+        bool tooClose = false;
+        for (const auto& existing : g.vortices) {
+            if (existing.waterBody == bodyId
+                && std::hypot(vxW - existing.x, vzW - existing.z) < existing.coreRadius * 4.5 + 24.0) {
+                tooClose = true;
+                break;
+            }
+        }
+        if (tooClose) continue;
+
+        const double coreR = std::clamp(3.2 + std::sqrt(cand.depth) * 1.15, 3.5, 14.0);
+        // The regularized core obeys D = beta*(Gamma/(2*pi*r_c))^2/(2*g);
+        // match its centre curl, then cap depression with the actual water column.
+        const double rawGamma = 0.5 * kTwoPi * coreR * coreR * cand.zeta / kCoreShape;
+        const double circulationSpeed = rawGamma / (kTwoPi * coreR);
+        const double dep = std::min(kCoreShape * circulationSpeed * circulationSpeed / (2.0 * kGravity), cand.depth * 0.65);
+        if (dep < 0.04) continue;
+
+        WaterVortexKind kind = WaterVortexKind::RiverEddy;
+        if (!cand.isRiver && dep >= 0.85) kind = WaterVortexKind::Maelstrom;
+        else if (!cand.isRiver && cand.depth > 6.0) kind = WaterVortexKind::HeadlandWake;
+
+        const double gamma = std::copysign(kTwoPi * coreR * std::sqrt(2.0 * kGravity * dep / kCoreShape), rawGamma);
+        // The depth-averaged flow has no drain that could support downward suction.
+        g.vortices.push_back({vxW, vzW, coreR, gamma, dep, 0.0, kind, bodyId});
+    }
+    return g;
+}
+
+namespace {
+
+// A regularized rational core (Vatistas et al. 1991, n = 1). Deriving v_theta from the
+// same tapered height gradient enforces g*d(eta)/dr = v_theta^2/r in the base flow.
+void addVortex(WaterVortexSample& value, const WaterVortex& vortex, double x, double z) {
+    const double dx = x - vortex.x, dz = z - vortex.z;
+    const double rc = std::max(1.5, vortex.coreRadius);
+    const double r2 = dx * dx + dz * dz;
+    if (r2 >= 36.0 * rc * rc) return;
+    const double r = std::sqrt(r2);
+    const double u = r2 / (rc * rc);
+    const double end = clamp01(6.0 - r / rc);
+    const double taper = end * end * (3.0 - 2.0 * end);
+    const double taperSlope = 6.0 * end * (1.0 - end) / rc;
+    const double den = 1.0 + kCoreShape * u;
+    const double depth = std::max(0.0, vortex.depression);
+    value.funnelDrop += depth * taper / den;
+    value.downPull += vortex.suction * 0.85 * std::exp(-u * 1.2) * taper;
+    if (r <= 1e-8) return;
+
+    const double ux = dx / r, uz = dz / r;
+    const double slope = depth * ((2.0 * kCoreShape * r * taper / (rc * rc * den * den)) + taperSlope / den);
+    const double swirl = vortex.circulation != 0.0 ? std::copysign(std::sqrt(kGravity * r * slope), vortex.circulation) : 0.0;
+    const double intake = vortex.suction * std::exp(-u * 0.35) * smoothstepD(0.0, 0.35, r / rc) * taper;
+    value.slopeX += ux * slope;
+    value.slopeZ += uz * slope;
+    value.velX += -uz * swirl - ux * intake;
+    value.velZ += ux * swirl - uz * intake;
+}
+
+} // namespace
+
+void evalVorticesAt(
+    const std::vector<WaterVortex>& vortices,
+    double x,
+    double z,
+    double& outFunnelDrop,
+    double& outVx,
+    double& outVz,
+    double& outDownPull,
+    Vec2* outSlope,
+    uint16_t expectedBody) {
+    WaterVortexSample value{};
+    for (const auto& vortex : vortices) {
+        if (expectedBody == std::numeric_limits<uint16_t>::max() || vortex.waterBody == expectedBody) {
+            addVortex(value, vortex, x, z);
+        }
+    }
+    outFunnelDrop = value.funnelDrop;
+    outVx = value.velX;
+    outVz = value.velZ;
+    outDownPull = value.downPull;
+    if (outSlope) *outSlope = {value.slopeX, value.slopeZ};
+}
+
+WaterVortexSample sampleWaterVortices(const WaterFlowGrid& grid, double x, double z, WaterMedium expected) {
+    WaterVortexSample value{};
+    if (grid.vortices.empty() || !hasWetGeometry(grid) || !covered(grid, x, z)) return value;
+    const FlowCell cell = cellAt(grid, x, z);
+    if (!inside(grid, cell) || !matches(grid, cell, expected)) return value;
+    const size_t i = indexOf(grid, cell);
+    for (const auto& vortex : grid.vortices) {
+        const double dx = x - vortex.x, dz = z - vortex.z;
+        const double radius = 6.0 * std::max(1.5, vortex.coreRadius);
+        if (dx * dx + dz * dz >= radius * radius || vortex.waterBody != grid.waterBody[i]) continue;
+        if (clearWaterRay(grid, x, z, vortex.x, vortex.z)) addVortex(value, vortex, x, z);
+    }
+    limitPointFlow(grid, cell, x, z, value.velX, value.velZ);
+    return value;
+}
+
+WaterFlowSample sampleWaterFlow(const WaterFlowGrid& grid, double x, double z, WaterMedium expected) {
+    WaterFlowSample s{};
+    if (!hasWetGeometry(grid) || !covered(grid, x, z)) return s;
+    const int n = grid.size;
+    const FlowCell cell = cellAt(grid, x, z);
+    if (!inside(grid, cell)) return s;
+    const double fx = std::clamp((x - grid.originX) / grid.cell - 0.5, 0.0, double(n - 1));
+    const double fz = std::clamp((z - grid.originZ) / grid.cell - 0.5, 0.0, double(n - 1));
+    const int ix = std::min(int(fx), n - 2), iz = std::min(int(fz), n - 2);
+    const double ax = fx - ix, az = fz - iz;
+    const std::array<FlowCell, 4> corners{{{ix, iz}, {ix + 1, iz}, {ix, iz + 1}, {ix + 1, iz + 1}}};
+    const std::array<double, 4> weights{(1.0 - ax) * (1.0 - az), ax * (1.0 - az), (1.0 - ax) * az, ax * az};
+    s.valid = true;
+    s.bedDepth = 0.0;
+    for (size_t k = 0; k < corners.size(); ++k) {
+        const size_t i = indexOf(grid, corners[k]);
+        const double weight = weights[k];
+        s.bedDepth += weight * grid.bedDepth[i];
+        s.slopeX += weight * grid.slopeX[i];
+        s.slopeZ += weight * grid.slopeZ[i];
+    }
+    if (!matches(grid, cell, expected)) return s;
+    const size_t base = indexOf(grid, cell);
+    s.medium = grid.medium[base];
+    s.waterBody = grid.waterBody[base];
+    double total = 0.0;
+    for (size_t k = 0; k < corners.size(); ++k) {
+        const size_t i = indexOf(grid, corners[k]);
+        if (weights[k] <= 0.0 || grid.waterBody[i] != s.waterBody || grid.medium[i] != s.medium) continue;
+        const double cx = grid.originX + (corners[k].x + 0.5) * grid.cell;
+        const double cz = grid.originZ + (corners[k].z + 0.5) * grid.cell;
+        if (!clearWaterRay(grid, x, z, cx, cz)) continue;
+        const double weight = weights[k];
+        total += weight;
+        s.waterDepth += weight * grid.waterDepth[i];
+        s.plumeTurbidity += weight * grid.plumeTurbidity[i];
+        s.velX += weight * grid.velX[i];
+        s.velZ += weight * grid.velZ[i];
+        s.vorticity += weight * grid.vorticity[i];
+        s.rapids += weight * grid.rapids[i];
+    }
+    if (total > 0.0) {
+        s.waterDepth /= total;
+        s.plumeTurbidity /= total;
+        s.velX /= total;
+        s.velZ /= total;
+        s.vorticity /= total;
+        s.rapids /= total;
+    }
+    limitPointFlow(grid, cell, x, z, s.velX, s.velZ);
+    const auto vortex = sampleWaterVortices(grid, x, z, expected);
+    s.funnelDrop = vortex.funnelDrop;
+    s.velX += vortex.velX;
+    s.velZ += vortex.velZ;
+    s.downPull = vortex.downPull;
+    return s;
+}
+
+} // namespace derivean::sim
