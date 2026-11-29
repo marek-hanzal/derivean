@@ -12,7 +12,7 @@ namespace {
 constexpr int ShoreRadiusM = 20;
 constexpr int ColumnsPerTick = 96;
 constexpr size_t MaxSwashChunks = 48;
-constexpr int MaxOceanPathSteps = 16;
+constexpr int MaxOceanPathSteps = 24;
 
 double hash01(uint64_t x) {
     x ^= x >> 33;
@@ -34,13 +34,14 @@ std::optional<int> coastalTop(const VoxelWorld& world, int vx, int vz, int minY,
     return std::nullopt;
 }
 
-// Verifies an unobstructed hydraulic air path at or below `passY` connecting `start` to an open-sea column
-// (ground below `baseSea - 0.15 m` and open sky above), so sealed dikes/pits never fill without overtopping (DREV-018).
+// Verifies an unobstructed hydraulic air path at or below `passY` connecting `start` out to the open-sea
+// perimeter (ground below `baseSea - 0.15 m` or deep open seabed at `±MaxOceanPathSteps`), so sealed dikes
+// and interior dry depressions never fill without overtopping (DREV-018).
 bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY, int minY, int maxY) {
     constexpr int Side = 2 * MaxOceanPathSteps + 1;
     std::array<uint8_t, size_t(Side * Side)> visited{};
     std::vector<std::pair<int, int>> queue;
-    queue.reserve(128);
+    queue.reserve(256);
     const auto mark = [&](int dx, int dz) {
         visited[size_t((dz + MaxOceanPathSteps) * Side + (dx + MaxOceanPathSteps))] = 1;
     };
@@ -50,7 +51,7 @@ bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY
     mark(0, 0);
     queue.emplace_back(0, 0);
     constexpr std::array<std::pair<int, int>, 4> Dirs{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
-    for (size_t head = 0; head < queue.size() && head < 128; ++head) {
+    for (size_t head = 0; head < queue.size(); ++head) {
         const auto [dx, dz] = queue[head];
         for (const auto [ox, oz] : Dirs) {
             const int nx = dx + ox, nz = dz + oz;
@@ -59,16 +60,23 @@ bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY
             const int vx = start.x + nx, vz = start.z + nz;
             if (materialAt(world, {vx, passY, vz}) != Material::Air) continue;
             mark(nx, nz);
+            const bool atPerimeter = (std::abs(nx) == MaxOceanPathSteps || std::abs(nz) == MaxOceanPathSteps);
             const auto top = coastalTop(world, vx, vz, minY, maxY);
             if (!top) {
-                // Deep seabed below minY with open air at maxY counts as open ocean (not unloaded void).
-                if (known(world, chunkOf({vx, passY, vz})) && materialAt(world, {vx, maxY, vz}) == Material::Air) {
-                    return true;
+                // Deep seabed below minY with open air at maxY: keep walking out to perimeter (interior deep dry
+                // pits behind dikes stay enclosed and never trigger open-ocean connectivity; DREV-018).
+                if (!known(world, chunkOf({vx, passY, vz})) || materialAt(world, {vx, maxY, vz}) != Material::Air) {
+                    continue;
                 }
+                if (atPerimeter) return true;
+                queue.emplace_back(nx, nz);
                 continue;
             }
             const double groundY = double(*top + 1) * VoxelSize;
-            if (groundY < baseSea - 0.15) return true;
+            if (atPerimeter) {
+                if (groundY < baseSea - 0.15) return true;
+                continue;
+            }
             queue.emplace_back(nx, nz);
         }
     }

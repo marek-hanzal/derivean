@@ -1,3 +1,4 @@
+// Cohesive voxel structural island discovery, leaf load-path evaluation & collapse splitting (~261 lines).
 #include "structure/type/Collapse.hpp"
 
 #include <algorithm>
@@ -10,7 +11,7 @@ namespace derivean {
 namespace {
 
 constexpr int GroundDepth = 4 * VoxelsPerMeter;       // vertical foundation depth below cut that anchors to ground
-constexpr size_t MaxStreamedIsland = 4096;            // solid voxels in streamed world before treating as bedrock
+constexpr size_t MaxStreamedIsland = 32768;           // solid voxels (~64 m³) in streamed world before treating as bedrock (DREV-037)
 constexpr size_t MaxClosedAnchor = 256;               // solid voxels in closed test world that act as ground slab
 
 bool isStructural(Material m) {

@@ -4,6 +4,7 @@
 #include "sphere/type/SpherePlanet.hpp"
 #include "sphere/type/StormCell.hpp"
 
+#include <limits>
 #include <utility>
 
 namespace derivean::sim {
@@ -25,7 +26,9 @@ void initStormSystems(SpectralAir& air, const SpherePlanet& planet);
 
 // Advances every storm cell on S²: T42 steering + Coriolis beta-drift, WISHE warm-ocean intensification /
 // landfall decay, baroclinic occlusion, diurnal supercell growth, retirement, and organic new storm genesis.
-void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt);
+// Optional `stepEndTime` anchors `StormCell::centerTime` to the calendar clock (DREV-017).
+void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt,
+                      double stepEndTime = std::numeric_limits<double>::quiet_NaN());
 
 // Evaluates exact analytic Holland hurricane vortex + spiral rainbands + pinhole eye, extratropical comma head
 // + cold front + dry slot, and supercell mesocyclone + downwind anvil at any unit ECEF direction `u`.

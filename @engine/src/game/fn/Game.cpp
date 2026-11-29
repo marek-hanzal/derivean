@@ -1,10 +1,11 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~497 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~574 lines).
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "water/fn/CoastalWaves.hpp"
+#include "water/fn/Waves.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -22,6 +23,73 @@ bool withinLocalProjection(const sim::TangentAnchor& anchor, sim::Vec3 ecef) {
     const double r = sim::length(ecef);
     if (r < 1e-6) return false;
     return sim::dot(ecef * (1.0 / r), anchor.up) >= LocalProjectionCos;
+}
+
+sim::Vec3 rotateByQuat(Rotation q, sim::Vec3 v) {
+    const sim::Vec3 u{double(q[0]), double(q[1]), double(q[2])};
+    const sim::Vec3 t = sim::cross(u, v) * 2.0;
+    return v + t * double(q[3]) + sim::cross(u, t);
+}
+
+Rotation basisToQuat(sim::Vec3 ax, sim::Vec3 ay, sim::Vec3 az) {
+    const double m00 = ax.x, m01 = ay.x, m02 = az.x;
+    const double m10 = ax.y, m11 = ay.y, m12 = az.y;
+    const double m20 = ax.z, m21 = ay.z, m22 = az.z;
+    const double tr = m00 + m11 + m22;
+    double x{}, y{}, z{}, w{};
+    if (tr > 0.0) {
+        const double s = 2.0 * std::sqrt(tr + 1.0);
+        w = 0.25 * s;
+        x = (m21 - m12) / s;
+        y = (m02 - m20) / s;
+        z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        const double s = 2.0 * std::sqrt(std::max(1e-12, 1.0 + m00 - m11 - m22));
+        w = (m21 - m12) / s;
+        x = 0.25 * s;
+        y = (m01 + m10) / s;
+        z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        const double s = 2.0 * std::sqrt(std::max(1e-12, 1.0 + m11 - m00 - m22));
+        w = (m02 - m20) / s;
+        x = (m01 + m10) / s;
+        y = 0.25 * s;
+        z = (m12 + m21) / s;
+    } else {
+        const double s = 2.0 * std::sqrt(std::max(1e-12, 1.0 + m22 - m00 - m11));
+        w = (m10 - m01) / s;
+        x = (m02 + m20) / s;
+        y = (m12 + m21) / s;
+        z = 0.25 * s;
+    }
+    const double len = std::sqrt(x * x + y * y + z * z + w * w);
+    if (len < 1e-12) return {0.0f, 0.0f, 0.0f, 1.0f};
+    return {float(x / len), float(y / len), float(z / len), float(w / len)};
+}
+
+// Resolves the actual local liquid surface elevation (m) at (x, z) across voxel pools, ocean waves,
+// and inland freshwater lakes so falling debris splashes at the true water plane (DREV-051).
+std::optional<double> localSplashSurface(const Game& game, Position pos, double prevBottom, double bottom, bool hasOcean) {
+    const Cell highCell = cellAt({pos[0], prevBottom, pos[2]});
+    const Cell lowCell = cellAt({pos[0], bottom, pos[2]});
+    const int yHigh = highCell.y;
+    const int yLow = std::max(lowCell.y - 1, yHigh - 16);
+    for (int y = yHigh; y >= yLow; --y) {
+        const int amt = waterAt(game.water, {highCell.x, y, highCell.z});
+        if (amt > 0) {
+            return (double(y) + double(amt) / double(WaterUnits)) * double(VoxelSize);
+        }
+    }
+    const sim::Vec3 uBody = sim::normalized(sim::localToEcef(game.anchor, pos[0], bottom, pos[2]));
+    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, uBody);
+    if (hasOcean && col.oceanConnected) {
+        const double baseSea = game.waves.seaLevel + game.waves.tideHeight;
+        const double bedDepth = std::max(0.05, baseSea - col.ground);
+        const double waveSurface = game.waves.seaLevel + sim::sampleWaveField(game.waves, pos[0], pos[2], bedDepth, true).height;
+        if (waveSurface > col.ground + 0.02) return waveSurface;
+    }
+    if (col.freshwaterLevel > col.ground + 0.02) return col.freshwaterLevel;
+    return std::nullopt;
 }
 
 void projectEditIntoLocal(Game& game, Cell point, Material material) {
@@ -78,7 +146,6 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     game.jumpQueued = false;
 
     double lowestMoving = game.physics.feet()[1] + 0.035;
-    const double splashLevel = game.waves.seaLevel + game.waves.tideHeight;
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
     for (auto& body : game.bodies) {
         const double bottom = game.physics.verticalExtent(body.id).first;
@@ -88,25 +155,21 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
         body.prevBottom = bottom;
         body.hasPrevBottom = true;
         if (body.suspended || !hadPrev) continue;
-        // Require actual downward crossing of a real local water surface with physical impact speed (DREV-051).
+        // Require actual downward crossing of the true local water surface (voxel pool, lake, or ocean wave; DREV-051).
         const double impactSpeed = (prevBottom - bottom) / FixedStep;
-        if (prevBottom <= splashLevel || bottom > splashLevel || impactSpeed < 0.5) continue;
+        if (impactSpeed < 0.5) continue;
         const Position pos = game.physics.pose(body.id).position;
-        bool hasLocalWater = waterAt(game.water, cellAt({pos[0], splashLevel - 0.5 * VoxelSize, pos[2]})) > 0;
-        if (!hasLocalWater && hasOcean) {
-            const sim::Vec3 uBody = sim::normalized(sim::localToEcef(game.anchor, pos[0], splashLevel, pos[2]));
-            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, uBody);
-            hasLocalWater = col.oceanConnected && col.ground < splashLevel;
-        }
+        const std::optional<double> surface = localSplashSurface(game, pos, prevBottom, bottom, hasOcean);
+        if (!surface || prevBottom <= *surface || bottom > *surface) continue;
         const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
         const double energy = 0.5 * double(body.mass) * impactSpeed * impactSpeed;
-        if (hasLocalWater && energy >= 20.0 && game.splashedBodies.insert(bodyKey).second) {
-            emitWaveImpulse(game, {pos[0], splashLevel, pos[2]}, energy, sim::WaveImpulseKind::Splash);
+        if (energy >= 20.0 && game.splashedBodies.insert(bodyKey).second) {
+            emitWaveImpulse(game, {pos[0], *surface, pos[2]}, energy, sim::WaveImpulseKind::Splash);
             for (int f = 0; f < 10 && game.water.foam.size() < 384; ++f) {
                 const double ang = double(f) * 0.62831853;
                 const double spd = 1.1 + 0.35 * double(f % 3);
                 game.water.foam.push_back({
-                    {pos[0] + std::cos(ang) * 0.2, splashLevel + 0.08, pos[2] + std::sin(ang) * 0.2},
+                    {pos[0] + std::cos(ang) * 0.2, *surface + 0.08, pos[2] + std::sin(ang) * 0.2},
                     {std::cos(ang) * spd, 1.3 + 0.25 * double(f % 4), std::sin(ang) * spd},
                     float(0.028 + 0.008 * double(f % 4)),
                     0.55,
@@ -142,14 +205,20 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     game.dirtyColliders.clear();
     game.editedTiles.clear();
 
-    // 1. Preserve edits.log verbatim and reproject nearby ECEF voxel overrides into the new local anchor frame.
+    // 1. Preserve edits.log verbatim and reproject nearby ECEF voxel overrides in chronological seq order.
     std::vector<Edit> savedLog = std::move(game.edits.log);
     game.edits = EditStore{};
     game.edits.log = std::move(savedLog);
+    std::vector<const WorldVoxelEdit*> nearbyEdits;
     for (const auto& [key, edit] : game.worldEdits) {
-        if (!withinLocalProjection(nextAnchor, edit.ecef)) continue;
-        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, edit.ecef);
-        projectEditIntoLocal(game, cellAt({local.x, local.y, local.z}), edit.material);
+        if (withinLocalProjection(nextAnchor, edit.ecef)) nearbyEdits.push_back(&edit);
+    }
+    std::sort(nearbyEdits.begin(), nearbyEdits.end(), [](const WorldVoxelEdit* a, const WorldVoxelEdit* b) {
+        return a->seq < b->seq;
+    });
+    for (const WorldVoxelEdit* edit : nearbyEdits) {
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, edit->ecef);
+        projectEditIntoLocal(game, cellAt({local.x, local.y, local.z}), edit->material);
     }
 
     // 2. Stash active local water cells & parcels in ECEF, account them in WaterBudget::stashed so active
@@ -237,11 +306,19 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     game.colliders.stale = true;
     game.colliderCenters.clear();
 
-    // 5. Stash active debris in ECEF without incrementing debrisEscapedKg, and restore nearby debris.
+    // 5. Stash active debris in ECEF with exact float position, orientation & linear/angular velocity (no voxel
+    //    grid snapping or zeroing of falling momentum; DREV-012), and restore nearby debris in the new ENU frame.
     for (const DebrisBody& body : game.bodies) {
         const Pose pose = game.physics.pose(body.id);
+        const auto [linVel, angVel] = game.physics.bodyVelocity(body.id);
         const sim::Vec3 ecef = sim::localToEcef(prevAnchor, pose.position[0], pose.position[1], pose.position[2]);
-        if (!body.piece.voxels.cells.empty()) game.stashedDebris.push_back({ecef, body.piece});
+        const sim::Vec3 ecefAxisX = sim::normalized(sim::localVectorToEcef(prevAnchor, rotateByQuat(pose.rotation, {1.0, 0.0, 0.0})));
+        const sim::Vec3 ecefAxisY = sim::normalized(sim::localVectorToEcef(prevAnchor, rotateByQuat(pose.rotation, {0.0, 1.0, 0.0})));
+        const sim::Vec3 ecefLin = sim::localVectorToEcef(prevAnchor, {linVel[0], linVel[1], linVel[2]});
+        const sim::Vec3 ecefAng = sim::localVectorToEcef(prevAnchor, {angVel[0], angVel[1], angVel[2]});
+        if (!body.piece.voxels.cells.empty()) {
+            game.stashedDebris.push_back({ecef, ecefAxisX, ecefAxisY, ecefLin, ecefAng, body.piece});
+        }
         frame.retired.push_back(body.id.GetIndexAndSequenceNumber());
         game.physics.removeBody(body.id);
     }
@@ -249,18 +326,18 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     std::erase_if(game.stashedDebris, [&](const StashedDebris& d) {
         if (!withinLocalProjection(nextAnchor, d.ecefPos)) return false;
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, d.ecefPos);
-        VoxelPiece shifted = d.piece;
-        const Bounds b = shifted.voxels.bounds;
-        // JoltRuntime::pose(id).position is the body's bounds.min origin (not center), so restore bounds.min directly (DREV-012).
-        const Cell targetMin{
-            int(std::llround(local.x / double(VoxelSize))),
-            int(std::llround(local.y / double(VoxelSize))),
-            int(std::llround(local.z / double(VoxelSize))),
-        };
-        shifted.voxels.bounds = {targetMin, targetMin + (b.max - b.min)};
-        spawnDebrisPiece(game, frame, shifted);
+        const sim::Vec3 lx = sim::normalized(sim::ecefVectorToLocal(nextAnchor, d.ecefAxisX));
+        const sim::Vec3 lyRaw = sim::normalized(sim::ecefVectorToLocal(nextAnchor, d.ecefAxisY));
+        const sim::Vec3 lz = sim::normalized(sim::cross(lx, lyRaw));
+        const sim::Vec3 ly = sim::cross(lz, lx);
+        const sim::Vec3 lv = sim::ecefVectorToLocal(nextAnchor, d.ecefLinVel);
+        const sim::Vec3 av = sim::ecefVectorToLocal(nextAnchor, d.ecefAngVel);
+        const Pose restoredPose{{local.x, local.y, local.z}, basisToQuat(lx, ly, lz)};
+        spawnDebrisPiece(game, frame, d.piece, restoredPose, {lv.x, lv.y, lv.z}, {av.x, av.y, av.z});
         return true;
     });
+    game.latestClouds.reset();
+    game.mesoValid = false;
     resetCubes(game.cubes, game.anchorEpoch, frame.cubes);
 }
 

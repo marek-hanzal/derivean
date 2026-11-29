@@ -560,7 +560,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     air.moisture.swap(nextMoist);
     air.cloudCover.swap(nextCloud);
     air.dust.swap(nextDust);
-    stepStormSystems(air, planet, dt);
+    stepStormSystems(air, planet, dt, instant.seconds + dt);
     air.timeSeconds += dt;
 }
 

@@ -181,23 +181,23 @@ void testPolarTransportAndEditPersistence() {
     Frame ready = streamUntilReady();
     expect(ready.streamingReady && ready.ground.has_value(), "Initial stream ready before editing");
 
-    // Pick a solid voxel directly under the player's feet and an air voxel just beside/above it to test dig + place.
+    // Pick a solid voxel directly under the player's feet and two adjacent air voxels above it to test dig + place
+    // AND verify zero ECEF key collision for adjacent 0.125 m ENU voxels (DREV-012).
     const Position feet = game.physics.feet();
     const Cell solidCell = cellAt({feet[0] + 1.5, *ready.ground - 0.5, feet[2]});
     const Cell airCell = cellAt({feet[0] + 1.5, *ready.ground + 1.25, feet[2]});
+    const Cell adjAirCell = airCell + Cell{0, 1, 0};
     expect(materialAt(game.world, solidCell) != Material::Air, "Probe cell below ground must be solid");
-    expect(materialAt(game.world, airCell) == Material::Air, "Probe cell above ground must be Air");
+    expect(materialAt(game.world, airCell) == Material::Air && materialAt(game.world, adjAirCell) == Material::Air,
+           "Adjacent probe cells above ground must be Air");
 
     setVoxel(game.world, solidCell, Material::Air);
     setVoxel(game.world, airCell, Material::Basalt);
-    markTerrainChanged(game, std::array{solidCell, airCell});
-    // Also seed a small water pocket and a 2x2x2 debris boulder and verify exact round-trip survival.
-    const Cell waterCell = cellAt({feet[0] - 1.5, *ready.ground + 1.0, feet[2]});
-    seedWater(game.water, game.world, {waterCell, waterCell + Cell{1, 1, 1}}, WaterUnits);
-    const uint64_t waterInitialBefore = game.water.budget.initial;
-    expect(waterInitialBefore == uint64_t(WaterUnits), "Seeded water initial budget recorded");
-
-    const Cell debrisMin = cellAt({feet[0] + 3.0, *ready.ground + 4.0, feet[2]});
+    setVoxel(game.world, adjAirCell, Material::Granite);
+    markTerrainChanged(game, std::array{solidCell, airCell, adjAirCell});
+    expect(game.worldEdits.size() == 3, "Adjacent 0.125 m ENU edits must map to 3 distinct ECEF keys");
+    // Spawn a falling 2x2x2 debris boulder and step briefly so it acquires real downward velocity & sub-voxel Y (DREV-012).
+    const Cell debrisMin = cellAt({feet[0] + 3.0, *ready.ground + 6.0, feet[2]});
     VoxelPiece testPiece{Voxels({debrisMin, debrisMin + Cell{2, 2, 2}}), 20.0f, 0.7f};
     for (int y = debrisMin.y; y < debrisMin.y + 2; ++y)
         for (int z = debrisMin.z; z < debrisMin.z + 2; ++z)
@@ -206,7 +206,18 @@ void testPolarTransportAndEditPersistence() {
     Frame spawnFrame{};
     spawnDebrisPiece(game, spawnFrame, testPiece);
     expect(game.bodies.size() == 1, "Test debris boulder spawned");
+    Command shortStep = idleCommand();
+    shortStep.elapsed = 0.08;
+    advance(game, shortStep);
     const Position debrisPosBefore = game.physics.pose(game.bodies[0].id).position;
+    const Position debrisVelBefore = game.physics.bodyVelocity(game.bodies[0].id).first;
+    expect(debrisVelBefore[1] < -0.5, "Falling debris must acquire real downward velocity before teleport");
+
+    // Seed a small water pocket right before teleporting so exact bulk/stashed round-trip is tested cleanly.
+    const Cell waterCell = cellAt({feet[0] - 1.5, *ready.ground + 1.0, feet[2]});
+    seedWater(game.water, game.world, {waterCell, waterCell + Cell{1, 1, 1}}, WaterUnits);
+    const uint64_t waterInitialBefore = game.water.budget.initial;
+    expect(waterInitialBefore == uint64_t(WaterUnits), "Seeded water initial budget recorded");
 
     // 1. Teleport to the antipode and confirm journal, stashed water accounting & zero fake debris loss.
     Command toAntipode = idleCommand();
@@ -221,25 +232,82 @@ void testPolarTransportAndEditPersistence() {
     expect(game.bodies.empty() && game.stashedDebris.size() == 1 && game.debrisEscapedKg == 0.0,
            "Teleport stashing must preserve debris in ECEF without inflating debrisEscapedKg");
 
-    // 2. Teleport back to originUp, stream chunks back in, and verify dug Air, placed Basalt, water & debris position!
+    // 2. Teleport back to originUp, stream chunks back in, and verify dug Air, adjacent placed Basalt/Granite,
+    //    water & exact sub-voxel debris position + velocity!
     Command backHome = idleCommand();
     backHome.teleportSphere = originUp;
     advance(game, backHome);
     expect(game.bodies.size() == 1, "Stashed debris must restore upon returning to original anchor");
     const Position debrisPosAfter = game.physics.pose(game.bodies[0].id).position;
+    const Position debrisVelAfter = game.physics.bodyVelocity(game.bodies[0].id).first;
     const double debrisShift = std::hypot(
         debrisPosAfter[0] - debrisPosBefore[0],
         debrisPosAfter[1] - debrisPosBefore[1],
         debrisPosAfter[2] - debrisPosBefore[2]);
-    expect(debrisShift < 0.01, "Restored debris must return to exact bounds.min origin (zero -half shift)");
+    const double velShift = std::hypot(
+        debrisVelAfter[0] - debrisVelBefore[0],
+        debrisVelAfter[1] - debrisVelBefore[1],
+        debrisVelAfter[2] - debrisVelBefore[2]);
+    expect(debrisShift < 0.005, "Restored falling debris must preserve exact sub-voxel position (zero grid snap)");
+    expect(velShift < 0.05 && debrisVelAfter[1] < -0.5, "Restored falling debris must preserve downward velocity");
     uint64_t homeBricks = 0;
     forEachWater(game.water, [&](Cell, int amt) { homeBricks += uint64_t(amt); });
     expect(homeBricks == game.water.budget.bulk && game.water.budget.bulk == uint64_t(WaterUnits) && game.water.budget.stashed == 0,
            "Returning home restores exact water bulk == bricks and drains stashed to 0");
     streamUntilReady();
     expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
-    expect(materialAt(game.world, airCell) == Material::Basalt, "Placed voxel must remain Basalt after teleport away and back");
+    expect(materialAt(game.world, airCell) == Material::Basalt, "Placed Basalt voxel must remain after teleport away and back");
+    expect(materialAt(game.world, adjAirCell) == Material::Granite, "Adjacent placed Granite voxel must survive without ECEF key collision");
     expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore after teleport away and back");
+
+    // 2b. DREV-051: falling boulder entering an elevated local voxel water pool above sea level must emit a Splash!
+    {
+        const Cell poolOrigin = cellAt({feet[0] - 4.0, *ready.ground + 3.0, feet[2] - 4.0});
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx) {
+                setVoxel(game.world, poolOrigin + Cell{dx, -1, dz}, Material::Granite);
+                if (std::abs(dx) == 2 || std::abs(dz) == 2) {
+                    setVoxel(game.world, poolOrigin + Cell{dx, 0, dz}, Material::Granite);
+                    setVoxel(game.world, poolOrigin + Cell{dx, 1, dz}, Material::Granite);
+                } else {
+                    setVoxel(game.world, poolOrigin + Cell{dx, 0, dz}, Material::Air);
+                    setVoxel(game.world, poolOrigin + Cell{dx, 1, dz}, Material::Air);
+                }
+            }
+        seedWater(game.water, game.world, {poolOrigin + Cell{-1, 0, -1}, poolOrigin + Cell{2, 2, 2}}, WaterUnits);
+        const Cell dropMin = poolOrigin + Cell{0, 14, 0};
+        VoxelPiece rock{Voxels({dropMin, dropMin + Cell{2, 2, 2}}), 25.0f, 0.7f};
+        for (int y = dropMin.y; y < dropMin.y + 2; ++y)
+            for (int z = dropMin.z; z < dropMin.z + 2; ++z)
+                for (int x = dropMin.x; x < dropMin.x + 2; ++x)
+                    rock.voxels[{x, y, z}] = Material::Basalt;
+        Frame sf{};
+        spawnDebrisPiece(game, sf, rock);
+        const size_t impulsesBefore = game.waveImpulses.size();
+        Command fallCmd = idleCommand();
+        fallCmd.elapsed = 0.05;
+        for (int s = 0; s < 16 && game.waveImpulses.size() == impulsesBefore; ++s) advance(game, fallCmd);
+        expect(game.waveImpulses.size() > impulsesBefore,
+               "Falling boulder entering elevated local voxel water pool must emit a Splash impulse");
+    }
+
+    // 2c. DREV-050: moving across a cloud cell within < 3 s updates mesoRain immediately from cached latestClouds.
+    {
+        expect(game.latestClouds.has_value(), "Cloud projection is cached on Game");
+        auto& cf = game.latestClouds->field;
+        std::fill(cf.rain.begin(), cf.rain.end(), 0.0f);
+        const int targetCx = std::min(cf.size - 2, std::max(2, cf.size / 2 + 2));
+        const int targetCz = std::min(cf.size - 2, std::max(2, cf.size / 2));
+        cf.rain[size_t(targetCz) * size_t(cf.size) + size_t(targetCx)] = 10.0f / 3600.0f;
+        const double targetX = double(game.latestClouds->origin[0]) + (double(targetCx) + 0.5) * double(cf.cell);
+        const double targetZ = double(game.latestClouds->origin[1]) + (double(targetCz) + 0.5) * double(cf.cell);
+        Command hop = idleCommand();
+        hop.elapsed = 1.0 / 60.0;
+        hop.teleport = Position{targetX, *ready.ground + 50.0, targetZ};
+        const Frame hopped = advance(game, hop);
+        expect(std::abs(hopped.weather.rain - 10.0) < 0.05,
+               "Crossing a cloud cell boundary within < 3 s must update local rain immediately");
+    }
 
     // 3. Recenter > 98,304 m away and verify edits.log is still readable via takeEdits().
     Command farShift = idleCommand();

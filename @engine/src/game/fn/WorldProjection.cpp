@@ -30,12 +30,15 @@ void keepEdits(Game& game) {
             (change.point.x + 0.5) * double(VoxelSize),
             (change.point.y + 0.5) * double(VoxelSize),
             (change.point.z + 0.5) * double(VoxelSize));
+        // 0.03125 m (1/4 voxel) quantization ensures adjacent 0.125 m ENU voxels in any orientation
+        // map to distinct ECEF keys without collision (DREV-012).
+        constexpr double EcefEditQuant = 32.0;
         const EcefVoxelKey key{
-            int64_t(std::llround(ecef.x * 8.0)),
-            int64_t(std::llround(ecef.y * 8.0)),
-            int64_t(std::llround(ecef.z * 8.0)),
+            int64_t(std::llround(ecef.x * EcefEditQuant)),
+            int64_t(std::llround(ecef.y * EcefEditQuant)),
+            int64_t(std::llround(ecef.z * EcefEditQuant)),
         };
-        game.worldEdits[key] = {ecef, change.after};
+        game.worldEdits[key] = {ecef, change.after, ++game.worldEditSeq};
         const Cell chunk = chunkOf(change.point);
         if (noted == chunk) continue;
         noteEdited(game.stream, chunk);

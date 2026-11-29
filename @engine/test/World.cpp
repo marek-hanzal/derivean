@@ -150,6 +150,20 @@ void weakBearingFails() {
     expect(slabDrop.pieces.empty() && materialAt(slab, {38, 0, 0}) == Material::Basalt
                && materialAt(slab, {-38, 0, 0}) == Material::Basalt,
            "Multi-seed cut must not fracture an anchored closed-world slab");
+
+    // DREV-037: detached 4096-voxel granite slab (16x16x16) in a streamed world must collapse rather than hang in midair.
+    VoxelWorld streamed;
+    streamed.streamed.emplace();
+    for (int cz = -1; cz <= 1; ++cz)
+        for (int cy = -1; cy <= 2; ++cy)
+            for (int cx = -1; cx <= 1; ++cx) streamed.streamed->loaded.insert({cx, cy, cz});
+    fillBox(streamed, {{0, 10, 0}, {16, 26, 16}}, Material::Granite);
+    setVoxel(streamed, {8, 9, 8}, Material::Granite);
+    removeVoxel(streamed, {8, 9, 8});
+    std::vector<Cell> bigCut{{8, 9, 8}};
+    const auto bigDrop = collapse(streamed, bigCut);
+    expect(bigDrop.pieces.size() == 1 && materialAt(streamed, {8, 18, 8}) == Material::Air,
+           "Detached 4096-voxel granite slab in streamed world must collapse into debris");
 }
 
 void contactsAndSediment() {
@@ -188,6 +202,31 @@ void coastalSwashAndSleepingPools() {
     for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(swashWater, sealed, calm, {0, 1.4, 0}, cursor);
     expect(swashWater.budget.bulk == 0 && swashWater.budget.oceanInflow == 0,
            "Sealed granite pits must receive zero swash water");
+
+    // DREV-018 part A2: sealed dike enclosing BOTH a shoreline ledge (y = 0) AND an adjoining lower dry pocket
+    // (groundY < baseSea - 0.15) must receive 0 swash water (lower interior pocket is not open ocean!).
+    {
+        VoxelWorld dike;
+        for (int z = -10; z <= 10; ++z)
+            for (int x = -10; x <= 10; ++x) {
+                const bool wall = (std::abs(x) == 10 || std::abs(z) == 10);
+                if (wall) {
+                    for (int y = -4; y <= 8; ++y) setVoxel(dike, {x, y, z}, Material::Granite);
+                } else if (x < 0) {
+                    setVoxel(dike, {x, -4, z}, Material::Granite); // lower dry pocket (groundY = -0.375 < baseSea - 0.15)
+                } else {
+                    setVoxel(dike, {x, -1, z}, Material::Granite); // shoreline ledge at groundY = 0.0
+                }
+            }
+        WaterState dikeWater;
+        sim::WaveField swell{};
+        swell.seaLevel = 0.20;
+        swell.tideHeight = 0.18;
+        uint64_t dikeCursor = 0;
+        for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(dikeWater, dike, swell, {0, 1.4, 0}, dikeCursor);
+        expect(dikeWater.budget.bulk == 0 && dikeWater.budget.oceanInflow == 0,
+               "Sealed dike with adjoining lower dry pocket must receive zero swash water");
+    }
 
     // DREV-018 part B: sleeping pools on Sand (256) and Granite (256 full cell) keep losing water without manual wake.
     for (Material floor : {Material::Sand, Material::Granite}) {

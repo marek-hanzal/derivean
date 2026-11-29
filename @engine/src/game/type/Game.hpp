@@ -41,6 +41,7 @@ struct EcefVoxelKeyHash {
 struct WorldVoxelEdit {
     sim::Vec3 ecef;
     Material material;
+    uint64_t seq{};
 };
 
 struct StashedWaterCell {
@@ -62,6 +63,10 @@ struct StashedSandGrain {
 
 struct StashedDebris {
     sim::Vec3 ecefPos;
+    sim::Vec3 ecefAxisX{1.0, 0.0, 0.0};
+    sim::Vec3 ecefAxisY{0.0, 1.0, 0.0};
+    sim::Vec3 ecefLinVel{};
+    sim::Vec3 ecefAngVel{};
     VoxelPiece piece;
 };
 
@@ -135,6 +140,7 @@ struct Game {
     TerrainStream stream;
     EditStore edits;
     std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
+    uint64_t worldEditSeq{};
     std::vector<StashedWaterCell> stashedWater;
     std::vector<StashedWaterParcel> stashedParcels;
     std::vector<StashedSandGrain> stashedSand;
@@ -158,6 +164,7 @@ struct Game {
     double weatherMapAirTime{-1e18};
     double weatherMapClock{-1e9};
     uint64_t cloudsEpoch{0};
+    std::optional<CloudProjection> latestClouds;
     double mesoRain{};
     double mesoSnow{};
     double mesoCloudCover{};

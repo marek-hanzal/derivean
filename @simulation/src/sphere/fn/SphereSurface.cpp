@@ -1,5 +1,5 @@
 // Cohesive surface isostasy, smooth vertex gradients, Priority-Flood fluvial erosion & freshwater storage, sea-level volume
-// closure & upwind climate (~519 lines).
+// closure & upwind climate (~545 lines).
 #include "sphere/fn/SphereSurface.hpp"
 
 #include "core/fn/Hash.hpp"
@@ -400,8 +400,14 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
     double areaBelow = 0.0, weighted = 0.0;
     double level = spillOrder[0].first;
     size_t wetEnd = spillOrder.size();
+    bool spillOverflow = false;
+    double overflowExcess = 0.0;
+    size_t overflowStart = 0;
+    size_t overflowEnd = 0;
     for (size_t i = 0; i < spillOrder.size();) {
         const double curSpill = spillOrder[i].first;
+        const double prevArea = areaBelow;
+        const double prevWeighted = weighted;
         size_t gEnd = i;
         while (gEnd < spillOrder.size() && spillOrder[gEnd].first <= curSpill + 1e-9) {
             const int32_t c = spillOrder[gEnd].second;
@@ -415,34 +421,18 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
             const double solved = (planet.surfaceWater + weighted) / areaBelow;
             if (solved >= curSpill) {
                 level = solved;
+                wetEnd = gEnd;
             } else {
-                // Sill overflow into a sub-sill depression whose capacity up to curSpill exceeds remaining water:
-                // solve exact hydrostatic equilibrium over the breached cells [0, gEnd) without inventing volume (DREV-015).
-                std::vector<int32_t> reached;
-                reached.reserve(gEnd);
-                for (size_t k = 0; k < gEnd; ++k) reached.push_back(spillOrder[k].second);
-                std::sort(reached.begin(), reached.end(), [&](int32_t a, int32_t b) {
-                    return planet.elevation[size_t(a)] < planet.elevation[size_t(b)];
-                });
-                double subArea = 0.0, subWeighted = 0.0;
-                level = double(planet.elevation[size_t(reached[0])]);
-                for (size_t r = 0; r < reached.size();) {
-                    const double h = double(planet.elevation[size_t(reached[r])]);
-                    while (r < reached.size() && double(planet.elevation[size_t(reached[r])]) <= h + 1e-9) {
-                        const size_t c = size_t(reached[r]);
-                        const double a = grid.area[c];
-                        subArea += a;
-                        subWeighted += a * double(planet.elevation[c]);
-                        ++r;
-                    }
-                    const double nextH = r < reached.size() ? double(planet.elevation[size_t(reached[r])]) : curSpill;
-                    if (subArea * nextH - subWeighted >= planet.surfaceWater) {
-                        level = (planet.surfaceWater + subWeighted) / subArea;
-                        break;
-                    }
-                }
+                // Sill jump discontinuity (DREV-015): connected ocean fills right to the sill crest `curSpill`
+                // keeping `oceanWet` strictly graph-connected across [0, i), while spilled excess water fills
+                // the breached sub-sill depression in [i, gEnd) as a separate inland basin (`freshwaterLevel`).
+                level = curSpill;
+                wetEnd = i;
+                spillOverflow = true;
+                overflowExcess = std::max(0.0, planet.surfaceWater - (prevArea * curSpill - prevWeighted));
+                overflowStart = i;
+                overflowEnd = gEnd;
             }
-            wetEnd = gEnd;
             break;
         }
         i = gEnd;
@@ -468,6 +458,42 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
                 moments.m2[p][q] += au;
                 for (int r = 0; r < 3; ++r) {
                     moments.m3[p][q][r] += au * uv[r];
+                }
+            }
+        }
+    }
+    if (spillOverflow && overflowExcess > 0.0) {
+        std::vector<int32_t> subCells;
+        subCells.reserve(overflowEnd - overflowStart);
+        for (size_t k = overflowStart; k < overflowEnd; ++k) {
+            const int32_t c = spillOrder[k].second;
+            if (double(planet.elevation[size_t(c)]) < level - 1e-9) subCells.push_back(c);
+        }
+        if (!subCells.empty()) {
+            std::sort(subCells.begin(), subCells.end(), [&](int32_t a, int32_t b) {
+                return planet.elevation[size_t(a)] < planet.elevation[size_t(b)];
+            });
+            double subArea = 0.0, subWeighted = 0.0;
+            double subLevel = double(planet.elevation[size_t(subCells[0])]);
+            for (size_t r = 0; r < subCells.size();) {
+                const double h = double(planet.elevation[size_t(subCells[r])]);
+                while (r < subCells.size() && double(planet.elevation[size_t(subCells[r])]) <= h + 1e-9) {
+                    const size_t c = size_t(subCells[r]);
+                    const double a = grid.area[c];
+                    subArea += a;
+                    subWeighted += a * double(planet.elevation[c]);
+                    ++r;
+                }
+                const double nextH = r < subCells.size() ? double(planet.elevation[size_t(subCells[r])]) : level;
+                if (subArea * nextH - subWeighted >= overflowExcess) {
+                    subLevel = (overflowExcess + subWeighted) / subArea;
+                    break;
+                }
+            }
+            if (planet.freshwaterLevel.size() != n) planet.freshwaterLevel.assign(n, -1e5f);
+            for (int32_t c : subCells) {
+                if (double(planet.elevation[size_t(c)]) < subLevel - 1e-9) {
+                    planet.freshwaterLevel[size_t(c)] = std::max(planet.freshwaterLevel[size_t(c)], float(subLevel));
                 }
             }
         }

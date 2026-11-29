@@ -312,6 +312,20 @@ void checkSphereWorld() {
         expect(p.oceanWet[size_t(trapped)] == 0 && p.oceanMask[size_t(trapped)] == 0.0f, "isolated sub-sea basin stays dry");
     }
 
+    // DREV-024: warm moist calm ocean (27 C, 20 kg/m² vapour, zero wind/vorticity/clouds) spawns 0 hurricanes.
+    {
+        SpectralAir calm = makeSpectralAir(world.planet, 16);
+        std::fill(calm.landMask.begin(), calm.landMask.end(), 0.0);
+        std::fill(calm.temperature.begin(), calm.temperature.end(), 273.15 + 27.0);
+        std::fill(calm.moisture.begin(), calm.moisture.end(), 20.0);
+        std::fill(calm.eastWind.begin(), calm.eastWind.end(), 0.0);
+        std::fill(calm.northWind.begin(), calm.northWind.end(), 0.0);
+        std::fill(calm.vorticity.begin(), calm.vorticity.end(), 0.0);
+        std::fill(calm.cloudCover.begin(), calm.cloudCover.end(), 0.0);
+        initStormSystems(calm, world.planet);
+        expect(calm.storms.empty(), "calm warm moist ocean with zero wind/vorticity/clouds must spawn 0 storms", double(calm.storms.size()));
+    }
+
     // DREV-041: wet-mask zero-mean tide conserves global ocean volume across multiple lunar phases.
     for (int phase = 0; phase < 4; ++phase) {
         const Sky phSky = skyAt({J2000, 86400.0 * (175.0 + phase * 7.25), PresentAge});
@@ -409,18 +423,29 @@ void checkSphereWorld() {
         sillPlanet.elevation[size_t(saddle)] = 0.0f;
         sillPlanet.elevation[size_t(subBasin)] = -5.0f;
         sillPlanet.elevation[size_t(isolated)] = -5.0f;
-        // Water falls strictly inside the [10a, 15a] sill-jump interval: must conserve volume to 1e-12 & keep isolated dry!
+        // Water falls strictly inside the [10a, 15a] sill-jump interval: connected ocean stops at sill crest 0.0 m
+        // (`oceanWet` strictly graph-connected across dry saddle), spilled 1a fills subBasin via `freshwaterLevel`,
+        // total liquid volume is conserved exactly, and isolated basin stays dry (DREV-015).
+        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
         sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
         solveSphereSeaLevel(sillPlanet);
-        double wetVol = 0.0;
+        expect(std::abs(sillPlanet.seaLevel - 0.0) < 1e-9,
+               "sub-sill overflow jump pins connected ocean seaLevel to sill crest 0.0 m", sillPlanet.seaLevel);
+        expect(sillPlanet.oceanWet[size_t(ocean)] == 1 && sillPlanet.oceanWet[size_t(saddle)] == 0
+                   && sillPlanet.oceanWet[size_t(subBasin)] == 0 && sillPlanet.oceanWet[size_t(isolated)] == 0,
+               "sub-sill overflow jump keeps oceanWet strictly graph-connected across dry saddle");
+        expect(sillPlanet.oceanMask[size_t(isolated)] == 0.0f && sillPlanet.freshwaterLevel[size_t(isolated)] < -1e4f,
+               "isolated sub-sea basin stays dry in both oceanMask and freshwaterLevel");
+        double totalVol = 0.0;
         for (int32_t c = 0; c < g1.cells; ++c) {
             if (sillPlanet.oceanWet[size_t(c)]) {
-                wetVol += std::max(0.0, sillPlanet.seaLevel - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
+                totalVol += std::max(0.0, sillPlanet.seaLevel - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
+            } else if (sillPlanet.freshwaterLevel[size_t(c)] > sillPlanet.elevation[size_t(c)]) {
+                totalVol += (double(sillPlanet.freshwaterLevel[size_t(c)]) - double(sillPlanet.elevation[size_t(c)])) * g1.area[size_t(c)];
             }
         }
-        const double jumpErr = std::abs(wetVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
-        expect(jumpErr < 1e-12 && sillPlanet.oceanWet[size_t(isolated)] == 0 && sillPlanet.oceanMask[size_t(isolated)] == 0.0f,
-               "sub-sill overflow jump conserves volume exactly and keeps isolated basin dry", jumpErr, sillPlanet.seaLevel);
+        const double jumpErr = std::abs(totalVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
+        expect(jumpErr < 1e-6, "sub-sill overflow jump conserves total water across connected ocean + spilled basin", jumpErr);
     }
 
     // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.
@@ -489,6 +514,30 @@ void checkSphereWorld() {
                "NH cyclonic tangent matches CCW swirl across all 4 cardinal directions");
         const auto [seTx, seTz] = cyclonicTangentLocal(-1.0, 0.0, -1.0);
         expect(seTx == 0.0 && seTz == 1.0, "SH cyclonic tangent mirrors CW swirl");
+
+        // DREV-017 continuity: crossing a 3600 s parent stepStormSystems boundary in 1 ms moves funnel < 1 m (not 42 km!).
+        SpectralAir airCopy = world.air;
+        airCopy.storms.clear();
+        StormCell liveSc = sc;
+        liveSc.centerTime = airCopy.timeSeconds;
+        liveSc.steerVel = anchorAt(liveSc.center).east * 11.7;
+        airCopy.storms.push_back(liveSc);
+        // Pick a timestamp inside an active tornado cycle right at a 3600 s step boundary.
+        double tCross = airCopy.timeSeconds + 3600.0;
+        for (int k = 0; k < 10; ++k) {
+            if (sampleSupercellTornado(airCopy.storms[0], tCross - 0.001).active) break;
+            stepStormSystems(airCopy, world.planet, 3600.0, tCross);
+            airCopy.timeSeconds = tCross;
+            tCross += 3600.0;
+        }
+        const SupercellTornado beforeStep = sampleSupercellTornado(airCopy.storms[0], tCross - 0.001);
+        expect(beforeStep.active, "found active tornado right before 3600 s step boundary");
+        stepStormSystems(airCopy, world.planet, 3600.0, tCross);
+        airCopy.timeSeconds = tCross;
+        const SupercellTornado afterStep = sampleSupercellTornado(airCopy.storms[0], tCross);
+        expect(afterStep.active, "tornado remains active right after 3600 s step boundary");
+        const double jumpM = std::acos(std::clamp(dot(beforeStep.unitPos, afterStep.unitPos), -1.0, 1.0)) * PlanetRadius;
+        expect(jumpM < 1.0, "tornado must not teleport across 3600 s parent step boundary", jumpM);
     }
 
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!

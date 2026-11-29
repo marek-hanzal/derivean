@@ -4,14 +4,18 @@
 namespace derivean {
 namespace {
 
-void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece) {
+void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece,
+                 std::optional<Pose> explicitPose = std::nullopt,
+                 Position linearVel = {}, Position angularVel = {}) {
     const Bounds bounds = piece.voxels.bounds;
     Voxels halo(bounds.padded(1));
     for (int y = bounds.min.y; y < bounds.max.y; ++y)
         for (int z = bounds.min.z; z < bounds.max.z; ++z)
             for (int x = bounds.min.x; x < bounds.max.x; ++x)
                 halo[{x, y, z}] = piece.voxels[{x, y, z}];
-    const auto body = game.physics.addDebris(piece);
+    const auto body = explicitPose
+        ? game.physics.addDebris(piece, *explicitPose, linearVel, angularVel)
+        : game.physics.addDebris(piece);
     game.bodies.push_back({body, piece.mass, false, 1e30, false, piece});
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
 }
@@ -58,6 +62,11 @@ void place(Game& game, Cell point) {
 
 void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece) {
     spawnDebris(game, frame, piece);
+}
+
+void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece,
+                      Pose pose, Position linearVel, Position angularVel) {
+    spawnDebris(game, frame, piece, pose, linearVel, angularVel);
 }
 
 void editTerrain(Game& game, Frame& frame, const RayHit& hit, const Command& command) {

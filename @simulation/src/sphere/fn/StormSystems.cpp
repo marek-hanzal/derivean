@@ -1,4 +1,4 @@
-// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~395 lines).
+// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~417 lines).
 #include "sphere/fn/StormSystems.hpp"
 
 #include "core/fn/Noise.hpp"
@@ -59,7 +59,29 @@ bool farFromStorms(const std::vector<StormCell>& storms, Vec3 cand, double minDi
     return true;
 }
 
-bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind, bool mature) {
+// Environmental T42 steering wind + physical Coriolis beta-drift in ECEF tangent m/s at `center`.
+Vec3 computeSteerVel(const SpectralAir& air, StormKind kind, Vec3 center) {
+    const size_t idx = nearestGridIdx(air.basis, center);
+    const double hemi = center.z >= 0.0 ? 1.0 : -1.0;
+    double steerE = air.eastWind[idx] * 0.72;
+    double steerN = air.northWind[idx] * 0.72;
+    if (kind == StormKind::Hurricane) {
+        const double absLat = std::abs(std::asin(std::clamp(center.z, -1.0, 1.0)));
+        // Trade-wind westward drift in tropics transitioning to poleward-eastward recurvature past 28°.
+        const double recurve = smoothstep(0.36, 0.56, absLat);
+        steerE += (-4.6 * (1.0 - recurve) + 7.2 * recurve);
+        steerN += hemi * (1.9 + 1.4 * recurve);
+    } else if (kind == StormKind::Extratropical) {
+        steerE += 8.5;
+        steerN += hemi * 1.1;
+    } else {
+        steerE += 4.5;
+    }
+    const SurfaceFrame frame = geographicFrame(center);
+    return frame.first * steerE + frame.second * steerN;
+}
+
+bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind, bool mature, double spawnTime) {
     if (planet.surfaceWater <= 0.0) return false;
     const SpectralBasis& b = air.basis;
     const double minSepKm = kind == StormKind::Extratropical ? 2600.0 : (kind == StormKind::Hurricane ? 2200.0 : 1400.0);
@@ -87,15 +109,20 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
         const double moist = air.moisture[idx];
         const double rh = std::clamp(moist / std::max(0.1, vapourCapacity(tempK)), 0.0, 1.0);
         const double windSpd = std::hypot(air.eastWind[idx], air.northWind[idx]);
+        const double absVort = idx < air.vorticity.size() ? std::abs(air.vorticity[idx]) : 0.0;
+        const double cloud = idx < air.cloudCover.size() ? air.cloudCover[idx] : 0.0;
         // Physical tropical cyclone genesis (NOAA 2024, Emanuel 1986 WISHE): requires warm tropical ocean (>=24.5 C air),
-        // deep column humidity (rh >= 0.56, >=14 kg/m²), and pre-existing disturbance/wind (DREV-024).
-        if (kind == StormKind::Hurricane && (land > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0)) continue;
+        // deep column humidity (rh >= 0.56, >=14 kg/m²), and pre-existing synoptic wind + vorticity/cloud disturbance (DREV-024).
+        if (kind == StormKind::Hurricane
+            && (land > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0 || windSpd < 3.5 || (absVort < 2.0e-6 && cloud < 0.25))) continue;
         if (kind == StormKind::Extratropical && (rh < 0.35 || moist < 3.0 || windSpd < 2.5)) continue;
-        if (kind == StormKind::Supercell && (land < 0.50 || tempC < 12.0 || rh < 0.45 || moist < 6.0)) continue;
+        if (kind == StormKind::Supercell && (land < 0.50 || tempC < 12.0 || rh < 0.45 || moist < 6.0 || windSpd < 2.0 || cloud < 0.15)) continue;
 
         StormCell c;
         c.kind = kind;
         c.center = u;
+        c.centerTime = spawnTime;
+        c.steerVel = computeSteerVel(air, kind, u);
         c.seed = splitMix64(air.stormRng ^ 0x53544F524DULL);
         c.spinPhase = nextUnit(air.stormRng) * 2.0 * std::numbers::pi;
         if (kind == StormKind::Hurricane) {
@@ -137,38 +164,29 @@ void initStormSystems(SpectralAir& air, const SpherePlanet& planet) {
     air.storms.clear();
     air.stormRng = splitMix64(planet.seed ^ 0x485552524943414EULL);
     if (planet.surfaceWater <= 0.0) return;
-    for (int i = 0; i < TargetHurricanes; ++i) trySpawnStorm(air, planet, StormKind::Hurricane, true);
-    for (int i = 0; i < TargetExtratropical; ++i) trySpawnStorm(air, planet, StormKind::Extratropical, true);
-    for (int i = 0; i < TargetSupercells; ++i) trySpawnStorm(air, planet, StormKind::Supercell, true);
+    for (int i = 0; i < TargetHurricanes; ++i) trySpawnStorm(air, planet, StormKind::Hurricane, true, air.timeSeconds);
+    for (int i = 0; i < TargetExtratropical; ++i) trySpawnStorm(air, planet, StormKind::Extratropical, true, air.timeSeconds);
+    for (int i = 0; i < TargetSupercells; ++i) trySpawnStorm(air, planet, StormKind::Supercell, true, air.timeSeconds);
 }
 
-void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt) {
+void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt, double stepEndTime) {
     if (planet.surfaceWater <= 0.0 || dt <= 0.0) return;
     const SpectralBasis& b = air.basis;
+    const bool hasEndTime = std::isfinite(stepEndTime);
 
     for (auto& s : air.storms) {
+        // Advance using the committed steering velocity over [centerTime, centerTime + dt] so sub-step
+        // tornado trajectories remain C0 continuous across coarse atmospheric steps, then refresh steerVel (DREV-017).
+        const Vec3 stepVel = length(s.steerVel) > 1e-6 ? s.steerVel : computeSteerVel(air, s.kind, s.center);
+        s.center = normalized(s.center + stepVel * (dt / PlanetRadius));
+        s.centerTime = hasEndTime ? stepEndTime : (s.centerTime + dt);
+        s.steerVel = computeSteerVel(air, s.kind, s.center);
+
         const size_t idx = nearestGridIdx(b, s.center);
         const double land = air.landMask[idx];
         const double tempC = air.temperature[idx] - 273.15;
         const double hemi = s.center.z >= 0.0 ? 1.0 : -1.0;
 
-        // Steer storm smoothly on S² using T42 environmental wind + physical Coriolis beta-drift.
-        double steerE = air.eastWind[idx] * 0.72;
-        double steerN = air.northWind[idx] * 0.72;
-        if (s.kind == StormKind::Hurricane) {
-            const double absLat = std::abs(std::asin(std::clamp(s.center.z, -1.0, 1.0)));
-            // Trade-wind westward drift in tropics transitioning to poleward-eastward recurvature past 28°.
-            const double recurve = smoothstep(0.36, 0.56, absLat);
-            steerE += (-4.6 * (1.0 - recurve) + 7.2 * recurve);
-            steerN += hemi * (1.9 + 1.4 * recurve);
-        } else if (s.kind == StormKind::Extratropical) {
-            steerE += 8.5;
-            steerN += hemi * 1.1;
-        } else {
-            steerE += 4.5;
-        }
-        const SurfaceFrame frame = geographicFrame(s.center);
-        s.center = normalized(s.center + (frame.first * steerE + frame.second * steerN) * (dt / PlanetRadius));
         s.age += dt;
         const double spinRate = s.kind == StormKind::Hurricane ? 1.6e-4 : (s.kind == StormKind::Supercell ? 2.2e-4 : 5.5e-5);
         s.spinPhase = std::fmod(s.spinPhase + hemi * spinRate * (0.4 + 0.6 * s.intensity) * dt, 2.0 * std::numbers::pi);
@@ -215,9 +233,10 @@ void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt) {
         else if (s.kind == StormKind::Extratropical) ++nExtra;
         else ++nSuper;
     }
-    if (nHurr < TargetHurricanes) trySpawnStorm(air, planet, StormKind::Hurricane, false);
-    if (nExtra < TargetExtratropical) trySpawnStorm(air, planet, StormKind::Extratropical, false);
-    if (nSuper < TargetSupercells) trySpawnStorm(air, planet, StormKind::Supercell, false);
+    const double nextTime = hasEndTime ? stepEndTime : (air.timeSeconds + dt);
+    if (nHurr < TargetHurricanes) trySpawnStorm(air, planet, StormKind::Hurricane, false, nextTime);
+    if (nExtra < TargetExtratropical) trySpawnStorm(air, planet, StormKind::Extratropical, false, nextTime);
+    if (nSuper < TargetSupercells) trySpawnStorm(air, planet, StormKind::Supercell, false, nextTime);
 }
 
 StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u) {
@@ -352,11 +371,19 @@ SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds)
     const double az = double(h & 1023ULL) * (2.0 * std::numbers::pi / 1024.0);
     const double offsetFrac = 0.05 + 0.22 * (double((h >> 10) & 511ULL) / 511.0);
     const double offsetM = std::min(sc.radiusMax * offsetFrac, 22000.0);
-    const double driftAng = sc.frontAngle + (double((h >> 19) & 511ULL) / 511.0 - 0.5) * 0.75;
+    // Keep drift bearing deterministic per tornado cycle instead of mutating on parent stepStormSystems ticks (DREV-017).
+    const double baseBearing = double((baseH >> 20) & 1023ULL) * (2.0 * std::numbers::pi / 1024.0);
+    const double driftAng = baseBearing + (double((h >> 19) & 511ULL) / 511.0 - 0.5) * 0.75;
     const double driftSpeed = 6.0 + double((h >> 28) & 63ULL) * 0.08;
     const double peakRadius = 18.0 + double((h >> 34) & 31ULL) * 0.55;
 
-    const SurfaceFrame frame = geographicFrame(sc.center);
+    // Extrapolate parent supercell center smoothly along its committed steering velocity across coarse T42 steps (DREV-017).
+    const double extrapDt = std::clamp(timeSeconds - sc.centerTime, -7200.0, 7200.0);
+    const Vec3 liveCenter = length(sc.steerVel) > 1e-6
+        ? normalized(sc.center + sc.steerVel * (extrapDt / PlanetRadius))
+        : sc.center;
+
+    const SurfaceFrame frame = geographicFrame(liveCenter);
     const Vec3 driftDir = frame.first * std::cos(driftAng) + frame.second * std::sin(driftAng);
     const Vec3 rightDir = frame.first * (-std::sin(driftAng)) + frame.second * std::cos(driftAng);
     const double alongM = driftSpeed * cyclePhase;
@@ -378,12 +405,12 @@ SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds)
     if (strength <= 0.008) return out;
 
     out.active = true;
-    out.unitPos = normalized(sc.center * PlanetRadius + tangentM);
+    out.unitPos = normalized(liveCenter * PlanetRadius + tangentM);
     out.strength = strength;
     out.touchdown = touchdown;
     out.ropeOut = ropeOut;
     out.radius = peakRadius * (0.45 + 0.55 * touchdown) * (1.0 - 0.60 * ropeOut);
-    out.spinSign = sc.center.z >= 0.0 ? 1.0 : -1.0;
+    out.spinSign = liveCenter.z >= 0.0 ? 1.0 : -1.0;
     return out;
 }
 
