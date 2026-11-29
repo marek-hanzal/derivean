@@ -272,6 +272,9 @@ struct GeodynamicFrame {
     double impactFlash{};      // 0..1 blinding bolide / airburst sky flash (Brown et al. 2002; Chyba et al. 1993)
     Position impactDir{0, 1, 0}; // local ENU unit direction toward active bolide/airburst flash
     double impactBlastPa{};    // Collins et al. (2005) delayed sonic-boom blast overpressure (Pa)
+    double impactThermalWm2{}; // Collins et al. (2005) fireball thermal irradiance at observer (W/m^2)
+    double impactTempRiseK{};  // Local air/ground temperature rise from fireball & cooling crater floor (K)
+    double impactDustKgM3{};   // Downwind advected impact ejecta dust plume concentration (kg/m^3)
 };
 
 struct VolcanicBlastArrival {

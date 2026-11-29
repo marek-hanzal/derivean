@@ -18,9 +18,11 @@ struct SandState {
 
 void releaseSand(SandState& sand, VoxelWorld& world, std::vector<Cell>& changed);
 void scatterSand(SandState& sand, std::span<const Cell> cells, Material material = Material::Sand);
+void launchSandGrain(SandState& sand, Position position, Position velocity, Material material = Material::Sand);
 // The appended removals start at the returned index, after this step’s deposits.
+// Optional horizontal `wind` (m/s ENU) exerts aerodynamic drag on airborne grains (impact ejecta & blown dust).
 size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt, std::vector<Cell>& landed,
-              const JoltRuntime* physics = nullptr, double lowestMoving = 1e100);
+              const JoltRuntime* physics = nullptr, double lowestMoving = 1e100, Position wind = {});
 void projectSand(ParticleProjection& output, const SandState& sand, Bounds visible, Position origin);
 
 } // namespace derivean

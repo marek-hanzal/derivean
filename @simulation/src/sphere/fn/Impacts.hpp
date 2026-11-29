@@ -7,38 +7,38 @@
 
 namespace derivean::sim {
 
-// Neukum & Ivanov (1994) / Hartmann (1970) normalized terrestrial impact flux multiplier relative to present (4.6 Gyr).
+// Relative planetary bombardment flux normalized to 1.0 at present-day Earth (4.6 Gyr).
+// Follows Neukum & Ivanov (1994) exponential early accretion decay + Late Heavy Bombardment pulse (~0.65 Gyr).
 double planetaryImpactFlux(double planetAgeYears);
 
-// Holsapple (1993), Melosh (1989), Chyba et al. (1993), and Collins et al. (2005) atmospheric entry & crater scaling.
+// Computes atmospheric entry, aerodynamic pancake airburst (Chyba et al. 1993), Holsapple (1993) / Melosh (1989)
+// crater scaling, Schultz & Gault (1990) / Elbeshausen et al. (2013) oblique ellipticity, Poncelet (1839)
+// stopping/penetration & Pierazzo & Melosh (2000) surviving mass, Collins et al. (2005) fireball thermal energy,
+// and Toon et al. (1997) ejecta aerosol dust mass.
 CraterScaling computeImpactScaling(
     double diameterM,
     double velocityKmS,
     double angleDeg,
     ImpactorKind kind,
     double surfaceAirDensityKgM3 = 1.225,
-    double targetDensityKgM3 = 2750.0,
+    double targetDensityKgM3 = 2700.0,
     double gravityMs2 = 9.81);
 
-// Advances deterministic deep-time bombardment across [fromYears, toYears], drifting continental craters with
-// rigid tectonic blocks, subducting aged oceanic craters, and eroding subaerial crater rims/bowls.
+// Advances deep-time planetary cratering across (fromYears, toYears], tracking continental drift,
+// magma-ocean relaxation, oceanic subduction, and fluvial erosion.
 void stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears);
 
-// Conservatively excavates surviving large basins (R >= 25 km) onto SpherePlanet crustal reservoirs
-// (exact zero-sum mass transfer from cavity to ejecta collar) and applies thermal melt-sheet heating.
-// Returns true if any new crater was excavated onto the grid.
+// Conservatively excavates large fresh basins on the IcoGrid (moving felsic/basalt mass from cavity
+// to sediment/ejecta collar with exact zero net mass change) and imparts shock heat to mantleTemp.
 bool applyCratersToPlanet(SpherePlanet& planet);
 
-// Evaluates continuous analytic crater rim, terraced wall, central peak, peak ring, and ejecta relief on S^2.
-ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3 unitDir, double filterMeters = 0.0, uint64_t seed = 0);
+// Evaluates continuous analytic crater relief (simple bowl, complex terraced wall, central peak, peak ring,
+// oblique elliptical cavity/uprange gouge, butterfly ejecta blanket, melt sheet, arrested meteorite core,
+// and Carslaw & Jaeger 1959 cooling surface heat anomaly) with Nyquist anti-aliasing.
+ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3 unitDir,
+                                  double filterMeters, uint64_t seed, double planetAgeYears = -1.0);
 
-// Deterministic live calendar-time atmospheric bolides, airbursts & ground/ocean impactors (Brown et al. 2002).
-std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double calendarSeconds);
-
-// Evaluates live bolide optical sky flash and delayed sonic-boom blast overpressure (Collins et al. 2005) at observer.
-ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, Vec3 observerUnitDir, double calendarSeconds);
-
-// Summarizes preserved planetary craters and live bolides relative to an observer on S^2.
+// Summarizes crater preservation and live bolide telemetry at `unitDir` for Field Inspector.
 ImpactSummary summarizeImpacts(const SpherePlanet& planet, const std::vector<ImpactEvent>& events, Vec3 unitDir);
 
 } // namespace derivean::sim

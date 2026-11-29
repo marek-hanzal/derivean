@@ -287,7 +287,13 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 const double albedo = landShare > 0.5 ? AlbedoLand : oceanAlbedo;
                 const double volcanicTransmission = air.volcanic.gridOpticalDepth.empty() || cosZ <= 0.0 ? 1.0
                     : exact::exp(-air.volcanic.gridOpticalDepth[idx] / std::max(0.15, cosZ));
-                const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx]) * volcanicTransmission;
+                // Beer-Lambert shortwave attenuation by dense volcanic ash & impact ejecta aerosol (Toon et al. 1997).
+                // Zero perturbation at normal background dust (<= 2e-6 kg/m^3); cools strongly during major plumes ("impact winter").
+                const double excessDust = std::max(0.0, air.dust[idx] - 2.0e-6);
+                const double aerosolTau = std::min(6.0, excessDust * 4.0e4);
+                const double dustTrans = aerosolTau > 0.0 ? exact::exp(-0.55 * aerosolTau) : 1.0;
+                const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx])
+                                      * volcanicTransmission * dustTrans;
                 // Greenhouse-adjusted radiative equilibrium coupled to simulated ocean SST (gyres + upwelling + THC) + Hadean magma.
                 const double radEq = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0);
                 const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)

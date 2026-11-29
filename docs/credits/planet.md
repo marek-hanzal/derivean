@@ -150,17 +150,17 @@ Chyba, C. F., Thomas, P. J., Zahnle, K. J. (1993). The 1908 Tunguska explosion: 
 - **Model:** aerodynamic ram-pressure fragmentation ($\rho_{\mathrm{air}} v^2 = Y_i$) and lateral pancake dispersion determining whether stony/icy impactors detonate aloft as airbursts or strike the surface.
 - **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`).
 
-### Collins, Melosh and Marcus 2005; Glasstone and Dolan 1977: Earth Impact Effects and blast overpressure
+### Collins, Melosh and Marcus 2005; Glasstone and Dolan 1977: Earth Impact Effects, fireball thermal pulse and blast overpressure
 Collins, G. S., Melosh, H. J., Marcus, R. A. (2005). Earth Impact Effects Program: A Web-based computer program for calculating the regional environmental consequences of a meteoroid impact on Earth. *Meteoritics & Planetary Science* 40(6), 817–840. doi:10.1111/j.1945-5100.2005.tb00157.x
 
 Glasstone, S., Dolan, P. J. (1977). *The Effects of Nuclear Weapons* (3rd ed.). U.S. Department of Defense / ERDA.
-- **Model:** unified atmospheric entry/breakup, final crater scaling, and cube-root yield-scaled acoustic airblast overpressure arrival at sound speed.
-- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`, `impactEffectAt`); `@engine/src/game/fn/Sky.cpp`; `@render/src/service/WorldRenderer.cpp`.
+- **Model:** unified atmospheric entry/breakup, final crater scaling, fireball radius and horizon-occluded thermal radiation fluence ($\eta \approx 3\times 10^{-3}$), and cube-root yield-scaled acoustic airblast overpressure arrival at sound speed.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`); `@simulation/src/sphere/fn/ImpactTransport.cpp` (`impactEffectAt`); `@engine/src/game/fn/Sky.cpp`; `@render/src/service/WorldRenderer.cpp`.
 
 ### Brown et al. 2002: terrestrial bolide impact flux
 Brown, P., Spalding, R. E., ReVelle, D. O., Tagliaferri, E., Worden, S. P. (2002). The flux of small near-Earth objects colliding with the Earth. *Nature* 420(6913), 294–296. doi:10.1038/nature01238
 - **Model:** power-law size–frequency distribution of Earth-impacting bolides driving live calendar-time airbursts and impactors.
-- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`activeImpactEvents`).
+- **Used in:** `@simulation/src/sphere/fn/ImpactTransport.cpp` (`activeImpactEvents`).
 
 ### Neukum and Ivanov 1994; Hartmann 1970; Shoemaker 1962: deep-time bombardment chronology and impact angles
 Neukum, G., Ivanov, B. A. (1994). Crater size distributions and impact probabilities on Earth from lunar, terrestrial-planet, and asteroid cratering data. In *Hazards Due to Comets and Asteroids* (ed. T. Gehrels), University of Arizona Press, 359–416.
@@ -169,4 +169,37 @@ Hartmann, W. K. (1970). Lunar cratering chronology. *Icarus* 13(2), 299–301. d
 
 Shoemaker, E. M. (1962). Interpretation of lunar craters. In *Physics and Astronomy of the Moon* (ed. Z. Kopal), Academic Press, 283–359.
 - **Model:** exponential early planetary bombardment decay plus Late Heavy Bombardment surge shaping Hadean/Archean basins, paired with uniform $\sin^2\theta$ impact-angle distribution peaking at $45^\circ$.
-- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`planetaryImpactFlux`, `stepPlanetaryImpacts`); `@simulation/src/sphere/fn/SpherePlanet.cpp`.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`planetaryImpactFlux`, `stepPlanetaryImpacts`); `@simulation/src/sphere/fn/ImpactTransport.cpp` (`activeImpactEvents`); `@simulation/src/sphere/fn/SpherePlanet.cpp`.
+
+### Schultz and Gault 1990; Elbeshausen, Wünnemann and Collins 2013: oblique crater ellipticity and butterfly ejecta
+Schultz, P. H., Gault, D. E. (1990). Prolonged global catastrophes from oblique impacts. In *Global Catastrophes in Earth History* (eds. V. L. Sharpton, P. D. Ward), *Geological Society of America Special Paper* 247, 239–261. doi:10.1130/SPE247-p239
+
+Elbeshausen, D., Wünnemann, K., Collins, G. S. (2013). The transition from circular to elliptical impact craters. *Journal of Geophysical Research: Planets* 118(11), 2295–2309. doi:10.1002/2013JE004477
+- **Model:** circular-to-elliptical crater transition below $\theta \approx 15^\circ$, uprange entry gouge/trench, uprange ejecta forbidden zone, and crossrange butterfly ejecta wings.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`, `applyCratersToPlanet`, `evaluateImpactRelief`); `@engine/src/game/fn/ImpactExcavation.cpp`.
+
+### Poncelet 1839; Allen, Mayfield and Morrison 1957; Pierazzo and Melosh 2000: projectile stopping penetration and oblique survival
+Poncelet, J.-V. (1839). *Introduction à la mécanique industrielle, physique ou expérimentale*. Metz / Paris.
+
+Allen, W. A., Mayfield, E. B., Morrison, H. L. (1957). Dynamics of a projectile penetrating sand. *Journal of Applied Physics* 28(3), 370–376. doi:10.1063/1.1722750
+
+Pierazzo, E., Melosh, H. J. (2000). Understanding oblique impacts from experiments, observations, and modeling. *Annual Review of Earth and Planetary Sciences* 28, 141–167. doi:10.1146/annurev.earth.28.1.141
+- **Model:** Poncelet logarithmic stopping penetration $d = \frac{m}{C_d \rho_t A}\ln(1 + \frac{C_d \rho_t v^2}{2 R_t})$ transitioning to hydrodynamic penetration at hypervelocity, plus normal-velocity ($v \sin\theta$) control of projectile shock vaporization vs. arrested meteorite survival.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`, `evaluateImpactRelief`); `@engine/src/game/fn/ImpactExcavation.cpp`.
+
+### Toon et al. 1997: impact ejecta aerosol loading and radiative cooling
+Toon, O. B., Zahnle, K., Morrison, D., Turco, R. P., Covey, C. (1997). Environmental perturbations caused by the impacts of asteroids and comets. *Reviews of Geophysics* 35(1), 41–78. doi:10.1029/96RG03038
+- **Model:** fine sub-10 $\mu\text{m}$ impact ejecta dust and vaporized condensate mass fraction injected into atmospheric transport, driving downwind dust plumes and Beer–Lambert shortwave radiative cooling ("impact winter").
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`); `@simulation/src/sphere/fn/ImpactTransport.cpp` (`injectImpactEjectaDust`, `impactEffectAt`); `@simulation/src/sphere/fn/SpectralAir.cpp`.
+
+### Pasquill 1961; Gifford 1961: atmospheric Gaussian puff dispersion
+Pasquill, F. (1961). The estimation of the dispersion of windborne material. *Meteorological Magazine* 90(1063), 33–49.
+
+Gifford, F. A. (1961). Use of routine meteorological observations for estimating atmospheric dispersion. *Nuclear Safety* 2(4), 47–51.
+- **Model:** neutral-stability (Class D) horizontal and vertical Gaussian puff dispersion ($\sigma_y \approx 0.09\,x$) advecting fine impact ejecta dust plumes downwind with the local surface wind vector.
+- **Used in:** `@simulation/src/sphere/fn/ImpactTransport.cpp` (`impactEffectAt`).
+
+### Carslaw and Jaeger 1959: conductive cooling of impact melt sheets
+Carslaw, H. S., Jaeger, J. C. (1959). *Conduction of Heat in Solids* (2nd ed.). Oxford University Press. ISBN 0-19-853368-3.
+- **Model:** 1D conductive cooling of a finite-thickness impact melt sheet ($\operatorname{erf}(h / (2\sqrt{\kappa t}))$) yielding post-impact surface residual thermal anomalies that cool over geological time.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`evaluateImpactRelief`); `@simulation/src/sphere/fn/SphereQuery.cpp`.

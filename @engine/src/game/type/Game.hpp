@@ -265,6 +265,7 @@ struct Game {
     double seismicRockfallClock{-1e9};
     std::unordered_set<uint64_t> emittedImpactBooms;
     std::unordered_set<uint64_t> emittedOceanImpacts;
+    std::unordered_set<uint64_t> excavatedImpactStrikes;
     bool lastOnGround{true};
     double lastVelY{0.0};
 };

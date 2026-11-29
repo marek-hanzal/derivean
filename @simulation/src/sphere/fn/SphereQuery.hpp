@@ -39,6 +39,7 @@ struct SphereTerrainColumn {
     double primordialSilicaMassFraction{};
     double primordialMeltFraction{};
     double primordialCrustM{};
+    double impactHeatK{};        // K residual surface heating from cooling impact melt sheet (Carslaw & Jaeger 1959)
 };
 
 // Applies contact alteration to the original floor material, including an edited substrate.

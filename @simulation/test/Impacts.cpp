@@ -1,7 +1,11 @@
 #include "sphere/fn/Impacts.hpp"
+#include "sphere/fn/ImpactTransport.hpp"
+#include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
+#include "astronomy/fn/DeepTime.hpp"
+#include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 
@@ -9,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <numbers>
 
 using namespace derivean::sim;
 
@@ -203,9 +208,152 @@ void testImpacts() {
     require(lhb.craters.size() > planet.craters.size(),
             "Late Heavy Bombardment epoch (0.7 Gyr) preserves significantly more craters than weathered 4.6 Gyr planet");
 
+    // 7. Oblique impact angle physics: ellipticity (theta < 15 deg), uprange gouge, butterfly ejecta & Poncelet stopping.
+    const CraterScaling obliqueIron = computeImpactScaling(8.0, 3.0, 10.0, ImpactorKind::Iron);
+    const CraterScaling steepIron = computeImpactScaling(8.0, 3.0, 60.0, ImpactorKind::Iron);
+    require(!obliqueIron.airburst && obliqueIron.ellipticity > 1.35 && steepIron.ellipticity == 1.0,
+            "shallow oblique impact (< 15 deg) elongates elliptically while steep 60 deg impact stays circular");
+    require(obliqueIron.gougeLengthM > 0.0 && obliqueIron.penetrationDepthM > 0.0
+                && obliqueIron.survivingMassKg > 0.5 * obliqueIron.impactorMassKg,
+            "low-velocity oblique iron impactor carves a gouge and arrests most of its unvaporized mass");
+    require(chicxulub.survivingMassKg < 0.02 * chicxulub.impactorMassKg && chicxulub.ejectaDustKg > 1.0e13,
+            "hypervelocity Chicxulub strike vaporizes/melts impactor and injects > 1e13 kg fine ejecta dust");
+
+    // Verify butterfly ejecta (crossrange & downrange > uprange forbidden zone) and Carslaw-Jaeger melt cooling.
+    ImpactCrater obCrater{};
+    obCrater.id = 0x0B11C001ULL;
+    obCrater.unitDir = {0.0, 0.0, 1.0};
+    obCrater.impactDirTangent = {1.0, 0.0, 0.0}; // flying toward +X (downrange = +X, uprange = -X, cross = +/-Y)
+    obCrater.kind = ImpactorKind::Iron;
+    obCrater.formedAtYears = 4.6e9 - 50.0; // freshly formed 50 years ago
+    obCrater.impactAngleDeg = 10.0;
+    obCrater.ellipticity = 1.65;
+    obCrater.radiusM = 5000.0;
+    obCrater.depthM = 700.0;
+    obCrater.rimHeightM = 200.0;
+    obCrater.meltThicknessM = 240.0;
+    obCrater.survivingMassKg = 5.0e7;
+    obCrater.ejectaRadiusM = 20000.0;
+    obCrater.cosReach = std::cos(obCrater.ejectaRadiusM / PlanetRadius);
+    obCrater.freshness = 1.0;
+
+    auto dirXY = [](double dxM, double dyM) {
+        const double r = std::hypot(dxM, dyM);
+        const double ang = r / PlanetRadius;
+        return r > 1e-9 ? Vec3{(dxM / r) * std::sin(ang), (dyM / r) * std::sin(ang), std::cos(ang)} : Vec3{0.0, 0.0, 1.0};
+    };
+    const ImpactRelief ejDown = evaluateImpactRelief({obCrater}, dirXY(+9000.0, 0.0), 0.0, 42, 4.6e9);
+    const ImpactRelief ejSide = evaluateImpactRelief({obCrater}, dirXY(0.0, +7000.0), 0.0, 42, 4.6e9);
+    const ImpactRelief ejUp   = evaluateImpactRelief({obCrater}, dirXY(-9000.0, 0.0), 0.0, 42, 4.6e9);
+    require(ejDown.ejecta > ejUp.ejecta * 1.4 && ejSide.ejecta > ejUp.ejecta * 1.3,
+            "oblique crater produces downrange & crossrange butterfly ejecta over uprange forbidden zone");
+
+    // Verify strict C^0 continuity across oblique crater rim (rhoEff == 1.0), uprange gouge (xPar == 0),
+    // and crossrange elliptical outer flank (rho in [2.6, 3.6]): zero vertical cliffs anywhere.
+    {
+        const double aSemi = obCrater.radiusM * std::sqrt(obCrater.ellipticity);
+        const double bSemi = obCrater.radiusM / std::sqrt(obCrater.ellipticity);
+        // Sweep across uprange (-X), downrange (+X), and crossrange (+Y) rims in 5 m steps (max jump << 15 m).
+        double maxRimStep = 0.0;
+        for (int dir = 0; dir < 3; ++dir) {
+            const double axisLen = (dir < 2) ? aSemi : bSemi;
+            const double sign = (dir == 0) ? -1.0 : 1.0;
+            double prev = evaluateImpactRelief({obCrater}, dirXY(dir < 2 ? sign * (axisLen * 0.80) : 0.0,
+                                                                 dir == 2 ? (axisLen * 0.80) : 0.0), 0.0, 42, 4.6e9).offset;
+            for (int k = 1; k <= 60; ++k) {
+                const double s = axisLen * (0.80 + 0.40 * (double(k) / 60.0));
+                const double cur = evaluateImpactRelief({obCrater}, dirXY(dir < 2 ? sign * s : 0.0,
+                                                                          dir == 2 ? s : 0.0), 0.0, 42, 4.6e9).offset;
+                maxRimStep = std::max(maxRimStep, std::abs(cur - prev));
+                prev = cur;
+            }
+        }
+        // Sweep crossrange outer flank through rho in [2.6, 3.6] to ensure zero cliff at cull boundary.
+        double maxFlankStep = 0.0;
+        double prevFlank = evaluateImpactRelief({obCrater}, dirXY(0.0, bSemi * 2.6), 0.0, 42, 4.6e9).offset;
+        for (int k = 1; k <= 40; ++k) {
+            const double s = bSemi * (2.6 + 1.0 * (double(k) / 40.0));
+            const double cur = evaluateImpactRelief({obCrater}, dirXY(0.0, s), 0.0, 42, 4.6e9).offset;
+            maxFlankStep = std::max(maxFlankStep, std::abs(cur - prevFlank));
+            prevFlank = cur;
+        }
+        // Sweep across xPar = 0 inside uprange gouge region (y = 0, x from -100 m to +100 m around crossrange rim).
+        const double gMinus = evaluateImpactRelief({obCrater}, dirXY(-5.0, bSemi * 1.05), 0.0, 42, 4.6e9).offset;
+        const double gPlus  = evaluateImpactRelief({obCrater}, dirXY(+5.0, bSemi * 1.05), 0.0, 42, 4.6e9).offset;
+        require(maxRimStep < 25.0 && maxFlankStep < 2.0 && std::abs(gPlus - gMinus) < 1.0,
+                "oblique elliptical crater relief is C^0-continuous across rim, crossrange flank cull, and xPar=0 gouge");
+    }
+
+    // Verify exact Poncelet (1839) / Allen et al. (1957) stopping depth without any factor-of-2 error:
+    // d = (m / (C_d rho_t A)) * ln(1 + C_d rho_t v^2 / (2 R_t)) at sub-hypervelocity v = 1 km/s.
+    {
+        const CraterScaling slowIron = computeImpactScaling(2.0, 1.0, 90.0, ImpactorKind::Iron, 0.0, 2700.0, 9.81);
+        const double area = std::numbers::pi * 1.0 * 1.0;
+        const double exactPoncelet = (slowIron.impactorMassKg / (2700.0 * area))
+                                   * std::log(1.0 + (2700.0 * 1000.0 * 1000.0) / (2.0 * 5.0e7));
+        require(std::abs(slowIron.penetrationDepthM - exactPoncelet) < 1e-6,
+                "Poncelet stopping depth matches exact analytical integral without factor-of-2 error");
+    }
+
+    const ImpactRelief hotFloor  = evaluateImpactRelief({obCrater}, dirXY(+1500.0, 0.0), 0.0, 42, 4.6e9);
+    const ImpactRelief coldFloor = evaluateImpactRelief({obCrater}, dirXY(+1500.0, 0.0), 0.0, 42, 4.6e9 + 50.0e6);
+    require(hotFloor.residualHeatK > 50.0 && coldFloor.residualHeatK < 1.0 && hotFloor.meteoriteCore > 0.1
+                && hotFloor.meteoriteCoreKind == ImpactorKind::Iron,
+            "fresh melt sheet radiates Carslaw-Jaeger residual heat that cools over Myr, and downrange floor exposes arrested core");
+
+    // 8. Fireball thermal pulse, horizon occlusion, downwind dust advection, and Beer-Lambert radiative cooling.
+    ImpactEvent dustStrike{};
+    dustStrike.id = 0xD0570001ULL;
+    dustStrike.unitDir = {0.0, 0.0, 1.0};
+    dustStrike.entryDir = {0.0, 0.7071, 0.7071};
+    dustStrike.startSeconds = 2000.0;
+    dustStrike.durationSec = 3600.0;
+    dustStrike.energyJoules = 1.0e18; // ~240 Mt
+    dustStrike.tntKilotons = 239000.0;
+    dustStrike.airburstAltM = 0.0;
+    dustStrike.craterDiameterM = 4500.0;
+    dustStrike.fireballRadiusM = 0.002 * std::cbrt(dustStrike.energyJoules);
+    dustStrike.peakThermalJ = 3.0e-3 * dustStrike.energyJoules;
+    dustStrike.ejectaDustKg = 5.0e11;
+
+    const ImpactLocalEffect nearTh = impactEffectAt({dustStrike}, dirXY(12000.0, 0.0), 2004.0, {0.0, 0.0, 0.0});
+    const ImpactLocalEffect farTh  = impactEffectAt({dustStrike}, dirXY(700000.0, 0.0), 2004.0, {0.0, 0.0, 0.0});
+    require(nearTh.thermalFluxWm2 > 100.0 && nearTh.thermalTempRiseK > 0.1 && farTh.thermalFluxWm2 == 0.0,
+            "fireball heats nearby observers while Earth curvature occludes distant observers beyond horizon");
+
+    // Observer at +12 km East vs -12 km West on equator under 20 m/s eastward ECEF wind ({0, +20, 0}) at t = +600 s.
+    const Vec3 eqCenter{1.0, 0.0, 0.0};
+    const double dAng = 12000.0 / PlanetRadius;
+    const Vec3 eqEast = {std::cos(dAng), std::sin(dAng), 0.0};
+    const Vec3 eqWest = {std::cos(dAng), -std::sin(dAng), 0.0};
+    dustStrike.unitDir = eqCenter;
+    dustStrike.ejectaDustKg = 5.0e8;
+    const ImpactLocalEffect downWind = impactEffectAt({dustStrike}, eqEast, 2600.0, {0.0, 20.0, 0.0});
+    const ImpactLocalEffect upWind   = impactEffectAt({dustStrike}, eqWest, 2600.0, {0.0, 20.0, 0.0});
+    require(downWind.dustPlumeKgM3 > 1e-6 && downWind.dustPlumeKgM3 > upWind.dustPlumeKgM3 * 10.0,
+            "impact ejecta dust puff advects downwind with local ECEF wind vector");
+
+    // Global T16 SpectralAir ejecta dust injection cools sunlit impact column via Beer-Lambert attenuation.
+    SpectralAir cleanAir = makeSpectralAir(planet, 16);
+    SpectralAir dustyAir = cleanAir;
+    dustStrike.ejectaDustKg = 5.0e14; // Chicxulub-scale aerosol cloud
+    const Instant noon{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = planet.time};
+    // Place strike right on the sunlit subsolar point so Beer-Lambert shortwave dimming cools strongly.
+    const Vec3 sunDir = normalized(skyAt(noon).sun);
+    dustStrike.unitDir = sunDir;
+    injectImpactEjectaDust(dustyAir, planet, {dustStrike}, 7200.0);
+    stepSpectralAir(cleanAir, planet, noon, 7200.0);
+    stepSpectralAir(dustyAir, planet, noon, 7200.0);
+    const AirSample cleanS = sampleSpectralAir(cleanAir, sunDir, 0.0);
+    const AirSample dustyS = sampleSpectralAir(dustyAir, sunDir, 0.0);
+    require(dustyS.dust > cleanS.dust * 50.0 && dustyS.temperature < cleanS.temperature - 0.15,
+            "global impact ejecta dust injection increases atmospheric dust and radiatively cools sunlit air");
+
     std::cout << "PASS [Impacts] chelyabinsk=" << chelyabinsk.airburstAltM * 0.001
               << "km barringerD=" << barringer.finalDiameterM
               << "m chicxulubD=" << chicxulub.finalDiameterM * 0.001
-              << "km craters(4.6Ga)=" << planet.craters.size()
+              << "km obliqueEll=" << obliqueIron.ellipticity
+              << " impactCoolK=" << (dustyS.temperature - cleanS.temperature)
+              << " craters(4.6Ga)=" << planet.craters.size()
               << " craters(0.7Ga)=" << lhb.craters.size() << "\n";
 }

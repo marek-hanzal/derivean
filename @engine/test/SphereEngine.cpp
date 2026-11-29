@@ -1,5 +1,6 @@
-// Shared spherical engine fixtures exercise boot, streaming, terrain, water and frame reanchoring (~860 lines).
+// Shared spherical engine fixtures exercise boot, streaming, terrain, water and frame reanchoring (~940 lines).
 #include "game/fn/GameWater.hpp"
+#include "game/fn/ImpactExcavation.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/Tsunami.hpp"
@@ -66,6 +67,86 @@ void testSphereBootAndStreaming() {
 
     const Inspection info = inspect(game, 0.0, 0.0);
     expect(info.size() >= 18, "Sphere inspect must report geology, thermal, and spectral weather fields");
+
+    // Real-time local oblique iron meteorite strike on loaded dry land carves directional gouge/cavity,
+    // piles asymmetric rim, launches wind-drifted ballistic ejecta grains & Jolt boulders, and arrests iron core.
+    {
+        const Position feet = game.physics.feet();
+        const Position strikeBase = {feet[0] + 6.0, feet[1], feet[2] + 6.0};
+        sim::ImpactEvent ironStrike{};
+        ironStrike.id = 0x120A0001ULL;
+        ironStrike.unitDir = game.anchor.up;
+        ironStrike.entryDir = sim::normalized(game.anchor.up * 0.21 - game.anchor.east * 0.978); // shallow ~12 deg
+        ironStrike.startSeconds = game.nature.sphere.instant.seconds;
+        ironStrike.durationSec = 1800.0;
+        ironStrike.kind = sim::ImpactorKind::Iron;
+        ironStrike.diameterM = 1.6;
+        ironStrike.angleDeg = 12.0;
+        ironStrike.surfaceVelocityMs = 2400.0;
+        ironStrike.impactorMassKg = 16000.0;
+        ironStrike.energyJoules = 4.6e10;
+        ironStrike.craterDiameterM = 4.2;
+        ironStrike.ellipticity = 1.6;
+        ironStrike.penetrationDepthM = 1.8;
+        ironStrike.gougeLengthM = 2.6;
+        ironStrike.survivingMassKg = 12000.0;
+        Frame strikeFrame{};
+        strikeFrame.eye = game.physics.eye();
+        const size_t bodiesBefore = game.bodies.size();
+        const size_t grainsBefore = game.sand.grains.size();
+        const LocalImpactOutcome ironRes = applyLocalImpactStrike(game, strikeFrame, ironStrike, strikeBase);
+        expect(ironRes.struck && ironRes.excavatedVoxels > 25 && ironRes.rimVoxels > 0
+               && ironRes.ejectaGrains >= 16 && ironRes.ejectaBoulders >= 2 && ironRes.meteoriteVoxels > 0,
+               "oblique low-velocity iron strike carves voxels, piles rim, launches ballistic grains/boulders, and arrests meteorite core");
+        expect(game.bodies.size() >= bodiesBefore + size_t(ironRes.ejectaBoulders)
+               && game.sand.grains.size() >= grainsBefore + size_t(ironRes.ejectaGrains),
+               "impact ejecta spawns live Jolt debris bodies and airborne granular sand particles");
+        // Verify airborne ejecta grain drifts downwind under strong horizontal wind in stepSand.
+        {
+            SandState windSand{};
+            const Position grainStart{feet[0], feet[1] + 4.0, feet[2]};
+            launchSandGrain(windSand, grainStart, {0.0, 6.0, 0.0}, Material::Sand);
+            std::vector<Cell> dummyLanded;
+            for (int st = 0; st < 20; ++st) {
+                stepSand(windSand, game.world, game.water, 1.0 / 60.0, dummyLanded, nullptr, -1e9, {25.0, 0.0, 0.0});
+            }
+            expect(!windSand.grains.empty() && windSand.grains[0].position[0] > grainStart[0] + 0.35,
+                   "airborne ejecta grain drifts downwind with local wind velocity");
+        }
+        // Hypervelocity strike vaporizes projectile and leaves shock-melted floor veneer instead of intact core.
+        const Position meltBase = {feet[0] - 8.0, feet[1], feet[2] + 6.0};
+        sim::ImpactEvent hyperStrike = ironStrike;
+        hyperStrike.id = 0x120A0002ULL;
+        hyperStrike.angleDeg = 60.0;
+        hyperStrike.ellipticity = 1.0;
+        hyperStrike.surfaceVelocityMs = 15000.0;
+        hyperStrike.survivingMassKg = 0.0;
+        const LocalImpactOutcome hyperRes = applyLocalImpactStrike(game, strikeFrame, hyperStrike, meltBase);
+        expect(hyperRes.struck && hyperRes.meltVoxels > 0 && hyperRes.meteoriteVoxels == 0,
+               "hypervelocity strike leaves shock-melted floor veneer with no intact meteorite core");
+
+        // Zero-excavation safety: strike whose cavity hits loaded Bedrock (surrounded by open rim air)
+        // must NOT place any orphaned rim voxels and must return struck == false.
+        const Position bedrockPos = {feet[0] + 2.0, feet[1], feet[2] - 8.0};
+        const Cell bCell = cellAt(bedrockPos);
+        for (int dy = -12; dy <= 12; ++dy)
+            for (int dz = -10; dz <= 10; ++dz)
+                for (int dx = -10; dx <= 10; ++dx) {
+                    const Cell p{bCell.x + dx, bCell.y + dy, bCell.z + dz};
+                    if (known(game.world, chunkOf(p)) && materialAt(game.world, p) != Material::Air) {
+                        setVoxel(game.world, p, Material::Bedrock);
+                    }
+                }
+        sim::ImpactEvent smallBedrock = ironStrike;
+        smallBedrock.id = 0x120A0003ULL;
+        smallBedrock.angleDeg = 60.0;
+        smallBedrock.ellipticity = 1.0;
+        smallBedrock.craterDiameterM = 1.6;
+        smallBedrock.gougeLengthM = 0.0;
+        const LocalImpactOutcome noExcRes = applyLocalImpactStrike(game, strikeFrame, smallBedrock, bedrockPos);
+        expect(!noExcRes.struck && noExcRes.excavatedVoxels == 0 && noExcRes.rimVoxels == 0,
+               "strike with zero excavated voxels leaves zero orphaned rim edits");
+    }
 
     // Verify floating-origin ENU recentering when teleporting > 98.3 km across the sphere!
     const sim::Vec3 upBefore = game.anchor.up;

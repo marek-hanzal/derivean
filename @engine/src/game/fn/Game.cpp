@@ -1,6 +1,7 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~780 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~792 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
+#include "game/fn/ImpactExcavation.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -8,6 +9,7 @@
 #include "game/type/WorldProjection.hpp"
 #include "game/type/GroundFlows.hpp"
 #include "sphere/fn/GeoEvents.hpp"
+#include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/VolcanicAsh.hpp"
@@ -668,6 +670,8 @@ Frame advance(Game& game, const Command& command) {
                 for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= sim::WeatherStepSeconds; ++done) {
                     const sim::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
                     sim::advanceVolcanicForcing(*airCopy, *planetSnap, geoSites, sub.seconds, sim::WeatherStepSeconds);
+                    const auto stepImp = sim::activeImpactEvents(*planetSnap, sub.seconds);
+                    sim::injectImpactEjectaDust(*airCopy, *planetSnap, stepImp, sim::WeatherStepSeconds);
                     sim::stepSpectralAir(*airCopy, *planetSnap, sub, sim::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
@@ -746,6 +750,10 @@ Frame advance(Game& game, const Command& command) {
             streamColliders(game);
             projectScene(game, frame);
         }
+    }
+    if (command.active && applyPendingImpactStrikes(game, frame)) {
+        streamColliders(game);
+        projectScene(game, frame);
     }
     const Bounds view = particleView(frame.eye);
     const Cell pAnchor = chunkBounds(chunkOf(cellAt(frame.eye))).min;

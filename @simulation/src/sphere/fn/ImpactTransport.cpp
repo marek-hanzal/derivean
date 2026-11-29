@@ -1,0 +1,312 @@
+// Cohesive live bolide scheduling, atmospheric ejecta dust injection, fireball thermal pulse,
+// and wind-advected local dust plume physics (~312 lines):
+// Brown et al. (2002) bolide cadence, Collins et al. (2005) / Glasstone & Dolan (1977) blast & thermal radiation,
+// Toon et al. (1997) ejecta aerosol loading, and Pasquill-Gifford downwind plume advection.
+#include "sphere/fn/ImpactTransport.hpp"
+#include "core/fn/Exact.hpp"
+
+#include "core/fn/Hash.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/Impacts.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::sim {
+namespace {
+
+constexpr double kLiveWindowSec = 4.0 * 3600.0; // 4-hour deterministic live bolide window
+constexpr double kSoundMs = 340.0;
+constexpr double kMaxVisibleKm = 1200.0;
+constexpr double kPlumeSigmaRad = 0.055;        // ~3.1 deg (~350 km) Gaussian aerosol injection radius on T42 grid
+constexpr double kMaxAirDustKgM3 = 5.0e-4;      // matches GeoEvents physical grid-averaged aerosol cap
+constexpr double kDustScaleHeightM = 3000.0;    // matches WeatherSample dust scale height
+
+double unitHash(uint64_t h) {
+    const uint64_t m = scramble(h);
+    return (double(m >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+}
+
+double smooth01(double e0, double e1, double x) {
+    const double t = std::clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+Vec3 randomSphereDir(uint64_t key) {
+    const double z = 2.0 * unitHash(key ^ 0x101ULL) - 1.0;
+    const double phi = 2.0 * std::numbers::pi * unitHash(key ^ 0x202ULL);
+    const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+    return {r * exact::cos(phi), r * exact::sin(phi), z};
+}
+
+Vec3 projectTangent(Vec3 v, Vec3 u) {
+    const Vec3 t = v - u * dot(v, u);
+    const double l = length(t);
+    return l > 1e-12 ? (t * (1.0 / l)) : Vec3{};
+}
+
+} // namespace
+
+std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double calendarSeconds) {
+    std::vector<ImpactEvent> events;
+    if (!planet.grid || !std::isfinite(calendarSeconds) || std::abs(calendarSeconds) > 1.0e15) return events;
+
+    const IcoGrid& grid = *planet.grid;
+    const size_t n = size_t(grid.cells);
+    const double flux = planetaryImpactFlux(planet.time);
+    // Present-day Earth gets frequent bright bolides (Brown et al. 2002); Hadean/LHB gets dramatic bombardment rate.
+    const int slots = std::clamp(int(std::ceil(1.0 + 0.55 * exact::log10(std::max(1.0, flux)))), 1, 4);
+    const double probPerSlot = std::clamp(0.14 + 0.08 * exact::log10(std::max(1.0, flux)), 0.14, 0.55);
+
+    const int64_t baseWin = int64_t(std::floor(calendarSeconds / kLiveWindowSec));
+    for (int64_t w = baseWin - 1; w <= baseWin; ++w) {
+        for (int s = 0; s < slots; ++s) {
+            const uint64_t key = planet.seed
+                               ^ (uint64_t(w) * 0x517cc1b727220a95ULL)
+                               ^ (uint64_t(s) * 0x9e3779b97f4a7c15ULL)
+                               ^ 0x424f4c494445ULL;
+            if (unitHash(key ^ 0x11ULL) >= probPerSlot) continue;
+
+            const double startSec = double(w) * kLiveWindowSec + unitHash(key ^ 0x22ULL) * kLiveWindowSec;
+            // Brown et al. (2002) power law: small Chelyabinsk-class airbursts common, rare Tunguska/Barringer-class on tail.
+            const double uE = std::max(1e-4, unitHash(key ^ 0x33ULL));
+            const double epochBoost = 1.0 + 0.45 * exact::log10(std::max(1.0, flux));
+            const double diamM = std::clamp(1.6 * epochBoost * exact::pow(uE, -0.37), 1.5, 160.0);
+            const double velKmS = 13.5 + 22.0 * unitHash(key ^ 0x44ULL);
+            // Shoemaker (1962) sin^2(theta) uniform -> median 45 deg, ~7% shallow oblique (< 15 deg).
+            const double sinSq = std::clamp(unitHash(key ^ 0x55ULL), 0.015, 1.0);
+            const double angleDeg = exact::asin(std::sqrt(sinSq)) * (180.0 / std::numbers::pi);
+            const double uKind = unitHash(key ^ 0x66ULL);
+            const ImpactorKind kind = uKind < 0.78 ? ImpactorKind::Stony : (uKind < 0.90 ? ImpactorKind::Iron : ImpactorKind::Comet);
+
+            const CraterScaling sc = computeImpactScaling(diamM, velKmS, angleDeg, kind);
+            const double durSec = std::clamp(1800.0 + 900.0 * exact::log10(std::max(1.0, sc.tntKilotons + 1.0)), 1800.0, 5400.0);
+            const double age = calendarSeconds - startSec;
+            if (age < 0.0 || age > durSec) continue;
+
+            const Vec3 dir = randomSphereDir(key ^ 0x77ULL);
+            const Vec3 ref = std::abs(dir.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
+            const Vec3 t1 = normalized(cross(ref, dir));
+            const Vec3 t2 = cross(dir, t1);
+            const double az = 2.0 * std::numbers::pi * unitHash(key ^ 0x88ULL);
+            const Vec3 horizRadiant = t1 * exact::cos(az) + t2 * exact::sin(az);
+            const double thetaRad = angleDeg * (std::numbers::pi / 180.0);
+            // Consistent 3D radiant direction matching `angleDeg` above the local horizon.
+            const Vec3 entry = normalized(dir * exact::sin(thetaRad) + horizRadiant * exact::cos(thetaRad));
+
+            const int32_t cell = locateCell(grid, dir);
+            const bool wet = planet.surfaceWater > 0.0 && planet.oceanWet.size() == n && planet.oceanWet[size_t(cell)] != 0;
+
+            ImpactEvent ev{};
+            ev.id = scramble(key);
+            ev.unitDir = dir;
+            ev.entryDir = entry;
+            ev.startSeconds = startSec;
+            ev.durationSec = durSec;
+            ev.kind = kind;
+            ev.diameterM = diamM;
+            ev.velocityKmS = velKmS;
+            ev.angleDeg = angleDeg;
+            ev.surfaceVelocityMs = sc.surfaceVelocityMs;
+            ev.impactorMassKg = sc.impactorMassKg;
+            ev.energyJoules = sc.energyJoules;
+            ev.tntKilotons = sc.tntKilotons;
+            ev.airburstAltM = sc.airburst ? sc.airburstAltM : 0.0;
+            ev.craterDiameterM = sc.airburst ? 0.0 : sc.finalDiameterM;
+            ev.ellipticity = sc.ellipticity;
+            ev.penetrationDepthM = sc.penetrationDepthM;
+            ev.gougeLengthM = sc.gougeLengthM;
+            ev.survivingMassKg = sc.survivingMassKg;
+            ev.ejectaDustKg = sc.ejectaDustKg;
+            ev.fireballRadiusM = sc.fireballRadiusM;
+            ev.peakThermalJ = sc.peakThermalJ;
+            ev.overOcean = wet;
+            events.push_back(ev);
+        }
+    }
+    return events;
+}
+
+void injectImpactEjectaDust(SpectralAir& air, const SpherePlanet& planet,
+                            const std::vector<ImpactEvent>& events, double dt) {
+    if (events.empty() || !(dt > 0.0) || !std::isfinite(dt) || air.dust.empty()) return;
+    (void)planet;
+    const SpectralBasis& b = air.basis;
+    const int nLat = b.nLat, nLon = b.nLon;
+    if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
+        || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
+
+    const double invTwoSigmaSq = 1.0 / (2.0 * kPlumeSigmaRad * kPlumeSigmaRad);
+    const double cosCutoff = exact::cos(kPlumeSigmaRad * 3.5);
+    const double plumeAreaM2 = 2.0 * std::numbers::pi * (kPlumeSigmaRad * PlanetRadius) * (kPlumeSigmaRad * PlanetRadius);
+    const double plumeVolM3 = plumeAreaM2 * kDustScaleHeightM;
+
+    for (const ImpactEvent& ev : events) {
+        if (ev.ejectaDustKg <= 1.0e3) continue;
+        // Ocean impacts trap most silicate rock dust in steam/water; still loft vaporized projectile aerosol.
+        const double dustMassKg = ev.overOcean ? (0.15 * ev.ejectaDustKg) : ev.ejectaDustKg;
+        // Inject across the event's active plume window so step-size changes conserve total injected aerosol mass.
+        const double releaseSec = std::max(1800.0, ev.durationSec);
+        const double peakRateKgM3S = (dustMassKg / plumeVolM3) / releaseSec;
+        if (peakRateKgM3S <= 1.0e-14) continue;
+
+        // Shift source slightly downrange along oblique entry trajectory.
+        const Vec3 downrange = projectTangent(ev.entryDir * -1.0, ev.unitDir);
+        const double shiftRad = (ev.angleDeg < 30.0 && length(downrange) > 0.5) ? (0.015 * smooth01(30.0, 8.0, ev.angleDeg)) : 0.0;
+        const Vec3 center = shiftRad > 0.0 ? normalized(ev.unitDir + downrange * shiftRad) : ev.unitDir;
+        const double centerZ = center.z;
+
+        for (int j = 0; j < nLat; ++j) {
+            const double sinL = b.mu[size_t(j)];
+            if (std::abs(sinL - centerZ) > 0.35) continue;
+            const double cosL = b.cosLat[size_t(j)];
+            for (int i = 0; i < nLon; ++i) {
+                const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
+                const double cosAng = cosL * exact::cos(lon) * center.x
+                                    + cosL * exact::sin(lon) * center.y
+                                    + sinL * centerZ;
+                if (cosAng < cosCutoff) continue;
+                const double ang = exact::acos(std::clamp(cosAng, -1.0, 1.0));
+                const double w = exact::exp(-(ang * ang) * invTwoSigmaSq);
+                const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
+                air.dust[idx] = std::min(kMaxAirDustKgM3, air.dust[idx] + peakRateKgM3S * w * dt);
+            }
+        }
+    }
+}
+
+ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, Vec3 observerUnitDir,
+                                 double calendarSeconds, Vec3 localWindEcef) {
+    ImpactLocalEffect out{};
+    if (events.empty() || !std::isfinite(calendarSeconds)) return out;
+    const Vec3 u = normalized(observerUnitDir);
+
+    // Local geographic East / North tangent basis at observer; project ECEF wind directly so drift stays
+    // invariant across polar parallel-transport anchor rotations.
+    Vec3 obsEast = projectTangent({-u.y, u.x, 0.0}, u);
+    if (length(obsEast) < 0.5) obsEast = {1.0, 0.0, 0.0};
+    const Vec3 obsNorth = normalized(cross(u, obsEast));
+    const Vec3 windTan = (std::isfinite(localWindEcef.x) && std::isfinite(localWindEcef.y) && std::isfinite(localWindEcef.z))
+        ? (localWindEcef - u * dot(localWindEcef, u))
+        : Vec3{};
+    const double windE = dot(windTan, obsEast);
+    const double windN = dot(windTan, obsNorth);
+    const double windSpd = std::sqrt(windE * windE + windN * windN);
+
+    for (const ImpactEvent& ev : events) {
+        const double cd = std::clamp(dot(u, ev.unitDir), -1.0, 1.0);
+        const double ang = exact::acos(cd);
+        const double groundDistM = ang * PlanetRadius;
+        const double distKm = groundDistM * 0.001;
+        if (distKm < out.nearestKm) {
+            out.nearestKm = distKm;
+            out.nearestKt = ev.tntKilotons;
+        }
+        if (distKm > kMaxVisibleKm) continue;
+
+        const double slantM = std::sqrt(groundDistM * groundDistM + ev.airburstAltM * ev.airburstAltM);
+        const double tau = calendarSeconds - ev.startSeconds;
+        if (tau < 0.0 || tau > ev.durationSec) continue;
+
+        // 1. Optical bolide / airburst flash (blinding Chelyabinsk-style pulse over first ~8 s).
+        if (tau <= 8.0) {
+            const double attack = smooth01(0.0, 0.35, tau);
+            const double decay = exact::exp(-tau / 1.85);
+            const double yieldScale = std::clamp(0.28 + 0.24 * exact::log10(std::max(1.0, ev.tntKilotons * 10.0)), 0.15, 1.25);
+            const double distFade = 1.0 / (1.0 + exact::pow(slantM / 85000.0, 1.6));
+            const double flash = std::clamp(attack * decay * yieldScale * distFade, 0.0, 1.0);
+            if (flash > out.flashIntensity) {
+                out.flashIntensity = flash;
+                const Vec3 burstPos = ev.unitDir * (PlanetRadius + ev.airburstAltM);
+                const Vec3 obsPos = u * PlanetRadius;
+                const Vec3 delta = burstPos - obsPos;
+                out.flashDirEcef = length(delta) >= 1.0 ? normalized(delta) : u;
+            }
+        }
+
+        // 2. Collins et al. (2005) sec. 5 fireball thermal radiation pulse & cooling impact-site heat anomaly.
+        const double rf = std::max(5.0, ev.fireballRadiusM > 0.0 ? ev.fireballRadiusM : 0.002 * exact::cbrt(std::max(1.0, ev.energyJoules)));
+        const double peakThJ = ev.peakThermalJ > 0.0 ? ev.peakThermalJ : (3.0e-3 * ev.energyJoules);
+        // Exact tangent-plane height of fireball top above Earth's curvature horizon (Collins et al. 2005 eq. 36).
+        const double hAboveHorizon = ev.airburstAltM * cd + rf - PlanetRadius * (1.0 - cd);
+        if (hAboveHorizon > 0.0 && peakThJ > 1.0) {
+            // Normalize by full visible fireball height at zero range (rf for surface hemisphere, 2*rf aloft).
+            const double visibleDenom = std::min(2.0 * rf, ev.airburstAltM + rf);
+            const double visibleFrac = std::clamp(hAboveHorizon / std::max(1.0, visibleDenom), 0.0, 1.0);
+            const double atmoTrans = exact::exp(-slantM / 180000.0);
+            const double effR = std::max(rf, slantM);
+            const double fluence = (peakThJ / (2.0 * std::numbers::pi * effR * effR)) * visibleFrac * atmoTrans;
+            // Fireball radiative duration scales with R_f (Collins et al. 2005 eq. 35, ~2..45 s).
+            const double tRad = std::clamp(rf / 25.0, 2.0, 45.0);
+            const double tailFade = 1.0 - smooth01(3.2 * tRad, 4.5 * tRad, tau);
+            if (tailFade > 0.0) {
+                const double thEnv = smooth01(0.0, 0.25 * tRad, tau) * exact::exp(-tau / tRad) * tailFade;
+                const double instFlux = (fluence / tRad) * thEnv;
+                out.thermalFluxWm2 = std::max(out.thermalFluxWm2, instFlux);
+                out.thermalFluenceJm2 = std::max(out.thermalFluenceJm2, fluence * tailFade);
+                // Short-term air boundary-layer heating from absorbed thermal flux.
+                out.thermalTempRiseK = std::max(out.thermalTempRiseK, std::clamp(instFlux / 1400.0, 0.0, 120.0));
+            }
+        }
+        // Cooling residual surface heat near a fresh ground strike crater (decays over minutes/hours as crust forms).
+        if (ev.airburstAltM <= 0.0 && ev.craterDiameterM > 0.0) {
+            const double rHeat = std::max(30.0, 1.6 * ev.craterDiameterM);
+            if (groundDistM < 3.0 * rHeat) {
+                const double spatial = exact::exp(-(groundDistM / rHeat) * (groundDistM / rHeat));
+                const double coolTime = std::clamp(600.0 + 4.0 * ev.craterDiameterM, 600.0, 7200.0);
+                const double dT = 240.0 * spatial * exact::exp(-tau / coolTime);
+                out.thermalTempRiseK = std::max(out.thermalTempRiseK, dT);
+            }
+        }
+
+        // 3. Real-time downwind advected impact dust plume (Pasquill-Gifford Gaussian puff carried by local wind).
+        if (ev.ejectaDustKg > 1.0e3 && tau > 0.0) {
+            // ~5% of fine ejecta stays in the surface boundary-layer puff; the rest lofts into global SpectralAir.
+            const double dustMass = 0.05 * (ev.overOcean ? (0.15 * ev.ejectaDustKg) : ev.ejectaDustKg);
+            // Displacement from impact site to observer in observer's ENU tangent plane.
+            const Vec3 fromImpact = projectTangent(u - ev.unitDir * cd, u) * groundDistM;
+            const double dxE = dot(fromImpact, obsEast);
+            const double dyN = dot(fromImpact, obsNorth);
+            // Puff centroid advects downwind at local wind speed (capped at 40 m/s synoptic speed).
+            const double advScale = windSpd > 40.0 ? (40.0 / windSpd) : 1.0;
+            const double advE = windE * advScale * tau;
+            const double advN = windN * advScale * tau;
+            const double relE = dxE - advE;
+            const double relN = dyN - advN;
+            const double puffDistSq = relE * relE + relN * relN;
+            // Pasquill-Gifford neutral dispersion: lateral spread ~0.09 * downwind travel + initial crater cloud.
+            const double sigmaH = std::clamp(std::max(120.0, ev.craterDiameterM * 0.85) + (1.5 + 0.09 * windSpd) * tau, 120.0, 220000.0);
+            if (puffDistSq < 16.0 * sigmaH * sigmaH) {
+                const double sigmaZ = std::clamp(200.0 + 0.06 * sigmaH, 200.0, kDustScaleHeightM);
+                const double vol = 2.0 * std::numbers::pi * sigmaH * sigmaH * sigmaZ;
+                const double settle = exact::exp(-tau / (6.0 * 3600.0));
+                const double conc = (dustMass / vol) * exact::exp(-0.5 * puffDistSq / (sigmaH * sigmaH)) * settle;
+                out.dustPlumeKgM3 = std::min(kMaxAirDustKgM3, out.dustPlumeKgM3 + conc);
+            }
+        }
+
+        // 4. Acoustic shockwave / airblast arrival at sound speed (Glasstone & Dolan 1977 / Collins et al. 2005).
+        const double arrivalSec = slantM / kSoundMs;
+        const double blastTau = tau - arrivalSec;
+        if (blastTau >= 0.0 && blastTau <= 18.0 && slantM < 600000.0) {
+            const double rScaled = std::max(50.0, slantM) / exact::cbrt(std::max(0.01, ev.tntKilotons));
+            const double rx = 290.0;
+            const double peakPa = std::clamp(75000.0 * (rx / (4.0 * rScaled)) * (1.0 + 3.0 * exact::pow(rx / rScaled, 1.3)), 0.0, 2.0e5);
+            const double env = smooth01(0.0, 0.18, blastTau) * exact::exp(-blastTau / 3.2);
+            const double curPa = peakPa * env;
+            if (curPa > out.blastOverpressurePa) {
+                out.blastOverpressurePa = curPa;
+                out.shakeIntensity = std::clamp(std::sqrt(std::max(0.0, curPa - 40.0) / 8000.0), 0.0, 1.0);
+                if (curPa >= 150.0 && blastTau <= 1.2) {
+                    out.boomEventId = ev.id;
+                    out.boomPeakPa = peakPa;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace derivean::sim
