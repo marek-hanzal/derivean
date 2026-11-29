@@ -31,10 +31,8 @@ constexpr double MatureSalinity = 35.0;              // kg/m³
 constexpr double SalinityTime = 1.5e9;               // yr
 
 void publishHydrology(SpherePlanet& planet) {
-    // The full-stock marine mask is an upper envelope. Reserving inland freshwater can only
-    // remove marine cells, so published inland bodies cannot overlap with the published ocean.
     erodeSphereSurface(planet, 0.0);
-    if (planet.freshwaterVolume > 0.0) solveSphereSeaLevel(planet, planet.freshwaterVolume);
+    solveSphereSeaLevel(planet);
 }
 
 void runFluvialErosion(SpherePlanet& planet) {

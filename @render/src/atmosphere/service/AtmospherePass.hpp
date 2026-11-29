@@ -10,8 +10,22 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace derivean::render {
+
+// Lightweight CPU copy of the active 32x32 cloud field for rainbow sun-pierce, rain-curtain distance,
+// and vertical precipitation ceiling queries (DREV-021, DREV-027).
+struct CloudFieldCache {
+    int size{};
+    double cell{12000.0};
+    double originX{}, originZ{};
+    std::vector<float> b0Cover, b0Base, b0Depth;
+    std::vector<float> b1Cover, b1Depth;
+    std::vector<float> b2Cover, b2Depth;
+    std::vector<float> rain;
+};
 
 // Owns 1:1 3D volumetric cloud raymarching, temporal reprojection, 2-cascade ground cloud shadow maps,
 // shared half-res linear depth extraction, wispy valley fog & rainbows, and 3D precipitation streaks.
@@ -72,8 +86,11 @@ private:
     SDL_GPUGraphicsPipeline* precipPipeline_{};
 
     std::array<ShadowCascadeState, CloudShadowCascadeCount> shadowCascades_{};
+    CloudFieldCache cache_{};
     glm::mat4 pastClip_{1.0f};
     std::array<double, 3> lastEyeWorld_{0.0, 0.0, 0.0};
+    uint32_t lastFullW_{0};
+    uint32_t lastFullH_{0};
     uint32_t lastHalfW_{0};
     uint32_t lastHalfH_{0};
     int historyIdx_{0};

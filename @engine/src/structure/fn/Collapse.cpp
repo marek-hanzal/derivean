@@ -159,7 +159,20 @@ CollapseResult resolve(VoxelWorld& world, std::vector<Cell>& changed, std::vecto
         } else if (region.witness.support == Support::Fixed) {
             retained.insert(region.cells.begin(), region.cells.end());
         } else {
-            if (!leaves) {
+            if (leaves) {
+                // A cut can first detach the leaf bearing without directly touching
+                // its rigid load. Retry that load after the leaves are removed.
+                for (Cell point : region.cells)
+                    for (Cell direction : Neighbors) {
+                        const Cell next = point + direction;
+                        if (!knownAt(world, next)) continue;
+                        const Material neighbor = materialAt(world, next);
+                        if (neighbor != Material::Leaf && structural(neighbor)) {
+                            retained.erase(next);
+                            seeds.push_back(next);
+                        }
+                    }
+            } else {
                 breakLeaves(world, region.cells, changed, seeds, retained, result);
                 for (Cell point : region.cells)
                     for (Cell direction : Neighbors) {

@@ -5,7 +5,9 @@
 namespace derivean {
 namespace {
 
-void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImpact) {
+void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImpact,
+                 std::optional<Pose> explicitPose = std::nullopt,
+                 Position linearVel = {}, Position angularVel = {}) {
     const Bounds bounds = piece.voxels.bounds;
     Voxels halo(bounds.padded(1));
     Material dominant = Material::Basalt;
@@ -16,8 +18,13 @@ void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece, bool emitImp
                 halo[{x, y, z}] = m;
                 if (m != Material::Air) dominant = m;
             }
-    const auto body = game.physics.addDebris(piece);
-    game.bodies.push_back({body, piece.mass, false, 1e30, false, piece});
+    const auto body = explicitPose
+        ? game.physics.addDebris(piece, *explicitPose, linearVel, angularVel)
+        : game.physics.addDebris(piece);
+    const auto [initLo, initHi] = game.physics.extent(body);
+    const Pose initPose = game.physics.pose(body);
+    game.bodies.push_back({body, piece.mass, false, piece, initPose, initLo, initHi,
+                           game.physics.localCenterOfMass(body)});
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
     if (emitImpact) {
         const Position pos{
@@ -102,6 +109,11 @@ void place(Game& game, Frame& frame, Cell point) {
 void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece) {
     // Re-anchoring existing resting debris across a floating-origin recenter is not a new collapse impact.
     spawnDebris(game, frame, piece, false);
+}
+
+void spawnDebrisPiece(Game& game, Frame& frame, const VoxelPiece& piece,
+                      Pose pose, Position linearVel, Position angularVel) {
+    spawnDebris(game, frame, piece, false, pose, linearVel, angularVel);
 }
 
 void retryTerrainSupport(Game& game, Frame& frame) {

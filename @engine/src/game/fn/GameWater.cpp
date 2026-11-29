@@ -76,7 +76,11 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     sim::pruneWaveImpulses(game.waveImpulses, game.clock);
     const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
     const double seaScale = hasOcean ? 1.0 : 0.0;
-    const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefGround, seaScale, sample.seaLevelPressure, tideMean);
+    // Evaluate astronomical tide at the sea-surface radius matching `tideMoments.radius` (zero volume bias; DREV-041).
+    const sim::Vec3 ecefSea = hasOcean
+        ? sim::normalized(ecefGround) * (sim::PlanetRadius + sample.seaLevel)
+        : ecefGround;
+    const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefSea, seaScale, sample.seaLevelPressure, tideMean);
     const double calendarTime = sw.instant.seconds;
     const double moved = std::hypot(eye[0] - game.waterFlowOrigin[0], eye[2] - game.waterFlowOrigin[2]);
     const bool changedAnchor = game.waterFlowEpoch != game.anchorEpoch;
@@ -110,7 +114,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         game.waveForcingTide = tide.tideHeight;
     }
 
-    auto next = sim::computeWaveField(sw.sky, ecefGround, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
+    auto next = sim::computeWaveField(sw.sky, ecefSea, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
         seaScale, sample.seaLevelPressure, liquidRainMmH, chem, tideMean, game.waveForcing);
     if (game.waveAnchor && sim::dot(game.waveAnchor->up, game.anchor.up) > 0.99985) {
         const sim::Vec3 prev = sim::ecefToLocal(*game.waveAnchor, ecefGround);

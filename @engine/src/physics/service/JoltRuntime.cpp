@@ -75,15 +75,29 @@ JPH::BodyID JoltRuntime::addTerrain(const TerrainShape& shape, Cell origin) {
 }
 
 JPH::BodyID JoltRuntime::addDebris(const VoxelPiece& piece) {
+    return addDebris(piece, {asPosition(meters(piece.voxels.bounds.min)), {0.0f, 0.0f, 0.0f, 1.0f}}, {}, {});
+}
+
+JPH::BodyID JoltRuntime::addDebris(const VoxelPiece& piece, Pose pose, Position linearVel, Position angularVel) {
     const DebrisMass mass = debrisMassProperties(piece.voxels, piece.mass);
     const auto collider = terrainShape(piece.voxels);
     const TerrainShape shape = new JPH::OffsetCenterOfMassShape(collider, mass.center - collider->GetCenterOfMass());
-    JPH::BodyCreationSettings settings(shape, meters(piece.voxels.bounds.min), JPH::Quat::sIdentity(), JPH::EMotionType::Dynamic, MovingLayer);
+    JPH::Quat q(pose.rotation[0], pose.rotation[1], pose.rotation[2], pose.rotation[3]);
+    const float qLen = q.Length();
+    q = qLen > 1e-6f ? (q / qLen) : JPH::Quat::sIdentity();
+    JPH::BodyCreationSettings settings(
+        shape,
+        JPH::RVec3(pose.position[0], pose.position[1], pose.position[2]),
+        q,
+        JPH::EMotionType::Dynamic,
+        MovingLayer);
     settings.mFriction = piece.friction;
     settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
     settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
     settings.mMassPropertiesOverride = mass.properties;
     settings.mMaxLinearVelocity = 45.0f;
+    settings.mLinearVelocity = JPH::Vec3(float(linearVel[0]), float(linearVel[1]), float(linearVel[2]));
+    settings.mAngularVelocity = JPH::Vec3(float(angularVel[0]), float(angularVel[1]), float(angularVel[2]));
     return resources_->addBody(settings, JPH::EActivation::Activate);
 }
 
@@ -120,6 +134,22 @@ Pose JoltRuntime::pose(JPH::BodyID id) const {
     JPH::Quat rotation;
     resources_->system.GetBodyInterfaceNoLock().GetPositionAndRotation(id, position, rotation);
     return {asPosition(position), {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()}};
+}
+
+std::pair<Position, Position> JoltRuntime::bodyVelocity(JPH::BodyID id) const {
+    if (const auto it = resources_->halted.find(id.GetIndexAndSequenceNumber()); it != resources_->halted.end()) {
+        return {asPosition(JPH::RVec3(it->second.first)), asPosition(JPH::RVec3(it->second.second))};
+    }
+    const auto& bodies = resources_->system.GetBodyInterfaceNoLock();
+    return {
+        asPosition(JPH::RVec3(bodies.GetLinearVelocity(id))),
+        asPosition(JPH::RVec3(bodies.GetAngularVelocity(id))),
+    };
+}
+
+Position JoltRuntime::localCenterOfMass(JPH::BodyID id) const {
+    const auto shape = resources_->system.GetBodyInterfaceNoLock().GetShape(id);
+    return asPosition(JPH::RVec3(shape->GetCenterOfMass()));
 }
 
 std::pair<Position, Position> JoltRuntime::extent(JPH::BodyID id) const {

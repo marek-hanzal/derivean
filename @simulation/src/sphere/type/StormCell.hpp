@@ -15,12 +15,16 @@ enum class StormKind : uint8_t {
 // Living Lagrangian mesoscale/synoptic storm vortex steered and powered by the global T42 atmosphere.
 struct StormCell {
     StormKind kind{StormKind::Extratropical};
-    Vec3 center{1.0, 0.0, 0.0}; // Unit ECEF position on S²
+    Vec3 center{1.0, 0.0, 0.0}; // Unit ECEF position on S² at `centerTime`
+    Vec3 steerVel{};            // m/s committed ECEF tangent steering velocity for smooth C0 motion (DREV-017)
+    double centerTime{};        // s atmospheric timestamp of `center`
     double radiusMax{120000.0}; // m, radius of maximum wind (eyewall / core)
     double radiusOuter{900000.0}; // m, outer envelope of spiral bands / fronts
     double maxWind{30.0};       // m/s peak tangential speed at intensity = 1
     double coreDropPa{3500.0};  // Pa central pressure deficit at intensity = 1
-    double intensity{0.5};      // 0..1 current lifecycle strength
+    double intensity{0.5};      // 0..1 current lifecycle strength at `centerTime`
+    double intensityTarget{0.5};// 0..1 committed relaxation target for C0 continuous sub-step decay (DREV-017)
+    double intensityRate{};     // 1/s committed relaxation rate (0 = hold constant for manual test cells)
     double age{};               // s elapsed since genesis
     double lifetime{432000.0};  // s characteristic lifecycle (~5 days)
     double spinPhase{};         // rad accumulated spiral arm rotation

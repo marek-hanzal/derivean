@@ -1,4 +1,5 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~560 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~687 lines).
+#include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
@@ -6,6 +7,7 @@
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "water/fn/CoastalWaves.hpp"
+#include "water/type/WaterTransfer.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -23,6 +25,86 @@ bool withinLocalProjection(const sim::TangentAnchor& anchor, sim::Vec3 ecef) {
     const double r = sim::length(ecef);
     if (r < 1e-6) return false;
     return sim::dot(ecef * (1.0 / r), anchor.up) >= LocalProjectionCos;
+}
+
+sim::Vec3 rotateByQuat(Rotation q, sim::Vec3 v) {
+    const sim::Vec3 u{double(q[0]), double(q[1]), double(q[2])};
+    const sim::Vec3 t = sim::cross(u, v) * 2.0;
+    return v + t * double(q[3]) + sim::cross(u, t);
+}
+
+Rotation basisToQuat(sim::Vec3 ax, sim::Vec3 ay, sim::Vec3 az) {
+    const double m00 = ax.x, m01 = ay.x, m02 = az.x;
+    const double m10 = ax.y, m11 = ay.y, m12 = az.y;
+    const double m20 = ax.z, m21 = ay.z, m22 = az.z;
+    const double tr = m00 + m11 + m22;
+    double x{}, y{}, z{}, w{};
+    if (tr > 0.0) {
+        const double s = 2.0 * std::sqrt(tr + 1.0);
+        w = 0.25 * s;
+        x = (m21 - m12) / s;
+        y = (m02 - m20) / s;
+        z = (m10 - m01) / s;
+    } else if (m00 > m11 && m00 > m22) {
+        const double s = 2.0 * std::sqrt(std::max(1e-12, 1.0 + m00 - m11 - m22));
+        w = (m21 - m12) / s;
+        x = 0.25 * s;
+        y = (m01 + m10) / s;
+        z = (m02 + m20) / s;
+    } else if (m11 > m22) {
+        const double s = 2.0 * std::sqrt(std::max(1e-12, 1.0 + m11 - m00 - m22));
+        w = (m02 - m20) / s;
+        x = (m01 + m10) / s;
+        y = 0.25 * s;
+        z = (m12 + m21) / s;
+    } else {
+        const double s = 2.0 * std::sqrt(std::max(1e-12, 1.0 + m22 - m00 - m11));
+        w = (m10 - m01) / s;
+        x = (m02 + m20) / s;
+        y = (m12 + m21) / s;
+        z = 0.25 * s;
+    }
+    const double len = std::sqrt(x * x + y * y + z * z + w * w);
+    if (len < 1e-12) return {0.0f, 0.0f, 0.0f, 1.0f};
+    return {float(x / len), float(y / len), float(z / len), float(w / len)};
+}
+
+// Authoritative solid check during `reanchorLoadedFrame` (when chunks are unloaded): inspects explicit edits first,
+// then falls back to natural generated sphere terrain so restored water never overlaps natural moss/rock (DREV-012).
+bool isSolidAfterReanchor(const Game& game, const sim::TangentAnchor& anchor, Cell point) {
+    const Cell chunk = chunkOf(point);
+    if (const auto it = game.edits.chunks.find(chunk); it != game.edits.chunks.end() && it->second) {
+        const Cell local = point - chunk * ChunkSide;
+        const uint8_t raw = (*it->second)[size_t((local.y * ChunkSide + local.z) * ChunkSide + local.x)];
+        if (raw != Untouched) {
+            const Material m = static_cast<Material>(raw);
+            return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
+        }
+    }
+    // Match `sampleSphereBlock` exact `(u, alt = ly)` projection so natural-terrain check agrees voxel-for-voxel
+    // with streamed columns at all distances from the anchor (DREV-012).
+    const double lx = (double(point.x) + 0.5) * double(VoxelSize);
+    const double ly = (double(point.y) + 0.5) * double(VoxelSize);
+    const double lz = (double(point.z) + 0.5) * double(VoxelSize);
+    const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
+    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
+    const Material m = sim::sphereSolidAt(game.nature.sphere.planet, col, u, ly);
+    return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
+}
+
+void stashWaterCell(std::vector<StashedWaterCell>& stash, const WaterOrigins& origins,
+                    const sim::TangentAnchor& anchor, Cell point, int amount) {
+    if (const auto orig = origins.find(point); orig != origins.end()) {
+        int sum = 0;
+        for (const WaterOrigin& rec : orig->second) sum += rec.amount;
+        if (sum == amount) {
+            for (const WaterOrigin& rec : orig->second)
+                stash.push_back({{rec.ecef[0], rec.ecef[1], rec.ecef[2]}, rec.amount});
+            return;
+        }
+    }
+    const Position center = cellCenter(point);
+    stash.push_back({sim::localToEcef(anchor, center[0], center[1], center[2]), amount});
 }
 
 void projectEditIntoLocal(Game& game, Cell point, Material material) {
@@ -79,35 +161,27 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
     game.jumpQueued = false;
 
     double lowestMoving = game.physics.feet()[1] + 0.035;
-    const double splashLevel = game.waves.seaLevel + game.waves.tideHeight;
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
     for (auto& body : game.bodies) {
-        const double bottom = game.physics.verticalExtent(body.id).first;
-        lowestMoving = std::min(lowestMoving, bottom);
-        const double prevBottom = body.prevBottom;
-        const bool hadPrev = body.hasPrevBottom;
-        body.prevBottom = bottom;
-        body.hasPrevBottom = true;
-        if (body.suspended || !hadPrev) continue;
-        // Require actual downward crossing of a real local water surface with physical impact speed (DREV-051).
-        const double impactSpeed = (prevBottom - bottom) / FixedStep;
-        if (prevBottom <= splashLevel || bottom > splashLevel || impactSpeed < 0.5) continue;
-        const Position pos = game.physics.pose(body.id).position;
-        bool hasLocalWater = waterAt(game.water, cellAt({pos[0], splashLevel - 0.5 * VoxelSize, pos[2]})) > 0;
-        if (!hasLocalWater && hasOcean) {
-            const sim::Vec3 uBody = sim::normalized(sim::localToEcef(game.anchor, pos[0], splashLevel, pos[2]));
-            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, uBody);
-            hasLocalWater = col.oceanConnected && col.ground < splashLevel;
-        }
+        const auto [lo, hi] = game.physics.extent(body.id);
+        const Pose bodyPose = game.physics.pose(body.id);
+        lowestMoving = std::min(lowestMoving, lo[1]);
         const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
-        const double energy = 0.5 * double(body.mass) * impactSpeed * impactSpeed;
-        if (hasLocalWater && energy >= 20.0 && game.splashedBodies.insert(bodyKey).second) {
-            emitWaveImpulse(game, {pos[0], splashLevel, pos[2]}, energy, sim::WaveImpulseKind::Splash);
+        std::optional<DebrisSplash> hit;
+        if (!body.suspended && !game.splashedBodies.contains(bodyKey))
+            hit = findDebrisSplash(game, body, bodyPose, lo, hi, FixedStep);
+        body.prevPose = bodyPose;
+        body.prevLo = lo;
+        body.prevHi = hi;
+        if (hit) {
+            const Position& pos = hit->contact;
+            game.splashedBodies.insert(bodyKey);
+            emitWaveImpulse(game, pos, hit->energy, sim::WaveImpulseKind::Splash);
             for (int f = 0; f < 10 && game.water.foam.size() < 384; ++f) {
                 const double ang = double(f) * 0.62831853;
                 const double spd = 1.1 + 0.35 * double(f % 3);
                 game.water.foam.push_back({
-                    {pos[0] + std::cos(ang) * 0.2, splashLevel + 0.08, pos[2] + std::sin(ang) * 0.2},
+                    {pos[0] + std::cos(ang) * 0.2, pos[1] + 0.08, pos[2] + std::sin(ang) * 0.2},
                     {std::cos(ang) * spd, 1.3 + 0.25 * double(f % 4), std::sin(ang) * spd},
                     float(0.028 + 0.008 * double(f % 4)),
                     0.55,
@@ -153,33 +227,37 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     game.dirtyColliders.clear();
     game.editedTiles.clear();
 
-    // 1. Preserve edits.log verbatim and reproject nearby ECEF voxel overrides into the new local anchor frame.
+    // 1. Preserve edits.log verbatim and reproject nearby ECEF voxel overrides in chronological seq order,
+    //    tracking each local cell's projected ECEF keys so later edits cleanly supersede them (DREV-012).
     std::vector<Edit> savedLog = std::move(game.edits.log);
     game.edits = EditStore{};
     game.edits.log = std::move(savedLog);
+    game.localEditKeys.clear();
+    std::vector<std::pair<EcefVoxelKey, const WorldVoxelEdit*>> nearbyEdits;
     for (const auto& [key, edit] : game.worldEdits) {
-        if (!withinLocalProjection(nextAnchor, edit.ecef)) continue;
-        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, edit.ecef);
-        projectEditIntoLocal(game, cellAt({local.x, local.y, local.z}), edit.material);
+        if (withinLocalProjection(nextAnchor, edit.ecef)) nearbyEdits.emplace_back(key, &edit);
+    }
+    std::sort(nearbyEdits.begin(), nearbyEdits.end(), [](const auto& a, const auto& b) {
+        return a.second->seq < b.second->seq;
+    });
+    for (const auto& [key, edit] : nearbyEdits) {
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, edit->ecef);
+        const Cell target = cellAt({local.x, local.y, local.z});
+        projectEditIntoLocal(game, target, edit->material);
+        game.localEditKeys[target].push_back(key);
     }
 
-    // 2. Stash active local water cells & parcels in ECEF, account them in WaterBudget::stashed so active
-    //    `bulk` / `airborne` always match active bricks / parcels exactly, and restore nearby water (DREV-012).
+    // 2. Stash active local water cells & parcels in ECEF (reusing exact original ECEF sub-records from
+    //    `water.origins` whenever a cell has not been mutated by `addWater`, preserving coalesced 80+100 cells
+    //    while invalidating drained/refilled 180->0->180 cells; DREV-012).
     WaterBudget savedWaterBudget = game.water.budget;
     uint64_t stashedNow = 0;
     forEachWater(game.water, [&](Cell point, int amount) {
-        const sim::Vec3 ecef = sim::localToEcef(
-            prevAnchor,
-            (point.x + 0.5) * double(VoxelSize),
-            (point.y + 0.5) * double(VoxelSize),
-            (point.z + 0.5) * double(VoxelSize));
-        game.stashedWater.push_back({ecef, amount});
+        stashWaterCell(game.stashedWater, game.water.origins, prevAnchor, point, amount);
         stashedNow += uint64_t(amount);
     });
-    for (const auto& [point, amount] : game.water.poreWater) {
-        const Position local = cellCenter(point);
-        game.stashedPoreWater.push_back({sim::localToEcef(prevAnchor, local[0], local[1], local[2]), amount});
-    }
+    for (const auto& [point, amount] : game.water.poreWater)
+        stashWaterCell(game.stashedPoreWater, game.water.poreOrigins, prevAnchor, point, amount);
     for (const WaterParcel& p : game.water.parcels) {
         game.stashedParcels.push_back({
             sim::localToEcef(prevAnchor, p.position[0], p.position[1], p.position[2]),
@@ -198,9 +276,24 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     std::erase_if(game.stashedWater, [&](StashedWaterCell& w) {
         if (!withinLocalProjection(nextAnchor, w.ecef)) return false;
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, w.ecef);
-        const int placed = restoreWater(game.water, cellAt({local.x, local.y, local.z}), w.amount);
-        game.water.budget.stashed -= uint64_t(placed);
-        w.amount -= placed;
+        const Cell base = cellAt({local.x, local.y, local.z});
+        // Place only up to each non-solid cell's remaining `WaterUnits` room (checking BOTH explicit edits AND
+        // natural generated sphere terrain so water never coexists with solid moss/rock; DREV-012).
+        constexpr std::array<Cell, 7> TryOrder{{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}};
+        for (Cell d : TryOrder) {
+            if (w.amount <= 0) break;
+            const Cell cand = base + d;
+            if (isSolidAfterReanchor(game, nextAnchor, cand)) continue;
+            const int room = WaterUnits - waterAt(game.water, cand);
+            if (room <= 0) continue;
+            const int put = std::min(w.amount, room);
+            const int placed = restoreWater(game.water, cand, put);
+            if (placed > 0) {
+                game.water.origins[cand].push_back({{w.ecef.x, w.ecef.y, w.ecef.z}, placed});
+                game.water.budget.stashed -= uint64_t(placed);
+                w.amount -= placed;
+            }
+        }
         return w.amount <= 0;
     });
     // Streamed terrain may still be unknown. Keep the stored pore water intact at its projected
@@ -210,6 +303,7 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, w.ecef);
         const Cell point = cellAt({local.x, local.y, local.z});
         game.water.poreWater[point] += w.amount;
+        game.water.poreOrigins[point].push_back({{w.ecef.x, w.ecef.y, w.ecef.z}, w.amount});
         game.water.pendingPoreRelease.insert(point);
         return true;
     });
@@ -262,11 +356,19 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     game.colliders.stale = true;
     game.colliderCenters.clear();
 
-    // 5. Stash active debris in ECEF without incrementing debrisEscapedKg, and restore nearby debris.
+    // 5. Stash active debris in ECEF with exact float position, orientation & linear/angular velocity (no voxel
+    //    grid snapping or zeroing of falling momentum; DREV-012), and restore nearby debris in the new ENU frame.
     for (const DebrisBody& body : game.bodies) {
         const Pose pose = game.physics.pose(body.id);
+        const auto [linVel, angVel] = game.physics.bodyVelocity(body.id);
         const sim::Vec3 ecef = sim::localToEcef(prevAnchor, pose.position[0], pose.position[1], pose.position[2]);
-        if (!body.piece.voxels.cells.empty()) game.stashedDebris.push_back({ecef, body.piece});
+        const sim::Vec3 ecefAxisX = sim::normalized(sim::localVectorToEcef(prevAnchor, rotateByQuat(pose.rotation, {1.0, 0.0, 0.0})));
+        const sim::Vec3 ecefAxisY = sim::normalized(sim::localVectorToEcef(prevAnchor, rotateByQuat(pose.rotation, {0.0, 1.0, 0.0})));
+        const sim::Vec3 ecefLin = sim::localVectorToEcef(prevAnchor, {linVel[0], linVel[1], linVel[2]});
+        const sim::Vec3 ecefAng = sim::localVectorToEcef(prevAnchor, {angVel[0], angVel[1], angVel[2]});
+        if (!body.piece.voxels.cells.empty()) {
+            game.stashedDebris.push_back({ecef, ecefAxisX, ecefAxisY, ecefLin, ecefAng, body.piece});
+        }
         frame.retired.push_back(body.id.GetIndexAndSequenceNumber());
         game.physics.removeBody(body.id);
     }
@@ -274,18 +376,18 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     std::erase_if(game.stashedDebris, [&](const StashedDebris& d) {
         if (!withinLocalProjection(nextAnchor, d.ecefPos)) return false;
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, d.ecefPos);
-        VoxelPiece shifted = d.piece;
-        const Bounds b = shifted.voxels.bounds;
-        // JoltRuntime::pose(id).position is the body's bounds.min origin (not center), so restore bounds.min directly (DREV-012).
-        const Cell targetMin{
-            int(std::llround(local.x / double(VoxelSize))),
-            int(std::llround(local.y / double(VoxelSize))),
-            int(std::llround(local.z / double(VoxelSize))),
-        };
-        shifted.voxels.bounds = {targetMin, targetMin + (b.max - b.min)};
-        spawnDebrisPiece(game, frame, shifted);
+        const sim::Vec3 lx = sim::normalized(sim::ecefVectorToLocal(nextAnchor, d.ecefAxisX));
+        const sim::Vec3 lyRaw = sim::normalized(sim::ecefVectorToLocal(nextAnchor, d.ecefAxisY));
+        const sim::Vec3 lz = sim::normalized(sim::cross(lx, lyRaw));
+        const sim::Vec3 ly = sim::cross(lz, lx);
+        const sim::Vec3 lv = sim::ecefVectorToLocal(nextAnchor, d.ecefLinVel);
+        const sim::Vec3 av = sim::ecefVectorToLocal(nextAnchor, d.ecefAngVel);
+        const Pose restoredPose{{local.x, local.y, local.z}, basisToQuat(lx, ly, lz)};
+        spawnDebrisPiece(game, frame, d.piece, restoredPose, {lv.x, lv.y, lv.z}, {av.x, av.y, av.z});
         return true;
     });
+    game.latestClouds.reset();
+    game.mesoValid = false;
     resetCubes(game.cubes, game.anchorEpoch, frame.cubes);
 }
 
@@ -331,6 +433,36 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
     const bool changed = !game.stream.loaded.empty() || !game.stream.dropped.empty();
     if (changed) game.colliders.stale = true;
     retryTerrainSupport(game, frame);
+    // Displace any restored water cell that ended up overlapping a newly materialized natural solid voxel (DREV-012).
+    if (!game.stream.loaded.empty() && !game.water.chunks.empty()) {
+        for (const LoadedChunk& lc : game.stream.loaded) {
+            if (!lc.occupied || !game.water.chunks.contains(lc.key)) continue;
+            const Cell tOrigin = lc.key * TerrainChunk::TileSide;
+            for (int ty = 0; ty < TerrainChunk::TileSide; ++ty)
+                for (int tz = 0; tz < TerrainChunk::TileSide; ++tz)
+                    for (int tx = 0; tx < TerrainChunk::TileSide; ++tx) {
+                        const Cell tile = tOrigin + Cell{tx, ty, tz};
+                        const auto bit = game.water.bricks.find(tile);
+                        if (bit == game.water.bricks.end() || bit->second.wet <= 0) continue;
+                        std::vector<Cell> overlapped;
+                        const Cell cellOrigin = tile * VoxelsPerMeter;
+                        for (int i = 0; i < TerrainTile::CellCount; ++i) {
+                            if (bit->second.amount[size_t(i)] == 0) continue;
+                            const Cell p = cellOrigin + Cell{i % VoxelsPerMeter, i / (VoxelsPerMeter * VoxelsPerMeter), i / VoxelsPerMeter % VoxelsPerMeter};
+                            if (materialAt(game.world, p) != Material::Air) overlapped.push_back(p);
+                        }
+                        for (Cell p : overlapped) {
+                            // A projection collision is geometric. Any volume without a connected destination
+                            // keeps its original position in the stash for a later reanchor.
+                            if (displaceWater(game.water, game.world, p)) continue;
+                            const int held = waterAt(game.water, p);
+                            stashWaterCell(game.stashedWater, game.water.origins, game.anchor, p, held);
+                            addWater(game.water, p, -held);
+                            game.water.budget.stashed += uint64_t(held);
+                        }
+                    }
+        }
+    }
     suspendStrays(game);
     if (changed || moved || game.flying) resolveOverlap(game);
     frame.generationMs = game.stream.generationMs;
@@ -490,7 +622,7 @@ Frame advance(Game& game, const Command& command) {
         if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
         streamColliders(game);
     }
-    prepareClouds(game, frame, recentered || teleported);
+    prepareClouds(game, frame, recentered);
     const Position footingAtPos = game.physics.feet();
     const sim::SphereTerrainColumn column = footingColumnAt(game, footingAtPos);
     prepareWater(game, frame, column);

@@ -61,6 +61,7 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
                 float d = sceneDepth.SampleLevel(sUv, 0.0).r;
                 if (d <= 1e-9) {
                     terrainOpenW += taps[k].z;
+                    // Only occlude glare by cloudTex when volumetric clouds are active (avoid stale history alpha; DREV-073).
                     float cTrans = (uComp.depthParams.w > 0.5) ? saturate(cloudTex.SampleLevel(sUv, 0.0).a) : 1.0;
                     cloudOpenW += taps[k].z * cTrans;
                 }
@@ -157,6 +158,7 @@ float3 applyGtaoCloudsAndFog(float3 color, float2 uv) {
             bool isSkyS = zSLin >= 990000.0;
             float zS = log2(max(zSLin, 0.01));
             float wBase = ((dx == 0) ? (1.0 - part.x) : part.x) * ((dy == 0) ? (1.0 - part.y) : part.y);
+            bool behindFg = !isSky && (zSLin > fullZ * 1.25);
             if (wantAo) {
                 float zSAo = isSkyS ? (zC + 10.0) : zS;
                 float wAo = wBase / (abs(zSAo - zC) * 18.0 + 0.002);
@@ -164,12 +166,12 @@ float3 applyGtaoCloudsAndFog(float3 color, float2 uv) {
                 aoTot += wAo;
             }
             if (wantClouds) {
-                bool behindFg = !isSky && (zSLin > fullZ * 1.25);
                 float wCl = behindFg ? 0.0 : (wBase / (abs(zS - zC) * 14.0 + 0.0005));
                 clAcc += cloudTex.SampleLevel(hUv, 0.0) * wCl;
                 clTot += wCl;
             }
-            float wFog = wBase / (abs(zS - zC) * 14.0 + 0.002);
+            // Reject half-res fog taps significantly behind a foreground silhouette (zero sky bleed on 2m edges; DREV-042).
+            float wFog = behindFg ? 0.0 : (wBase / (abs(zS - zC) * 14.0 + 0.002));
             fogAcc += fogTex.SampleLevel(hUv, 0.0) * wFog;
             fogTot += wFog;
         }
@@ -199,7 +201,7 @@ float3 applyGtaoCloudsAndFog(float3 color, float2 uv) {
     }
 
     if (uComp.screenSize.z < 0.5) {
-        float4 fog = (fogTot > 1e-5) ? (fogAcc / fogTot) : fogTex.SampleLevel(uv, 0.0);
+        float4 fog = (fogTot > 1e-5) ? (fogAcc / fogTot) : float4(0.0, 0.0, 0.0, 1.0);
         shaded = shaded * fog.a + fog.rgb;
     }
     return shaded;

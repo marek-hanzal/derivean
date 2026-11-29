@@ -60,11 +60,22 @@ struct WaterExchangeCredit {
     double evaporation{}, infiltration{}; // fractions of a water unit earned by a wet cell
 };
 
+struct WaterOrigin {
+    std::array<double, 3> ecef;
+    int amount{};
+};
+
+using WaterOrigins = std::unordered_map<Cell, std::vector<WaterOrigin>, CellHash>;
+
 struct WaterState {
     std::unordered_map<Cell, WaterBrick, CellHash> bricks;   // by tile
     std::unordered_map<Cell, size_t, CellHash> chunks;       // chunk: its bricks that hold water
     std::vector<Cell> rousing;                               // bricks woken since the last tick, each key once
     std::unordered_set<Cell, CellHash> meshDirty;
+    // Per-cell original ECEF sub-records retained across silent reanchors until `addWater` actually mutates
+    // that cell (preserving coalesced 80+100 cells while invalidating 180->0->180 drain/refill; DREV-012).
+    WaterOrigins origins;
+    WaterOrigins poreOrigins;
     std::unordered_map<Cell, WaterExchangeCredit, CellHash> exchangeCredit;
     std::unordered_map<Cell, int, CellHash> poreWater; // occupied water units by porous terrain voxel
     std::unordered_set<Cell, CellHash> pendingPoreRelease;
@@ -80,6 +91,7 @@ struct WaterState {
 };
 
 int waterAt(const WaterState& state, Cell point);
+bool exposedWaterTop(const WaterState& state, const VoxelWorld& world, Cell point, int amount);
 // Every cell that holds water, brick by brick.
 template<typename Visit>
 void forEachWater(const WaterState& state, Visit&& visit) {

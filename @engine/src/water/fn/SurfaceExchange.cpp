@@ -64,7 +64,10 @@ int infiltrate(WaterState& state, const VoxelWorld& world, Cell ground, int bulk
     // Unit-gradient Darcy flux into one finite porous voxel. Initial pore water and deeper or
     // lateral flow are omitted. See docs/credits/hydrology.md#voxel-water-at-play-time.
     const int units = takeWholeUnits(credit, soil.conductivity * seconds * UnitsPerMetre, limit);
-    if (units) state.poreWater[ground] = pores + units;
+    if (units) {
+        state.poreOrigins.erase(ground);
+        state.poreWater[ground] = pores + units;
+    }
     return units;
 }
 
@@ -167,6 +170,7 @@ void reconcilePoreWater(WaterState& state, const VoxelWorld& world, Cell point) 
     }
     const Material material = materialAt(world, point);
     const int capacity = poreCapacity(materialInfo(material));
+    const int before = stored->second;
     int excess = std::max(0, stored->second - capacity);
     const auto release = [&](Cell target) {
         if (excess == 0 || materialAt(world, target) != Material::Air) return;
@@ -180,6 +184,7 @@ void reconcilePoreWater(WaterState& state, const VoxelWorld& world, Cell point) 
     for (Cell direction : Neighbors) release(point + direction);
     if (excess > 0) state.pendingPoreRelease.insert(point);
     else state.pendingPoreRelease.erase(point);
+    if (stored->second != before) state.poreOrigins.erase(point);
     if (!stored->second) state.poreWater.erase(stored);
 }
 

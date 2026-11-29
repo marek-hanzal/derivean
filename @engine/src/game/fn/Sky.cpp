@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave, severe-storm & acoustic geometry projection (~664 lines):
+// Cohesive per-frame planetary sky, weather, celestial, severe-storm & acoustic geometry projection (~605 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -18,8 +18,12 @@ namespace {
 
 Position toPos(sim::Vec3 v) { return {v.x, v.y, v.z}; }
 
-void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Position feet, double calendarSec) {
+// Samples cached mesoscale cloud/rain/snow at the player's current ENU feet every frame (DREV-050).
+void sampleMesoCloudsAt(Game& game, Position feet) {
+    if (!game.latestClouds) return;
+    const auto& proj = *game.latestClouds;
     const auto& cf = proj.field;
+    if (cf.size <= 0 || cf.cell <= 0.0f) return;
     const int cx = std::clamp(int(std::floor((feet[0] - proj.origin[0]) / cf.cell)), 0, cf.size - 1);
     const int cz = std::clamp(int(std::floor((feet[2] - proj.origin[1]) / cf.cell)), 0, cf.size - 1);
     const size_t cidx = size_t(cz) * size_t(cf.size) + size_t(cx);
@@ -28,6 +32,21 @@ void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Positi
                        * (1.0 - double(cf.band[2].cover[cidx]));
     game.mesoCloudCover = std::clamp(1.0 - clear, 0.0, 1.0);
     game.mesoValid = true;
+}
+
+bool cloudsOutsideGrid(const Game& game, Position feet) {
+    if (!game.latestClouds) return true;
+    const auto& proj = *game.latestClouds;
+    const auto& cf = proj.field;
+    if (cf.size <= 0 || cf.cell <= 0.0f) return true;
+    const double fx = (feet[0] - proj.origin[0]) / double(cf.cell);
+    const double fz = (feet[2] - proj.origin[1]) / double(cf.cell);
+    return fx < 1.5 || fz < 1.5 || fx > double(cf.size) - 1.5 || fz > double(cf.size) - 1.5;
+}
+
+void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Position feet, double calendarSec) {
+    game.latestClouds = proj;
+    sampleMesoCloudsAt(game, feet);
     game.cloudsCalendar = calendarSec;
     game.cloudsEpoch = game.anchorEpoch;
     frame.clouds = std::move(proj);
@@ -52,24 +71,24 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
         }
     }
 
-    // Boot, recenter/teleport, or explicit discrete calendar jump runs synchronously so the skipped frame has
-    // immediate clouds; continuous timelapse & periodic 3 s refreshes run asynchronously (DREV-021).
+    // Boot, recenter/teleport, moving near the cached cloud-grid boundary, or explicit discrete calendar jump runs
+    // synchronously so the skipped frame has immediate clouds; continuous 3 s refreshes run asynchronously (DREV-021/050).
+    const Position feetNow = game.physics.feet();
     const bool cloudsSyncDue = !game.mesoValid
         || recentered
         || game.cloudsEpoch != game.anchorEpoch
-        || frame.timeJumped;
+        || frame.timeJumped
+        || cloudsOutsideGrid(game, feetNow);
     const bool cloudsAsyncDue = !cloudsSyncDue && (game.clock - game.cloudsClock) >= 3.0;
     if (cloudsSyncDue) {
-        const Position feet = game.physics.feet();
         ++game.cloudJobs.tickets;
         game.cloudJobs.inFlight = false;
         game.cloudsClock = game.clock;
         applyCloudProjection(
             game, frame,
-            projectSphereClouds(game.nature.sphere, game.anchor, feet[0], feet[2], game.calendar.seconds),
-            feet, game.calendar.seconds);
+            projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds),
+            feetNow, game.calendar.seconds);
     } else if (cloudsAsyncDue && !game.cloudJobs.inFlight) {
-        const Position feet = game.physics.feet();
         game.cloudsClock = game.clock;
         if (game.nature.crew && game.nature.planetSnapshot && game.cloudJobs.finished) {
             const uint64_t ticket = ++game.cloudJobs.tickets;
@@ -80,20 +99,24 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             auto airSnap = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
             auto mailbox = game.cloudJobs.finished;
             game.cloudJobs.inFlight = true;
-            game.nature.crew->submit([ticket, epoch, calSec, anchor, feet, planetSnap = std::move(planetSnap),
+            game.nature.crew->submit([ticket, epoch, calSec, anchor, feetNow, planetSnap = std::move(planetSnap),
                                       airSnap = std::move(airSnap), mailbox = std::move(mailbox)]() mutable {
                 mailbox->post(CloudJobResult{
                     ticket, epoch, calSec,
-                    projectSphereClouds(*planetSnap, *airSnap, anchor, feet[0], feet[2], calSec),
+                    projectSphereClouds(*planetSnap, *airSnap, anchor, feetNow[0], feetNow[2], calSec),
                 });
             }, 0);
+            if (game.cloudsEpoch == game.anchorEpoch) sampleMesoCloudsAt(game, feetNow);
         } else {
             ++game.cloudJobs.tickets;
             applyCloudProjection(
                 game, frame,
-                projectSphereClouds(game.nature.sphere, game.anchor, feet[0], feet[2], game.calendar.seconds),
-                feet, game.calendar.seconds);
+                projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds),
+                feetNow, game.calendar.seconds);
         }
+    } else if (game.cloudsEpoch == game.anchorEpoch) {
+        // Re-sample the cached cloud grid at the player's live feet every frame so crossing a 12 km cell updates immediately (DREV-050).
+        sampleMesoCloudsAt(game, feetNow);
     }
 }
 
@@ -495,7 +518,9 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         sf.tornadoRadius = bestTor.radius;
         sf.tornadoTouchdown = bestTor.touchdown;
         sf.tornadoRopeOut = bestTor.ropeOut;
-        if (sf.vorticity == 0.0) sf.vorticity = bestTor.spinSign * 0.001;
+        // Authoritative hemisphere spin sign from the active tornado's parent supercell (never overwritten by
+        // another distant storm's vorticity; DREV-017).
+        sf.vorticity = bestTor.spinSign * std::max(std::abs(sf.vorticity), 0.001);
     }
 
     // Strong gales outside named hurricanes (never inside a calm hurricane eye!) still impart gust feel.

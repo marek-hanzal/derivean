@@ -45,6 +45,12 @@ int waterAt(const WaterState& state, Cell point) {
     return brick ? brick->amount[cellIndex(point, tile)] : 0;
 }
 
+bool exposedWaterTop(const WaterState& state, const VoxelWorld& world, Cell point, int amount) {
+    const Cell above = point + Cell{0, 1, 0};
+    return amount > 0 && (amount < WaterUnits
+        || (waterAt(state, above) == 0 && materialAt(world, above) == Material::Air));
+}
+
 void wakeWater(WaterState& state, Cell point) {
     rouse(state, point);
     for (Cell direction : Neighbors) rouse(state, point + direction);
@@ -61,8 +67,9 @@ void wakeWater(WaterState& state, std::span<const Cell> changed) {
     }
 }
 
-void addWater(WaterState& state, Cell point, int delta) {
+void addWaterInternal(WaterState& state, Cell point, int delta, bool clearOrigin) {
     if (delta == 0) return;
+    if (clearOrigin && !state.origins.empty()) state.origins.erase(point);
     const Cell tile = tileOf(point);
     const Cell key = chunkOf(point);
     WaterBrick* found = brickAt(state, tile);
@@ -96,6 +103,10 @@ void addWater(WaterState& state, Cell point, int delta) {
     }
 }
 
+void addWater(WaterState& state, Cell point, int delta) {
+    addWaterInternal(state, point, delta, true);
+}
+
 int restoreWater(WaterState& state, Cell point, int amount) {
     int placed = 0;
     int remaining = amount;
@@ -104,7 +115,7 @@ int restoreWater(WaterState& state, Cell point, int amount) {
         const int room = WaterUnits - waterAt(state, target);
         const int take = std::min(remaining, room);
         if (take > 0) {
-            addWater(state, target, take);
+            addWaterInternal(state, target, take, false);
             placed += take;
             remaining -= take;
         }
