@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave, severe-storm & acoustic geometry projection (~600 lines):
+// Cohesive per-frame planetary sky, weather, celestial, wave, severe-storm & acoustic geometry projection (~630 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -311,25 +311,57 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
             return hasOcean && col.oceanConnected && col.ground < col.seaLevel + game.waves.tideHeight + 0.15;
         };
 
-        // Canyon / gorge topographic enclosure from 8-direction solid terrain horizon angles at 18, 55, 150 m.
+        // Canyon / gorge topographic enclosure & physical distance to nearest reflective walls (m):
+        // Checks 8 horizontal directions for nearby solid voxel walls (<= 24 m, e.g. caves/pits/narrow gorges)
+        // and steep macro terrain cliffs (12..200 m where rise/run > 0.42, i.e. > 23 deg rock walls).
         // Uses solid terrain `col.ground` (never the flat ocean surface overhead when diving underwater).
-        constexpr double kTopoRings[3] = {18.0, 55.0, 150.0};
+        constexpr double kTopoRings[4] = {14.0, 36.0, 85.0, 175.0};
         double sumElevRad = 0.0;
+        double invWallSum = 0.0;
+        int wallHits = 0;
         for (int k = 0; k < 8; ++k) {
             const double a = k * 0.7853981633974483;
             const double cx = std::cos(a), sz = std::sin(a);
             double maxAngle = 0.0;
+            double nearestWall = 220.0;
+
+            // 1. Voxel wall ray up to 24 m (detects caves, dug pits, narrow slots, built stone walls).
+            for (int step = 2; step <= 24; step += 2) {
+                const double dist = double(step);
+                const Cell c1 = cellAt({frame.eye[0] + cx * dist, frame.eye[1] + 0.4, frame.eye[2] + sz * dist});
+                const Cell c2 = cellAt({frame.eye[0] + cx * dist, frame.eye[1] + 2.2, frame.eye[2] + sz * dist});
+                const bool hit1 = known(game.world, chunkOf(c1)) && materialAt(game.world, c1) != Material::Air
+                    && materialInfo(materialAt(game.world, c1)).matter != Matter::Liquid;
+                const bool hit2 = known(game.world, chunkOf(c2)) && materialAt(game.world, c2) != Material::Air
+                    && materialInfo(materialAt(game.world, c2)).matter != Matter::Liquid;
+                if (hit1 && hit2) {
+                    nearestWall = dist;
+                    break;
+                }
+            }
+
+            // 2. Macro terrain horizon angles & steep cliff wall distance (only walls steeper than ~23 deg).
             for (double r : kTopoRings) {
                 const auto col = sampleColAt(cx * r, sz * r);
                 const double dh = col.ground - eyeAlt;
                 if (dh > 0.0) {
                     maxAngle = std::max(maxAngle, std::atan2(dh, r));
+                    if (dh > r * 0.42 && r < nearestWall) {
+                        nearestWall = r;
+                    }
                 }
             }
             sumElevRad += maxAngle;
+            if (nearestWall < 219.0) {
+                invWallSum += 1.0 / std::max(2.5, nearestWall);
+                ++wallHits;
+            }
         }
         const double avgDeg = (sumElevRad / 8.0) * (180.0 / 3.14159265358979323846);
         env.canyonEnclosure = std::clamp((avgDeg - 4.0) / 34.0, 0.0, 1.0);
+        // Harmonic mean wall distance weighted across all 8 directions (open directions pull mean outward).
+        const double meanInvDist = (invWallSum + double(8 - wallHits) / 220.0) / 8.0;
+        env.wallDistance = std::clamp(1.0 / std::max(meanInvDist, 1.0 / 220.0), 2.5, 220.0);
 
         // Continuous ocean shoreline distance, coherent direction vector, and Maekawa barrier excess delta.
         // Skipped during high-altitude flight (> 340 m above sea level) where coastal surf is inaudible.

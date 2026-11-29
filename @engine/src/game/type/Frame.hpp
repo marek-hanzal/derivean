@@ -150,6 +150,7 @@ struct AcousticEnvironment {
     double oceanDirZ{};         // unit ENU south component pointing toward nearest ocean shoreline
     double oceanBarrierDelta{}; // Maekawa (1968) excess diffraction path delta (m) over intervening cliffs/dunes
     double canyonEnclosure{};   // 0 = flat open plain/sea, 1 = steep canyon/gorge walls around listener
+    double wallDistance{220.0}; // mean physical distance (m) to nearest reflective rock/voxel walls (2.5..220 m)
     double overheadShelter{};   // 0 = open sky above, 1 = under solid rock overhang / inside cave
     double groundAbsorption{0.15}; // Delany-Bazley (1970) surface acoustic absorption (0.03 rock .. 0.82 deep snow)
 };
@@ -165,7 +166,7 @@ struct LightningBolt {
 
 enum class ImpactKind : uint8_t { Dig = 0, Place = 1, Collapse = 2, Land = 3 };
 
-// Discrete physical material impact emitted by @engine for FoleyAutomatic modal synthesis.
+// Discrete physical material impact emitted by @engine for physically-modulated foley playback.
 struct MaterialImpact {
     Position pos{};
     Material material{Material::Basalt};

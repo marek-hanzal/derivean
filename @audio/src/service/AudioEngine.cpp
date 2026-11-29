@@ -1,5 +1,5 @@
 // Cohesive real-time SDL3 lock-free audio engine, triple-buffered snapshot exchange, and physical
-// storm/thunder/splash/foley scheduler (~597 lines). Kept in one owner so main-thread event scheduling
+// storm/thunder/splash/foley scheduler (~600 lines). Kept in one owner so main-thread event scheduling
 // and real-time audio-thread DSP callback invariants stay auditable side-by-side.
 #include "service/AudioEngine.hpp"
 
@@ -62,10 +62,9 @@ bool AudioEngine::init(bool openDevice) {
 
     procAtmo_.init(sr);
     liquid_.init(sr);
-    foley_.reset();
     granular_.init(sr);
     oceanHead_.reset();
-    canyonReverb_.reset();
+    canyonReverb_.init();
     surfaceFilter1_.set(19500.0f, 0.707f, sr);
     surfaceFilter2_.set(19500.0f, 0.707f, sr);
     initialized_ = true;
@@ -107,8 +106,6 @@ void AudioEngine::destroy() {
     pendingThunders_.clear();
     ringHead_.store(0, std::memory_order_relaxed);
     ringTail_.store(0, std::memory_order_relaxed);
-    foleyHead_.store(0, std::memory_order_relaxed);
-    foleyTail_.store(0, std::memory_order_relaxed);
     publishedSlot_.store(0, std::memory_order_relaxed);
     writeSlot_ = 1;
     readSlot_ = 2;
@@ -120,13 +117,14 @@ void AudioEngine::destroy() {
     oceanHead_.reset();
     canyonReverb_.reset();
     liquid_.init(float(AudioSampleRate));
-    foley_.reset();
     granular_.init(float(AudioSampleRate));
     smoothSurfaceCutoff_ = 19500.0f;
     smoothMasterGain_ = 0.0f;
     lastImpulseTime_ = -1.0;
     footstepAccum_ = 0.0f;
     footstepRight_ = false;
+    lastStepClip_ = SoundId::Count;
+    lastImpactClip_ = SoundId::Count;
     lastUnderwater_ = false;
     activeOneShotCount_.store(0, std::memory_order_relaxed);
     lastPeak_.store(0.0f, std::memory_order_relaxed);
@@ -165,30 +163,50 @@ void AudioEngine::triggerSplash(const Position& pos, float energy01, bool big) {
     pushOneShot(cmd);
 }
 
-void AudioEngine::triggerFoley(const Position& pos, Material material, float energy01, float sizeScale) {
-    if (!std::isfinite(energy01) || !std::isfinite(sizeScale)
-        || !std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2])) {
+void AudioEngine::triggerFoley(const Position& pos, Material material, FoleyAction action, float energy01,
+                               float azimuthOverride) {
+    if (!std::isfinite(energy01) || !std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2])) {
         return;
     }
-    const size_t matIdx = static_cast<size_t>(material);
-    if (matIdx >= sim::MaterialCount || sim::MaterialDefinitions[matIdx]->phase == sim::Phase::Liquid
-        || sim::MaterialDefinitions[matIdx]->phase == sim::Phase::Gas) {
-        return;
-    }
+    const MaterialFoleySpec spec = foleySpecForMaterial(material);
+    if (spec.surface == FoleySurface::Liquid) return;
+
     const double dx = pos[0] - lastListener_.eye[0];
     const double dy = pos[1] - lastListener_.eye[1];
     const double dz = pos[2] - lastListener_.eye[2];
     const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-    const float atten = distanceGain(dist, 3.5, 110.0);
+    const double refDist = (action == FoleyAction::Collapse) ? 7.0 : 3.5;
+    const double maxDist = (action == FoleyAction::Collapse) ? 160.0 : 95.0;
+    const float atten = distanceGain(dist, refDist, maxDist);
     if (atten < 0.01f) return;
 
-    FoleyCommand cmd{};
-    cmd.material = material;
-    cmd.energy01 = std::clamp(energy01, 0.05f, 1.0f) * atten;
-    cmd.sizeScale = std::clamp(sizeScale, 0.35f, 2.5f);
-    cmd.azimuthRad = (dist < 0.35) ? 0.0f : spatialAzimuthRad(lastListener_.eye, lastListener_.yaw, pos);
+    SoundId& lastRef = (action == FoleyAction::Step || action == FoleyAction::Land) ? lastStepClip_ : lastImpactClip_;
+    const SoundId clip = selectFoleyClip(action, spec.surface, rngState_, lastRef);
+
+    // Subtle organic micro-pitch variation + physical action weight (landings & collapses heavier/deeper).
+    float actionPitch = 1.0f;
+    float actionGain = 0.55f;
+    switch (action) {
+        case FoleyAction::Step:     actionPitch = 1.00f; actionGain = 0.34f; break;
+        case FoleyAction::Land:     actionPitch = 0.88f; actionGain = 0.62f; break;
+        case FoleyAction::Dig:      actionPitch = 1.00f; actionGain = 0.68f; break;
+        case FoleyAction::Place:    actionPitch = 0.96f; actionGain = 0.60f; break;
+        case FoleyAction::Collapse: actionPitch = 0.86f; actionGain = 0.88f; break;
+    }
+    const float jitter = 0.93f + 0.14f * nextRand01(rngState_);
+    const float airCut = airAbsorptionCutoffHz(dist, lastHumidity_, lastTempC_, lastPressurePa_);
+
+    OneShotCommand cmd{};
+    cmd.sound = clip;
+    cmd.gain = std::clamp(energy01, 0.08f, 1.0f) * atten * actionGain * spec.gainScale;
+    cmd.azimuthRad = (std::abs(azimuthOverride) <= 3.2f)
+        ? azimuthOverride
+        : ((dist < 0.35) ? 0.0f : spatialAzimuthRad(lastListener_.eye, lastListener_.yaw, pos));
+    cmd.pitchRatio = std::clamp(spec.pitchScale * actionPitch * jitter, 0.72f, 1.28f);
+    cmd.cutoffHz = std::min(spec.brightnessHz, airCut);
     cmd.speedOfSoundMs = static_cast<float>(speedOfSound(lastTempC_, lastHumidity_));
-    pushFoley(cmd);
+    cmd.attackSec = 0.002f;
+    pushOneShot(cmd);
 }
 
 void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& listener, float dt, bool paused) {
@@ -247,31 +265,29 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
     const bool wading = (frame->waterDepth.has_value() && *frame->waterDepth > 0.06f)
         || (frame->waterLevel.has_value() && (*frame->waterLevel > (listener.eye[1] - 1.56)));
 
-    // 3. Consume discrete terrain/physics material impacts for FoleyAutomatic modal synthesis.
+    // 3. Consume discrete terrain/physics material impacts using physically-modulated real CC0 recordings.
     for (const auto& imp : frame->impacts) {
         if (imp.kind == ImpactKind::Land) {
-            const size_t idx = static_cast<size_t>(imp.material);
-            const bool isLiquid = (idx < sim::MaterialCount)
-                && (sim::MaterialDefinitions[idx]->phase == sim::Phase::Liquid);
-            if (wading || isLiquid) {
+            const MaterialFoleySpec spec = foleySpecForMaterial(imp.material);
+            if (wading || spec.surface == FoleySurface::Liquid) {
                 triggerSplash(imp.pos, imp.energy01, imp.energy01 > 0.55f);
                 continue;
             }
             const Material landMat = openAirSnow ? Material::Snow : imp.material;
-            triggerFoley(imp.pos, landMat, imp.energy01, 1.15f);
+            triggerFoley(imp.pos, landMat, FoleyAction::Land, imp.energy01, 0.0f);
             continue;
         }
-        float sizeScale = 1.0f;
+        FoleyAction act = FoleyAction::Dig;
         switch (imp.kind) {
-            case ImpactKind::Dig:      sizeScale = 0.85f; break;
-            case ImpactKind::Place:    sizeScale = 1.0f;  break;
-            case ImpactKind::Land:     sizeScale = 1.15f; break;
-            case ImpactKind::Collapse: sizeScale = 1.85f; break;
+            case ImpactKind::Dig:      act = FoleyAction::Dig; break;
+            case ImpactKind::Place:    act = FoleyAction::Place; break;
+            case ImpactKind::Land:     act = FoleyAction::Land; break;
+            case ImpactKind::Collapse: act = FoleyAction::Collapse; break;
         }
-        triggerFoley(imp.pos, imp.material, imp.energy01, sizeScale);
+        triggerFoley(imp.pos, imp.material, act, imp.energy01);
     }
 
-    // 4. Physical footstep stride cadence driven by player ground velocity & live surface material/snowpack.
+    // 4. Physical footstep stride cadence using real CC0 stone/dirt/snow recordings & wading splashes.
     if (frame->onGround && !frame->flying && !snap.underwater) {
         const double hSpeed = std::hypot(frame->playerVelocity[0], frame->playerVelocity[2]);
         if (hSpeed > 0.65) {
@@ -280,12 +296,12 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
             if (footstepAccum_ >= kStrideMeters) {
                 footstepAccum_ = std::fmod(footstepAccum_, kStrideMeters);
                 footstepRight_ = !footstepRight_;
-                const float az = footstepRight_ ? 0.12f : -0.12f;
-                const float speedNorm = std::clamp(float((hSpeed - 0.5) / 8.5), 0.18f, 0.72f);
+                const float az = footstepRight_ ? 0.14f : -0.14f;
+                const float speedNorm = std::clamp(float((hSpeed - 0.4) / 7.5), 0.35f, 0.92f);
                 if (wading) {
                     OneShotCommand splash{};
                     splash.sound = SoundId::SplashSmall;
-                    splash.gain = speedNorm * 0.30f;
+                    splash.gain = speedNorm * 0.28f;
                     splash.azimuthRad = az;
                     splash.pitchRatio = 0.94f + 0.18f * nextRand01(rngState_);
                     splash.cutoffHz = 16000.0f;
@@ -298,13 +314,7 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
                     const Material stepMat = openAirSnow
                         ? Material::Snow
                         : (frame->groundMaterial != Material::Air ? frame->groundMaterial : Material::Soil);
-                    FoleyCommand fc{};
-                    fc.material = stepMat;
-                    fc.energy01 = speedNorm * 0.42f;
-                    fc.sizeScale = 0.68f;
-                    fc.azimuthRad = az;
-                    fc.speedOfSoundMs = snap.speedOfSoundMs;
-                    pushFoley(fc);
+                    triggerFoley(listener.eye, stepMat, FoleyAction::Step, speedNorm, az);
                 }
             }
         } else {
@@ -370,23 +380,6 @@ bool AudioEngine::popOneShot(OneShotCommand& out) noexcept {
     return true;
 }
 
-bool AudioEngine::pushFoley(const FoleyCommand& cmd) noexcept {
-    const uint32_t head = foleyHead_.load(std::memory_order_relaxed);
-    const uint32_t next = (head + 1u) % FoleyRingCapacity;
-    if (next == foleyTail_.load(std::memory_order_acquire)) return false;
-    foleyRing_[head] = cmd;
-    foleyHead_.store(next, std::memory_order_release);
-    return true;
-}
-
-bool AudioEngine::popFoley(FoleyCommand& out) noexcept {
-    const uint32_t tail = foleyTail_.load(std::memory_order_relaxed);
-    if (tail == foleyHead_.load(std::memory_order_acquire)) return false;
-    out = foleyRing_[tail];
-    foleyTail_.store((tail + 1u) % FoleyRingCapacity, std::memory_order_release);
-    return true;
-}
-
 void AudioEngine::publishSnapshot(const AcousticSnapshot& snap) noexcept {
     snapshots_[writeSlot_] = snap;
     const uint8_t prev = publishedSlot_.exchange(static_cast<uint8_t>(writeSlot_ | 0x04u), std::memory_order_acq_rel);
@@ -409,7 +402,7 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
     const AcousticSnapshot& snap = acquireSnapshot();
     const float sr = float(AudioSampleRate);
 
-    // Handle world reset cleanly on the audio thread (clears lingering thunder tails, reverb, foley & bubbles).
+    // Handle world reset cleanly on the audio thread (clears lingering thunder/foley tails, reverb & bubbles).
     const uint32_t gen = resetGen_.load(std::memory_order_acquire);
     if (gen != seenResetGen_) {
         seenResetGen_ = gen;
@@ -417,15 +410,12 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
         canyonReverb_.reset();
         oceanHead_.reset();
         liquid_.init(sr);
-        foley_.reset();
         granular_.init(sr);
         OneShotCommand dropped{};
         while (popOneShot(dropped)) {}
-        FoleyCommand droppedFoley{};
-        while (popFoley(droppedFoley)) {}
     }
 
-    // Drain queued spatial one-shot events into available binaural voice slots.
+    // Drain queued spatial one-shot events (thunder, splashes, footsteps, digs, collapses).
     OneShotCommand cmd{};
     while (popOneShot(cmd)) {
         size_t slot = MaxOneShots;
@@ -441,12 +431,6 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
         if (cmd.splashBurst) {
             liquid_.triggerSplashBurst(cmd.gain, std::sin(cmd.azimuthRad), cmd.bigSplash, sr);
         }
-    }
-
-    // Drain queued FoleyAutomatic modal synthesis impacts (digs, placements, collapses, footsteps).
-    FoleyCommand fc{};
-    while (popFoley(fc)) {
-        foley_.trigger(fc.material, fc.energy01, fc.sizeScale, fc.azimuthRad, sr, fc.speedOfSoundMs);
     }
 
     // 1. Update Kaimal (1972) wind turbulence & Selfridge (2018) Strouhal Aeolian canyon tones FIRST
@@ -521,22 +505,41 @@ void AudioEngine::renderBlock(float* interleavedStereo, size_t frames) noexcept 
                                 envSmooth, interleavedStereo[i * 2 + 0], interleavedStereo[i * 2 + 1]);
     }
 
-    uint32_t liveVoices = 0;
-    for (auto& v : oneShots_) {
-        if (v.active) {
-            v.renderAdd(bank_, interleavedStereo, frames);
-            if (v.active) ++liveVoices;
-        }
-    }
-    activeOneShotCount_.store(liveVoices, std::memory_order_relaxed);
-
-    // FoleyAutomatic modal impacts (footsteps, digging, collapses) & Douady (2006) granular dune acoustics.
-    // Mixed before canyonReverb_ so strikes, footsteps, and avalanches naturally echo in canyons & caves.
-    foley_.renderAdd(interleavedStereo, frames);
+    // Douady (2006) granular sand avalanche & Song of the Dunes.
     granular_.renderAdd(interleavedStereo, frames, sr, snap.sandSlideGain, snap.duneSongGain, envSmooth);
 
-    // 2. Apply rocky canyon / cave FDN early reflections & reverberation (0% wet in open plains).
-    canyonReverb_.processBlock(interleavedStereo, frames, snap.reverbWet, snap.reverbFeedback, snap.reverbDamp, envSmooth);
+    // 2. Render spatial impulses (footsteps, digging, collapses, splashes, thunder) and feed ONLY impulses
+    // (plus subtle ambient inside true roofed caves) into the physically-delayed CanyonReverb FDN.
+    // Open-air ambient wind/rain/ocean stays completely free of FDN comb-filtering.
+    float oneShotScratch[kSubChunk * 2];
+    float reverbSend[kSubChunk * 2];
+    const float ambSend = std::clamp(snap.reverbAmbientSend, 0.0f, 0.35f);
+    for (size_t off = 0; off < frames; off += kSubChunk) {
+        const size_t n = std::min(kSubChunk, frames - off);
+        std::memset(oneShotScratch, 0, n * 2 * sizeof(float));
+        for (auto& v : oneShots_) {
+            if (v.active) {
+                v.renderAdd(bank_, oneShotScratch, n);
+            }
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const size_t dst = (off + i) * 2;
+            const float osL = oneShotScratch[i * 2 + 0];
+            const float osR = oneShotScratch[i * 2 + 1];
+            reverbSend[i * 2 + 0] = osL + interleavedStereo[dst + 0] * ambSend;
+            reverbSend[i * 2 + 1] = osR + interleavedStereo[dst + 1] * ambSend;
+            interleavedStereo[dst + 0] += osL;
+            interleavedStereo[dst + 1] += osR;
+        }
+        canyonReverb_.processSendAdd(reverbSend, interleavedStereo + off * 2, n,
+                                     snap.reverbWet, snap.reverbWallDistM, snap.speedOfSoundMs,
+                                     snap.reverbFeedback, snap.reverbDamp, sr, envSmooth);
+    }
+    uint32_t liveVoices = 0;
+    for (const auto& v : oneShots_) {
+        if (v.active) ++liveVoices;
+    }
+    activeOneShotCount_.store(liveVoices, std::memory_order_relaxed);
 
     // 3. Apply cascaded 24 dB/oct surface low-pass when diving underwater, smoothed in log-frequency
     // with a block-size-invariant time constant; reset filter state cleanly on bypass to avoid dive pops.

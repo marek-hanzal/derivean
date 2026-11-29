@@ -1,13 +1,14 @@
 // Cohesive standalone @audio unit test binary covering embedded Opus codec, ISO 9613-1/Maekawa/Binaural
-// acoustics, scene interpretation, 3D traveling thunder, FoleyAutomatic, and Song of the Dunes (~306 lines).
+// acoustics, scene interpretation, 3D traveling thunder, real sample foley, and Song of the Dunes (~316 lines).
 #include "codec/fn/OpusDecode.hpp"
 #include "dsp/type/BinauralPanner.hpp"
+#include "dsp/type/CanyonReverb.hpp"
 #include "dsp/type/GranularAcoustics.hpp"
 #include "dsp/type/LiquidPhysics.hpp"
-#include "dsp/type/ModalFoley.hpp"
 #include "physics/fn/Acoustics.hpp"
 #include "resource/fn/AudioResources.hpp"
 #include "scene/fn/FrameToAcoustics.hpp"
+#include "scene/fn/MaterialFoley.hpp"
 #include "service/AudioEngine.hpp"
 
 #include <algorithm>
@@ -28,12 +29,12 @@ void expect(bool cond, const char* msg) {
 
 void testOpusResourcesAndDecode() {
     using namespace derivean::audio;
-    expect(embeddedAudioCount() == SoundCount, "all 21 CC0/PD Opus assets embedded");
+    expect(embeddedAudioCount() == SoundCount, "all 42 CC0/PD Opus assets embedded");
     SampleBank bank{};
-    expect(loadEmbeddedSampleBank(bank), "all 21 embedded Opus assets decode cleanly");
+    expect(loadEmbeddedSampleBank(bank), "all 42 embedded Opus assets decode cleanly");
     expect(bank.loadedCount == SoundCount, "SampleBank loadedCount == SoundCount");
     for (size_t i = 0; i < SoundCount; ++i) {
-        expect(bank.clips[i].sampleRate == 48000 && bank.clips[i].durationSec() > 1.0,
+        expect(bank.clips[i].sampleRate == 48000 && bank.clips[i].durationSec() > 0.25,
                SoundResourceKeys[i].data());
     }
     // Verify rain_light.opus is an ultra-smooth drop-impact-free bed (crest <= 15.5 dB).
@@ -109,6 +110,24 @@ void testIso9613MaekawaAndBinaural() {
     }
     expect(energyR > energyL * 1.4f, "Brown & Duda head-shadow boosts ipsilateral ear");
     expect(firstR >= 0 && firstL > firstR, "Woodworth ITD delays contralateral ear");
+
+    // CanyonReverb physical round-trip delay scaling: 5 m cave echoes at ~29 ms; 85 m valley has ZERO 53 ms hallway echo!
+    auto measureFirstEchoMs = [](float wallDistM) -> float {
+        CanyonReverb rev{};
+        rev.init();
+        constexpr size_t N = 28800; // 600 ms at 48 kHz
+        std::vector<float> send(N * 2, 0.0f), out(N * 2, 0.0f);
+        send[0] = 1.0f; send[1] = 1.0f;
+        rev.processSendAdd(send.data(), out.data(), N, 0.30f, wallDistM, 343.0f, 0.50f, 0.35f, 48000.0f, 1.0f);
+        for (size_t i = 100; i < N; ++i) {
+            if (std::abs(out[i * 2]) > 0.005f) return float(i) / 48.0f;
+        }
+        return -1.0f;
+    };
+    const float caveEchoMs = measureFirstEchoMs(5.0f);
+    const float valleyEchoMs = measureFirstEchoMs(85.0f);
+    expect(caveEchoMs > 25.0f && caveEchoMs < 35.0f, "5 m stone cave first echo arrives at ~29 ms (2*5/343)");
+    expect(valleyEchoMs > 300.0f, "85 m wide valley has ZERO early 53 ms hallway echo (first reflection > 300 ms)");
 }
 
 void testSceneAcousticsAndSynthesis() {
@@ -153,8 +172,19 @@ void testSceneAcousticsAndSynthesis() {
     expect(openRainSnap.waterDropsGain == 0.0f && openRainSnap.dripBubbleRate == 0.0f,
            "open-air rain never triggers isolated overhang droplet impacts");
 
+    // Wide 160 m open valley (wallDistance = 85 m, open sky) must NOT produce hallway reverb or ambient comb-filtering!
+    derivean::Frame wideValley = f;
+    wideValley.acoustics.canyonEnclosure = 0.70;
+    wideValley.acoustics.wallDistance = 85.0;
+    wideValley.acoustics.overheadShelter = 0.0;
+    wideValley.acoustics.groundAbsorption = 0.34;
+    const AcousticSnapshot valleySnap = interpretFrame(wideValley, pose, 0.85f, false, false);
+    expect(valleySnap.reverbWet < 0.04f && valleySnap.reverbAmbientSend == 0.0f && valleySnap.reverbWallDistM > 80.0f,
+           "wide 160 m open valley stays dry for footsteps with zero ambient FDN comb-filtering");
+
     derivean::Frame graniteCanyon = f;
     graniteCanyon.acoustics.canyonEnclosure = 0.85;
+    graniteCanyon.acoustics.wallDistance = 6.0;
     graniteCanyon.acoustics.overheadShelter = 0.96;
     graniteCanyon.acoustics.groundAbsorption = 0.04;
     const AcousticSnapshot graniteSnap = interpretFrame(graniteCanyon, pose, 0.85f, false, false);
@@ -162,7 +192,7 @@ void testSceneAcousticsAndSynthesis() {
     snowCanyon.weather.snowpack = 40.0;
     const AcousticSnapshot snowSnap = interpretFrame(snowCanyon, pose, 0.85f, false, false);
     expect(graniteSnap.reverbWet > 0.20f && snowSnap.reverbWet < graniteSnap.reverbWet * 0.6f,
-           "Delany-Bazley snowpack hushes canyon reverb");
+           "Delany-Bazley snowpack hushes stone cave reverb");
     expect(graniteSnap.dripBubbleRate > 0.25f && graniteSnap.rainCutoffHz < 2200.0f,
            "deep cave roof muffles rain and spawns subtle overhang drips");
 
@@ -236,17 +266,32 @@ void testWave2TravelingThunderFoleyAndDunes() {
     expect(maxT > minT + 2.0, "traveling thunder segments span > 2 s from closest strike to cloud top");
     expect(minAz < -0.25f && maxAz > 0.35f, "slanted bolt thunder sweeps binaurally from left to right across sky");
 
-    // 2. FoleyAutomatic (van den Doel et al. 2001): material stiffness & phase drive pitch and decay.
-    const ModalMaterialProfile granite = profileForMaterial(derivean::Material::Granite);
-    const ModalMaterialProfile ice = profileForMaterial(derivean::Material::Ice);
-    const ModalMaterialProfile sand = profileForMaterial(derivean::Material::Sand);
-    const ModalMaterialProfile snow = profileForMaterial(derivean::Material::Snow);
-    const ModalMaterialProfile water = profileForMaterial(derivean::Material::Water);
-    expect(granite.baseFreqHz > sand.baseFreqHz && granite.decayRate < sand.decayRate,
-           "Granite resonates brighter and rings longer than loose Sand");
-    expect(ice.baseFreqHz > snow.baseFreqHz && ice.modalShare > snow.modalShare * 3.0f,
-           "Ice has crisp glassy modal ring vs soft crunchy Snow");
-    expect(water.modalShare == 0.0f, "Liquids never fall through to solid-rock modal ringing");
+    // 2. Real CC0 sample-based physical foley mapping across all 43 materials + non-repeating selector.
+    const MaterialFoleySpec granite = foleySpecForMaterial(derivean::Material::Granite);
+    const MaterialFoleySpec ice = foleySpecForMaterial(derivean::Material::Ice);
+    const MaterialFoleySpec sand = foleySpecForMaterial(derivean::Material::Sand);
+    const MaterialFoleySpec snow = foleySpecForMaterial(derivean::Material::Snow);
+    const MaterialFoleySpec water = foleySpecForMaterial(derivean::Material::Water);
+    expect(granite.surface == FoleySurface::Rock && granite.brightnessHz > sand.brightnessHz,
+           "Granite maps to crisp Rock recordings brighter than loose Sand");
+    expect(ice.surface == FoleySurface::Rock && ice.pitchScale > granite.pitchScale,
+           "Ice maps to crisp higher-pitched hard-surface recordings");
+    expect(sand.surface == FoleySurface::Dirt && snow.surface == FoleySurface::Snow,
+           "Sand maps to Dirt/Gravel recordings and Snow maps to crunchy Snow recordings");
+    expect(foleySpecForMaterial(derivean::Material::Soil).surface == FoleySurface::Dirt
+           && foleySpecForMaterial(derivean::Material::Clay).surface == FoleySurface::Dirt
+           && foleySpecForMaterial(derivean::Material::Moss).surface == FoleySurface::Dirt
+           && foleySpecForMaterial(derivean::Material::Leaf).surface == FoleySurface::Dirt,
+           "Soil, Clay, Moss, and Leaf map to soft Dirt/earth recordings instead of Rock");
+    expect(water.surface == FoleySurface::Liquid, "Liquids route to splash physics instead of stone foley");
+    SoundId prevStep = SoundId::Count;
+    bool anyRepeat = false;
+    for (int k = 0; k < 16; ++k) {
+        const SoundId prev = prevStep;
+        const SoundId cur = selectFoleyClip(FoleyAction::Step, FoleySurface::Rock, rng, prevStep);
+        if (cur == prev) anyRepeat = true;
+    }
+    expect(!anyRepeat, "consecutive footsteps never repeat the same CC0 recording twice in a row");
 
     // 3. Song of the Dunes (Douady et al. 2006): dry warm desert avalanche sings; wet/cold snow suppresses song.
     derivean::Frame desert{};

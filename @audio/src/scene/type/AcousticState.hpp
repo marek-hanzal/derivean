@@ -27,15 +27,6 @@ struct OneShotCommand {
     bool bigSplash{false};
 };
 
-// FoleyAutomatic (van den Doel, Kry & Pai 2001) modal synthesis impact/footstep command.
-struct FoleyCommand {
-    Material material{Material::Basalt};
-    float energy01{0.5f};
-    float sizeScale{1.0f};
-    float azimuthRad{0.0f};
-    float speedOfSoundMs{343.0f};
-};
-
 // Pure POD acoustic target state derived each frame from derivean::Frame + ListenerPose.
 struct AcousticSnapshot {
     // Sample-backed ambient layers (0..1 target gains)
@@ -83,8 +74,10 @@ struct AcousticSnapshot {
     float sandSlideGain{};
     float duneSongGain{};
 
-    // Canyon & cave acoustic reflections (0 in open plain; damped by Delany-Bazley snow/sand absorption)
+    // Canyon & cave acoustic reflections (0 in open plain; physically delayed by 2 * wallDistance / c)
     float reverbWet{};
+    float reverbAmbientSend{}; // continuous ambient feed into FDN (0 in open air/valleys; subtle inside roofed caves)
+    float reverbWallDistM{220.0f};
     float reverbFeedback{0.48f};
     float reverbDamp{0.45f};
     float speedOfSoundMs{343.0f};

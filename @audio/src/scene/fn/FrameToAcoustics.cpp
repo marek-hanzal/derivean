@@ -198,15 +198,23 @@ AcousticSnapshot interpretFrame(const derivean::Frame& frame, const ListenerPose
     s.windPitch = (0.86f + 0.30f * windNorm + 0.16f * hurricane) * (1.0f - 0.10f * enclosure);
     s.procDustGain = dust * (0.45f + 0.55f * windNorm) * windShelter;
 
-    // 5. Rocky canyon reflections & stone cave/overhang reverberation modulated by Delany-Bazley (1970)
-    // ground/snow absorption: bare granite rings long & bright; deep fresh snow hushes reflections!
-    const float reverbSpace = std::max(enclosure, shelter * 0.85f);
-    const float reflectFactor = 1.0f - 0.72f * groundAbs; // granite ~0.96, sand ~0.75, deep snow ~0.40
-    s.reverbWet = (reverbSpace > 0.06f)
-        ? (0.36f * std::clamp((reverbSpace - 0.06f) / 0.94f, 0.0f, 1.0f) * reflectFactor)
-        : 0.0f;
-    s.reverbFeedback = std::clamp((0.38f + 0.28f * enclosure + 0.10f * shelter) * (1.0f - 0.45f * groundAbs), 0.18f, 0.74f);
-    s.reverbDamp = std::clamp(0.26f + 0.24f * shelter + 0.42f * groundAbs, 0.20f, 0.85f);
+    // 5. Physically-scaled canyon reflections & stone cave reverberation:
+    // Reflection round-trip time scales with actual wallDistance (2*d/c), reflection amplitude drops
+    // with 1/d geometric spreading & Delany-Bazley (1970) surface absorption, and continuous open-air
+    // ambient (wind/rain) is NOT fed into the FDN (eliminating hallway comb-filtering in wide valleys).
+    const float wallDist = float(std::clamp(frame.acoustics.wallDistance, 2.5, 220.0));
+    const float reflectFactor = 1.0f - 0.72f * groundAbs; // granite ~0.96, sand/soil ~0.75, deep snow ~0.40
+    const float caveFactor = std::clamp((shelter - 0.35f) / 0.65f, 0.0f, 1.0f);
+    const float invWallSpread = 16.0f / (16.0f + wallDist); // ~0.80 at 4 m cave, ~0.50 at 16 m gorge, ~0.16 at 85 m valley
+    const float openCanyon = (enclosure > 0.12f) ? std::clamp((enclosure - 0.12f) / 0.88f, 0.0f, 1.0f) : 0.0f;
+    const float baseWet = std::max(caveFactor * 0.34f, openCanyon * invWallSpread * 0.22f);
+
+    s.reverbWallDistM = wallDist;
+    s.reverbWet = baseWet * reflectFactor;
+    s.reverbAmbientSend = caveFactor * 0.25f; // 0 in open valleys; subtle ambience resonance inside true roofed caves
+    const float airDamp = std::clamp(wallDist / 160.0f, 0.0f, 0.30f); // distant cliff echoes lose treble through air
+    s.reverbFeedback = std::clamp((0.30f + 0.26f * caveFactor + 0.22f * openCanyon * invWallSpread) * (1.0f - 0.45f * groundAbs), 0.16f, 0.70f);
+    s.reverbDamp = std::clamp(0.26f + 0.20f * shelter + 0.38f * groundAbs + airDamp, 0.20f, 0.88f);
 
     // 6. Spatialized 3D Supercell Tornado vortex roar (Brown & Duda binaural ITD + head shadow).
     const float torStrength = float(std::clamp(frame.storm.tornadoStrength, 0.0, 1.0));

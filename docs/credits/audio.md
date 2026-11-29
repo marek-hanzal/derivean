@@ -56,11 +56,6 @@ Part of [Credits](../credits.md). Records the acoustic models, real-time DSP alg
   - **Used in:** `@engine/src/game/fn/Sky.cpp` (authoritative 3D `LightningBolt` emission), `@audio/src/scene/fn/FrameToAcoustics.cpp` (`enqueuePhysicalThunder` — multi-segment 3D channel propagation).
   - **Checked by:** `testWave2TravelingThunderFoleyAndDunes` in `@audio/test/AudioTests.cpp`, `testAudioEngineSynthesis` in `@app/test/NativeTests.cpp`.
 
-- **van den Doel, K., Kry, P. G., & Pai, D. K. (2001).** "FoleyAutomatic: physically-based sound effects for interactive simulation and animation." *Proceedings of the 28th Annual Conference on Computer Graphics and Interactive Techniques (SIGGRAPH '01)*, pp. 537–544, doi:10.1145/383259.383322.
-  - **Model:** Physically-based modal impact synthesis deriving eigenfrequencies, mode decay rates, and surface-contact granular noise directly from material stiffness, density, roughness, and object size scale across all 43 `@simulation` materials for footsteps, digging, placing, landings, and structural collapses.
-  - **Used in:** `@audio/src/dsp/type/ModalFoley.hpp`, `@audio/src/service/AudioEngine.cpp`, `@engine/src/game/fn/TerrainEdits.cpp`, `@engine/src/game/fn/Game.cpp`.
-  - **Checked by:** `testWave2TravelingThunderFoleyAndDunes` in `@audio/test/AudioTests.cpp`.
-
 - **Douady, S., Manning, A., Hersen, P., Elbelrhiti, H., Protière, S., Daerr, A., & Kabbachi, B. (2006).** "The Song of the Dunes as a Self-Synchronized Instrument." *Physical Review Letters* 97(1), 018002, doi:10.1103/PhysRevLett.97.018002.
   - **Model:** Self-synchronized booming/singing acoustic shear emission ($f_{\text{dune}} \approx 0.4\sqrt{g / d_{\text{grain}}} \approx 86.5\text{ Hz}$ plus soft harmonics) generated when dry desert sand avalanches down a slipface, suppressed by ambient humidity or rainfall moisture bridges.
   - **Used in:** `@audio/src/dsp/type/GranularAcoustics.hpp`, `@audio/src/scene/fn/FrameToAcoustics.cpp`, `@audio/src/service/AudioEngine.cpp`.
@@ -84,7 +79,7 @@ Part of [Credits](../credits.md). Records the acoustic models, real-time DSP alg
 
 ## Embedded natural field recordings (CC0 / Public Domain)
 
-All 21 embedded 48 kHz Ogg Opus clips under `@audio/assets/sfx/` originate from verified **CC0 / Public Domain** sources ([BigSoundBank](https://bigsoundbank.com/), [Freesound](https://freesound.org/) CC0, and [Wikimedia Commons](https://commons.wikimedia.org/) Public Domain) for commercial and non-commercial use, editing, and redistribution. Exact download URLs, raw master SHA-256 hashes, processing steps, and verified peak/RMS measurements are recorded in [`@audio/assets/manifest.json`](../../@audio/assets/manifest.json) and reproduced by [`@audio/tools/fetch_assets.py`](../../@audio/tools/fetch_assets.py).
+All 42 embedded 48 kHz Ogg Opus clips under `@audio/assets/sfx/` originate from verified **CC0 / Public Domain** sources ([BigSoundBank](https://bigsoundbank.com/), [Freesound](https://freesound.org/) CC0, and [Wikimedia Commons](https://commons.wikimedia.org/) Public Domain) for commercial and non-commercial use, editing, and redistribution. Exact download URLs, raw master SHA-256 hashes, processing steps, and verified peak/RMS measurements are recorded in [`@audio/assets/manifest.json`](../../@audio/assets/manifest.json) and reproduced by [`@audio/tools/fetch_assets.py`](../../@audio/tools/fetch_assets.py).
 
 | Embedded key | Source | Title | Author | Licence | Role |
 | --- | --- | --- | --- | --- | --- |
@@ -109,3 +104,11 @@ All 21 embedded 48 kHz Ogg Opus clips under `@audio/assets/sfx/` originate from 
 | `sfx/stream.opus` | BigSoundBank `s2754` | [Mountain stream #1](https://bigsoundbank.com/mountain-stream-1-s2754.html) | Pierre Sibanarco | CC0 | Bird-free inland flowing stream |
 | `sfx/wind_base.opus` | BigSoundBank `s0595` | [Wind](https://bigsoundbank.com/wind-s0595.html) | Joseph Sardin | CC0 | Clean base wind layer |
 | `sfx/wind_whistle.opus` | BigSoundBank `s0155` | [Whistling of the Wind #2](https://bigsoundbank.com/whistling-of-the-wind-2-s0155.html) | Joseph Sardin | CC0 | Gale / hurricane / high-altitude howl |
+| `sfx/step_rock_01..04.opus` | Freesound `813622` | [Footsteps - Stone, Rock, Concrete, Cement](https://freesound.org/people/SecureSubset/sounds/813622/) | SecureSubset | CC0-1.0 | 4 real footsteps on hard stone / rock |
+| `sfx/step_dirt_01..04.opus` | Freesound `264469` | [Footsteps Dirt 01](https://freesound.org/people/aglinder/sounds/264469/) | aglinder | CC0-1.0 | 4 real footsteps on dirt / sand / gravel |
+| `sfx/step_snow_01..04.opus` | Freesound `559459` | [Footsteps or Walking in Hard Crunchy Snow](https://freesound.org/people/mshahen/sounds/559459/) | mshahen | CC0-1.0 | 4 real crunchy snow footsteps |
+| `sfx/dig_rock_01..03.opus` | Freesound `512243` | [Rock Smash](https://freesound.org/people/NeoSpica/sounds/512243/) | NeoSpica | CC0-1.0 | 3 real rock fracture / digging impacts |
+| `sfx/dig_dirt_01..03.opus` | BigSoundBank `s1305` | [Dig With a Shovel](https://bigsoundbank.com/dig-with-a-shovel-s1305.html) | Joseph Sardin | CC0 | 3 real soil / sand / gravel digging impacts |
+| `sfx/place_rock.opus` | BigSoundBank `s1022` | [Fall of Stone](https://bigsoundbank.com/fall-of-stone-s1022.html) | Joseph Sardin | CC0 | Real solid stone placement impact |
+| `sfx/collapse_rock_01.opus` | Freesound `512243` | [Rock Smash](https://freesound.org/people/NeoSpica/sounds/512243/) | NeoSpica | CC0-1.0 | Heavy rock fracture & structural collapse (variant 1) |
+| `sfx/collapse_rock_02.opus` | BigSoundBank `s1022` | [Fall of Stone](https://bigsoundbank.com/fall-of-stone-s1022.html) | Joseph Sardin | CC0 | Heavy falling rocks & debris collapse (variant 2) |

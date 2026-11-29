@@ -34,6 +34,27 @@ enum class SoundId : uint8_t {
     Stream,
     WindBase,
     WindWhistle,
+    StepRock01,
+    StepRock02,
+    StepRock03,
+    StepRock04,
+    StepDirt01,
+    StepDirt02,
+    StepDirt03,
+    StepDirt04,
+    StepSnow01,
+    StepSnow02,
+    StepSnow03,
+    StepSnow04,
+    DigRock01,
+    DigRock02,
+    DigRock03,
+    DigDirt01,
+    DigDirt02,
+    DigDirt03,
+    PlaceRock,
+    CollapseRock01,
+    CollapseRock02,
     Count,
 };
 
@@ -61,6 +82,27 @@ inline constexpr std::array<std::string_view, SoundCount> SoundResourceKeys = {
     "sfx/stream.opus",
     "sfx/wind_base.opus",
     "sfx/wind_whistle.opus",
+    "sfx/step_rock_01.opus",
+    "sfx/step_rock_02.opus",
+    "sfx/step_rock_03.opus",
+    "sfx/step_rock_04.opus",
+    "sfx/step_dirt_01.opus",
+    "sfx/step_dirt_02.opus",
+    "sfx/step_dirt_03.opus",
+    "sfx/step_dirt_04.opus",
+    "sfx/step_snow_01.opus",
+    "sfx/step_snow_02.opus",
+    "sfx/step_snow_03.opus",
+    "sfx/step_snow_04.opus",
+    "sfx/dig_rock_01.opus",
+    "sfx/dig_rock_02.opus",
+    "sfx/dig_rock_03.opus",
+    "sfx/dig_dirt_01.opus",
+    "sfx/dig_dirt_02.opus",
+    "sfx/dig_dirt_03.opus",
+    "sfx/place_rock.opus",
+    "sfx/collapse_rock_01.opus",
+    "sfx/collapse_rock_02.opus",
 };
 
 // Decoded 48 kHz 16-bit signed PCM clip (compact cache-friendly RAM footprint; zero audio-thread I/O).
@@ -106,7 +148,12 @@ struct SampleBank {
     size_t loadedCount{};
 
     [[nodiscard]] const AudioClip& get(SoundId id) const noexcept {
-        return clips[static_cast<size_t>(id)];
+        const size_t idx = static_cast<size_t>(id);
+        if (idx >= SoundCount) {
+            static const AudioClip kEmpty{};
+            return kEmpty;
+        }
+        return clips[idx];
     }
 };
 

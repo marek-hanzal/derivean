@@ -40,7 +40,7 @@ class AssetSpec:
     role: str
     channels: int
     bitrate_kbps: int
-    mode: str            # "oneshot" or "loop"
+    mode: str            # "oneshot", "foley", or "loop"
     start_sec: float = 0.0
     duration_sec: float = 0.0
     xfade_sec: float = 3.0
@@ -155,6 +155,40 @@ ASSETS: list[AssetSpec] = [
     # Pure wind layers (blended with procedural multi-band wind synthesis)
     bsb("sfx/wind_base.opus",    "0595", "wind-s0595.html",                    "Wind",                     "Joseph SARDIN", "Clean base wind bed", 1, 56, "loop", start_sec=10.0, duration_sec=24.0, xfade_sec=3.0),
     bsb("sfx/wind_whistle.opus", "0155", "whistling-of-the-wind-2-s0155.html", "Whistling of the Wind #2", "Joseph SARDIN", "Gale / hurricane / high-altitude howling", 1, 56, "loop", start_sec=5.0, duration_sec=20.0, xfade_sec=2.5),
+
+    # Real CC0 foley one-shots (footsteps on stone/dirt/snow, digging rock/dirt, placing & collapsing rock)
+    # Stone / rock footsteps (Freesound 813622, SecureSubset, CC0-1.0, 48 kHz, 171 dB SNR)
+    AssetSpec("sfx/step_rock_01.opus", "Freesound", "813622", "https://freesound.org/people/SecureSubset/sounds/813622/", ("https://cdn.freesound.org/previews/813/813622_16752880-hq.mp3",), "Footsteps - Stone, Rock, Concrete, Cement (#1)", "SecureSubset", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on hard stone/rock (variant 1)", 1, 56, "foley", start_sec=0.00, duration_sec=0.38),
+    AssetSpec("sfx/step_rock_02.opus", "Freesound", "813622", "https://freesound.org/people/SecureSubset/sounds/813622/", ("https://cdn.freesound.org/previews/813/813622_16752880-hq.mp3",), "Footsteps - Stone, Rock, Concrete, Cement (#2)", "SecureSubset", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on hard stone/rock (variant 2)", 1, 56, "foley", start_sec=1.00, duration_sec=0.38),
+    AssetSpec("sfx/step_rock_03.opus", "Freesound", "813622", "https://freesound.org/people/SecureSubset/sounds/813622/", ("https://cdn.freesound.org/previews/813/813622_16752880-hq.mp3",), "Footsteps - Stone, Rock, Concrete, Cement (#3)", "SecureSubset", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on hard stone/rock (variant 3)", 1, 56, "foley", start_sec=2.17, duration_sec=0.40),
+    AssetSpec("sfx/step_rock_04.opus", "Freesound", "813622", "https://freesound.org/people/SecureSubset/sounds/813622/", ("https://cdn.freesound.org/previews/813/813622_16752880-hq.mp3",), "Footsteps - Stone, Rock, Concrete, Cement (#4)", "SecureSubset", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on hard stone/rock (variant 4)", 1, 56, "foley", start_sec=3.42, duration_sec=0.38),
+
+    # Dirt / sand / gravel footsteps (Freesound 264469, aglinder, CC0-1.0, 48 kHz, 67 dB SNR)
+    AssetSpec("sfx/step_dirt_01.opus", "Freesound", "264469", "https://freesound.org/people/aglinder/sounds/264469/", ("https://cdn.freesound.org/previews/264/264469_1042839-hq.mp3",), "Footsteps Dirt 01 (#1)", "aglinder", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on dirt/sand/gravel (variant 1)", 1, 56, "foley", start_sec=8.56, duration_sec=0.36),
+    AssetSpec("sfx/step_dirt_02.opus", "Freesound", "264469", "https://freesound.org/people/aglinder/sounds/264469/", ("https://cdn.freesound.org/previews/264/264469_1042839-hq.mp3",), "Footsteps Dirt 01 (#2)", "aglinder", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on dirt/sand/gravel (variant 2)", 1, 56, "foley", start_sec=10.72, duration_sec=0.36),
+    AssetSpec("sfx/step_dirt_03.opus", "Freesound", "264469", "https://freesound.org/people/aglinder/sounds/264469/", ("https://cdn.freesound.org/previews/264/264469_1042839-hq.mp3",), "Footsteps Dirt 01 (#3)", "aglinder", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on dirt/sand/gravel (variant 3)", 1, 56, "foley", start_sec=11.77, duration_sec=0.38),
+    AssetSpec("sfx/step_dirt_04.opus", "Freesound", "264469", "https://freesound.org/people/aglinder/sounds/264469/", ("https://cdn.freesound.org/previews/264/264469_1042839-hq.mp3",), "Footsteps Dirt 01 (#4)", "aglinder", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real footstep on dirt/sand/gravel (variant 4)", 1, 56, "foley", start_sec=13.09, duration_sec=0.38),
+
+    # Crunchy snow footsteps (Freesound 559459, mshahen, CC0-1.0, 48 kHz, 48 dB SNR)
+    AssetSpec("sfx/step_snow_01.opus", "Freesound", "559459", "https://freesound.org/people/mshahen/sounds/559459/", ("https://cdn.freesound.org/previews/559/559459_2679905-hq.mp3",), "Footsteps or Walking in Hard Crunchy Snow (#1)", "mshahen", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real crunchy footstep in snow (variant 1)", 1, 56, "foley", start_sec=2.00, duration_sec=0.58),
+    AssetSpec("sfx/step_snow_02.opus", "Freesound", "559459", "https://freesound.org/people/mshahen/sounds/559459/", ("https://cdn.freesound.org/previews/559/559459_2679905-hq.mp3",), "Footsteps or Walking in Hard Crunchy Snow (#2)", "mshahen", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real crunchy footstep in snow (variant 2)", 1, 56, "foley", start_sec=2.82, duration_sec=0.54),
+    AssetSpec("sfx/step_snow_03.opus", "Freesound", "559459", "https://freesound.org/people/mshahen/sounds/559459/", ("https://cdn.freesound.org/previews/559/559459_2679905-hq.mp3",), "Footsteps or Walking in Hard Crunchy Snow (#3)", "mshahen", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real crunchy footstep in snow (variant 3)", 1, 56, "foley", start_sec=3.71, duration_sec=0.62),
+    AssetSpec("sfx/step_snow_04.opus", "Freesound", "559459", "https://freesound.org/people/mshahen/sounds/559459/", ("https://cdn.freesound.org/previews/559/559459_2679905-hq.mp3",), "Footsteps or Walking in Hard Crunchy Snow (#4)", "mshahen", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real crunchy footstep in snow (variant 4)", 1, 56, "foley", start_sec=4.56, duration_sec=0.64),
+
+    # Breaking / excavating solid rock (Freesound 512243, NeoSpica, CC0-1.0, 48 kHz, 84 dB SNR)
+    AssetSpec("sfx/dig_rock_01.opus", "Freesound", "512243", "https://freesound.org/people/NeoSpica/sounds/512243/", ("https://cdn.freesound.org/previews/512/512243_7704891-hq.mp3",), "Rock Smash (#1)", "NeoSpica", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real rock fracture / digging impact (variant 1)", 1, 64, "foley", start_sec=0.32, duration_sec=0.65),
+    AssetSpec("sfx/dig_rock_02.opus", "Freesound", "512243", "https://freesound.org/people/NeoSpica/sounds/512243/", ("https://cdn.freesound.org/previews/512/512243_7704891-hq.mp3",), "Rock Smash (#2)", "NeoSpica", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real rock fracture / digging impact (variant 2)", 1, 64, "foley", start_sec=2.60, duration_sec=0.85),
+    AssetSpec("sfx/dig_rock_03.opus", "Freesound", "512243", "https://freesound.org/people/NeoSpica/sounds/512243/", ("https://cdn.freesound.org/previews/512/512243_7704891-hq.mp3",), "Rock Smash (#3)", "NeoSpica", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Real rock fracture / digging impact (variant 3)", 1, 64, "foley", start_sec=4.14, duration_sec=0.90),
+
+    # Digging loose soil / sand / gravel / snow (BigSoundBank s1305, Joseph Sardin, 48 kHz FLAC, CC0)
+    bsb("sfx/dig_dirt_01.opus", "1305", "dig-with-a-shovel-s1305.html", "Dig With a Shovel (#1)", "Joseph SARDIN", "Real digging in loose soil/sand/gravel (variant 1)", 1, 56, "foley", start_sec=1.25, duration_sec=0.62),
+    bsb("sfx/dig_dirt_02.opus", "1305", "dig-with-a-shovel-s1305.html", "Dig With a Shovel (#2)", "Joseph SARDIN", "Real digging in loose soil/sand/gravel (variant 2)", 1, 56, "foley", start_sec=28.64, duration_sec=0.68),
+    bsb("sfx/dig_dirt_03.opus", "1305", "dig-with-a-shovel-s1305.html", "Dig With a Shovel (#3)", "Joseph SARDIN", "Real digging in loose soil/sand/gravel (variant 3)", 1, 56, "foley", start_sec=32.42, duration_sec=0.62),
+
+    # Heavy rock placement & structural rockfall collapse (BigSoundBank s1022 FLAC + Freesound 512243, CC0)
+    bsb("sfx/place_rock.opus",       "1022", "fall-of-stone-s1022.html", "Fall of Stone (placement impact)", "Joseph SARDIN", "Real solid stone placement thud", 1, 56, "foley", start_sec=1.68, duration_sec=0.65),
+    AssetSpec("sfx/collapse_rock_01.opus", "Freesound", "512243", "https://freesound.org/people/NeoSpica/sounds/512243/", ("https://cdn.freesound.org/previews/512/512243_7704891-hq.mp3",), "Rock Smash (#4 collapse)", "NeoSpica", "CC0-1.0 (https://creativecommons.org/publicdomain/zero/1.0/)", "Heavy rock fracture & structural collapse (variant 1)", 1, 64, "foley", start_sec=6.56, duration_sec=1.10),
+    bsb("sfx/collapse_rock_02.opus", "1022", "fall-of-stone-s1022.html", "Fall of Stone (rubble cascade)", "Joseph SARDIN", "Heavy falling rocks & debris collapse (variant 2)", 1, 64, "foley", start_sec=11.65, duration_sec=0.95),
 ]
 
 
@@ -256,6 +290,27 @@ def encode_asset(ffmpeg: str, ffprobe: str, spec: AssetSpec, raw_path: Path, dow
             str(out_path),
         ], check=True)
         ops = f"highpass=18Hz, silence-trim(-60dB), peak-norm(-1.0dBFS, gain={gain_db:+.2f}dB), opus({spec.bitrate_kbps}kbps, 48kHz, {spec.channels}ch)"
+    elif spec.mode == "foley":
+        start = max(0.0, min(spec.start_sec, max(0.0, raw_dur - 0.1)))
+        dur = min(spec.duration_sec, max(0.1, raw_dur - start))
+        fade_out = min(0.045, dur * 0.25)
+        fade_out_st = max(0.0, dur - fade_out)
+        base_filter = (
+            f"highpass=f=35,atrim=start={start:.3f}:duration={dur:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d=0.004,afade=t=out:st={fade_out_st:.3f}:d={fade_out:.3f}"
+        )
+        max_db, _ = measure_peak_db(ffmpeg, raw_path, base_filter)
+        gain_db = max(-12.0, min(22.0, -1.5 - max_db)) if max_db > -90.0 else 0.0
+        full_filter = f"{base_filter},volume={gain_db:.2f}dB,alimiter=limit=0.92:attack=1:release=20:level=false"
+        subprocess.run([
+            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(raw_path), "-af", full_filter,
+            "-ar", "48000", "-ac", str(spec.channels),
+            "-c:a", "libopus", "-b:a", f"{spec.bitrate_kbps}k",
+            "-vbr", "on", "-compression_level", "10", "-application", "audio",
+            str(out_path),
+        ], check=True)
+        ops = f"highpass=35Hz, trim({start:.2f}s+{dur:.2f}s), fade(4ms/45ms), peak-norm(-1.5dBFS, gain={gain_db:+.2f}dB), opus({spec.bitrate_kbps}kbps, 48kHz, {spec.channels}ch)"
     else:
         xf = spec.xfade_sec
         dur = min(spec.duration_sec, max(6.0, raw_dur - xf - 1.0))

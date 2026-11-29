@@ -5,11 +5,11 @@
 #include "dsp/type/CanyonReverb.hpp"
 #include "dsp/type/GranularAcoustics.hpp"
 #include "dsp/type/LiquidPhysics.hpp"
-#include "dsp/type/ModalFoley.hpp"
 #include "dsp/type/NoiseOsc.hpp"
 #include "dsp/type/SvfFilter.hpp"
 #include "dsp/type/Voices.hpp"
 #include "game/type/Frame.hpp"
+#include "scene/fn/MaterialFoley.hpp"
 #include "scene/type/AcousticState.hpp"
 
 #include <SDL3/SDL_audio.h>
@@ -48,8 +48,9 @@ public:
     // Schedules a 3D water splash event immediately.
     void triggerSplash(const Position& pos, float energy01, bool big);
 
-    // Schedules a physically-based FoleyAutomatic modal impact (van den Doel et al. 2001).
-    void triggerFoley(const Position& pos, Material material, float energy01, float sizeScale);
+    // Schedules a physically-modulated real CC0 foley recording (step, land, dig, place, collapse).
+    void triggerFoley(const Position& pos, Material material, FoleyAction action, float energy01,
+                      float azimuthOverride = 99.0f);
 
     void setMasterVolume(float volume01) noexcept;
     void setMuted(bool muted) noexcept;
@@ -66,15 +67,12 @@ private:
 
     bool pushOneShot(const OneShotCommand& cmd) noexcept;
     bool popOneShot(OneShotCommand& out) noexcept;
-    bool pushFoley(const FoleyCommand& cmd) noexcept;
-    bool popFoley(FoleyCommand& out) noexcept;
     void publishSnapshot(const AcousticSnapshot& snap) noexcept;
     const AcousticSnapshot& acquireSnapshot() noexcept;
 
     static constexpr size_t LoopCount = 11;
-    static constexpr size_t MaxOneShots = 24;
+    static constexpr size_t MaxOneShots = 32;
     static constexpr size_t RingCapacity = 64;
-    static constexpr size_t FoleyRingCapacity = 32;
 
     SampleBank bank_{};
     SDL_AudioStream* stream_{nullptr};
@@ -88,21 +86,16 @@ private:
     uint8_t writeSlot_{1};
     uint8_t readSlot_{2};
 
-    // Lock-free SPSC ring buffers for spatial one-shot events and modal foley impacts.
+    // Lock-free SPSC ring buffer for spatial one-shot events (thunder, splashes, foley).
     std::array<OneShotCommand, RingCapacity> ring_{};
     std::atomic<uint32_t> ringHead_{0};
     std::atomic<uint32_t> ringTail_{0};
-
-    std::array<FoleyCommand, FoleyRingCapacity> foleyRing_{};
-    std::atomic<uint32_t> foleyHead_{0};
-    std::atomic<uint32_t> foleyTail_{0};
 
     // Audio-thread DSP state (touched exclusively inside renderBlock / callback after init).
     std::array<DualPlayheadLoop, LoopCount> loops_{};
     std::array<OneShotVoice, MaxOneShots> oneShots_{};
     ProceduralAtmosphere procAtmo_{};
     LiquidPhysics liquid_{};
-    ModalFoleyBank foley_{};
     GranularAcoustics granular_{};
     BinauralHead oceanHead_{};
     CanyonReverb canyonReverb_{};
@@ -124,6 +117,8 @@ private:
     double lastImpulseTime_{-1.0};
     float footstepAccum_{0.0f};
     bool footstepRight_{false};
+    SoundId lastStepClip_{SoundId::Count};
+    SoundId lastImpactClip_{SoundId::Count};
     uint32_t rngState_{0xDEADBEEFu};
     float masterVolume_{0.85f};
     bool muted_{false};

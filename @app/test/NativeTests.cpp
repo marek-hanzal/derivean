@@ -132,18 +132,18 @@ void testPolarParallelTransport() {
 
 void testAudioResourcesAndCodec() {
     using namespace derivean::audio;
-    expect(embeddedAudioCount() == SoundCount, "all 21 CC0 Opus assets must be embedded");
+    expect(embeddedAudioCount() == SoundCount, "all 42 CC0/PD Opus assets must be embedded");
     for (size_t i = 0; i < SoundCount; ++i) {
         const auto view = getAudioResource(SoundResourceKeys[i]);
-        expect(!view.empty() && view.size > 4096, SoundResourceKeys[i].data());
+        expect(!view.empty() && view.size > 1500, SoundResourceKeys[i].data());
     }
     SampleBank bank{};
-    expect(loadEmbeddedSampleBank(bank), "all 21 embedded Opus streams decode cleanly");
+    expect(loadEmbeddedSampleBank(bank), "all 42 embedded Opus streams decode cleanly");
     expect(bank.loadedCount == SoundCount, "SampleBank loadedCount matches SoundCount");
     for (size_t i = 0; i < SoundCount; ++i) {
         const auto& clip = bank.clips[i];
         expect(clip.sampleRate == 48000, "decoded Opus sample rate is 48 kHz");
-        expect(clip.durationSec() > 1.0, "decoded Opus clip has valid non-zero duration");
+        expect(clip.durationSec() > 0.25, "decoded Opus clip has valid non-zero duration");
     }
 }
 
@@ -231,9 +231,10 @@ void testAudioEngineSynthesis() {
     expect(beachSnap.reverbWet == 0.0f && beachSnap.waterDropsGain == 0.0f,
            "open beach stays dry with zero overhang drips");
 
-    // Deep rocky granite canyon vs snow-blanketed canyon (Delany-Bazley 1970 winter snow hush):
+    // Deep rocky granite cave vs snow-blanketed cave (Delany-Bazley 1970 winter snow hush):
     derivean::Frame canyonFrame = f;
     canyonFrame.acoustics.canyonEnclosure = 0.85;
+    canyonFrame.acoustics.wallDistance = 8.0;
     canyonFrame.acoustics.overheadShelter = 0.96;
     canyonFrame.acoustics.groundAbsorption = 0.05; // bare granite
     const AcousticSnapshot canyonSnap = interpretFrame(canyonFrame, pose, 0.85f, false, false);
