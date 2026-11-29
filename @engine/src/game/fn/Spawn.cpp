@@ -12,8 +12,8 @@ constexpr double StandOff = 0.1;
 } // namespace
 
 SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<std::array<double, 2>>& wish,
-                            double floorMeters) {
-    sim::TangentAnchor anchor = sim::anchorAt(sim::findSphereSpawn(sphere));
+                            double floorMeters, sim::Workers* workers) {
+    sim::TangentAnchor anchor = sim::anchorAt(sim::findSphereSpawn(sphere, workers));
     double lx = 0, lz = 0;
     if (wish) {
         lx = (*wish)[0];

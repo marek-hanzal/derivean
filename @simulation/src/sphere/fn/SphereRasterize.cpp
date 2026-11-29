@@ -112,22 +112,27 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
                 const CrustBlock& blk = tec.blocks[size_t(bestB)];
                 vel = cross(blk.omega, u) * PlanetRadius;
 
-                // Estimate outward coastline normal in world frame via 2 orthogonal tangent probes in rest frame.
-                const Vec3 ref = std::abs(bestU0.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
-                const Vec3 t1 = normalized(cross(ref, bestU0));
-                const Vec3 t2 = cross(bestU0, t1);
-                constexpr double Eps = 0.0045;
-                const double g1 = (evalBlockSignedDist(blk, normalized(bestU0 + t1 * Eps)) - bestSd) / Eps;
-                const double g2 = (evalBlockSignedDist(blk, normalized(bestU0 + t2 * Eps)) - bestSd) / Eps;
-                Vec3 nInRest = t1 * g1 + t2 * g2;
-                const Vec3 nOutWorld = length(nInRest) > 1e-6 ? normalized(mulMat(blk.rot, -nInRest)) : Vec3{};
-                const double leadSpeed = dot(vel, nOutWorld);   // >0 leading subduction coast, <0 trailing passive coast!
+                // Whenever bestSd >= 0.092, bestSd + coastalFault >= 0.046 unconditionally (|coastalFault| <= 0.045),
+                // so landMask == 1.0 identically and we can skip the two finite-difference coastline-normal probes.
+                double landMask = 1.0;
+                if (bestSd < 0.092) {
+                    // Estimate outward coastline normal in world frame via 2 orthogonal tangent probes in rest frame.
+                    const Vec3 ref = std::abs(bestU0.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
+                    const Vec3 t1 = normalized(cross(ref, bestU0));
+                    const Vec3 t2 = cross(bestU0, t1);
+                    constexpr double Eps = 0.0045;
+                    const double g1 = (evalBlockSignedDist(blk, normalized(bestU0 + t1 * Eps)) - bestSd) / Eps;
+                    const double g2 = (evalBlockSignedDist(blk, normalized(bestU0 + t2 * Eps)) - bestSd) / Eps;
+                    Vec3 nInRest = t1 * g1 + t2 * g2;
+                    const Vec3 nOutWorld = length(nInRest) > 1e-6 ? normalized(mulMat(blk.rot, -nInRest)) : Vec3{};
+                    const double leadSpeed = dot(vel, nOutWorld);   // >0 leading subduction coast, <0 trailing passive coast!
 
-                // Smooth continental shelf width transition (zero jump at leadSpeed == 0.004) and L6-Nyquist-safe
-                // coastal & craton shield frequencies (fine jaggedness belongs in continuous SphereRelief).
-                const double shelfWidth = 0.084 - 0.062 * smoothstep(-0.002, 0.012, leadSpeed);
-                const double coastalFault = 0.042 * fractalNoise3(relSeed ^ 0x3333ULL, bestU0.x * 8.8, bestU0.y * 8.8, bestU0.z * 8.8, 2, 0.56);
-                const double landMask = smoothstep(-shelfWidth, 0.046, bestSd + coastalFault);
+                    // Smooth continental shelf width transition (zero jump at leadSpeed == 0.004) and L6-Nyquist-safe
+                    // coastal & craton shield frequencies (fine jaggedness belongs in continuous SphereRelief).
+                    const double shelfWidth = 0.084 - 0.062 * smoothstep(-0.002, 0.012, leadSpeed);
+                    const double coastalFault = 0.042 * fractalNoise3(relSeed ^ 0x3333ULL, bestU0.x * 8.8, bestU0.y * 8.8, bestU0.z * 8.8, 2, 0.56);
+                    landMask = smoothstep(-shelfWidth, 0.046, bestSd + coastalFault);
+                }
                 // Earth-like bimodal continental hypsometry: ~55-60% broad low plains (+20..+450 m ASL)
                 // alternating with localized craton shields & worn highlands (+500..+1500 m).
                 const double inland = smoothstep(0.025, 0.28, bestSd);

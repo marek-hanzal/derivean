@@ -198,6 +198,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    // Launch planet evolution immediately on background threads so it overlaps Metal pipeline/texture init,
+    // Opus audio decode, and RmlUi initialization on the main thread.
+    AsyncWorldLoader loader;
+    loader.start(worldSeed, worldAge);
+
     derivean::render::WorldRenderer renderer;
     if (!renderer.init(window)) {
         std::fprintf(stderr, "WorldRenderer init failed\n");
@@ -234,8 +239,6 @@ int main(int argc, char** argv) {
     bool simFlying = false;
     derivean::sim::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
     double lastDayOfYear = 172.0;
-    AsyncWorldLoader loader;
-    loader.start(worldSeed, worldAge);
 
     std::mt19937_64 rng(std::random_device{}());
 

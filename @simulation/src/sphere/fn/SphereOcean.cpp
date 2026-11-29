@@ -3,6 +3,7 @@
 #include "sphere/fn/SphereOcean.hpp"
 #include "core/fn/Exact.hpp"
 
+#include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -68,7 +69,7 @@ Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const
 
 } // namespace
 
-void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air) {
+void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     planet.oceanCurrent.assign(n, Vec3{});
@@ -94,55 +95,64 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air) {
     std::vector<double> cosLatV(n, 1.0);
     std::vector<double> sinLatV(n, 0.0);
 
-    for (size_t i = 0; i < n; ++i) {
-        const Vec3 u = grid.centre[i];
-        sinLatV[i] = u.z;
-        cosLatV[i] = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-        const SurfaceFrame f = geographicFrame(u);
-        eastDir[i] = f.first;
-        northDir[i] = f.second;
-        if (!planet.oceanWet[i]) continue;
+    const auto evalStress = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            const Vec3 u = grid.centre[i];
+            sinLatV[i] = u.z;
+            cosLatV[i] = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
+            const SurfaceFrame f = geographicFrame(u);
+            eastDir[i] = f.first;
+            northDir[i] = f.second;
+            if (!planet.oceanWet[i]) continue;
 
-        // Open-ocean marine 10 m wind retains ~0.65 of geostrophic flow (low sea-surface roughness z0 ~ 2e-4 m),
-        // matching SpectralAir's boundary-layer profile at 850 m AGL rather than rough-land damping at 0 m.
-        const Vec3 rawWind = air ? sampleSpectralAir(*air, u, 850.0).wind : prevailingAirWind(u, omegaRatio);
-        const double rawSpd = length(rawWind);
-        const Vec3 wind = rawSpd > 35.0 ? rawWind * (35.0 / rawSpd) : rawWind;
-        const double spd = std::min(rawSpd, 35.0);
-        tau[i] = wind * (AirDensity * DragCoeff * spd);
+            // Open-ocean marine 10 m wind retains ~0.65 of geostrophic flow (low sea-surface roughness z0 ~ 2e-4 m),
+            // matching SpectralAir's boundary-layer profile at 850 m AGL rather than rough-land damping at 0 m.
+            const Vec3 rawWind = air ? sampleSpectralAir(*air, u, 850.0).wind : prevailingAirWind(u, omegaRatio);
+            const double rawSpd = length(rawWind);
+            const Vec3 wind = rawSpd > 35.0 ? rawWind * (35.0 / rawSpd) : rawWind;
+            const double spd = std::min(rawSpd, 35.0);
+            tau[i] = wind * (AirDensity * DragCoeff * spd);
 
-        // Regularized Ekman volume transport per unit width U_E = (f / (rho0 * (f^2 + r_E^2))) * (tau x r_hat) [m^2/s].
-        const double cor = 2.0 * omega * u.z;
-        const double ekCoef = cor / (WaterDensity * (cor * cor + ekmanFriction * ekmanFriction));
-        ekman[i] = cross(tau[i], u) * ekCoef;
-    }
+            // Regularized Ekman volume transport per unit width U_E = (f / (rho0 * (f^2 + r_E^2))) * (tau x r_hat) [m^2/s].
+            const double cor = 2.0 * omega * u.z;
+            const double ekCoef = cor / (WaterDensity * (cor * cor + ekmanFriction * ekmanFriction));
+            ekman[i] = cross(tau[i], u) * ekCoef;
+        }
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, evalStress, 2048);
+    else evalStress(0, grid.cells);
 
     // 2. Finite-volume wind-stress curl (nabla x tau)_r and Ekman divergence w_E = nabla . U_E on wet cells.
     std::vector<double> curlRhs(n, 0.0);
-    for (int32_t c = 0; c < grid.cells; ++c) {
-        const size_t i = size_t(c);
-        if (!planet.oceanWet[i]) continue;
-        const uint8_t deg = grid.degree[i];
-        double curlSum = 0.0;
-        double ekDivSum = 0.0;
-        for (uint8_t k = 0; k < deg; ++k) {
-            const int32_t nb = grid.neighbors[i][k];
-            const size_t j = size_t(nb);
-            const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
-            const double sign = (e.left == c) ? 1.0 : -1.0;
-            const Vec3 nOut = e.normal * sign;
-            const Vec3 tCcw = cross(grid.centre[i], nOut);
-            // Neumann extrapolation tau[i] on dry coastal edges preserves zero curl under uniform wind stress.
-            const Vec3 tauEdge = planet.oceanWet[j] ? (tau[i] + tau[j]) * 0.5 : tau[i];
-            curlSum += dot(tauEdge, tCcw) * e.length;
-            if (planet.oceanWet[j]) {
-                ekDivSum += dot((ekman[i] + ekman[j]) * 0.5, nOut) * e.length;
+    const auto evalCurl = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            if (!planet.oceanWet[i]) continue;
+            const uint8_t deg = grid.degree[i];
+            double curlSum = 0.0;
+            double ekDivSum = 0.0;
+            for (uint8_t k = 0; k < deg; ++k) {
+                const int32_t nb = grid.neighbors[i][k];
+                const size_t j = size_t(nb);
+                const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
+                const double sign = (e.left == c) ? 1.0 : -1.0;
+                const Vec3 nOut = e.normal * sign;
+                const Vec3 tCcw = cross(grid.centre[i], nOut);
+                // Neumann extrapolation tau[i] on dry coastal edges preserves zero curl under uniform wind stress.
+                const Vec3 tauEdge = planet.oceanWet[j] ? (tau[i] + tau[j]) * 0.5 : tau[i];
+                curlSum += dot(tauEdge, tCcw) * e.length;
+                if (planet.oceanWet[j]) {
+                    ekDivSum += dot((ekman[i] + ekman[j]) * 0.5, nOut) * e.length;
+                }
             }
+            curlRhs[i] = (curlSum / grid.area[i]) / (WaterDensity * GyreDepth);
+            const double wEk = ekDivSum / grid.area[i];
+            planet.oceanUpwelling[i] = float(std::clamp(wEk, -8.0e-5, 8.0e-5));
         }
-        curlRhs[i] = (curlSum / grid.area[i]) / (WaterDensity * GyreDepth);
-        const double wEk = ekDivSum / grid.area[i];
-        planet.oceanUpwelling[i] = float(std::clamp(wEk, -8.0e-5, 8.0e-5));
-    }
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, evalCurl, 2048);
+    else evalCurl(0, grid.cells);
 
     // 3. Deterministic East-to-West Gauss-Seidel SOR relaxation of Stommel barotropic vorticity equation:
     //      -r nabla^2(psi) - beta d(psi)/dx = -(nabla x tau)_r / (rho0 * H),   psi = 0 on dry land.
@@ -206,24 +216,28 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air) {
     const double deepTemp = planet.surfaceKelvin > 360.0 ? std::max(DeepTemp, planet.surfaceKelvin - 15.0) : DeepTemp;
     const double maxSst = std::max(340.0, planet.surfaceKelvin + 500.0);
 
-    for (int32_t c = 0; c < grid.cells; ++c) {
-        const size_t i = size_t(c);
-        eqSst[i] = equilibriumSst(cosLatV[i], planet.surfaceKelvin, double(planet.magmaShare[i]));
-        sst[i] = eqSst[i];
-        const double absSin = std::abs(sinLatV[i]);
-        const double subtropEvap = exact::exp(-exact::pow((absSin - 0.42) / 0.20, 2.0));
-        const double precipNorm = planet.precipitation.size() == n ? double(planet.precipitation[i]) : 1.0;
-        targetSal[i] = meanSal > 0.0
-            ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi)
-            : 0.0;
-        sal[i] = targetSal[i];
-        if (!planet.oceanWet[i]) continue;
+    const auto evalCurrents = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            eqSst[i] = equilibriumSst(cosLatV[i], planet.surfaceKelvin, double(planet.magmaShare[i]));
+            sst[i] = eqSst[i];
+            const double absSin = std::abs(sinLatV[i]);
+            const double subtropEvap = exact::exp(-exact::pow((absSin - 0.42) / 0.20, 2.0));
+            const double precipNorm = planet.precipitation.size() == n ? double(planet.precipitation[i]) : 1.0;
+            targetSal[i] = meanSal > 0.0
+                ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi)
+                : 0.0;
+            sal[i] = targetSal[i];
+            if (!planet.oceanWet[i]) continue;
 
-        Vec3 vel = streamVelocityAt(grid, psi, planet.oceanWet, c);
-        const double spd = length(vel);
-        if (spd > 2.0) vel = vel * (2.0 / spd);
-        planet.oceanCurrent[i] = vel;
-    }
+            Vec3 vel = streamVelocityAt(grid, psi, planet.oceanWet, int32_t(c));
+            const double spd = length(vel);
+            if (spd > 2.0) vel = vel * (2.0 / spd);
+            planet.oceanCurrent[i] = vel;
+        }
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, evalCurrents, 2048);
+    else evalCurrents(0, grid.cells);
 
     // 5. Coupled steady-state SST, salinity & thermohaline overturning (Stommel 1961):
     //    Strictly diagonally dominant upwind M-matrix Gauss-Seidel (resolution-independent, unconditional max principle).

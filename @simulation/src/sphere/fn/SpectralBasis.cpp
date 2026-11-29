@@ -102,6 +102,13 @@ SpectralBasis makeSpectralBasis(int truncation) {
         b.lat[size_t(j)] = exact::asin(std::clamp(b.mu[size_t(j)], -1.0, 1.0));
         b.cosLat[size_t(j)] = std::sqrt(std::max(0.0, 1.0 - b.mu[size_t(j)] * b.mu[size_t(j)]));
     }
+    b.cosLon.resize(size_t(b.nLon));
+    b.sinLon.resize(size_t(b.nLon));
+    for (int i = 0; i < b.nLon; ++i) {
+        const double lon = 2.0 * std::numbers::pi * double(i) / double(b.nLon);
+        b.cosLon[size_t(i)] = exact::cos(lon);
+        b.sinLon[size_t(i)] = exact::sin(lon);
+    }
 
     b.P.assign(size_t(b.modes) * size_t(b.nLat), 0.0);
     b.dP.assign(size_t(b.modes) * size_t(b.nLat), 0.0);

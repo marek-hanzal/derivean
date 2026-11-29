@@ -36,16 +36,16 @@ void publishHydrology(SpherePlanet& planet) {
     solveSphereSeaLevel(planet);
 }
 
-void runFluvialErosion(SpherePlanet& planet) {
+void runFluvialErosion(SpherePlanet& planet, Workers* workers) {
     if (planet.surfaceWater <= 0.0) return;
     // Relax the young relief for a tenth of its wet age, at most 450 Myr. This is a
     // startup approximation for missing erosion during the coarse tectonic history.
     constexpr double PassYears = 45.0 * Myr;
     const double exposure = std::clamp((planet.time - RainStart) * 0.1, 0.0, 10 * PassYears);
-    finalizeSphereClimate(planet);
+    finalizeSphereClimate(planet, nullptr, workers);
     for (double elapsed = 0.0; elapsed < exposure; elapsed += PassYears) {
         erodeSphereSurface(planet, std::min(PassYears, exposure - elapsed));
-        updateSphereElevation(planet);
+        updateSphereElevation(planet, workers);
         solveSphereSeaLevel(planet);
     }
 }
@@ -61,7 +61,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Wor
     stepSphereTectonics(planet, dtYears);
     if (rasterize) {
         rasterizeTectonicsToPlanet(planet, workers);
-        updateSphereElevation(planet);
+        updateSphereElevation(planet, workers);
     }
     planet.time += dtYears;
     planet.surfaceKelvin = coolingSurface(planet.time);
@@ -123,6 +123,20 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     // Primordial molten Earth (t = 0): zero felsic continents, uniform thin primordial mafic skin,
     // all finite felsic potential still undifferentiated inside the hot convecting magma mantle!
     planet.mantle = makeSphereMantle(seed, 0.0, 21);
+    {
+        const SpectralBasis& mb = planet.mantle.basis;
+        planet.mantleCellBin.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const Vec3 u = grid.centre[i];
+            const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
+            double lon = exact::atan2(u.y, u.x);
+            if (lon < 0.0) lon += 2.0 * std::numbers::pi;
+            int j = 0;
+            while (j + 1 < mb.nLat && mb.lat[size_t(j + 1)] > lat) ++j;
+            const int ii = int(std::floor(lon / (2.0 * std::numbers::pi) * double(mb.nLon))) % mb.nLon;
+            planet.mantleCellBin[i] = uint32_t(size_t(j) * size_t(mb.nLon) + size_t(ii));
+        }
+    }
     planet.tectonics = SphereTectonics{};
     planet.tectonics.seed = seed;
     planet.felsic.assign(n, 0.0);
@@ -167,7 +181,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.surfaceKelvin = coolingSurface(0.0);
     planet.surfaceWater = 0.0;
     rasterizeTectonicsToPlanet(planet, workers);
-    updateSphereElevation(planet);
+    updateSphereElevation(planet, workers);
 
     if (time > 0.0) {
         const int steps = std::max(1, int(std::ceil(time / StepYears)));
@@ -183,10 +197,10 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
 
     // Final high-precision rasterization + exact sea level + global Priority-Flood fluvial valley & delta erosion!
     rasterizeTectonicsToPlanet(planet, workers);
-    updateSphereElevation(planet);
+    updateSphereElevation(planet, workers);
     solveSphereSeaLevel(planet);
-    runFluvialErosion(planet);
-    finalizeSphereClimate(planet);
+    runFluvialErosion(planet, workers);
+    finalizeSphereClimate(planet, nullptr, workers);
     publishHydrology(planet);
     return planet;
 }

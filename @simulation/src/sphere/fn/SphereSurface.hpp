@@ -5,10 +5,12 @@
 
 namespace derivean::sim {
 
-void updateSphereElevation(SpherePlanet& planet);
+class Workers;
+
+void updateSphereElevation(SpherePlanet& planet, Workers* workers = nullptr);
 // Years of fluvial evolution. Zero only refreshes hydrology on the current surface.
 void erodeSphereSurface(SpherePlanet& planet, double dtYears);
-void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air = nullptr);
+void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air = nullptr, Workers* workers = nullptr);
 double sedimentVolume(double felsic, double basalt);
 double sedimentVolume(const SpherePlanet& planet, size_t cell);
 double sedimentPassage(double slope, double distance);

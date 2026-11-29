@@ -10,10 +10,12 @@ namespace derivean::sim {
 // Rigid lithospheric plate covering both continental blocks (mixed plates) and pure oceanic basins
 // so the entire sphere S² is partitioned into a 100% closed global network of triple junctions.
 struct GlobalPlate {
-    Vec3 center{};       // unit ECEF centre of the plate
-    Vec3 omega{};        // rad/yr rigid Euler rotation vector on S²
-    int blockIndex{-1};  // index into SphereTectonics::blocks (-1 for pure oceanic plate)
-    double weight{1.0};  // angular radius bias so large cratons keep realistic ocean shelves
+    Vec3 center{};            // unit ECEF centre of the plate
+    Vec3 omega{};             // rad/yr rigid Euler rotation vector on S²
+    int blockIndex{-1};       // index into SphereTectonics::blocks (-1 for pure oceanic plate)
+    double weight{1.0};       // angular radius bias so large cratons keep realistic ocean shelves
+    Vec3 blockWorldCenter{};  // cached mulMat(blk.rot, blk.restCenter) for O(1) plateScore rejection
+    double blockCosBound{2.0};// cached cos(min(pi, blk.restBoundRad + 0.08))
 };
 
 struct PlateBoundarySample {

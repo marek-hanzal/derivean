@@ -374,16 +374,22 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet,
     slabCooling.assign(nGrid, 0.0);
     std::vector<double> wSum(nGrid, 0.0);
 
+    const bool hasBins = planet.mantleCellBin.size() == size_t(grid.cells);
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
-        const Vec3 u = grid.centre[i];
-        const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
-        double lon = exact::atan2(u.y, u.x);
-        if (lon < 0) lon += 2.0 * std::numbers::pi;
-        int j = 0;
-        while (j + 1 < b.nLat && b.lat[size_t(j + 1)] > lat) ++j;
-        const int ii = int(std::floor(lon / (2.0 * std::numbers::pi) * double(b.nLon))) % b.nLon;
-        const size_t idx = size_t(j) * size_t(b.nLon) + size_t(ii);
+        size_t idx = 0;
+        if (hasBins) {
+            idx = size_t(planet.mantleCellBin[i]);
+        } else {
+            const Vec3 u = grid.centre[i];
+            const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
+            double lon = exact::atan2(u.y, u.x);
+            if (lon < 0) lon += 2.0 * std::numbers::pi;
+            int j = 0;
+            while (j + 1 < b.nLat && b.lat[size_t(j + 1)] > lat) ++j;
+            const int ii = int(std::floor(lon / (2.0 * std::numbers::pi) * double(b.nLon))) % b.nLon;
+            idx = size_t(j) * size_t(b.nLon) + size_t(ii);
+        }
 
         const double hf = planet.felsic[i] / grid.area[i];
         const double blanket = std::clamp((hf - 10000.0) / 18000.0, 0.0, 1.0);

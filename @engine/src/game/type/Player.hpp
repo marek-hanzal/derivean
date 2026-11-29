@@ -22,6 +22,6 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
 bool awaitsGround(const Game& game);
 void resolveOverlap(Game& game);
 SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<std::array<double, 2>>& wish,
-                            double floorMeters = sim::WorldFloor);
+                            double floorMeters = sim::WorldFloor, sim::Workers* workers = nullptr);
 
 } // namespace derivean

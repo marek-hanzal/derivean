@@ -352,12 +352,12 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     world.sky = skyAt(world.instant);
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
-        stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0);
+        stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
     if (world.planet.surfaceWater > 0.0) {
-        finalizeSphereClimate(world.planet, &world.air);
+        finalizeSphereClimate(world.planet, &world.air, workers);
         syncSpectralAirSurface(world.air, world.planet);
     }
     world.air.timeSeconds = world.instant.seconds;
@@ -387,46 +387,70 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     return geologyChanged;
 }
 
-Vec3 findSphereSpawn(const SphereWorld& world) {
+Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers) {
     const SpherePlanet& planet = world.planet;
     const IcoGrid& grid = *planet.grid;
+    const bool hasOcean = planet.surfaceWater > 0.0;
+
+    auto evalChunk = [&](int32_t begin, int32_t end) -> std::pair<double, int32_t> {
+        double chunkBest = -1e30;
+        int32_t chunkIdx = begin;
+        for (int32_t c = begin; c < end; ++c) {
+            const double lat = std::abs(grid.centre[size_t(c)].z);
+            if (!hasOcean) {
+                // Hadean magma ocean: spawn over a hot glowing magma field near the equator/mid-latitudes.
+                const double magma = double(planet.magmaShare[size_t(c)]);
+                const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0;
+                if (score > chunkBest) chunkBest = score, chunkIdx = c;
+                continue;
+            }
+            const double h = double(planet.elevation[size_t(c)]) - planet.seaLevel;
+            if (h < -140.0 || h > 420.0) continue;
+            bool nearSea = false;
+            double maxDiff = 0;
+            const uint8_t deg = grid.degree[size_t(c)];
+            for (uint8_t k = 0; k < deg; ++k) {
+                const int32_t nb = grid.neighbors[size_t(c)][k];
+                const double nh = double(planet.elevation[size_t(nb)]) - planet.seaLevel;
+                if (nh <= 0) nearSea = true;
+                maxDiff = std::max(maxDiff, std::abs(nh - h));
+            }
+            int32_t hint = c;
+            const SphereTerrainColumn col = sampleSphereTerrain(planet, grid.centre[size_t(c)], &hint);
+            const double realH = col.ground - planet.seaLevel;
+            if (realH < 8.0 || realH > 380.0 || col.slope > 0.32 || col.freshwaterLevel > col.ground) continue;
+            const double prec = double(planet.precipitation[size_t(c)]);
+            const double temp = double(planet.temperature[size_t(c)]);
+            const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
+            const double mild = exact::exp(-exact::pow((temp - 289.0) / 14.0, 2.0));
+            const double lowBonus = exact::exp(-exact::pow((realH - 75.0) / 120.0, 2.0));
+            const double flatBonus = std::max(0.0, 1.0 - col.slope * 3.0) * 140.0;
+            const double score = (nearSea ? 650.0 : 0.0) + std::min(maxDiff, 850.0) * 0.75
+                               + lush * 320.0 + mild * 240.0 + lowBonus * 180.0 + flatBonus
+                               - std::abs(lat - 0.52) * 700.0;
+            if (score > chunkBest) chunkBest = score, chunkIdx = c;
+        }
+        return {chunkBest, chunkIdx};
+    };
+
     int32_t best = 0;
     double bestScore = -1e30;
-    const bool hasOcean = planet.surfaceWater > 0.0;
-    for (int32_t c = 0; c < grid.cells; ++c) {
-        const double lat = std::abs(grid.centre[size_t(c)].z);
-        if (!hasOcean) {
-            // Hadean magma ocean: spawn over a hot glowing magma field near the equator/mid-latitudes.
-            const double magma = double(planet.magmaShare[size_t(c)]);
-            const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0;
-            if (score > bestScore) bestScore = score, best = c;
-            continue;
+    if (workers && grid.cells >= 4096) {
+        constexpr int32_t Chunk = 1024;
+        const int numChunks = (grid.cells + Chunk - 1) / Chunk;
+        std::vector<std::pair<double, int32_t>> results(size_t(numChunks), {-1e30, 0});
+        workers->parallelFor(numChunks, [&](int cb, int ce) {
+            for (int ch = cb; ch < ce; ++ch) {
+                const int32_t start = int32_t(ch) * Chunk;
+                const int32_t stop = std::min(grid.cells, start + Chunk);
+                results[size_t(ch)] = evalChunk(start, stop);
+            }
+        }, 1);
+        for (const auto& [sc, idx] : results) {
+            if (sc > bestScore) bestScore = sc, best = idx;
         }
-        const double h = double(planet.elevation[size_t(c)]) - planet.seaLevel;
-        if (h < -140.0 || h > 420.0) continue;
-        bool nearSea = false;
-        double maxDiff = 0;
-        const uint8_t deg = grid.degree[size_t(c)];
-        for (uint8_t k = 0; k < deg; ++k) {
-            const int32_t nb = grid.neighbors[size_t(c)][k];
-            const double nh = double(planet.elevation[size_t(nb)]) - planet.seaLevel;
-            if (nh <= 0) nearSea = true;
-            maxDiff = std::max(maxDiff, std::abs(nh - h));
-        }
-        int32_t hint = c;
-        const SphereTerrainColumn col = sampleSphereTerrain(planet, grid.centre[size_t(c)], &hint);
-        const double realH = col.ground - planet.seaLevel;
-        if (realH < 8.0 || realH > 380.0 || col.slope > 0.32 || col.freshwaterLevel > col.ground) continue;
-        const double prec = double(planet.precipitation[size_t(c)]);
-        const double temp = double(planet.temperature[size_t(c)]);
-        const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
-        const double mild = exact::exp(-exact::pow((temp - 289.0) / 14.0, 2.0));
-        const double lowBonus = exact::exp(-exact::pow((realH - 75.0) / 120.0, 2.0));
-        const double flatBonus = std::max(0.0, 1.0 - col.slope * 3.0) * 140.0;
-        const double score = (nearSea ? 650.0 : 0.0) + std::min(maxDiff, 850.0) * 0.75
-                           + lush * 320.0 + mild * 240.0 + lowBonus * 180.0 + flatBonus
-                           - std::abs(lat - 0.52) * 700.0;
-        if (score > bestScore) bestScore = score, best = c;
+    } else {
+        std::tie(bestScore, best) = evalChunk(0, grid.cells);
     }
     if (bestScore < -1e29 && hasOcean) {
         double bestH = -1e30;

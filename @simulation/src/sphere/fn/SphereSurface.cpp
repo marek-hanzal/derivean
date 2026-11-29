@@ -2,6 +2,7 @@
 #include "core/fn/Exact.hpp"
 
 #include "core/fn/Noise.hpp"
+#include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -27,70 +28,84 @@ double sedimentVolume(const SpherePlanet& planet, size_t cell) {
     return sedimentVolume(planet.sediment[cell], planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[cell]);
 }
 
-void updateSphereElevation(SpherePlanet& planet) {
+void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const int32_t n = grid.cells;
-    for (int32_t c = 0; c < n; ++c) {
-        const size_t i = size_t(c);
-        const double invA = 1.0 / grid.area[i];
-        const double hf = planet.felsic[i] * invA;
-        const double hb = planet.basalt[i] * invA;
-        const double hs = sedimentVolume(planet, i) * invA;
-        const double total = hf + hb + hs;
-        planet.crust[i] = float(total);
 
-        // Airy isostasy: buoyant felsic/sediment float high; dense ageing basalt subsides thermally.
-        const double buoyF = hf * (MantleDensity - FelsicDensity) / MantleDensity;
-        const double buoyB = hb * (MantleDensity - BasaltDensity) / MantleDensity;
-        const double buoyS = hs * (MantleDensity - SedimentDensity) / MantleDensity;
-        const double oceanShare = std::clamp(1.0 - hf / 14000.0, 0.0, 1.0);
-        // Tuned square-root subsidence and hard cap, inspired by Parsons–Sclater. See the
-        // calibration and its limits in docs/simulation/sphere-surface.md.
-        const double ageMyr = std::clamp(double(planet.crustAge[i]) / Myr, 0.0, 180.0);
-        const double subsidence = 2400.0 * std::sqrt(ageMyr / 180.0) * oceanShare;
-        // Subduction slab flexure bends convergent lithosphere down into deep trenches (-2.0..-3.6 km).
-        const double conv = std::max(0.0, -double(planet.divergence[i]));
-        const double trench = 3400.0 * std::clamp(conv * 2.4e7, 0.0, 1.0) * (0.35 + 0.65 * oceanShare);
-        // Extensional lithospheric necking drops continental rift grabens (-400..-1450 m, including sub-sea rifts!).
-        const double divPos = std::max(0.0, double(planet.divergence[i]));
-        const double riftFlex = 1450.0 * std::clamp(divPos * 2.2e7, 0.0, 1.0) * (1.0 - 0.75 * oceanShare);
-        // Dynamic topography from mantle thermal buoyancy (~1.8 m/K).
-        const double dynTopo = 1.8 * double(planet.mantleTemp[i]);
+    // Cache static seed/geometry-only intracratonic rift & endorheic basin factor once per planet.
+    if (planet.cratonBasinFactor.size() != size_t(n)) {
+        planet.cratonBasinFactor.resize(size_t(n));
+        const auto buildBasin = [&](int begin, int end) {
+            for (int c = begin; c < end; ++c) {
+                const size_t i = size_t(c);
+                const Vec3 u = grid.centre[i];
+                Vec3 ur = u;
+                rotateNoise3(ur.x, ur.y, ur.z);
+                // Warp rift trace organically across the continent.
+                const double wx = gradientNoise3(planet.seed ^ 0x6a11ULL, u.x * 3.4, u.y * 3.4, u.z * 3.4);
+                const double wy = gradientNoise3(planet.seed ^ 0x6a22ULL, ur.x * 3.4 + 2.1, ur.y * 3.4 - 1.3, ur.z * 3.4 + 0.9);
+                const double wz = gradientNoise3(planet.seed ^ 0x6a33ULL, u.x * 3.4 - 1.7, u.y * 3.4 + 2.5, u.z * 3.4 - 1.1);
+                const Vec3 uw = normalized(u + Vec3{wx, wy, wz} * 0.085);
 
-        // Intracratonic failed rifts (East African / Dead Sea / Baikal scale) & endorheic collapse basins
-        // (Turpan / Qattara / Death Valley scale): carves dramatic dry sub-sea-level grabens & basins right
-        // inside large continents without altering finite felsic/basalt mass conservation!
-        double cratonBasin = 0.0;
-        const double contInterior = std::clamp((hf - 10500.0) / 8500.0, 0.0, 1.0) * (1.0 - oceanShare);
-        if (contInterior > 0.02) {
-            const Vec3 u = grid.centre[i];
-            Vec3 ur = u;
-            rotateNoise3(ur.x, ur.y, ur.z);
-            // Warp rift trace organically across the continent.
-            const double wx = gradientNoise3(planet.seed ^ 0x6a11ULL, u.x * 3.4, u.y * 3.4, u.z * 3.4);
-            const double wy = gradientNoise3(planet.seed ^ 0x6a22ULL, ur.x * 3.4 + 2.1, ur.y * 3.4 - 1.3, ur.z * 3.4 + 0.9);
-            const double wz = gradientNoise3(planet.seed ^ 0x6a33ULL, u.x * 3.4 - 1.7, u.y * 3.4 + 2.5, u.z * 3.4 - 1.1);
-            const Vec3 uw = normalized(u + Vec3{wx, wy, wz} * 0.085);
+                // A. Continental rift graben trough (~150-240 km wide) with raised +240 m rift-shoulder flanks.
+                const double riftProv = std::clamp((gradientNoise3(planet.seed ^ 0x6b01ULL, u.x * 2.4, u.y * 2.4, u.z * 2.4) + 0.12) / 0.58, 0.0, 1.0);
+                const double rVal = std::abs(gradientNoise3(planet.seed ^ 0x6b11ULL, uw.x * 7.2, uw.y * 7.2, uw.z * 7.2));
+                const double trough = std::clamp((0.15 - rVal) / 0.15, 0.0, 1.0);
+                const double troughS = trough * trough * (3.0 - 2.0 * trough);
+                const double shoulder = exact::exp(-exact::pow((rVal - 0.21) / 0.085, 2.0));
+                double factor = (240.0 * shoulder - 1150.0 * troughS) * riftProv;
 
-            // A. Continental rift graben trough (~150-240 km wide) with raised +240 m rift-shoulder flanks.
-            const double riftProv = std::clamp((gradientNoise3(planet.seed ^ 0x6b01ULL, u.x * 2.4, u.y * 2.4, u.z * 2.4) + 0.12) / 0.58, 0.0, 1.0);
-            const double rVal = std::abs(gradientNoise3(planet.seed ^ 0x6b11ULL, uw.x * 7.2, uw.y * 7.2, uw.z * 7.2));
-            const double trough = std::clamp((0.15 - rVal) / 0.15, 0.0, 1.0);
-            const double troughS = trough * trough * (3.0 - 2.0 * trough);
-            const double shoulder = exact::exp(-exact::pow((rVal - 0.21) / 0.085, 2.0));
-            cratonBasin += (240.0 * shoulder - 1150.0 * troughS) * riftProv * contInterior;
-
-            // B. Closed endorheic tectonic depression basins (~160-280 km across, dropping -600..-1050 m).
-            const double bNoise = gradientNoise3(planet.seed ^ 0x6c11ULL, ur.x * 8.6, ur.y * 8.6, ur.z * 8.6);
-            if (bNoise > 0.24) {
-                const double bq = std::clamp((bNoise - 0.24) / 0.44, 0.0, 1.0);
-                const double bSmooth = bq * bq * (3.0 - 2.0 * bq);
-                cratonBasin -= 1020.0 * bSmooth * contInterior;
+                // B. Closed endorheic tectonic depression basins (~160-280 km across, dropping -600..-1050 m).
+                const double bNoise = gradientNoise3(planet.seed ^ 0x6c11ULL, ur.x * 8.6, ur.y * 8.6, ur.z * 8.6);
+                if (bNoise > 0.24) {
+                    const double bq = std::clamp((bNoise - 0.24) / 0.44, 0.0, 1.0);
+                    const double bSmooth = bq * bq * (3.0 - 2.0 * bq);
+                    factor -= 1020.0 * bSmooth;
+                }
+                planet.cratonBasinFactor[i] = factor;
             }
-        }
-
-        planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence - trench - riftFlex + dynTopo + cratonBasin);
+        };
+        if (workers && n >= 4096) workers->parallelFor(n, buildBasin, 2048);
+        else buildBasin(0, n);
     }
+
+    const auto evalElev = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            const double invA = 1.0 / grid.area[i];
+            const double hf = planet.felsic[i] * invA;
+            const double hb = planet.basalt[i] * invA;
+            const double hs = sedimentVolume(planet, i) * invA;
+            const double total = hf + hb + hs;
+            planet.crust[i] = float(total);
+
+            // Airy isostasy: buoyant felsic/sediment float high; dense ageing basalt subsides thermally.
+            const double buoyF = hf * (MantleDensity - FelsicDensity) / MantleDensity;
+            const double buoyB = hb * (MantleDensity - BasaltDensity) / MantleDensity;
+            const double buoyS = hs * (MantleDensity - SedimentDensity) / MantleDensity;
+            const double oceanShare = std::clamp(1.0 - hf / 14000.0, 0.0, 1.0);
+            // Tuned square-root subsidence and hard cap, inspired by Parsons–Sclater. See the
+            // calibration and its limits in docs/simulation/sphere-surface.md.
+            const double ageMyr = std::clamp(double(planet.crustAge[i]) / Myr, 0.0, 180.0);
+            const double subsidence = 2400.0 * std::sqrt(ageMyr / 180.0) * oceanShare;
+            // Subduction slab flexure bends convergent lithosphere down into deep trenches (-2.0..-3.6 km).
+            const double conv = std::max(0.0, -double(planet.divergence[i]));
+            const double trench = 3400.0 * std::clamp(conv * 2.4e7, 0.0, 1.0) * (0.35 + 0.65 * oceanShare);
+            // Extensional lithospheric necking drops continental rift grabens (-400..-1450 m, including sub-sea rifts!).
+            const double divPos = std::max(0.0, double(planet.divergence[i]));
+            const double riftFlex = 1450.0 * std::clamp(divPos * 2.2e7, 0.0, 1.0) * (1.0 - 0.75 * oceanShare);
+            // Dynamic topography from mantle thermal buoyancy (~1.8 m/K).
+            const double dynTopo = 1.8 * double(planet.mantleTemp[i]);
+
+            // Intracratonic failed rifts & endorheic collapse basins without altering finite mass conservation.
+            const double contInterior = std::clamp((hf - 10500.0) / 8500.0, 0.0, 1.0) * (1.0 - oceanShare);
+            const double cratonBasin = contInterior > 0.02 ? planet.cratonBasinFactor[i] * contInterior : 0.0;
+
+            planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence - trench - riftFlex + dynTopo + cratonBasin);
+        }
+    };
+    if (workers && n >= 4096) workers->parallelFor(n, evalElev, 4096);
+    else evalElev(0, n);
 
     // Precompute smooth area-weighted per-vertex tangent elevation gradients so continuous SphereQuery
     // never suffers C⁰ slope discontinuities across 111 km icosahedral triangle edges.

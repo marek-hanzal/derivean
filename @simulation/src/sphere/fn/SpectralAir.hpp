@@ -9,6 +9,8 @@
 
 namespace derivean::sim {
 
+class Workers;
+
 // Live global weather atlas (width = 256 lon, height = 256 = 128 top [cloud, precip, pressure, rh]
 // + 128 bottom [windEast, windNorth, temp, cyclonicVorticity]) for crisp hurricane eyes, comma fronts & supercells.
 constexpr int GlobalWeatherWidth = 256;
@@ -30,7 +32,8 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet);
 //   3. Semi-Lagrangian dynamics and locally conservative vapour transport on S²
 //   4. Real S2 solar insolation, thermal wind, surface friction, evaporation, rain/snow & dust
 //   5. Exact analytic spectral hyperdamping exp(-ν (l(l+1)/R²)² dt)
-void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant& instant, double dtSeconds);
+void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant& instant, double dtSeconds,
+                     Workers* workers = nullptr);
 
 // Smooth seam-free evaluation of wind (ECEF ℝ³ tangent), temperature, barometric pressure,
 // humidity, precipitation, clouds and dust at any 3D point on/above the sphere.

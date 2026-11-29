@@ -45,9 +45,8 @@ double plateScore(const SpherePlanet& planet, const GlobalPlate& p, Vec3 u, Vec3
     const double ang = exact::acos(std::clamp(dot(uw, p.center), -1.0, 1.0));
     double score = p.weight - ang;
     if (p.blockIndex >= 0 && size_t(p.blockIndex) < planet.tectonics.blocks.size()) {
-        const CrustBlock& blk = planet.tectonics.blocks[size_t(p.blockIndex)];
-        const Vec3 wc = mulMat(blk.rot, blk.restCenter);
-        if (dot(u, wc) > exact::cos(std::min(std::numbers::pi, blk.restBoundRad + 0.08))) {
+        if (dot(u, p.blockWorldCenter) > p.blockCosBound) {
+            const CrustBlock& blk = planet.tectonics.blocks[size_t(p.blockIndex)];
             const double sd = evalBlockSignedDist(blk, mulMatT(blk.rot, u));
             score += 0.11 * exact::tanh(sd * 5.0);
         } else {
@@ -64,13 +63,23 @@ std::vector<GlobalPlate> buildGlobalPlates(const SpherePlanet& planet) {
     const SphereTectonics& tec = planet.tectonics;
     if (!tec.nucleated || planet.surfaceWater <= 0.0) return plates;
 
+    // Precompute world-space centres & bounding cosines once for all blocks.
+    const size_t nBlocks = tec.blocks.size();
+    std::vector<Vec3> blkWorldCenter(nBlocks);
+    std::vector<double> blkCosBound(nBlocks);
+    for (size_t i = 0; i < nBlocks; ++i) {
+        blkWorldCenter[i] = mulMat(tec.blocks[i].rot, tec.blocks[i].restCenter);
+        blkCosBound[i] = exact::cos(tec.blocks[i].restBoundRad);
+    }
+
     // 1. Every major continental block anchors a mixed continental+oceanic plate with its exact Euler pole.
-    for (size_t i = 0; i < tec.blocks.size(); ++i) {
+    for (size_t i = 0; i < nBlocks; ++i) {
         const CrustBlock& b = tec.blocks[i];
         if (b.isMicro || b.areaFrac < 0.024) continue;
-        const Vec3 wc = mulMat(b.rot, b.restCenter);
+        const Vec3 wc = blkWorldCenter[i];
         const double w = 0.08 + 0.34 * std::sqrt(std::max(0.01, b.areaFrac));
-        plates.push_back({wc, b.omega, int(i), w});
+        const double cosB = exact::cos(std::min(std::numbers::pi, b.restBoundRad + 0.08));
+        plates.push_back({wc, b.omega, int(i), w, wc, cosB});
     }
 
     // 2. Emergent oceanic plates from mantle convection & lithospheric thermal buckling:
@@ -87,9 +96,9 @@ std::vector<GlobalPlate> buildGlobalPlates(const SpherePlanet& planet) {
         for (int i = 0; i < 360; ++i) {
             const Vec3 u = fibonacciDir(i, 360);
             bool onLand = false;
-            for (const CrustBlock& b : tec.blocks) {
-                const Vec3 wc = mulMat(b.rot, b.restCenter);
-                if (dot(u, wc) > exact::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.05) {
+            for (size_t bi = 0; bi < nBlocks; ++bi) {
+                if (dot(u, blkWorldCenter[bi]) > blkCosBound[bi]
+                    && evalBlockSignedDist(tec.blocks[bi], mulMatT(tec.blocks[bi].rot, u)) > -0.05) {
                     onLand = true;
                     break;
                 }

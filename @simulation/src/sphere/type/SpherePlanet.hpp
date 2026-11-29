@@ -88,6 +88,10 @@ struct SpherePlanet {
     std::vector<float> seaSurfaceTemp;// K coupled sea surface temperature
     std::vector<float> oceanSalinity; // kg/m³ surface salinity
     std::vector<float> oceanUpwelling;// m/s Ekman vertical upwelling (>0 cold deep water rising)
+
+    // Static per-cell cached factors (derived purely from seed/grid/mantle basis; immutable after init).
+    std::vector<double> cratonBasinFactor; // m per unit contInterior for intracratonic rift/basin depression
+    std::vector<uint32_t> mantleCellBin;   // IcoGrid cell -> mantle spectral grid bin index
 };
 
 } // namespace derivean::sim

@@ -326,8 +326,9 @@ void testWaves() {
     // midpoint samples are fixed, so mass flow cannot appear in the dry cell.
     constexpr int n = WaterFlowGridSize;
     WaterFlowTerrain river;
-    river.planet = &world.planet;
+    river.planetSeed = world.planet.seed;
     river.planetTime = world.planet.time;
+    river.hasPlanet = true;
     river.anchor = anchor;
     river.originX = river.originZ = -4.0 * n;
     river.centers.assign(n * n, {100.0, DryWaterLevel, 0.0, false});

@@ -97,6 +97,10 @@ double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
     for (const CratonLobe& lobe : block.lobes) {
         if (lobe.isBasin) continue;
         const double d = exact::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
+        // Exact smoothMax(sd, lobeSd, 0.050) == sd reject whenever lobeSd <= sd - 0.050:
+        // |fractalNoise3| <= 1.0 so |jag| <= 0.145 (0.155 with safety margin).
+        const double maxR = lobe.radius * std::sqrt(std::max(lobe.aspect, 1.0 / lobe.aspect));
+        if (sd >= -3.0 && maxR + 0.155 - d <= sd - 0.050) continue;
         const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
         const double tLen = length(tang);
         double effR = lobe.radius;
@@ -106,6 +110,7 @@ double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
             const double rx = lobe.radius * std::sqrt(lobe.aspect);
             const double ry = lobe.radius / std::sqrt(lobe.aspect);
             effR = 1.0 / exact::hypot(ca / rx, sa / ry);
+            if (sd >= -3.0 && effR + 0.155 - d <= sd - 0.050) continue;
         }
         // Independent 3-axis domain warp (eliminates single-scalar diagonal shear) capped below L6 Nyquist.
         const double wx = 0.36 * fractalNoise3(lobe.lobeSeed ^ 0xabcdULL, u0.x * 3.1, u0.y * 3.1, u0.z * 3.1, 2, 0.54);
@@ -116,6 +121,10 @@ double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
         sd = (sd < -3.0) ? lobeSd : smoothMax(sd, lobeSd, 0.050);
     }
     for (const RiftCut& cut : block.cuts) {
+        // Exact smoothMin(sd, riftSd, 0.016) == sd reject whenever riftSd >= sd + 0.016.
+        const double base = exact::asin(std::clamp(dot(u0, cut.axis), -1.0, 1.0)) - cut.offset;
+        const double maxPerturb = (cut.bendAmp * 1.85 + cut.stepAmp * 2.25 + cut.roughAmp * 1.05) * 1.05;
+        if (cut.sign * base - maxPerturb >= sd + 0.016) continue;
         sd = smoothMin(sd, evalRiftSignedDist(cut, u0), 0.016);
     }
     return sd;
@@ -126,6 +135,8 @@ double evalBlockBasin(const CrustBlock& block, Vec3 u0) {
     for (const CratonLobe& lobe : block.lobes) {
         if (!lobe.isBasin) continue;
         const double d = exact::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
+        const double maxR = lobe.radius * std::sqrt(std::max(lobe.aspect, 1.0 / lobe.aspect));
+        if (maxR + 0.095 - d <= 0.0) continue;
         const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);
         const double tLen = length(tang);
         double effR = lobe.radius;
@@ -135,6 +146,7 @@ double evalBlockBasin(const CrustBlock& block, Vec3 u0) {
             const double rx = lobe.radius * std::sqrt(lobe.aspect);
             const double ry = lobe.radius / std::sqrt(lobe.aspect);
             effR = 1.0 / exact::hypot(ca / rx, sa / ry);
+            if (effR + 0.095 - d <= 0.0) continue;
         }
         const double jag = 0.085 * fractalNoise3(lobe.lobeSeed, u0.x * 6.5, u0.y * 6.5, u0.z * 6.5, 4, 0.56);
         const double inside = std::clamp((effR + jag - d) / std::max(0.04, effR * 0.65), 0.0, 1.0);

@@ -19,6 +19,8 @@ struct SpectralBasis {
     std::vector<double> mu;        // sin(lat), descending from north (+1) to south (-1)
     std::vector<double> lat;       // rad, asin(mu)
     std::vector<double> cosLat;    // sqrt(1 - mu²)
+    std::vector<double> cosLon;    // cos(2π i / nLon) precomputed per longitude column
+    std::vector<double> sinLon;    // sin(2π i / nLon) precomputed per longitude column
     std::vector<double> weight;    // Gauss-Legendre weights, Σ weight = 2.0
     // Orthonormal P_lm(mu_j) with ∫_{-1}^1 P_lm² dμ = 2, indexed [mode * nLat + j].
     std::vector<double> P;

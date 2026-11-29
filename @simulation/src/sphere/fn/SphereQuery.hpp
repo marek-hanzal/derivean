@@ -52,7 +52,7 @@ inline constexpr double WeatherStepSeconds = 15.0 * 60.0;
 bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps = 8);
 
 // Picks a habitable coastal/land spawn direction on S² for a given seed.
-Vec3 findSphereSpawn(const SphereWorld& world);
+Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers = nullptr);
 
 // Lock-free terrain column evaluation on S² (reads immutable SpherePlanet only).
 // `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.

@@ -554,11 +554,12 @@ Game::Game(const PlanetOptions& options)
     airJobs.finished = std::make_shared<Mailbox<AirJobResult>>();
     // Share one playable floor across spawn, column voxel streaming, void recovery, and WorldInfo:
     // keep WorldFloor (-8192 m) on mature worlds and extend smoothly when young Hadean surfaces sit deeper (DREV-036).
-    const SphereStart rawStart = findSphereStart(nature.sphere, options.spawn, -1e9);
-    world.voidLevel = rawStart.feet[1] < sim::WorldFloor + 256.0
-        ? std::min(WorldFloorLevel, int(std::floor((rawStart.feet[1] - 512.0) / ChunkMeters)))
+    sim::Workers* fastPool = nature.crew ? &*nature.crew : nullptr;
+    SphereStart start = findSphereStart(nature.sphere, options.spawn, -1e9, fastPool);
+    world.voidLevel = start.feet[1] < sim::WorldFloor + 256.0
+        ? std::min(WorldFloorLevel, int(std::floor((start.feet[1] - 512.0) / ChunkMeters)))
         : WorldFloorLevel;
-    const SphereStart start = findSphereStart(nature.sphere, options.spawn, double(world.voidLevel) * ChunkMeters);
+    start.feet[1] = std::max(start.feet[1], (double(world.voidLevel) * ChunkMeters + 2.0) + 0.1);
     anchor = start.anchor;
     spawn = start.feet;
     waves.seaLevel = nature.sphere.planet.seaLevel;
