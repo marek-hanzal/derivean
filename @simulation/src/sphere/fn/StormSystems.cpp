@@ -1,4 +1,4 @@
-// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~417 lines).
+// Cohesive Lagrangian hurricane, extratropical comma cyclone & severe supercell dynamics (~435 lines).
 #include "sphere/fn/StormSystems.hpp"
 
 #include "core/fn/Noise.hpp"
@@ -81,6 +81,35 @@ Vec3 computeSteerVel(const SpectralAir& air, StormKind kind, Vec3 center) {
     return frame.first * steerE + frame.second * steerN;
 }
 
+// Thermodynamic intensity relaxation target & rate (Emanuel 1986 WISHE; DREV-017).
+std::pair<double, double> computeIntensityDynamics(const SpectralAir& air, const StormCell& s) {
+    const size_t idx = nearestGridIdx(air.basis, s.center);
+    const double land = air.landMask[idx];
+    const double tempC = air.temperature[idx] - 273.15;
+    const double lifeFrac = s.age / std::max(1.0, s.lifetime);
+    if (s.kind == StormKind::Hurricane) {
+        const double cap = vapourCapacity(air.temperature[idx]);
+        const double rh = std::clamp(air.moisture[idx] / std::max(0.1, cap), 0.0, 1.0);
+        const double tempFuel = std::clamp((tempC - 23.5) / 5.5, 0.0, 1.0);
+        const double moistFuel = std::clamp((rh - 0.50) / 0.30, 0.0, 1.0);
+        const double fuel = tempFuel * moistFuel;
+        const bool warmMoistOcean = (land < 0.35 && fuel > 0.12 && std::abs(s.center.z) < 0.58);
+        if (warmMoistOcean && lifeFrac < 0.80) {
+            return {std::clamp(0.45 + 0.55 * fuel, 0.45, 1.0), 1.0 / (1.2 * 86400.0)};
+        }
+        return {0.0, land > 0.45 ? (1.0 / (0.85 * 86400.0)) : (1.0 / (1.5 * 86400.0))};
+    }
+    if (s.kind == StormKind::Extratropical) {
+        const double target = lifeFrac < 0.70
+            ? std::sin(std::clamp(lifeFrac / 0.70, 0.0, 1.0) * std::numbers::pi * 0.82 + 0.18)
+            : 0.0;
+        return {target, 1.0 / (1.2 * 86400.0)};
+    }
+    const double rh = std::clamp(air.moisture[idx] / std::max(0.1, vapourCapacity(air.temperature[idx])), 0.0, 1.0);
+    const double target = (land > 0.4 && tempC > 12.0 && rh > 0.42 && lifeFrac < 0.74) ? 0.98 : 0.0;
+    return {target, 1.0 / (0.25 * 86400.0)};
+}
+
 bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind, bool mature, double spawnTime) {
     if (planet.surfaceWater <= 0.0) return false;
     const SpectralBasis& b = air.basis;
@@ -112,9 +141,9 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
         const double absVort = idx < air.vorticity.size() ? std::abs(air.vorticity[idx]) : 0.0;
         const double cloud = idx < air.cloudCover.size() ? air.cloudCover[idx] : 0.0;
         // Physical tropical cyclone genesis (NOAA 2024, Emanuel 1986 WISHE): requires warm tropical ocean (>=24.5 C air),
-        // deep column humidity (rh >= 0.56, >=14 kg/m²), and pre-existing synoptic wind + vorticity/cloud disturbance (DREV-024).
+        // deep column humidity (rh >= 0.56, >=14 kg/m²), wind, and non-zero pre-existing synoptic vorticity (DREV-024).
         if (kind == StormKind::Hurricane
-            && (land > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0 || windSpd < 3.5 || (absVort < 2.0e-6 && cloud < 0.25))) continue;
+            && (land > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0 || windSpd < 3.5 || absVort < 2.0e-6)) continue;
         if (kind == StormKind::Extratropical && (rh < 0.35 || moist < 3.0 || windSpd < 2.5)) continue;
         if (kind == StormKind::Supercell && (land < 0.50 || tempC < 12.0 || rh < 0.45 || moist < 6.0 || windSpd < 2.0 || cloud < 0.15)) continue;
 
@@ -152,6 +181,9 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
         }
         c.age = mature ? c.lifetime * (0.20 + 0.35 * nextUnit(air.stormRng)) : 0.0;
         c.intensity = mature ? (0.76 + 0.24 * nextUnit(air.stormRng)) : 0.18;
+        const auto [initTarget, initRate] = computeIntensityDynamics(air, c);
+        c.intensityTarget = initTarget;
+        c.intensityRate = initRate;
         air.storms.push_back(c);
         return true;
     }
@@ -175,50 +207,29 @@ void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt, d
     const bool hasEndTime = std::isfinite(stepEndTime);
 
     for (auto& s : air.storms) {
-        // Advance using the committed steering velocity over [centerTime, centerTime + dt] so sub-step
-        // tornado trajectories remain C0 continuous across coarse atmospheric steps, then refresh steerVel (DREV-017).
+        // Advance using the committed steering velocity and intensity dynamics over [centerTime, centerTime + dt]
+        // so sub-step tornado trajectory AND strength remain C0 continuous across coarse steps (DREV-017).
         const Vec3 stepVel = length(s.steerVel) > 1e-6 ? s.steerVel : computeSteerVel(air, s.kind, s.center);
+        const auto [useTarget, useRate] = s.intensityRate > 0.0
+            ? std::pair<double, double>{s.intensityTarget, s.intensityRate}
+            : computeIntensityDynamics(air, s);
         s.center = normalized(s.center + stepVel * (dt / PlanetRadius));
         s.centerTime = hasEndTime ? stepEndTime : (s.centerTime + dt);
         s.steerVel = computeSteerVel(air, s.kind, s.center);
 
         const size_t idx = nearestGridIdx(b, s.center);
-        const double land = air.landMask[idx];
-        const double tempC = air.temperature[idx] - 273.15;
         const double hemi = s.center.z >= 0.0 ? 1.0 : -1.0;
 
         s.age += dt;
         const double spinRate = s.kind == StormKind::Hurricane ? 1.6e-4 : (s.kind == StormKind::Supercell ? 2.2e-4 : 5.5e-5);
         s.spinPhase = std::fmod(s.spinPhase + hemi * spinRate * (0.4 + 0.6 * s.intensity) * dt, 2.0 * std::numbers::pi);
-
-        // Thermodynamic lifecycle (Emanuel 1986 WISHE): warm moist ocean strengthening vs landfall/cold/dry decay.
-        const double lifeFrac = s.age / std::max(1.0, s.lifetime);
-        double targetI = 0.0;
-        double rate = 1.0 / (1.8 * 86400.0);
-        if (s.kind == StormKind::Hurricane) {
-            const double cap = vapourCapacity(air.temperature[idx]);
-            const double rh = std::clamp(air.moisture[idx] / std::max(0.1, cap), 0.0, 1.0);
-            const double tempFuel = std::clamp((tempC - 23.5) / 5.5, 0.0, 1.0);
-            const double moistFuel = std::clamp((rh - 0.50) / 0.30, 0.0, 1.0);
-            const double fuel = tempFuel * moistFuel;
-            const bool warmMoistOcean = (land < 0.35 && fuel > 0.12 && std::abs(s.center.z) < 0.58);
-            if (warmMoistOcean && lifeFrac < 0.80) {
-                targetI = std::clamp(0.45 + 0.55 * fuel, 0.45, 1.0);
-                rate = 1.0 / (1.2 * 86400.0);
-            } else {
-                targetI = 0.0;
-                rate = land > 0.45 ? (1.0 / (0.85 * 86400.0)) : (1.0 / (1.5 * 86400.0));
-            }
-        } else if (s.kind == StormKind::Extratropical) {
-            targetI = lifeFrac < 0.70 ? std::sin(std::clamp(lifeFrac / 0.70, 0.0, 1.0) * std::numbers::pi * 0.82 + 0.18) : 0.0;
-            rate = 1.0 / (1.2 * 86400.0);
-        } else {
-            const double rh = std::clamp(air.moisture[idx] / std::max(0.1, vapourCapacity(air.temperature[idx])), 0.0, 1.0);
-            targetI = (land > 0.4 && tempC > 12.0 && rh > 0.42 && lifeFrac < 0.74) ? 0.98 : 0.0;
-            rate = 1.0 / (0.25 * 86400.0);
+        if (s.kind == StormKind::Supercell) {
             s.frontAngle = std::atan2(air.northWind[idx] + 1.0, air.eastWind[idx] + 3.0);
         }
-        s.intensity += (targetI - s.intensity) * (1.0 - std::exp(-dt * rate));
+        s.intensity = std::clamp(s.intensity + (useTarget - s.intensity) * (1.0 - std::exp(-dt * useRate)), 0.0, 1.0);
+        const auto [nextTarget, nextRate] = computeIntensityDynamics(air, s);
+        s.intensityTarget = nextTarget;
+        s.intensityRate = nextRate;
     }
 
     air.storms.erase(
@@ -357,7 +368,13 @@ StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u) {
 
 SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds) {
     SupercellTornado out{};
-    if (sc.kind != StormKind::Supercell || sc.intensity <= 0.25) return out;
+    if (sc.kind != StormKind::Supercell) return out;
+    // Extrapolate both center and intensity smoothly over [centerTime, centerTime + dt] for C0 continuity (DREV-017).
+    const double extrapDt = std::clamp(timeSeconds - sc.centerTime, -7200.0, 7200.0);
+    const double liveIntensity = (sc.intensityRate > 0.0 && extrapDt > 0.0)
+        ? std::clamp(sc.intensity + (sc.intensityTarget - sc.intensity) * (1.0 - std::exp(-extrapDt * sc.intensityRate)), 0.0, 1.0)
+        : sc.intensity;
+    if (liveIntensity <= 0.22) return out;
 
     const uint64_t baseH = splitMix64(sc.seed ^ 0x544F524E41444FULL);
     const double cyclePeriod = 260.0 + double((baseH >> 12) & 127ULL) * 1.5; // 260..450 s mesocyclone cycle
@@ -377,8 +394,6 @@ SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds)
     const double driftSpeed = 6.0 + double((h >> 28) & 63ULL) * 0.08;
     const double peakRadius = 18.0 + double((h >> 34) & 31ULL) * 0.55;
 
-    // Extrapolate parent supercell center smoothly along its committed steering velocity across coarse T42 steps (DREV-017).
-    const double extrapDt = std::clamp(timeSeconds - sc.centerTime, -7200.0, 7200.0);
     const Vec3 liveCenter = length(sc.steerVel) > 1e-6
         ? normalized(sc.center + sc.steerVel * (extrapDt / PlanetRadius))
         : sc.center;
@@ -398,11 +413,11 @@ SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds)
     const double deathRope = smoothstep(0.75, 0.98, u);
     const double deathRetract = smoothstep(0.82, 0.97, u);
     const double deathWall = 1.0 - smoothstep(0.86, 1.00, u);
-    const double stormScale = std::clamp((sc.intensity - 0.22) / 0.48, 0.0, 1.0);
+    const double stormScale = std::clamp((liveIntensity - 0.22) / 0.48, 0.0, 1.0);
     const double touchdown = std::clamp(genesisDrop * (1.0 - deathRetract), 0.0, 1.0);
     const double ropeOut = std::clamp(deathRope, 0.0, 1.0);
     const double strength = std::clamp(genesisWall * deathWall * stormScale, 0.0, 1.0);
-    if (strength <= 0.008) return out;
+    if (strength <= 1e-5) return out;
 
     out.active = true;
     out.unitPos = normalized(liveCenter * PlanetRadius + tangentM);

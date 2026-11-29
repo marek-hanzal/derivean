@@ -80,6 +80,8 @@ private:
     CloudFieldCache cache_{};
     glm::mat4 pastClip_{1.0f};
     std::array<double, 3> lastEyeWorld_{0.0, 0.0, 0.0};
+    uint32_t lastFullW_{0};
+    uint32_t lastFullH_{0};
     uint32_t lastHalfW_{0};
     uint32_t lastHalfH_{0};
     int historyIdx_{0};

@@ -43,14 +43,11 @@ float4 fsMain(FSIn input) : SV_Target0 {
 
     float4 turned = mul(uRes.pastClip, float4(direction * reach, 1.0));
     float4 clip = turned + uRes.pastMoved;
+    // Clouds.vert shoots rays directly at half-res UV centers, so reprojected `past` IS already in half-res
+    // texture UV space — adding a full-res 0.5 px shift drifts static clouds (DREV-071).
     float2 past = float2(clip.x / max(clip.w, 1e-6) * 0.5 + 0.5, 0.5 - clip.y / max(clip.w, 1e-6) * 0.5);
-
-    float2 halfSize = uRes.sizesAndPersist.xy;
-    float2 fullSize = uRes.sizesAndPersist.zw;
-    float2 pastHalfCoord = (past * fullSize - 0.5) * 0.5;
-    float2 pastTex = (pastHalfCoord + 0.5) / max(halfSize, float2(1.0));
-    bool found = (clip.w > 0.0) && all(past > float2(0.0)) && all(past < float2(1.0))
-              && all(pastTex > float2(0.0)) && all(pastTex < float2(1.0));
+    float2 pastTex = past;
+    bool found = (clip.w > 0.0) && all(pastTex > float2(0.0)) && all(pastTex < float2(1.0));
     if (!found) return now;
 
     float4 rawBefore = rememberedTex.SampleLevel(pastTex, 0.0);

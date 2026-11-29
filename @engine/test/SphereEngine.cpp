@@ -275,7 +275,7 @@ void testPolarTransportAndEditPersistence() {
     expect(materialAt(game.world, adjAirCell) == Material::Granite, "Adjacent placed Granite voxel must survive without ECEF key collision");
     expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore after teleport away and back");
 
-    // 2b. DREV-051: falling boulder entering an elevated local voxel water pool above sea level must emit a Splash!
+    // 2b. DREV-051: 1 m wide falling slab whose EDGE (not center!) intersects a local voxel water pool must emit Splash!
     {
         const Cell poolOrigin = cellAt({feet[0] - 4.0, *ready.ground + 3.0, feet[2] - 4.0});
         for (int dz = -2; dz <= 2; ++dz)
@@ -289,21 +289,65 @@ void testPolarTransportAndEditPersistence() {
                     setVoxel(game.world, poolOrigin + Cell{dx, 1, dz}, Material::Air);
                 }
             }
-        seedWater(game.water, game.world, {poolOrigin + Cell{-1, 0, -1}, poolOrigin + Cell{2, 2, 2}}, WaterUnits);
-        const Cell dropMin = poolOrigin + Cell{0, 14, 0};
-        VoxelPiece rock{Voxels({dropMin, dropMin + Cell{2, 2, 2}}), 25.0f, 0.7f};
+        // Seed water only at the western edge cell of the 1 m (8-voxel) slab while center lies over dry air.
+        seedWater(game.water, game.world, {poolOrigin + Cell{0, 0, 0}, poolOrigin + Cell{1, 2, 1}}, WaterUnits);
+        const Cell dropMin = poolOrigin + Cell{0, 14, -4};
+        VoxelPiece slab{Voxels({dropMin, dropMin + Cell{8, 2, 8}}), 40.0f, 0.7f};
         for (int y = dropMin.y; y < dropMin.y + 2; ++y)
-            for (int z = dropMin.z; z < dropMin.z + 2; ++z)
-                for (int x = dropMin.x; x < dropMin.x + 2; ++x)
-                    rock.voxels[{x, y, z}] = Material::Basalt;
+            for (int z = dropMin.z; z < dropMin.z + 8; ++z)
+                for (int x = dropMin.x; x < dropMin.x + 8; ++x)
+                    slab.voxels[{x, y, z}] = Material::Basalt;
         Frame sf{};
-        spawnDebrisPiece(game, sf, rock);
+        spawnDebrisPiece(game, sf, slab);
         const size_t impulsesBefore = game.waveImpulses.size();
         Command fallCmd = idleCommand();
         fallCmd.elapsed = 0.05;
         for (int s = 0; s < 16 && game.waveImpulses.size() == impulsesBefore; ++s) advance(game, fallCmd);
         expect(game.waveImpulses.size() > impulsesBefore,
-               "Falling boulder entering elevated local voxel water pool must emit a Splash impulse");
+               "Falling 1 m slab hitting a local voxel water pool with its edge must emit a Splash impulse");
+    }
+
+    // 2d. DREV-012 sub-voxel anchor shift + dig & silent reanchor water loop (0 -> 0.05 -> 0.08 -> 0 m).
+    {
+        const sim::Vec3 baseUp = game.anchor.up;
+        const sim::Vec3 east = game.anchor.east;
+        const auto shiftUp = [&](double metersEast) {
+            return sim::normalized(baseUp * sim::PlanetRadius + east * metersEast);
+        };
+        const Cell editCell = cellAt({feet[0] + 2.0, *ready.ground + 3.0, feet[2] + 2.0});
+        const Cell waterLoopCell = editCell + Cell{-1, 0, 0};
+        setVoxel(game.world, editCell, Material::Basalt);
+        markTerrainChanged(game, std::array{editCell});
+        const size_t editsBeforeDig = game.worldEdits.size();
+
+        // Shift +0.05 m, dig the reprojected basalt cell, then shift +0.03 m (+0.08 m total): must leave NO neighbor ghost!
+        Command s1 = idleCommand();
+        s1.teleportSphere = shiftUp(0.05);
+        advance(game, s1);
+        streamUntilReady();
+        const sim::Vec3 origEcef = sim::localToEcef(
+            sim::anchorAt(baseUp),
+            (editCell.x + 0.5) * double(VoxelSize),
+            (editCell.y + 0.5) * double(VoxelSize),
+            (editCell.z + 0.5) * double(VoxelSize));
+        const sim::Vec3 loc1 = sim::ecefToLocal(game.anchor, origEcef);
+        const Cell cell1 = cellAt({loc1.x, loc1.y, loc1.z});
+        setVoxel(game.world, cell1, Material::Air);
+        markTerrainChanged(game, std::array{cell1});
+        expect(game.worldEdits.size() == editsBeforeDig,
+               "Digging a reprojected voxel after 5 cm anchor shift must supersede its prior ECEF key (zero duplicate)");
+
+        // Silent reanchor loop 0 -> 0.05 -> 0.08 -> 0 m must return water to its exact original cell (zero drift!).
+        Command s0 = idleCommand();
+        s0.teleportSphere = baseUp;
+        advance(game, s0);
+        streamUntilReady();
+        seedWater(game.water, game.world, {waterLoopCell, waterLoopCell + Cell{1, 1, 1}}, WaterUnits);
+        Command loopA = idleCommand(); loopA.teleportSphere = shiftUp(0.05); advance(game, loopA);
+        Command loopB = idleCommand(); loopB.teleportSphere = shiftUp(0.08); advance(game, loopB);
+        Command loopC = idleCommand(); loopC.teleportSphere = baseUp; advance(game, loopC);
+        expect(waterAt(game.water, waterLoopCell) == WaterUnits && waterAt(game.water, editCell) == 0,
+               "Silent anchor loop 0->0.05->0.08->0 m must return 256 water units to exact original cell (zero drift)");
     }
 
     // 2c. DREV-050: moving across a cloud cell within < 3 s updates mesoRain immediately from cached latestClouds.

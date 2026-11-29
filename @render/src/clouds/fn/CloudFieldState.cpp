@@ -138,16 +138,24 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
     const auto& cf = frame.clouds->field;
     if (cf.size <= 0) return;
 
-    const bool resized = (!hasField_ || size_ != cf.size);
+    const double nextCell = std::max(cf.cell, 100.0);
+    const double nextSpan = std::max(cf.span, nextCell * double(cf.size));
+    // Snap immediately when grid origin/cell/span shifts so old cells are never blended at a shifted origin (DREV-072).
+    const bool gridShifted = !hasField_
+        || size_ != cf.size
+        || std::abs(origin_[0] - frame.clouds->origin[0]) > 1e-3
+        || std::abs(origin_[1] - frame.clouds->origin[1]) > 1e-3
+        || std::abs(cell_ - nextCell) > 1e-3
+        || std::abs(span_ - nextSpan) > 1e-3;
     size_ = cf.size;
-    cell_ = std::max(cf.cell, 100.0);
-    span_ = std::max(cf.span, cell_ * double(size_));
+    cell_ = nextCell;
+    span_ = nextSpan;
     origin_ = frame.clouds->origin;
 
     std::vector<float> encoded;
     encodeCloudLayers(cf, encoded);
 
-    if (resized || snap) {
+    if (gridShifted || snap) {
         fromLayers_ = encoded;
         toLayers_ = encoded;
         shownLayers_ = encoded;

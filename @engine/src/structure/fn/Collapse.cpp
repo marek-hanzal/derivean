@@ -11,7 +11,6 @@ namespace derivean {
 namespace {
 
 constexpr int GroundDepth = 4 * VoxelsPerMeter;       // vertical foundation depth below cut that anchors to ground
-constexpr size_t MaxStreamedIsland = 32768;           // solid voxels (~64 m³) in streamed world before treating as bedrock (DREV-037)
 constexpr size_t MaxClosedAnchor = 256;               // solid voxels in closed test world that act as ground slab
 
 bool isStructural(Material m) {
@@ -111,11 +110,13 @@ void discover(const VoxelWorld& world, int anchorY, std::unordered_map<Cell, int
     }
 }
 
-// Streamed worlds traverse loaded solid voxels directly without an artificial horizontal search-box wall
-// (DREV-037): only genuine unloaded chunks, deep downward foundation, or massive attached bedrock anchor a piece.
+// Streamed worlds traverse loaded solid voxels without an artificial voxel-count anchor cutoff (DREV-037):
+// only genuine unloaded chunks or downward foundation (`point.y <= anchorY`) anchor a piece, while any
+// completely detached floating block inside loaded chunks collapses regardless of size.
 void discoverGrounded(const VoxelWorld& world, int anchorY, std::unordered_map<Cell, int, CellHash>& owners,
                       std::vector<Island>& islands, std::span<const Cell> seeds) {
-    constexpr std::array<Cell, 6> Dive{{{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}};
+    // Popped from back: dive downward first (`{0,-1,0}`), then horizontally (`{1,0,0}`) toward Unloaded edges.
+    constexpr std::array<Cell, 6> Dive{{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {0, -1, 0}}};
     std::vector<Cell> open;
     for (Cell seed : seeds) {
         const Material seedMat = materialAt(world, seed);
@@ -130,7 +131,7 @@ void discoverGrounded(const VoxelWorld& world, int anchorY, std::unordered_map<C
             open.pop_back();
             island.cells.push_back(point);
             island.mass += materialInfo(materialAt(world, point)).density * VoxelVolume;
-            if (point.y <= anchorY || island.cells.size() >= MaxStreamedIsland) {
+            if (point.y <= anchorY) {
                 island.stable = true;
                 break;
             }

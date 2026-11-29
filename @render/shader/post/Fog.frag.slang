@@ -11,7 +11,8 @@ struct FogFragUniforms {
 
 [[vk::binding(0, 3)]] ConstantBuffer<FogFragUniforms> uFog : register(b0, space3);
 [[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b1, space3);
-[[vk::binding(0, 2)]] Sampler2D sceneDepthTex : register(t0, space2) : register(s0, space2);
+// Shared half-res linear depth (R32F, m; 1e6 for sky) matching HalfDepth.frag & Compose bilateral upsample (DREV-042).
+[[vk::binding(0, 2)]] Sampler2D halfDepthTex : register(t0, space2) : register(s0, space2);
 
 struct FSIn {
     float2 uv  : TEXCOORD0;
@@ -52,7 +53,8 @@ float3 evalRainbow(float3 dir, float3 sunDir, float strength, float rainStartDis
     float sG = exp(-pow((deg - 51.7) / 1.15, 2.0)) * 0.32;
     float sB = exp(-pow((deg - 52.8) / 1.15, 2.0)) * 0.32;
     float3 bow = float3(pR + sR, pG + sG, pB + sB);
-    float sunCap = smoothstep(0.01, 0.08, sunDir.y) * smoothstep(0.80, 0.56, sunDir.y) * (1.0 - eclipseCov);
+    // sunLit already carries (1 - eclipseCov) from SkyLight::sunLight; only guard strict totality (DREV-030).
+    float sunCap = smoothstep(0.01, 0.08, sunDir.y) * smoothstep(0.80, 0.56, sunDir.y) * ((eclipseCov < 0.995) ? 1.0 : 0.0);
     return bow * (strength * sunLit * sunCap * depthVis * 0.16 * smoothstep(-0.05, 0.06, dir.y));
 }
 
@@ -61,9 +63,10 @@ float4 fsMain(FSIn i) : SV_Target0 {
     if (uSky.sunDiscAndPlain.w > 0.5) return float4(0.0, 0.0, 0.0, 1.0);
 
     float3 dir = normalize(i.ray);
-    float rawDepth = sceneDepthTex.SampleLevel(i.uv, 0.0).r;
+    // Read shared half-res linear depth so Fog march and Compose bilateral weights agree on every texel (DREV-042).
+    float linZ = halfDepthTex.SampleLevel(i.uv, 0.0).r;
     float cosFwd = max(dot(dir, uFog.camForward.xyz), 0.1);
-    float sceneDist = (rawDepth > 1e-9) ? ((uFog.fogParams.w / rawDepth) / cosFwd) : 60000.0;
+    float sceneDist = (linZ < 5e5) ? (linZ / cosFwd) : 60000.0;
     float maxDist = min(sceneDist, 4200.0);
 
     float3 sunDir = uSky.sunDirAndEclipse.xyz;

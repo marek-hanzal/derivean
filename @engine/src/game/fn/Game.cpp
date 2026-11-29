@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~574 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~642 lines).
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -67,29 +67,74 @@ Rotation basisToQuat(sim::Vec3 ax, sim::Vec3 ay, sim::Vec3 az) {
     return {float(x / len), float(y / len), float(z / len), float(w / len)};
 }
 
-// Resolves the actual local liquid surface elevation (m) at (x, z) across voxel pools, ocean waves,
-// and inland freshwater lakes so falling debris splashes at the true water plane (DREV-051).
-std::optional<double> localSplashSurface(const Game& game, Position pos, double prevBottom, double bottom, bool hasOcean) {
-    const Cell highCell = cellAt({pos[0], prevBottom, pos[2]});
-    const Cell lowCell = cellAt({pos[0], bottom, pos[2]});
-    const int yHigh = highCell.y;
-    const int yLow = std::max(lowCell.y - 1, yHigh - 16);
-    for (int y = yHigh; y >= yLow; --y) {
-        const int amt = waterAt(game.water, {highCell.x, y, highCell.z});
-        if (amt > 0) {
-            return (double(y) + double(amt) / double(WaterUnits)) * double(VoxelSize);
+// Resolves the actual local liquid surface elevation (m) across the falling body's full horizontal AABB
+// footprint [lo..hi] (voxel pools, ocean waves, and freshwater lakes), catching edge contacts too (DREV-051).
+struct SplashHit {
+    Position contact;
+};
+
+std::optional<SplashHit> findLocalSplashHit(const Game& game, Position lo, Position hi, double prevBottom, double bottom, bool hasOcean) {
+    const double spanX = std::max(0.0, hi[0] - lo[0]);
+    const double spanZ = std::max(0.0, hi[2] - lo[2]);
+    const int nx = std::clamp(int(std::ceil(spanX / 0.35)) + 1, 1, 5);
+    const int nz = std::clamp(int(std::ceil(spanZ / 0.35)) + 1, 1, 5);
+    const double insetX = std::min(0.02, spanX * 0.25);
+    const double insetZ = std::min(0.02, spanZ * 0.25);
+
+    std::optional<SplashHit> best;
+    const auto probeColumn = [&](double px, double pz) {
+        const Cell highCell = cellAt({px, prevBottom, pz});
+        const Cell lowCell = cellAt({px, bottom, pz});
+        const int yHigh = highCell.y;
+        const int yLow = std::max(lowCell.y - 1, yHigh - 16);
+        std::optional<double> surface;
+        for (int y = yHigh; y >= yLow; --y) {
+            const int amt = waterAt(game.water, {highCell.x, y, highCell.z});
+            if (amt > 0) {
+                surface = (double(y) + double(amt) / double(WaterUnits)) * double(VoxelSize);
+                break;
+            }
+        }
+        if (!surface) {
+            const sim::Vec3 uBody = sim::normalized(sim::localToEcef(game.anchor, px, bottom, pz));
+            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, uBody);
+            if (hasOcean && col.oceanConnected) {
+                const double baseSea = game.waves.seaLevel + game.waves.tideHeight;
+                const double bedDepth = std::max(0.05, baseSea - col.ground);
+                const double waveSurface = game.waves.seaLevel + sim::sampleWaveField(game.waves, px, pz, bedDepth, true).height;
+                if (waveSurface > col.ground + 0.02) surface = waveSurface;
+            } else if (col.freshwaterLevel > col.ground + 0.02) {
+                surface = col.freshwaterLevel;
+            }
+        }
+        if (surface && prevBottom > *surface && bottom <= *surface) {
+            if (!best || *surface > best->contact[1]) {
+                best = SplashHit{{px, *surface, pz}};
+            }
+        }
+    };
+
+    for (int iz = 0; iz < nz; ++iz) {
+        const double tz = nz == 1 ? 0.5 : double(iz) / double(nz - 1);
+        const double pz = (lo[2] + insetZ) + tz * std::max(0.0, spanZ - 2.0 * insetZ);
+        for (int ix = 0; ix < nx; ++ix) {
+            const double tx = nx == 1 ? 0.5 : double(ix) / double(nx - 1);
+            const double px = (lo[0] + insetX) + tx * std::max(0.0, spanX - 2.0 * insetX);
+            probeColumn(px, pz);
         }
     }
-    const sim::Vec3 uBody = sim::normalized(sim::localToEcef(game.anchor, pos[0], bottom, pos[2]));
-    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, uBody);
-    if (hasOcean && col.oceanConnected) {
-        const double baseSea = game.waves.seaLevel + game.waves.tideHeight;
-        const double bedDepth = std::max(0.05, baseSea - col.ground);
-        const double waveSurface = game.waves.seaLevel + sim::sampleWaveField(game.waves, pos[0], pos[2], bedDepth, true).height;
-        if (waveSurface > col.ground + 0.02) return waveSurface;
-    }
-    if (col.freshwaterLevel > col.ground + 0.02) return col.freshwaterLevel;
-    return std::nullopt;
+    return best;
+}
+
+bool hasSolidEditAt(const EditStore& edits, Cell point) {
+    const Cell chunk = chunkOf(point);
+    const auto it = edits.chunks.find(chunk);
+    if (it == edits.chunks.end() || !it->second) return false;
+    const Cell local = point - chunk * ChunkSide;
+    const uint8_t raw = (*it->second)[size_t((local.y * ChunkSide + local.z) * ChunkSide + local.x)];
+    if (raw == Untouched) return false;
+    const Material m = static_cast<Material>(raw);
+    return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
 }
 
 void projectEditIntoLocal(Game& game, Cell point, Material material) {
@@ -155,22 +200,23 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
         body.prevBottom = bottom;
         body.hasPrevBottom = true;
         if (body.suspended || !hadPrev) continue;
-        // Require actual downward crossing of the true local water surface (voxel pool, lake, or ocean wave; DREV-051).
+        // Require actual downward crossing of the true local water surface anywhere across the body's horizontal
+        // footprint (voxel pools, ocean waves, and freshwater lakes; catches edge contacts too; DREV-051).
         const double impactSpeed = (prevBottom - bottom) / FixedStep;
         if (impactSpeed < 0.5) continue;
         const auto [lo, hi] = game.physics.extent(body.id);
-        const Position pos{(lo[0] + hi[0]) * 0.5, bottom, (lo[2] + hi[2]) * 0.5};
-        const std::optional<double> surface = localSplashSurface(game, pos, prevBottom, bottom, hasOcean);
-        if (!surface || prevBottom <= *surface || bottom > *surface) continue;
+        const std::optional<SplashHit> hit = findLocalSplashHit(game, lo, hi, prevBottom, bottom, hasOcean);
+        if (!hit) continue;
+        const Position& pos = hit->contact;
         const uint32_t bodyKey = body.id.GetIndexAndSequenceNumber();
         const double energy = 0.5 * double(body.mass) * impactSpeed * impactSpeed;
         if (energy >= 20.0 && game.splashedBodies.insert(bodyKey).second) {
-            emitWaveImpulse(game, {pos[0], *surface, pos[2]}, energy, sim::WaveImpulseKind::Splash);
+            emitWaveImpulse(game, pos, energy, sim::WaveImpulseKind::Splash);
             for (int f = 0; f < 10 && game.water.foam.size() < 384; ++f) {
                 const double ang = double(f) * 0.62831853;
                 const double spd = 1.1 + 0.35 * double(f % 3);
                 game.water.foam.push_back({
-                    {pos[0] + std::cos(ang) * 0.2, *surface + 0.08, pos[2] + std::sin(ang) * 0.2},
+                    {pos[0] + std::cos(ang) * 0.2, pos[1] + 0.08, pos[2] + std::sin(ang) * 0.2},
                     {std::cos(ang) * spd, 1.3 + 0.25 * double(f % 4), std::sin(ang) * spd},
                     float(0.028 + 0.008 * double(f % 4)),
                     0.55,
@@ -180,6 +226,10 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
         }
     }
     advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving, game.waterEnv);
+    if (game.water.ticks != game.lastWaterTicksForEcef) {
+        game.lastWaterTicksForEcef = game.water.ticks;
+        game.waterOrigEcef.clear();
+    }
     if (hasOcean && game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
         stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor);
@@ -206,32 +256,39 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     game.dirtyColliders.clear();
     game.editedTiles.clear();
 
-    // 1. Preserve edits.log verbatim and reproject nearby ECEF voxel overrides in chronological seq order.
+    // 1. Preserve edits.log verbatim and reproject nearby ECEF voxel overrides in chronological seq order,
+    //    tracking each local cell's projected ECEF keys so later edits cleanly supersede them (DREV-012).
     std::vector<Edit> savedLog = std::move(game.edits.log);
     game.edits = EditStore{};
     game.edits.log = std::move(savedLog);
-    std::vector<const WorldVoxelEdit*> nearbyEdits;
+    game.localEditKeys.clear();
+    std::vector<std::pair<EcefVoxelKey, const WorldVoxelEdit*>> nearbyEdits;
     for (const auto& [key, edit] : game.worldEdits) {
-        if (withinLocalProjection(nextAnchor, edit.ecef)) nearbyEdits.push_back(&edit);
+        if (withinLocalProjection(nextAnchor, edit.ecef)) nearbyEdits.emplace_back(key, &edit);
     }
-    std::sort(nearbyEdits.begin(), nearbyEdits.end(), [](const WorldVoxelEdit* a, const WorldVoxelEdit* b) {
-        return a->seq < b->seq;
+    std::sort(nearbyEdits.begin(), nearbyEdits.end(), [](const auto& a, const auto& b) {
+        return a.second->seq < b.second->seq;
     });
-    for (const WorldVoxelEdit* edit : nearbyEdits) {
+    for (const auto& [key, edit] : nearbyEdits) {
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, edit->ecef);
-        projectEditIntoLocal(game, cellAt({local.x, local.y, local.z}), edit->material);
+        const Cell target = cellAt({local.x, local.y, local.z});
+        projectEditIntoLocal(game, target, edit->material);
+        game.localEditKeys[target].push_back(key);
     }
 
-    // 2. Stash active local water cells & parcels in ECEF, account them in WaterBudget::stashed so active
-    //    `bulk` / `airborne` always match active bricks / parcels exactly, and restore nearby water (DREV-012).
+    // 2. Stash active local water cells & parcels in ECEF (reusing exact original ECEF coordinates across
+    //    silent reanchors so repeated sub-voxel shifts accumulate zero drift; DREV-012), and restore nearby water.
     WaterBudget savedWaterBudget = game.water.budget;
     uint64_t stashedNow = 0;
     forEachWater(game.water, [&](Cell point, int amount) {
-        const sim::Vec3 ecef = sim::localToEcef(
-            prevAnchor,
-            (point.x + 0.5) * double(VoxelSize),
-            (point.y + 0.5) * double(VoxelSize),
-            (point.z + 0.5) * double(VoxelSize));
+        const auto orig = game.waterOrigEcef.find(point);
+        const sim::Vec3 ecef = orig != game.waterOrigEcef.end()
+            ? orig->second
+            : sim::localToEcef(
+                prevAnchor,
+                (point.x + 0.5) * double(VoxelSize),
+                (point.y + 0.5) * double(VoxelSize),
+                (point.z + 0.5) * double(VoxelSize));
         game.stashedWater.push_back({ecef, amount});
         stashedNow += uint64_t(amount);
     });
@@ -248,12 +305,22 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     savedWaterBudget.airborne = 0;
     game.water = WaterState{};
     game.water.budget = savedWaterBudget;
+    game.waterOrigEcef.clear();
+    game.lastWaterTicksForEcef = 0;
     game.lastWaterProjection = 0;
     game.lastCoastalTick = 0;
     std::erase_if(game.stashedWater, [&](StashedWaterCell& w) {
         if (!withinLocalProjection(nextAnchor, w.ecef)) return false;
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, w.ecef);
-        const int placed = restoreWater(game.water, cellAt({local.x, local.y, local.z}), w.amount);
+        Cell target = cellAt({local.x, local.y, local.z});
+        if (hasSolidEditAt(game.edits, target)) {
+            constexpr std::array<Cell, 6> Esc{{{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}}};
+            for (Cell d : Esc) {
+                if (!hasSolidEditAt(game.edits, target + d)) { target = target + d; break; }
+            }
+        }
+        const int placed = restoreWater(game.water, target, w.amount);
+        if (placed > 0) game.waterOrigEcef.try_emplace(target, w.ecef);
         game.water.budget.stashed -= uint64_t(placed);
         w.amount -= placed;
         return w.amount <= 0;

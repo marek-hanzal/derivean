@@ -58,7 +58,8 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
                 float2 sUv = clamp(probeCenter + taps[k].xy * discStep, float2(0.001), float2(0.999));
                 float d = sceneDepth.SampleLevel(sUv, 0.0).r;
                 if (d <= 1e-9) {
-                    float cTrans = saturate(cloudTex.SampleLevel(sUv, 0.0).a);
+                    // Only occlude glare by cloudTex when volumetric clouds are active (avoid stale history alpha; DREV-073).
+                    float cTrans = (uComp.depthParams.w > 0.5) ? saturate(cloudTex.SampleLevel(sUv, 0.0).a) : 1.0;
                     openW += taps[k].z * cTrans;
                 }
             }

@@ -312,18 +312,20 @@ void checkSphereWorld() {
         expect(p.oceanWet[size_t(trapped)] == 0 && p.oceanMask[size_t(trapped)] == 0.0f, "isolated sub-sea basin stays dry");
     }
 
-    // DREV-024: warm moist calm ocean (27 C, 20 kg/m² vapour, zero wind/vorticity/clouds) spawns 0 hurricanes.
+    // DREV-024: warm moist tropical ocean with zero vorticity spawns 0 hurricanes even with 6 m/s uniform wind & 0.3 cloud.
     {
         SpectralAir calm = makeSpectralAir(world.planet, 16);
         std::fill(calm.landMask.begin(), calm.landMask.end(), 0.0);
         std::fill(calm.temperature.begin(), calm.temperature.end(), 273.15 + 27.0);
         std::fill(calm.moisture.begin(), calm.moisture.end(), 20.0);
-        std::fill(calm.eastWind.begin(), calm.eastWind.end(), 0.0);
+        std::fill(calm.eastWind.begin(), calm.eastWind.end(), 6.0);
         std::fill(calm.northWind.begin(), calm.northWind.end(), 0.0);
         std::fill(calm.vorticity.begin(), calm.vorticity.end(), 0.0);
-        std::fill(calm.cloudCover.begin(), calm.cloudCover.end(), 0.0);
+        std::fill(calm.cloudCover.begin(), calm.cloudCover.end(), 0.3);
         initStormSystems(calm, world.planet);
-        expect(calm.storms.empty(), "calm warm moist ocean with zero wind/vorticity/clouds must spawn 0 storms", double(calm.storms.size()));
+        int zeroVortHurr = 0;
+        for (const auto& sc : calm.storms) if (sc.kind == StormKind::Hurricane) ++zeroVortHurr;
+        expect(zeroVortHurr == 0, "uniform warm moist ocean with zero vorticity must spawn 0 hurricanes", double(zeroVortHurr));
     }
 
     // DREV-041: wet-mask zero-mean tide conserves global ocean volume across multiple lunar phases.
@@ -446,6 +448,58 @@ void checkSphereWorld() {
         }
         const double jumpErr = std::abs(totalVol - sillPlanet.surfaceWater) / sillPlanet.surfaceWater;
         expect(jumpErr < 1e-6, "sub-sill overflow jump conserves total water across connected ocean + spilled basin", jumpErr);
+
+        // DREV-015 re-solve invariance: raising sill +1 m or reducing inventory must clear stale overflow (no 12 or 9 leak).
+        auto sumModeled = [&](const SpherePlanet& sp) {
+            double v = 0.0;
+            for (int32_t c = 0; c < g1.cells; ++c) {
+                if (sp.oceanWet[size_t(c)]) v += std::max(0.0, sp.seaLevel - double(sp.elevation[size_t(c)])) * g1.area[size_t(c)];
+                else if (sp.freshwaterLevel[size_t(c)] > sp.elevation[size_t(c)])
+                    v += (double(sp.freshwaterLevel[size_t(c)]) - double(sp.elevation[size_t(c)])) * g1.area[size_t(c)];
+            }
+            return v;
+        };
+        sillPlanet.elevation[size_t(saddle)] = 1.0f;
+        solveSphereSeaLevel(sillPlanet);
+        expect(std::abs(sumModeled(sillPlanet) - sillPlanet.surfaceWater) / sillPlanet.surfaceWater < 1e-6
+                   && sillPlanet.freshwaterLevel[size_t(subBasin)] < -1e4f,
+               "raising sill clears stale sea overflow from freshwaterLevel");
+        sillPlanet.elevation[size_t(saddle)] = 0.0f;
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        expect(std::abs(sumModeled(sillPlanet) - sillPlanet.surfaceWater) / sillPlanet.surfaceWater < 1e-6
+                   && sillPlanet.freshwaterLevel[size_t(subBasin)] < -1e4f,
+               "reducing water inventory clears stale sea overflow from freshwaterLevel");
+
+        // DREV-015 two basins behind equal-height sills: ocean(-10)->sill1(0)->first(-3)->sill2(0)->inner(-10).
+        int32_t sill2 = -1, inner = -1;
+        for (uint8_t k = 0; k < g1.degree[size_t(subBasin)]; ++k) {
+            const int32_t cand = g1.neighbors[size_t(subBasin)][k];
+            if (cand == saddle || cand == ocean || isAdj(ocean, cand) || isAdj(saddle, cand)) continue;
+            for (uint8_t j = 0; j < g1.degree[size_t(cand)]; ++j) {
+                const int32_t candIn = g1.neighbors[size_t(cand)][j];
+                if (candIn == subBasin || candIn == saddle || candIn == ocean
+                    || isAdj(ocean, candIn) || isAdj(saddle, candIn) || isAdj(subBasin, candIn)) continue;
+                sill2 = cand;
+                inner = candIn;
+                break;
+            }
+            if (inner >= 0) break;
+        }
+        expect(sill2 >= 0 && inner >= 0, "found 5-node chain ocean->sill1->first->sill2->inner on L1 grid");
+        sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
+        sillPlanet.elevation[size_t(ocean)] = -10.0f;
+        sillPlanet.elevation[size_t(saddle)] = 0.0f;
+        sillPlanet.elevation[size_t(subBasin)] = -3.0f;
+        sillPlanet.elevation[size_t(sill2)] = 0.0f;
+        sillPlanet.elevation[size_t(inner)] = -10.0f;
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        expect(sillPlanet.freshwaterLevel[size_t(subBasin)] > -2.5f && sillPlanet.freshwaterLevel[size_t(inner)] < -1e4f,
+               "sill overflow fills nearer basin first before crossing a second equal-height sill",
+               sillPlanet.freshwaterLevel[size_t(subBasin)], sillPlanet.freshwaterLevel[size_t(inner)]);
     }
 
     // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.
@@ -538,6 +592,23 @@ void checkSphereWorld() {
         expect(afterStep.active, "tornado remains active right after 3600 s step boundary");
         const double jumpM = std::acos(std::clamp(dot(beforeStep.unitPos, afterStep.unitPos), -1.0, 1.0)) * PlanetRadius;
         expect(jumpM < 1.0, "tornado must not teleport across 3600 s parent step boundary", jumpM);
+
+        // DREV-017 decaying intensity continuity: crossing 0.25 intensity across a 3600 s step must not snap to 0 in 1 ms.
+        StormCell decaySc = sc;
+        decaySc.centerTime = airCopy.timeSeconds;
+        decaySc.intensity = 0.27;
+        decaySc.intensityTarget = 0.0;
+        decaySc.intensityRate = 1.0 / (0.25 * 86400.0);
+        decaySc.steerVel = anchorAt(decaySc.center).east * 8.0;
+        airCopy.storms.assign(1, decaySc);
+        const double tDecayEnd = airCopy.timeSeconds + 3600.0;
+        const SupercellTornado preDecay = sampleSupercellTornado(airCopy.storms[0], tDecayEnd - 0.001);
+        stepStormSystems(airCopy, world.planet, 3600.0, tDecayEnd);
+        airCopy.timeSeconds = tDecayEnd;
+        const SupercellTornado postDecay = sampleSupercellTornado(airCopy.storms[0], tDecayEnd);
+        expect(std::abs(postDecay.strength - preDecay.strength) < 1e-3,
+               "decaying tornado strength must be C0 continuous across 3600 s boundary",
+               preDecay.strength, postDecay.strength);
     }
 
     // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!

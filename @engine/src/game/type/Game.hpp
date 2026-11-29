@@ -140,6 +140,13 @@ struct Game {
     TerrainStream stream;
     EditStore edits;
     std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
+    // Active anchor-local cell -> ECEF edit keys projected onto that cell so re-editing a shifted voxel
+    // supersedes its prior ECEF key instead of leaving a ghost neighbor entry (DREV-012).
+    std::unordered_map<Cell, std::vector<EcefVoxelKey>, CellHash> localEditKeys;
+    // Exact original ECEF position for restored water cells until water actually steps, preventing silent
+    // repeated anchor shifts from drifting water into solid neighbors (DREV-012).
+    std::unordered_map<Cell, sim::Vec3, CellHash> waterOrigEcef;
+    uint64_t lastWaterTicksForEcef{};
     uint64_t worldEditSeq{};
     std::vector<StashedWaterCell> stashedWater;
     std::vector<StashedWaterParcel> stashedParcels;

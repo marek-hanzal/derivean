@@ -336,9 +336,14 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
                                            const derivean::Frame& frame, const CameraMatrices& cam,
                                            const SkyUniforms& sky, float elapsedSec) {
     ++frameIdx_;
+    const uint32_t fw = gpu.width();
+    const uint32_t fh = gpu.height();
     const uint32_t hw = gpu.halfWidth();
     const uint32_t hh = gpu.halfHeight();
-    if (hw != lastHalfW_ || hh != lastHalfH_) {
+    // Reset temporal cloud history on ANY full-res or half-res resize (e.g. 1280->1281 recreates history textures; DREV-071).
+    if (fw != lastFullW_ || fh != lastFullH_ || hw != lastHalfW_ || hh != lastHalfH_) {
+        lastFullW_ = fw;
+        lastFullH_ = fh;
         lastHalfW_ = hw;
         lastHalfH_ = hh;
         cloudFrames_ = 0;
@@ -529,8 +534,9 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         SDL_PushGPUFragmentUniformData(cmd, 0, &ff, sizeof(ff));
         SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
 
+        // Bind shared half-res linear depth so Fog march and Compose bilateral upsample agree on every texel (DREV-042).
         SDL_GPUTextureSamplerBinding tex[1] = {
-            {gpu.sceneDepth(), gpu.nearestClamp()},
+            {gpu.depthHalf(), gpu.nearestClamp()},
         };
         SDL_BindGPUFragmentSamplers(pass, 0, tex, 1);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
