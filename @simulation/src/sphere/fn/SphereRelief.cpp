@@ -2,7 +2,7 @@
 // Produces realistic tectonic & erosional landforms: tectonic rift grabens, stepped horst-and-graben
 // fault scarps, transform shear clefts, walking-scale torn-earth fissures, deep canyons & drowned fjords
 // with stepped cascade benches, collapsed volcanic calderas, karst sinkholes/cenotes, submarine shelf
-// canyons, coastal sea cliffs, wind-aligned erg dunes, and Quilez derivative-eroded alpine peaks (~545 lines).
+// canyons, coastal sea cliffs, wind-aligned erg dunes, and Quilez derivative-eroded alpine peaks (~625 lines).
 #include "sphere/fn/SphereRelief.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -82,10 +82,19 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
     const double filter = in.filterMeters;
     Vec3 totalGrad = in.macroGrad;
 
+    // Above the rheological critical melt fraction (~0.35-0.40, Arzi 1978), a magma ocean behaves as a
+    // liquid suspension that relaxes under gravity to a smooth equipotential surface and cannot sustain
+    // rigid cliffs, alpine ridges, or canyons; brittle relief emerges only below crystal lock-up.
+    const double solidCrust = 1.0 - smooth01(0.05, 0.40, in.magmaFraction);
+    if (solidCrust <= 1e-4) {
+        return {0.0, length(totalGrad), 0.0, 0.0, 0.0, 0.0};
+    }
+    const double erosionMat = solidCrust * std::clamp(in.erosionMaturity, 0.0, 1.0);
+
     // 1. Regional coastal & tectonic indentation (wavelengths ~145 km -> ~54 km, properly Nyquist-mipped).
     const double coastalBand = exact::exp(-exact::pow(macroAbove / 900.0, 2.0));
     const double rawLand = smooth01(-320.0, 220.0, macroAbove);
-    const double indentWeight = coastalBand + 0.35 * rawLand * (1.0 - coastalBand);
+    const double indentWeight = (coastalBand + 0.35 * rawLand * (1.0 - coastalBand)) * solidCrust;
 
     double coastIndent = 0.0;
     if (const double m0 = mipWeight(44.0, filter); m0 > 0.002) {
@@ -111,7 +120,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
     const double shelfCont = smooth01(4500.0, 12000.0, in.crustThickness);
 
     // Only ocean-connected abysses transition into oceanic seafloor; dry inland sub-0 basins stay continental land!
-    const double abyssBlend = in.oceanConnected ? smooth01(-420.0, -920.0, regionalAbove) : 0.0;
+    const double abyssBlend = in.oceanConnected ? smooth01(-420.0, -920.0, regionalAbove) * solidCrust : 0.0;
     double abyssOffset = 0.0;
     Vec3 abyssGrad{};
     double abyssRidge = 0.0;
@@ -185,8 +194,8 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
 
     // 4. Multi-scale rotated eroded ridged mountains & rolling hills with Quilez derivative damping.
     //    Higher octaves are centered around true E[ro.v] = 0.56 so LOD mip transitions are strictly zero-mean!
-    const double ridgeScale = (0.16 + 0.84 * dryMask) * (0.28 * rugged + 0.72 * alpineMask) * landBlend;
-    const double hillScale = (0.12 + 0.88 * landMask) * (0.35 + 0.85 * rugged) * landBlend;
+    const double ridgeScale = (0.16 + 0.84 * dryMask) * (0.28 * rugged + 0.72 * alpineMask) * landBlend * solidCrust;
+    const double hillScale = (0.12 + 0.88 * landMask) * (0.35 + 0.85 * rugged) * landBlend * solidCrust;
     const double cliffRaw = 0.5 + 0.5 * gradientNoise3(s ^ 0x5151ULL, u.x * 260.0, u.y * 260.0, u.z * 260.0);
     const double cliffCoast = smooth01(0.46, 0.74, cliffRaw + 0.35 * tect);
     const double shoreCalm = smooth01(0.0, 26.0, regionalAbove) * (1.0 - 0.82 * cliffCoast) + 0.82 * cliffCoast;
@@ -221,7 +230,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
         ridgeIndex += ro.v * rw;
         ridgeIndexW += rw;
     }
-    if (ridgeIndexW > 1e-6) ridgeIndex /= ridgeIndexW;
+    if (ridgeIndexW > 1e-6) ridgeIndex = (ridgeIndex / ridgeIndexW) * solidCrust;
 
     // Smooth rotated rolling hills & foothills (3.5 km -> 300 m).
     const double hillAmp = hillScale * beachEnv;
@@ -253,8 +262,8 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
     //     provinces (failed rifts, horst-and-graben scarps, mesas & deep tectonic clefts).
     const double cratonFrac = in.cratonWeight * smooth01(0.42, 0.74,
         0.5 + 0.5 * gradientNoise3(s ^ 0x4a01ULL, u.x * 38.0, u.y * 38.0, u.z * 38.0));
-    const double effStrain = std::max(tectStrain, cratonFrac * 0.78);
-    const double effExtRift = std::max(extRift, cratonFrac * 0.62);
+    const double effStrain = std::max(tectStrain, cratonFrac * 0.78) * solidCrust;
+    const double effExtRift = std::max(extRift, cratonFrac * 0.62) * solidCrust;
     if (effStrain > 0.015 || effExtRift > 0.015) {
         const double faultEnv = std::clamp(std::max(effStrain, effExtRift), 0.0, 1.0) * landBlend;
 
@@ -289,7 +298,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
         valleyIndex = std::max(valleyIndex, std::clamp(std::max(r1, 0.88 * r2), 0.0, 1.0));
 
         // B. Sheer asymmetric transform, thrust & craton fault scarps (sharp 50-72 deg stepped rock escarpments!).
-        const double scarpW = std::clamp(shearSlip + 0.65 * compThrust + 0.50 * effExtRift + 0.55 * cratonFrac, 0.0, 1.15) * landBlend;
+        const double scarpW = std::clamp(shearSlip + 0.65 * compThrust + 0.50 * effExtRift + 0.55 * cratonFrac, 0.0, 1.15) * landBlend * solidCrust;
         if (scarpW > 0.03) {
             const auto addFaultScarp = [&](uint64_t salt, double freq, double amp, int rotStep) {
                 const double mip = mipWeight(freq * 1.4, filter);
@@ -309,7 +318,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
         }
 
         // C. Walking-scale torn-earth fissures & deep rocky crevasses (25-88 m deep sheer split chasms!).
-        const double crackW = std::clamp(faultEnv * 1.2 + in.arcWeight * 0.65, 0.0, 1.0) * landBlend;
+        const double crackW = std::clamp(faultEnv * 1.2 + in.arcWeight * 0.65 * solidCrust, 0.0, 1.0) * landBlend;
         if (crackW > 0.06) {
             const double mC1 = filter > 0.0 ? smooth01(0.45 * filter, 1.55 * filter, 0.085 * PlanetRadius / 12500.0) : 1.0;
             if (mC1 > 0.002) {
@@ -350,7 +359,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
 
     // 5. Sharp steep-walled canyons, nested inner slot gorges (50-72 deg cliffs!) & stepped rock cascades!
     const double hPreValley = macroAbove + offset;
-    const double valleyEnv = smooth01(-480.0, 40.0, hPreValley) * (0.32 + 0.68 * std::max(landMask, shelfCont)) * landBlend;
+    const double valleyEnv = smooth01(-480.0, 40.0, hPreValley) * (0.32 + 0.68 * std::max(landMask, shelfCont)) * landBlend * erosionMat;
     if (valleyEnv > 1e-4) {
         const double aridCanyon = smooth01(0.82, 0.22, in.precip) * in.cratonWeight;
         const double canyonProv = std::clamp(
@@ -431,7 +440,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
     // 5c. Dramatic Localized "Holes": Collapsed Volcanic Calderas & Karst Sinkholes / Flooded Cenotes!
     const double hPreHole = macroAbove + offset;
     // A. Volcanic Calderas & Pit Craters (raised rim + deep steep collapse pit in arcs & rift shoulders).
-    const double volcProv = std::clamp(in.arcWeight * 1.15 + extRift * 0.75, 0.0, 1.0) * landBlend;
+    const double volcProv = std::clamp(in.arcWeight * 1.15 + extRift * 0.75, 0.0, 1.0) * landBlend * solidCrust;
     if (volcProv > 0.12 && hPreHole > -120.0) {
         const double calMip = mipWeight(820.0, filter);
         if (calMip > 0.002) {
@@ -459,7 +468,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
     if (karstMip > 0.002 && holeBase > 0.08 && hPreHole > (!in.oceanConnected ? -320.0 : -20.0) && hPreHole < 1400.0) {
         const double karstProv = smooth01(0.44, 0.74,
             0.5 + 0.5 * gradientNoise3(s ^ 0x5d01ULL, u.x * 195.0, u.y * 195.0, u.z * 195.0));
-        const double karstW = holeBase * karstProv * landBlend * karstMip;
+        const double karstW = holeBase * karstProv * landBlend * karstMip * erosionMat;
         if (karstW > 0.02) {
             const auto punchSinkhole = [&](uint64_t salt, double freq, double thresh, double depth, int rotStep) {
                 const ValGrad kn = noiseTangRot(s ^ salt, u, u, freq, rotStep);
@@ -493,7 +502,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
         const double prov = smooth01(0.46, 0.74,
             0.5 + 0.5 * gradientNoise3(s ^ 0x7c11ULL, u.x * 230.0, u.y * 230.0, u.z * 230.0));
         const double towerW = humid * warm * altBand * prov * (0.4 + 0.6 * std::clamp(in.cratonWeight + in.arcWeight, 0.0, 1.0))
-                            * (1.0 - 0.80 * valleyIndex) * towerMip * landBlend;
+                            * (1.0 - 0.80 * valleyIndex) * towerMip * landBlend * erosionMat;
         if (towerW > 1e-4) {
             const ValGrad t1 = noiseTangRot(s ^ 0x7c22ULL, u, uw, 4800.0, 1);
             const double u1 = std::clamp((0.5 + 0.5 * t1.v - 0.10) / 0.72, 0.0, 1.0);
@@ -527,10 +536,10 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
         const double t = std::clamp((hPostValley - 1.0) / 36.0, 0.0, 1.0);
         const double rise = t * t * (3.0 - 2.0 * t);
         const double drdh = (6.0 * t * (1.0 - t)) / 36.0;
-        const double cliffH = (24.0 + 40.0 * rugged) * cliffCoast * cliffMip * landBlend;
+        const double cliffH = (24.0 + 40.0 * rugged) * cliffCoast * cliffMip * landBlend * solidCrust;
         offset += cliffH * rise;
         totalGrad = totalGrad * (1.0 + cliffH * drdh);
-        cliffIndex = std::max(cliffIndex, cliffCoast * cliffMip * 4.0 * t * (1.0 - t));
+        cliffIndex = std::max(cliffIndex, cliffCoast * cliffMip * 4.0 * t * (1.0 - t) * solidCrust);
     }
 
     // 7. Warped, non-periodic sedimentary escarpments locked to `sphereStrataWarp` (zero bathtub-ring stripes!).
@@ -540,7 +549,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
             0.5 + 0.5 * gradientNoise3(s ^ 0x8111ULL, u.x * 290.0, u.y * 290.0, u.z * 290.0));
         const double aridBoost = 0.45 + 0.55 * smooth01(0.85, 0.25, in.precip);
         const double altBand = smooth01(40.0, 140.0, hPostValley) * (1.0 - smooth01(950.0, 1400.0, hPostValley));
-        const double terrW = in.cratonWeight * terrMask * aridBoost * altBand * (1.0 - 0.65 * valleyIndex) * terrMip;
+        const double terrW = in.cratonWeight * terrMask * aridBoost * altBand * (1.0 - 0.65 * valleyIndex) * terrMip * erosionMat;
         if (terrW > 1e-4) {
             constexpr double StepH = 54.0;   // locked to `stratifiedRock` cycle in SphereQuery!
             constexpr double K = (2.0 * std::numbers::pi) / StepH;
@@ -568,7 +577,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
         const double flat = smooth01(0.28, 0.08, curSlope);
         const double altBand = smooth01(6.0, 24.0, curAbove) * (1.0 - smooth01(650.0, 900.0, curAbove));
         const double patch = smooth01(0.35, 0.68, 0.5 + 0.5 * gradientNoise3(s ^ 0x9111ULL, u.x * 1600.0, u.y * 1600.0, u.z * 1600.0));
-        const double duneW = arid * warm * flat * patch * altBand * duneMip;
+        const double duneW = arid * warm * flat * patch * altBand * duneMip * erosionMat;
         if (duneW > 1e-4) {
             // Anisotropic 3D coordinate stretched 3.2× along local wind direction so dune crests curve,
             // branch, merge and terminate into organic barchan/star/transverse erg fields without polar artifacts.
@@ -592,7 +601,7 @@ SphereReliefSample sampleSphereRelief(const SphereReliefInput& in) {
     const double m1Mip = mipWeight(82000.0, filter);
     if (m1Mip > 0.002) {
         const double rockyAmp = 1.0 + 1.4 * smooth01(0.32, 0.85, curSlope);
-        const double microEnv = (0.12 + 0.88 * landMask) * beachEnv * (1.0 - 0.75 * duneIndex) * rockyAmp * landBlend;
+        const double microEnv = (0.12 + 0.88 * landMask) * beachEnv * (1.0 - 0.75 * duneIndex) * rockyAmp * landBlend * solidCrust;
         const ValGrad m1 = noiseTangRot(s ^ 0xa111ULL, u, u, 82000.0, 1);
         offset += m1.v * (2.3 * microEnv * m1Mip);
         totalGrad = totalGrad + m1.g * (2.3 * microEnv * m1Mip);

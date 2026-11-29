@@ -1,7 +1,6 @@
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 
-#include "core/fn/Noise.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
@@ -18,7 +17,9 @@ namespace derivean::sim {
 
 void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
-    const double baseHeat = planet.surfaceKelvin > 360.0 ? planet.surfaceKelvin : 252.0;
+    // Continuous excess planetary thermal forcing above present-day 288 K (no discontinuity at 360 K).
+    const double excessK = std::max(0.0, planet.surfaceKelvin - 288.0);
+    const double baseHeat = 252.0 + excessK;
     const bool hasOcean = planet.surfaceWater > 0.0;
 
     // Solve coupled wind-driven ocean gyres, Ekman upwelling & thermohaline SST/salinity on the wet basins first.
@@ -121,8 +122,8 @@ void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air, Workers
 
             if (hasOcean) {
                 // Moist windward coasts & warm-current shores stay lush; cold upwelling coasts & rain shadows dry out.
-                const double latWarp = 0.065 * fractalNoise3(planet.seed ^ 0x434c494dULL, u.x * 2.6, u.y * 2.6, u.z * 2.6, 2, 0.48)
-                                     + 0.015 * std::clamp(upwindSstAnom, -6.0, 6.0);
+                // ITCZ shifts solely from physical upwind ocean SST anomalies (no procedural noise warp).
+                const double latWarp = 0.015 * std::clamp(upwindSstAnom, -6.0, 6.0);
                 const double effAbsSin = std::clamp(absSin + latWarp, 0.0, 1.0);
                 const double itcz = 1.45 * exact::exp(-exact::pow(effAbsSin / 0.23, 2.0));
                 const double stormTrack = 0.72 * exact::exp(-exact::pow((effAbsSin - 0.74) / 0.21, 2.0));

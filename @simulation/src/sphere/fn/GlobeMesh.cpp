@@ -130,6 +130,7 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
             } else if (!hasOcean) {
                 r = 0.22f, g = 0.21f, b = 0.20f;
             } else {
+                const float bio = float(std::clamp(planet.state.landFlora, 0.0, 1.0));
                 const bool drySubSea = !col.oceanConnected && above < -10.0;
                 const float lush = float(std::clamp((prec - 0.40) / 1.10, 0.0, 1.0));
                 const float arid = std::max(
@@ -140,19 +141,32 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
                 const float rock = std::max(
                     float(std::clamp((above - 1450.0) / 1300.0, 0.0, 1.0)),
                     float(std::clamp((std::max(col.slope, diagCol.slope) - 0.45) / 0.38, 0.0, 1.0)));
-                float gr = 0.28f - 0.14f * lush;
-                float gg = 0.42f - 0.05f * lush;
-                float gb = 0.17f - 0.06f * lush;
-                gr = gr * (1.0f - arid) + (drySubSea ? 0.68f : 0.72f) * arid;
-                gg = gg * (1.0f - arid) + (drySubSea ? 0.47f : 0.59f) * arid;
-                gb = gb * (1.0f - arid) + (drySubSea ? 0.32f : 0.37f) * arid;
-                gr = gr * (1.0f - tundra) + 0.43f * tundra;
-                gg = gg * (1.0f - tundra) + 0.45f * tundra;
-                gb = gb * (1.0f - tundra) + 0.38f * tundra;
+                // Pre-biosphere continents (landFlora == 0) are barren volcanic/crystalline rock & regolith, not green forests!
+                const bool primordial = (col.basement == Basement::Primordial);
+                const float bareR = primordial ? (0.19f - 0.04f * lush) : (0.38f - 0.08f * lush);
+                const float bareG = primordial ? (0.18f - 0.04f * lush) : (0.34f - 0.07f * lush);
+                const float bareB = primordial ? (0.17f - 0.03f * lush) : (0.29f - 0.06f * lush);
+                const float vegR = 0.28f - 0.14f * lush;
+                const float vegG = 0.42f - 0.05f * lush;
+                const float vegB = 0.17f - 0.06f * lush;
+                float gr = bareR * (1.0f - bio) + vegR * bio;
+                float gg = bareG * (1.0f - bio) + vegG * bio;
+                float gb = bareB * (1.0f - bio) + vegB * bio;
+                const float aridMix = arid * (primordial ? 0.25f : (0.55f + 0.45f * bio));
+                gr = gr * (1.0f - aridMix) + (drySubSea ? 0.68f : 0.72f) * aridMix;
+                gg = gg * (1.0f - aridMix) + (drySubSea ? 0.47f : 0.59f) * aridMix;
+                gb = gb * (1.0f - aridMix) + (drySubSea ? 0.32f : 0.37f) * aridMix;
+                const float tundraMix = tundra * bio;
+                gr = gr * (1.0f - tundraMix) + 0.43f * tundraMix;
+                gg = gg * (1.0f - tundraMix) + 0.45f * tundraMix;
+                gb = gb * (1.0f - tundraMix) + 0.38f * tundraMix;
                 const float rMix = std::clamp(0.82f * rock, 0.0f, 0.88f);
-                r = gr * (1.0f - rMix) + 0.44f * rMix;
-                g = gg * (1.0f - rMix) + 0.40f * rMix;
-                b = gb * (1.0f - rMix) + 0.36f * rMix;
+                const float rockR = primordial ? 0.17f : 0.44f;
+                const float rockG = primordial ? 0.16f : 0.40f;
+                const float rockB = primordial ? 0.16f : 0.36f;
+                r = gr * (1.0f - rMix) + rockR * rMix;
+                g = gg * (1.0f - rMix) + rockG * rMix;
+                b = gb * (1.0f - rMix) + rockB * rMix;
                 r = r * (1.0f - snow) + 0.90f * snow;
                 g = g * (1.0f - snow) + 0.93f * snow;
                 b = b * (1.0f - snow) + 0.96f * snow;

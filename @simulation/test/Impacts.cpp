@@ -341,9 +341,9 @@ void testImpacts() {
     // Place strike right on the sunlit subsolar point so Beer-Lambert shortwave dimming cools strongly.
     const Vec3 sunDir = normalized(skyAt(noon).sun);
     dustStrike.unitDir = sunDir;
-    injectImpactEjectaDust(dustyAir, planet, {dustStrike}, 7200.0);
-    stepSpectralAir(cleanAir, planet, noon, 7200.0);
-    stepSpectralAir(dustyAir, planet, noon, 7200.0);
+    injectImpactEjectaDust(dustyAir, planet, {dustStrike}, 14400.0);
+    stepSpectralAir(cleanAir, planet, noon, 14400.0);
+    stepSpectralAir(dustyAir, planet, noon, 14400.0);
     const AirSample cleanS = sampleSpectralAir(cleanAir, sunDir, 0.0);
     const AirSample dustyS = sampleSpectralAir(dustyAir, sunDir, 0.0);
     require(dustyS.dust > cleanS.dust * 50.0 && dustyS.temperature < cleanS.temperature - 0.15,

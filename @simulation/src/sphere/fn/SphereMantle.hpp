@@ -7,6 +7,9 @@
 
 namespace derivean::sim {
 
+// Radiogenic + primordial mantle internal heat relative to present (~4x early Hadean -> ~1x at 4.6 Ga).
+double radiogenicHeatAt(double timeYears);
+
 // Seeds a primordial molten Hadean mantle from pure spherical-harmonic thermal fluctuations (zero Voronoi).
 SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation = 21);
 

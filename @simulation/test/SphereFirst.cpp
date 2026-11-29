@@ -19,6 +19,7 @@
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/MeltHeat.hpp"
+#include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/fn/StormSystems.hpp"
@@ -195,7 +196,60 @@ void checkSphereWorld() {
            std::abs(meltCrustDepth(3600.0) - 2.0 * meltCrustDepth(900.0)) < 1e-12,
            "enthalpy inverts through the crystallization range and a conduction-limited crust grows with square root of age");
 
-    // 1. Verify molten fast-spinning Hadean origin (t = 5 Myr): zero Voronoi, rapid rotation, magma ocean!
+    // 1. Verify Year 0 smooth molten magma sphere (zero rigid mountains/canyons) & 5 Myr Hadean origin!
+    const SpherePlanet yearZero = evolveSpherePlanet(42, 0.0, 4);
+    double maxZeroSlope = 0.0;
+    for (int i = 0; i < 64; ++i) {
+        const Vec3 dir = yearZero.grid->centre[size_t(i * (yearZero.grid->cells / 64))];
+        const SphereTerrainColumn col = sampleSphereTerrain(yearZero, dir);
+        maxZeroSlope = std::max(maxZeroSlope, col.slope);
+    }
+    expect(maxZeroSlope < 0.02 && !yearZero.tectonics.nucleated && budgetError(yearZero) < 1e-12,
+           "Year 0 liquid magma ocean is a smooth equipotential sphere without rigid mountains or canyons",
+           maxZeroSlope, budgetError(yearZero));
+
+    // Verify 100 Myr Hadean hot ocean world: no premature supercontinents, no polar sea ice, no land plants!
+    const SpherePlanet earlyOcean = evolveSpherePlanet(42, 100.0e6, 4);
+    double maxEarlyIce = 0.0, meanEarlySst = 0.0;
+    int wetEarly = 0;
+    for (size_t i = 0; i < earlyOcean.oceanWet.size(); ++i) {
+        if (!earlyOcean.oceanWet[i]) continue;
+        maxEarlyIce = std::max(maxEarlyIce, double(earlyOcean.seaIce[i]));
+        meanEarlySst += double(earlyOcean.seaSurfaceTemp[i]);
+        ++wetEarly;
+    }
+    if (wetEarly > 0) meanEarlySst /= double(wetEarly);
+    expect(!earlyOcean.tectonics.nucleated && earlyOcean.surfaceWater > 0.0
+               && maxEarlyIce == 0.0 && meanEarlySst > 300.0
+               && earlyOcean.state.landFlora == 0.0 && earlyOcean.state.oxygenBar < 0.01
+               && budgetError(earlyOcean) < 1e-12,
+           "100 Myr Hadean ocean world is hot, ice-free, pre-tectonic, anoxic, and barren of land plants",
+           meanEarlySst, earlyOcean.state.lithosphereM);
+
+    // Verify stepPlanetaryState batching invariance across Hadean condensation (1 Myr vs 100 kyr steps).
+    {
+        SpherePlanet coarse = yearZero;
+        SpherePlanet fine = yearZero;
+        stepPlanetaryState(coarse, 100.0e6);
+        for (int k = 0; k < 1000; ++k) {
+            stepPlanetaryState(fine, 1.0e5);
+            fine.time += 1.0e5;
+        }
+        const double tempDiff = std::abs(coarse.surfaceKelvin - fine.surfaceKelvin);
+        const double co2Rel = std::abs(coarse.state.co2Bar - fine.state.co2Bar) / std::max(coarse.state.co2Bar, 1e-6);
+        const double lidRel = std::abs(coarse.state.lithosphereM - fine.state.lithosphereM) / std::max(coarse.state.lithosphereM, 1.0);
+        expect(tempDiff < 2.5 && co2Rel < 0.05 && lidRel < 0.03,
+               "stepPlanetaryState is step-size invariant across Hadean condensation and lithosphere growth",
+               tempDiff, co2Rel, lidRel);
+    }
+
+    // Verify 1.5 Gyr Proterozoic world: thick lithosphere ignited tectonics, still anoxic & barren of land plants!
+    const SpherePlanet protero = evolveSpherePlanet(42, 1.5e9, 4);
+    expect(protero.tectonics.nucleated && protero.state.felsicMaturity > 0.5
+               && protero.state.landFlora < 0.05 && budgetError(protero) < 1e-12,
+           "1.5 Gyr world has active plate tectonics and continents while remaining barren of terrestrial flora",
+           protero.state.oxygenBar, protero.state.landFlora);
+
     const SpherePlanet hadean = evolveSpherePlanet(42, 5.0e6, 5);
     expect(hadean.mantle.dayHours < 18.0, "early Hadean Earth spins faster than present (<18 h/day)", hadean.mantle.dayHours);
     expect(hadean.surfaceWater == 0.0, "early Hadean has no condensed liquid ocean yet", hadean.surfaceWater);
@@ -231,6 +285,10 @@ void checkSphereWorld() {
     const double err = budgetError(world.planet);
     expect(err < 1e-12, "closed felsic/basalt/sediment finite mass budget holds", err);
     expect(world.planet.ledger.differentiated > 1e18, "continents emerged via hydrated subduction from 0 initial felsic", world.planet.ledger.differentiated);
+    expect(world.planet.state.oxygenBar > 0.17 && world.planet.state.landFlora > 0.85
+               && world.planet.surfaceKelvin > 282.0 && world.planet.surfaceKelvin < 296.0,
+           "4.6 Gyr planet emerged into oxygenated temperate living Earth via coupled physical/chemical ODE",
+           world.planet.state.oxygenBar, world.planet.surfaceKelvin);
     expect(world.planet.mantle.dayHours > 20.0 && world.planet.mantle.dayHours < 28.0, "tidal braking slowed Earth to ~24h/day", world.planet.mantle.dayHours);
     double meanSpeed = 0;
     for (const Vec3& v : world.planet.velocity) meanSpeed += length(v);

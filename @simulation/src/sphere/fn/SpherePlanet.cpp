@@ -6,16 +6,15 @@
 #include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
-#include "climate/type/Climate.hpp"
 #include "core/fn/Hash.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
-#include "planet/fn/Heat.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
-#include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
+#include "sphere/fn/PlanetEvolution.hpp"
+#include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -31,8 +30,6 @@ constexpr double LiveStepThreshold = 1.0e5;          // yr accumulated in live p
 constexpr double EarthOceanVolume = 1.04e18;         // m³ finite global water inventory (~27-32% emergent land!)
 constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
-constexpr double MatureSalinity = 35.0;              // kg/m³
-constexpr double SalinityTime = 1.5e9;               // yr
 
 void publishHydrology(SpherePlanet& planet) {
     erodeSphereSurface(planet, 0.0);
@@ -40,11 +37,10 @@ void publishHydrology(SpherePlanet& planet) {
 }
 
 void runFluvialErosion(SpherePlanet& planet, Workers* workers) {
-    if (planet.surfaceWater <= 0.0) return;
-    // Relax the young relief for a tenth of its wet age, at most 450 Myr. This is a
-    // startup approximation for missing erosion during the coarse tectonic history.
+    if (planet.surfaceWater <= 0.0 || planet.state.sedimentMaturity <= 0.02) return;
+    // Relax subaerial relief proportionally to accumulated continental weathering maturity (at most 450 Myr).
     constexpr double PassYears = 45.0 * Myr;
-    const double exposure = std::clamp((planet.time - RainStart) * 0.1, 0.0, 10 * PassYears);
+    const double exposure = std::clamp(planet.state.sedimentMaturity * 10.0 * PassYears, 0.0, 10.0 * PassYears);
     finalizeSphereClimate(planet, nullptr, workers);
     for (double elapsed = 0.0; elapsed < exposure; elapsed += PassYears) {
         erodeSphereSurface(planet, std::min(PassYears, exposure - elapsed));
@@ -54,23 +50,19 @@ void runFluvialErosion(SpherePlanet& planet, Workers* workers) {
 }
 
 void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Workers* workers) {
-    planet.surfaceKelvin = coolingSurface(planet.time);
-    planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(planet.time));
+    const double prevTime = planet.time;
     const bool hasOcean = planet.surfaceWater > 0.0;
 
     std::vector<double> blanketing, slabCooling, emptyTorque;
     projectTectonicFeedbackToMantle(planet, blanketing, slabCooling);
-    stepSphereMantle(planet.mantle, blanketing, slabCooling, emptyTorque, planet.time, dtYears, hasOcean);
+    stepSphereMantle(planet.mantle, blanketing, slabCooling, emptyTorque, prevTime, dtYears, hasOcean);
+    stepPlanetaryState(planet, dtYears);
+    planet.time = prevTime + dtYears;
     stepSphereTectonics(planet, dtYears);
     if (rasterize) {
         rasterizeTectonicsToPlanet(planet, workers);
         updateSphereElevation(planet, workers);
     }
-    const double prevTime = planet.time;
-    planet.time += dtYears;
-    planet.surfaceKelvin = coolingSurface(planet.time);
-    planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(planet.time));
-    planet.salinity = MatureSalinity * (1.0 - exact::exp(-std::max(0.0, planet.time - RainStart) / SalinityTime));
     stepPlanetaryImpacts(planet, prevTime, planet.time);
 }
 
@@ -190,8 +182,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.ledger.initialBasalt = TotalBasaltInventory;
     planet.ledger.interiorBasalt = TotalBasaltInventory - surfaceBasalt;
 
-    planet.surfaceKelvin = coolingSurface(0.0);
-    planet.surfaceWater = 0.0;
+    seedInitialPlanetaryState(planet);
     rasterizeTectonicsToPlanet(planet, workers);
     updateSphereElevation(planet, workers);
 
@@ -203,9 +194,6 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
         }
     }
     planet.time = time;
-    planet.surfaceKelvin = coolingSurface(time);
-    planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(time));
-    planet.salinity = MatureSalinity * (1.0 - exact::exp(-std::max(0.0, time - RainStart) / SalinityTime));
 
     // Final high-precision rasterization + conservative basin cratering + sea level + global Priority-Flood river erosion!
     rasterizeTectonicsToPlanet(planet, workers);

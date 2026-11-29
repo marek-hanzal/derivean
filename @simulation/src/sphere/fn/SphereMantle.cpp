@@ -112,13 +112,17 @@ void updateDeepTimeState(SphereMantle& m, double timeYears, bool hasOcean) {
     const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(timeYears).siderealDay));
     m.dayHours = secondsPerDay / 3600.0;
     m.omega = 2.0 * std::numbers::pi / secondsPerDay;
-    // Radiogenic + primordial internal heat declines from ~4x present in early Hadean to ~1x at 4.6 Ga.
-    m.radiogenicHeat = 0.72 + 3.28 * exact::exp(-std::max(0.0, timeYears) / 1.85e9);
+    m.radiogenicHeat = radiogenicHeatAt(timeYears);
     // Liquid water hydrates faults and lowers lithospheric yield stress (enabling mobile-lid plates).
     m.yieldStress = hasOcean ? 0.55 : 1.35;
 }
 
 } // namespace
+
+double radiogenicHeatAt(double timeYears) {
+    // Radiogenic + primordial internal heat declines from ~4x present in early Hadean to ~1x at 4.6 Ga.
+    return 0.72 + 3.28 * exact::exp(-std::max(0.0, timeYears) / 1.85e9);
+}
 
 SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
     SphereMantle m;

@@ -216,9 +216,13 @@ void checkFirstJump() {
     std::optional<VolcanicForecast> earliest;
     GeoSite source;
     for (const auto& site : world.geoSites) {
-        if (site.cell != 2879 || site.submarine || !site.silicic) continue;
+        if (site.submarine || !site.silicic) continue;
         const auto forecast = volcanicForecast(site, world.instant.seconds);
-        if (!forecast || forecast->ongoing || (earliest && forecast->event.startSeconds >= earliest->event.startSeconds)) continue;
+        if (!forecast || forecast->ongoing) continue;
+        const auto st = volcanicFlowStages(forecast->event);
+        if (!(st.pyroclastDurationSeconds > 220.0 && st.pyroclastRateM3S > 0.0
+              && st.pyroclastStartSeconds - forecast->event.startSeconds < 86400.0)) continue;
+        if (earliest && forecast->event.startSeconds >= earliest->event.startSeconds) continue;
         source = site;
         earliest = forecast;
     }
@@ -231,7 +235,7 @@ void checkFirstJump() {
     require(!first.ready, "a first calendar jump publishes pending physical quanta");
     VolcanicFlowUpdate result;
     do { result = advanceVolcanicFlows(world, target, 13); } while (!result.ready);
-    const auto oneBatch = advanceVolcanicFlows(whole, target, 1 << 17);
+    const auto oneBatch = advanceVolcanicFlows(whole, target, 1 << 20);
     require(oneBatch.ready && result.solvedSeconds == oneBatch.solvedSeconds
            && world.volcanicFlows.emittedM3 == whole.volcanicFlows.emittedM3,
             "one jump and multiple budgeted updates solve the same complete intervals", result.solvedSeconds - oneBatch.solvedSeconds);

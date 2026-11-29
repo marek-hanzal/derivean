@@ -62,9 +62,11 @@ Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const
 } // namespace
 
 double equilibriumOceanSst(double cosLat, double surfaceKelvin, double magma) {
-    // Legendre P2 insolation profile (cos^2 lat): ~28 C tropics, ~5 C at 60 deg, freezing polar oceans.
-    const double base = surfaceKelvin > 360.0 ? surfaceKelvin : 269.8;
-    const double span = surfaceKelvin > 360.0 ? 22.0 : 32.0;
+    // Legendre P2 insolation profile (cos^2 lat): ~28 C tropics, ~5 C at 60 deg, freezing polar oceans today;
+    // shifts smoothly upward with early Hadean greenhouse / cooling excess above 288 K.
+    const double excessK = std::max(0.0, surfaceKelvin - 288.0);
+    const double base = 269.8 + excessK;
+    const double span = std::lerp(32.0, 20.0, std::clamp(excessK / 80.0, 0.0, 1.0));
     const double c2 = cosLat * cosLat;
     const double eq = base + span * c2 + magma * 450.0;
     return std::max(FreezeTemp, eq);
@@ -215,7 +217,8 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const double salScale = std::min(1.5, meanSal / 35.0);
     const double salLo = std::max(0.0, meanSal * 0.70);
     const double salHi = meanSal * 1.26;
-    const double deepTemp = planet.surfaceKelvin > 360.0 ? std::max(DeepTemp, planet.surfaceKelvin - 15.0) : DeepTemp;
+    const double excessK = std::max(0.0, planet.surfaceKelvin - 288.0);
+    const double deepTemp = DeepTemp + 0.85 * excessK;
     const double maxSst = std::max(340.0, planet.surfaceKelvin + 500.0);
 
     const auto evalCurrents = [&](int begin, int end) {
@@ -250,7 +253,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     std::vector<double> ice(n, 0.0);
 
     auto seaIceAt = [&](size_t i) -> double {
-        if (!planet.oceanWet[i] || planet.surfaceKelvin > 360.0 || planet.magmaShare[i] >= 0.05f) return 0.0;
+        if (!planet.oceanWet[i] || planet.magmaShare[i] >= 0.05f) return 0.0;
         // Millero (1978) seawater freezing point depression T_f(S) ~ 273.15 - 0.054 * S.
         const double tFreeze = std::clamp(273.15 - 0.054 * sal[i], 270.5, 273.15);
         return std::clamp((tFreeze + 2.2 - sst[i]) / 2.4, 0.0, 1.0);

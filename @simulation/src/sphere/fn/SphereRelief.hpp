@@ -32,6 +32,8 @@ struct SphereReliefInput {
     double strainRate{};      // 1/yr tectonic shear/fault strain-rate invariant ε̇_II
     double crustThickness{};  // m felsic continental crust thickness (identifies submerged shelves & basins)
     bool oceanConnected{true};// false inside landlocked continental interiors (dry sub-sea basins & canyons!)
+    double magmaFraction{0.0};// 0..1 surface molten fraction (liquid magma ocean cannot sustain rigid cliffs/canyons)
+    double erosionMaturity{1.0}; // 0..1 accumulated fluvial/sedimentary erosion maturity
 };
 
 // Shared tilted 3D stratigraphic bedding warp (m) used by both sedimentary terraces and cliff rock strata

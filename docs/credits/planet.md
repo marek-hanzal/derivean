@@ -203,3 +203,40 @@ Gifford, F. A. (1961). Use of routine meteorological observations for estimating
 Carslaw, H. S., Jaeger, J. C. (1959). *Conduction of Heat in Solids* (2nd ed.). Oxford University Press. ISBN 0-19-853368-3.
 - **Model:** 1D conductive cooling of a finite-thickness impact melt sheet ($\operatorname{erf}(h / (2\sqrt{\kappa t}))$) yielding post-impact surface residual thermal anomalies that cool over geological time.
 - **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`evaluateImpactRelief`); `@simulation/src/sphere/fn/SphereQuery.cpp`.
+
+## Deep-time Hadean cooling, lithological and biosphere evolution
+
+### Arzi 1978: rheological critical melt fraction (RCMF)
+Arzi, A. A. (1978). Critical phenomena in the rheology of partially melted rocks. *Tectonophysics* 44(1–4), 173–184. doi:10.1016/0040-1951(78)90069-0
+- **Model:** above ~35–40% melt fraction silicate crystal mush transitions sharply from rigid solid to viscous suspension and cannot sustain steep cliffs or mountain relief.
+- **Used in:** `@simulation/src/sphere/fn/SphereRelief.cpp` (`solidCrust`).
+
+### Walker, Hays and Kasting 1981; Berner 1997: carbonate-silicate weathering thermostat
+Walker, J. C. G., Hays, P. B., Kasting, J. F. (1981). A negative feedback mechanism for the long-term stabilization of Earth's surface temperature. *Journal of Geophysical Research: Oceans* 86(C10), 9776–9782. doi:10.1029/JC086iC10p09776
+
+Berner, R. A. (1997). The rise of plants and their effect on weathering and atmospheric CO2. *Science* 276(5312), 544–546. doi:10.1126/science.276.5312.544
+- **Model:** temperature-dependent silicate weathering balances volcanic CO2 outgassing against solar brightening, with vascular land-plant roots accelerating chemical weathering ~3×.
+- **Used in:** `@simulation/src/sphere/fn/PlanetEvolution.cpp` (`stepPlanetaryState`).
+
+### Zahnle et al. 2007; Korenaga 2013; Catling and Zahnle 2020: Hadean cooling, subduction onset and Great Oxidation
+Zahnle, K., Arndt, N., Cockell, C., Halliday, A., Nisbet, E., Selsis, F., Sleep, N. H. (2007). Emergence of a habitable planet. *Space Science Reviews* 129, 35–78. doi:10.1007/s11214-007-9225-z
+
+Korenaga, J. (2013). Initiation and evolution of plate tectonics on Earth: Theories and observations. *Annual Review of Earth and Planetary Sciences* 41, 117–151. doi:10.1146/annurev-earth-050212-124208
+
+Turcotte, D. L., Schubert, G. (2014). *Geodynamics* (3rd ed.). Cambridge University Press. ISBN 978-0-521-18623-0.
+
+Catling, D. C., Zahnle, K. J. (2020). The Archean atmosphere. *Science Advances* 6(9), eaax1420. doi:10.1126/sciadv.aax1420
+- **Model:** radiative cooling and Clausius-Clapeyron steam ocean condensation, conductive oceanic lithosphere thickening to negative buoyancy (~27 km) for hydrated subduction initiation, and photosynthetic titration of the crustal/mantle redox sink producing the Great Oxidation Event.
+- **Used in:** `@simulation/src/sphere/fn/PlanetEvolution.cpp`, `@simulation/src/sphere/fn/SphereTectonics.cpp`, `@simulation/src/sphere/fn/SphereSurface.cpp`, `@simulation/src/sphere/fn/SphereClimate.cpp`, `@simulation/src/sphere/fn/SphereOcean.cpp`.
+
+### Kenrick and Crane 1997; Morris et al. 2018: terrestrial colonization by land plants
+Kenrick, P., Crane, P. R. (1997). The origin and early evolution of plants on land. *Nature* 389, 33–39. doi:10.1038/37918
+
+Morris, J. L., Puttick, M. N., Clark, J. W., Edwards, D., Kenrick, P., Pressel, S., Wellman, C. H., Yang, Z., Schneider, H., Donoghue, P. C. J. (2018). The timescale of early land plant evolution. *Proceedings of the National Academy of Sciences* 115(10), E2274–E2283. doi:10.1073/pnas.1719588115
+- **Model:** continents remained barren mineral surfaces until stratospheric O2/ozone UV shielding, emergent weathered continents, and temperate moisture enabled embryophytes and vascular flora.
+- **Used in:** `@simulation/src/sphere/fn/PlanetEvolution.cpp` (`landFlora`), `@simulation/src/sphere/fn/SphereQuery.cpp`, `@simulation/src/sphere/fn/GlobeMesh.cpp`.
+
+### Bown, Lees and Young 2004: Mesozoic–Cenozoic pelagic calcareous nannoplankton chalk
+Bown, P. R., Lees, J. A., Young, J. R. (2004). Calcareous nannoplankton evolution and diversity through time. In *Coccolithophores: From Molecular Processes to Global Impact* (eds. H. R. Thierstein, J. R. Young), Springer, 481–508. doi:10.1007/978-3-662-06278-4_18
+- **Model:** pelagic coccolithophore chalk deposits require oxygenated seas and mature marine carbonate systems (`pelagicChalk`).
+- **Used in:** `@simulation/src/sphere/fn/PlanetEvolution.cpp` (`pelagicChalk`), `@simulation/src/sphere/fn/SphereQuery.cpp`.

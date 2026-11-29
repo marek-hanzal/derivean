@@ -10,6 +10,7 @@
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 
 #include <algorithm>
@@ -157,7 +158,8 @@ void nucleateSupercontinent(SpherePlanet& planet) {
     }
     refreshBlockBounds(outlay);
     tec.blocks.push_back(std::move(outlay));
-    tec.nextRiftTime = 1.45e9;
+    // Thermal blanketing builds beneath the newly assembled supercontinent before the first brittle rift.
+    tec.nextRiftTime = planet.time + 1.15 * Gyr;
 }
 
 // Cracks `blocks[blockIdx]` along a jagged brittle fracture passing near the hottest underlying mantle plume,
@@ -412,13 +414,15 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet,
 void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
     SphereTectonics& tec = planet.tectonics;
     if (tec.seed == 0) tec.seed = planet.seed;
-    if (planet.surfaceWater <= 0.0) return;   // molten Hadean: zero continents yet!
+    // Rigid plate subduction and felsic continent nucleation initiate physically once liquid ocean
+    // hydrates a conductive oceanic lithosphere thick enough for negative buoyancy (Korenaga 2013).
+    if (planet.surfaceWater <= 0.0 || planet.state.lithosphereM < CriticalSubductionLithosphereM) return;
 
     if (!tec.nucleated) nucleateSupercontinent(planet);
 
     // 1. Brittle supercontinent breakup & marginal triple-junction rifting driven by thermal blanketing.
     while (planet.time >= tec.nextRiftTime && (tec.majorRiftsDone < 5 || tec.microRiftsDone < 11)) {
-        const bool doMajor = (tec.majorRiftsDone < 5) && (planet.time < 3.45e9 || tec.microRiftsDone >= 3);
+        const bool doMajor = (tec.majorRiftsDone < 5) && (tec.majorRiftsDone < 3 || tec.microRiftsDone >= 3);
         if (doMajor) {
             size_t bestIdx = 0;
             double bestArea = 0.0;

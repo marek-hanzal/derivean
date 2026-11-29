@@ -1,5 +1,5 @@
 // Cohesive parallel rasterization of Lagrangian rigid plates, jigsaw rift coastlines, segmented
-// cordilleras, collision sutures, mid-ocean ridges & volcanic island arcs onto IcoGrid (~350 lines).
+// cordilleras, collision sutures, mid-ocean ridges & volcanic island arcs onto IcoGrid (~460 lines).
 #include "sphere/fn/SphereTectonics.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -9,6 +9,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
+#include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlates.hpp"
 
@@ -41,8 +42,14 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     const bool hasOcean = planet.surfaceWater > 0.0;
     const double moltenBase = std::clamp((planet.surfaceKelvin - 920.0) / 550.0, 0.0, 1.0);
 
-    // Molten Hadean (before ocean condensation / craton nucleation): pure glowing magma ocean + convecting mantle.
+    // Pre-tectonic Hadean (magma ocean, or stagnant-lid primordial mafic crust under hot ocean):
+    // Zero felsic continents; once quenched lithosphere thickens under liquid water, hot mantle plumes
+    // erupt mafic basaltic plateaus/shields while strictly conserving the finite basalt budget.
     if (!planet.tectonics.nucleated || !hasOcean) {
+        const double shieldMaturity = hasOcean
+            ? std::clamp(planet.state.lithosphereM / CriticalSubductionLithosphereM, 0.0, 1.0)
+            : 0.0;
+        double basaltSum = 0.0;
         for (size_t i = 0; i < n; ++i) {
             const MantleSample ms = sampleMantleAt(planet.mantle, grid.centre[i]);
             planet.mantleTemp[i] = float(ms.temp);
@@ -50,11 +57,39 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
             planet.divergence[i] = float(ms.divergence);
             planet.strainRate[i] = float(std::abs(ms.divergence) + std::abs(ms.vorticity));
             planet.viscosity[i] = 1.0f;
-            planet.magmaShare[i] = float(primordialMeltFraction(planet.surfaceKelvin, ms.temp));
-            planet.meltTime[i] = float(planet.time);
+            const double melt = primordialMeltFraction(planet.surfaceKelvin, ms.temp);
+            planet.magmaShare[i] = float(melt);
+            if (melt > 0.35) planet.meltTime[i] = float(planet.time);
             planet.basement[i] = Basement::Primordial;
             planet.felsic[i] = 0.0;
+            // Mafic hotspot plateaus grow over hottest mantle plumes (ms.temp > 25 K) once crust quenches.
+            const double plume = shieldMaturity * std::clamp((ms.temp - 25.0) / 140.0, 0.0, 1.0)
+                               * (1.0 - std::clamp(melt, 0.0, 1.0));
+            const double hb = 4500.0 + 11500.0 * plume * plume;
+            planet.basalt[i] = hb * grid.area[i];
+            basaltSum += planet.basalt[i] + (planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[i]);
         }
+        if (basaltSum > planet.ledger.initialBasalt) {
+            const double sedB = basaltSum - [&]() {
+                double s = 0.0;
+                for (size_t i = 0; i < n; ++i) s += planet.basalt[i];
+                return s;
+            }();
+            const double availBed = std::max(0.0, planet.ledger.initialBasalt - sedB);
+            const double curBed = basaltSum - sedB;
+            const double scale = curBed > 0.0 ? std::min(1.0, availBed / curBed) : 0.0;
+            basaltSum = sedB;
+            for (size_t i = 0; i < n; ++i) {
+                planet.basalt[i] *= scale;
+                basaltSum += planet.basalt[i];
+            }
+        }
+        planet.ledger.interiorBasalt = std::max(0.0, planet.ledger.initialBasalt - basaltSum);
+        double sedF = 0.0;
+        if (!planet.sediment.empty()) {
+            for (size_t i = 0; i < n; ++i) sedF += planet.sediment[i];
+        }
+        planet.ledger.interiorFelsic = std::max(0.0, planet.ledger.initialFelsic - sedF);
         return;
     }
 
@@ -68,8 +103,8 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
     }
     const std::vector<GlobalPlate> globalPlates = buildGlobalPlates(planet);
 
-    // Differentiation maturity grows smoothly from 0 at ocean condensation (0.28 Ga) to 1.0 by ~1.5 Ga.
-    const double diffMaturity = std::clamp((planet.time - 2.6e8) / 1.25e9, 0.08, 1.0);
+    // Differentiation maturity comes directly from integrated hydrated-subduction felsic extraction.
+    const double diffMaturity = std::clamp(planet.state.felsicMaturity, 0.08, 1.0);
     const uint64_t foldSeed = stream(planet.seed, 0x464f4c44);   // "FOLD"
     const uint64_t relSeed = stream(planet.seed, 0x52454c46);    // "RELF"
 

@@ -94,11 +94,15 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             // Extensional lithospheric necking drops continental rift grabens (-400..-1450 m, including sub-sea rifts!).
             const double divPos = std::max(0.0, double(planet.divergence[i]));
             const double riftFlex = 1450.0 * std::clamp(divPos * 2.2e7, 0.0, 1.0) * (1.0 - 0.75 * oceanShare);
-            // Dynamic topography from mantle thermal buoyancy (~1.8 m/K).
-            const double dynTopo = 1.8 * double(planet.mantleTemp[i]);
+            // Dynamic topography from mantle thermal buoyancy (~1.8 m/K on rigid lithosphere,
+            // collapsing to gentle ~0.12 m/K thermal expansion swells on a liquid magma ocean).
+            const double magma = i < planet.magmaShare.size() ? std::clamp(double(planet.magmaShare[i]), 0.0, 1.0) : 0.0;
+            const double dynScale = std::lerp(1.8, 0.12, magma);
+            const double dynTopo = dynScale * double(planet.mantleTemp[i]);
 
-            // Intracratonic failed rifts & endorheic collapse basins without altering finite mass conservation.
-            const double contInterior = std::clamp((hf - 10500.0) / 8500.0, 0.0, 1.0) * (1.0 - oceanShare);
+            // Intracratonic failed rifts & endorheic collapse basins grow with craton felsic maturity without altering mass.
+            const double basinMaturity = std::clamp((planet.state.felsicMaturity - 0.25) / 0.75, 0.0, 1.0);
+            const double contInterior = std::clamp((hf - 10500.0) / 8500.0, 0.0, 1.0) * (1.0 - oceanShare) * basinMaturity;
             const double cratonBasin = contInterior > 0.02 ? planet.cratonBasinFactor[i] * contInterior : 0.0;
 
             planet.elevation[i] = float(ReferenceDatum + buoyF + buoyB + buoyS - subsidence - trench - riftFlex + dynTopo + cratonBasin);

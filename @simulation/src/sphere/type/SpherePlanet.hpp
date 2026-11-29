@@ -31,6 +31,21 @@ struct SphereLedger {
     double deposited{};         // m³ sediment transported & deposited
 };
 
+// Coupled physical and biogeochemical planetary state integrated forward from t = 0 RNG initial conditions
+// (Walker et al. 1981; Zahnle et al. 2007; Korenaga 2013; Catling & Zahnle 2020) without hardcoded epoch dates.
+struct PlanetaryState {
+    double co2Bar{0.0004};       // bar atmospheric CO2 partial pressure
+    double oxygenBar{0.21};      // bar atmospheric O2 partial pressure
+    double reducedSink{0.0};     // Earth-equivalent crustal/mantle Fe2+ + volcanic reductant buffer
+    double lithosphereM{85000.0};// m conductive rigid lithospheric lid thickness
+    double felsicMaturity{1.0};  // 0..1 cumulative hydrated subduction felsic differentiation progress
+    double sedimentMaturity{1.0};// 0..1 cumulative subaerial weathering & sedimentary cover progress
+    double carbonateShare{1.0};  // 0..1 accumulated marine carbonate platform & limestone maturity
+    double marineBio{1.0};       // 0..1 marine photosynthetic productivity
+    double landFlora{1.0};       // 0..1 terrestrial plant & humic soil cover (requires O2 ozone shield + continents)
+    double pelagicChalk{1.0};    // 0..1 pelagic coccolithophore chalk ooze maturity
+};
+
 // Self-consistent sphere-first planet state on an icosahedral dual Voronoi mesh (zero Voronoi plates).
 // Plates, continents, oceans, trenches, ridges and orogens emerge from spherical mantle convection,
 // planetary rotation Ω(t), Lagrangian rigid SO(3) brittle plates and finite mass/energy conservation,
@@ -48,6 +63,7 @@ struct SpherePlanet {
     std::shared_ptr<const IcoGrid> grid;
     SphereMantle mantle;
     SphereLedger ledger;
+    PlanetaryState state;          // physically integrated thermal, tectonic-lid, redox & biosphere state
     SphereTectonics tectonics;     // value-semantic rigid-plate state (immutable snapshots never alias!)
     std::vector<VolcanicVent> volcanicVents;
     std::shared_ptr<const VolcanicDepositSnapshot> volcanicDeposits;
