@@ -15,9 +15,14 @@ bool WorldRenderer::init(SDL_Window* window) {
     if (!sky_.init(gpu_)) return false;
     if (!terrain_.init(gpu_)) return false;
     if (!atmosphere_.init(gpu_)) return false;
+    if (!globe_.init(gpu_)) return false;
     if (!compose_.init(gpu_)) return false;
     diag_.gpuDriver = SDL_GetGPUDeviceDriver(gpu_.device());
     return true;
+}
+
+void WorldRenderer::setPlanet(const derivean::sim::SpherePlanet& planet) {
+    globe_.bakePlanet(gpu_.device(), planet);
 }
 
 void WorldRenderer::resetWorld() {
@@ -31,6 +36,7 @@ void WorldRenderer::destroy() {
     if (dev) {
         SDL_WaitForGPUIdle(dev);
         compose_.destroy(dev);
+        globe_.destroy(dev);
         atmosphere_.destroy(dev);
         terrain_.destroy(dev);
         sky_.destroy(dev);
@@ -62,65 +68,72 @@ bool WorldRenderer::renderFrame(const derivean::Frame* frame, const CameraInput&
     std::vector<SDL_GPUTransferBuffer*> frameStaging;
 
     if (frame) {
-        CameraInput adjustedCam = camIn;
-        adjustedCam.aspect = float(sw) / float(sh);
-        const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
-        renderOrigin_ = cam.renderOrigin;
+        if (frame->globalWeather) {
+            globe_.syncWeather(dev, *frame->globalWeather);
+        }
+        if (opts.globeMode) {
+            globe_.draw(cmd, swapchain, gpu_, sky_.milkyWayTexture(), *frame, opts.globeView, float(sw) / float(sh), opts.elapsedSec);
+        } else {
+            CameraInput adjustedCam = camIn;
+            adjustedCam.aspect = float(sw) / float(sh);
+            const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
+            renderOrigin_ = cam.renderOrigin;
 
-        // 1. Upload incremental terrain & water deltas + cloud field texture.
-        atmosphere_.syncCloudField(dev, *frame);
-        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-        terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
-        SDL_EndGPUCopyPass(copy);
+            // 1. Upload incremental terrain & water deltas + cloud field texture.
+            atmosphere_.syncCloudField(dev, *frame);
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
+            SDL_EndGPUCopyPass(copy);
 
-        // 2. Compute physically-based sky & exposure uniforms.
-        SkyBuildOptions skyOpts{};
-        skyOpts.plain = opts.plain;
-        skyOpts.flashlight = opts.flashlight;
-        skyOpts.elapsedSec = opts.elapsedSec;
-        const SkyLightResult skyRes = buildSkyUniforms(*frame, cam, skyOpts);
+            // 2. Compute physically-based sky & exposure uniforms.
+            SkyBuildOptions skyOpts{};
+            skyOpts.plain = opts.plain;
+            skyOpts.flashlight = opts.flashlight;
+            skyOpts.elapsedSec = opts.elapsedSec;
+            const SkyLightResult skyRes = buildSkyUniforms(*frame, cam, skyOpts);
 
-        // 3. Render 4-cascade Sun shadow maps.
-        ShadowFragUniforms shadowUniforms{};
-        terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
+            // 3. Render 4-cascade Sun shadow maps.
+            ShadowFragUniforms shadowUniforms{};
+            terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
 
-        // 4. Main HDR16F + Reversed-Z D32F pass: Terrain (Early-Z) -> Sky + Stars -> Water -> Precipitation.
-        SDL_GPUColorTargetInfo colorTarget{};
-        colorTarget.texture = gpu_.hdrColor();
-        colorTarget.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
-        colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-        colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+            // 4. Main HDR16F + Reversed-Z D32F pass: Terrain (Early-Z) -> Sky + Stars -> Water -> Precipitation.
+            SDL_GPUColorTargetInfo colorTarget{};
+            colorTarget.texture = gpu_.hdrColor();
+            colorTarget.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
+            colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+            colorTarget.store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPUDepthStencilTargetInfo depthTarget{};
-        depthTarget.texture = gpu_.sceneDepth();
-        depthTarget.clear_depth = 0.0f; // Reversed-Z: 0.0 = infinity!
-        depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-        depthTarget.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPUDepthStencilTargetInfo depthTarget{};
+            depthTarget.texture = gpu_.sceneDepth();
+            depthTarget.clear_depth = 0.0f; // Reversed-Z: 0.0 = infinity!
+            depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+            depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
-        terrain_.drawTerrain(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
-        sky_.draw(cmd, mainPass, gpu_, cam, skyRes.uniforms, opts.pixelScale);
-        terrain_.drawWater(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
-        atmosphere_.drawPrecipitation(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
-        SDL_EndGPURenderPass(mainPass);
+            SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
+            terrain_.drawTerrain(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+            sky_.draw(cmd, mainPass, gpu_, cam, skyRes.uniforms, opts.pixelScale);
+            terrain_.drawWater(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+            atmosphere_.drawPrecipitation(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+            SDL_EndGPURenderPass(mainPass);
 
-        // 4b. Half-res 3D Volumetric Clouds + Heterogeneous Valley Fog & Rainbows.
-        atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+            // 4b. Half-res 3D Volumetric Clouds + Heterogeneous Valley Fog & Rainbows.
+            atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec);
 
-        // 5. Post-process: Clouds + Fog + Underwater + Human-eye glare & afterimages + AgX -> swapchain.
-        const bool underwater = frame->waterDepth.has_value() && (*frame->waterDepth > 0.02f);
-        ComposeUniforms compUniforms{};
-        updateOcularState(ocular_, cam, skyRes, dt, underwater, compUniforms, sw, sh);
-        compUniforms.sunColorAndSize.w = frame->waterDepth.value_or(0.0f);
-        compUniforms.screenSize.w = opts.elapsedSec;
-        compose_.draw(cmd, swapchain, gpu_, compUniforms);
+            // 5. Post-process: Clouds + Fog + Underwater + Human-eye glare & afterimages + AgX -> swapchain.
+            const bool underwater = frame->waterDepth.has_value() && (*frame->waterDepth > 0.02f);
+            ComposeUniforms compUniforms{};
+            updateOcularState(ocular_, cam, skyRes, dt, underwater, compUniforms, sw, sh);
+            compUniforms.sunColorAndSize.w = frame->waterDepth.value_or(0.0f);
+            compUniforms.screenSize.w = opts.elapsedSec;
+            compose_.draw(cmd, swapchain, gpu_, compUniforms);
 
-        const auto st = terrain_.stats();
-        diag_.terrainFaces = st.terrainFaces;
-        diag_.waterFaces = st.waterFaces;
-        diag_.drawCalls = st.drawCalls;
-        diag_.exposure = skyRes.exposure;
-        diag_.skyLuminance = skyRes.skyLuminance;
+            const auto st = terrain_.stats();
+            diag_.terrainFaces = st.terrainFaces;
+            diag_.waterFaces = st.waterFaces;
+            diag_.drawCalls = st.drawCalls;
+            diag_.exposure = skyRes.exposure;
+            diag_.skyLuminance = skyRes.skyLuminance;
+        }
     } else {
         // Loading / boot screen: clear swapchain to sleek dark slate so UI renders immediately on frame 1.
         SDL_GPUColorTargetInfo clearTarget{};
@@ -178,49 +191,56 @@ bool WorldRenderer::captureFramePng(const char* pngPath, uint32_t width, uint32_
     std::vector<SDL_GPUTransferBuffer*> frameStaging;
 
     if (frame) {
-        CameraInput adjustedCam = camIn;
-        adjustedCam.aspect = float(width) / float(height);
-        const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
-        renderOrigin_ = cam.renderOrigin;
+        if (frame->globalWeather) {
+            globe_.syncWeather(dev, *frame->globalWeather);
+        }
+        if (opts.globeMode) {
+            globe_.draw(cmd, outTex, gpu_, sky_.milkyWayTexture(), *frame, opts.globeView, float(width) / float(height), opts.elapsedSec);
+        } else {
+            CameraInput adjustedCam = camIn;
+            adjustedCam.aspect = float(width) / float(height);
+            const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
+            renderOrigin_ = cam.renderOrigin;
 
-        atmosphere_.syncCloudField(dev, *frame);
-        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-        terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
-        SDL_EndGPUCopyPass(copy);
+            atmosphere_.syncCloudField(dev, *frame);
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
+            SDL_EndGPUCopyPass(copy);
 
-        SkyBuildOptions skyOpts{opts.plain, opts.flashlight, opts.elapsedSec, 260000.0f};
-        const SkyLightResult skyRes = buildSkyUniforms(*frame, cam, skyOpts);
+            SkyBuildOptions skyOpts{opts.plain, opts.flashlight, opts.elapsedSec, 260000.0f};
+            const SkyLightResult skyRes = buildSkyUniforms(*frame, cam, skyOpts);
 
-        ShadowFragUniforms shadowUniforms{};
-        terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
+            ShadowFragUniforms shadowUniforms{};
+            terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
 
-        SDL_GPUColorTargetInfo colorTarget{};
-        colorTarget.texture = gpu_.hdrColor();
-        colorTarget.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
-        colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-        colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPUColorTargetInfo colorTarget{};
+            colorTarget.texture = gpu_.hdrColor();
+            colorTarget.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
+            colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+            colorTarget.store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPUDepthStencilTargetInfo depthTarget{};
-        depthTarget.texture = gpu_.sceneDepth();
-        depthTarget.clear_depth = 0.0f;
-        depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-        depthTarget.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPUDepthStencilTargetInfo depthTarget{};
+            depthTarget.texture = gpu_.sceneDepth();
+            depthTarget.clear_depth = 0.0f;
+            depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+            depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 
-        SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
-        terrain_.drawTerrain(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
-        sky_.draw(cmd, mainPass, gpu_, cam, skyRes.uniforms, opts.pixelScale);
-        terrain_.drawWater(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
-        atmosphere_.drawPrecipitation(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
-        SDL_EndGPURenderPass(mainPass);
+            SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
+            terrain_.drawTerrain(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+            sky_.draw(cmd, mainPass, gpu_, cam, skyRes.uniforms, opts.pixelScale);
+            terrain_.drawWater(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+            atmosphere_.drawPrecipitation(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+            SDL_EndGPURenderPass(mainPass);
 
-        atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+            atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec);
 
-        const bool underwater = frame->waterDepth.has_value() && (*frame->waterDepth > 0.02f);
-        ComposeUniforms compUniforms{};
-        updateOcularState(ocular_, cam, skyRes, dt, underwater, compUniforms, width, height);
-        compUniforms.sunColorAndSize.w = frame->waterDepth.value_or(0.0f);
-        compUniforms.screenSize.w = opts.elapsedSec;
-        compose_.draw(cmd, outTex, gpu_, compUniforms);
+            const bool underwater = frame->waterDepth.has_value() && (*frame->waterDepth > 0.02f);
+            ComposeUniforms compUniforms{};
+            updateOcularState(ocular_, cam, skyRes, dt, underwater, compUniforms, width, height);
+            compUniforms.sunColorAndSize.w = frame->waterDepth.value_or(0.0f);
+            compUniforms.screenSize.w = opts.elapsedSec;
+            compose_.draw(cmd, outTex, gpu_, compUniforms);
+        }
     }
 
     if (drawUi) {

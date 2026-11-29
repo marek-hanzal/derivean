@@ -15,8 +15,13 @@ description = "Build and launch native DeRivean game"
 depends = ["build"]
 run = "../.out/app/derivean"
 
+[tasks.test]
+description = "Build and run native C++20 resource, calendar, face-packing, and globe unit tests"
+depends = ["build"]
+run = "xmake build derivean-tests && ../.out/app/derivean-tests"
+
 [tasks.smoke]
-description = "Headless smoke test of planet boot, terrain/sky/post GPU passes, and embedded RmlUi"
+description = "Headless smoke test of planet boot, terrain/sky/clouds/fog/post GPU passes, and embedded RmlUi"
 depends = ["build"]
 run = "../.out/app/derivean --smoke"
 
@@ -31,4 +36,35 @@ if otool -L ../.out/app/derivean | tail -n +2 | grep -v -E '^[[:space:]]+(/Syste
     exit 1
 fi
 echo "OK: 100% single-binary static link (system frameworks only)."
+"""
+
+[tasks.package-macos]
+description = "Package self-contained single-binary DeRivean.app bundle for macOS arm64"
+depends = ["verify-single-binary"]
+run = """
+APP=../.out/app/DeRivean.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS"
+cp ../.out/app/derivean "$APP/Contents/MacOS/DeRivean"
+cat > "$APP/Contents/Info.plist" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>DeRivean</string>
+    <key>CFBundleDisplayName</key><string>DeRivean</string>
+    <key>CFBundleIdentifier</key><string>com.derivean.game</string>
+    <key>CFBundleVersion</key><string>1.0.0</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleExecutable</key><string>DeRivean</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict>
+</plist>
+EOF
+codesign --force --deep --sign - "$APP"
+echo "Packaged single-binary bundle: $APP"
+du -sh "$APP"
+find "$APP" -type f | sort
 """

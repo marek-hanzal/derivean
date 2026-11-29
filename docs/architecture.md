@@ -4,12 +4,12 @@
 | --- | --- |
 | [`@simulation`](../@simulation) | The natural world as a pure function of seed, age, and place, and the definition of every material |
 | [`@engine`](../@engine) | Authoritative playable world: voxels streamed from the simulation, player edits, material behavior, structural failure, Jolt collision, far terrain, and frame projections |
-| [`@napi`](../@napi) | Node-API binding, xmake addon build, frame serialization, and bridge integration tests |
-| [`@game`](../@game) | Electron launcher, worker and IPC, input, Three.js renderer, and HUD |
+| [`@render`](../@render) | Pure C++20 `SDL_GPU` + `Slang` hardware renderer: packed 4-word terrain & 4-cascade curved shadows, sky dome & 9,096 BSC5 stars & 8K Milky Way, 3D volumetric clouds, valley fog & rainbows, Gerstner ocean waves, human-eye solar glare + AgX, and 3D orbital globe |
+| [`@app`](../@app) | Pure C++20 `SDL3` + `RmlUi` desktop game shell: HiDPI window, input & polar parallel transport, Gregorian clock formatting, embedded HUD/menu overlay, and single-binary packaging |
 
-The engine runs in a Node worker owned by Electron's main process. The sandboxed renderer submits one in-flight command over the [bridge](../@game/contract/GameBridge.ts) and updates its look direction locally. The engine advances in fixed 120 Hz steps while play is active. It returns player and debris transforms, changed or evicted terrain and water meshes, the authoritative target, and voxel particles. Three.js expands the packed faces into render geometry and instantiates water, sand, and foam cubes.
+DeRivean compiles into a single self-contained native binary (`DeRivean.app` on macOS arm64, `DeRivean.exe` on Windows x64) with zero runtime third-party dynamic libraries and zero external shader, texture, font, or UI files. All third-party libraries (`SDL3`, `RmlUi`, `FreeType`, `libwebp`, `Jolt`, `core-math`, `Clipper2`) are linked statically, `slangc` compiles `.slang` stage shaders strictly at build time into Metal MSL or DXIL, and both compiled shaders and runtime assets are embedded directly into read-only binary memory via C23 `#embed`.
 
-A [game](../@engine/src/game/type/Game.hpp) is played on one simulated planet, chosen by seed and age. Starting it blocks the worker while the simulation evolves the planet and finds a shore, where the engine [puts the player](../@engine/src/game/fn/Spawn.cpp); after that `advance` never waits for the simulation. Taking a world down waits for the tile builds in flight; a process that is about to exit [lets the world go](../@game/main/engine.mjs) instead. The bridge contract, the [addon](../@napi/src/addon.cpp), and the [worker's](../@game/main/engine-worker.cjs) transfer list change together.
+A [game](../@engine/src/game/type/Game.hpp) is constructed asynchronously on a background thread while the native window immediately presents its embedded `RmlUi` loading card; after that `advance` runs directly in-process in fixed 120 Hz steps with zero IPC or serialization overhead, handing `Frame` directly by reference to [`WorldRenderer`](../@render/src/service/WorldRenderer.hpp).
 
 ## World and support
 

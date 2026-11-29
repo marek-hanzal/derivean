@@ -35,8 +35,8 @@ FormattedClock formatWorldClock(const derivean::Frame& frame) {
     const double lonDeg = frame.sphere.longitude * kRadToDeg;
     out.utcOffsetHours = std::clamp(int(std::lround(lonDeg / 15.0)), -12, 12);
 
-    // Authoritative J2000 days elapsed (2000-01-01 12:00 UTC = JD 2451545.0 = Unix day 10957.5).
-    const double solarDay = std::max(frame.solarDay, 1.0);
+    // Authoritative J2000 days elapsed using planet mean solar day length (fallback to 86400 s; DREV-031).
+    const double solarDay = (std::isfinite(frame.solarDay) && frame.solarDay >= 3600.0) ? frame.solarDay : 86400.0;
     const double utcDaysSinceEpoch = frame.calendar.seconds / solarDay;
     const double unixDaysUtc = (frame.calendarEpoch - 2440587.5) + utcDaysSinceEpoch;
     const double localUnixDays = unixDaysUtc + double(out.utcOffsetHours) / 24.0;

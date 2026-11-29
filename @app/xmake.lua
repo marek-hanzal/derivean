@@ -98,3 +98,19 @@ target("derivean")
             io.writefile(embedout, content)
         end
     end)
+
+target("derivean-tests")
+    set_kind("binary")
+    set_default(false)
+    add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp")
+    add_includedirs("src")
+    add_deps("derivean-engine", "derivean-render")
+    add_packages("libsdl3")
+    set_targetdir("../.out/app")
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
+    end
+    on_load(function (target)
+        local embedout = path.join(os.scriptdir(), "../.out/embedded/AppResources.cpp")
+        target:add("files", embedout)
+    end)

@@ -170,12 +170,15 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
     constexpr std::array<double, 3> hazeSpec = {0.82, 1.0, 1.24};
     constexpr std::array<double, 3> redShift = {-0.18, 0.12, 0.45};
 
+    glm::vec3 sunDisc(0.0f);
     glm::vec3 sunDirect(0.0f);
     for (int c = 0; c < 3; ++c) {
         const double trans = std::exp(-(kCleanAir[c] * kCleanAirHeight * density
                                       + hazeCol * hazeSpec[c] * (1.0 + redShift[c] * horizonRed)
                                       + kOzoneTau[c] * density * o3Tan) * sunMass);
-        sunDirect[c] = float(trans * discSmooth * kSunStrength * eclipseDirect);
+        const float unattenuated = float(trans * discSmooth * kSunStrength);
+        sunDisc[c] = unattenuated;
+        sunDirect[c] = unattenuated * float(eclipseDirect);
     }
 
     // Physical sky dome hemisphere irradiance E = pi * L_dome with scotopic night legibility floor.
@@ -232,7 +235,8 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
         float(frame.celestial.moonSunward[2]),
         float(frame.celestial.lunarEclipseUmbra));
     u.sunLightAndExp = glm::vec4(sunDirect, res.exposure);
-    u.sunDiscAndPlain = glm::vec4(sunDirect * 8.5f + glm::vec3(0.6f, 0.25f, 0.08f) * float(discSmooth * eclipseDirect), opts.plain ? 1.0f : 0.0f);
+    // Keep photospheric sunDisc unattenuated by eclipse coverage so partial crescents stay blazingly bright (DREV-030).
+    u.sunDiscAndPlain = glm::vec4(sunDisc * 8.5f + glm::vec3(0.6f, 0.25f, 0.08f) * float(discSmooth), opts.plain ? 1.0f : 0.0f);
     u.skyZenithAndScale = glm::vec4(float(zenith[0]), float(zenith[1]), float(zenith[2]), float(density));
     u.skyHorizonAndAlt = glm::vec4(horizonCol, float(altitude));
     u.skyGlowAndRadius = glm::vec4(glowCol, float(frame.sphere.radius));
@@ -247,7 +251,11 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
     u.j2000X = glm::vec4(float(frame.celestial.j2000X[0]), float(frame.celestial.j2000X[1]), float(frame.celestial.j2000X[2]), 0.0f);
     u.j2000Y = glm::vec4(float(frame.celestial.j2000Y[0]), float(frame.celestial.j2000Y[1]), float(frame.celestial.j2000Y[2]), 0.0f);
     u.j2000Z = glm::vec4(float(frame.celestial.j2000Z[0]), float(frame.celestial.j2000Z[1]), float(frame.celestial.j2000Z[2]), 0.0f);
-    u.auroraParams = glm::vec4(0.18f, 0.92f, 0.48f, float(frame.celestial.aurora.localIntensity));
+    // Gate polar aurora cleanly to dark skies & non-plain mode so zero aurora green bleeds into daytime fog/clouds (DREV-047).
+    const float auroraActive = (!opts.plain && sunY < 0.04 && frame.celestial.aurora.localIntensity > 0.01)
+        ? float(frame.celestial.aurora.localIntensity * smooth(0.04, -0.08, sunY))
+        : 0.0f;
+    u.auroraParams = glm::vec4(0.18f, 0.92f, 0.48f, auroraActive);
 
     // Handheld flashlight modes (Off / Pocket LED / Searchlight / Overdrive Flood).
     float fPower = 0.0f, fRange = 0.0f, fInner = 0.95f, fOuter = 0.82f, fRef = 12.0f;

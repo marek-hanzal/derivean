@@ -52,7 +52,9 @@ float sampleCascade(Sampler2D smap, float4 lightClip, float texelSize) {
 float evalSunShadow(float3 worldPos, float3 normal, float range) {
     if (uShadow.shadowParams.z < 0.5) return 1.0;
     float3 p = worldPos + normal * clamp(0.04 + range * 0.0012, 0.04, 1.5);
-    float4 p4 = float4(p, 1.0);
+    // Match curved shadow caster coordinates (DREV-045).
+    float drop = horizonDropFrom(p.xz, uCube.eyeAndRadius.xz, uCube.eyeAndRadius.w);
+    float4 p4 = float4(p.x, p.y - drop, p.z, 1.0);
     if (range < uShadow.cascadeSplits.x) {
         return sampleCascade(shadowMap0, mul(uShadow.lightViewProj[0], p4), uShadow.shadowParams.x);
     } else if (range < uShadow.cascadeSplits.y) {

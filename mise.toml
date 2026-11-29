@@ -1,46 +1,26 @@
-[tools]
-node = "24.22.1"
-
 [tasks.setup]
-description = "Install the desktop and native build dependencies"
+description = "Install native build tools (xmake and Slang shader compiler)"
 run = [
-  "mise install",
-  "mise -C @napi install",
-  "mise -C @napi run setup",
-  "mise -C @game run setup",
+  "mise -C @app install",
+  "mise -C @simulation install",
 ]
 
 [tasks.build]
-description = "Build the C++ addon and Electron renderer"
-run = [
-  "mise -C @napi run build",
-  "mise -C @game run build",
-]
+description = "Build standalone single-binary native DeRivean game"
+run = "mise -C @app run build"
 
 [tasks.play]
-description = "Build and launch Derivean"
-depends = ["build"]
-run = "mise -C @game run play"
+description = "Build and launch native DeRivean"
+run = "mise -C @app run run"
 
 [tasks.check]
-description = "Build and verify the simulation and renderer"
-depends = ["build"]
+description = "Build and verify single-binary linking, C++20 unit tests, and headless Metal smoke test"
 run = [
-  "mise -C @game run check",
-  "mise -C @game run test",
-  "mise -C @napi run test",
+  "mise -C @app run verify-single-binary",
+  "mise -C @app run test",
+  "mise -C @app run smoke",
 ]
 
 [tasks.release]
-description = "Package standalone DeRivean desktop build (macos-arm64 or windows-x64)"
-usage = 'flag "--target <target>" required=#true help="Desktop target" { choices "macos-arm64" "windows-x64" }'
-run = [
-  "{% if usage.target == 'macos-arm64' %}mise -C @game run package-macos{% else %}mise -C @game run package-win{% endif %}",
-]
-
-[tasks.release-all]
-description = "Cross-build and package both macOS arm64 and Windows x64 desktop releases from macOS"
-run = [
-  "mise -C @game run package-macos",
-  "mise -C @game run package-win",
-]
+description = "Package standalone single-binary DeRivean desktop bundle (macos-arm64)"
+run = "mise -C @app run package-macos"

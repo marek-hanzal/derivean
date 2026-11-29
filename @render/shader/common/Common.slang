@@ -4,11 +4,18 @@ public static const float PI = 3.14159265358979323846;
 public static const float TWO_PI = 6.28318530717958647692;
 public static const float INV_PI = 0.31830988618379067154;
 
-// Exact spherical Earth curvature drop (metres) below local tangent plane at render-space XZ offset from eye.
-public float horizonDrop(float3 worldPos, float3 eyePos, float sphereRadius) {
+// Cancellation-free exact spherical Earth curvature drop (m) relative to a horizontal anchor `anchorXZ` (DREV-045).
+// Uses sqrt(R^2 + d^2) - R = d^2 / (R + sqrt(R^2 + d^2)) scaled in km for full float32 precision out to 260+ km.
+public float horizonDropFrom(float2 posXZ, float2 anchorXZ, float sphereRadius) {
     if (sphereRadius <= 1000.0) return 0.0;
-    float2 d = worldPos.xz - eyePos.xz;
-    return dot(d, d) / (2.0 * sphereRadius);
+    float2 dKm = (posXZ - anchorXZ) * 1e-3;
+    float d2 = dot(dKm, dKm);
+    float rKm = sphereRadius * 1e-3;
+    return (d2 / (rKm + sqrt(rKm * rKm + d2))) * 1000.0;
+}
+
+public float horizonDrop(float3 worldPos, float3 eyePos, float sphereRadius) {
+    return horizonDropFrom(worldPos.xz, eyePos.xz, sphereRadius);
 }
 
 // Fast deterministic integer hash for procedural ground variation & seams.

@@ -20,6 +20,9 @@ public:
     void draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
               const CameraMatrices& cam, const SkyUniforms& sky, float pixelScale);
 
+    // Shared 8K Gaia DR2 Milky Way GPU texture (reused directly by GlobeRenderer to avoid duplicate VRAM; DREV-023).
+    [[nodiscard]] SDL_GPUTexture* milkyWayTexture() const noexcept { return milkyWayTex_; }
+
 private:
     SDL_GPUGraphicsPipeline* skyPipeline_{};
     SDL_GPUGraphicsPipeline* starPipeline_{};

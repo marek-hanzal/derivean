@@ -5,6 +5,7 @@
 #include "cubes/service/TerrainRenderer.hpp"
 #include "game/type/Frame.hpp"
 #include "gpu/type/GpuContext.hpp"
+#include "map/service/GlobeRenderer.hpp"
 #include "post/service/ComposePass.hpp"
 #include "post/type/OcularState.hpp"
 #include "sky/fn/SkyLight.hpp"
@@ -16,6 +17,8 @@ namespace derivean::render {
 
 struct RenderOptions {
     bool plain{};
+    bool globeMode{};
+    GlobeView globeView{};
     FlashlightMode flashlight{FlashlightMode::Off};
     float elapsedSec{};
     float pixelScale{1.0f};
@@ -36,6 +39,7 @@ public:
     using UiDrawCallback = std::function<void(SDL_GPUCommandBuffer*, SDL_GPUTexture*, uint32_t, uint32_t)>;
 
     bool init(SDL_Window* window);
+    void setPlanet(const derivean::sim::SpherePlanet& planet);
     void resetWorld();
     void destroy();
 
@@ -57,6 +61,7 @@ private:
     SkyRenderer sky_;
     TerrainRenderer terrain_;
     AtmospherePass atmosphere_;
+    GlobeRenderer globe_;
     ComposePass compose_;
 
     std::array<double, 3> renderOrigin_{0.0, 0.0, 0.0};

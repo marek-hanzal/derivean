@@ -64,6 +64,7 @@ int main(int argc, char** argv) {
     float startYawDeg = 0.0f;
     bool openPerfOnStart = false;
     bool openMenuOnStart = false;
+    bool openGlobeOnStart = false;
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
         if (arg == "--smoke") smokeExit = true;
@@ -73,6 +74,7 @@ int main(int argc, char** argv) {
         else if (arg == "--yaw" && i + 1 < argc) startYawDeg = std::strtof(argv[++i], nullptr);
         else if (arg == "--perf") openPerfOnStart = true;
         else if (arg == "--menu") openMenuOnStart = true;
+        else if (arg == "--globe") openGlobeOnStart = true;
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -107,6 +109,7 @@ int main(int argc, char** argv) {
     input.yaw = startYawDeg * 0.0174532925f;
     input.showPerf = openPerfOnStart;
     input.menuOpen = openMenuOnStart;
+    input.globeOpen = openGlobeOnStart;
     input.queuedTimeJump = jumpHours * 3600.0;
     std::unique_ptr<derivean::Game> game;
     AsyncWorldLoader loader;
@@ -161,7 +164,13 @@ int main(int argc, char** argv) {
         if (!game) {
             if (auto loaded = loader.takeIfReady()) {
                 game = std::move(loaded);
-                if (!smokeExit) {
+                if (game->nature.planetSnapshot) {
+                    renderer.setPlanet(*game->nature.planetSnapshot);
+                }
+                const auto& u = game->anchor.up;
+                input.globeView.yaw = float(std::atan2(u.y, u.x));
+                input.globeView.pitch = float(std::asin(std::clamp(u.z, -1.0, 1.0)));
+                if (!smokeExit && !input.globeOpen && !input.menuOpen) {
                     SDL_SetWindowRelativeMouseMode(window, true);
                 }
             }
@@ -187,6 +196,7 @@ int main(int argc, char** argv) {
         if (game) {
             const derivean::Command cmd = derivean::app::buildEngineCommand(input, double(dt));
             frame = std::make_unique<derivean::Frame>(derivean::advance(*game, cmd));
+            derivean::app::syncInputBasis(input, frame->sphere);
             camIn.worldEye = frame->eye;
             camIn.yaw = input.yaw;
             camIn.pitch = input.pitch;
@@ -195,6 +205,8 @@ int main(int argc, char** argv) {
 
         derivean::render::RenderOptions rOpts{};
         rOpts.plain = input.plainShading;
+        rOpts.globeMode = input.globeOpen;
+        rOpts.globeView = input.globeView;
         rOpts.flashlight = input.flashlight;
         rOpts.elapsedSec = elapsedSec;
         rOpts.pixelScale = pixelScale;

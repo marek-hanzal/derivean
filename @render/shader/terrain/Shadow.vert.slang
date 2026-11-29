@@ -41,6 +41,8 @@ VSOut vsMain(uint vid : SV_VertexID) {
     }
 
     float3 world = uSh.anchorAndScale.xyz + f.corner * scale;
-    o.pos = mul(uSh.lightViewProj, float4(world, 1.0));
+    // Apply exact same spherical horizon drop as visible terrain so low-sun distant shadows align (DREV-045).
+    float drop = horizonDropFrom(world.xz, uSh.extra.zw, uSh.extra.y);
+    o.pos = mul(uSh.lightViewProj, float4(world.x, world.y - drop, world.z, 1.0));
     return o;
 }

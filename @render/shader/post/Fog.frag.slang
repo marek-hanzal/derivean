@@ -33,9 +33,11 @@ float vnoise(float3 p) {
     return lerp(lerp(a, b, f.y), lerp(c, d, f.y), f.z);
 }
 
-// Physical 42° primary & 51° secondary rainbow arc when rain + sunlit anti-solar direction coincide.
-float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit) {
-    if (rain < 0.08 || sunLit < 0.05 || sunDir.y <= 0.01) return float3(0.0);
+// Physical 42° primary & 51° secondary rainbow arc gated by scene depth so foreground terrain occludes it (DREV-027).
+float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit, float sceneDist, float eclipseCov) {
+    if (rain < 0.08 || sunLit < 0.05 || sunDir.y <= 0.01 || sunDir.y >= 0.80) return float3(0.0);
+    float depthVis = smoothstep(28.0, 260.0, sceneDist);
+    if (depthVis <= 0.001) return float3(0.0);
     float antiCos = dot(dir, -sunDir);
     float deg = acos(clamp(antiCos, -1.0, 1.0)) * (180.0 / PI);
     float pR = exp(-pow((deg - 42.3) / 0.85, 2.0));
@@ -45,7 +47,8 @@ float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit) {
     float sG = exp(-pow((deg - 51.7) / 1.15, 2.0)) * 0.32;
     float sB = exp(-pow((deg - 52.8) / 1.15, 2.0)) * 0.32;
     float3 bow = float3(pR + sR, pG + sG, pB + sB);
-    return bow * (smoothstep(0.08, 0.45, rain) * sunLit * 0.16 * smoothstep(-0.05, 0.06, dir.y));
+    float sunCap = smoothstep(0.01, 0.08, sunDir.y) * smoothstep(0.80, 0.56, sunDir.y) * (1.0 - eclipseCov);
+    return bow * (smoothstep(0.08, 0.45, rain) * sunLit * sunCap * depthVis * 0.16 * smoothstep(-0.05, 0.06, dir.y));
 }
 
 [shader("fragment")]
@@ -59,7 +62,7 @@ float4 fsMain(FSIn i) : SV_Target0 {
 
     float3 sunDir = uSky.sunDirAndEclipse.xyz;
     float sunLum = dot(uSky.sunLightAndExp.rgb, float3(0.2126, 0.7152, 0.0722));
-    float3 rainbow = evalRainbow(dir, sunDir, uFog.weatherParams.x, saturate(sunLum * 0.5));
+    float3 rainbow = evalRainbow(dir, sunDir, uFog.weatherParams.x, saturate(sunLum * 0.5), maxDist, uSky.sunDirAndEclipse.w);
 
     float baseDens = uFog.fogParams.x;
     if (baseDens <= 1e-6) {

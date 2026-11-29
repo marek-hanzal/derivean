@@ -32,8 +32,10 @@ float4 fsMain(VSOut i) : SV_Target {
     float sinDip = (uSky.skyGlowAndRadius.w > 0.0) ? -sqrt(h * (2.0 * r + h)) / (r + h) : -0.02;
     float aboveEarth = smoothstep(sinDip - 0.008, sinDip + 0.006, dir.y);
 
-    // 1. Solar disc + limb darkening + crimson horizon aureole.
+    // 1. Solar disc + limb darkening + geometric Moon silhouette during partial/total eclipse + totality corona (DREV-030).
     float3 sun = uSky.sunDirAndEclipse.xyz;
+    float3 moon = uSky.moonDirAndIllum.xyz;
+    float moonRad = max(uSky.airHazeSpectrum.w, 0.0044);
     float cosSun = dot(dir, sun);
     float angSun = acos(clamp(cosSun, -1.0, 1.0));
     float sunRad = 0.00465;
@@ -42,15 +44,18 @@ float4 fsMain(VSOut i) : SV_Target {
     float limbDark = 0.42 + 0.58 * sqrt(max(0.0, 1.0 - limbU * limbU));
     float innerAureole = exp(-angSun * 42.0) * 0.55;
     float sunsetCrimson = exp(-angSun * 14.0) * 0.18 * smoothstep(0.14, 0.0, sun.y) * smoothstep(-0.04, 0.01, sun.y);
-    float notEclipsed = 1.0 - uSky.sunDirAndEclipse.w * 0.995;
-    col += uSky.sunDiscAndPlain.rgb * (discMask * limbDark * 12.0 + innerAureole + sunsetCrimson) * (aboveEarth * notEclipsed);
+    float eclipseCov = uSky.sunDirAndEclipse.w;
+    float angMoon = acos(clamp(dot(dir, moon), -1.0, 1.0));
+    float moonOcc = (eclipseCov > 0.0005) ? smoothstep(moonRad * 0.96, moonRad * 1.03, angMoon) : 1.0;
+    float totality = smoothstep(0.92, 0.995, eclipseCov);
+    float corona = exp(-max(0.0, 1.0 - cosSun) * 2200.0) * totality;
+    float sunVis = 1.0 - eclipseCov;
+    col += uSky.sunDiscAndPlain.rgb * (discMask * limbDark * 12.0 * moonOcc + (innerAureole + sunsetCrimson) * sunVis) * aboveEarth;
+    col += float3(0.92, 0.95, 1.0) * (corona * 1.8 * aboveEarth);
 
-    // 2. Real Moon disc with sunlit phase, Mare albedo texture, earthshine, and blood-red lunar eclipse umbra!
-    float3 moon = uSky.moonDirAndIllum.xyz;
-    float cosMoon = dot(dir, moon);
-    float angMoon = acos(clamp(cosMoon, -1.0, 1.0));
-    float moonRad = max(uSky.airHazeSpectrum.w, 0.0044);
-    if (angMoon < moonRad * 1.15 && aboveEarth > 0.001) {
+    // 2. Real Moon disc with sunlit phase, Mare albedo texture, earthshine, and blood-red lunar eclipse umbra (DREV-048).
+    float moonAbove = smoothstep(sinDip - moonRad - 0.015, sinDip + 0.004, dir.y);
+    if (angMoon < moonRad * 1.15 && moonAbove > 0.001) {
         float mMask = smoothstep(moonRad * 1.04, moonRad * 0.92, angMoon);
         float3 refUp = abs(moon.y) < 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
         float3 mRight = normalize(cross(refUp, moon));
@@ -67,7 +72,7 @@ float4 fsMain(VSOut i) : SV_Target {
             float3 sunCol = lerp(float3(1.0, 0.96, 0.90), float3(0.42, 0.08, 0.03), umbra);
             float3 earthshine = float3(0.012, 0.016, 0.024) * (1.0 - ndl);
             float3 moonCol = albedo * (sunCol * (ndl * 0.95) + earthshine) * trans;
-            col = lerp(col, col + moonCol * 1.6, mMask * aboveEarth);
+            col = lerp(col, col + moonCol * 1.6, mMask * moonAbove);
         }
     }
 

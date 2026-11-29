@@ -140,10 +140,15 @@ void GameUi::update(const derivean::Frame* frame, const InputState& input,
     const bool ready = frame != nullptr;
     setVisible("loading-overlay", !ready);
     setVisible("topbar", ready);
-    setVisible("crosshair", ready && !input.menuOpen);
+    setVisible("crosshair", ready && !input.menuOpen && !input.globeOpen);
     setVisible("hint-bar", ready && !input.menuOpen);
     setVisible("menu-overlay", ready && input.menuOpen);
     setVisible("perf-panel", ready && input.showPerf);
+    if (ready) {
+        setText("hint-bar", input.globeOpen
+            ? "3D Orbital Globe · Drag to Orbit · Scroll to Zoom · Click Anywhere on Planet to Teleport · M / Esc Return"
+            : "WASD Move · Space Jump/Up · F Fly · M Globe · L Light · C Zoom · [ / ] Time · F3 Perf · Esc Menu");
+    }
 
     const double now = sys_.GetElapsedTime();
     if (ready && (now - lastHudRefresh_ >= 0.08 || input.menuOpen)) {

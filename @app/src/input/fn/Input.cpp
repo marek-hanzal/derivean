@@ -34,15 +34,26 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
         const SDL_Keycode key = ev.key.key;
         const bool shift = (ev.key.mod & SDL_KMOD_SHIFT) != 0;
         if (key == SDLK_ESCAPE) {
-            in.menuOpen = !in.menuOpen;
-            SDL_SetWindowRelativeMouseMode(window, !in.menuOpen);
+            if (in.globeOpen) {
+                in.globeOpen = false;
+                SDL_SetWindowRelativeMouseMode(window, true);
+            } else {
+                in.menuOpen = !in.menuOpen;
+                SDL_SetWindowRelativeMouseMode(window, !in.menuOpen);
+            }
+            return;
+        }
+        if (key == SDLK_M && !in.menuOpen) {
+            in.globeOpen = !in.globeOpen;
+            in.globeDragging = false;
+            SDL_SetWindowRelativeMouseMode(window, !in.globeOpen);
             return;
         }
         if (key == SDLK_F3) {
             in.showPerf = !in.showPerf;
             return;
         }
-        if (in.menuOpen) return;
+        if (in.menuOpen || in.globeOpen) return;
 
         switch (key) {
             case SDLK_F:
@@ -90,6 +101,38 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
 
     if (in.menuOpen) return;
 
+    if (in.globeOpen) {
+        if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
+            in.globeDragging = true;
+            in.globeDragged = false;
+            in.globeDragStartX = ev.button.x;
+            in.globeDragStartY = ev.button.y;
+        } else if (ev.type == SDL_EVENT_MOUSE_MOTION && in.globeDragging) {
+            if (std::hypot(ev.motion.x - in.globeDragStartX, ev.motion.y - in.globeDragStartY) > 4.0f) {
+                in.globeDragged = true;
+            }
+            in.globeView.yaw -= ev.motion.xrel * 0.0055f;
+            in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * 0.0055f, -1.48f, 1.48f);
+        } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) {
+            if (in.globeDragging && !in.globeDragged) {
+                int lw = 1440, lh = 900;
+                SDL_GetWindowSize(window, &lw, &lh);
+                const float nx = ev.button.x / float(std::max(lw, 1));
+                const float ny = ev.button.y / float(std::max(lh, 1));
+                const float aspect = float(std::max(lw, 1)) / float(std::max(lh, 1));
+                if (auto hit = derivean::render::GlobeRenderer::raycast(nx, ny, aspect, in.globeView)) {
+                    in.queuedTeleportSphere = *hit;
+                    in.globeOpen = false;
+                    SDL_SetWindowRelativeMouseMode(window, true);
+                }
+            }
+            in.globeDragging = false;
+        } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
+            in.globeView.distance = std::clamp(in.globeView.distance * std::pow(0.90f, ev.wheel.y), 1.35f, 5.2f);
+        }
+        return;
+    }
+
     if (ev.type == SDL_EVENT_MOUSE_MOTION) {
         if (SDL_GetWindowRelativeMouseMode(window)) {
             const float zoomScale = (in.zoomHold || in.zoomToggle) ? 0.30f : 1.0f;
@@ -114,10 +157,14 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
 derivean::Command buildEngineCommand(InputState& in, double dt) {
     derivean::Command cmd{};
     cmd.elapsed = std::clamp(dt, 0.001, 0.05);
-    cmd.active = !in.menuOpen;
+    cmd.active = !in.menuOpen && !in.globeOpen;
     cmd.timeRate = in.timeRate;
     cmd.timeJump = in.queuedTimeJump;
     in.queuedTimeJump = 0.0;
+    if (in.queuedTeleportSphere) {
+        cmd.teleportSphere = in.queuedTeleportSphere;
+        in.queuedTeleportSphere.reset();
+    }
 
     const float cp = std::cos(in.pitch);
     const float sp = std::sin(in.pitch);
@@ -125,7 +172,7 @@ derivean::Command buildEngineCommand(InputState& in, double dt) {
     const float sy = std::sin(in.yaw);
     cmd.direction = {-double(sy * cp), double(sp), -double(cy * cp)};
 
-    if (in.menuOpen) return cmd;
+    if (in.menuOpen || in.globeOpen) return cmd;
 
     const bool* keys = SDL_GetKeyboardState(nullptr);
     float rightInput = 0.0f;
@@ -164,6 +211,28 @@ derivean::Command buildEngineCommand(InputState& in, double dt) {
     in.queuedPlace = false;
     in.queuedTeleportAim = false;
     return cmd;
+}
+
+float reprojectYaw(float yaw, const derivean::Position& prevEast, const derivean::Position& prevSouth,
+                   const derivean::Position& nextEast, const derivean::Position& nextSouth) {
+    const double s = std::sin(double(yaw));
+    const double c = std::cos(double(yaw));
+    const double fx = -s * prevEast[0] - c * prevSouth[0];
+    const double fy = -s * prevEast[1] - c * prevSouth[1];
+    const double fz = -s * prevEast[2] - c * prevSouth[2];
+    const double nextX = fx * nextEast[0] + fy * nextEast[1] + fz * nextEast[2];
+    const double nextZ = fx * nextSouth[0] + fy * nextSouth[1] + fz * nextSouth[2];
+    if (std::hypot(nextX, nextZ) < 1e-4) return yaw;
+    return float(std::atan2(-nextX, -nextZ));
+}
+
+void syncInputBasis(InputState& in, const derivean::SphereFrame& sphere) {
+    if (sphere.recentered && in.hasBasis) {
+        in.yaw = reprojectYaw(in.yaw, in.lastEast, in.lastSouth, sphere.east, sphere.south);
+    }
+    in.lastEast = sphere.east;
+    in.lastSouth = sphere.south;
+    in.hasBasis = true;
 }
 
 float targetFovDeg(const InputState& in) {
