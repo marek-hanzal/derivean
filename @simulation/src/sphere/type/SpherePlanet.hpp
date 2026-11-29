@@ -76,7 +76,8 @@ struct SpherePlanet {
     std::vector<float> digFloor;      // m below surface (physical brittle-ductile limit)
     std::vector<float> riverDischarge;// m³/yr persisted Priority-Flood river discharge (DREV-014)
     std::vector<float> freshwaterLevel;// m above PlanetRadius (-1e5 when dry; lakes & rivers; DREV-014)
-    std::vector<uint8_t> seaOverflowMask;// 1 = cell whose freshwaterLevel was written by solveSphereSeaLevel sill overflow (DREV-015)
+    std::vector<uint8_t> seaOverflowMask;// 1 = cell whose freshwaterLevel was raised by solveSphereSeaLevel sill overflow (DREV-015)
+    std::vector<float> seaOverflowPrev;  // prior freshwaterLevel before sill overflow so re-solves restore pre-existing lakes
 };
 
 } // namespace derivean::sim

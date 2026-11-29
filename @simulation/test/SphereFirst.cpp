@@ -500,6 +500,29 @@ void checkSphereWorld() {
         expect(sillPlanet.freshwaterLevel[size_t(subBasin)] > -2.5f && sillPlanet.freshwaterLevel[size_t(inner)] < -1e4f,
                "sill overflow fills nearer basin first before crossing a second equal-height sill",
                sillPlanet.freshwaterLevel[size_t(subBasin)], sillPlanet.freshwaterLevel[size_t(inner)]);
+
+        // DREV-015 secondary lower sill (-1 m): ocean(-10)->sill1(0)->first(-3)->sill2(-1)->inner(-10), V=11a.
+        sillPlanet.elevation[size_t(sill2)] = -1.0f;
+        solveSphereSeaLevel(sillPlanet);
+        expect(sillPlanet.freshwaterLevel[size_t(subBasin)] > -2.5f && sillPlanet.freshwaterLevel[size_t(inner)] < -1e4f,
+               "sill overflow fills nearer basin up to -2 m before crossing lower secondary sill at -1 m",
+               sillPlanet.freshwaterLevel[size_t(subBasin)], sillPlanet.freshwaterLevel[size_t(inner)]);
+
+        // DREV-015 preexisting lower fluvial lake (-4.5 m) must be restored (not wiped to -1e5) on re-solve.
+        sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
+        sillPlanet.elevation[size_t(ocean)] = -10.0f;
+        sillPlanet.elevation[size_t(saddle)] = 0.0f;
+        sillPlanet.elevation[size_t(subBasin)] = -5.0f;
+        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
+        sillPlanet.seaOverflowMask.assign(size_t(g1.cells), 0);
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = -4.5f;
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        expect(std::abs(sillPlanet.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
+               "re-solve restores preexisting lower fluvial lake (-4.5 m) instead of wiping it",
+               sillPlanet.freshwaterLevel[size_t(subBasin)]);
     }
 
     // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.

@@ -186,6 +186,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
     planet.riverDischarge.assign(size_t(n), 0.0f);
     planet.freshwaterLevel.assign(size_t(n), -1e5f);
     planet.seaOverflowMask.assign(size_t(n), 0);
+    planet.seaOverflowPrev.assign(size_t(n), -1e5f);
     for (int32_t c = 0; c < n; ++c) {
         const size_t i = size_t(c);
         planet.riverDischarge[i] = float(discharge[i]);
@@ -355,13 +356,18 @@ void finalizeSphereClimate(SpherePlanet& planet) {
 void solveSphereSeaLevel(SpherePlanet& planet) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    // Clear any previously written sill-overflow water so repeated sea-level solves never leak stale overflow (DREV-015).
+    // Restore any pre-existing freshwaterLevel that a previous sill-overflow solve raised (never wiping
+    // pre-existing fluvial lakes, and never leaking stale sea overflow; DREV-015).
     if (planet.seaOverflowMask.size() == n && planet.freshwaterLevel.size() == n) {
+        const bool hasPrev = planet.seaOverflowPrev.size() == n;
         for (size_t i = 0; i < n; ++i) {
-            if (planet.seaOverflowMask[i]) planet.freshwaterLevel[i] = -1e5f;
+            if (planet.seaOverflowMask[i]) {
+                planet.freshwaterLevel[i] = hasPrev ? planet.seaOverflowPrev[i] : -1e5f;
+            }
         }
     }
     planet.seaOverflowMask.assign(n, 0);
+    planet.seaOverflowPrev.assign(n, -1e5f);
     if (planet.surfaceWater <= 0.0 || n == 0) {
         planet.seaLevel = -1e5;
         planet.oceanWet.assign(n, 0);
@@ -474,14 +480,27 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
         }
     }
     if (spillOverflow && overflowExcess > 0.0) {
-        // Fill breached sub-sill depressions sequentially in graph-connected BFS order from the ocean frontier,
-        // never skipping a nearer unfilled basin across an equal-height second sill (DREV-015).
+        // Fill breached sub-sill depressions via nested local Priority-Flood starting from the breached ocean
+        // frontier so water always fills the nearer depression up to its own secondary sill (whether equal or
+        // lower than `level`, e.g. -1 m) before spilling into deeper basins downstream (DREV-015).
         if (planet.freshwaterLevel.size() != n) planet.freshwaterLevel.assign(n, -1e5f);
         std::vector<uint8_t> inGroup(n, 0);
         for (size_t k = overflowStart; k < overflowEnd; ++k) inGroup[size_t(spillOrder[k].second)] = 1;
 
+        auto writeOverflow = [&](int32_t c, double targetLevel) {
+            const size_t ci = size_t(c);
+            if (double(planet.elevation[ci]) >= targetLevel - 1e-9) return;
+            if (float(targetLevel) > planet.freshwaterLevel[ci]) {
+                if (!planet.seaOverflowMask[ci]) {
+                    planet.seaOverflowPrev[ci] = planet.freshwaterLevel[ci];
+                    planet.seaOverflowMask[ci] = 1;
+                }
+                planet.freshwaterLevel[ci] = float(targetLevel);
+            }
+        };
+
+        std::vector<uint8_t> filled(n, 0);
         std::vector<uint8_t> sillVisited(n, 0);
-        std::vector<uint8_t> basinVisited(n, 0);
         std::vector<int32_t> sillQueue;
         for (size_t k = 0; k < wetEnd; ++k) {
             const int32_t oc = spillOrder[k].second;
@@ -506,16 +525,105 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
 
         double remaining = overflowExcess;
         size_t sillHead = 0;
+        // Iterative local Priority-Flood stack: each entry is (remainingVolume, capLevel, initialSeeds).
+        auto floodSubRegion = [&](auto&& self, double vol, double capLevel, const std::vector<int32_t>& seeds) -> double {
+            if (vol <= 1e-9 || seeds.empty()) return vol;
+            std::priority_queue<HeapNode, std::vector<HeapNode>, std::greater<HeapNode>> lpq;
+            std::vector<uint8_t> lQueued(n, 0);
+            for (int32_t s : seeds) {
+                if (filled[size_t(s)] || lQueued[size_t(s)]) continue;
+                lQueued[size_t(s)] = 1;
+                lpq.push({double(planet.elevation[size_t(s)]), s});
+            }
+            if (lpq.empty()) return vol;
+
+            std::vector<HeapNode> localOrder;
+            while (!lpq.empty()) {
+                const auto [lh, cur] = lpq.top();
+                lpq.pop();
+                if (lh >= capLevel - 1e-9) break;
+                localOrder.push_back({lh, cur});
+                const uint8_t deg = grid.degree[size_t(cur)];
+                for (uint8_t d = 0; d < deg; ++d) {
+                    const int32_t nb = grid.neighbors[size_t(cur)][d];
+                    if (!inGroup[size_t(nb)] || filled[size_t(nb)] || lQueued[size_t(nb)]) continue;
+                    const double nSpill = std::max(lh, double(planet.elevation[size_t(nb)]));
+                    if (nSpill >= capLevel - 1e-9) continue;
+                    lQueued[size_t(nb)] = 1;
+                    lpq.push({nSpill, nb});
+                }
+            }
+            if (localOrder.empty()) return vol;
+
+            double lArea = 0.0, lWeighted = 0.0;
+            for (size_t i = 0; i < localOrder.size();) {
+                const double curH = localOrder[i].first;
+                const double prevArea = lArea;
+                const double prevWeighted = lWeighted;
+                size_t gEnd = i;
+                while (gEnd < localOrder.size() && localOrder[gEnd].first <= curH + 1e-9) {
+                    const size_t c = size_t(localOrder[gEnd].second);
+                    lArea += grid.area[c];
+                    lWeighted += grid.area[c] * double(planet.elevation[c]);
+                    ++gEnd;
+                }
+                const double nextH = gEnd < localOrder.size() ? localOrder[gEnd].first : capLevel;
+                if (lArea * nextH - lWeighted >= vol) {
+                    const double solved = (vol + lWeighted) / lArea;
+                    if (solved >= curH - 1e-9) {
+                        for (size_t k = 0; k < gEnd; ++k) {
+                            const int32_t c = localOrder[k].second;
+                            writeOverflow(c, solved);
+                            filled[size_t(c)] = 1;
+                        }
+                        return 0.0;
+                    }
+                    // Secondary lower sill jump at `curH` (< capLevel): fill [0, i) up to `curH`, then spill
+                    // remainder sequentially into newly breached sub-basins in [i, gEnd) with cap `curH`.
+                    for (size_t k = 0; k < i; ++k) {
+                        const int32_t c = localOrder[k].second;
+                        writeOverflow(c, curH);
+                        filled[size_t(c)] = 1;
+                    }
+                    double subRem = std::max(0.0, vol - (prevArea * curH - prevWeighted));
+                    std::vector<int32_t> nextSeeds;
+                    for (size_t k = i; k < gEnd; ++k) {
+                        const int32_t c = localOrder[k].second;
+                        if (double(planet.elevation[size_t(c)]) < curH - 1e-9) {
+                            nextSeeds.push_back(c);
+                            break;
+                        }
+                    }
+                    if (!nextSeeds.empty()) subRem = self(self, subRem, curH, nextSeeds);
+                    return subRem;
+                }
+                i = gEnd;
+            }
+            // Entire local sub-region filled up to `capLevel`; return remaining overflow to spill past `capLevel`.
+            const double used = std::max(0.0, lArea * capLevel - lWeighted);
+            for (const auto& [_, c] : localOrder) {
+                writeOverflow(c, capLevel);
+                filled[size_t(c)] = 1;
+                const uint8_t deg = grid.degree[size_t(c)];
+                for (uint8_t d = 0; d < deg; ++d) {
+                    const int32_t nb = grid.neighbors[size_t(c)][d];
+                    if (inGroup[size_t(nb)] && !sillVisited[size_t(nb)]
+                        && double(planet.elevation[size_t(nb)]) >= capLevel - 1e-9
+                        && double(planet.elevation[size_t(nb)]) <= level + 1e-9) {
+                        sillVisited[size_t(nb)] = 1;
+                        sillQueue.push_back(nb);
+                    }
+                }
+            }
+            return std::max(0.0, vol - used);
+        };
+
         while (remaining > 1e-9 && sillHead < sillQueue.size()) {
-            // Advance across connected sill crest cells at the current frontier until we touch an unvisited sub-sill basin.
             std::vector<int32_t> basinSeeds;
             while (sillHead < sillQueue.size() && basinSeeds.empty()) {
                 const int32_t sc = sillQueue[sillHead++];
                 if (double(planet.elevation[size_t(sc)]) < level - 1e-9) {
-                    if (!basinVisited[size_t(sc)]) {
-                        basinVisited[size_t(sc)] = 1;
-                        basinSeeds.push_back(sc);
-                    }
+                    if (!filled[size_t(sc)]) basinSeeds.push_back(sc);
                     continue;
                 }
                 const uint8_t deg = grid.degree[size_t(sc)];
@@ -523,10 +631,7 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
                     const int32_t nb = grid.neighbors[size_t(sc)][d];
                     if (!inGroup[size_t(nb)]) continue;
                     if (double(planet.elevation[size_t(nb)]) < level - 1e-9) {
-                        if (!basinVisited[size_t(nb)]) {
-                            basinVisited[size_t(nb)] = 1;
-                            basinSeeds.push_back(nb);
-                        }
+                        if (!filled[size_t(nb)]) basinSeeds.push_back(nb);
                     } else if (!sillVisited[size_t(nb)] && double(planet.elevation[size_t(nb)]) <= level + 1e-9) {
                         sillVisited[size_t(nb)] = 1;
                         sillQueue.push_back(nb);
@@ -534,73 +639,7 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
                 }
             }
             if (basinSeeds.empty()) break;
-
-            // Collect the full graph-connected sub-sill basin reachable without crossing another sill crest.
-            std::vector<int32_t> comp = basinSeeds;
-            for (size_t h = 0; h < comp.size(); ++h) {
-                const int32_t cur = comp[h];
-                const uint8_t deg = grid.degree[size_t(cur)];
-                for (uint8_t d = 0; d < deg; ++d) {
-                    const int32_t nb = grid.neighbors[size_t(cur)][d];
-                    if (!inGroup[size_t(nb)] || basinVisited[size_t(nb)]) continue;
-                    if (double(planet.elevation[size_t(nb)]) < level - 1e-9) {
-                        basinVisited[size_t(nb)] = 1;
-                        comp.push_back(nb);
-                    }
-                }
-            }
-
-            double compCap = 0.0;
-            for (int32_t c : comp) compCap += (level - double(planet.elevation[size_t(c)])) * grid.area[size_t(c)];
-            if (compCap >= remaining) {
-                std::sort(comp.begin(), comp.end(), [&](int32_t a, int32_t b) {
-                    return planet.elevation[size_t(a)] < planet.elevation[size_t(b)];
-                });
-                double subArea = 0.0, subWeighted = 0.0;
-                double subLevel = level;
-                for (size_t r = 0; r < comp.size();) {
-                    const double h = double(planet.elevation[size_t(comp[r])]);
-                    while (r < comp.size() && double(planet.elevation[size_t(comp[r])]) <= h + 1e-9) {
-                        const size_t c = size_t(comp[r]);
-                        const double a = grid.area[c];
-                        subArea += a;
-                        subWeighted += a * double(planet.elevation[c]);
-                        ++r;
-                    }
-                    const double nextH = r < comp.size() ? double(planet.elevation[size_t(comp[r])]) : level;
-                    if (subArea * nextH - subWeighted >= remaining) {
-                        subLevel = (remaining + subWeighted) / subArea;
-                        break;
-                    }
-                }
-                for (int32_t c : comp) {
-                    if (double(planet.elevation[size_t(c)]) < subLevel - 1e-9
-                        && float(subLevel) > planet.freshwaterLevel[size_t(c)]) {
-                        planet.freshwaterLevel[size_t(c)] = float(subLevel);
-                        planet.seaOverflowMask[size_t(c)] = 1;
-                    }
-                }
-                remaining = 0.0;
-            } else {
-                // Basin fills right up to `level` and spills over any adjacent sill crest to downstream basins.
-                for (int32_t c : comp) {
-                    if (float(level) > planet.freshwaterLevel[size_t(c)]) {
-                        planet.freshwaterLevel[size_t(c)] = float(level);
-                        planet.seaOverflowMask[size_t(c)] = 1;
-                    }
-                    const uint8_t deg = grid.degree[size_t(c)];
-                    for (uint8_t d = 0; d < deg; ++d) {
-                        const int32_t nb = grid.neighbors[size_t(c)][d];
-                        if (inGroup[size_t(nb)] && !sillVisited[size_t(nb)]
-                            && double(planet.elevation[size_t(nb)]) >= level - 1e-9
-                            && double(planet.elevation[size_t(nb)]) <= level + 1e-9) {
-                            sillVisited[size_t(nb)] = 1;
-                            sillQueue.push_back(nb);
-                        }
-                    }
-                }
-                remaining = std::max(0.0, remaining - compCap);
-            }
+            remaining = floodSubRegion(floodSubRegion, remaining, level, basinSeeds);
         }
     }
     if (moments.wetArea > 0.0) {

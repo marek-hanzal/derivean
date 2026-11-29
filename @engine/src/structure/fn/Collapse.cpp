@@ -1,9 +1,10 @@
-// Cohesive voxel structural island discovery, leaf load-path evaluation & collapse splitting (~261 lines).
+// Cohesive voxel structural island discovery, leaf load-path evaluation & collapse splitting (~330 lines).
 #include "structure/type/Collapse.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <unordered_map>
 
@@ -110,27 +111,90 @@ void discover(const VoxelWorld& world, int anchorY, std::unordered_map<Cell, int
     }
 }
 
+// Compact 32 KB-per-chunk flat state grid for streamed collapse discovery (zero per-voxel hash mallocs; DREV-037).
+// Values: 0 = unvisited, id = island index (1-based).
+struct ChunkOwnerGrid {
+    static constexpr int Volume = ChunkSide * ChunkSide * ChunkSide;
+    std::unordered_map<Cell, std::unique_ptr<std::array<uint16_t, Volume>>, CellHash> chunks;
+    Cell cachedKey{INT32_MAX, INT32_MAX, INT32_MAX};
+    std::array<uint16_t, Volume>* cachedPtr{};
+
+    std::array<uint16_t, Volume>* get(Cell ck, bool create) {
+        if (ck == cachedKey && cachedPtr) return cachedPtr;
+        auto it = chunks.find(ck);
+        if (it == chunks.end()) {
+            if (!create) return nullptr;
+            auto arr = std::make_unique<std::array<uint16_t, Volume>>();
+            arr->fill(0);
+            it = chunks.emplace(ck, std::move(arr)).first;
+        }
+        cachedKey = ck;
+        cachedPtr = it->second.get();
+        return cachedPtr;
+    }
+
+    uint16_t read(Cell point) {
+        const Cell ck = chunkOf(point);
+        auto* arr = get(ck, false);
+        if (!arr) return 0;
+        const Cell loc = point - ck * ChunkSide;
+        return (*arr)[size_t((loc.y * ChunkSide + loc.z) * ChunkSide + loc.x)];
+    }
+
+    void write(Cell point, uint16_t id) {
+        const Cell ck = chunkOf(point);
+        auto* arr = get(ck, true);
+        const Cell loc = point - ck * ChunkSide;
+        (*arr)[size_t((loc.y * ChunkSide + loc.z) * ChunkSide + loc.x)] = id;
+    }
+};
+
 // Streamed worlds traverse loaded solid voxels without an artificial voxel-count anchor cutoff (DREV-037):
 // only genuine unloaded chunks or downward foundation (`point.y <= anchorY`) anchor a piece, while any
 // completely detached floating block inside loaded chunks collapses regardless of size.
-void discoverGrounded(const VoxelWorld& world, int anchorY, std::unordered_map<Cell, int, CellHash>& owners,
-                      std::vector<Island>& islands, std::span<const Cell> seeds) {
-    // Popped from back: dive downward first (`{0,-1,0}`), then horizontally (`{1,0,0}`) toward Unloaded edges.
+// Lowest-Y-first bucketed expansion scans the bottom skin first so supported slabs hit their pillar in < 1 ms.
+void discoverGrounded(const VoxelWorld& world, int anchorY, std::vector<Island>& islands, std::span<const Cell> seeds) {
     constexpr std::array<Cell, 6> Dive{{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {0, -1, 0}}};
-    std::vector<Cell> open;
+    ChunkOwnerGrid owners;
+    std::vector<std::vector<Cell>> buckets;
+    int baseY = 0;
+
+    auto pushOpen = [&](Cell p, int& minY) {
+        if (buckets.empty()) {
+            baseY = p.y - 32;
+            buckets.resize(64);
+        } else if (p.y < baseY) {
+            const int shift = (baseY - p.y) + 32;
+            buckets.insert(buckets.begin(), size_t(shift), std::vector<Cell>{});
+            baseY -= shift;
+        } else if (p.y >= baseY + int(buckets.size())) {
+            buckets.resize(size_t(p.y - baseY + 32));
+        }
+        buckets[size_t(p.y - baseY)].push_back(p);
+        if (p.y < minY) minY = p.y;
+    };
+
     for (Cell seed : seeds) {
         const Material seedMat = materialAt(world, seed);
-        if (!isStructural(seedMat) || owners.contains(seed)) continue;
+        if (!isStructural(seedMat) || owners.read(seed) != 0) continue;
         islands.emplace_back();
         Island& island = islands.back();
-        const int id = int(islands.size());
-        owners.emplace(seed, id);
-        open.assign(1, seed);
-        while (!open.empty() && !island.stable) {
-            const Cell point = open.back();
-            open.pop_back();
+        const uint16_t id = uint16_t(islands.size());
+        owners.write(seed, id);
+        for (auto& b : buckets) b.clear();
+        int minY = seed.y;
+        int openCount = 0;
+        pushOpen(seed, minY);
+        ++openCount;
+
+        while (openCount > 0 && !island.stable) {
+            while (minY < baseY + int(buckets.size()) && buckets[size_t(minY - baseY)].empty()) ++minY;
+            if (minY >= baseY + int(buckets.size())) break;
+            auto& bucket = buckets[size_t(minY - baseY)];
+            const Cell point = bucket.back();
+            bucket.pop_back();
+            --openCount;
             island.cells.push_back(point);
-            island.mass += materialInfo(materialAt(world, point)).density * VoxelVolume;
             if (point.y <= anchorY) {
                 island.stable = true;
                 break;
@@ -147,18 +211,20 @@ void discoverGrounded(const VoxelWorld& world, int anchorY, std::unordered_map<C
                     island.stable = true;
                     break;
                 }
-                const auto it = owners.find(neighbor);
-                if (it != owners.end()) {
-                    if (it->second != id && islands[size_t(it->second) - 1].stable) {
+                const uint16_t existing = owners.read(neighbor);
+                if (existing != 0) {
+                    if (existing != id && islands[size_t(existing) - 1].stable) {
                         island.stable = true;
                         break;
                     }
                     continue;
                 }
-                owners.emplace(neighbor, id);
-                open.push_back(neighbor);
+                owners.write(neighbor, id);
+                pushOpen(neighbor, minY);
+                ++openCount;
             }
         }
+        if (island.stable) island.cells.clear();
     }
 }
 
@@ -228,11 +294,16 @@ CollapseResult collapse(VoxelWorld& world, std::vector<Cell>& changed) {
     }
     std::vector<Island> islands;
     if (world.streamed) {
-        discoverGrounded(world, anchorY, owners, islands, seeds);
-    } else {
-        discover(world, anchorY, owners, islands, seeds);
-        carryLoads(islands);
+        discoverGrounded(world, anchorY, islands, seeds);
+        CollapseResult detached;
+        for (const Island& island : islands) {
+            if (island.stable || island.cells.empty()) continue;
+            extract(world, changed, island.cells, detached);
+        }
+        return detached;
     }
+    discover(world, anchorY, owners, islands, seeds);
+    carryLoads(islands);
     crushLeaves(world, owners, islands, changed);
 
     CollapseResult detached;

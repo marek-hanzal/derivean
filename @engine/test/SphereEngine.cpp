@@ -305,6 +305,36 @@ void testPolarTransportAndEditPersistence() {
         for (int s = 0; s < 16 && game.waveImpulses.size() == impulsesBefore; ++s) advance(game, fallCmd);
         expect(game.waveImpulses.size() > impulsesBefore,
                "Falling 1 m slab hitting a local voxel water pool with its edge must emit a Splash impulse");
+
+        // Also verify rotated thin 1 x 0.125 m slab does NOT trigger a false splash from an empty AABB corner!
+        const Cell rotPool = cellAt({feet[0] - 8.0, *ready.ground + 3.0, feet[2] - 8.0});
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx) {
+                setVoxel(game.world, rotPool + Cell{dx, -1, dz}, Material::Granite);
+                if (std::abs(dx) == 2 || std::abs(dz) == 2) {
+                    setVoxel(game.world, rotPool + Cell{dx, 0, dz}, Material::Granite);
+                    setVoxel(game.world, rotPool + Cell{dx, 1, dz}, Material::Granite);
+                } else {
+                    setVoxel(game.world, rotPool + Cell{dx, 0, dz}, Material::Air);
+                    setVoxel(game.world, rotPool + Cell{dx, 1, dz}, Material::Air);
+                }
+            }
+        // Water at (0,0,0), thin 8x1x1 bar rotated 45 deg around Y placed so its empty AABB corner overlaps (0,0,0)
+        // while all 8 real voxels miss (0,0,0) by > 0.35 m.
+        seedWater(game.water, game.world, {rotPool, rotPool + Cell{1, 2, 1}}, WaterUnits);
+        const Cell thinMin = rotPool + Cell{0, 14, 4};
+        VoxelPiece thinBar{Voxels({thinMin, thinMin + Cell{8, 1, 1}}), 30.0f, 0.7f};
+        for (int x = thinMin.x; x < thinMin.x + 8; ++x) thinBar.voxels[{x, thinMin.y, thinMin.z}] = Material::Basalt;
+        const Pose rotPose{
+            {double(thinMin.x) * VoxelSize, double(thinMin.y) * VoxelSize, double(thinMin.z) * VoxelSize},
+            {0.0f, 0.38268343f, 0.0f, 0.92387953f}, // +45 deg around Y: bar extends toward (+X, -Z), missing (0,0,0)
+        };
+        Frame rsf{};
+        spawnDebrisPiece(game, rsf, thinBar, rotPose, {}, {});
+        const size_t impulsesBeforeRot = game.waveImpulses.size();
+        for (int s = 0; s < 16; ++s) advance(game, fallCmd);
+        expect(game.waveImpulses.size() == impulsesBeforeRot,
+               "Rotated thin slab must not emit a false Splash from an empty AABB corner");
     }
 
     // 2d. DREV-012 sub-voxel anchor shift + dig & silent reanchor water loop (0 -> 0.05 -> 0.08 -> 0 m).
@@ -337,17 +367,25 @@ void testPolarTransportAndEditPersistence() {
         expect(game.worldEdits.size() == editsBeforeDig,
                "Digging a reprojected voxel after 5 cm anchor shift must supersede its prior ECEF key (zero duplicate)");
 
-        // Silent reanchor loop 0 -> 0.05 -> 0.08 -> 0 m must return water to its exact original cell (zero drift!).
+        // Silent reanchor loop 0 -> 0.05 -> 0.08 -> 0 m (with non-mutating water ticks) must return exact water!
         Command s0 = idleCommand();
         s0.teleportSphere = baseUp;
         advance(game, s0);
         streamUntilReady();
-        seedWater(game.water, game.world, {waterLoopCell, waterLoopCell + Cell{1, 1, 1}}, WaterUnits);
-        Command loopA = idleCommand(); loopA.teleportSphere = shiftUp(0.05); advance(game, loopA);
-        Command loopB = idleCommand(); loopB.teleportSphere = shiftUp(0.08); advance(game, loopB);
+        // Build sealed granite box around waterLoopCell so water ticks do not mutate its amount (100 -> 100).
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dx = -1; dx <= 1; ++dx)
+                    if (dx != 0 || dy != 0 || dz != 0)
+                        setVoxel(game.world, waterLoopCell + Cell{dx, dy, dz}, Material::Granite);
+        setVoxel(game.world, waterLoopCell, Material::Air);
+        markTerrainChanged(game, std::array{waterLoopCell});
+        seedWater(game.water, game.world, {waterLoopCell, waterLoopCell + Cell{1, 1, 1}}, 100);
+        Command loopA = idleCommand(); loopA.teleportSphere = shiftUp(0.05); loopA.elapsed = 0.05; advance(game, loopA);
+        Command loopB = idleCommand(); loopB.teleportSphere = shiftUp(0.08); loopB.elapsed = 0.05; advance(game, loopB);
         Command loopC = idleCommand(); loopC.teleportSphere = baseUp; advance(game, loopC);
-        expect(waterAt(game.water, waterLoopCell) == WaterUnits && waterAt(game.water, editCell) == 0,
-               "Silent anchor loop 0->0.05->0.08->0 m must return 256 water units to exact original cell (zero drift)");
+        expect(waterAt(game.water, waterLoopCell) == 100 && waterAt(game.water, editCell) == 0,
+               "Closed wet anchor loop with non-mutating water ticks must return 100 water units to exact original cell");
     }
 
     // 2c. DREV-050: moving across a cloud cell within < 3 s updates mesoRain immediately from cached latestClouds.

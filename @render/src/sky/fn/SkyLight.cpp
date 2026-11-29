@@ -225,7 +225,8 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
     res.directSunColor = sunDirect;
 
     const float sunLum = 0.2126f * sunDirect.r + 0.7152f * sunDirect.g + 0.0722f * sunDirect.b;
-    res.glareStrength = opts.plain ? 0.0f : std::clamp(sunLum / 2.2f, 0.0f, 1.15f) * float(eclipseDirect);
+    // sunDirect already includes `eclipseDirect`, so glareStrength scales linearly with direct beam (DREV-030).
+    res.glareStrength = opts.plain ? 0.0f : std::clamp(sunLum / 2.2f, 0.0f, 1.15f);
 
     // Populate GPU SkyUniforms.
     u.sunDirAndEclipse = glm::vec4(res.apparentSunDir, float(eclipseCov));
