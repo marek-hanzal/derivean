@@ -274,7 +274,7 @@ float4 moltenSkin(float3 point, float3 normal, float pixelSpan) {
     float2 meanVelocity = uSky.meltShape.zw;
     float2 velocity = meanVelocity * (centre.w / max(length(meanVelocity), 0.02));
     float3 colour = lavaRadiance(uSky, point, normal, point + uCube.grainAnchor.xyz,
-                                 centre.z, velocity, uSky.skySideAndTime.w, pixelSpan);
+                                 centre.z, velocity, uSky.skySideAndTime.w, pixelSpan, uCube.eyeAndRadius.xyz);
     return float4(colour, held);
 }
 
@@ -420,7 +420,7 @@ float4 fsMain(FSIn i) : SV_Target0 {
     if (isMagma) {
         float temperature = uSky.lavaLightMeta.y > 0.0 ? uSky.lavaLightMeta.y : 1700.0;
         radiance = lavaRadiance(uSky, i.worldPos, normal, i.worldPos + uCube.grainAnchor.xyz,
-                               temperature, float2(0.0), uSky.skySideAndTime.w, spanM, 1.0, pal.rgb);
+                               temperature, float2(0.0), uSky.skySideAndTime.w, spanM, uCube.eyeAndRadius.xyz, 1.0, pal.rgb);
     }
     float4 skin = moltenSkin(i.worldPos, normal, spanM);
     radiance = lerp(radiance, skin.rgb, skin.a);

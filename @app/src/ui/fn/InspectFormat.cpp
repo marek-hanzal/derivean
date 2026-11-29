@@ -1,11 +1,8 @@
 #include "ui/fn/InspectFormat.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <limits>
 #include <optional>
 #include <variant>
 
@@ -48,84 +45,6 @@ std::string formatEpochLabel(double ageYears) {
         std::snprintf(buf, sizeof(buf), "%.0f yr", clamped);
     }
     return buf;
-}
-
-uint64_t parseSeedInput(std::string_view text, uint64_t fallback) {
-    size_t b = 0, e = text.size();
-    while (b < e && std::isspace(static_cast<unsigned char>(text[b]))) ++b;
-    while (e > b && std::isspace(static_cast<unsigned char>(text[e - 1]))) --e;
-    if (b == e) return fallback == 0 ? 1 : fallback;
-    const std::string_view trimmed = text.substr(b, e - b);
-
-    bool allDigits = true;
-    uint64_t val = 0;
-    for (char ch : trimmed) {
-        if (ch < '0' || ch > '9') {
-            allDigits = false;
-            break;
-        }
-        const uint64_t digit = uint64_t(ch - '0');
-        if (val > (std::numeric_limits<uint64_t>::max() - digit) / 10ULL) {
-            allDigits = false;
-            break;
-        }
-        val = val * 10ULL + digit;
-    }
-    if (allDigits) return val == 0 ? 1 : val;
-
-    // Deterministic 64-bit FNV-1a hash for arbitrary text seeds.
-    uint64_t h = 14695981039346656037ULL;
-    for (char ch : trimmed) {
-        h ^= uint64_t(static_cast<unsigned char>(ch));
-        h *= 1099511628211ULL;
-    }
-    return h == 0 ? 1 : h;
-}
-
-double parseAgeYearsInput(std::string_view text, double fallbackYears) {
-    size_t b = 0, e = text.size();
-    while (b < e && std::isspace(static_cast<unsigned char>(text[b]))) ++b;
-    while (e > b && std::isspace(static_cast<unsigned char>(text[e - 1]))) --e;
-    if (b == e) return fallbackYears;
-
-    std::string norm(text.substr(b, e - b));
-    for (char& ch : norm) {
-        if (ch == ',') ch = '.';
-    }
-    char* endPtr = nullptr;
-    const double num = std::strtod(norm.c_str(), &endPtr);
-    if (endPtr == norm.c_str() || !std::isfinite(num) || num <= 0.0) return fallbackYears;
-
-    while (*endPtr && std::isspace(static_cast<unsigned char>(*endPtr))) ++endPtr;
-    std::string unit;
-    while (*endPtr && !std::isspace(static_cast<unsigned char>(*endPtr))) {
-        unit.push_back(char(std::tolower(static_cast<unsigned char>(*endPtr))));
-        ++endPtr;
-    }
-
-    double scale = 1.0e9; // Default unit is Gyr (e.g. "4.6" -> 4.6 Gyr).
-    if (!unit.empty()) {
-        if (unit.starts_with("m")) scale = 1.0e6;
-        else if (unit.starts_with("k")) scale = 1.0e3;
-        else if (unit.starts_with("y") || unit == "a") scale = 1.0;
-        else if (unit.starts_with("g")) scale = 1.0e9;
-    }
-    return std::clamp(num * scale, 1.0e6, 12.0e9);
-}
-
-int nearestEpochPreset(double ageYears) {
-    if (!std::isfinite(ageYears)) return 4;
-    const double logA = std::log10(std::max(ageYears, 1.0e5));
-    int best = 4;
-    double bestDist = 1e30;
-    for (size_t i = 0; i < kEpochPresets.size(); ++i) {
-        const double d = std::abs(logA - std::log10(kEpochPresets[i].ageYears));
-        if (d < bestDist) {
-            bestDist = d;
-            best = int(i);
-        }
-    }
-    return best;
 }
 
 std::string escapeRml(std::string_view text) {

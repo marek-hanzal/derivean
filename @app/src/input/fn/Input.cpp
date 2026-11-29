@@ -147,8 +147,10 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
         int lw = 1440, lh = 900;
         SDL_GetWindowSize(window, &lw, &lh);
         const bool overInspector = (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP)
-            ? (ev.button.x > float(lw) - 316.0f)
-            : (ev.type == SDL_EVENT_MOUSE_MOTION && ev.motion.x > float(lw) - 316.0f);
+            ? (ev.button.x > float(lw) - 320.0f)
+            : (ev.type == SDL_EVENT_MOUSE_MOTION
+                ? (ev.motion.x > float(lw) - 320.0f)
+                : (ev.type == SDL_EVENT_MOUSE_WHEEL && ev.wheel.mouse_x > float(lw) - 320.0f));
 
         if (ev.type == SDL_EVENT_MOUSE_MOTION) {
             if (overInspector && !in.globeDragging) {

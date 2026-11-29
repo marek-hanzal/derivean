@@ -29,7 +29,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float kelvin = depth < 1.0 ? lerp(input.surfaceAndDepth.x, input.coreAndBase.x, depth)
                                : lerp(input.coreAndBase.x, input.coreAndBase.y, depth - 1.0);
     float3 colour = lavaRadiance(uSky, input.position, normalize(input.normal), input.grain,
-                                 kelvin, input.velocity, uLava.eyeAndTime.w, pixelSpan);
+                                 kelvin, input.velocity, uLava.eyeAndTime.w, pixelSpan, uLava.eyeAndTime.xyz);
     float3 fromEye = input.position - uLava.eyeAndTime.xyz;
     float distance = max(length(fromEye), 1.0e-4);
     return float4(airFade(uSky, colour, fromEye / distance, distance), 1.0);

@@ -7,6 +7,7 @@
 #include "service/WorldRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "threads/type/Threads.hpp"
+#include "ui/fn/WorldInputParse.hpp"
 #include "ui/service/GameUi.hpp"
 
 #include <SDL3/SDL.h>
@@ -21,7 +22,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -36,7 +36,7 @@ uint64_t sanitizeSeed(uint64_t seed) {
 }
 
 double sanitizeAge(double ageYears) {
-    return std::isfinite(ageYears) ? std::clamp(ageYears, 0.0, 5.0e9) : kDefaultAgeYears;
+    return std::isfinite(ageYears) ? std::clamp(ageYears, derivean::app::kMinWorldAgeYears, derivean::app::kMaxWorldAgeYears) : kDefaultAgeYears;
 }
 
 struct AsyncWorldLoader {
@@ -351,7 +351,8 @@ int main(int argc, char** argv) {
             if (simThread.active()) {
                 derivean::app::handleInputEvent(input, ev, window);
             }
-            if (input.menuOpen || input.globeOpen || !simThread.active()) {
+            const bool isKeyOrText = (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP || ev.type == SDL_EVENT_TEXT_INPUT);
+            if (isKeyOrText ? input.menuOpen : (input.menuOpen || input.globeOpen || !simThread.active())) {
                 ui.handleEvent(ev, pixelScale);
             }
         }

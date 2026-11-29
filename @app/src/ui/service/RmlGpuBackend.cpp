@@ -1,4 +1,4 @@
-// Cohesive RmlUi 6.3 SystemInterface (SDL3), FileInterface (embedded binary), and RenderInterface (SDL_GPU) (~313 lines).
+// Cohesive RmlUi 6.3 SystemInterface (SDL3), FileInterface (embedded binary), and RenderInterface (SDL_GPU) (~330 lines).
 #include "ui/service/RmlGpuBackend.hpp"
 #include "gpu/type/GpuContext.hpp"
 #include "resource/fn/AppResources.hpp"

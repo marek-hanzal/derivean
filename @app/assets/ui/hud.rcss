@@ -256,6 +256,7 @@ input.text-input:focus {
 }
 
 .full-btn {
+    box-sizing: border-box;
     width: 100%;
     text-align: center;
 }
@@ -357,10 +358,8 @@ button.danger:hover {
     right: 14dp;
     top: 66dp;
     bottom: 48dp;
-    width: 294dp;
-    display: flex;
-    flex-direction: column;
-    gap: 8dp;
+    width: 304dp;
+    display: block;
     overflow-y: auto;
     pointer-events: auto;
 }
@@ -392,6 +391,10 @@ button.danger:hover {
 }
 
 .globe-card {
+    box-sizing: border-box;
+    width: 286dp;
+    min-width: 286dp;
+    margin-bottom: 8dp;
     background-color: rgba(10, 15, 24, 214);
     border: 1dp rgba(255, 255, 255, 38);
     border-radius: 10dp;

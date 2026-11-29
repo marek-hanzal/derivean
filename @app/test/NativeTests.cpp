@@ -15,6 +15,7 @@
 #include "sky/type/CelestialFX.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
+#include "ui/fn/WorldInputParse.hpp"
 #include "water/fn/WaveHeight.hpp"
 #include "weather/type/LightningState.hpp"
 
@@ -461,12 +462,12 @@ void testInspectorAndEpochs() {
            && std::abs(parseAgeYearsInput("4,6 Gyr") - 4.6e9) < 1.0
            && std::abs(parseAgeYearsInput("5 Myr") - 5.0e6) < 1.0
            && std::abs(parseAgeYearsInput("80m") - 80.0e6) < 1.0
+           && std::abs(parseAgeYearsInput("500 kyr") - 5.0e5) < 1.0
+           && std::abs(parseAgeYearsInput("8 Gyr") - kMaxWorldAgeYears) < 1.0
+           && std::abs(parseAgeYearsInput("500 foo", 4.6e9) - 4.6e9) < 1.0
+           && std::abs(parseAgeYearsInput("1,000,000 yr", 4.6e9) - 4.6e9) < 1.0
            && std::abs(parseAgeYearsInput("bad", 4.6e9) - 4.6e9) < 1.0,
-           "parseAgeYearsInput defaults to Gyr, supports Myr/comma, and falls back cleanly");
-    expect(nearestEpochPreset(5.0e6) == 0 && nearestEpochPreset(80.0e6) == 1
-           && nearestEpochPreset(1.5e9) == 2 && nearestEpochPreset(3.0e9) == 3
-           && nearestEpochPreset(4.6e9) == 4 && nearestEpochPreset(std::nan("")) == 4,
-           "nearestEpochPreset maps all 5 epochs and NaN safely");
+           "parseAgeYearsInput defaults to Gyr, supports Myr/kyr/comma, aligns bounds, and rejects invalid units/commas");
     expect(escapeRml("A & B <C>") == "A &amp; B &lt;C&gt;", "escapeRml sanitizes RML special characters");
     expect(formatInspectionRml({}) == "No site data.", "empty inspection returns clean fallback message");
 

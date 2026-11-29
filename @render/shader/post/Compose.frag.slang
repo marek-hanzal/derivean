@@ -132,7 +132,7 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
 }
 
 // Combined GTAO+SSGI (Jimenez 2016 multi-bounce AO) + silhouette-safe volumetric cloud & valley fog bilateral upsample (DREV-042).
-float3 applyGtaoCloudsAndFog(float3 color, float2 uv) {
+float3 applyGtaoCloudsAndFog(float3 color, float2 uv, float3 emissiveBloom) {
     float rawD = sceneDepth.SampleLevel(uv, 0.0).r;
     bool isSky = rawD <= 1e-9;
     float fullZ = isSky ? 1e6 : (uComp.depthParams.x / rawD);
@@ -195,6 +195,9 @@ float3 applyGtaoCloudsAndFog(float3 color, float2 uv) {
         shaded = color * aoFactor + gi * albedoProxy * giStrength;
     }
 
+    // Add surface HDR emissive halo before clouds/fog/volcanic plumes so atmospheric opacity occludes lava bloom.
+    shaded += emissiveBloom;
+
     if (wantClouds) {
         float4 over = (clTot > 1e-5) ? (clAcc / clTot) : float4(0.0, 0.0, 0.0, 1.0);
         shaded = shaded * over.a + over.rgb;
@@ -207,13 +210,37 @@ float3 applyGtaoCloudsAndFog(float3 color, float2 uv) {
     return shaded;
 }
 
+// Smooth tight bilinear HDR emissive halo for incandescent terrain/lava/vents/lightning (excludes sky/sun).
+float3 evalEmissiveBloom(float2 uv) {
+    if (uComp.giParams.y > 0.5) return float3(0.0);
+    float resScale = clamp(uComp.screenSize.y / 900.0, 0.75, 2.5);
+    float2 stepUv = resScale / max(uComp.screenSize.xy, float2(1.0));
+    static const float2 kTaps[12] = {
+        float2( 1.25,  0.50), float2(-1.25, -0.50), float2(-0.50,  1.25), float2( 0.50, -1.25),
+        float2( 2.50,  1.00), float2(-2.50, -1.00), float2(-1.00,  2.50), float2( 1.00, -2.50),
+        float2( 2.25, -2.25), float2(-2.25,  2.25), float2( 2.25,  2.25), float2(-2.25, -2.25),
+    };
+    float3 acc = float3(0.0);
+    const float thresh = 1.85;
+    const float knee = 0.55;
+    for (int k = 0; k < 12; ++k) {
+        float2 sUv = clamp(uv + kTaps[k] * stepUv, float2(0.001), float2(0.999));
+        if (sceneDepth.SampleLevel(sUv, 0.0).r <= 1e-9) continue;
+        float3 s = sceneHdr.SampleLevel(sUv, 0.0).rgb;
+        float lum = max(s.r, max(s.g, s.b));
+        float soft = clamp(lum - thresh + knee, 0.0, 2.0 * knee);
+        float w = (max(lum - thresh, 0.0) + (soft * soft) / (4.0 * knee + 1e-4)) / max(lum, 1e-4);
+        float ringW = k < 4 ? 0.045 : 0.022;
+        acc += s * min(w, 1.0) * ringW;
+    }
+    return acc;
+}
+
 [shader("fragment")]
 float4 fsMain(FSIn i) : SV_Target0 {
     float3 hdr = sceneHdr.SampleLevel(i.uv, 0.0).rgb;
-
-    // 1. Apply half-res GTAO + 1-bounce SSGI & composite 3D clouds + valley fog with shared-depth bilateral upsample.
-    hdr = applyGtaoCloudsAndFog(hdr, i.uv);
-
+    float3 emissiveBloom = evalEmissiveBloom(i.uv);
+    hdr = applyGtaoCloudsAndFog(hdr, i.uv, emissiveBloom);
     hdr = evalSolarGlare(hdr, i.uv);
     float3 mapped = agxToneMap(hdr, uComp.ocularState.z);
     return float4(linearToSrgb(mapped), 1.0);

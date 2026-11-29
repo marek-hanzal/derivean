@@ -3,6 +3,7 @@
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "ui/fn/WorldInputParse.hpp"
 #include "voxel/constant/Materials.hpp"
 
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
@@ -253,6 +254,7 @@ std::string GameUi::getInputValue(const char* id) const {
 }
 
 void GameUi::submitWorldInputs() {
+    if (!wasMenuOpen_) return;
     stagedSeed_ = parseSeedInput(getInputValue("input-seed"), stagedSeed_);
     stagedAge_ = parseAgeYearsInput(getInputValue("input-age"), stagedAge_);
     if (callbacks_.onBuildWorld) callbacks_.onBuildWorld(stagedSeed_, stagedAge_);
@@ -303,7 +305,7 @@ void GameUi::setActiveClass(const char* id, bool active) {
 void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
     if (!ctx_) return;
     if (ev.type == SDL_EVENT_MOUSE_MOTION) {
-        ctx_->ProcessMouseMove(int(ev.motion.x * pixelScale), int(ev.motion.y * pixelScale), 0);
+        ctx_->ProcessMouseMove(int(ev.motion.x * pixelScale), int(ev.motion.y * pixelScale), rmlKeyModifiers(SDL_GetModState()));
     } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         const int btn = (ev.button.button == SDL_BUTTON_LEFT) ? 0 : (ev.button.button == SDL_BUTTON_RIGHT ? 1 : 2);
         ctx_->ProcessMouseButtonDown(btn, rmlKeyModifiers(SDL_GetModState()));
@@ -354,6 +356,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         stagedAge_ = worldAge;
         setInputValue("input-seed", std::to_string(stagedSeed_));
         setInputValue("input-age", formatEpochLabel(stagedAge_));
+    } else if (wasMenuOpen_ && !input.menuOpen) {
+        if (auto* focused = ctx_->GetFocusElement()) focused->Blur();
     }
     wasMenuOpen_ = input.menuOpen;
 

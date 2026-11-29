@@ -135,7 +135,7 @@ target("derivean-tests")
     set_kind("binary")
     set_default(false)
     add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp",
-              "src/ui/fn/GlobeWeatherSummary.cpp", "src/ui/fn/InspectFormat.cpp")
+              "src/ui/fn/GlobeWeatherSummary.cpp", "src/ui/fn/InspectFormat.cpp", "src/ui/fn/WorldInputParse.cpp")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render", "derivean-audio", "derivean")
     add_packages("libsdl3")
