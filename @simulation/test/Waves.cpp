@@ -1,4 +1,4 @@
-// Cohesive wave spectrum, surface sampling and flow integration cases (~290 lines).
+// Cohesive wave spectrum, surface sampling and flow integration cases (400 lines).
 #include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -304,7 +304,7 @@ void testWaves() {
             "sampleWaterFlow returns finite bathymetry, currents, and bounded estuarine plume");
     const WaveForcing forcing = computeWaveForcing(
         world, anchor, 0.0, 0.0, 9.0, 3.0, world.planet.seaLevel, 0.2, fs.velX, fs.velZ, std::max(0.5, fs.bedDepth));
-    require(forcing.fetchMeters >= 0.0 && forcing.fetchMeters <= 420000.0 && forcing.swellHeight >= 0.0 && forcing.swellHeight <= 1.45,
+    require(forcing.fetchMeters >= 0.0 && forcing.fetchMeters <= 420000.0 && forcing.swellHeight >= 0.0 && forcing.swellHeight <= 2.15,
             "local forcing reports bounded wind fetch and boundary swell");
     const auto land = sampleSphereTerrain(world.planet, anchor.up);
     const double drySea = std::min(world.planet.seaLevel, land.ground - 1.0);

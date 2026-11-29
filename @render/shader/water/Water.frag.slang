@@ -1,4 +1,4 @@
-// Cohesive surface optics for ocean, inland, freshwater-ice and 1/16 voxel-wave water (419 lines).
+// Cohesive surface optics for ocean, inland, freshwater-ice and 1/16 voxel-wave water (443 lines).
 import Common;
 import Atmosphere;
 import CubeFace;
@@ -31,8 +31,9 @@ struct ShadowUniforms {
 [[vk::binding(4, 2)]] Sampler2D shadowMap2        : register(t4, space2) : register(s4, space2);
 [[vk::binding(5, 2)]] Sampler2D shadowMap3        : register(t5, space2) : register(s5, space2);
 [[vk::binding(6, 2)]] Sampler2D cloudShadow0      : register(t6, space2) : register(s6, space2);
-[[vk::binding(7, 2)]] Sampler2D cloudShadow1      : register(t7, space2) : register(s7, space2);
-[[vk::binding(8, 2)]] Sampler2DArray waterFlowTex : register(t8, space2) : register(s8, space2);
+[[vk::binding(7, 2)]] Sampler2D cloudShadow1       : register(t7, space2) : register(s7, space2);
+[[vk::binding(8, 2)]] Sampler2DArray waterFlowTex  : register(t8, space2) : register(s8, space2);
+[[vk::binding(9, 2)]] Sampler2D voxelWaveOpticsTex : register(t9, space2) : register(s9, space2);
 
 float sampleWaterCascade(Sampler2D smap, float4 lightClip) {
     float3 ndc = lightClip.xyz / max(abs(lightClip.w), 1e-6);
@@ -151,6 +152,15 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     bool ocean = faceOpenOcean(i.faceZW);
     bool sheet = lvl != 0u;
     float voxelFoam = sheet ? 0.0 : faceWaterFoam(i.faceZW);
+    float voxelTurbidity = 0.0;
+    if (!sheet && uCube.scaleAndClip.z > 0.5 && uWave.voxelWaveBox.w > 0.5) {
+        float2 wuv = (worldPosAbs.xz - uWave.voxelWaveBox.xy) * uWave.voxelWaveBox.z;
+        if (all(wuv >= 0.0) && all(wuv <= 1.0)) {
+            float4 wopt = voxelWaveOpticsTex.SampleLevel(wuv, 0.0);
+            voxelFoam = max(voxelFoam, wopt.r);
+            voxelTurbidity = wopt.g;
+        }
+    }
     float4 localBed = sampleWaterBed(waterFlowTex, worldPosAbs.xz, uWave);
     float4 current = sampleWaterCurrent(waterFlowTex, worldPosAbs.xz, uWave, ocean);
     float4 inland = !ocean ? sampleInlandWater(waterFlowTex, worldPosAbs.xz, uWave) : float4(0.0);
@@ -181,7 +191,7 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         }
     }
 
-    float plume = saturate(localBed.w) * 0.82;
+    float plume = max(saturate(localBed.w) * 0.82, voxelTurbidity * 0.85);
     float3 baseAbsorb = saline ? uWave.absorption.rgb : uWave.freshAbsorption.rgb;
     float3 baseScatter = saline ? uWave.scatter.rgb : uWave.freshScatter.rgb;
     float3 localAbsorb = lerp(baseAbsorb, float3(0.64, 0.36, 0.32), plume);
@@ -189,10 +199,11 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
 
     float3 normal = normalize(i.geomNormal);
     float aeration = 0.0;
+    float waveCrest01 = 0.0;
     if (i.geomNormal.y > 0.5) {
         // Geometry fades with tessellation reach. Resolved lighting keeps its
-        // long bands farther out until their projected wavelength runs out.
-        float fade = ocean ? 1.0 - smoothstep(250.0, 1000.0, range) : waveDistanceFade(range);
+        // long ocean swell bands far across the horizon until their projected wavelength runs out.
+        float fade = ocean ? (1.0 - smoothstep(3200.0, 14000.0, range)) : waveDistanceFade(range);
         float waveDepth = ocean ? localBed.x : i.depthDrop.x;
         SurfaceWave wave = {};
         if (sheet && (ocean || uWave.stats.w > 0.5)) {
@@ -201,11 +212,19 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         float2 windDir = uWave.comps[2].dirAmpK.xy;
         if (length(windDir) < 0.1) windDir = float2(0.8, 0.6);
         float openFrac = 1.0 - freshIce;
-        float2 ripple = waterDetailSlope(worldPosAbs.xz, waterFlowVel, uWave.meta.x, uWave.meta.z, windDir, foot, depth, fetchMeters, ocean) * openFrac;
+        float2 ripple = waterDetailSlope(worldPosAbs.xz, waterFlowVel, uWave.meta.x, uWave.meta.z, windDir, foot, depth, fetchMeters, ocean, uWave.stats.x) * openFrac;
         float2 rain = rainRippleSlope(worldPosAbs.xz, uWave.meta.x, uWave.stats.z, range, foot) * openFrac;
         float2 slope = wave.slope * openFrac + ripple + rain;
         normal = normalize(float3(-slope.x, 1.0, -slope.y));
-        aeration = ocean ? max(wave.foam, voxelFoam) : max(max(current.z * 0.70, inland.z * 0.82), voxelFoam) * openFrac;
+        float oceanSwellFoam = 0.0;
+        if (ocean) {
+            // Sub-grid crest shading & delicate whitecap streaks on steep swell faces visible from altitude.
+            float slopeMag = length(slope);
+            float crestH = sheet ? wave.height : (worldPosAbs.y - (uWave.meta.w + uWave.meta.y));
+            waveCrest01 = saturate(crestH / max(0.45 * uWave.stats.x, 0.35) * 0.5 + 0.5);
+            oceanSwellFoam = smoothstep(0.24, 0.52, slopeMag) * saturate(uWave.stats.x / 1.8) * (1.0 - smoothstep(4500.0, 14000.0, range)) * 0.42;
+        }
+        aeration = ocean ? max(max(wave.foam, oceanSwellFoam), voxelFoam) : max(max(current.z * 0.70, inland.z * 0.82), voxelFoam) * openFrac;
     } else if (!sheet) {
         // Tilt vertical 1/16 voxel-wave riser normals slightly upward so 7.8 mm steps read crisply
         // without flashing 1px white grazing-angle Fresnel aliasing sparks.
@@ -323,7 +342,12 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     bedVisible *= lerp(1.0, bedMatches, depthTrust * grazing);
 
     float directLift = max(dot(normal, sunDir), 0.0);
-    float3 deepScatter = localScatter * (uSky.skyAmbientAndSea.rgb * 0.84 + sun * directLift * 0.28);
+    // Wave-crest subsurface forward-scatter (viewRay aligned with sunDir = backlit crest) & trough cavity darkening (Mobley 1994).
+    float troughShade = ocean ? lerp(0.72, 1.24, waveCrest01) : 1.0;
+    float sssCrest = ocean ? (pow(saturate(dot(viewRay, sunDir) * 0.5 + 0.5), 2.5) * waveCrest01 * max(sunDir.y, 0.0) * 0.55) : 0.0;
+    float3 deepScatter = localScatter * troughShade
+                       * (uSky.skyAmbientAndSea.rgb * (0.58 + 0.42 * directLift)
+                          + sun * (directLift * 0.52 + sssCrest));
     float3 underwater = seabedLit * transmittance * bedLightPath * bedVisible + deepScatter * (1.0 - transmittance);
 
     // A bounded angular disk lobe replaces a fraction of the sky inside the Fresnel reflection.

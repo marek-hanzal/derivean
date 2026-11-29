@@ -22,7 +22,8 @@ struct VoxelWaveCell {
     float hu{};               // m²/s east horizontal discharge (h * u)
     float hv{};               // m²/s south horizontal discharge (h * v)
     float foam{};             // [0..1] advected aerated whitewater foam thickness
-    float sediment{};         // [0..4] suspended sediment load (in 1/16 voxel equivalents) for Shields erosion
+    float sediment{};         // [0..4] suspended sediment load (in 0.25 m cell-area 1/16 step equivalents; 1 terrain voxel = 0.25)
+    Material sedimentMat{Material::Air}; // conserved constituent material of suspended sediment (no alchemy)
     uint8_t flags{};          // bit 0: valid, bit 1: openOcean, bit 2: saline, bit 3: deep virtual floor
 };
 
@@ -43,6 +44,9 @@ struct VoxelWaveState {
     int baseY{};              // base vertical voxel index for compact int16 meshing
     double accumulator{};
     uint64_t stepCount{};
+    uint64_t meshRevision{};  // monotonic revision bumped only when solver state changes (gates 30 Hz meshing & GPU upload)
+    double lastStepMs{};      // wall-clock ms of most recent 30 Hz hydrodynamic step
+    double lastMeshMs{};      // wall-clock ms of most recent greedy 1/16 mesh build
     std::vector<VoxelWaveCell> cells;
     std::vector<VoxelWaveCell> scratch;
     std::vector<VoxelWaveBarrel> barrels;
@@ -55,10 +59,12 @@ struct VoxelWaveBucket {
 };
 
 struct VoxelWaveMesh {
+    uint64_t revision{};      // matches VoxelWaveState::meshRevision when this mesh was built
     Cell homeCells{};         // world origin in (VoxelWaveCellEdge, VoxelWaveYEdge, VoxelWaveCellEdge) units
     double minX{}, maxX{};    // world XZ bounds covered by this voxel-wave grid (clips level 1+ WaterSheets)
     double minZ{}, maxZ{};
     std::vector<VoxelWaveBucket> buckets; // separate marine / freshwater / saline-pool buckets for exact optics
+    std::vector<uint8_t> opticsRgba;      // 160x160 RGBA8 surface optics (R = foam, G = suspended sediment turbidity)
 
     bool empty() const {
         for (const auto& b : buckets) {

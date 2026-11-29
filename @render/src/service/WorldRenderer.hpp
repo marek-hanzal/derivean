@@ -34,6 +34,7 @@ struct RenderDiagnostics {
     uint64_t terrainFaces{};
     uint64_t waterFaces{};
     uint32_t drawCalls{};
+    float batchFillRatio{1.0f};
     float exposure{1.0f};
     float skyLuminance{};
     const char* gpuDriver{"unknown"};

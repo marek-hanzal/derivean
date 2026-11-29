@@ -1,4 +1,4 @@
-// Cohesive SDL_GPU device lifecycle, swapchain targets, embedded shader loader, and image/buffer upload helpers (467 lines).
+// Cohesive SDL_GPU device lifecycle, swapchain targets, embedded shader loader, and image/buffer upload helpers (538 lines).
 #include "gpu/type/GpuContext.hpp"
 #include "resource/fn/Resources.hpp"
 
@@ -92,7 +92,7 @@ bool GpuContext::init(SDL_Window* window) {
     int pw = 1280, ph = 720;
     SDL_GetWindowSizeInPixels(window_, &pw, &ph);
     ensureTargets(uint32_t(pw > 0 ? pw : 1280), uint32_t(ph > 0 ? ph : 720));
-    if (!hdrColor_ || !bedColor_ || !sceneDepth_ || !bedDepth_ || !depthHalf_ || !aoRaw_ || !aoBlur_ ||
+    if (!hdrColor_ || !bedColor_ || !bedColorHalf_ || !sceneDepth_ || !bedDepth_ || !depthHalf_ || !aoRaw_ || !aoBlur_ ||
         !cloudColor_ || !cloudHistory_[0] || !cloudHistory_[1] || !fogColor_) {
         destroy();
         return false;
@@ -104,6 +104,7 @@ void GpuContext::releaseTargets() {
     if (!device_) return;
     if (hdrColor_) { SDL_ReleaseGPUTexture(device_, hdrColor_); hdrColor_ = nullptr; }
     if (bedColor_) { SDL_ReleaseGPUTexture(device_, bedColor_); bedColor_ = nullptr; }
+    if (bedColorHalf_) { SDL_ReleaseGPUTexture(device_, bedColorHalf_); bedColorHalf_ = nullptr; }
     if (sceneDepth_) { SDL_ReleaseGPUTexture(device_, sceneDepth_); sceneDepth_ = nullptr; }
     if (bedDepth_) { SDL_ReleaseGPUTexture(device_, bedDepth_); bedDepth_ = nullptr; }
     if (depthHalf_) { SDL_ReleaseGPUTexture(device_, depthHalf_); depthHalf_ = nullptr; }
@@ -118,7 +119,7 @@ void GpuContext::releaseTargets() {
 
 void GpuContext::ensureTargets(uint32_t width, uint32_t height) {
     if (!device_ || width == 0 || height == 0) return;
-    if (width == width_ && height == height_ && hdrColor_ && bedColor_ && sceneDepth_ && bedDepth_ && depthHalf_ &&
+    if (width == width_ && height == height_ && hdrColor_ && bedColor_ && bedColorHalf_ && sceneDepth_ && bedDepth_ && depthHalf_ &&
         aoRaw_ && aoBlur_ && cloudColor_ && cloudHistory_[0] && cloudHistory_[1] && fogColor_) return;
 
     releaseTargets();
@@ -140,6 +141,7 @@ void GpuContext::ensureTargets(uint32_t width, uint32_t height) {
     SDL_GPUTextureCreateInfo halfInfo = cinfo;
     halfInfo.width = std::max(width / 2u, 1u);
     halfInfo.height = std::max(height / 2u, 1u);
+    bedColorHalf_ = SDL_CreateGPUTexture(device_, &halfInfo);
     aoRaw_ = SDL_CreateGPUTexture(device_, &halfInfo);
     aoBlur_ = SDL_CreateGPUTexture(device_, &halfInfo);
     cloudColor_ = SDL_CreateGPUTexture(device_, &halfInfo);

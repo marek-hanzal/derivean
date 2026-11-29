@@ -43,6 +43,7 @@ public:
 
     [[nodiscard]] SDL_GPUTexture* hdrColor() const noexcept { return hdrColor_; }
     [[nodiscard]] SDL_GPUTexture* bedColor() const noexcept { return bedColor_; }
+    [[nodiscard]] SDL_GPUTexture* bedColorHalf() const noexcept { return bedColorHalf_; }
     [[nodiscard]] SDL_GPUTexture* sceneDepth() const noexcept { return sceneDepth_; }
     [[nodiscard]] SDL_GPUTexture* bedDepth() const noexcept { return bedDepth_; }
     [[nodiscard]] SDL_GPUTexture* depthHalf() const noexcept { return depthHalf_; }
@@ -70,6 +71,7 @@ private:
 
     SDL_GPUTexture* hdrColor_{};
     SDL_GPUTexture* bedColor_{};
+    SDL_GPUTexture* bedColorHalf_{};
     SDL_GPUTexture* sceneDepth_{};
     SDL_GPUTexture* bedDepth_{};
     SDL_GPUTexture* depthHalf_{};

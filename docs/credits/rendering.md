@@ -157,3 +157,8 @@ Möller, T., Trumbore, B. (1997). Fast, minimum storage ray-triangle intersectio
 Lekner, J., Dorf, M. C. (1988). Why some things are darker when wet. *Applied Optics* 27(7), 1278–1280. doi:10.1364/AO.27.001278
 - **Model:** internal total reflection inside thin liquid pore films increases optical path absorption and darkens wet granular sand, soil, and mud albedos proportionally to porosity and pore moisture saturation, paired with water-film Fresnel specular sheen.
 - **Used in:** `@render/shader/terrain/Cube.frag.slang`.
+
+### Mobley 1994: ocean radiative transfer and wave-crest subsurface scattering
+Mobley, C. D. (1994). *Light and Water: Radiative Transfer in Natural Waters*. Academic Press, San Diego, 592 pp. ISBN 0-12-502750-8.
+- **Model:** slope-dependent downwelling radiance transmission, wave-trough sky-view darkening, and forward subsurface scattering through elevated ocean wave crests so basin swells remain optically readable at steep viewing angles where surface Fresnel reflectance is small.
+- **Used in:** `@render/shader/water/Water.frag.slang`.

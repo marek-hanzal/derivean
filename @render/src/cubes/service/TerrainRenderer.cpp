@@ -1,4 +1,4 @@
-// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and voxel-wave/Gerstner water renderer (728 lines).
+// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and voxel-wave/Gerstner water renderer (788 lines).
 #include "cubes/service/TerrainRenderer.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -151,7 +151,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
 
     // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write ON for Snell/underwater occlusion).
     SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 1, 0, 1, 2});
-    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 0, 0, 4});
+    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 0, 0, 4});
     if (!wVs || !wFs) {
         if (wVs) SDL_ReleaseGPUShader(dev, wVs);
         if (wFs) SDL_ReleaseGPUShader(dev, wFs);
@@ -182,6 +182,15 @@ bool TerrainRenderer::init(GpuContext& gpu) {
         std::fprintf(stderr, "[terrain] Failed to create waterPipeline: %s\n", SDL_GetError());
         return false;
     }
+
+    std::vector<uint8_t> zeroOptics(size_t(derivean::VoxelWaveGridSide * derivean::VoxelWaveGridSide * 4), 0u);
+    voxelWaveOpticsTex_ = createTextureRgba8(dev, zeroOptics.data(),
+                                             uint32_t(derivean::VoxelWaveGridSide),
+                                             uint32_t(derivean::VoxelWaveGridSide), false);
+    if (!voxelWaveOpticsTex_) {
+        std::fprintf(stderr, "[terrain] Failed to create voxelWaveOpticsTex\n");
+        return false;
+    }
     return true;
 }
 
@@ -194,6 +203,8 @@ void TerrainRenderer::resetWorld(SDL_GPUDevice* device) {
     voxelWater_.clear();
     farChunkLevel_.clear();
     hasCachedTerrainRows_ = false;
+    voxelWaveFaceCount_ = 0;
+    voxelWaveRevision_ = 0;
     hasVoxelWaveMesh_ = false;
 }
 
@@ -207,6 +218,16 @@ void TerrainRenderer::destroy(SDL_GPUDevice* device) {
     voxelWater_.clear();
     farChunkLevel_.clear();
     hasCachedTerrainRows_ = false;
+    voxelWaveFaceCount_ = 0;
+    voxelWaveRevision_ = 0;
+    hasVoxelWaveMesh_ = false;
+    if (voxelWaveBuf_) { SDL_ReleaseGPUBuffer(device, voxelWaveBuf_); voxelWaveBuf_ = nullptr; }
+    if (voxelWaveTransfer_) { SDL_ReleaseGPUTransferBuffer(device, voxelWaveTransfer_); voxelWaveTransfer_ = nullptr; }
+    voxelWaveCapacityFaces_ = 0;
+    voxelWaveTransferBytes_ = 0;
+    if (voxelWaveOpticsTex_) { SDL_ReleaseGPUTexture(device, voxelWaveOpticsTex_); voxelWaveOpticsTex_ = nullptr; }
+    if (voxelWaveOpticsStaging_) { SDL_ReleaseGPUTransferBuffer(device, voxelWaveOpticsStaging_); voxelWaveOpticsStaging_ = nullptr; }
+    voxelWaveOpticsStagingCap_ = 0;
     if (cubePipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, cubePipeline_); cubePipeline_ = nullptr; }
     if (shadowPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, shadowPipeline_); shadowPipeline_ = nullptr; }
     if (waterPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, waterPipeline_); waterPipeline_ = nullptr; }
@@ -290,34 +311,65 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         }
     }
 
-    // 1b. Active near-player 1/16 voxel-wave mesh (`waterBatches_[0]` — replaces flat WaterSheet inside its bounds).
-    constexpr uint64_t kVoxelWaveKey = 0x5741564500000001ULL;
-    if (frame.voxelWaveMesh && !frame.voxelWaveMesh->empty()) {
-        const auto& vm = *frame.voxelWaveMesh;
-        auto& wb0 = waterBatches_[0];
-        const auto anchor = wb0.anchorCubes();
-        const std::array<int32_t, 3> relHome = {
-            vm.homeCells.x - anchor[0],
-            vm.homeCells.y - anchor[1],
-            vm.homeCells.z - anchor[2],
-        };
-        std::vector<PackedFace> packed;
-        for (const auto& bucket : vm.buckets) {
-            if (bucket.faces.empty()) continue;
-            packEngineFaces(bucket.faces, 0, relHome, 0, packed, bucket.openOcean, bucket.saline);
-        }
-        if (!packed.empty()) {
-            wb0.setPackedChunk(kVoxelWaveKey, packed, {vm.homeCells.x, vm.homeCells.y, vm.homeCells.z});
-            hasVoxelWaveMesh_ = true;
-            voxelWaveBounds_ = {vm.minX, vm.maxX, vm.minZ, vm.maxZ};
+    // 1b. Active near-player 1/16 voxel-wave mesh: dedicated persistent cycling GPU buffer + 160x160 optics texture,
+    //     uploaded ONLY when `frame.voxelWaveRevision` advances (30 Hz); handles int16-cull & dryout fallbacks cleanly.
+    if (!frame.voxelWaveActive) {
+        voxelWaveFaceCount_ = 0;
+        hasVoxelWaveMesh_ = false;
+        voxelWaveRevision_ = frame.voxelWaveRevision;
+    } else if (frame.voxelWaveRevision != voxelWaveRevision_) {
+        voxelWaveRevision_ = frame.voxelWaveRevision;
+        if (frame.voxelWaveMesh && !frame.voxelWaveMesh->empty()) {
+            const auto& vm = *frame.voxelWaveMesh;
+            voxelWaveScratch_.clear();
+            for (const auto& bucket : vm.buckets) {
+                if (bucket.faces.empty()) continue;
+                packEngineFaces(bucket.faces, 0, {0, 0, 0}, 0, voxelWaveScratch_, bucket.openOcean, bucket.saline);
+            }
+            voxelWaveFaceCount_ = uint32_t(voxelWaveScratch_.size());
+            if (voxelWaveFaceCount_ > 0) {
+                if (!voxelWaveBuf_ || voxelWaveFaceCount_ > voxelWaveCapacityFaces_) {
+                    if (voxelWaveBuf_) SDL_ReleaseGPUBuffer(device, voxelWaveBuf_);
+                    voxelWaveCapacityFaces_ = std::max(voxelWaveFaceCount_ + (voxelWaveFaceCount_ >> 1), 8192u);
+                    SDL_GPUBufferCreateInfo binfo{};
+                    binfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+                    binfo.size = voxelWaveCapacityFaces_ * uint32_t(sizeof(PackedFace));
+                    voxelWaveBuf_ = SDL_CreateGPUBuffer(device, &binfo);
+                }
+                const uint32_t byteLen = voxelWaveFaceCount_ * uint32_t(sizeof(PackedFace));
+                if (!voxelWaveTransfer_ || voxelWaveTransferBytes_ < byteLen) {
+                    if (voxelWaveTransfer_) SDL_ReleaseGPUTransferBuffer(device, voxelWaveTransfer_);
+                    const uint32_t capBytes = voxelWaveCapacityFaces_ * uint32_t(sizeof(PackedFace));
+                    SDL_GPUTransferBufferCreateInfo tinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, capBytes, 0};
+                    voxelWaveTransfer_ = SDL_CreateGPUTransferBuffer(device, &tinfo);
+                    voxelWaveTransferBytes_ = voxelWaveTransfer_ ? capBytes : 0u;
+                }
+                if (voxelWaveBuf_ && voxelWaveTransfer_) {
+                    if (void* dst = SDL_MapGPUTransferBuffer(device, voxelWaveTransfer_, true)) {
+                        std::memcpy(dst, voxelWaveScratch_.data(), byteLen);
+                        SDL_UnmapGPUTransferBuffer(device, voxelWaveTransfer_);
+                        SDL_GPUTransferBufferLocation src{voxelWaveTransfer_, 0};
+                        SDL_GPUBufferRegion region{voxelWaveBuf_, 0, byteLen};
+                        SDL_UploadToGPUBuffer(copyPass, &src, &region, true);
+                    }
+                }
+                if (voxelWaveOpticsTex_ && vm.opticsRgba.size() == size_t(derivean::VoxelWaveGridSide * derivean::VoxelWaveGridSide * 4)) {
+                    uploadTextureRgba8(device, copyPass, voxelWaveOpticsStaging_, voxelWaveOpticsStagingCap_,
+                                       voxelWaveOpticsTex_, vm.opticsRgba.data(),
+                                       uint32_t(derivean::VoxelWaveGridSide), uint32_t(derivean::VoxelWaveGridSide));
+                }
+                voxelWaveHome_ = {vm.homeCells.x, vm.homeCells.y, vm.homeCells.z};
+                voxelWaveBounds_ = {vm.minX, vm.maxX, vm.minZ, vm.maxZ};
+                hasVoxelWaveMesh_ = (voxelWaveBuf_ != nullptr);
+            } else {
+                hasVoxelWaveMesh_ = false;
+            }
         } else {
-            // Player is far vertically from water (int16 culled): hand back seamlessly to level 1+ WaterSheets.
-            wb0.removeChunk(kVoxelWaveKey);
+            // Revision advanced but mesh was empty/culled (e.g., high altitude int16 cull or substep dryout):
+            // clear active voxel-wave buffer and hand back seamlessly to level 1+ WaterSheets.
+            voxelWaveFaceCount_ = 0;
             hasVoxelWaveMesh_ = false;
         }
-    } else {
-        waterBatches_[0].removeChunk(kVoxelWaveKey);
-        hasVoxelWaveMesh_ = false;
     }
 
     // 2. Far-cube LOD chunks (levels 1..14) + ocean/lake standing water sheets.
@@ -381,15 +433,26 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         terrainBatches_[lvl].updateLodSeams(innerCut, ownCut, side);
     }
 
-    // 3. Upload all dirty spans to GPU.
+    // 3. Upload all dirty spans to GPU & compute batch fragmentation ratio (activeFaceLimit / liveFaceCount).
     stats_.terrainFaces = 0;
-    stats_.waterFaces = 0;
+    stats_.waterFaces = hasVoxelWaveMesh_ ? uint64_t(voxelWaveFaceCount_) : 0ULL;
+    uint64_t totalActiveSlots = 0;
+    uint64_t totalLiveFaces = 0;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
         terrainBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
-        waterBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
-        stats_.terrainFaces += terrainBatches_[lvl].liveFaceCount();
-        stats_.waterFaces += waterBatches_[lvl].liveFaceCount();
+        const uint64_t tLive = terrainBatches_[lvl].liveFaceCount();
+        stats_.terrainFaces += tLive;
+        totalLiveFaces += tLive;
+        totalActiveSlots += terrainBatches_[lvl].activeFaceLimit();
+        if (lvl >= 1) {
+            waterBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
+            const uint64_t wLive = waterBatches_[lvl].liveFaceCount();
+            stats_.waterFaces += wLive;
+            totalLiveFaces += wLive;
+            totalActiveSlots += waterBatches_[lvl].activeFaceLimit();
+        }
     }
+    stats_.batchFillRatio = totalLiveFaces > 0 ? float(double(totalActiveSlots) / double(totalLiveFaces)) : 1.0f;
     for (const auto& [k, vw] : voxelWater_) stats_.waterFaces += vw.faceCount;
 }
 
@@ -481,8 +544,8 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
         row.ownMaxAndPad.x = oMax.x;
         row.ownMaxAndPad.y = oMax.y;
         row.ownMaxAndPad.z = oMax.z;
-        // 4 cm overlap lip on the 1/16 voxel-wave water perimeter closes sub-voxel height quantization hairlines.
-        row.ownMaxAndPad.w = (isWater && d.level == 0) ? 0.04f : 0.0f;
+        // Small overlap lip on water LOD perimeters closes 1px sub-pixel cracks between adjacent displaced rings.
+        row.ownMaxAndPad.w = isWater ? (d.level == 0 ? 0.04f : float(d.edge) * 0.02f) : 0.0f;
 
         if (prev.valid()) {
             const glm::vec3 iMin = toRowMin(prev);
@@ -635,7 +698,7 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
                                 const derivean::Frame& frame, const CameraMatrices& cam,
                                 const SkyUniforms& sky, const WaveUniforms& waveUniforms,
                                 const ShadowFragUniforms& shadowUniforms, float elapsedSec) {
-    if (!waterFlowTex) return;
+    if (!waterFlowTex || !voxelWaveOpticsTex_) return;
     CubeUniforms cu{};
     cu.viewProj = cam.viewProj;
     cu.view = cam.view;
@@ -652,8 +715,8 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
     SDL_PushGPUFragmentUniformData(cmd, 2, &waveUniforms, sizeof(waveUniforms));
     SDL_PushGPUFragmentUniformData(cmd, 3, &shadowUniforms, sizeof(shadowUniforms));
-    SDL_GPUTextureSamplerBinding wTex[9] = {
-        {gpu.bedColor(), gpu.linearClamp()},
+    SDL_GPUTextureSamplerBinding wTex[10] = {
+        {gpu.bedColorHalf(), gpu.linearClamp()},
         {gpu.bedDepth(), gpu.nearestClamp()},
         {gpu.shadowMap(0), gpu.nearestClamp()},
         {gpu.shadowMap(1), gpu.nearestClamp()},
@@ -662,8 +725,9 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         {gpu.cloudShadowMap(0), gpu.linearClamp()},
         {gpu.cloudShadowMap(1), gpu.linearClamp()},
         {waterFlowTex, gpu.nearestClamp()},
+        {voxelWaveOpticsTex_, gpu.linearClamp()},
     };
-    SDL_BindGPUFragmentSamplers(pass, 0, wTex, 9);
+    SDL_BindGPUFragmentSamplers(pass, 0, wTex, 10);
     SDL_BindGPUVertexSamplers(pass, 0, &wTex[8], 1);
 
     // 1. Per-chunk sub-voxel flowing water meshes (edge = VoxelSize / WaterUnits = 1/2048 m, no LOD clip).
@@ -684,24 +748,20 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         ++stats_.drawCalls;
     }
 
-    // 1b. Active near-player 1/16 voxel-wave batch (`waterBatches_[0]`, 1 single draw call, zero shader wave cheat).
-    {
-        const auto& batch0 = waterBatches_[0];
-        if (batch0.buffer() && batch0.activeFaceLimit() > 0) {
-            const auto anc = batch0.anchorCubes();
-            cu.anchorAndTime = glm::vec4(
-                float(double(anc[0]) * batch0.edge() - cam.renderOrigin[0]),
-                float(double(anc[1]) * batch0.yEdge() - cam.renderOrigin[1]),
-                float(double(anc[2]) * batch0.edge() - cam.renderOrigin[2]),
-                elapsedSec);
-            cu.scaleAndClip = glm::vec4(float(batch0.edge()), float(batch0.yEdge()), 1.0f, 0.0f);
-            SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
-            SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
-            SDL_GPUBuffer* buf = batch0.buffer();
-            SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
-            SDL_DrawGPUPrimitives(pass, batch0.activeFaceLimit() * 6u, 1, 0, 0);
-            ++stats_.drawCalls;
-        }
+    // 1b. Active near-player 1/16 voxel-wave dynamic buffer (1 draw call, zero dead slots, zero shader wave cheat).
+    if (hasVoxelWaveMesh_ && voxelWaveBuf_ && voxelWaveFaceCount_ > 0) {
+        cu.anchorAndTime = glm::vec4(
+            float(double(voxelWaveHome_[0]) * derivean::VoxelWaveCellEdge - cam.renderOrigin[0]),
+            float(double(voxelWaveHome_[1]) * derivean::VoxelWaveYEdge - cam.renderOrigin[1]),
+            float(double(voxelWaveHome_[2]) * derivean::VoxelWaveCellEdge - cam.renderOrigin[2]),
+            elapsedSec);
+        cu.scaleAndClip = glm::vec4(float(derivean::VoxelWaveCellEdge), float(derivean::VoxelWaveYEdge), 1.0f, 0.0f);
+        SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_GPUBuffer* buf = voxelWaveBuf_;
+        SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
+        SDL_DrawGPUPrimitives(pass, voxelWaveFaceCount_ * 6u, 1, 0, 0);
+        ++stats_.drawCalls;
     }
 
     // 2. Far-cube ocean & inland lake WaterSheets (levels 1..14).

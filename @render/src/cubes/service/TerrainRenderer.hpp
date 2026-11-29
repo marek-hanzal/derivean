@@ -17,6 +17,7 @@ struct TerrainStats {
     uint64_t terrainFaces{};
     uint64_t waterFaces{};
     uint32_t drawCalls{};
+    float batchFillRatio{1.0f}; // activeFaceLimit / liveFaceCount across static terrain & far-water batches (1.0 = ideal)
 };
 
 // Manages packed 4-word GPU storage batches for voxels (level 0), 14 far-cube LOD rings, water sheets, and 4-cascade sun shadows.
@@ -51,6 +52,7 @@ public:
                    const ShadowFragUniforms& shadowUniforms, float elapsedSec);
 
     [[nodiscard]] TerrainStats stats() const noexcept { return stats_; }
+    [[nodiscard]] bool hasVoxelWaveMesh() const noexcept { return hasVoxelWaveMesh_; }
 
 private:
     void buildLevelRows(const derivean::Frame& frame, const CameraMatrices& cam,
@@ -75,6 +77,19 @@ private:
     PaletteUniforms palette_{};
     std::array<LevelRowGpu, MaxCubeLevels> cachedTerrainRows_{};
     bool hasCachedTerrainRows_{false};
+
+    // Dedicated persistent dynamic GPU buffer & 160x160 optics texture for 30 Hz 1/16 voxel waves.
+    SDL_GPUBuffer* voxelWaveBuf_{};
+    SDL_GPUTransferBuffer* voxelWaveTransfer_{};
+    uint32_t voxelWaveCapacityFaces_{0};
+    uint32_t voxelWaveTransferBytes_{0};
+    uint32_t voxelWaveFaceCount_{0};
+    uint64_t voxelWaveRevision_{0};
+    std::array<int32_t, 3> voxelWaveHome_{};
+    std::vector<PackedFace> voxelWaveScratch_;
+    SDL_GPUTexture* voxelWaveOpticsTex_{};
+    SDL_GPUTransferBuffer* voxelWaveOpticsStaging_{};
+    uint32_t voxelWaveOpticsStagingCap_{0};
     bool hasVoxelWaveMesh_{false};
     std::array<double, 4> voxelWaveBounds_{}; // minX, maxX, minZ, maxZ of active 1/16 voxel wave grid
     float magmaId_{-1.0f};

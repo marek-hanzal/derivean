@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (868 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (884 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -356,6 +356,7 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     game.sand.escaped = savedSandEscaped;
     game.viscousLava = ViscousLavaState{};
     game.voxelWaves = VoxelWaveState{};
+    game.lastMeshedWaveRevision = 0;
     game.world.thermal.clear();
     std::erase_if(game.stashedSand, [&](const StashedSandGrain& g) {
         if (!withinLocalProjection(nextAnchor, g.ecefPos)) return false;
@@ -822,7 +823,22 @@ Frame advance(Game& game, const Command& command) {
     frame.particleOrigin = {pAnchor.x * double(VoxelSize), pAnchor.y * double(VoxelSize), pAnchor.z * double(VoxelSize)};
     projectWaterParticles(frame.particles, game.water, view, frame.particleOrigin);
     projectSand(frame.particles, game.sand, view, frame.particleOrigin);
-    frame.voxelWaveMesh = meshVoxelWaveField(game.voxelWaves);
+    frame.voxelWaveRevision = game.voxelWaves.meshRevision;
+    frame.voxelWaveActive = game.voxelWaves.initialized && game.voxelWaves.hasWater;
+    frame.voxelWaveBounds = {
+        double(game.voxelWaves.originX) * VoxelWaveCellEdge,
+        double(game.voxelWaves.originX + VoxelWaveGridSide) * VoxelWaveCellEdge,
+        double(game.voxelWaves.originZ) * VoxelWaveCellEdge,
+        double(game.voxelWaves.originZ + VoxelWaveGridSide) * VoxelWaveCellEdge,
+    };
+    if (game.voxelWaves.meshRevision != game.lastMeshedWaveRevision) {
+        const auto meshStart = std::chrono::steady_clock::now();
+        frame.voxelWaveMesh = meshVoxelWaveField(game.voxelWaves);
+        game.voxelWaves.lastMeshMs = millisecondsSince(meshStart);
+        game.lastMeshedWaveRevision = game.voxelWaves.meshRevision;
+    }
+    frame.waveStepMs = game.voxelWaves.lastStepMs;
+    frame.waveMeshMs = game.voxelWaves.lastMeshMs;
     frame.water = game.water.budget;
     frame.waterDepth = waterDepth(game.water, {frame.eye[0], frame.eye[1] - (PlayerEyeHeight - 0.035), frame.eye[2]});
     frame.eyeWaterDepth = waterDepth(game.water, frame.eye);

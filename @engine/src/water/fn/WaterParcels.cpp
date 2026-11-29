@@ -86,8 +86,14 @@ bool advanceParcel(WaterState& state, const VoxelWorld& world, WaterParcel& parc
         }
         if (solid || poolContact(state, sample, half)) {
             if (receive(state, world, parcel, lastFree)) {
-                if (parcel.velocity[1] < -1.4 && state.foam.size() < 384)
-                    state.foam.push_back({lastFree, {0.0, 0.35, 0.0}, 0.036f, 0.28, 0.28});
+                if (parcel.velocity[1] < -1.4 && state.foam.size() < 384) {
+                    const double up = std::clamp(-parcel.velocity[1] * 0.25 + 0.45, 0.35, 1.8);
+                    state.foam.push_back({
+                        lastFree,
+                        {parcel.velocity[0] * 0.60, up, parcel.velocity[2] * 0.60},
+                        0.036f, 0.28, 0.28,
+                    });
+                }
                 return true;
             }
             if (solid) {
@@ -110,7 +116,8 @@ bool advanceParcel(WaterState& state, const VoxelWorld& world, WaterParcel& parc
 
 void moveWaterParcels(WaterState& state, const VoxelWorld& world, double step,
                       const JoltRuntime* physics, double lowestMoving) {
-    const double drag = std::exp(-2.4 * step);
+    // Ballistic aerated spray droplets: light air drag + near-g gravity so foam stays coupled to water splashes.
+    const double drag = std::exp(-0.55 * step);
     for (auto& foam : state.foam) {
         foam.life -= step;
         foam.position[0] += foam.velocity[0] * step;
@@ -118,8 +125,7 @@ void moveWaterParcels(WaterState& state, const VoxelWorld& world, double step,
         foam.position[2] += foam.velocity[2] * step;
         foam.velocity[0] *= drag;
         foam.velocity[2] *= drag;
-        // Gentle splash arc for spray cubes, settling softly onto the water surface.
-        foam.velocity[1] = (foam.velocity[1] - 1.6 * step) * drag;
+        foam.velocity[1] = (foam.velocity[1] - 8.4 * step) * drag;
     }
     std::erase_if(state.foam, [](const WaterFoam& foam) { return foam.life <= 0; });
     std::erase_if(state.parcels, [&](WaterParcel& parcel) {

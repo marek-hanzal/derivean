@@ -1,4 +1,4 @@
-// Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, moisture/mixing, 80 kg Jolt physics, and voxel-wave SWE (523 lines).
+// Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, moisture/mixing, 80 kg Jolt physics, and voxel-wave SWE (619 lines).
 #include "game/type/Game.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "terrain/type/CoverMesh.hpp"
@@ -510,6 +510,101 @@ void coverMoistureAndMixingPhysics() {
            "Reanchor stash/restore preserves mixed cover secondary constituent and pore moisture");
 }
 
+void voxelWaveOpticsRevisionAndConservation() {
+    // 1. Foam & turbidity decoupled from greedy top-face geometry into 160x160 RGBA8 opticsRgba.
+    VoxelWaveState st{};
+    st.initialized = true;
+    st.hasWater = true;
+    st.meshRevision = 7;
+    st.cells.assign(size_t(VoxelWaveGridSide * VoxelWaveGridSide), VoxelWaveCell{});
+    for (int j = 10; j < 20; ++j) {
+        for (int i = 10; i < 20; ++i) {
+            auto& c = st.cells[size_t(j) * size_t(VoxelWaveGridSide) + size_t(i)];
+            c.bedY = 0.0f;
+            c.h = 1.0f;
+            c.foam = (i < 15) ? 0.0f : 0.95f;
+            c.sediment = (j < 15) ? 0.0f : 1.0f;
+            c.flags = 1u | 2u | 4u;
+        }
+    }
+    const auto mesh = meshVoxelWaveField(st);
+    expect(mesh.has_value() && mesh->revision == 7 && mesh->buckets.size() == 1,
+           "VoxelWaveMesh carries exact revision and merges uniform-height cells into one bucket");
+    int topFaceCount = 0;
+    const auto& faces = mesh->buckets[0].faces;
+    for (size_t k = 0; k < faces.size(); k += FaceWords) {
+        if (faces[k] == 1 && faces[k + 1] == 1) ++topFaceCount;
+    }
+    expect(topFaceCount == 1,
+           "Varying foam & sediment across a flat water patch never fragments greedy +Y top geometry");
+    expect(mesh->opticsRgba.size() == size_t(VoxelWaveGridSide * VoxelWaveGridSide * 4),
+           "VoxelWaveMesh packs a full 160x160 RGBA8 optics map");
+    const size_t calmIdx = (size_t(12) * size_t(VoxelWaveGridSide) + size_t(12)) * 4;
+    const size_t foamyIdx = (size_t(17) * size_t(VoxelWaveGridSide) + size_t(17)) * 4;
+    expect(mesh->opticsRgba[calmIdx + 0] == 0 && mesh->opticsRgba[foamyIdx + 0] > 230
+               && mesh->opticsRgba[calmIdx + 1] == 0 && mesh->opticsRgba[foamyIdx + 1] > 180,
+           "160x160 opticsRgba encodes distinct per-cell foam (R) and sediment turbidity (G)");
+
+    // 2. Mesh revision caching: sub-30 Hz frames and paused frames skip redundant remeshing.
+    Game game;
+    game.voxelWaves = st;
+    game.voxelWaves.scratch = st.cells;
+    game.voxelWaves.originX = int(std::floor(game.physics.feet()[0] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    game.voxelWaves.originZ = int(std::floor(game.physics.feet()[2] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    game.lastMeshedWaveRevision = 0;
+    Command paused{};
+    paused.active = false;
+    const Frame f1 = advance(game, paused);
+    const Frame f2 = advance(game, paused);
+    expect(f1.voxelWaveMesh.has_value() && !f2.voxelWaveMesh.has_value() && f2.voxelWaveActive,
+           "Game::advance emits voxelWaveMesh once per revision and skips remeshing when unchanged/paused");
+
+    // 3. Snow erosion melts into liquid water (no snow->sand alchemy) & VolcanicAsh conserves identity + 1/4 area.
+    const Position feet = game.physics.feet();
+    const int ox = int(std::floor(feet[0] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    const int oz = int(std::floor(feet[2] / VoxelWaveCellEdge)) - VoxelWaveGridSide / 2;
+    game.voxelWaves = VoxelWaveState{};
+    game.voxelWaves.initialized = true;
+    game.voxelWaves.hasWater = true;
+    game.voxelWaves.originX = ox;
+    game.voxelWaves.originZ = oz;
+    game.voxelWaves.cells.assign(size_t(VoxelWaveGridSide * VoxelWaveGridSide), VoxelWaveCell{});
+    game.voxelWaves.scratch = game.voxelWaves.cells;
+    // Set up interior snow-covered bed with fast flow so Shields erosion triggers deterministically.
+    const int baseY = int(std::floor(feet[1] / double(VoxelSize)));
+    for (int j = 4; j < VoxelWaveGridSide - 4; ++j) {
+        const double wz = (double(oz + j) + 0.5) * VoxelWaveCellEdge;
+        for (int i = 4; i < VoxelWaveGridSide - 4; ++i) {
+            const double wx = (double(ox + i) + 0.5) * VoxelWaveCellEdge;
+            auto& c = game.voxelWaves.cells[size_t(j) * size_t(VoxelWaveGridSide) + size_t(i)];
+            c.bedY = float(double(baseY + 1) * double(VoxelSize) + 4.0 * CoverStepHeight);
+            c.h = 0.45f;
+            c.hu = c.h * 2.5f; // well above Snow (0.55 m/s) & VolcanicAsh (0.55 m/s) Shields thresholds
+            c.hv = 0.0f;
+            c.flags = 1u;
+            const Cell bedCell = cellAt({wx, double(c.bedY) - 0.04, wz});
+            const Cell ck = chunkOf(bedCell);
+            if (!known(game.world, ck)) loadChunk(game.world, ChunkVoxels{ck, {}, 0, 0});
+            const Cell aboveCk = chunkOf(bedCell + Cell{0, 1, 0});
+            if (!known(game.world, aboveCk)) loadChunk(game.world, ChunkVoxels{aboveCk, {}, 0, 0});
+            setVoxel(game.world, bedCell, Material::Granite);
+            setVoxel(game.world, bedCell + Cell{0, 1, 0}, Material::Air);
+            setCover(game.world.cover, bedCell, {i < VoxelWaveGridSide / 2 ? Material::Snow : Material::VolcanicAsh, 4});
+        }
+    }
+    stepVoxelWaveField(game, 1.0 / 30.0, 0.0);
+    bool sawAshSediment = false;
+    bool sawAlchemicalSand = false;
+    for (const auto& c : game.voxelWaves.cells) {
+        if (c.sediment > 0.0f) {
+            if (c.sedimentMat == Material::VolcanicAsh) sawAshSediment = true;
+            if (c.sedimentMat == Material::Sand) sawAlchemicalSand = true;
+        }
+    }
+    expect(sawAshSediment && !sawAlchemicalSand,
+           "Shields erosion preserves VolcanicAsh material identity and melts Snow without conjuring Sand");
+}
+
 } // namespace
 
 void testCover() {
@@ -520,4 +615,5 @@ void testCover() {
     lightSixteenthGrainSettling();
     voxelWavePropagationAndMeshing();
     coverMoistureAndMixingPhysics();
+    voxelWaveOpticsRevisionAndConservation();
 }

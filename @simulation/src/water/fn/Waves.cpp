@@ -1,4 +1,4 @@
-// Cohesive wave spectrum, phase transport, impulses and point evaluation (450 lines).
+// Cohesive wave spectrum, phase transport, impulses and point evaluation (457 lines).
 #include "water/fn/Waves.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -191,9 +191,9 @@ WaveField computeWaveField(
     const double localDepth = std::max(0.5, forcing.localBedDepth);
 
     // Wavelength scale from peak period Tp via deep-water L_p = g * Tp^2 / (2*pi).
-    const double lpSwell = std::clamp((Gravity * forcing.swellPeriod * forcing.swellPeriod) / TwoPi, 32.0, 220.0);
+    const double lpSwell = std::clamp((Gravity * forcing.swellPeriod * forcing.swellPeriod) / TwoPi, 36.0, 240.0);
     const double lpWind = std::clamp((Gravity * tpWind * tpWind) / TwoPi, 6.0, 140.0);
-    constexpr std::array<double, 2> kSwellLenMul = {0.62, 0.25};
+    constexpr std::array<double, 2> kSwellLenMul = {0.82, 0.36};
     constexpr std::array<double, 2> kSwellWeight = {0.62, 0.38};
     constexpr std::array<double, 2> kSwellSpread = {-0.14, 0.19};
     constexpr std::array<double, 4> kWindLenMul  = {0.72, 0.46, 0.28, 0.16};
@@ -206,7 +206,7 @@ WaveField computeWaveField(
         const double ang = isSwell ? swellAngle + kSwellSpread[i] : windAngle + kWindSpread[i - SwellBands];
         const double dirX = exact::cos(ang), dirZ = exact::sin(ang);
         const double deepWavelength = isSwell
-            ? std::clamp(lpSwell * kSwellLenMul[i], 22.0, 140.0)
+            ? std::clamp(lpSwell * kSwellLenMul[i], 28.0, 185.0)
             : std::clamp(lpWind * kWindLenMul[i - SwellBands], 3.8, 72.0);
         const double baseAmp = (isSwell ? hsSwell * std::sqrt(kSwellWeight[i])
             : hsWindScaled * std::sqrt(kWindWeight[i - SwellBands])) / WaveHeightPerAmplitude;

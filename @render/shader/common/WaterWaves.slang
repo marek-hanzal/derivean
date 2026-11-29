@@ -1,4 +1,4 @@
-// Cohesive surface waves, current advection, rain, foam, and caustics (324 lines).
+// Cohesive surface waves, current advection, rain, foam, and caustics (382 lines).
 module WaterWaves;
 
 import Common;
@@ -34,6 +34,7 @@ public struct WaveUniforms {
     public WaveImpulseGpu impulses[8];
     public float4 tsunamiOrigin;
     public TsunamiGpu tsunamis[8];
+    public float4 voxelWaveBox; // xy = active voxel-wave minXZ (world m), z = 1/span (1/m), w = active [0/1]
 };
 
 // Manual bilinear sampling keeps the field filterable on devices without float32 texture filtering.
@@ -132,6 +133,9 @@ public SurfaceWave sampleTsunamiSurface(float2 xz, WaveUniforms waves, float dep
 }
 
 public float waveDistanceFade(float range) { return 1.0 - smoothstep(175.0, 400.0, range); }
+// Fade 3D ocean vertex displacement before coarse greedy-merged far-cube LOD rings (levels 4+)
+// so T-junctions never crack open, while fragment wave normals & crests carry out to 14 km.
+public float oceanVertexFade(float range) { return 1.0 - smoothstep(180.0, 380.0, range); }
 
 float waterWaveFilter(float foot, float k) {
     return 1.0 - smoothstep(0.16, 0.5, foot * k / TWO_PI);
@@ -182,12 +186,12 @@ public SurfaceWave sampleSurfaceWave(float2 xz, WaveUniforms waves, float depth,
             float2 phase = waves.comps[i].speedPhase.xy;
             float theta = band.w * (dot(band.xy, xz) - phase.x * t) + phase.y;
             float amp = band.z * depthDamp;
-            float eta = amp * sin(theta);
             float aa = waterWaveFilter(foot, band.w);
+            float eta = amp * sin(theta) * aa;
             result.height += eta;
             result.slope += band.xy * (band.w * amp * cos(theta) * aa);
-            bound += amp;
-            crest += max(0.0, eta) * band.w * aa;
+            bound += amp * aa;
+            crest += max(0.0, eta) * band.w;
         }
     }
 
@@ -199,7 +203,9 @@ public SurfaceWave sampleSurfaceWave(float2 xz, WaveUniforms waves, float depth,
         float swash = (1.0 - smoothstep(0.23, 1.6, depth)) * smoothstep(0.02, 0.13, depth);
         float risingCrest = smoothstep(0.02, 0.33, result.height / max(0.44 * depth, 0.02));
         float shore = swash * risingCrest * smoothstep(0.06, 0.40, waves.stats.x);
-        float whitecap = smoothstep(0.13, 0.32, crest * scale) * smoothstep(6.0, 15.0, waves.meta.z);
+        float windCap = smoothstep(0.09, 0.25, crest * scale) * smoothstep(2.8, 11.0, waves.meta.z);
+        float swellCap = smoothstep(0.11, 0.28, crest * scale) * smoothstep(0.85, 2.5, waves.stats.x) * 0.58;
+        float whitecap = max(windCap, swellCap);
         result.foam = max(shore, whitecap);
     }
     result.height += tsunami.height;
@@ -257,13 +263,24 @@ float2 currentRippleSlope(float2 p, float foot, float scale) {
 }
 
 public float2 waterDetailSlope(float2 xz, float2 velocity, float t, float wind, float2 windDir,
-                              float foot, float depth, float inlandFetch, bool ocean) {
+                              float foot, float depth, float inlandFetch, bool ocean, float seaHeight) {
     float2 across = float2(-windDir.y, windDir.x);
     float exposedLake = smoothstep(24.0, 144.0, inlandFetch) * smoothstep(0.2, 1.3, depth);
-    float breeze = lerp(0.060 + 0.10 * exposedLake, 0.19, float(ocean)) * sqrt(saturate(wind / 10.0));
+    float breeze = lerp(0.060 + 0.10 * exposedLake, 0.22, float(ocean)) * sqrt(saturate((wind + (ocean ? 1.2 : 0.0)) / 10.0));
     float2 slope = rippleSlope(xz, windDir, t, foot, breeze, 3.5, 1.65)
                  + rippleSlope(xz, normalize(windDir + across * 0.65), t, foot, breeze * 0.70, 5.3, 1.30)
                  + rippleSlope(xz, normalize(windDir - across * 1.05), t, foot, breeze * 0.48, 10.6, 0.96);
+    if (ocean) {
+        // Mesoscale & basin-scale ocean swell bands (lambda ~12, 30, 74, 150 m) with realistic cross-swell
+        // directional spread survive large pixel footprints from mountain overlooks without corduroy banding.
+        float oceanDrive = saturate(seaHeight / 2.0 + wind / 16.0) * smoothstep(0.25, 2.5, depth);
+        if (oceanDrive > 0.01) {
+            slope += rippleSlope(xz, normalize(windDir + across * 0.36), t, foot, 0.20 * oceanDrive, 0.52, 4.35)
+                   + rippleSlope(xz, normalize(windDir - across * 0.54), t, foot, 0.17 * oceanDrive, 0.21, 6.85)
+                   + rippleSlope(xz, normalize(windDir + across * 0.18), t, foot, 0.14 * oceanDrive, 0.085, 10.7)
+                   + rippleSlope(xz, normalize(windDir - across * 0.42), t, foot, 0.10 * oceanDrive, 0.042, 15.2);
+        }
+    }
     // Longer waves on exposed lake surfaces retain structure at a larger footprint.
     float lakeSwell = breeze * exposedLake;
     if (lakeSwell > 0.001) {

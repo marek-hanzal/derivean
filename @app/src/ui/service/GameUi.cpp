@@ -1,4 +1,4 @@
-// Cohesive RmlUi HUD, compact Esc world menu with text inputs, F3 perf overlay, Field Inspector (I), and 3D globe controller (~748 lines).
+// Cohesive RmlUi HUD, compact Esc world menu with text inputs, F3 perf overlay, Field Inspector (I), and 3D globe controller (753 lines).
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -708,20 +708,21 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         if (input.showPerf) {
             const double sunDeg = std::asin(std::clamp(frame->sun[1], -1.0, 1.0)) * kRadToDeg;
             const double moonDeg = std::asin(std::clamp(frame->moon[1], -1.0, 1.0)) * kRadToDeg;
-            char pbuf[640];
+            char pbuf[720];
             std::snprintf(pbuf, sizeof(pbuf),
                           "FPS: %.0f (%.2f ms)<br/>"
-                          "Engine tick: %.2f ms<br/>"
+                          "Engine tick: %.2f ms (Wave: %.2f / %.2f ms)<br/>"
                           "GPU driver: %s<br/>"
-                          "Terrain faces: %llu | Water: %llu<br/>"
+                          "Terrain faces: %llu | Water: %llu (fill %.2fx)<br/>"
                           "Draws: %u | Exp: %.2f | SkyL: %.3f<br/>"
                           "Sun: %+.1f° | Moon: %+.1f° (%.0f%%)<br/>"
                           "Audio: %s (%zu clips, %u voices, %u thunder)<br/>"
                           "Pending chunks: %zu | cubes: %zu<br/>"
                           "Volcanic flow samples: %zu%s",
-                          fps, frameMs, frame->nativeMs, diag.gpuDriver,
+                          fps, frameMs, frame->nativeMs, frame->waveStepMs, frame->waveMeshMs, diag.gpuDriver,
                           static_cast<unsigned long long>(diag.terrainFaces),
                           static_cast<unsigned long long>(diag.waterFaces),
+                          diag.batchFillRatio,
                           diag.drawCalls, diag.exposure, diag.skyLuminance,
                           sunDeg, moonDeg, frame->celestial.moonIllumination * 100.0,
                           audio.muted ? "MUTED" : (audio.deviceOpen ? "LIVE" : "SILENT"),

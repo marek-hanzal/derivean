@@ -90,8 +90,9 @@ WaveForcing computeWaveForcing(
         // A single incoming direction cannot represent equally opposed sectors.
         // Fade that coherent carrier through cancellation before its heading reverses.
         const double coherence = std::clamp((resultant / energy - 0.06) / 0.14, 0.0, 1.0);
-        f.swellHeight = 1.45 * exposure * coherence * coherence * (3.0 - 2.0 * coherence);
-        f.swellPeriod = 7.5 + 1.7 * exposure;
+        // Ardhuin et al. (2009) open-ocean fair-weather swell median (~1.8–2.1 m, 8–11 s period).
+        f.swellHeight = 2.05 * exposure * coherence * coherence * (3.0 - 2.0 * coherence);
+        f.swellPeriod = 8.2 + 2.4 * exposure;
         const Vec3 axis = resultant > 1e-8 ? incoming * (1.0 / resultant) : geographic.first;
         f.swellDirX = dot(axis, anchor.east);
         f.swellDirZ = dot(axis, anchor.south);

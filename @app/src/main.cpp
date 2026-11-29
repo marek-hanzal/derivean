@@ -1,4 +1,4 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (~535 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (550 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "runtime/fn/FrameBench.hpp"
@@ -435,6 +435,16 @@ int main(int argc, char** argv) {
                 if (startEyeOffsetM != 0.0) {
                     camIn.worldEye[1] += startEyeOffsetM;
                     step->frame->eye[1] += startEyeOffsetM;
+                    if (step->frame->waterDepth) {
+                        const float d = *step->frame->waterDepth - float(startEyeOffsetM);
+                        if (d > 0.0f) *step->frame->waterDepth = d;
+                        else step->frame->waterDepth.reset();
+                    }
+                    if (step->frame->eyeWaterDepth) {
+                        const float d = *step->frame->eyeWaterDepth - float(startEyeOffsetM);
+                        if (d > 0.0f) *step->frame->eyeWaterDepth = d;
+                        else step->frame->eyeWaterDepth.reset();
+                    }
                 }
                 camIn.yaw = input.yaw;
                 camIn.pitch = input.pitch;
