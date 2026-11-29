@@ -270,7 +270,7 @@ float4 fsMain(FSIn i) : SV_Target0 {
             float2 suv = (i.worldPos.xz - uShadow.shoreGrid.xy) * uShadow.shoreGrid.z;
             float sEdge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
             if (sEdge > 0.0) {
-                // Sample coastal slope & bathymetry from layer 0 of the 64x64x2 waterFlowTex (nearestClamp manual bilinear).
+                // Sample coastal slope & bathymetry from layer 0 of waterFlowTex (nearestClamp manual bilinear).
                 float2 gc = clamp(suv * 64.0 - 0.5, float2(0.0), float2(62.999));
                 float2 i0 = floor(gc);
                 float2 f = gc - i0;

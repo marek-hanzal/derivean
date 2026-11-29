@@ -137,7 +137,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
     }
 
     // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write ON for Snell/underwater occlusion).
-    SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 2});
+    SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 1, 0, 1, 2});
     SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 0, 0, 4});
     if (!wVs || !wFs) {
         if (wVs) SDL_ReleaseGPUShader(dev, wVs);
@@ -298,7 +298,7 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
                     yCube - anchor[1],
                     fc.at.z * derivean::CubeSide - anchor[2],
                 };
-                packEngineFaces(sheet.faces, fc.level, relHome, rise, packedWater);
+                packEngineFaces(sheet.faces, fc.level, relHome, rise, packedWater, sheet.openOcean);
             }
             wb.setPackedChunk(fc.id, packedWater);
         } else {
@@ -596,6 +596,7 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         {waterFlowTex, gpu.nearestClamp()},
     };
     SDL_BindGPUFragmentSamplers(pass, 0, wTex, 9);
+    SDL_BindGPUVertexSamplers(pass, 0, &wTex[8], 1);
 
     // 1. Per-chunk sub-voxel flowing water meshes (edge = VoxelSize / WaterUnits = 1/2048 m, no LOD clip).
     constexpr float kWaterUnitEdge = float(derivean::VoxelSize) / float(derivean::WaterUnits);

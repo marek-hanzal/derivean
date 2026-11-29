@@ -4,7 +4,7 @@
 | --- | --- |
 | [`@simulation`](../@simulation) | The natural world as a pure function of seed, age, and place, and the definition of every material |
 | [`@engine`](../@engine) | Authoritative playable world: voxels streamed from the simulation, player edits, material behavior, structural failure, Jolt collision, far terrain, and frame projections |
-| [`@render`](../@render) | Pure C++20 `SDL_GPU` + `Slang` hardware renderer: packed 4-word terrain & 4-cascade curved shadows, sky dome & 9,096 BSC5 stars & 8K Milky Way, 3D volumetric clouds, valley fog & rainbows, Gerstner ocean waves, human-eye solar glare + AgX, and 3D orbital globe |
+| [`@render`](../@render) | Pure C++20 `SDL_GPU` + `Slang` hardware renderer: packed 4-word terrain & 4-cascade curved shadows, sky dome & 9,096 BSC5 stars & 8K Milky Way, 3D volumetric clouds, valley fog & rainbows, directional ocean waves, human-eye solar glare + AgX, and 3D orbital globe |
 | [`@audio`](../@audio) | Pure C++20 physical & procedural audio engine (`SDL3` audio + `libopusfile`): 21 embedded CC0 48 kHz Opus natural recordings, lock-free real-time mixer, dual-playhead ambient beds, procedural wind/dust/tornado synthesis, ISO 9613-1 air absorption, speed-of-sound thunder propagation, and underwater low-pass filtering |
 | [`@app`](../@app) | Pure C++20 `SDL3` + `RmlUi` desktop game shell: HiDPI window, input & polar parallel transport, Gregorian clock formatting, embedded HUD/menu overlay, and single-binary packaging |
 
@@ -60,9 +60,13 @@ The simulation owns the weather. The [game loop](../@engine/src/game/fn/Game.cpp
 
 When loaded terrain blocks projected voxel water and connected cells have insufficient room, the engine preserves its units and position in the ECEF stash for a later reanchor. Debris impacts use the exposed voxel-water surface shared with meshing and estimate contact between physics poses. The engine samples the spherical water surface through the same footing query used for the player.
 
-[The current grid](../@simulation/src/water/fn/WaterFlow.cpp) has local wet-component identifiers. Interpolation and vortex transport respect wet connections and water medium. Fine voxel barriers also gate [coastal swash](../@engine/src/water/fn/CoastalWaves.cpp). Swash enters voxel accounting as an ocean boundary inflow only after an open path reaches an ocean column outside the loaded terrain. A traversable path that cannot be confirmed within the search bounds is deferred.
+[The current grid](../@simulation/src/water/fn/WaterFlow.cpp) has local wet-component identifiers. Physical current interpolation respects wet connections and water medium. Grid curl measures rotation already present in those velocities. Fine voxel barriers also gate [coastal swash](../@engine/src/water/fn/CoastalWaves.cpp). Swash enters voxel accounting as an ocean boundary inflow only after an open path reaches an ocean column outside the loaded terrain. A traversable path that cannot be confirmed within the search bounds is deferred.
 
-Terrain samples are cached over short moves. Tide and the derived local grid refresh immediately after anchor changes, explicit calendar jumps and material changes in tidal height. The six shared wave carriers use an offshore reference. Depth-limited wave breaking and the local current and vortex query use the depth and wet body at the sample point. A spatial wave phase or a resolved swell transport model would need its own state.
+Terrain samples are cached over short moves. Tide and the derived local grid refresh immediately after anchor changes, explicit calendar jumps and material changes in tidal height.
+
+The connected marine sheet carries an explicit flag for tide and swell. The [wave sampler](../@simulation/src/water/fn/Waves.cpp) and [surface shader](../@render/shader/common/WaterWaves.slang) use six linear directional carriers, a combined depth cap and radial event packets. Dispersion uses the forcing probe near the player and the shader holds depth locally constant when computing carrier slopes. The mesh uses the 8 m bathymetry near the camera and fades carrier displacement with distance. Inland event packets use nearby sampled inland depth and are drawn within the extent of that depth grid. The engine samples detailed terrain for physical water contact. Screen depth determines optical thickness, and a fixed-depth projection approximates the refraction perturbation of the bed image.
+
+Wind drives small visible ripples on inland sheets. River textures use an interpolated copy of the local current and rapids use the open-channel Froude number after the bank constraint. The two periodic advection samples limit distortion by capping the visual speed at 3 m/s and crossfading over four seconds. This is a local pattern lifetime, independent of physical transport. Offshore foam uses crest and wind strength. Shore foam uses a shallow crest as a proxy for breaking. Reflected sun and moon lobes share the surface's Fresnel reflection budget with the sky dome.
 
 ## Far terrain
 
@@ -74,7 +78,7 @@ Beyond the voxels the world is shown [at coarser cube sizes](../@engine/src/hori
 
 [Each level](../@engine/src/horizon/type/FarCubes.hpp) is a square of columns of chunks that follows the eye, 128 cubes to each side by default, which keeps a cube a few pixels wide wherever its level is drawn; the coarsest reaches 260 km. A level is whole inside its box, also under the finer levels. The frame carries the box of every level, centred on the eye and nested, and the renderer draws a level inside its box and outside the next finer one. A box shrinks while chunks are missing, so a level that is not built yet or cannot keep up with a fast eye leaves the coarser one showing, never a hole. Levels too fine for the eye's height or speed rest. Coarse levels are built first, and a chunk is swapped for a better build of itself when finer tiles under it finish.
 
-[Standing water](../@engine/src/horizon/type/StandingWater.hpp) is one level per water body, sent as top faces over the wet columns. A column under water ends below the level and the dry column beside it at or above it, so rounding to whole cubes neither floods land nor lifts a lake bed out of its lake.
+[Standing water](../@engine/src/horizon/type/CubeChunk.hpp) is one level per water body, sent as top faces over the wet columns. A column under water ends below the level and the dry column beside it at or above it, so rounding to whole cubes neither floods land nor lifts a lake bed out of its lake.
 
 Nothing measured from the world's origin crosses the bridge in single precision: particles are measured from an origin sent with them, faces from their chunk.
 

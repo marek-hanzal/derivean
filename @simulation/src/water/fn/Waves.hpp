@@ -23,7 +23,7 @@ TideEstimate computeTideEstimate(
 
 // Computes the authoritative astronomical tide (Moon + Sun degree-2/3 potential with IERS Love
 // factor, coastal shelf amplification, and wet-ocean-mask mean `eqTideMean` subtracted to conserve
-// global ocean volume), spring-neap lunar phase factor, and 6 directional Gerstner wave components
+// global ocean volume), spring-neap lunar phase factor, and six linear directional wave components
 // (2 distant-storm ocean swell bands + 4 fetch-limited JONSWAP wind-sea bands) on the positive group
 // velocity branch of finite-depth dispersion with current.
 WaveField computeWaveField(
@@ -40,7 +40,7 @@ WaveField computeWaveField(
     double eqTideMean = 0.0,
     const WaveForcing& forcing = {});
 
-// Preserve each carrier and envelope at one physical point, expressed in the previous and next
+// Preserve each carrier phase at one physical point, expressed in the previous and next
 // ENU frames. The previous spectrum advances to next.time before the new parameters take effect.
 void rebaseWaveField(WaveField& next, const WaveField& previous,
                      double previousX, double previousZ, double nextX, double nextZ);
@@ -52,9 +52,10 @@ WaveImpulse makeWaveImpulse(Vec3 origin, double startTime, double energyJoules, 
 // Retires radial impulses whose wavefront has decayed below 2 mm amplitude everywhere.
 void pruneWaveImpulses(std::vector<WaveImpulse>& impulses, double waveTime);
 
-// Evaluates the authoritative 3D wave displacement, normal, surface orbital velocity, and breaking
+// Evaluates the authoritative wave height, normal, surface orbital velocity, and breaking
 // intensity at local ENU coordinates (x, z) over water depth `bedDepth` (m). Set `isOcean = false`
 // for inland lakes (omits tide and ocean swell, scales wind fetch, and keeps local impulses).
+// Zero lake fetch leaves only explicit surface disturbances.
 WaveSample sampleWaveField(
     const WaveField& field,
     double x,

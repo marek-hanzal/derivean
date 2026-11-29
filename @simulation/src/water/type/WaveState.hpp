@@ -26,17 +26,14 @@ enum class WaterVortexKind : uint8_t {
     Maelstrom = 2,     // High-circulation tidal-strait / opposing-current funnel maelstrom
 };
 
-// One coherent directional Gerstner gravity-wave train obeying finite-depth dispersion + wave-current Doppler.
+// One directional linear gravity-wave carrier obeying finite-depth dispersion + wave-current Doppler.
 struct WaveComponent {
     double dirX{1.0};
     double dirZ{0.0};
     double amplitude{0.0};   // m
     double wavelength{12.0}; // m
     double speed{4.3};       // m/s phase speed
-    double steepness{0.35};  // Gerstner Q in [0..1]
     double phase{0.0};       // additive carrier phase in rad at the current ENU origin
-    double groupOffsetX{};   // additive offsets in the procedural envelope's noise coordinates
-    double groupOffsetZ{};
     double intrinsicOmega{}; // rad/s in moving water (0 for unlabeled manual carriers)
 };
 
@@ -54,7 +51,7 @@ struct WaveImpulse {
 
 enum class WaterMedium : uint8_t { Any, Marine, Fresh };
 
-// Smooth circular vortex extracted from Okubo-Weiss shear and tidal vorticity.
+// Explicit circular vortex with a prescribed core radius and depression.
 struct WaterVortex {
     double x{};               // local ENU east m
     double z{};               // local ENU south m
@@ -89,7 +86,7 @@ struct WaterChemistry {
     double waterDepth{30.0};      // m local seabed depth (shallow shelf stirring vs deep pelagic)
 };
 
-// Authoritative local 64x64 coastal bathymetry, Ekman/tidal/Manning flow, estuarine plume, and Okubo-Weiss vortices.
+// Authoritative local 64x64 coastal bathymetry, Ekman/tidal/Manning flow, estuarine plume, and diagnostic curl.
 struct WaterFlowGrid {
     int size{0};
     double cell{8.0};             // m per grid cell (64 * 8 = 512 m span)
@@ -107,7 +104,7 @@ struct WaterFlowGrid {
     std::vector<float> velZ;           // m/s total surface water current south
     std::vector<float> vorticity;      // 1/s discrete curl zeta = dUz/dx - dUx/dz
     std::vector<float> rapids;         // 0..1 Froude supercritical rapids & shear turbulence
-    std::vector<WaterVortex> vortices; // emergent coherent eddies & maelstroms (Okubo-Weiss W < 0)
+    std::vector<WaterVortex> vortices; // explicit vortices supplied separately from the resolved current
 };
 
 // Point query of local shore bathymetry, currents, estuarine plume, and vortex swirl/depression.
@@ -122,7 +119,7 @@ struct WaterFlowSample {
     double velX{0.0};             // m/s total horizontal current (ambient + vortex swirl)
     double velZ{0.0};
     double downPull{0.0};         // m/s downward suction inside vortex funnel core
-    double funnelDrop{0.0};       // m free-surface depression (> 0) from Burgers-Rankine vortices
+    double funnelDrop{0.0};       // m free-surface depression (> 0) from explicit vortex cores
     double vorticity{0.0};
     double rapids{0.0};
     bool valid{false};
@@ -163,8 +160,6 @@ struct WaveField {
 // Point evaluation of the authoritative wave surface at (x, z) over local water depth `bedDepth`.
 struct WaveSample {
     double height{};     // m surface elevation relative to base water level (includes tide & vortex funnel)
-    double dispX{};      // m Gerstner horizontal crest displacement east
-    double dispZ{};      // m Gerstner horizontal crest displacement south
     double normalX{};    // unit surface normal
     double normalY{1.0};
     double normalZ{};

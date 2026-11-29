@@ -99,3 +99,6 @@ public UnpackedFace unpackFace(uint4 f, uint cornerIdx) {
 public uint faceMaterial(uint2 zw) { return (zw.x >> 16u) & 255u; }
 public uint faceOcclusion(uint2 zw) { return (zw.x >> 24u) & 255u; }
 public uint faceLevel(uint2 zw) { return (zw.y >> 3u) & 15u; }
+
+// Bit 16 is set only on the connected marine sheet (PackFaces.cpp).
+public bool faceOpenOcean(uint2 faceZW) { return (faceZW.y & (1u << 16u)) != 0u; }
