@@ -35,6 +35,18 @@ Schlick, C. (1994). An inexpensive BRDF model for physically-based rendering. *C
 - **Model:** a mirror of the sky at grazing angles, clear when looked into.
 - **Used in:** `@game/src/water/fn/sheetSurface.ts:36` (cited by name only).
 
+### Pharr, Jakob and Humphreys 2023 — reflection and transmission at a dielectric interface
+
+Pharr, M., Jakob, W., Humphreys, G. (2023). *Physically Based Rendering: From Theory to Implementation*, 4th ed., §9.3. MIT Press. [Specular Reflection and Transmission](https://www.pbr-book.org/4ed/Reflection_Models/Specular_Reflection_and_Transmission).
+- **Model:** the unpolarized Fresnel reflectance and Snell's law for the view ray entering the water.
+- **Used in:** `@render/shader/water/Water.frag.slang`.
+
+### Vlachos 2010 — dual-phase flow maps
+
+Vlachos, A. (2010). Water Flow in Portal 2. *Advances in Real-Time Rendering in 3D Graphics and Games*, SIGGRAPH. [Course and slides](https://advances.realtimerendering.com/s2010/index.html).
+- **Model:** two phase-offset samples move detail with the current. DeRivean uses a cosine crossfade which reaches zero weight at each sample's period boundary.
+- **Used in:** `@render/shader/common/WaterWaves.slang`.
+
 ### Pope and Fry 1997: pure-water spectral absorption
 Pope, R. M., Fry, E. S. (1997). Absorption spectrum (380–700 nm) of pure water. II. Integrating cavity measurements. *Applied Optics* 36(33), 8710–8723. doi:10.1364/AO.36.008710
 - **Model:** red/green/blue water extinction coefficients (`0.42`, `0.068`, `0.019 m⁻¹`) for underwater depth-color absorption and clarity.
@@ -112,12 +124,14 @@ Spencer, G., Shirley, P., Zimmerman, K., Greenberg, D. P. (1995). Physically-bas
 - **Model:** ocular veiling luminance and fine radial ciliary corona gated by 9-tap Gaussian Vogel-disk MSAA depth-buffer solar disc visibility and paired with asymmetric physiological iris exposure adaptation.
 - **Used in:** `@game/src/sky/fn/solarGlare.ts`, `@game/src/clouds/service/CloudPass.ts`, `@game/src/sky/service/Daylight.ts`, `@game/src/scene/service/CubeScene.ts`.
 
-### Gerstner 1802, Pierson & Moskowitz 1964, Cox & Munk 1954, Bruneton et al. 2010, Green 1837 & McCowan 1894: ocean and lake waves
+### Gerstner 1802, Pierson & Moskowitz 1964, Cox & Munk 1954, Bruneton et al. 2010, Green 1837 & McCowan 1894: legacy ocean and lake rendering
 Gerstner, F. J. (1802). *Theorie der Wellen*. Abhandlungen der Königlichen Böhmischen Gesellschaft der Wissenschaften.
 Pierson, W. J., Moskowitz, L. (1964). A proposed spectral form for fully developed wind seas based on the similarity theory of S. A. Kitaigorodskii. *Journal of Geophysical Research* 69(24), 5181–5190.
 Bruneton, E., Neyret, F., Holzschuch, N. (2010). Real-time Realistic Ocean Lighting using Seamless Transitions from Geometry to BRDF. *Computer Graphics Forum (Eurographics)* 29(2), 487–496.
 - **Model:** 6-train directional Gerstner trochoidal wave spectrum driven by S2 local wind, lunar spring-neap tides (`Tide.cpp`), and inverse-barometer storm surge; depth-limited shoaling/breaking (Green's law & McCowan $H/d \le 0.78$); radial dispersive impulses for splashes/landslides/earthquakes/volcanoes; coastal voxel swash with porous infiltration & aerodynamic evaporation; concentric raindrop impact ripples; anisotropic pixel-footprint Nyquist normal filtering & Cox–Munk microfacet roughness transition; per-pixel 3D near-plane waterline meniscus + underwater volumetric optics; and universal cellular Voronoi aerated whitewater foam across oceans, lakes, rivers, and vertical cascades.
-- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@engine/src/water/fn/CoastalWaves.cpp`, `@game/src/water/fn/waveSurface.ts`, `@game/src/water/service/WaveField.ts`, `@game/src/water/fn/waterFoam.ts`, `@game/src/water/fn/sheetSurface.ts`, `@game/src/water/fn/voxelWaterSurface.ts`, `@game/src/water/fn/underwater.ts`.
+- **Used in:** `@game/src/water/fn/waveSurface.ts`, `@game/src/water/service/WaveField.ts`, `@game/src/water/fn/waterFoam.ts`, `@game/src/water/fn/sheetSurface.ts`, `@game/src/water/fn/voxelWaterSurface.ts`, `@game/src/water/fn/underwater.ts`.
+
+Bruneton et al.'s transition from resolved geometry to unresolved roughness also informs the current water shader. A pixel-footprint filter fades slopes and a scalar broadens the sun and moon reflection lobe in `@render/shader/common/WaterWaves.slang`.
 
 ### Wrenninge 2013, Schneider 2015 & Hillaire 2016: physically-based volumetric clouds
 Wrenninge, M. (2013). *Art-Directable Volumetric Cloud Lighting (Oz: The Great and Powerful)*. Sony Pictures Imageworks / SIGGRAPH Course.

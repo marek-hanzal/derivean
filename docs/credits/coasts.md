@@ -4,6 +4,13 @@ Part of [Credits](../credits.md); the entry format is explained there.
 
 ## Waves
 
+### Airy 1845 — linear gravity waves
+
+Airy, G. B. (1845). Tides and Waves. *Encyclopaedia Metropolitana*, vol. 5. [Whipple Library, University of Cambridge](https://www.whipplelib.hps.cam.ac.uk/special/exhibitions-and-displays/george-darwin/tides-and-waves).
+- **Model:** a sum of linear directional height carriers and their analytic slopes. The horizontal orbital velocity at the surface is `σ coth(kh) η` at the depth used for dispersion. Carrier amplitudes sum in variance with `H_s = 4√Σ(A²/2)`.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@render/shader/common/WaterWaves.slang`.
+- **Checked by:** `@simulation/test/Waves.cpp`.
+
 ### Sverdrup and Munk 1947; Bretschneider 1952: deep-water wave growth
 Sverdrup, H. U., Munk, W. H. (1947). *Wind, Sea, and Swell: Theory of Relations for Forecasting*. U.S. Navy Hydrographic Office, H.O. Pub. 601. doi:10.5962/bhl.title.38751
 
@@ -51,12 +58,11 @@ Electric Power Research Institute (2011). *Mapping and Assessment of the United 
 - **Model:** spectral significant wave height `H_m0 = 4√m_0` and irregular-wave energy density `ρg m_0`.
 - **Used in:** `@simulation/src/water/fn/Waves.cpp`.
 
-### Battjes 1974; Holthuijsen 2007: Iribarren surf-similarity parameter
+### Battjes 1974; Holthuijsen 2007: legacy surf-similarity visualization
 Battjes, J. A. (1974). Surf similarity. *Proceedings of the 14th International Conference on Coastal Engineering*, ASCE, 466–480. doi:10.9753/icce.v14.26
 
 Holthuijsen, L. H. (2007). *Waves in Oceanic and Coastal Waters*. Cambridge University Press, Cambridge. ISBN 978-0-521-86028-4.
 - **Model:** surf-similarity number `ξ₀ = tanβ / √(H₀/L₀)` separating gentle multi-bar spilling beaches (`ξ₀ < 0.5`) from steep plunging/surging cliff shorelines (`ξ₀ ≥ 0.5`), combined with Snell's Law shoreward wave refraction.
-- **Used in:** `@render/shader/common/WaterWaves.slang`.
 
 ### Sallenger 2000: overwash
 Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal of Coastal Research* 16(3), 890–895. https://pubs.usgs.gov/publication/70022487
@@ -66,7 +72,7 @@ Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal o
 ### Battjes and Janssen 1978: depth-limited wave breaking
 Battjes, J. A., Janssen, J. P. F. M. (1978). Energy loss and set-up due to breaking of random waves. *Proceedings of the 16th International Conference on Coastal Engineering*, ASCE, 569–587. https://repository.tudelft.nl/record/uuid%3A2fba43fe-f8bd-42ac-85ee-848312d2e27e
 - **Model:** engineering cap on the combined live wave height in shallow water, based on the breaker index `H_max = γd`. The numerical sampler uses this depth-limited approximation to breaking.
-- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@render/src/water/fn/WaveHeight.cpp`, `@render/shader/common/WaterWaves.slang` (DREV-019).
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@render/shader/common/WaterWaves.slang` (DREV-019).
 
 ## Cliffs, beaches and banks
 
@@ -194,12 +200,11 @@ Geyer, W. R., MacCready, P. (2014). The estuarine circulation. *Annual Review of
 - **Model:** multi-pass advective freshwater & suspended-sediment plume mixing across river mouths, shifting per-pixel Beer-Lambert absorption and scatter from clear ocean to mineral-rich outflow.
 - **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@render/shader/water/Water.frag.slang`.
 
-### Okubo 1970; Weiss 1991: coherent eddy identification
+### Okubo 1970; Weiss 1991: legacy coherent eddy detection
 Okubo, A. (1970). Horizontal dispersion of floatable particles in the vicinity of velocity singularities such as convergences. *Deep-Sea Research* 17(3), 445–454. doi:10.1016/0011-7471(70)90059-8
 
 Weiss, J. (1991). The dynamics of enstrophy transfer in two-dimensional hydrodynamics. *Physica D: Nonlinear Phenomena* 48(2–3), 273–294. doi:10.1016/0167-2789(91)90088-Q
-- **Model:** Okubo-Weiss parameter `W = s_n² + s_s² − ζ² < 0` detecting rotation-dominated coherent eddies (`RiverEddy`, `HeadlandWake`, `Maelstrom`) from discrete current vorticity `ζ = ∂U_z/∂x − ∂U_x/∂z`.
-- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+- **Model:** previous eddy classification from current vorticity and strain. The live grid retains its curl as a diagnostic.
 
 ### Rankine 1858; Oseen 1912; Lamb 1932; Burgers 1948: legacy shader vortex profile
 Rankine, W. J. M. (1858). *A Manual of Applied Mechanics*. Richard Griffin and Co., London.
@@ -209,8 +214,7 @@ Oseen, C. W. (1912). Über die Wirbelbewegung in einer reibenden Flüssigkeit. *
 Lamb, H. (1932). *Hydrodynamics*, 6th ed. Cambridge University Press, Cambridge.
 
 Burgers, J. M. (1948). A mathematical model illustrating the theory of turbulence. *Advances in Applied Mechanics* 1, 171–199. doi:10.1016/S0065-2156(08)70100-5
-- **Model:** legacy spiral flow and funnel terms used in the water shader.
-- **Used in:** `@render/shader/common/WaterWaves.slang`.
+- **Model:** previous analytic spiral flow and funnel shading.
 
 ### Vatistas, Kozel and Mih 1991: smooth algebraic vortex core
 

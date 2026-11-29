@@ -231,7 +231,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
         }
     }
     if (anyWet && !result.chunks.empty()) {
-        WaterSheet sheet{sea, {}};
+        WaterSheet sheet{sea, {}, true};
         if (key.level <= 3) {
             const int step = key.level <= 1 ? 1 : (key.level == 2 ? 2 : 4);
             for (int u = 0; u < CubeSide; u += step) {

@@ -99,17 +99,12 @@ struct alignas(16) PaletteUniforms {
 
 struct alignas(16) WaveCompGpu {
     glm::vec4 dirAmpK{};     // x = dirX, y = dirZ, z = amplitude m, w = k (2*pi/wavelength)
-    glm::vec4 spdSteepPh{};  // x = speed m/s, y = steepness Q, z = phase rad, w = unused
+    glm::vec4 speedPhase{};  // x = speed m/s, y = phase rad
 };
 
 struct alignas(16) WaveImpulseGpu {
     glm::vec4 origTimeAmp{}; // xy = originXZ (world), z = startTime s, w = amplitude m
     glm::vec4 wlSpdDamp{};   // x = wavelength m, y = speed m/s, z = damping 1/m, w = kind
-};
-
-struct alignas(16) WaterVortexGpu {
-    glm::vec4 posRadGamma{}; // xy = worldXZ m, z = coreRadius m, w = signed circulation Gamma (m^2/s)
-    glm::vec4 depSucKind{};  // x = funnelDepth m, y = inward suction m/s, z = kind (0/1/2), w = active
 };
 
 // Exact std140 mirror of `WaterWaves.WaveUniforms` (shared by Water.vert, Water.frag, and Underwater.frag).
@@ -121,11 +116,10 @@ struct alignas(16) WaveUniforms {
     glm::vec4 origin{};      // xyz = renderOrigin world m, w = eyeDepthCenter m (>0 underwater)
     glm::vec4 camFwdNear{};  // xyz = camera forward unit dir, w = nearPlane m
     glm::vec4 screenInv{};   // xy = 1/fullW, 1/fullH, z = fullW, w = fullH
-    glm::vec4 flowGrid{};    // xy = flow originXZ (world m), z = 1/span (1/m), w = vortexCount (0..8)
+    glm::vec4 flowGrid{};    // xy = flow originXZ (world m), z = 1/span (1/m)
     glm::vec4 flowMeta{};    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = unused
     std::array<WaveCompGpu, 6> comps{};
     std::array<WaveImpulseGpu, 8> impulses{};
-    std::array<WaterVortexGpu, 8> vortices{};
 };
 
 struct alignas(16) UnderwaterUniforms {

@@ -5,18 +5,20 @@ import WaterWaves;
 #ifdef DERIVEAN_DXIL
 [[vk::binding(0, 1)]] ConstantBuffer<CubeUniforms> uCube : register(b0, space1);
 [[vk::binding(1, 1)]] ConstantBuffer<WaveUniforms> uWave : register(b1, space1);
-[[vk::binding(0, 0)]] StructuredBuffer<uint4> bFaces : register(t0, space0);
+[[vk::binding(0, 0)]] Sampler2DArray waterFlowTex : register(t0, space0) : register(s0, space0);
+[[vk::binding(1, 0)]] StructuredBuffer<uint4> bFaces : register(t1, space0);
 #else
 [[vk::binding(0, 1)]] ConstantBuffer<CubeUniforms> uCube;
 [[vk::binding(1, 1)]] ConstantBuffer<WaveUniforms> uWave;
-[[vk::binding(0, 0)]] StructuredBuffer<uint4> bFaces;
+[[vk::binding(0, 0)]] Sampler2DArray waterFlowTex;
+[[vk::binding(1, 0)]] StructuredBuffer<uint4> bFaces;
 #endif
 
 struct VSOut {
     float4 pos        : SV_Position;
     float3 worldPos   : TEXCOORD0; // render-space displaced vertex position
     float3 geomNormal : TEXCOORD1; // axis-aligned geometric face normal (+Y for sheets, side for voxel water)
-    float2 baseYDrop  : TEXCOORD2; // x = world baseY (m), y = horizon drop (m)
+    float2 depthDrop  : TEXCOORD2; // x = signed bathymetry at the vertex, y = horizon drop
     nointerpolation uint2 faceZW : TEXCOORD3;
     float2 baseXZ     : TEXCOORD4; // undisplaced render-space XZ for seamless LOD ring clipping
 };
@@ -31,7 +33,7 @@ VSOut vsMain(uint vid : SV_VertexID) {
     VSOut o;
     o.worldPos = float3(0.0);
     o.geomNormal = f.normal;
-    o.baseYDrop = float2(0.0);
+    o.depthDrop = float2(0.0);
     o.faceZW = raw.zw;
     o.baseXZ = float2(0.0);
 
@@ -58,18 +60,22 @@ VSOut vsMain(uint vid : SV_VertexID) {
 
     float3 renderBase = uCube.anchorAndTime.xyz + f.corner * scale;
     float2 worldBaseXZ = renderBase.xz + uWave.origin.xz;
-    float worldBaseY = renderBase.y + uWave.origin.y;
     float vertRange = length(renderBase - uCube.eyeAndRadius.xyz);
 
     float3 displaced = renderBase;
-    if (f.normal.y > 0.5 && uCube.scaleAndClip.z > 0.5) {
-        float4 disp = evalWaveDisplace(worldBaseXZ, worldBaseY, vertRange, uWave);
-        displaced += disp.xyz;
+    float bedDepth = 0.0;
+    bool ocean = faceOpenOcean(raw.zw);
+    float fade = waveDistanceFade(vertRange);
+    if (ocean) displaced.y += uWave.meta.y;
+    if (fade > 0.0 && uCube.scaleAndClip.z > 0.5 && (ocean || uWave.stats.w > 0.5)) {
+        bedDepth = ocean ? sampleWaterBed(waterFlowTex, worldBaseXZ, uWave).x
+                         : sampleWaterCurrent(waterFlowTex, worldBaseXZ, uWave, false).w;
+        displaced.y += sampleSurfaceWave(worldBaseXZ, uWave, bedDepth, ocean, 0.0, fade).height;
     }
 
     float drop = horizonDrop(displaced, uCube.eyeAndRadius.xyz, uCube.eyeAndRadius.w);
     o.worldPos = displaced;
-    o.baseYDrop = float2(worldBaseY, drop);
+    o.depthDrop = float2(bedDepth, drop);
     o.baseXZ = renderBase.xz;
     o.pos = mul(uCube.viewProj, float4(displaced.x, displaced.y - drop, displaced.z, 1.0));
     return o;

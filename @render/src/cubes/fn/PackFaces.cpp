@@ -30,7 +30,7 @@ inline PackedFace makeFace(int axis, bool neg, int32_t plane, int32_t lowU, int3
 } // namespace
 
 void packEngineFaces(const derivean::FaceMesh& src, int level, std::array<int32_t, 3> homeCubes,
-                     uint8_t rise, std::vector<PackedFace>& out) {
+                     uint8_t rise, std::vector<PackedFace>& out, bool openOcean) {
     const size_t n = src.size() / derivean::FaceWords;
     out.reserve(out.size() + n);
     for (size_t i = 0; i < n; ++i) {
@@ -44,7 +44,9 @@ void packEngineFaces(const derivean::FaceMesh& src, int level, std::array<int32_
         const uint32_t sizeV = uint32_t(std::max<int16_t>(0, src[at + 6]));
         const uint32_t mat = uint32_t(src[at + 7]) & 255u;
         const uint32_t occ = uint32_t(src[at + 8]) & 255u;
-        out.push_back(makeFace(axis, neg, plane, lowU, lowV, sizeU, sizeV, mat, occ, level, rise));
+        PackedFace face = makeFace(axis, neg, plane, lowU, lowV, sizeU, sizeV, mat, occ, level, rise);
+        face.w3 |= uint32_t(openOcean) << 16; // CubeFace.slang faceOpenOcean
+        out.push_back(face);
     }
 }
 

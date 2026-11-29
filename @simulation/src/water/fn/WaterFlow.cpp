@@ -1,6 +1,6 @@
 // Cohesive local water projection: wet geometry and connectivity, tidal/Ekman/river currents,
-// estuarine plumes, coherent vortices, and their terrain-aware point queries (~630 lines).
-// Building and sampling share the same wet faces so current, plume and vortex respect one topology.
+// estuarine plumes, and their terrain-aware point queries (~560 lines).
+// Building and sampling share wet faces for current and plume transport.
 #include "water/fn/WaterFlow.hpp"
 
 #include "geometry/fn/Frame.hpp"
@@ -332,7 +332,6 @@ WaterFlowGrid buildWaterFlowGrid(
             const double depth = double(g.bedDepth[idx]);
             const double slopeMag = std::hypot(gx, gz);
             double vx = 0.0, vz = 0.0;
-            double rapidVal = 0.0;
             double plume = 0.0;
 
             const auto medium = g.medium[idx];
@@ -374,8 +373,6 @@ WaterFlowGrid buildWaterFlowGrid(
                     const double speed = std::min({manning, qM3s / (g.cell * wetDepth), 6.5});
                     vx = -sx * speed / energySlope;
                     vz = -sz * speed / energySlope;
-                    const double froude = speed / std::sqrt(kGravity * wetDepth);
-                    rapidVal = smoothstepD(0.8, 1.35, froude);
                     plume = clamp01(std::log10(1.0 + qM3s * 0.25) * 0.42);
                 }
             }
@@ -383,7 +380,11 @@ WaterFlowGrid buildWaterFlowGrid(
 
             g.velX[idx] = float(std::clamp(vx, -7.0, 7.0));
             g.velZ[idx] = float(std::clamp(vz, -7.0, 7.0));
-            g.rapids[idx] = float(rapidVal);
+            if (medium == WaterMedium::Fresh) {
+                const double speed = std::hypot(g.velX[idx], g.velZ[idx]);
+                const double froude = speed / std::sqrt(kGravity * g.waterDepth[idx]);
+                g.rapids[idx] = float(smoothstepD(0.8, 1.35, froude));
+            }
             g.plumeTurbidity[idx] = float(plume);
         }
     }
@@ -422,78 +423,17 @@ WaterFlowGrid buildWaterFlowGrid(
         }
     }
 
-    // 4. Discrete vorticity zeta = dUz/dx - dUx/dz & Okubo-Weiss parameter W = sn^2 + ss^2 - zeta^2 (Okubo 1970, Weiss 1991).
-    //    Where W < 0 (rotation dominates strain) in ocean or inland rivers, coherent eddies & maelstroms emerge!
-    struct Candidate {
-        double score;
-        int x, z;
-        double zeta;
-        double depth;
-        bool isRiver;
-    };
-    std::vector<Candidate> candidates;
-    for (int z = 2; z < n - 2; ++z) {
-        for (int x = 2; x < n - 2; ++x) {
-            const size_t idx = size_t(z) * size_t(n) + size_t(x);
-            // The four-point strain/curl stencil must sample liquid across every face.
+    // Curl describes rotation already in the resolved field. A depth-averaged
+    // stencil supplies neither an unresolved core radius nor a free-surface
+    // pressure gradient, so it does not spawn additional circulation or depressions.
+    for (int z = 1; z < n - 1; ++z) {
+        for (int x = 1; x < n - 1; ++x) {
+            const size_t idx = indexOf(g, {x, z});
             if (g.openFaces[idx] != (West | East | North | South)) continue;
-            const double duXdx = double(g.velX[idx + 1] - g.velX[idx - 1]) * inv2Cell;
-            const double duXdz = double(g.velX[idx + size_t(n)] - g.velX[idx - size_t(n)]) * inv2Cell;
-            const double duZdx = double(g.velZ[idx + 1] - g.velZ[idx - 1]) * inv2Cell;
-            const double duZdz = double(g.velZ[idx + size_t(n)] - g.velZ[idx - size_t(n)]) * inv2Cell;
-            const double zeta = duZdx - duXdz;
-            const double sn = duXdx - duZdz;
-            const double ss = duZdx + duXdz;
-            const double okuboWeiss = sn * sn + ss * ss - zeta * zeta;
-            g.vorticity[idx] = float(zeta);
-
-            // Use real local water depth (freshwater depth in inland rivers/lakes, ocean depth in seas).
-            const double depth = g.waterDepth[idx];
-            const double spd = std::hypot(double(g.velX[idx]), double(g.velZ[idx]));
-            const bool isRiver = g.medium[idx] == WaterMedium::Fresh;
-            const double minDepth = isRiver ? 0.8 : 1.8;
-            // Rotation-dominated vortex core criterion: W < 0 and |zeta| > 0.035 /s over sufficient water depth.
-            if (okuboWeiss < -0.0008 && std::abs(zeta) > 0.035 && depth > minDepth && spd > 0.25) {
-                candidates.push_back({-okuboWeiss * std::min(depth, 24.0), x, z, zeta, depth, isRiver});
-            }
+            const double dUzDx = double(g.velZ[idx + 1] - g.velZ[idx - 1]) * inv2Cell;
+            const double dUxDz = double(g.velX[idx + size_t(n)] - g.velX[idx - size_t(n)]) * inv2Cell;
+            g.vorticity[idx] = float(dUzDx - dUxDz);
         }
-    }
-
-    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
-        return a.score != b.score ? a.score > b.score : (a.z != b.z ? a.z < b.z : a.x < b.x);
-    });
-
-    // Non-maximum suppression extracts up to MaxWaterVortices physically separated coherent vortices / maelstroms.
-    for (const auto& cand : candidates) {
-        if (g.vortices.size() >= MaxWaterVortices) break;
-        const double vxW = g.originX + (double(cand.x) + 0.5) * g.cell;
-        const double vzW = g.originZ + (double(cand.z) + 0.5) * g.cell;
-        const auto bodyId = g.waterBody[indexOf(g, {cand.x, cand.z})];
-        bool tooClose = false;
-        for (const auto& existing : g.vortices) {
-            if (existing.waterBody == bodyId
-                && std::hypot(vxW - existing.x, vzW - existing.z) < existing.coreRadius * 4.5 + 24.0) {
-                tooClose = true;
-                break;
-            }
-        }
-        if (tooClose) continue;
-
-        const double coreR = std::clamp(3.2 + std::sqrt(cand.depth) * 1.15, 3.5, 14.0);
-        // The regularized core obeys D = beta*(Gamma/(2*pi*r_c))^2/(2*g);
-        // match its centre curl, then cap depression with the actual water column.
-        const double rawGamma = 0.5 * kTwoPi * coreR * coreR * cand.zeta / kCoreShape;
-        const double circulationSpeed = rawGamma / (kTwoPi * coreR);
-        const double dep = std::min(kCoreShape * circulationSpeed * circulationSpeed / (2.0 * kGravity), cand.depth * 0.65);
-        if (dep < 0.04) continue;
-
-        WaterVortexKind kind = WaterVortexKind::RiverEddy;
-        if (!cand.isRiver && dep >= 0.85) kind = WaterVortexKind::Maelstrom;
-        else if (!cand.isRiver && cand.depth > 6.0) kind = WaterVortexKind::HeadlandWake;
-
-        const double gamma = std::copysign(kTwoPi * coreR * std::sqrt(2.0 * kGravity * dep / kCoreShape), rawGamma);
-        // The depth-averaged flow has no drain that could support downward suction.
-        g.vortices.push_back({vxW, vzW, coreR, gamma, dep, 0.0, kind, bodyId});
     }
     return g;
 }

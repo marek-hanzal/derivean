@@ -113,7 +113,7 @@ void testWaves() {
             "zero fetch generates no wind sea even in strong winds");
     const auto neapWind = computeWaveField(neapSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, oceanForcing);
     require(neapWind.tideHeight != oceanWaves.tideHeight && neapWind.significantHeight == oceanWaves.significantHeight
-                && neapWind.components[2].steepness == oceanWaves.components[2].steepness,
+                && neapWind.components[2].amplitude == oceanWaves.components[2].amplitude,
             "changing the Moon changes the tide without directly changing wind-wave energy or roughness");
 
     // 6. Propagating and blocked branches of finite-depth wave-current dispersion.
@@ -196,7 +196,7 @@ void testWaves() {
     const double hBefore = sampleWaveField(phaseBefore, anchorX, anchorZ, 40.0).height;
     const double hAfter = sampleWaveField(phaseAfter, 0.0, 0.0, 40.0).height;
     require(std::abs(hAfter - hBefore) < 0.025,
-            "rebase keeps local carrier and packet phase stable across wind, current and ENU origin changes");
+            "rebase keeps local carrier phase stable across wind, current and ENU origin changes");
 
     // 6d. Inland wave sampling and the shared depth budget.
     WaveForcing swellOnly = oceanForcing;
@@ -219,6 +219,34 @@ void testWaves() {
                 "combined waves and impulses fit both sides of the available depth budget");
     }
     require(crest > 0.05 && trough < -0.05, "depth cap preserves both crests and troughs of the packet");
+
+    // One isolated Airy carrier at kh = 0.5. Check both the analytic normal
+    // and the finite-depth velocity passed to the swash boundary.
+    WaveField airy{};
+    constexpr double k = 0.1;
+    const double periodDepth = 0.5 / k;
+    const double sigma = std::sqrt(9.80665 * k * std::tanh(k * periodDepth));
+    airy.components[0].amplitude = 0.4;
+    airy.components[0].wavelength = 2.0 * std::numbers::pi / k;
+    airy.components[0].speed = sigma / k;
+    airy.components[0].intrinsicOmega = sigma;
+    const double x = std::numbers::pi / (4.0 * k);
+    const auto wave = sampleWaveField(airy, x, 0.0, periodDepth);
+    constexpr double dx = 1e-4;
+    const double slope = (sampleWaveField(airy, x + dx, 0.0, periodDepth).height
+                        - sampleWaveField(airy, x - dx, 0.0, periodDepth).height) / (2.0 * dx);
+    require(std::abs(-wave.normalX / wave.normalY - slope) < 1e-8,
+            "Airy surface normal differentiates the height carrier");
+    require(wave.height > 0.2 && std::abs(wave.vx - sigma * wave.height / std::tanh(k * periodDepth)) < 1e-8,
+            "shallow-water orbital velocity includes the finite-depth Airy factor");
+
+    WaveField inland = storm;
+    require(sampleWaveField(inland, 0.0, 0.0, 1.0, false, 0.0).height == 0.0,
+            "wind carriers leave a calm inland datum when the game uses material-only ripples");
+    inland.impulses = {{.startTime = inland.time, .amplitude = 2.0}};
+    const double inlandSplash = sampleWaveField(inland, 0.0, 0.0, 0.2, false, 0.0).height;
+    require(inlandSplash > 0.05 && inlandSplash <= 0.44 * 0.2 + 1e-9,
+            "inland impulses still move the waterline within the available depth budget");
 
     // 7. Vortex funnel depression, cyclostrophic swirl and wave integration.
     std::vector<WaterVortex> vortices;
@@ -250,7 +278,7 @@ void testWaves() {
     withVortex.vortices = vortices;
     const WaveSample noV = sampleWaveField(oceanWaves, 50.0, 20.0, 25.0, true);
     const WaveSample hasV = sampleWaveField(withVortex, 50.0, 20.0, 25.0, true);
-    require(hasV.height < noV.height - 1.5, "sampleWaveField subtracts Burgers-Rankine funnel depression");
+    require(hasV.height < noV.height - 1.5, "sampleWaveField subtracts an explicit vortex core depression");
     WaveField vortexOnly{};
     vortexOnly.vortices = vortices;
     const auto centerSide = sampleWaveField(vortexOnly, 59.33, 20.0, 25.0);

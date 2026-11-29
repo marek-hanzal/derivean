@@ -17,10 +17,6 @@ struct UnderwaterState {
     bool wasSubmerged{false};
 };
 
-// Bit-aligned 1:1 match of GPU `evalOceanSurfaceY` and C++ `sampleWaveField` (Battjes & Janssen 1978, DREV-019).
-double evalOceanSurfaceHeightCpu(const derivean::WaveFrame& waves, double worldX, double worldZ,
-                                 double groundY, bool hasGround);
-
 // Populates `WaveUniforms` and `UnderwaterUniforms` and advances dive/emerge blur state.
 void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& frame,
                               const derivean::sim::WaterFlowGrid* flowGrid,

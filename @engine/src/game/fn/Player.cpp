@@ -89,8 +89,11 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
         }
     }
     if (col.freshwaterLevel > col.ground + 0.05) {
-        const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, point[0], point[2], sim::WaterMedium::Fresh);
-        const double riverSurf = std::max(col.ground, col.freshwaterLevel - flow.funnelDrop);
+        // The persistent inland sheet has a fixed datum and only local event
+        // packets change physical height. Wind ripples are material detail.
+        const double depth = col.freshwaterLevel - col.ground;
+        const auto wave = sim::sampleWaveField(game.waves, point[0], point[2], depth, false, 0.0, &game.waterFlow);
+        const double riverSurf = std::max(col.ground, col.freshwaterLevel + wave.height);
         if (!footing.water || riverSurf > *footing.water) {
             footing.water = riverSurf;
             footing.overOcean = false;
