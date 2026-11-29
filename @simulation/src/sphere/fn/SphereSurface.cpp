@@ -1,5 +1,5 @@
 // Cohesive surface isostasy, smooth vertex gradients, Priority-Flood fluvial erosion & freshwater storage, sea-level volume
-// closure & upwind climate (~731 lines).
+// closure & upwind climate (~738 lines).
 #include "sphere/fn/SphereSurface.hpp"
 
 #include "core/fn/Hash.hpp"
@@ -376,6 +376,19 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
         return;
     }
 
+    // Effective available storage floor per cell (dry bed OR preexisting fluvial lake surface). Using one
+    // consistent `baseFloor` across both the outer sea-level solver and sub-sill `spillIntoGroup` guarantees
+    // exact liquid volume conservation: if preexisting lakes leave less room below `curSpill` than
+    // `overflowExcess`, the breached basin naturally merges into the ocean and raises `seaLevel` above `curSpill`
+    // rather than dropping remainder water (DREV-015).
+    std::vector<double> baseFloor(n, 0.0);
+    const bool hasFresh = planet.freshwaterLevel.size() == n;
+    for (size_t i = 0; i < n; ++i) {
+        baseFloor[i] = hasFresh
+            ? std::max(double(planet.elevation[i]), double(planet.freshwaterLevel[i]))
+            : double(planet.elevation[i]);
+    }
+
     // Coupled Priority-Flood (Barnes et al. 2014) sea-level solver: orders all cells by monotone spill elevation
     // from oceanic-crust seeds (hf < 9 km, or deepest cell if none) so flooded area, sea level, and water volume
     // are solved jointly across any sill overflow without uncoupled post-solve flooding (DREV-015).
@@ -385,18 +398,18 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
     std::vector<uint8_t> isSeed(n, 0);
     int32_t deepestCell = 0;
     for (size_t i = 0; i < n; ++i) {
-        if (planet.elevation[i] < planet.elevation[size_t(deepestCell)]) deepestCell = int32_t(i);
+        if (baseFloor[i] < baseFloor[size_t(deepestCell)]) deepestCell = int32_t(i);
         const double hf = planet.felsic[i] / grid.area[i];
         if (hf < 9000.0) {
             queued[i] = 1;
             isSeed[i] = 1;
-            pq.push({double(planet.elevation[i]), int32_t(i)});
+            pq.push({baseFloor[i], int32_t(i)});
         }
     }
     if (pq.empty()) {
         queued[size_t(deepestCell)] = 1;
         isSeed[size_t(deepestCell)] = 1;
-        pq.push({double(planet.elevation[size_t(deepestCell)]), deepestCell});
+        pq.push({baseFloor[size_t(deepestCell)], deepestCell});
     }
 
     std::vector<HeapNode> spillOrder;
@@ -410,7 +423,7 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
             const int32_t nb = grid.neighbors[size_t(cur)][k];
             if (queued[size_t(nb)]) continue;
             queued[size_t(nb)] = 1;
-            pq.push({std::max(spillH, double(planet.elevation[size_t(nb)])), nb});
+            pq.push({std::max(spillH, baseFloor[size_t(nb)]), nb});
         }
     }
 
@@ -430,7 +443,7 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
             const int32_t c = spillOrder[gEnd].second;
             const double a = grid.area[size_t(c)];
             areaBelow += a;
-            weighted += a * double(planet.elevation[size_t(c)]);
+            weighted += a * baseFloor[size_t(c)];
             ++gEnd;
         }
         const double nextSpill = gEnd < spillOrder.size() ? spillOrder[gEnd].first : 1e30;
@@ -462,7 +475,7 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
     moments.radius = PlanetRadius + planet.seaLevel;
     for (size_t k = 0; k < wetEnd; ++k) {
         const size_t c = size_t(spillOrder[k].second);
-        if (double(planet.elevation[c]) > level + 1e-9) continue;
+        if (baseFloor[c] > level + 1e-9) continue;
         planet.oceanWet[c] = 1;
         const double a = grid.area[c];
         const Vec3 u = grid.centre[c];
@@ -487,12 +500,6 @@ void solveSphereSeaLevel(SpherePlanet& planet) {
         if (planet.freshwaterLevel.size() != n) planet.freshwaterLevel.assign(n, -1e5f);
         std::vector<uint8_t> inGroup(n, 0);
         for (size_t k = overflowStart; k < overflowEnd; ++k) inGroup[size_t(spillOrder[k].second)] = 1;
-
-        // Effective available storage floor per cell (dry bed OR preexisting fluvial lake surface).
-        std::vector<double> baseFloor(n, 0.0);
-        for (size_t i = 0; i < n; ++i) {
-            baseFloor[i] = std::max(double(planet.elevation[i]), double(planet.freshwaterLevel[i]));
-        }
 
         auto writeOverflow = [&](int32_t c, double targetLevel) {
             const size_t ci = size_t(c);

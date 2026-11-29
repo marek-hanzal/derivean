@@ -264,17 +264,14 @@ bool isSolidAfterReanchor(const Game& game, const sim::TangentAnchor& anchor, Ce
             return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
         }
     }
-    const sim::Vec3 ecef = sim::localToEcef(
-        anchor,
-        (double(point.x) + 0.5) * double(VoxelSize),
-        (double(point.y) + 0.5) * double(VoxelSize),
-        (double(point.z) + 0.5) * double(VoxelSize));
-    const double r = sim::length(ecef);
-    if (r < 1e-6) return false;
-    const sim::Vec3 u = ecef * (1.0 / r);
-    const double alt = r - sim::PlanetRadius;
+    // Match `sampleSphereBlock` exact `(u, alt = ly)` projection so natural-terrain check agrees voxel-for-voxel
+    // with streamed columns at all distances from the anchor (DREV-012).
+    const double lx = (double(point.x) + 0.5) * double(VoxelSize);
+    const double ly = (double(point.y) + 0.5) * double(VoxelSize);
+    const double lz = (double(point.z) + 0.5) * double(VoxelSize);
+    const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
-    const Material m = sim::sphereSolidAt(game.nature.sphere.planet, col, u, alt);
+    const Material m = sim::sphereSolidAt(game.nature.sphere.planet, col, u, ly);
     return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
 }
 

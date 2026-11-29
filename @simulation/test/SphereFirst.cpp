@@ -552,6 +552,27 @@ void checkSphereWorld() {
                "already-full preexisting first basin passes +1a overflow into second basin",
                sillPlanet.freshwaterLevel[size_t(inner)], expectedInner);
 
+        // DREV-015: when preexisting lake leaves LESS room below sill than overflowExcess (and no downstream basin),
+        // breached basin must merge into ocean and raise seaLevel > 0 with 100% total liquid conservation (zero dropped water)!
+        for (float initFw : {-0.5f, 0.0f}) {
+            sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
+            sillPlanet.elevation[size_t(ocean)] = -10.0f;
+            sillPlanet.elevation[size_t(saddle)] = 0.0f;
+            sillPlanet.elevation[size_t(subBasin)] = -5.0f;
+            sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
+            sillPlanet.seaOverflowMask.assign(size_t(g1.cells), 0);
+            sillPlanet.freshwaterLevel[size_t(subBasin)] = initFw;
+            const double preLake = (double(initFw) - (-5.0)) * g1.area[size_t(subBasin)];
+            sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+            solveSphereSeaLevel(sillPlanet);
+            const double totalWater = sumModeled(sillPlanet);
+            const double expectedTotal = sillPlanet.surfaceWater + preLake;
+            expect(sillPlanet.seaLevel > 0.0 && sillPlanet.oceanWet[size_t(subBasin)] == 1
+                       && std::abs(totalWater - expectedTotal) / expectedTotal < 1e-9,
+                   "overflow exceeding remaining room above preexisting lake merges basin and raises seaLevel with 100% volume conservation",
+                   sillPlanet.seaLevel, totalWater / expectedTotal);
+        }
+
         // DREV-074: deep authoritative enclosed lake (-420 m over -534 m bed, > 85 m deep) stays visible in sampleSphereTerrain!
         {
             SpherePlanet deepP = world.planet;
