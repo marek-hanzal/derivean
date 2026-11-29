@@ -52,6 +52,10 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Weather / Wind south m/s", windLocal.z);
     record.emplace_back("Weather / Cloud cover", s.cloudCover);
     record.emplace_back("Weather / Dust kg/m³", s.dust);
+    record.emplace_back("Ocean / Current speed m/s", sim::length(s.oceanCurrent));
+    record.emplace_back("Ocean / Sea surface temp °C", s.seaSurfaceTemp - 273.15);
+    record.emplace_back("Ocean / Upwelling m/day", s.oceanUpwelling * 86400.0);
+    record.emplace_back("Ocean / Salinity kg/m³", s.salinity);
     record.emplace_back("Solar irradiance W/m²", s.solarIrradiance);
     record.emplace_back("Gravity m/s²", sim::length(s.gravity));
     return record;

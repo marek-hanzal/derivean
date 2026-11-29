@@ -60,6 +60,9 @@ struct SphereSample {
     double soilMoisture{};   // kg/m² authoritative soil moisture (DREV-014)
     double surfaceWater{};   // kg/m² authoritative land surface water (DREV-014)
     double salinity{};       // kg/m³
+    Vec3 oceanCurrent;       // m/s surface ocean current in ECEF (zero on dry land)
+    double seaSurfaceTemp{}; // K coupled sea surface temperature
+    double oceanUpwelling{}; // m/s Ekman upwelling velocity
 
     // Space & Gravity
     Vec3 gravity;            // m/s² radial toward centre

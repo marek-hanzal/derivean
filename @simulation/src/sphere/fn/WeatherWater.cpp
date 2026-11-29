@@ -1,4 +1,5 @@
 #include "sphere/fn/WeatherWater.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
@@ -13,12 +14,15 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
     const auto& b = air.basis;
     const auto& grid = *planet.grid;
     const bool hasWater = planet.surfaceWater > 0.0;
+    const bool hasSst = hasWater && planet.seaSurfaceTemp.size() == size_t(grid.cells);
+    const size_t total = size_t(b.nLat) * size_t(b.nLon);
+    if (air.seaSurfaceTemp.size() != total) air.seaSurfaceTemp.assign(total, 271.35);
     const double datum = weatherDatum(planet);
     int32_t hint = 0;
     for (int j = 0; j < b.nLat; ++j) {
         for (int i = 0; i < b.nLon; ++i) {
             const double lon = 2.0 * std::numbers::pi * double(i) / b.nLon;
-            const Vec3 u{b.cosLat[j] * std::cos(lon), b.cosLat[j] * std::sin(lon), b.mu[j]};
+            const Vec3 u{b.cosLat[j] * exact::cos(lon), b.cosLat[j] * exact::sin(lon), b.mu[j]};
             const auto tri = locateTriangle(grid, u, hint);
             hint = tri.v[0];
             double ocean = 0.0, surface = 0.0;
@@ -42,6 +46,7 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
             air.orography[idx] = surface;
             air.landMask[idx] = 1.0 - std::clamp(ocean, 0.0, 1.0);
             air.magma[idx] = std::clamp(sampleField(planet.magmaShare, tri), 0.0, 1.0);
+            if (hasSst) air.seaSurfaceTemp[idx] = sampleField(planet.seaSurfaceTemp, tri);
         }
     }
 }
@@ -64,7 +69,7 @@ WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& pla
         const Vec3 u = grid.centre[cell];
         const auto edge = std::upper_bound(edges.begin() + 1, edges.end() - 1, u.z, std::greater<double>{});
         const size_t row = size_t(edge - edges.begin() - 1);
-        const auto columns = weatherColumns(b, std::atan2(u.y, u.x));
+        const auto columns = weatherColumns(b, exact::atan2(u.y, u.x));
         const size_t col = columns.eastWeight < 0.5 ? columns.west : columns.east;
         const size_t idx = row * nLon + col;
         out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);

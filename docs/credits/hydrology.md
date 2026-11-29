@@ -170,3 +170,31 @@ Audusse, E., Bouchut, F., Bristeau, M.-O., Klein, R., Perthame, B. (2004). A fas
 U.S. Department of Energy (1992). *DOE Fundamentals Handbook, Thermodynamics, Heat Transfer, and Fluid Flow*, vol. 3, DOE-HDBK-1012/3-92, § Head Loss. [DOE](https://www.energy.gov/documents/doe-hdbk-1012-92vol3)
 
 - **Model:** the length-to-diameter term in Darcy–Weisbach motivates the path-length resistance in `@engine/src/water/fn/Backwater.cpp`. The [voxel water contract](../simulation/voxel-water.md) records the effective coefficients and limits.
+
+## Ocean circulation
+
+### Ekman 1905: wind-driven surface Ekman transport and upwelling
+Ekman, V. W. (1905). On the influence of the Earth's rotation on ocean-currents. *Arkiv för Matematik, Astronomi och Fysik* 2(11), 1–52.
+- **Model:** surface wind stress $\boldsymbol{\tau}$ drives depth-integrated Ekman volume transport per unit width $\mathbf{U}_E = (\boldsymbol{\tau} \times \hat{\mathbf{r}}) / (\rho_0 f)$ ($\text{m}^2/\text{s}$) perpendicular to the wind (to the right in the Northern Hemisphere, left in the Southern Hemisphere); its divergence along eastern ocean boundaries and the equator drives cold deep-water upwelling $w_E = \nabla \cdot \mathbf{U}_E$ ($\text{m}/\text{s}$).
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp` (`solveSphereOcean`).
+
+### Sverdrup 1947; Stommel 1948; Munk 1950: wind-driven ocean gyres and westward intensification
+Sverdrup, H. U. (1947). Wind-driven currents in a baroclinic ocean; with application to the equatorial currents of the eastern Pacific. *Proceedings of the National Academy of Sciences* 33(11), 318–326. doi:10.1073/pnas.33.11.318
+
+Stommel, H. (1948). The westward intensification of wind-driven ocean currents. *Transactions, American Geophysical Union* 29(2), 202–206. doi:10.1029/TR029i002p00202
+
+Munk, W. H. (1950). On the wind-driven ocean circulation. *Journal of Meteorology* 7(2), 80–93. doi:10.1175/1520-0469(1950)007<0080:OTWDOC>2.0.CO;2
+- **Model:** the planetary $\beta$-effect ($\beta = 2\Omega\cos\phi / R$) balances wind-stress curl in the basin interior (Sverdrup) and forces narrow, intense western boundary currents (Gulf Stream / Kuroshio / Agulhas) against the eastern shores of continents (Stommel, Munk), solved via finite-volume barotropic streamfunction $r \nabla^2\psi + \beta\,\partial\psi/\partial x = (\nabla\times\boldsymbol{\tau})_r / (\rho_0 H)$ with $\psi = 0$ on dry land.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp` (`solveSphereOcean`).
+- **Checked by:** `checkOceanGyresAndUpwelling` in `@simulation/test/SphereFirst.cpp`.
+- **Approximations / Limits:** uses Stommel (1948) Laplacian bottom friction $r\nabla^2\psi$ without Munk's (1950) fourth-order biharmonic lateral viscosity $\nabla^4\psi$; western boundary layer width $\delta_S = r / \beta$ is resolved at $\sim 0.85\,\Delta x$ of the icosahedral grid.
+
+### Stommel 1961: thermohaline overturning circulation
+Stommel, H. (1961). Thermohaline convection with two stable regimes of flow. *Tellus* 13(2), 224–230. doi:10.1111/j.2153-3490.1961.tb00079.x
+- **Model:** high-latitude cooling and subtropical evaporation minus precipitation ($E - P$) build dense polar surface water ($\Delta\rho / \rho_0 = -\alpha_T \Delta T + \beta_S \Delta S$), driving poleward surface thermohaline heat transport and deep cold return upwelling coupled to atmospheric temperature and precipitation.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp` (`solveSphereOcean`), `@simulation/src/sphere/fn/SphereClimate.cpp` (`finalizeSphereClimate`), `@simulation/src/sphere/fn/SpectralAir.cpp`.
+
+### Large and Pond 1981: open-ocean surface wind-stress drag coefficient
+Large, W. G., Pond, S. (1981). Open ocean momentum flux measurements in moderate to strong winds. *Journal of Physical Oceanography* 11(3), 324–336. doi:10.1175/1520-0485(1981)011<0324:OOMFMI>2.0.CO;2
+- **Model:** neutral open-ocean wind stress $\boldsymbol{\tau} = \rho_a C_d |\mathbf{u}|\mathbf{u}$ with bulk drag coefficient $C_d \approx 1.3\times 10^{-3}$.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp` (`DragCoeff`).

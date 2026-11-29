@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~449 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~475 lines).
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -13,6 +13,7 @@
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRelief.hpp"
+#include "sphere/fn/SphereSurface.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -271,6 +272,11 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
         stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0);
         world.instant.seconds += 2.0 * 3600.0;
     }
+    // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
+    if (world.planet.surfaceWater > 0.0) {
+        finalizeSphereClimate(world.planet, &world.air);
+        syncSpectralAirSurface(world.air, world.planet);
+    }
     world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
     return world;
@@ -327,7 +333,7 @@ Vec3 findSphereSpawn(const SphereWorld& world) {
         int32_t hint = c;
         const SphereTerrainColumn col = sampleSphereTerrain(planet, grid.centre[size_t(c)], &hint);
         const double realH = col.ground - planet.seaLevel;
-        if (realH < 8.0 || realH > 380.0 || col.slope > 0.32) continue;
+        if (realH < 8.0 || realH > 380.0 || col.slope > 0.32 || col.freshwaterLevel > col.ground) continue;
         const double prec = double(planet.precipitation[size_t(c)]);
         const double temp = double(planet.temperature[size_t(c)]);
         const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
@@ -417,7 +423,27 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.surfaceWater = air.surfaceWater;
     s.cloudCover = air.cloudCover;
     s.dust = air.dust;
-    s.salinity = inOcean || (inFresh && col.marinePool) ? world.planet.salinity : 0.0;
+    const size_t nCells = size_t(world.planet.grid->cells);
+    const bool hasOceanFields = world.planet.surfaceWater > 0.0
+                             && world.planet.seaSurfaceTemp.size() == nCells
+                             && world.planet.oceanCurrent.size() == nCells
+                             && world.planet.oceanUpwelling.size() == nCells;
+    const bool overOcean = col.oceanConnected && col.ground <= world.planet.seaLevel;
+    s.salinity = inOcean
+        ? (world.planet.oceanSalinity.size() == nCells ? sampleField(world.planet.oceanSalinity, tri) : world.planet.salinity)
+        : ((inFresh && col.marinePool) ? world.planet.salinity : 0.0);
+    if (hasOceanFields && overOcean) {
+        const Vec3 cur = world.planet.oceanCurrent[size_t(tri.v[0])] * tri.w[0]
+                       + world.planet.oceanCurrent[size_t(tri.v[1])] * tri.w[1]
+                       + world.planet.oceanCurrent[size_t(tri.v[2])] * tri.w[2];
+        s.oceanCurrent = cur - u * dot(cur, u);
+        s.seaSurfaceTemp = sampleField(world.planet.seaSurfaceTemp, tri);
+        s.oceanUpwelling = sampleField(world.planet.oceanUpwelling, tri);
+    } else {
+        s.oceanCurrent = {};
+        s.seaSurfaceTemp = hasOceanFields ? sampleField(world.planet.seaSurfaceTemp, tri) : air.temperature;
+        s.oceanUpwelling = 0.0;
+    }
 
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;

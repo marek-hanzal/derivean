@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its water stores (~500 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (~515 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -52,6 +52,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     air.orography.assign(total, 0.0);
     air.landMask.assign(total, 0.0);
     air.magma.assign(total, 0.0);
+    air.seaSurfaceTemp.assign(total, 288.0);
     air.vorticity.assign(total, 0.0);
     air.stream.assign(total, 0.0);
     air.eastWind.assign(total, 0.0);
@@ -79,7 +80,13 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const double above = air.orography[idx];
             const double magma = air.magma[idx];
             const double land = air.landMask[idx] - lakes.cover[idx];
-            const double t = std::clamp(250.0 + 52.0 * cosL - WeatherLapseRate * above, 220.0, 315.0) + magma * magmaExcess;
+            const double defaultT = std::clamp(250.0 + 52.0 * cosL - WeatherLapseRate * above, 220.0, 315.0) + magma * magmaExcess;
+            const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
+                ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
+                : 0.0;
+            const double t = oceanW > 0.0
+                ? defaultT * (1.0 - oceanW) + (air.seaSurfaceTemp[idx] + magma * magmaExcess) * oceanW
+                : defaultT;
             air.temperature[idx] = t;
 
             // Break zonal symmetry with organic 3D spherical Rossby cyclones/anticyclones at baroclinic scale (l ~ 6..12).
@@ -267,8 +274,13 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             const double cosZ = std::max(0.0, dot(dir, sunDir));
             const double albedo = landShare > 0.5 ? AlbedoLand : AlbedoOcean;
             const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx]);
-            // Greenhouse-adjusted radiative equilibrium (T_eq ~ 288 K global mean) + Hadean magma ocean heating.
-            const double eqTemp = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0)
+            // Greenhouse-adjusted radiative equilibrium coupled to simulated ocean SST (gyres + upwelling + THC) + Hadean magma.
+            const double radEq = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0);
+            const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
+                ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
+                : 0.0;
+            const double eqTemp = radEq * (1.0 - 0.65 * oceanW)
+                                + (oceanW > 0.0 ? air.seaSurfaceTemp[idx] * (0.65 * oceanW) : 0.0)
                                 + air.magma[idx] * magmaExcess;
             const double thermalTau = landShare > 0.5 ? 2.5 * 86400.0 : 25.0 * 86400.0;
             // The transported temperature uses a common datum. Restore this column's lapse

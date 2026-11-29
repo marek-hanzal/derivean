@@ -82,6 +82,12 @@ struct SpherePlanet {
     std::vector<float> riverDischarge;// m³/yr persisted Priority-Flood river discharge (DREV-014)
     std::vector<float> freshwaterLevel;// m above PlanetRadius, standing freshwater only
     std::vector<float> riverLevel;    // m above PlanetRadius, channel stage only
+
+    // Coupled ocean circulation fields per Voronoi cell (Stommel gyres, Ekman upwelling, thermohaline SST/salinity).
+    std::vector<Vec3> oceanCurrent;   // m/s surface ocean velocity in ECEF ℝ³ (zero on dry land)
+    std::vector<float> seaSurfaceTemp;// K coupled sea surface temperature
+    std::vector<float> oceanSalinity; // kg/m³ surface salinity
+    std::vector<float> oceanUpwelling;// m/s Ekman vertical upwelling (>0 cold deep water rising)
 };
 
 } // namespace derivean::sim
