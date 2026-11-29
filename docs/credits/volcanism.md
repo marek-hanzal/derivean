@@ -52,8 +52,8 @@ Smith, R. L. (1960). Zones and zonal variations in welded ash flows. *U.S. Geolo
 
 ### Newhall and Self 1982: the Volcanic Explosivity Index
 Newhall, C. G., Self, S. (1982). The volcanic explosivity index (VEI): an estimate of explosive magnitude for historical volcanism. *Journal of Geophysical Research* 87(C2), 1231–1238. doi:10.1029/JC087iC02p01231
-- **Model:** the VEI class of an eruption by its bulk tephra (0 below 10⁴ m³, 1 below 10⁶ m³, …).
-- **Used in:** `@simulation/tool/VolcanicSurvey.cpp:29`, `:38`.
+- **Model:** the VEI class of an eruption by its bulk tephra (0 below 10⁴ m³, 1 below 10⁶ m³, …), used to scale live eruption plume ash flux and submarine volcanic wave energy.
+- **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`activeGeoEvents`, `injectVolcanicAsh`); `@simulation/tool/VolcanicSurvey.cpp:29`, `:38`.
 
 ### Simkin and Siebert 1994: Volcanoes of the World
 Simkin, T., Siebert, L. (1994). *Volcanoes of the World*, 2nd ed. Geoscience Press, Tucson; continued online by the Smithsonian Global Volcanism Program, https://volcano.si.edu/ (unverified: edition and publisher)

@@ -181,6 +181,7 @@ struct Game {
     uint64_t coastalCursor{};
     uint64_t lastCoastalTick{};
     std::unordered_set<uint32_t> splashedBodies;
+    std::unordered_set<uint64_t> emittedGeoEvents;
     double cloudsClock{-1e9};
     double cloudsCalendar{-1e9};
     double weatherMapAirTime{-1e18};

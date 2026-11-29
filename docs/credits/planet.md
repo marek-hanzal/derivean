@@ -77,14 +77,19 @@ Kohlstedt, D. L., Evans, B., Mackwell, S. J. (1995). Strength of the lithosphere
 - **Model:** the brittle–ductile transition depends on temperature, pressure, strain rate and pore conditions; the assumptions of any crust or mantle material model are to be documented against it.
 - **Used in:** planned, `.out/lead/handover/PLANET.md:241`.
 
-## Earthquakes (planned on the sphere)
+## Earthquakes
 
-The earthquake plan is in `docs/handoff/README.md:101`–`103` and `.out/review-mailbox/from-claude/DREV-008-02.txt:14`–`25`. Nothing is written yet.
+The live spherical seismicity model generates deterministic tectonic earthquakes along active subduction trenches and high-strain plate boundaries; fault-slip surface deformation and seismic landslides remain planned in `docs/handoff/README.md:101`–`103`.
 
 ### Gutenberg and Richter 1944: sizes of quakes
 Gutenberg, B., Richter, C. F. (1944). Frequency of earthquakes in California. *Bulletin of the Seismological Society of America* 34(4), 185–188. doi:10.1785/BSSA0340040185
-- **Model:** the number of quakes falls tenfold per magnitude (log N = a − b M).
-- **Used in:** planned, `docs/handoff/README.md:101`.
+- **Model:** the number of quakes falls tenfold per magnitude ($\log_{10} N = a - b M$, $b = 1.0$).
+- **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`activeGeoEvents`).
+
+### Kanamori 1977: moment magnitude and radiated seismic energy
+Kanamori, H. (1977). The energy release in great earthquakes. *Journal of Geophysical Research* 82(20), 2981–2987. doi:10.1029/JB082i020p02981
+- **Model:** moment magnitude $M_w$ and radiated seismic energy $\log_{10} E_s = 1.5 M_w + 4.8$ (J), scaling submarine earthquake tsunami coupling energy.
+- **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`activeGeoEvents`); `@engine/src/game/fn/GameWater.cpp`.
 
 ### Wells and Coppersmith 1994: rupture length and slip
 Wells, D. L., Coppersmith, K. J. (1994). New empirical relationships among magnitude, rupture length, rupture width, rupture area, and surface displacement. *Bulletin of the Seismological Society of America* 84(4), 974–1002. doi:10.1785/BSSA0840040974

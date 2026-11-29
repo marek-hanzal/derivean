@@ -10,6 +10,7 @@
 #include "water/fn/Waves.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
@@ -782,6 +783,26 @@ void checkSphereBitDeterminism() {
     expect(sameVec(single.air.temperature, multi.air.temperature), "1-thread vs 4-thread T21 air temp bit-identical");
     expect(sameVec(single.air.moisture, multi.air.moisture), "1-thread vs 4-thread T21 air moisture bit-identical");
     expect(sameVec(single.air.cloudCover, multi.air.cloudCover), "1-thread vs 4-thread T21 air clouds bit-identical");
+    expect(sameVec(single.air.dust, multi.air.dust), "1-thread vs 4-thread T21 air dust/ash bit-identical");
+    auto sameBits = [](const auto& a, const auto& b) { return std::memcmp(&a, &b, sizeof(a)) == 0; };
+    bool sitesExact = single.geoSites.size() == multi.geoSites.size();
+    for (size_t i = 0; sitesExact && i < single.geoSites.size(); ++i) {
+        const auto& a = single.geoSites[i];
+        const auto& b = multi.geoSites[i];
+        sitesExact = sameBits(a.unitDir, b.unitDir) && a.cell == b.cell && a.kind == b.kind
+                  && a.submarine == b.submarine && sameBits(a.activity, b.activity);
+    }
+    expect(sitesExact, "1-thread vs 4-thread geoSites bit-identical");
+    bool eventsExact = single.activeEvents.size() == multi.activeEvents.size();
+    for (size_t i = 0; eventsExact && i < single.activeEvents.size(); ++i) {
+        const auto& a = single.activeEvents[i];
+        const auto& b = multi.activeEvents[i];
+        eventsExact = a.id == b.id && a.kind == b.kind && sameBits(a.unitDir, b.unitDir)
+                   && sameBits(a.startSeconds, b.startSeconds) && sameBits(a.durationSec, b.durationSec)
+                   && sameBits(a.magnitude, b.magnitude) && sameBits(a.energyJoules, b.energyJoules)
+                   && sameBits(a.ashFluxKgM3S, b.ashFluxKgM3S) && a.submarine == b.submarine;
+    }
+    expect(eventsExact, "1-thread vs 4-thread activeEvents bit-identical");
 }
 
 void checkOceanGyresAndUpwelling() {
@@ -1042,6 +1063,97 @@ void checkLithologyAndKarst() {
            softSed.ledger.eroded, hardCraton.ledger.eroded);
 }
 
+void checkGeoEventsAndAsh() {
+    // 1. Dead/empty planet yields zero sites and zero events safely.
+    {
+        SpherePlanet dead;
+        dead.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+        const size_t n = size_t(dead.grid->cells);
+        dead.divergence.assign(n, 0.0f);
+        dead.strainRate.assign(n, 0.0f);
+        dead.basement.assign(n, Basement::Craton);
+        dead.magmaShare.assign(n, 0.0f);
+        dead.oceanWet.assign(n, 0);
+        const auto sites = extractGeoSites(dead);
+        expect(sites.empty(), "tectonically dead planet yields zero seismic/volcanic sites");
+        expect(activeGeoEvents(dead, sites, 100000.0).empty(), "dead planet yields zero active geo events");
+
+        // Molten Hadean magma ocean yields zero brittle tectonic earthquakes while keeping volcanic vents.
+        SpherePlanet hadean = dead;
+        hadean.tectonics.nucleated = false;
+        hadean.divergence.assign(n, -1.0e-7f);
+        hadean.strainRate.assign(n, 1.0e-7f);
+        hadean.magmaShare.assign(n, 1.0f);
+        const auto hSites = extractGeoSites(hadean);
+        int hQuakes = 0, hVolcs = 0;
+        for (const GeoSite& s : hSites) {
+            if (s.kind == GeoEventKind::Earthquake) ++hQuakes;
+            else ++hVolcs;
+        }
+        expect(hQuakes == 0 && hVolcs > 0, "molten Hadean magma ocean emits zero brittle quakes and active volcanic vents",
+               double(hQuakes), double(hVolcs));
+    }
+
+    // 2. Mature L4 planet extracts spaced subduction/fault seismic zones & volcanic vents,
+    //    generates Gutenberg-Richter quakes (Kanamori energy) & VEI eruptions across time, and injects ash plumes.
+    SphereWorld w = makeSphereWorld(42, 4.6e9, 4, 21, nullptr);
+    int quakeSites = 0, volcSites = 0, subQuakeSites = 0;
+    for (const GeoSite& s : w.geoSites) {
+        if (s.kind == GeoEventKind::Earthquake) {
+            ++quakeSites;
+            if (s.submarine) ++subQuakeSites;
+        } else {
+            ++volcSites;
+        }
+    }
+    expect(quakeSites >= 4 && volcSites >= 2 && subQuakeSites >= 1,
+           "mature planet extracts seismic, submarine-tsunami, and volcanic arc sites",
+           double(quakeSites), double(volcSites), double(subQuakeSites));
+
+    int seenQuakes = 0, seenEruptions = 0;
+    double minMw = 99.0, maxMw = 0.0, minVei = 99.0, maxVei = 0.0;
+    GeoEvent sampleEruption{};
+    for (int h = 0; h < 240; ++h) {
+        const auto evs = activeGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
+        for (const GeoEvent& ev : evs) {
+            if (ev.kind == GeoEventKind::Earthquake) {
+                ++seenQuakes;
+                minMw = std::min(minMw, ev.magnitude);
+                maxMw = std::max(maxMw, ev.magnitude);
+                expect(ev.magnitude >= 5.5 && ev.magnitude <= 9.0, "Gutenberg-Richter Mw bounded in [5.5, 9.0]", ev.magnitude);
+                const double expectLogE = 1.5 * ev.magnitude + 4.8;
+                expect(std::abs(std::log10(ev.energyJoules) - expectLogE) < 1e-6,
+                       "Kanamori (1977) seismic energy matches 10^(1.5 Mw + 4.8)");
+            } else {
+                ++seenEruptions;
+                minVei = std::min(minVei, ev.magnitude);
+                maxVei = std::max(maxVei, ev.magnitude);
+                expect(ev.magnitude >= 2.0 && ev.magnitude <= 6.0 && ev.ashFluxKgM3S > 0.0,
+                       "Newhall & Self (1982) VEI eruption bounded in [2, 6] with positive ash flux", ev.magnitude);
+                if (sampleEruption.ashFluxKgM3S == 0.0) sampleEruption = ev;
+            }
+        }
+    }
+    expect(seenQuakes > 0 && seenEruptions > 0, "10-day scan triggers live earthquakes and volcanic eruptions",
+           double(seenQuakes), double(seenEruptions));
+
+    // 3. Volcanic ash injection visibly enriches SpectralAir::dust at the vent and stays finite/bounded.
+    std::fill(w.air.dust.begin(), w.air.dust.end(), 1.0e-9);
+    const std::vector<GeoEvent> oneEruption{sampleEruption};
+    injectVolcanicAsh(w.air, w.planet, oneEruption, 3600.0);
+    const double ventDust = sampleSpectralAir(w.air, sampleEruption.unitDir, 0.0).dust;
+    const double antiDust = sampleSpectralAir(w.air, sampleEruption.unitDir * -1.0, 0.0).dust;
+    expect(ventDust > 5.0e-8 && ventDust > antiDust * 20.0 && ventDust <= 5.0e-4,
+           "volcanic ash injection raises SpectralAir::dust locally at vent while keeping antipode clean",
+           ventDust, antiDust);
+
+    const GeoEventSummary sum = summarizeGeoEvents(oneEruption, sampleEruption.unitDir);
+    expect(sum.activeEruptions == 1 && sum.nearestEruptionKm < 1.0 && sum.nearestEruptionVei == sampleEruption.magnitude,
+           "summarizeGeoEvents reports exact count, distance, and VEI at vent", sum.nearestEruptionKm);
+    std::printf("  [GeoEvents] %d seismic (%d sub) + %d volcanic sites | 10d: %d quakes (M%.1f..%.1f), %d eruptions (VEI %.1f..%.1f) | ventDust=%.2e\n",
+                quakeSites, subQuakeSites, volcSites, seenQuakes, minMw, maxMw, seenEruptions, minVei, maxVei, ventDust);
+}
+
 } // namespace
 
 void testSphereFirst() {
@@ -1049,6 +1161,7 @@ void testSphereFirst() {
     checkSpectralBasis();
     checkOceanGyresAndUpwelling();
     checkLithologyAndKarst();
+    checkGeoEventsAndAsh();
     checkSphereWorld();
     checkSphereBitDeterminism();
 }

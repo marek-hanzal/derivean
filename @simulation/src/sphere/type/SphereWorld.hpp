@@ -4,6 +4,7 @@
 #include "astronomy/type/Sky.hpp"
 #include "geometry/type/Vec3.hpp"
 #include "material/constant/Materials.hpp"
+#include "sphere/type/GeoEvents.hpp"
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -13,12 +14,14 @@
 namespace derivean::sim {
 
 // Unified sphere-first world state: icosahedral dual Voronoi planet + pure spectral Y_lm atmosphere
-// + S2 astronomical Earth-Sun-Moon geometry. No flat planet, no cubed-sphere seams.
+// + S2 astronomical Earth-Sun-Moon geometry + live seismic/volcanic geodynamics. No flat planet, no cubed-sphere seams.
 struct SphereWorld {
     SpherePlanet planet;
     SpectralAir air;
     Instant instant;
     Sky sky;
+    std::vector<GeoSite> geoSites;
+    std::vector<GeoEvent> activeEvents;
 };
 
 // Complete physical answer at any 3D point in planet-centred Earth-fixed space (ECEF, metres).
@@ -64,6 +67,7 @@ struct SphereSample {
     double seaSurfaceTemp{}; // K coupled sea surface temperature
     double oceanUpwelling{}; // m/s Ekman upwelling velocity
     double seaIce{};         // 0..1 polar sea-ice concentration (zero on dry land or warm ocean)
+    GeoEventSummary geoEvents; // live global seismic & volcanic activity relative to this site
 
     // Space & Gravity
     Vec3 gravity;            // m/s² radial toward centre

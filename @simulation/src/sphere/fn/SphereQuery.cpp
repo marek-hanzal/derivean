@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~538 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~548 lines).
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -8,6 +8,7 @@
 #include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -322,11 +323,14 @@ Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& 
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, Workers* workers) {
     SphereWorld world;
     world.planet = evolveSpherePlanet(seed, ageYears, icoLevel, workers);
+    world.geoSites = extractGeoSites(world.planet);
     world.air = makeSpectralAir(world.planet, spectralT);
     world.instant = Instant{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
     world.sky = skyAt(world.instant);
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
+        const auto stepEv = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+        injectVolcanicAsh(world.air, world.planet, stepEv, 2.0 * 3600.0);
         stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0);
         world.instant.seconds += 2.0 * 3600.0;
     }
@@ -337,6 +341,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     }
     world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
+    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
     return world;
 }
 
@@ -350,6 +355,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     const double dtYears = (target - prev) / SecondsPerYear;
     if (dtYears > 0.0 && stepSpherePlanet(world.planet, dtYears)) {
         syncSpectralAirSurface(world.air, world.planet);
+        world.geoSites = extractGeoSites(world.planet);
         geologyChanged = true;
     }
     // Every path to the same calendar time consumes the same complete weather intervals.
@@ -357,8 +363,11 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     const int limit = std::max(1, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
+        const auto stepEv = activeGeoEvents(world.planet, world.geoSites, sub.seconds);
+        injectVolcanicAsh(world.air, world.planet, stepEv, WeatherStepSeconds);
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
+    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
     return geologyChanged;
 }
 
@@ -505,6 +514,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         s.seaIce = 0.0;
     }
 
+    s.geoEvents = summarizeGeoEvents(world.activeEvents, u);
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;
     s.moonDir = moonDir;

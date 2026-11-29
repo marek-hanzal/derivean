@@ -1,4 +1,5 @@
 // Cohesive spherical engine boot, streaming, terrain, water and frame reanchoring scenarios (~340 lines).
+#include "game/fn/GameWater.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
@@ -118,6 +119,47 @@ void testSphereBootAndStreaming() {
     tideJump.timeJump = 22357.0;
     const Frame tideFrame = advance(game, tideJump);
     const auto water = footingAt(game, tideFrame.eye);
+
+    // Live submarine earthquake tsunami impulse emission + single-fire deduplication + expiry pruning.
+    {
+        game.waveImpulses.clear();
+        game.emittedGeoEvents.clear();
+        const sim::Vec3 epiDir = sim::normalized(game.anchor.up + game.anchor.east * (400000.0 / sim::PlanetRadius));
+        sim::GeoEvent quake{};
+        quake.id = 0x5453554E414D4901ULL;
+        quake.kind = sim::GeoEventKind::Earthquake;
+        quake.unitDir = epiDir;
+        quake.startSeconds = game.nature.sphere.instant.seconds - 2000.0;
+        quake.durationSec = 7200.0;
+        quake.magnitude = 7.8;
+        quake.energyJoules = 3.16e16;
+        quake.submarine = true;
+        game.nature.sphere.activeEvents = {quake};
+
+        sim::SphereTerrainColumn inlandCol = sim::sampleSphereTerrain(planet, game.anchor.up);
+        inlandCol.oceanConnected = false;
+        Frame tmpFrame{};
+        prepareWater(game, tmpFrame, inlandCol);
+        expect(game.waveImpulses.empty() && game.emittedGeoEvents.empty(),
+               "landlocked non-oceanConnected site ignores submarine tsunami without consuming event ID");
+
+        const sim::SphereTerrainColumn seaCol = sim::sampleSphereTerrain(planet, game.anchor.up);
+        prepareWater(game, tmpFrame, seaCol);
+        expect(game.waveImpulses.size() == 1
+               && game.waveImpulses[0].kind == sim::WaveImpulseKind::Earthquake
+               && game.waveImpulses[0].amplitude >= 1.2
+               && std::hypot(game.waveImpulses[0].origin.x - game.physics.eye()[0],
+                             game.waveImpulses[0].origin.z - game.physics.eye()[2]) <= 365.0
+               && game.emittedGeoEvents.contains(quake.id),
+               "arriving submarine earthquake emits one Earthquake tsunami wave impulse within local damping range");
+        prepareWater(game, tmpFrame, seaCol);
+        expect(game.waveImpulses.size() == 1,
+               "same active earthquake ID is deduplicated and does not re-emit on subsequent ticks");
+        game.nature.sphere.activeEvents.clear();
+        prepareWater(game, tmpFrame, seaCol);
+        expect(game.emittedGeoEvents.empty(),
+               "expired earthquake IDs are pruned from emittedGeoEvents cleanly");
+    }
     expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),
            "Calendar jump must refresh water without advancing wave playback time");
     expect(tideFrame.overOcean && tideFrame.waterLevel && water.water

@@ -60,6 +60,42 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     chem.salinity = sw.planet.salinity;
     chem.planetAgeGyr = sw.planet.time * 1e-9;
     sim::pruneWaveImpulses(game.waveImpulses, game.clock);
+    // Prune expired seismic/volcanic IDs and trigger arriving submarine tsunami wave packets once per event.
+    if (!game.emittedGeoEvents.empty()) {
+        std::erase_if(game.emittedGeoEvents, [&](uint64_t id) {
+            for (const auto& ev : sw.activeEvents) {
+                if (ev.id == id) return false;
+            }
+            return true;
+        });
+    }
+    if (hasOcean && column.oceanConnected && !sw.activeEvents.empty()) {
+        const sim::Vec3 obsDir = sim::normalized(ecefGround);
+        constexpr double MaxTsunamiRangeM = 3200000.0; // 3200 km basin propagation reach
+        constexpr double NearFieldM = 250000.0;
+        constexpr double TsunamiSpeedMs = 200.0;       // sqrt(g * 4000 m) deep-ocean phase speed
+        for (const auto& ev : sw.activeEvents) {
+            if (!ev.submarine || game.emittedGeoEvents.contains(ev.id)) continue;
+            const double distM = std::acos(std::clamp(sim::dot(obsDir, ev.unitDir), -1.0, 1.0)) * sim::PlanetRadius;
+            if (distM > MaxTsunamiRangeM) continue;
+            const double travelDelay = distM > NearFieldM ? (distM - NearFieldM) / TsunamiSpeedMs : 0.0;
+            if (sw.instant.seconds < ev.startSeconds + travelDelay) continue;
+            game.emittedGeoEvents.insert(ev.id);
+            sim::Vec3 tangent = ev.unitDir - game.anchor.up * sim::dot(ev.unitDir, game.anchor.up);
+            const double tLen = sim::length(tangent);
+            const sim::Vec3 bearing = tLen > 1e-6 ? tangent * (1.0 / tLen) : game.anchor.east;
+            const double east = sim::dot(bearing, game.anchor.east);
+            const double south = sim::dot(bearing, game.anchor.south);
+            // Standoff kept inside the local wave-impulse damping scale (exp(-0.0018*r)) so arriving crests stay visible.
+            const double standoff = std::clamp(distM, 140.0, 360.0);
+            const Position origin{eye[0] + east * standoff, sample.seaLevel, eye[2] + south * standoff};
+            const double localEnergy = (ev.energyJoules * 0.005) / (1.0 + distM / 350000.0);
+            const sim::WaveImpulseKind kind = (ev.kind == sim::GeoEventKind::Earthquake)
+                ? sim::WaveImpulseKind::Earthquake
+                : sim::WaveImpulseKind::Volcano;
+            emitWaveImpulse(game, origin, localEnergy, kind);
+        }
+    }
     const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
     const double seaScale = hasOcean ? 1.0 : 0.0;
     // Evaluate astronomical tide at the sea-surface radius matching `tideMoments.radius` (zero volume bias; DREV-041).

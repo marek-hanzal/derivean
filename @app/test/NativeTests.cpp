@@ -470,6 +470,12 @@ void testInspectorAndEpochs() {
     rec.emplace_back("Ocean / Upwelling m/day", 0.45);
     rec.emplace_back("Ocean / Salinity kg/m³", 35.4);
     rec.emplace_back("Ocean / Sea ice fraction", 0.42);
+    rec.emplace_back("Seismic / Active quakes", 2.0);
+    rec.emplace_back("Seismic / Nearest quake km", 320.0);
+    rec.emplace_back("Seismic / Nearest quake Mw", 7.4);
+    rec.emplace_back("Volcanic / Active eruptions", 1.0);
+    rec.emplace_back("Volcanic / Nearest eruption km", 810.0);
+    rec.emplace_back("Volcanic / Nearest eruption VEI", 4.0);
     rec.emplace_back("Solar irradiance W/m²", 640.0);
     rec.emplace_back("Gravity m/s²", 9.81);
 
@@ -480,9 +486,11 @@ void testInspectorAndEpochs() {
            && rml.find("0.62 m/s") != std::string::npos
            && rml.find("19.3°C") != std::string::npos
            && rml.find("Ice: 42%") != std::string::npos
+           && rml.find("Quakes: 2 (M7.4 @ 320 km)") != std::string::npos
+           && rml.find("Volc: 1 (VEI 4 @ 810 km)") != std::string::npos
            && rml.find("35.4 kg/m³") != std::string::npos
            && rml.find("5.0 m/s") != std::string::npos,
-           "formatInspectionRml escapes values and includes geology, ocean circulation, sea ice, and atmosphere metrics");
+           "formatInspectionRml escapes values and includes geology, ocean, sea ice, seismic/volcanic, and atmosphere metrics");
 
     // Verify SDLK_I toggles showInspect only during live play (ignored when menu or globe is open).
     InputState in{};
