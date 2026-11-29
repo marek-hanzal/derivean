@@ -148,6 +148,7 @@ struct Game {
     std::unordered_map<Cell, std::vector<EcefVoxelKey>, CellHash> localEditKeys;
     uint64_t worldEditSeq{};
     std::vector<StashedWaterCell> stashedWater;
+    std::vector<StashedWaterCell> stashedPoreWater; // still accounted in budget.infiltrated
     std::vector<StashedWaterParcel> stashedParcels;
     std::vector<StashedSandGrain> stashedSand;
     std::vector<StashedDebris> stashedDebris;

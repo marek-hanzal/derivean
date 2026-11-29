@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~664 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~678 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
@@ -92,18 +92,19 @@ bool isSolidAfterReanchor(const Game& game, const sim::TangentAnchor& anchor, Ce
     return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
 }
 
-void stashWaterCell(Game& game, const sim::TangentAnchor& anchor, Cell point, int amount) {
-    if (const auto orig = game.water.origins.find(point); orig != game.water.origins.end()) {
+void stashWaterCell(std::vector<StashedWaterCell>& stash, const WaterOrigins& origins,
+                    const sim::TangentAnchor& anchor, Cell point, int amount) {
+    if (const auto orig = origins.find(point); orig != origins.end()) {
         int sum = 0;
         for (const WaterOrigin& rec : orig->second) sum += rec.amount;
         if (sum == amount) {
             for (const WaterOrigin& rec : orig->second)
-                game.stashedWater.push_back({{rec.ecef[0], rec.ecef[1], rec.ecef[2]}, rec.amount});
+                stash.push_back({{rec.ecef[0], rec.ecef[1], rec.ecef[2]}, rec.amount});
             return;
         }
     }
     const Position center = cellCenter(point);
-    game.stashedWater.push_back({sim::localToEcef(anchor, center[0], center[1], center[2]), amount});
+    stash.push_back({sim::localToEcef(anchor, center[0], center[1], center[2]), amount});
 }
 
 void projectEditIntoLocal(Game& game, Cell point, Material material) {
@@ -244,9 +245,11 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     WaterBudget savedWaterBudget = game.water.budget;
     uint64_t stashedNow = 0;
     forEachWater(game.water, [&](Cell point, int amount) {
-        stashWaterCell(game, prevAnchor, point, amount);
+        stashWaterCell(game.stashedWater, game.water.origins, prevAnchor, point, amount);
         stashedNow += uint64_t(amount);
     });
+    for (const auto& [point, amount] : game.water.poreWater)
+        stashWaterCell(game.stashedPoreWater, game.water.poreOrigins, prevAnchor, point, amount);
     for (const WaterParcel& p : game.water.parcels) {
         game.stashedParcels.push_back({
             sim::localToEcef(prevAnchor, p.position[0], p.position[1], p.position[2]),
@@ -284,6 +287,17 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
             }
         }
         return w.amount <= 0;
+    });
+    // Streamed terrain may still be unknown. Keep the stored pore water intact at its projected
+    // position so loading or moving the origin cannot grant a second pore capacity.
+    std::erase_if(game.stashedPoreWater, [&](const StashedWaterCell& w) {
+        if (!withinLocalProjection(nextAnchor, w.ecef)) return false;
+        const sim::Vec3 local = sim::ecefToLocal(nextAnchor, w.ecef);
+        const Cell point = cellAt({local.x, local.y, local.z});
+        game.water.poreWater[point] += w.amount;
+        game.water.poreOrigins[point].push_back({{w.ecef.x, w.ecef.y, w.ecef.z}, w.amount});
+        game.water.pendingPoreRelease.insert(point);
+        return true;
     });
     std::erase_if(game.stashedParcels, [&](const StashedWaterParcel& p) {
         if (!withinLocalProjection(nextAnchor, p.ecefPos)) return false;
@@ -433,7 +447,7 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
                             // keeps its original position in the stash for a later reanchor.
                             if (displaceWater(game.water, game.world, p)) continue;
                             const int held = waterAt(game.water, p);
-                            stashWaterCell(game, game.anchor, p, held);
+                            stashWaterCell(game.stashedWater, game.water.origins, game.anchor, p, held);
                             addWater(game.water, p, -held);
                             game.water.budget.stashed += uint64_t(held);
                         }

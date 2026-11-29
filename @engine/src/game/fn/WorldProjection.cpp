@@ -25,6 +25,7 @@ void keepEdits(Game& game) {
     recordEdits(game.edits, journal, game.clock);
     std::optional<Cell> noted;
     for (const VoxelChange& change : journal) {
+        reconcilePoreWater(game.water, game.world, change.point);
         const sim::Vec3 ecef = sim::localToEcef(
             game.anchor,
             (change.point.x + 0.5) * double(VoxelSize),

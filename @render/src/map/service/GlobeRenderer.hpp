@@ -17,9 +17,16 @@ struct GlobeView {
     float distance{2.85f};// distance from planet center in planet radii (1.18..5.5)
     int lens{0};          // 0=Natural, 1=Sub-Sea/Elev, 2=Slope/Mtns, 3=Holes/Ridges, 4=Climate, 5=Crust/Plates, 6=Weather/Radar
     bool showPlates{false};
+    bool showWeatherPins{true};
     bool showScale{true};
     bool showGrid{true};
     bool unlit{false};
+};
+
+struct GlobeScreenPin {
+    float normX{};
+    float normY{};
+    bool visible{};
 };
 
 // 1:1 3D Orbital Globe renderer: 8K NASA Gaia Milky Way backdrop + relief-displaced icosahedral planet mesh
@@ -40,6 +47,9 @@ public:
 
     // Raycasts normalized screen coordinates [0..1] onto the unit ECEF planet sphere (for hover telemetry & teleport).
     [[nodiscard]] static std::optional<derivean::sim::Vec3> raycast(float normX, float normY, float aspect, const GlobeView& view);
+
+    // Projects a unit ECEF point on the planet onto normalized screen coordinates [0..1], culling the far hemisphere.
+    [[nodiscard]] static GlobeScreenPin project(const derivean::sim::Vec3& unitEcef, float aspect, const GlobeView& view);
 
     void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
               SDL_GPUTexture* sharedMilkyWay, const derivean::Frame& frame,

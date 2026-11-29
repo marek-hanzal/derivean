@@ -201,7 +201,7 @@ void contactsAndSediment() {
            "Settled sand must become world material");
 }
 
-void coastalSwashAndSleepingPools() {
+void coastalSwash() {
     // DREV-018 part A: sealed granite pits behind a tall dike receive 0 units from calm coastal swash.
     VoxelWorld sealed;
     for (int z = -10; z <= 10; ++z)
@@ -312,20 +312,6 @@ void coastalSwashAndSleepingPools() {
         stepCoastalWaves(overtopped, ledge, surge, {0.0625, 1.4, 0.0625}, waveCursor);
     expect(waterAt(overtopped, {0, 1, 0}) > 0 && overtopped.budget.oceanInflow == overtopped.budget.bulk,
            "A verified wet crest can overtop a dry receiver above the mean waterline");
-
-    // DREV-018 part B: sleeping pools on Sand (256) and Granite (256 full cell) keep losing water without manual wake.
-    for (Material floor : {Material::Sand, Material::Granite}) {
-        VoxelWorld pit;
-        const Cell p{0, 0, 0};
-        setVoxel(pit, {0, -1, 0}, floor);
-        for (Cell d : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) setVoxel(pit, p + d, Material::Granite);
-        WaterState w;
-        seedWater(w, pit, {p, p + Cell{1, 1, 1}}, WaterUnits);
-        const WaterEnvironment env{true, 27.0, 0.4, 8.0, 700.0};
-        for (int tick = 0; tick < 300; ++tick) tickWater(w, pit, env);
-        expect(w.budget.bulk < WaterUnits && (w.budget.infiltrated + w.budget.evaporated) > 0,
-               "Sleeping exposed standing water must continue infiltrating/evaporating");
-    }
 }
 
 } // namespace
@@ -339,5 +325,5 @@ void testWorld() {
     saturatedImpactSpreadsSideways();
     weakBearingFails();
     contactsAndSediment();
-    coastalSwashAndSleepingPools();
+    coastalSwash();
 }

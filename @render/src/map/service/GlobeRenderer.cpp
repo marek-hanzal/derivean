@@ -1,4 +1,4 @@
-// Cohesive 1:1 3D orbital globe renderer (space backdrop + subdivided icosahedral relief mesh + 7 lenses + weather sync, 308 lines).
+// Cohesive 1:1 3D orbital globe renderer (space backdrop + subdivided icosahedral relief mesh + 7 lenses + weather sync, ~333 lines).
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 
@@ -229,6 +229,31 @@ std::optional<derivean::sim::Vec3> GlobeRenderer::raycast(float normX, float nor
     if (t <= 0.0f) return std::nullopt;
     const glm::vec3 hit = glm::normalize(ro + rd * t);
     return derivean::sim::Vec3{double(hit.x), double(hit.y), double(hit.z)};
+}
+
+GlobeScreenPin GlobeRenderer::project(const derivean::sim::Vec3& unitEcef, float aspect, const GlobeView& view) {
+    if (!std::isfinite(aspect)) return {};
+    glm::vec3 ro, right, up, fwd;
+    globeBasis(view, ro, right, up, fwd);
+    glm::vec3 p(float(unitEcef.x), float(unitEcef.y), float(unitEcef.z));
+    const float plen = glm::length(p);
+    if (!(plen >= 1e-5f)) return {};
+    p /= plen;
+
+    // Exact tangent-horizon occlusion on unit sphere: visible iff dot(p, ro) > 1.0 (with limb margin).
+    if (!(glm::dot(p, ro) > 1.04f)) return {};
+
+    const glm::vec3 rel = p - ro;
+    const float z = glm::dot(rel, fwd);
+    if (!(z > 0.05f)) return {};
+
+    const float effAspect = std::max(aspect, 0.25f);
+    const float ndcX = glm::dot(rel, right) / (z * kTanHalfFov * effAspect);
+    const float ndcY = glm::dot(rel, up) / (z * kTanHalfFov);
+    const float nx = ndcX * 0.5f + 0.5f;
+    const float ny = 0.5f - ndcY * 0.5f;
+    if (!(nx >= 0.01f && nx <= 0.99f && ny >= 0.01f && ny <= 0.99f)) return {};
+    return {nx, ny, true};
 }
 
 void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,

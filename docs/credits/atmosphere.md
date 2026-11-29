@@ -311,4 +311,9 @@ Met Office. *Rainbows*. https://weather.metoffice.gov/learn-about/weather/optica
 - **Model:** atmospheric rainbows require unobstructed direct sunlight shining from behind the observer onto falling rain droplets ahead at the antisolar angle, so solid overcast blocking the sun behind the observer suppresses the bow and distant rain curtains start at the curtain distance.
 - **Used in:** `@game/src/sky/fn/rainbowOptics.ts`, `@game/src/sky/fn/rainbow.ts`, `@game/src/scene/service/CubeStage.ts` (DREV-027).
 
+### NOAA NHC / Schott et al. 2012: Saffir–Simpson Hurricane Wind Scale
+Schott, T., Landsea, C., Hafele, G., Lorens, J., Taylor, A., Thurm, H., Ward, B., Willis, M., Zaleski, W. (2012). *The Saffir–Simpson Hurricane Wind Scale*. NOAA National Hurricane Center. https://www.nhc.noaa.gov/aboutsshws.php
+- **Model:** 1-minute sustained tropical cyclone wind thresholds (33, 43, 50, 58, 70 m/s for Categories 1–5) used to classify live hurricane intensity on the 3D globe weather overview.
+- **Used in:** `@app/src/ui/fn/GlobeWeatherSummary.cpp`.
+
 Firn densification (Herron and Langway 1980) is under [ice](ice.md).

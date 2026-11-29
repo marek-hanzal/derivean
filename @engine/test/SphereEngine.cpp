@@ -1,3 +1,4 @@
+// Cohesive spherical engine integration scenarios for boot, streaming, water and frame reanchoring (~300 lines).
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
@@ -249,8 +250,13 @@ void testPolarTransportAndEditPersistence() {
     // Seed a small water pocket right before teleporting so exact bulk/stashed round-trip is tested cleanly.
     const Cell waterCell = cellAt({feet[0] - 1.5, *ready.ground + 1.0, feet[2]});
     seedWater(game.water, game.world, {waterCell, waterCell + Cell{1, 1, 1}}, WaterUnits);
+    constexpr int poreUnits = 8;
+    const Cell moistCell = airCell;
+    game.water.poreWater[moistCell] = poreUnits; // eight water quanta fit the placed basalt
+    game.water.budget.infiltrated = poreUnits;
+    game.water.budget.initial += poreUnits;
     const uint64_t waterInitialBefore = game.water.budget.initial;
-    expect(waterInitialBefore == uint64_t(WaterUnits), "Seeded water initial budget recorded");
+    expect(waterInitialBefore == uint64_t(WaterUnits + poreUnits), "Seeded water initial budget recorded");
 
     // 1. Teleport to the antipode and confirm journal, stashed water accounting & zero fake debris loss.
     Command toAntipode = idleCommand();
@@ -262,6 +268,8 @@ void testPolarTransportAndEditPersistence() {
     forEachWater(game.water, [&](Cell, int amt) { awayBricks += uint64_t(amt); });
     expect(awayBricks == game.water.budget.bulk && game.water.budget.bulk == 0 && game.water.budget.stashed == uint64_t(WaterUnits),
            "While away at antipode, active bulk == bricks == 0 and stashed accounts for distant water");
+    expect(game.water.poreWater.empty() && game.stashedPoreWater.size() == 1 && game.water.budget.infiltrated == poreUnits,
+           "Pore water stashes without changing the subsurface budget");
     expect(game.bodies.empty() && game.stashedDebris.size() == 1 && game.debrisEscapedKg == 0.0,
            "Teleport stashing must preserve debris in ECEF without inflating debrisEscapedKg");
 
@@ -305,6 +313,9 @@ void testPolarTransportAndEditPersistence() {
     expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
     expect(materialAt(game.world, airCell) == Material::Basalt, "Placed Basalt voxel must remain after teleport away and back");
     expect(materialAt(game.world, adjAirCell) == Material::Granite, "Adjacent placed Granite voxel must survive without ECEF key collision");
+    expect(game.water.poreWater.contains(moistCell) && game.water.poreWater.at(moistCell) == poreUnits
+               && game.stashedPoreWater.empty() && game.water.budget.infiltrated == poreUnits,
+           "Returning restores pore water and its occupied capacity at the same voxel");
 
     // 2b. DREV-051: 1 m wide falling slab whose EDGE (not center!) intersects a local voxel water pool must emit Splash!
     {
@@ -523,6 +534,9 @@ void testPolarTransportAndEditPersistence() {
         Command loopC = idleCommand(); loopC.teleportSphere = baseUp; advance(game, loopC);
         expect(waterAt(game.water, waterLoopCell) == 100 && waterAt(game.water, editCell) == 0,
                "Closed wet anchor loop with non-mutating water ticks must return 100 water units to exact original cell");
+        expect(game.water.poreWater.contains(moistCell) && game.water.poreWater.at(moistCell) == poreUnits
+                   && !game.water.poreWater.contains(moistCell + Cell{1, 0, 0}),
+               "Silent sub-voxel reanchors must keep pore water attached to its original basalt voxel");
 
         // DREV-012: draining and refilling a cell via addWater (100 -> 0 -> 100) must invalidate its retained ECEF origin.
         expect(!game.water.origins.empty(), "Silent reanchor retained water origin before drain/refill");

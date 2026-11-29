@@ -287,21 +287,25 @@ float4 fsMain(FSIn input) : SV_Target0 {
         float cN1 = (noise3(cShift1 * 18.0 + float3(5.3, 11.7, 3.1)) - 0.5) * 0.24
                   + (noise3(rotOctave(cShift1) * 44.0 + float3(9.1, 4.7, 13.3)) - 0.5) * 0.13;
         float cloudMask = smoothstep(0.08, 0.88, wCloud + (cN0 * cw0 + cN1 * cw1) * smoothstep(0.04, 0.25, wCloud));
-        col = lerp(col, srgbToLin(float3(0.92, 0.95, 0.99)), cloudMask * 0.84);
+        col = lerp(col, srgbToLin(float3(0.90, 0.94, 0.99)), cloudMask * 0.62);
 
         float wRh = wTop.a;
         float wTempC = wBot.b * 90.0 - 45.0;
         float dustRadar = (1.0 - isWater) * smoothstep(0.52, 0.28, wRh) * smoothstep(3.4, 9.5, wSpd) * smoothstep(2.0, 12.0, wTempC) * (1.0 - smoothstep(0.05, 0.25, wPrecip));
         col = lerp(col, srgbToLin(float3(0.86, 0.50, 0.18)), dustRadar * 0.65);
 
-        float rainCore = smoothstep(0.08, 0.82, wPrecip);
-        float3 radarCol = lerp(srgbToLin(float3(0.14, 0.84, 1.00)), srgbToLin(float3(0.24, 0.92, 0.42)), smoothstep(0.10, 0.32, wPrecip));
-        radarCol = lerp(radarCol, srgbToLin(float3(1.00, 0.78, 0.14)), smoothstep(0.32, 0.58, wPrecip));
-        radarCol = lerp(radarCol, srgbToLin(float3(1.00, 0.20, 0.68)), smoothstep(0.58, 0.88, wPrecip));
-        col = lerp(col, radarCol, rainCore * 0.88);
+        float rainCore = smoothstep(0.05, 0.72, wPrecip);
+        float snowFrac = 1.0 - smoothstep(-1.5, 2.0, wTempC);
+        float3 rainCol = lerp(srgbToLin(float3(0.14, 0.84, 1.00)), srgbToLin(float3(0.24, 0.92, 0.42)), smoothstep(0.08, 0.28, wPrecip));
+        rainCol = lerp(rainCol, srgbToLin(float3(1.00, 0.78, 0.14)), smoothstep(0.28, 0.54, wPrecip));
+        rainCol = lerp(rainCol, srgbToLin(float3(1.00, 0.18, 0.68)), smoothstep(0.54, 0.84, wPrecip));
+        float3 snowCol = lerp(srgbToLin(float3(0.62, 0.86, 1.00)), srgbToLin(float3(0.88, 0.96, 1.00)), smoothstep(0.08, 0.38, wPrecip));
+        snowCol = lerp(snowCol, srgbToLin(float3(0.72, 0.78, 1.00)), smoothstep(0.38, 0.78, wPrecip));
+        float3 radarCol = lerp(rainCol, snowCol, snowFrac);
+        col = lerp(col, radarCol, rainCore * 0.92);
 
-        float stormCore = smoothstep(0.40, 0.78, wPrecip) * smoothstep(4.0, 16.0, wTempC);
-        float boltSpark = pow(max(noise3(sphereN * 36.0 + float3(floor(u.auroraParams.w * 4.0) * 1.37)), 0.0), 6.0) * stormCore;
+        float stormCore = smoothstep(0.34, 0.70, wPrecip) * smoothstep(3.0, 14.0, wTempC);
+        float boltSpark = pow(max(noise3(sphereN * 36.0 + float3(floor(u.auroraParams.w * 4.0) * 1.37)), 0.0), 4.5) * stormCore;
 
         // 11-tap dual-phase spherical LIC wind filaments.
         float flowCycle = u.auroraParams.w * 0.28;
@@ -317,11 +321,11 @@ float4 fsMain(FSIn input) : SV_Target0 {
         float windStreak = (smoothstep(0.555, 0.665, lic0 / 11.0) * w0 + smoothstep(0.555, 0.665, lic1 / 11.0) * w1) * smoothstep(2.5, 16.0, wSpd);
         baseAlbedo = col;
         float3 isoCol = lerp(float3(0.42, 0.72, 1.0), float3(1.0, 0.80, 0.42), highW);
-        diagEmissive += isoCol * isobarLine * 0.22 * (0.45 + 0.55 * dayMask);
-        diagEmissive += float3(0.55, 0.92, 1.0) * (windStreak * 0.42) * (0.45 + 0.55 * dayMask);
-        diagEmissive += radarCol * rainCore * 0.36 * (0.45 + 0.55 * dayMask);
-        diagEmissive += float3(0.95, 0.62, 0.22) * dustRadar * 0.24 * (0.45 + 0.55 * dayMask);
-        diagEmissive += float3(0.85, 0.92, 1.0) * boltSpark * 1.4;
+        diagEmissive += isoCol * isobarLine * 0.24 * (0.55 + 0.45 * dayMask);
+        diagEmissive += float3(0.55, 0.92, 1.0) * (windStreak * 0.44) * (0.55 + 0.45 * dayMask);
+        diagEmissive += radarCol * rainCore * 0.56 * (0.72 + 0.28 * dayMask);
+        diagEmissive += float3(0.95, 0.62, 0.22) * dustRadar * 0.28 * (0.55 + 0.45 * dayMask);
+        diagEmissive += float3(0.88, 0.94, 1.0) * boltSpark * 1.65;
     }
 
     float magmaHeat = clamp((inColor.r - max(inColor.g * 1.45, inColor.b * 2.2)) * 2.4, 0.0, 1.0) * (1.0 - isWater);
