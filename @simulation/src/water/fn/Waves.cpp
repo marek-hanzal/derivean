@@ -293,6 +293,12 @@ WaveImpulse makeWaveImpulse(Vec3 origin, double startTime, double energyJoules, 
             imp.speed = std::clamp(24.0 + 8.5 * std::max(0.0, logE - 11.0), 24.0, 72.0);
             imp.damping = 0.0014;
             break;
+        case WaveImpulseKind::Impact:
+            imp.amplitude = std::clamp(2.4 + 1.10 * std::max(0.0, logE - 12.0), 2.4, 14.0);
+            imp.wavelength = std::clamp(85.0 + 35.0 * std::max(0.0, logE - 12.0), 85.0, 320.0);
+            imp.speed = std::clamp(28.0 + 9.5 * std::max(0.0, logE - 12.0), 28.0, 80.0);
+            imp.damping = 0.0012;
+            break;
     }
     return imp;
 }

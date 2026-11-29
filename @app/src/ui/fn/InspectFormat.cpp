@@ -111,6 +111,11 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     const int nErupt = int(std::lround(findNum(record, "Volcanic / Active eruptions").value_or(0.0)));
     const double nearEruptKm = findNum(record, "Volcanic / Nearest eruption km").value_or(1e9);
     const double nearEruptVei = findNum(record, "Volcanic / Nearest eruption VEI").value_or(0.0);
+    const int nCraters = int(std::lround(findNum(record, "Impacts / Preserved craters").value_or(0.0)));
+    const double nearCraterKm = findNum(record, "Impacts / Nearest crater km").value_or(1e9);
+    const double nearCraterDiamKm = findNum(record, "Impacts / Nearest crater diam km").value_or(0.0);
+    const double nearCraterAgeMyr = findNum(record, "Impacts / Nearest crater age Myr").value_or(0.0);
+    const bool insideCrater = findNum(record, "Impacts / Inside crater").value_or(0.0) > 0.5;
 
     const double solar = findNum(record, "Solar irradiance W/m²").value_or(0.0);
     const double grav = findNum(record, "Gravity m/s²").value_or(9.81);
@@ -133,6 +138,19 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
         std::snprintf(geoBuf, sizeof(geoBuf), "Seismic: calm · Volcanic: calm");
     }
 
+    char craterBuf[128];
+    if (nCraters > 0 && nearCraterKm < 1e8) {
+        if (insideCrater) {
+            std::snprintf(craterBuf, sizeof(craterBuf), "Crater: INSIDE D%.1f km (%.0f Myr · %d on planet)<br/>",
+                          nearCraterDiamKm, nearCraterAgeMyr, nCraters);
+        } else {
+            std::snprintf(craterBuf, sizeof(craterBuf), "Craters: %d · nearest D%.1f km @ %.0f km<br/>",
+                          nCraters, nearCraterDiamKm, nearCraterKm);
+        }
+    } else {
+        craterBuf[0] = '\0';
+    }
+
     char iceBuf[96];
     if (freshIceM > 0.005) {
         std::snprintf(iceBuf, sizeof(iceBuf), "Freshwater ice: %.0f%% (%.2f m)<br/>", freshIcePct, freshIceM);
@@ -140,7 +158,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
         iceBuf[0] = '\0';
     }
 
-    char buf[1920];
+    char buf[2048];
     std::snprintf(buf, sizeof(buf),
                   "<span class=\"insp-sec\">TERRAIN &amp; LITHOLOGY</span><br/>"
                   "Pos: %.3f°%c %.3f°%c<br/>"
@@ -150,7 +168,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   "<span class=\"insp-sec\">TECTONICS &amp; PLANET</span><br/>"
                   "Regime: %s (%.1f cm/yr)<br/>"
                   "Mantle dT: %+.0f K · Magma: %.0f%%<br/>"
-                  "%s<br/>"
+                  "%s<br/>%s"
                   "Day: %.2f h · Gravity: %.2f m/s²<br/>"
                   "<span class=\"insp-sec\">OCEAN CIRCULATION</span><br/>"
                   "Current: %.2f m/s · SST: %.1f°C · Ice: %.0f%%<br/>"
@@ -166,7 +184,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   digFloor, geotherm,
                   regime.c_str(), plateSpd,
                   mantleK, magma * 100.0,
-                  geoBuf,
+                  geoBuf, craterBuf,
                   dayH, grav,
                   ocCur, ocSst, ocIce,
                   ocUpw, ocSal, iceBuf,

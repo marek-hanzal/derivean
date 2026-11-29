@@ -1,4 +1,4 @@
-// Cohesive live global weather & geodynamic atlas scanner, storm/quake/volcano classifier, and 3D globe pin extractor (~395 lines).
+// Cohesive live global weather & geodynamic atlas scanner, storm/quake/volcano/bolide classifier, and 3D globe pin extractor (~445 lines).
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "sphere/fn/StormSystems.hpp"
 
@@ -28,16 +28,17 @@ double unitDot(const derivean::sim::Vec3& a, const derivean::sim::Vec3& b) {
 int kindPriority(WeatherMarkerKind k) {
     switch (k) {
         case WeatherMarkerKind::Tornado:      return 0;
-        case WeatherMarkerKind::Volcano:      return 1;
-        case WeatherMarkerKind::Earthquake:   return 2;
-        case WeatherMarkerKind::Hurricane:    return 3;
-        case WeatherMarkerKind::Supercell:    return 4;
-        case WeatherMarkerKind::Thunderstorm: return 5;
-        case WeatherMarkerKind::Cyclone:      return 6;
-        case WeatherMarkerKind::Blizzard:     return 7;
-        case WeatherMarkerKind::HeavyRain:    return 8;
+        case WeatherMarkerKind::Impact:       return 1;
+        case WeatherMarkerKind::Volcano:      return 2;
+        case WeatherMarkerKind::Earthquake:   return 3;
+        case WeatherMarkerKind::Hurricane:    return 4;
+        case WeatherMarkerKind::Supercell:    return 5;
+        case WeatherMarkerKind::Thunderstorm: return 6;
+        case WeatherMarkerKind::Cyclone:      return 7;
+        case WeatherMarkerKind::Blizzard:     return 8;
+        case WeatherMarkerKind::HeavyRain:    return 9;
     }
-    return 9;
+    return 10;
 }
 
 void pushStormMarker(GlobalWeatherDigest& out, int kindCode, const derivean::sim::Vec3& center,
@@ -139,7 +140,8 @@ DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& w
 GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                                          const std::vector<derivean::sim::StormCell>* storms,
                                          double calendarSeconds,
-                                         const std::vector<derivean::sim::GeoEvent>* activeEvents) {
+                                         const std::vector<derivean::sim::GeoEvent>* activeEvents,
+                                         const std::vector<derivean::sim::ImpactEvent>* activeImpacts) {
     GlobalWeatherDigest out{};
 
     // 1. Authoritative named storm cells (Hurricanes, Supercells + live Tornadoes, Extratropical Cyclones).
@@ -188,6 +190,34 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                 const bool tsunami = ev.submarine && ev.magnitude >= 6.8;
                 std::snprintf(pbuf, sizeof(pbuf), tsunami ? "TSUNAMI M%.1f" : "EQ M%.1f", ev.magnitude);
                 std::snprintf(dbuf, sizeof(dbuf), ev.submarine ? "M%.1f · Subsea" : "M%.1f · Fault", ev.magnitude);
+            }
+            m.pinLabel = pbuf;
+            m.detail = dbuf;
+            out.markers.push_back(std::move(m));
+        }
+    }
+
+    // 1c. Live atmospheric bolides, airbursts & ground/ocean impactors from SphereWorld::activeImpacts.
+    if (activeImpacts) {
+        for (const auto& imp : *activeImpacts) {
+            ++out.impacts;
+            char pbuf[48], dbuf[64];
+            WeatherMarker m{};
+            m.kind = WeatherMarkerKind::Impact;
+            m.center = imp.unitDir;
+            m.metric = float(imp.tntKilotons);
+            m.intensity = float(std::clamp(0.35 + 0.22 * std::log10(std::max(1.0, imp.tntKilotons)), 0.35, 1.0));
+            m.badge = "IMP";
+            if (imp.tntKilotons >= 1000.0) {
+                std::snprintf(pbuf, sizeof(pbuf), "IMPACT %.1f Mt", imp.tntKilotons * 0.001);
+            } else {
+                std::snprintf(pbuf, sizeof(pbuf), "BOLIDE %.0f kt", std::max(1.0, imp.tntKilotons));
+            }
+            if (imp.airburstAltM > 0.0) {
+                std::snprintf(dbuf, sizeof(dbuf), "Airburst @ %.0f km", imp.airburstAltM * 0.001);
+            } else {
+                std::snprintf(dbuf, sizeof(dbuf), imp.overOcean ? "Ocean hit · D%.1f km" : "Crater D%.1f km",
+                              imp.craterDiameterM * 0.001);
             }
             m.pinLabel = pbuf;
             m.detail = dbuf;
@@ -327,6 +357,7 @@ const char* classifyWeatherPhenomenon(const DecodedWeatherPoint& pt,
     if (outNearestKm) *outNearestKm = bestKm;
 
     if (best) {
+        if (best->kind == WeatherMarkerKind::Impact && bestKm < 180.0) return "Bolide / Cosmic Impact";
         if (best->kind == WeatherMarkerKind::Volcano && bestKm < 160.0) return "Active Volcanic Eruption";
         if (best->kind == WeatherMarkerKind::Earthquake && bestKm < 140.0) {
             if (best->category && best->metric >= 6.8f) return "Submarine Quake / Tsunami";
@@ -361,6 +392,7 @@ const char* classifyWeatherPhenomenon(const DecodedWeatherPoint& pt,
 const char* weatherMarkerPinClass(WeatherMarkerKind kind) {
     switch (kind) {
         case WeatherMarkerKind::Tornado:      return "pin-tornado";
+        case WeatherMarkerKind::Impact:       return "pin-imp";
         case WeatherMarkerKind::Volcano:      return "pin-volc";
         case WeatherMarkerKind::Earthquake:   return "pin-eq";
         case WeatherMarkerKind::Hurricane:    return "pin-hurr";
@@ -376,6 +408,7 @@ const char* weatherMarkerPinClass(WeatherMarkerKind kind) {
 const char* weatherMarkerBadgeClass(WeatherMarkerKind kind) {
     switch (kind) {
         case WeatherMarkerKind::Tornado:      return "wx-b-tornado";
+        case WeatherMarkerKind::Impact:       return "wx-b-imp";
         case WeatherMarkerKind::Volcano:      return "wx-b-volc";
         case WeatherMarkerKind::Earthquake:   return "wx-b-eq";
         case WeatherMarkerKind::Hurricane:    return "wx-b-hurr";
@@ -390,6 +423,7 @@ const char* weatherMarkerBadgeClass(WeatherMarkerKind kind) {
 
 bool isSevereWeatherMarker(WeatherMarkerKind kind) {
     return kind == WeatherMarkerKind::Tornado
+        || kind == WeatherMarkerKind::Impact
         || kind == WeatherMarkerKind::Volcano
         || kind == WeatherMarkerKind::Earthquake
         || kind == WeatherMarkerKind::Hurricane
@@ -404,7 +438,8 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
         wx,
         sphereWorld ? &sphereWorld->air.storms : nullptr,
         calendarSeconds,
-        sphereWorld ? &sphereWorld->activeEvents : nullptr);
+        sphereWorld ? &sphereWorld->activeEvents : nullptr,
+        sphereWorld ? &sphereWorld->activeImpacts : nullptr);
 }
 
 } // namespace derivean::app

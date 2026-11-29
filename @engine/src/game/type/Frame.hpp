@@ -249,6 +249,9 @@ struct GeodynamicFrame {
     double eruptionHeightM{};  // Plinian column top height above vent (m)
     double eruptionRadiusM{};  // umbrella/plume characteristic radius (m)
     double eruptionAgeSec{};   // seconds since eruption onset
+    double impactFlash{};      // 0..1 blinding bolide / airburst sky flash (Brown et al. 2002; Chyba et al. 1993)
+    Position impactDir{0, 1, 0}; // local ENU unit direction toward active bolide/airburst flash
+    double impactBlastPa{};    // Collins et al. (2005) delayed sonic-boom blast overpressure (Pa)
 };
 
 struct Frame {

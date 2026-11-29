@@ -1,4 +1,4 @@
-// Cohesive local ocean/river water projection, async WaterFlow/WaveForcing bake, sea-ice & tsunami coupling (~296 lines).
+// Cohesive local ocean/river water projection, async WaterFlow/WaveForcing bake, sea-ice, freshwater ice & impact waves (~321 lines).
 #include "game/fn/GameWater.hpp"
 
 #include "astronomy/fn/Place.hpp"
@@ -8,6 +8,7 @@
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/Tsunami.hpp"
+#include "water/fn/CoastalWaves.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
 
@@ -62,6 +63,37 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     chem.salinity = sw.planet.salinity;
     chem.planetAgeGyr = sw.planet.time * 1e-9;
     sim::pruneWaveImpulses(game.waveImpulses, game.clock);
+    if (!game.emittedOceanImpacts.empty()) {
+        std::erase_if(game.emittedOceanImpacts, [&](uint64_t id) {
+            return std::none_of(sw.activeImpacts.begin(), sw.activeImpacts.end(),
+                                [id](const sim::ImpactEvent& ev) { return ev.id == id; });
+        });
+    }
+    // Live ocean-striking asteroid/bolide impactor injects a causal, radially attenuated impact wave packet upon arrival.
+    if (hasOcean && column.oceanConnected && !sw.activeImpacts.empty()) {
+        constexpr double kImpactWaveSpeedMs = 45.0;
+        const sim::Vec3 uObs = sim::normalized(ecefGround);
+        for (const auto& ev : sw.activeImpacts) {
+            if (!ev.overOcean || ev.airburstAltM > 0.0 || ev.craterDiameterM < 150.0) continue;
+            if (game.emittedOceanImpacts.contains(ev.id)) continue;
+            const double distM = std::acos(std::clamp(sim::dot(uObs, ev.unitDir), -1.0, 1.0)) * sim::PlanetRadius;
+            if (distM >= 250000.0) continue;
+            const double clampedDist = std::min(distM, 280.0);
+            const double arrivalSec = std::max(0.0, (distM - clampedDist) / kImpactWaveSpeedMs);
+            const double tau = sw.instant.seconds - ev.startSeconds;
+            if (tau >= arrivalSec && tau <= arrivalSec + 90.0) {
+                const sim::Vec3 localHit = sim::ecefToLocal(game.anchor, ev.unitDir * (sim::PlanetRadius + sample.seaLevel));
+                const double horiz = std::hypot(localHit.x - eye[0], localHit.z - eye[2]);
+                const double dirX = horiz > 1.0 ? ((localHit.x - eye[0]) / horiz) : 1.0;
+                const double dirZ = horiz > 1.0 ? ((localHit.z - eye[2]) / horiz) : 0.0;
+                const Position origin{eye[0] + dirX * clampedDist, sample.seaLevel, eye[2] + dirZ * clampedDist};
+                const double spread = clampedDist / std::max(clampedDist, distM);
+                const double effEnergy = std::max(1.0e12, ev.energyJoules * spread * spread);
+                pushWaveImpulse(game.waveImpulses, origin, game.clock, effEnergy, sim::WaveImpulseKind::Impact);
+                game.emittedOceanImpacts.insert(ev.id);
+            }
+        }
+    }
     const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
     const double seaScale = hasOcean ? 1.0 : 0.0;
     // Evaluate astronomical tide at the sea-surface radius matching `tideMoments.radius` (zero volume bias; DREV-041).

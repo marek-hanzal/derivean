@@ -1,4 +1,4 @@
-// Cohesive RmlUi HUD, pause/world/clock/epoch menu, F3 perf overlay, Field Inspector (I), and 3D globe controller (~645 lines).
+// Cohesive RmlUi HUD, pause/world/clock/epoch menu, F3 perf overlay, Field Inspector (I), and 3D globe controller (~676 lines).
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -256,6 +256,7 @@ void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
 void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
                     const std::vector<derivean::sim::StormCell>* activeStorms,
                     const std::vector<derivean::sim::GeoEvent>* activeEvents,
+                    const std::vector<derivean::sim::ImpactEvent>* activeImpacts,
                     const derivean::Inspection* inspection,
                     const InputState& input,
                     const derivean::render::RenderDiagnostics& diag,
@@ -457,7 +458,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                 ? &(*frame->globalWeather)
                 : (cachedWeather_ ? &(*cachedWeather_) : nullptr);
             if (wxPtr && (weatherDigestDirty_ || (now - lastDigestSec_) >= 0.5)) {
-                weatherDigest_ = analyzeGlobalWeather(*wxPtr, activeStorms, frame->calendar.seconds, activeEvents);
+                weatherDigest_ = analyzeGlobalWeather(*wxPtr, activeStorms, frame->calendar.seconds, activeEvents, activeImpacts);
                 weatherDigestDirty_ = false;
                 lastDigestSec_ = now;
             }
@@ -532,10 +533,11 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             setActiveClass("btn-wx-precip", wxFilter_ == 2);
             char sbuf[256];
             std::snprintf(sbuf, sizeof(sbuf),
-                          "Hurr %d · Torn %d · EQ %d · Volc %d<br/>"
+                          "Hurr %d · Torn %d · EQ %d · Volc %d · Imp %d<br/>"
                           "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %.0f hPa",
                           weatherDigest_.hurricanes, weatherDigest_.tornadoes,
                           weatherDigest_.earthquakes, weatherDigest_.eruptions,
+                          weatherDigest_.impacts,
                           weatherDigest_.rainPct, weatherDigest_.snowPct,
                           weatherDigest_.maxWindMs, weatherDigest_.minPresHpa);
             setText("globe-wx-summary", sbuf);

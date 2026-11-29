@@ -57,6 +57,7 @@ public:
     void update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
                 const std::vector<derivean::sim::StormCell>* activeStorms,
                 const std::vector<derivean::sim::GeoEvent>* activeEvents,
+                const std::vector<derivean::sim::ImpactEvent>* activeImpacts,
                 const derivean::Inspection* inspection,
                 const InputState& input,
                 const derivean::render::RenderDiagnostics& diag,

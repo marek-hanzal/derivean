@@ -125,14 +125,27 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     skyRes.uniforms.j2000X.w = iceOpt.haloStrength;
     skyRes.uniforms.j2000Y.w = iceOpt.parheliaStrength;
 
-    // Step transient celestial (planets, comets, IMO meteors/fireballs) & 3D storm lightning before lighting passes.
+    // Step transient celestial (planets, comets, IMO meteors/fireballs), bolide airburst flash & 3D storm lightning.
     const float skyBright = skyRes.skyLuminance * skyRes.uniforms.skyZenithAndScale.w;
     const auto fireballLight = celestial_.update(*frame, skyBright, dt);
     const auto& stormOut = stormFx_.step(*frame, cam.renderOrigin, dt);
-    if (fireballLight && (!stormOut.groundFlash || fireballLight->strength >= stormOut.groundFlash->strength)) {
-        applyTransientSkyLight(skyRes.uniforms, *fireballLight);
-    } else if (stormOut.groundFlash) {
-        applyTransientSkyLight(skyRes.uniforms, *stormOut.groundFlash);
+    std::optional<TransientSkyLight> bestFlash;
+    if (fireballLight) bestFlash = fireballLight;
+    if (stormOut.groundFlash && (!bestFlash || stormOut.groundFlash->strength > bestFlash->strength)) {
+        bestFlash = stormOut.groundFlash;
+    }
+    if (frame->geodynamics.impactFlash > 0.02) {
+        TransientSkyLight impLight{};
+        impLight.dir = glm::normalize(glm::vec3(
+            float(frame->geodynamics.impactDir[0]),
+            std::max(0.08f, float(frame->geodynamics.impactDir[1])),
+            float(frame->geodynamics.impactDir[2])));
+        impLight.color = glm::vec3(0.76f, 0.90f, 1.0f);
+        impLight.strength = float(std::clamp(frame->geodynamics.impactFlash * 2.6, 0.0, 2.8));
+        if (!bestFlash || impLight.strength > bestFlash->strength) bestFlash = impLight;
+    }
+    if (bestFlash) {
+        applyTransientSkyLight(skyRes.uniforms, *bestFlash);
     }
 
     ShadowFragUniforms shadowUniforms{};

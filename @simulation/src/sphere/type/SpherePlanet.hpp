@@ -4,6 +4,7 @@
 #include "geometry/type/Vec3.hpp"
 #include "planet/type/Planet.hpp"
 #include "sphere/type/IcoGrid.hpp"
+#include "sphere/type/Impacts.hpp"
 #include "sphere/type/SphereMantle.hpp"
 #include "sphere/type/SphereTectonics.hpp"
 
@@ -93,6 +94,9 @@ struct SpherePlanet {
     // Static per-cell cached factors (derived purely from seed/grid/mantle basis; immutable after init).
     std::vector<double> cratonBasinFactor; // m per unit contInterior for intracratonic rift/basin depression
     std::vector<uint32_t> mantleCellBin;   // IcoGrid cell -> mantle spectral grid bin index
+
+    // Preserved geological impact craters & multi-ring basins accumulated across deep time (Holsapple 1993; Neukum & Ivanov 1994).
+    std::vector<ImpactCrater> craters;
 };
 
 } // namespace derivean::sim

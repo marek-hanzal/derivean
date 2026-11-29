@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~548 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~604 lines).
 #include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
@@ -11,6 +11,7 @@
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -172,10 +173,16 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     const bool oceanConnected = planet.surfaceWater > 0.0 && standingShare <= 0.5
         && (planet.oceanMask.empty() ? true : sampleField(planet.oceanMask, tri) > 0.30);
 
-    const SphereReliefSample relief = sampleSphereRelief({
+    SphereReliefSample relief = sampleSphereRelief({
         planet.seed, u, aboveSea, macroGrad, orogenWeight, arcWeight, cratonWeight, meanPrec, meanTemp, filterMeters,
         divergence, strainRate, felsicThick, oceanConnected,
     });
+    const ImpactRelief impRelief = evaluateImpactRelief(planet.craters, u, filterMeters, planet.seed);
+    relief.offset += impRelief.offset;
+    const double impSlope = length(impRelief.grad);
+    if (impSlope > 1e-4) {
+        relief.slope = std::sqrt(relief.slope * relief.slope + impSlope * impSlope);
+    }
 
     const double ground = macroElev + relief.offset;
     const double relSea = planet.surfaceWater > 0.0 ? (ground - planet.seaLevel) : (ground + 4000.0);
@@ -245,7 +252,14 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         surf = (relSea > 2650.0 && relief.slope < 0.55) ? Material::Ice : Material::Snow;
     } else if (bareRock || coastalCliff) {
         cover = 0.0;
-        surf = stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 0.5, ground, planet.seaLevel, planet.seaLevel, false, coastalCliff, meanPrec);
+        surf = (impRelief.meltSheet > 0.45)
+            ? Material::Basalt
+            : stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 0.5, ground, planet.seaLevel, planet.seaLevel, false, coastalCliff, meanPrec);
+    } else if (impRelief.meltSheet > 0.55) {
+        cover = std::min(cover, 0.5);
+        surf = (relief.slope > 0.30) ? Material::Quartzite : Material::Basalt;
+    } else if (impRelief.ejecta > 0.45) {
+        surf = (relief.slope > 0.34) ? Material::Scree : Material::Gravel;
     } else if (oceanConnected && relSea < 4.5 && relief.slope < 0.36) {
         surf = Material::Sand;
     } else if (!oceanConnected && relSea < -12.0 && meanPrec < 0.72) {
@@ -343,6 +357,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
     world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+    world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
     updateTsunamis(world);
     return world;
 }
@@ -370,6 +385,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
     world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+    world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
     updateTsunamis(world, geologyChanged);
     return geologyChanged;
 }
@@ -552,6 +568,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     }
 
     s.geoEvents = summarizeGeoEvents(world.activeEvents, u);
+    s.impacts = summarizeImpacts(world.planet, world.activeImpacts, u);
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;
     s.moonDir = moonDir;

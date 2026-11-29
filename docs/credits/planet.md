@@ -126,3 +126,47 @@ Keefer, D. K. (1984). Landslides caused by earthquakes. *Geological Society of A
 **Propagation in `Tsunami.cpp`.** Minimum-time routes follow flooded edges only, using $c=\sqrt{gh}$ and linearly varying edge depths. Directions and interpolated travel times are limited by the icosahedral resolution, so sub-grid inlets and shadowing can only be resolved by the local terrain. A one-metre depth floor regularizes travel time at marginal wet cells. The envelope uses radial spreading and Green's law, capped at $0.44h$ before the nearshore linear wave could overturn (Battjes & Janssen 1978 in [coasts](coasts.md)). A 48-calendar-hour source horizon bounds live work. Routes are reused until bathymetry changes. Terrain updates use the current epoch's seabed. The water surface is sampled from world time. Frame render data carries up to eight local tangent-plane projections, faded over 3–4 km. No full spherical momentum, interference, or energy solve is performed.
 
 **Shore in `CoastalWaves.cpp`.** A connected wet donor within 16 m can relax the first dry air voxel toward the positive incident head while the flow points into shore. The search uses the upper 4 m of submerged terrain and a 12 m receiver band. For a known open column with a deeper bed, the submerged search band supplies a lower-bound depth proxy. Wind and tide remain separate from the tsunami signal. The coastal boundary samples the local astronomical tide and pressure at each loaded chunk. It checks loaded solids and a path to the open ocean and records every admitted unit in the exterior-ocean ledger. The voxel solver then transports the admitted water over the drawn terrain. A rolling scan of loaded terrain bounds cost. Calendar jumps evaluate the incident wave at the destination time. Queries of unloaded terrain return the same global incident wave. Past voxel overflow, infiltration, or erosion require a replay outside the current streaming and calendar-jump model.
+
+## Space impacts, planetary cratering and atmospheric airbursts
+
+### Holsapple 1993: impact crater scaling laws
+Holsapple, K. A. (1993). The scaling of impact processes in planetary sciences. *Annual Review of Earth and Planetary Sciences* 21, 333–373. doi:10.1146/annurev.ea.21.050193.002001
+- **Model:** gravity-regime transient crater diameter scaling $D_{\mathrm{tc}} \propto (\rho_i/\rho_t)^{1/3} L^{0.78} v^{0.44} g^{-0.22} \sin^{1/3}\theta$.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`).
+
+### Melosh 1989; Grieve and Pesonen 1992; Grieve and Cintala 1992; Housen et al. 1983: crater morphology, melt sheets and ejecta blankets
+Melosh, H. J. (1989). *Impact Cratering: A Geologic Process*. Oxford University Press. ISBN 0-19-504284-0.
+
+Grieve, R. A. F., Pesonen, L. J. (1992). The terrestrial impact cratering record. *Tectonophysics* 216(1–2), 1–30. doi:10.1016/0040-1951(92)90152-V
+
+Grieve, R. A. F., Cintala, M. J. (1992). An analysis of differential impact melt-crater scaling and implications for the terrestrial impact record. *Meteoritics* 27(5), 526–538. doi:10.1111/j.1945-5100.1992.tb01074.x
+
+Housen, K. R., Schmidt, R. M., Holsapple, K. A. (1983). Crater ejecta scaling laws: Fundamental forms based on dimensional analysis. *Journal of Geophysical Research* 88(B3), 2485–2499. doi:10.1029/JB088iB03p02485
+- **Model:** simple-to-complex transition ($D_c \approx 3.2\text{ km}$ on Earth), terraced inner walls, central rebound peaks, peak-ring basins ($D \ge 25\text{ km}$), differential impact melt-sheet thickness scaling, and $\rho^{-3}$ continuous ejecta blanket decay.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`, `applyCratersToPlanet`, `evaluateImpactRelief`); `@simulation/src/sphere/fn/SphereQuery.cpp`.
+
+### Chyba, Thomas and Zahnle 1993: atmospheric pancake airbursts
+Chyba, C. F., Thomas, P. J., Zahnle, K. J. (1993). The 1908 Tunguska explosion: atmospheric disruption of a stony asteroid. *Nature* 361(6407), 40–44. doi:10.1038/361040a0
+- **Model:** aerodynamic ram-pressure fragmentation ($\rho_{\mathrm{air}} v^2 = Y_i$) and lateral pancake dispersion determining whether stony/icy impactors detonate aloft as airbursts or strike the surface.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`).
+
+### Collins, Melosh and Marcus 2005; Glasstone and Dolan 1977: Earth Impact Effects and blast overpressure
+Collins, G. S., Melosh, H. J., Marcus, R. A. (2005). Earth Impact Effects Program: A Web-based computer program for calculating the regional environmental consequences of a meteoroid impact on Earth. *Meteoritics & Planetary Science* 40(6), 817–840. doi:10.1111/j.1945-5100.2005.tb00157.x
+
+Glasstone, S., Dolan, P. J. (1977). *The Effects of Nuclear Weapons* (3rd ed.). U.S. Department of Defense / ERDA.
+- **Model:** unified atmospheric entry/breakup, final crater scaling, and cube-root yield-scaled acoustic airblast overpressure arrival at sound speed.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`computeImpactScaling`, `impactEffectAt`); `@engine/src/game/fn/Sky.cpp`; `@render/src/service/WorldRenderer.cpp`.
+
+### Brown et al. 2002: terrestrial bolide impact flux
+Brown, P., Spalding, R. E., ReVelle, D. O., Tagliaferri, E., Worden, S. P. (2002). The flux of small near-Earth objects colliding with the Earth. *Nature* 420(6913), 294–296. doi:10.1038/nature01238
+- **Model:** power-law size–frequency distribution of Earth-impacting bolides driving live calendar-time airbursts and impactors.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`activeImpactEvents`).
+
+### Neukum and Ivanov 1994; Hartmann 1970; Shoemaker 1962: deep-time bombardment chronology and impact angles
+Neukum, G., Ivanov, B. A. (1994). Crater size distributions and impact probabilities on Earth from lunar, terrestrial-planet, and asteroid cratering data. In *Hazards Due to Comets and Asteroids* (ed. T. Gehrels), University of Arizona Press, 359–416.
+
+Hartmann, W. K. (1970). Lunar cratering chronology. *Icarus* 13(2), 299–301. doi:10.1016/0019-1035(70)90058-8
+
+Shoemaker, E. M. (1962). Interpretation of lunar craters. In *Physics and Astronomy of the Moon* (ed. Z. Kopal), Academic Press, 283–359.
+- **Model:** exponential early planetary bombardment decay plus Late Heavy Bombardment surge shaping Hadean/Archean basins, paired with uniform $\sin^2\theta$ impact-angle distribution peaking at $45^\circ$.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`planetaryImpactFlux`, `stepPlanetaryImpacts`); `@simulation/src/sphere/fn/SpherePlanet.cpp`.

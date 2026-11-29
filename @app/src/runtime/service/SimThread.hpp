@@ -19,6 +19,7 @@ struct GlobeUiSnapshot {
     std::shared_ptr<const derivean::sim::SpherePlanet> planet;
     std::vector<derivean::sim::StormCell> storms;
     std::vector<derivean::sim::GeoEvent> activeEvents;
+    std::vector<derivean::sim::ImpactEvent> activeImpacts;
 };
 
 struct SimStepResult {

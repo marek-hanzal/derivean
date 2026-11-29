@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~695 lines):
+// Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~713 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -8,6 +8,7 @@
 #include "astronomy/fn/Place.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "sphere/fn/GeoEvents.hpp"
+#include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
 
@@ -579,13 +580,34 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     game.lastStorm = sf;
     frame.storm = sf;
 
-    // Live seismic ground motion (Joyner & Boore 1981 GMPE) & nearest visible Plinian eruption column (Mastin 2009).
+    // Live seismic ground motion (Joyner & Boore 1981 GMPE), bolide/airburst flash & blast (Collins et al. 2005),
+    // and nearest visible Plinian eruption column (Mastin 2009).
     frame.geodynamics = {};
     const sim::SeismicShaking shake = sim::seismicShakingAt(sw.activeEvents, uEye, sw.instant.seconds);
     frame.geodynamics.seismicPgaG = shake.pgaG;
     frame.geodynamics.shakeIntensity = shake.intensity01;
     frame.geodynamics.nearestQuakeMw = shake.nearestMw;
     frame.geodynamics.nearestQuakeKm = shake.nearestKm;
+
+    const sim::ImpactLocalEffect impFx = sim::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds);
+    frame.geodynamics.impactFlash = impFx.flashIntensity;
+    if (impFx.flashIntensity > 0.005) {
+        frame.geodynamics.impactDir = toPos(sim::ecefVectorToLocal(game.anchor, impFx.flashDirEcef));
+    }
+    frame.geodynamics.impactBlastPa = impFx.blastOverpressurePa;
+    frame.geodynamics.shakeIntensity = std::max(frame.geodynamics.shakeIntensity, impFx.shakeIntensity);
+    if (!game.emittedImpactBooms.empty()) {
+        std::erase_if(game.emittedImpactBooms, [&](uint64_t id) {
+            return std::none_of(sw.activeImpacts.begin(), sw.activeImpacts.end(),
+                                [id](const sim::ImpactEvent& ev) { return ev.id == id; });
+        });
+    }
+    if (impFx.boomEventId != 0 && game.emittedImpactBooms.insert(impFx.boomEventId).second) {
+        // Compute collapse rumble energy from full peak shockwave overpressure (independent of 180 ms onset ramp).
+        const double peakShake = std::clamp(std::sqrt(std::max(0.0, impFx.boomPeakPa - 40.0) / 8000.0), 0.0, 1.0);
+        const float boomEnergy = static_cast<float>(std::clamp(0.35 + 0.65 * peakShake, 0.35, 1.0));
+        frame.impacts.push_back({frame.eye, Material::Basalt, boomEnergy, ImpactKind::Collapse});
+    }
 
     const double weatherLightningRate = sf.lightningRate;
     double volcanicAshCharge = 0.0;

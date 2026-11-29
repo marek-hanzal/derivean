@@ -245,6 +245,8 @@ struct Game {
     double lightningCooldown{2.0};
     uint32_t lightningRng{0x570A4123u};
     double seismicRockfallClock{-1e9};
+    std::unordered_set<uint64_t> emittedImpactBooms;
+    std::unordered_set<uint64_t> emittedOceanImpacts;
     bool lastOnGround{true};
     double lastVelY{0.0};
 };

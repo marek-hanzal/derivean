@@ -65,6 +65,11 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Volcanic / Active eruptions", double(s.geoEvents.activeEruptions));
     record.emplace_back("Volcanic / Nearest eruption km", s.geoEvents.nearestEruptionKm);
     record.emplace_back("Volcanic / Nearest eruption VEI", s.geoEvents.nearestEruptionVei);
+    record.emplace_back("Impacts / Preserved craters", double(s.impacts.preservedCraters));
+    record.emplace_back("Impacts / Nearest crater km", s.impacts.nearestCraterKm);
+    record.emplace_back("Impacts / Nearest crater diam km", s.impacts.nearestCraterDiamKm);
+    record.emplace_back("Impacts / Nearest crater age Myr", s.impacts.nearestCraterAgeMyr);
+    record.emplace_back("Impacts / Inside crater", s.impacts.insideCrater ? 1.0 : 0.0);
     record.emplace_back("Solar irradiance W/m²", s.solarIrradiance);
     record.emplace_back("Gravity m/s²", sim::length(s.gravity));
     return record;

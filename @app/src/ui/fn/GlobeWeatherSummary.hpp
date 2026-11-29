@@ -10,6 +10,7 @@ namespace derivean::app {
 
 enum class WeatherMarkerKind : uint8_t {
     Tornado = 0,
+    Impact,
     Volcano,
     Earthquake,
     Hurricane,
@@ -50,6 +51,7 @@ struct GlobalWeatherDigest {
     int cyclones{};
     int earthquakes{};
     int eruptions{};
+    int impacts{};
     int thunderstorms{};
     int rainZones{};
     int snowZones{};
@@ -70,7 +72,8 @@ struct GlobalWeatherDigest {
 [[nodiscard]] GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                                                        const std::vector<derivean::sim::StormCell>* storms,
                                                        double calendarSeconds,
-                                                       const std::vector<derivean::sim::GeoEvent>* activeEvents = nullptr);
+                                                       const std::vector<derivean::sim::GeoEvent>* activeEvents = nullptr,
+                                                       const std::vector<derivean::sim::ImpactEvent>* activeImpacts = nullptr);
 
 [[nodiscard]] GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                                                        const derivean::sim::SphereWorld* sphereWorld,

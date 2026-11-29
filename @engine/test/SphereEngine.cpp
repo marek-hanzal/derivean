@@ -216,6 +216,59 @@ void testSphereBootAndStreaming() {
         const PlayerMove iceMove = playerMove(game, idleCommand(), 1.0, frozenFooting);
         expect(iceMove.lift == 0.0f && std::abs(iceMove.iceFloorY - float(iceFeet[1])) < 1e-4f,
                "walkable frozen lake ice supports player via iceFloorY without swimming buoyancy or current drag");
+
+        // Nearby live bolide airburst drives optical flash first, then delayed acoustic shockwave collapse rumble.
+        sim::ImpactEvent bolide{};
+        bolide.id = 0xB011DE77ULL;
+        bolide.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (25000.0 / sim::PlanetRadius));
+        bolide.entryDir = game.anchor.up;
+        bolide.startSeconds = game.nature.sphere.instant.seconds - 0.8;
+        bolide.durationSec = 2400.0;
+        bolide.tntKilotons = 500.0;
+        bolide.airburstAltM = 20000.0;
+        game.nature.sphere.activeImpacts = {bolide};
+        Frame flashFrame{};
+        flashFrame.eye = game.physics.eye();
+        projectSky(game, flashFrame, std::nullopt, false, nullptr);
+        expect(flashFrame.geodynamics.impactFlash > 0.25 && flashFrame.geodynamics.impactBlastPa == 0.0,
+               "live bolide projects immediate optical sky flash before acoustic arrival");
+        const double slantM = std::hypot(25000.0, 20000.0);
+        game.nature.sphere.activeImpacts[0].startSeconds = game.nature.sphere.instant.seconds - (slantM / 340.0 + 0.4);
+        game.emittedImpactBooms.clear();
+        Frame boomFrame{};
+        boomFrame.eye = game.physics.eye();
+        projectSky(game, boomFrame, std::nullopt, false, nullptr);
+        expect(boomFrame.geodynamics.impactBlastPa > 250.0 && !boomFrame.impacts.empty()
+               && boomFrame.impacts.back().kind == ImpactKind::Collapse,
+               "delayed bolide sonic boom arrives at sound speed and emits physical collapse rumble");
+
+        // Ocean-striking asteroid waits for physical wave travel time and deduplicates simultaneous hits without spam.
+        game.waveImpulses.clear();
+        game.emittedOceanImpacts.clear();
+        sim::ImpactEvent seaHitA{};
+        seaHitA.id = 0x5EA10001ULL;
+        seaHitA.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (9000.0 / sim::PlanetRadius));
+        seaHitA.entryDir = game.anchor.up;
+        seaHitA.startSeconds = game.nature.sphere.instant.seconds - 5.0; // too early (arrival ~194 s)
+        seaHitA.durationSec = 2400.0;
+        seaHitA.energyJoules = 1.0e16;
+        seaHitA.tntKilotons = 2390.0;
+        seaHitA.craterDiameterM = 1200.0;
+        seaHitA.overOcean = true;
+        sim::ImpactEvent seaHitB = seaHitA;
+        seaHitB.id = 0x5EA10002ULL;
+        seaHitB.startSeconds = game.nature.sphere.instant.seconds - 200.0; // arrived (~194 s travel)
+        game.nature.sphere.activeImpacts = {seaHitA, seaHitB};
+        const sim::SphereTerrainColumn seaCol = sim::sampleSphereTerrain(planet, game.anchor.up);
+        Frame waveTmp{};
+        prepareWater(game, waveTmp, seaCol);
+        expect(game.waveImpulses.size() == 1 && game.waveImpulses[0].kind == sim::WaveImpulseKind::Impact,
+               "only the arrived ocean impact emits a causal Impact wave impulse");
+        prepareWater(game, waveTmp, seaCol);
+        expect(game.waveImpulses.size() == 1,
+               "simultaneous ocean impacts deduplicate cleanly without ping-pong spam");
+        game.nature.sphere.activeImpacts.clear();
+        game.waveImpulses.clear();
     }
     expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),
            "Calendar jump must refresh water without advancing wave playback time");

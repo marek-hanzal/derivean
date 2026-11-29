@@ -12,6 +12,7 @@
 #include "planet/constant/Scale.hpp"
 #include "planet/fn/Heat.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -63,10 +64,12 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Wor
         rasterizeTectonicsToPlanet(planet, workers);
         updateSphereElevation(planet, workers);
     }
+    const double prevTime = planet.time;
     planet.time += dtYears;
     planet.surfaceKelvin = coolingSurface(planet.time);
     planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(planet.time));
     planet.salinity = MatureSalinity * (1.0 - exact::exp(-std::max(0.0, planet.time - RainStart) / SalinityTime));
+    stepPlanetaryImpacts(planet, prevTime, planet.time);
 }
 
 } // namespace
@@ -95,8 +98,12 @@ bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
         const bool rasterDue = std::floor((prevTime + LiveStepThreshold) / TectonicRasterCadence)
                             != std::floor(prevTime / TectonicRasterCadence);
         runGeologicalStep(planet, LiveStepThreshold, rasterDue, nullptr);
+        const bool craterExcavated = applyCratersToPlanet(planet);
         const bool waterAppeared = !hadWater && planet.surfaceWater > 0.0;
-        if (rasterDue || waterAppeared) solveSphereSeaLevel(planet);
+        if (rasterDue || waterAppeared || craterExcavated) {
+            if (craterExcavated) updateSphereElevation(planet);
+            solveSphereSeaLevel(planet);
+        }
         if (planet.surfaceWater > 0.0) {
             erodeSphereSurface(planet, LiveStepThreshold);
             updateSphereElevation(planet);
@@ -196,8 +203,9 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.surfaceWater = std::max(0.0, planet.ledger.waterInventory * condensedShare(time));
     planet.salinity = MatureSalinity * (1.0 - exact::exp(-std::max(0.0, time - RainStart) / SalinityTime));
 
-    // Final high-precision rasterization + exact sea level + global Priority-Flood fluvial valley & delta erosion!
+    // Final high-precision rasterization + conservative basin cratering + sea level + global Priority-Flood river erosion!
     rasterizeTectonicsToPlanet(planet, workers);
+    applyCratersToPlanet(planet);
     updateSphereElevation(planet, workers);
     solveSphereSeaLevel(planet);
     runFluvialErosion(planet, workers);

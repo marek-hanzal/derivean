@@ -6,6 +6,7 @@
 #include "geometry/type/Vec3.hpp"
 #include "material/constant/Materials.hpp"
 #include "sphere/type/GeoEvents.hpp"
+#include "sphere/type/Impacts.hpp"
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 #include "sphere/type/Tsunami.hpp"
@@ -24,6 +25,7 @@ struct SphereWorld {
     Sky sky;
     std::vector<GeoSite> geoSites;
     std::vector<GeoEvent> activeEvents;
+    std::vector<ImpactEvent> activeImpacts;
     TsunamiState tsunamis;
 };
 
@@ -73,6 +75,7 @@ struct SphereSample {
     double freshwaterIce{};  // 0..1 seasonal freshwater lake/river ice cover (Stefan 1891; Ashton 1986)
     double freshwaterIceThicknessM{}; // m seasonal freshwater lake/river ice thickness
     GeoEventSummary geoEvents; // live global seismic & volcanic activity relative to this site
+    ImpactSummary impacts;     // preserved planetary impact craters & active bolides relative to this site
 
     // Space & Gravity
     Vec3 gravity;            // m/s² radial toward centre

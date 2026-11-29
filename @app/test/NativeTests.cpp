@@ -615,14 +615,39 @@ void testTsunamiWaterline() {
     expect(diamondDust.haloStrength > 0.65f && diamondDust.parheliaStrength > 0.65f,
            "polar diamond dust produces strong 22-deg halo and vivid sundogs even without cirrus");
 
-    // Field Inspector formats freshwater ice thickness when present.
+    // Field Inspector formats freshwater ice thickness and planetary impact craters when present.
     derivean::Inspection iceInsp{
         {"Hydrology / Freshwater ice cover", 0.95},
         {"Hydrology / Freshwater ice m", 0.28},
+        {"Impacts / Preserved craters", 42.0},
+        {"Impacts / Nearest crater km", 3.2},
+        {"Impacts / Nearest crater diam km", 18.5},
+        {"Impacts / Nearest crater age Myr", 215.0},
+        {"Impacts / Inside crater", 1.0},
     };
     const std::string iceRml = derivean::app::formatInspectionRml(iceInsp);
-    expect(iceRml.find("Freshwater ice: 95% (0.28 m)") != std::string::npos,
-           "Field Inspector displays freshwater ice cover and thickness when frozen");
+    expect(iceRml.find("Freshwater ice: 95% (0.28 m)") != std::string::npos
+           && iceRml.find("Crater: INSIDE D18.5 km (215 Myr") != std::string::npos,
+           "Field Inspector displays freshwater ice cover/thickness and enclosing impact crater telemetry");
+
+    // Active bolide/impactor surfaces as severe IMP pin on the 3D globe.
+    derivean::GlobalWeatherMap impWx{};
+    derivean::sim::SphereWorld impWorld{};
+    derivean::sim::ImpactEvent impEv{};
+    impEv.id = 99;
+    impEv.unitDir = {0.0, 0.0, 1.0};
+    impEv.tntKilotons = 2400.0;
+    impEv.airburstAltM = 0.0;
+    impEv.craterDiameterM = 1600.0;
+    impWorld.activeImpacts = {impEv};
+    const auto impDigest = derivean::app::analyzeGlobalWeather(impWx, &impWorld, 0.0);
+    expect(impDigest.impacts == 1 && impDigest.markers.size() == 1
+           && impDigest.markers[0].kind == derivean::app::WeatherMarkerKind::Impact
+           && impDigest.markers[0].badge == "IMP"
+           && impDigest.markers[0].pinLabel.find("IMPACT 2.4 Mt") != std::string::npos
+           && derivean::app::isSevereWeatherMarker(impDigest.markers[0].kind)
+           && std::string_view(derivean::app::weatherMarkerPinClass(impDigest.markers[0].kind)) == "pin-imp",
+           "Live asteroid impact surfaces as severe IMP pin with yield and pin-imp class on 3D globe");
 }
 
 void testDoubleSpaceFlight() {

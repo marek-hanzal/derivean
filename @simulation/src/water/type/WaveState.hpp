@@ -18,6 +18,7 @@ enum class WaveImpulseKind : uint8_t {
     Landslide = 1,  // Coastal cliff slump or scree slide into sea/lake
     Earthquake = 2, // Submarine fault rupture or lake seismic seiche
     Volcano = 3,    // Subsea eruption, caldera collapse, or pyroclastic impact
+    Impact = 4,     // Cosmic bolide / asteroid impact into ocean or lake
 };
 
 enum class WaterVortexKind : uint8_t {
