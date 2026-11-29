@@ -241,7 +241,7 @@ std::optional<SplashHit> findLocalSplashHit(const Game& game, const DebrisBody& 
                                                 const sim::Vec3 p0 = prevOrigin + prevAxes[0] * lx + prevAxes[1] * ly + prevAxes[2] * lz;
                                                 const sim::Vec3 p1 = origin + axes[0] * lx + axes[1] * ly + axes[2] * lz;
                                                 if (p1.y >= p0.y) continue;
-                                                if (p1.y - halfWorldY > surfaceY || p0.y - prevHalfWorldY <= cellBottomY) continue;
+                                                if (p1.y - halfWorldY > surfaceY || p0.y + prevHalfWorldY < cellBottomY) continue;
                                                 const auto hitT = sweptObbIntersectsAabb(p0, p1, axes, halfVox, wCenter, wHalf);
                                                 // Require fresh entry during (0, 1] (or crossing from above surfaceY) so
                                                 // already-submerged voxels never fire spurious splashes.

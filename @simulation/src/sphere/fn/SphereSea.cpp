@@ -146,6 +146,7 @@ void solveSphereSeaLevel(SpherePlanet& planet, double freshwaterVolume) {
             if (baseFloor[c] > level + 1e-9) {
                 totalExcess += (baseFloor[c] - level) * grid.area[c];
                 baseFloor[c] = level;
+                if (hasFresh) planet.freshwaterLevel[c] = float(DryWaterLevel);
                 if (double(planet.elevation[c]) < level - 1e-9) planet.marinePoolLevel[c] = level;
             }
         }

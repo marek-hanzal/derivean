@@ -584,6 +584,29 @@ void checkSphereWorld() {
                        && std::abs(l2Rot.marinePoolLevel[size_t(D)] - levelD) < 1e-5,
                    "symmetric Y-fork is invariant to cyclic permutation of neighbor order",
                    l2Rot.marinePoolLevel[size_t(B)], l2Rot.marinePoolLevel[size_t(D)]);
+
+            // DREV-015: preexisting +1.0 m lake in A draining across 0.0 m sill into downstream basin B during
+            // partial overflow must clear stale freshwaterLevel[A] and conserve total volume with zero double-count.
+            l2.elevation.assign(size_t(g2.cells), 100.0f);
+            l2.elevation[size_t(O)] = -10.0f;
+            l2.elevation[size_t(S1)] = 0.0f;
+            l2.elevation[size_t(A)] = -5.0f;
+            l2.elevation[size_t(S2)] = 0.0f;
+            l2.elevation[size_t(B)] = -10.0f;
+            l2.freshwaterLevel.assign(size_t(g2.cells), float(DryWaterLevel));
+            l2.freshwaterLevel[size_t(A)] = 1.0f;
+            const double preLakeA = 6.0 * g2.area[size_t(A)];
+            l2.surfaceWater = 10.5 * g2.area[size_t(O)];
+            solveSphereSeaLevel(l2);
+            const double drainTotal = sumModeled(l2);
+            const double expectedTotal = l2.surfaceWater + preLakeA;
+            const double expectedB = -10.0 + (0.5 * g2.area[size_t(O)] + 1.0 * g2.area[size_t(A)]) / g2.area[size_t(B)];
+            expect(std::abs(l2.marinePoolLevel[size_t(A)] - 0.0) < 1e-9
+                       && l2.freshwaterLevel[size_t(A)] == float(DryWaterLevel)
+                       && std::abs(l2.marinePoolLevel[size_t(B)] - expectedB) < 1e-4
+                       && std::abs(drainTotal - expectedTotal) / expectedTotal < 1e-9,
+                   "drained preexisting lake above breached sill clears freshwaterLevel and conserves total volume",
+                   drainTotal / expectedTotal, l2.marinePoolLevel[size_t(B)]);
         }
     }
 
