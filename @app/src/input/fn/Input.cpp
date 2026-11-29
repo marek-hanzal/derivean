@@ -1,5 +1,6 @@
-// Cohesive DeRivean WorldControls (Ctrl = turbo boost, Shift = sprint/descend, F = flight, Z = hold zoom,
-// wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence, M = 3D globe orbit & teleport; 298 lines).
+// Cohesive DeRivean WorldControls (Ctrl = turbo boost, Shift = sprint/descend, Double-Space = flight,
+// I = geology inspector, Z = hold zoom, wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence,
+// M = 3D globe orbit & teleport; ~315 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -11,6 +12,7 @@ namespace {
 constexpr float kMaxPitch = 1.54f;
 constexpr float kMouseSensitivity = 0.0024f;
 constexpr double kCutIntervalSec = 0.180;
+constexpr double kDoubleSpaceWindowSec = 0.280;
 
 double nowSec() {
     return double(SDL_GetTicksNS()) * 1e-9;
@@ -42,6 +44,7 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
         const bool shift = (ev.key.mod & SDL_KMOD_SHIFT) != 0;
         if (key == SDLK_ESCAPE) {
             in.digHolding = false;
+            in.lastSpaceDownSec = -1e9;
             if (in.globeOpen) {
                 in.globeOpen = false;
                 SDL_SetWindowRelativeMouseMode(window, true);
@@ -53,6 +56,7 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
         }
         if (key == SDLK_M && !in.menuOpen) {
             in.digHolding = false;
+            in.lastSpaceDownSec = -1e9;
             in.globeOpen = !in.globeOpen;
             in.globeDragging = false;
             SDL_SetWindowRelativeMouseMode(window, !in.globeOpen);
@@ -84,11 +88,19 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
         }
 
         switch (key) {
-            case SDLK_SPACE:
-                in.queuedJump = true;
+            case SDLK_SPACE: {
+                const double t = ev.key.timestamp != 0 ? double(ev.key.timestamp) * 1e-9 : nowSec();
+                if (t >= in.lastSpaceDownSec && (t - in.lastSpaceDownSec) <= kDoubleSpaceWindowSec) {
+                    in.queuedFlyToggle = true;
+                    in.lastSpaceDownSec = -1e9;
+                } else {
+                    in.lastSpaceDownSec = t;
+                    in.queuedJump = true;
+                }
                 break;
-            case SDLK_F:
-                in.queuedFlyToggle = true;
+            }
+            case SDLK_I:
+                in.showInspector = !in.showInspector;
                 break;
             case SDLK_1:
                 in.brushShape = derivean::BrushShape::Sphere;
@@ -236,7 +248,14 @@ derivean::Command buildEngineCommand(InputState& in, double dt, bool flying) {
     const float sy = std::sin(in.yaw);
     cmd.direction = {-double(sy * cp), double(sp), -double(cy * cp)};
 
-    if (in.menuOpen || in.globeOpen) return cmd;
+    if (in.menuOpen || in.globeOpen) {
+        in.queuedFlyToggle = false;
+        in.queuedJump = false;
+        in.queuedDig = false;
+        in.queuedPlace = false;
+        in.queuedTeleportAim = false;
+        return cmd;
+    }
 
     const bool* keys = SDL_GetKeyboardState(nullptr);
     const float sideways = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);

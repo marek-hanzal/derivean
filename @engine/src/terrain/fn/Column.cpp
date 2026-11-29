@@ -1,5 +1,6 @@
 #include "terrain/type/Column.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/fn/SphereVolumetrics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -151,6 +152,13 @@ ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest
                 lowest = std::min(lowest, ground);
                 highest = std::max(highest, ground);
             }
+        const sim::Vec3 colCenterU = sim::normalized(
+            request.anchor.up * request.anchor.radius
+            + request.anchor.east * (x0 + 0.5 * ChunkMeters)
+            + request.anchor.south * (z0 + 0.5 * ChunkMeters));
+        for (const auto& arch : sim::findSphereArchesNear(planet, colCenterU, ChunkMeters * 0.85 + 24.0)) {
+            highest = std::max(highest, arch.ceilingTopY + 1.5);
+        }
         result.low = std::max(floor, levelOf(lowest) - 1);
         result.high = std::max(result.low, levelOf(highest + FormRise));
         for (int level = result.low; level <= result.high; ++level) slabs[level] = untouched(level);

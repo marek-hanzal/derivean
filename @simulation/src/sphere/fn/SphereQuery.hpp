@@ -55,7 +55,9 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
                                         double filterMeters = 0.0);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
-Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir, double altitude);
+// Pass `withVolumetrics = false` for coarse far-terrain column risers that intentionally omit overhangs/arches.
+Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir, double altitude,
+                       bool withVolumetrics = true);
 
 // Underlying solid bedrock material beneath surface cover for charts/stratigraphy (never Air or soil cover; DREV-032).
 Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir);

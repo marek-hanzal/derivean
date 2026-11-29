@@ -7,6 +7,7 @@
 #include "nature/service/Nature.hpp"
 #include "structure/type/Collapse.hpp"
 #include "terrain/type/TerrainStream.hpp"
+#include "water/fn/HydraulicScour.hpp"
 #include "water/fn/WaterFlow.hpp"
 
 #include <string>
@@ -178,6 +179,7 @@ struct Game {
     double waveForcingTime{-1e9};
     double waveForcingTide{};
     WaterEnvironment waterEnv;
+    HydroBreachState hydroBreach;
     uint64_t coastalCursor{};
     uint64_t lastCoastalTick{};
     std::unordered_set<uint32_t> splashedBodies;
