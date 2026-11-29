@@ -497,13 +497,14 @@ void checkSphereWorld() {
         sillPlanet.elevation[size_t(subBasin)] = -5.0f;
         sillPlanet.freshwaterLevel.assign(size_t(g1.cells), float(DryWaterLevel));
         sillPlanet.freshwaterLevel[size_t(subBasin)] = -4.5f;
-        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        const double retainedLakeVol = 0.5 * g1.area[size_t(subBasin)];
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)] + retainedLakeVol;
         solveSphereSeaLevel(sillPlanet);
         const double expectedRise45 = -4.5 + g1.area[size_t(ocean)] / g1.area[size_t(subBasin)];
         expect(std::abs(sillPlanet.marinePoolLevel[size_t(subBasin)] - expectedRise45) < 1e-3,
                "overflow adds full +1a volume on top of preexisting -4.5 m lake",
                sillPlanet.marinePoolLevel[size_t(subBasin)], expectedRise45);
-        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)];
+        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)] + retainedLakeVol;
         solveSphereSeaLevel(sillPlanet);
         expect(sillPlanet.marinePoolLevel[size_t(subBasin)] == DryWaterLevel
                    && std::abs(sillPlanet.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
@@ -517,14 +518,30 @@ void checkSphereWorld() {
         sillPlanet.freshwaterLevel.assign(size_t(g1.cells), float(DryWaterLevel));
         sillPlanet.freshwaterLevel[size_t(subBasin)] = 1.0f;
         const double preRainVol = 6.0 * g1.area[size_t(subBasin)];
-        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)] + preRainVol;
         solveSphereSeaLevel(sillPlanet);
         const double commonTotal = sumModeled(sillPlanet);
+        const double commonLevel = sillPlanet.seaLevel;
         expect(sillPlanet.oceanWet[size_t(saddle)] == 1 && sillPlanet.oceanWet[size_t(subBasin)] == 1
                    && sillPlanet.seaLevel > 0.0 && sillPlanet.freshwaterLevel[size_t(subBasin)] == float(DryWaterLevel)
-                   && std::abs(commonTotal - (sillPlanet.surfaceWater + preRainVol)) / commonTotal < 1e-9,
+                   && sillPlanet.freshwaterVolume == 0.0
+                   && std::abs(commonTotal - sillPlanet.surfaceWater) / commonTotal < 1e-12,
                "lowered sill below +1.0 m rain lake merges basin with ocean at exact conserved common stage",
-               sillPlanet.seaLevel, commonTotal / (sillPlanet.surfaceWater + preRainVol));
+               commonLevel, commonTotal / sillPlanet.surfaceWater);
+        solveSphereSeaLevel(sillPlanet);
+        expect(std::abs(sillPlanet.seaLevel - commonLevel) < 1e-12
+                   && std::abs(sumModeled(sillPlanet) - commonTotal) / commonTotal < 1e-12,
+               "re-solving the merged lake preserves the total volume and common stage");
+
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = 1.0f;
+        sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)] + preRainVol;
+        solveSphereSeaLevel(sillPlanet);
+        const double expectedBelowSill = -2.0 + g1.area[size_t(subBasin)] / g1.area[size_t(ocean)];
+        expect(std::abs(sillPlanet.seaLevel - expectedBelowSill) < 1e-12
+                   && !sillPlanet.oceanWet[size_t(saddle)] && sillPlanet.freshwaterLevel[size_t(subBasin)] == 0.0f
+                   && std::abs(sumModeled(sillPlanet) - sillPlanet.surfaceWater) / sillPlanet.surfaceWater < 1e-12,
+               "a lake above the lowered outlet also drains into an ocean below the sill",
+               sillPlanet.seaLevel, expectedBelowSill);
 
         // Nested 7-node secondary-sill chain & symmetric Y-fork + neighbor cyclic-permutation invariance on L2 grid.
         {
@@ -585,8 +602,7 @@ void checkSphereWorld() {
                    "symmetric Y-fork is invariant to cyclic permutation of neighbor order",
                    l2Rot.marinePoolLevel[size_t(B)], l2Rot.marinePoolLevel[size_t(D)]);
 
-            // DREV-015: preexisting +1.0 m lake in A draining across 0.0 m sill into downstream basin B during
-            // partial overflow must clear stale freshwaterLevel[A] and conserve total volume with zero double-count.
+            // A lake above its sill releases the excess while keeping the freshwater retained behind it.
             l2.elevation.assign(size_t(g2.cells), 100.0f);
             l2.elevation[size_t(O)] = -10.0f;
             l2.elevation[size_t(S1)] = 0.0f;
@@ -596,17 +612,20 @@ void checkSphereWorld() {
             l2.freshwaterLevel.assign(size_t(g2.cells), float(DryWaterLevel));
             l2.freshwaterLevel[size_t(A)] = 1.0f;
             const double preLakeA = 6.0 * g2.area[size_t(A)];
-            l2.surfaceWater = 10.5 * g2.area[size_t(O)];
+            l2.surfaceWater = 10.5 * g2.area[size_t(O)] + preLakeA;
             solveSphereSeaLevel(l2);
             const double drainTotal = sumModeled(l2);
-            const double expectedTotal = l2.surfaceWater + preLakeA;
             const double expectedB = -10.0 + (0.5 * g2.area[size_t(O)] + 1.0 * g2.area[size_t(A)]) / g2.area[size_t(B)];
-            expect(std::abs(l2.marinePoolLevel[size_t(A)] - 0.0) < 1e-9
-                       && l2.freshwaterLevel[size_t(A)] == float(DryWaterLevel)
+            expect(l2.marinePoolLevel[size_t(A)] == DryWaterLevel && l2.freshwaterLevel[size_t(A)] == 0.0f
+                       && l2.freshwaterVolume == 5.0 * g2.area[size_t(A)]
                        && std::abs(l2.marinePoolLevel[size_t(B)] - expectedB) < 1e-4
-                       && std::abs(drainTotal - expectedTotal) / expectedTotal < 1e-9,
-                   "drained preexisting lake above breached sill clears freshwaterLevel and conserves total volume",
-                   drainTotal / expectedTotal, l2.marinePoolLevel[size_t(B)]);
+                       && std::abs(drainTotal - l2.surfaceWater) / l2.surfaceWater < 1e-12,
+                   "drained preexisting lake above breached sill keeps only the freshwater below it",
+                   drainTotal / l2.surfaceWater, l2.marinePoolLevel[size_t(B)]);
+            solveSphereSeaLevel(l2);
+            expect(std::abs(l2.marinePoolLevel[size_t(B)] - expectedB) < 1e-12
+                       && std::abs(sumModeled(l2) - drainTotal) / drainTotal < 1e-12,
+                   "partial overflow retains its reservoirs on a second solve");
         }
     }
 

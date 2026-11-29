@@ -1,125 +1,220 @@
-// Cohesive Priority-Flood planetary sea-level solver & scoped recursive sub-sill overflow (~368 lines).
+// Coupled lake and ocean reservoirs, Priority-Flood connectivity and nested overflow (~454 lines).
 #include "sphere/fn/SpherePlanet.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <queue>
 
 namespace derivean::sim {
+namespace {
 
-void solveSphereSeaLevel(SpherePlanet& planet, double freshwaterVolume) {
+using HeapNode = std::pair<double, int32_t>;
+
+struct MarineFill {
+    double level;
+    size_t wetEnd;
+    double overflowExcess{};
+    size_t overflowEnd{};
+};
+
+template<class Heights>
+MarineFill fillMarine(const IcoGrid& grid, const std::vector<HeapNode>& order,
+                      const Heights& floor, double water) {
+    if (water <= 0.0) return {order.front().first, 0};
+    double area = 0.0, weighted = 0.0;
+    for (size_t i = 0; i < order.size();) {
+        const double spill = order[i].first;
+        const double oldVolume = area * spill - weighted;
+        size_t end = i;
+        while (end < order.size() && order[end].first <= spill + 1e-9) {
+            const size_t c = size_t(order[end++].second);
+            area += grid.area[c];
+            weighted += grid.area[c] * floor[c];
+        }
+        const double next = end < order.size() ? order[end].first : std::numeric_limits<double>::infinity();
+        if (area * next - weighted >= water) {
+            const double stage = (water + weighted) / area;
+            if (stage > spill) return {stage, end};
+            // The supplier stays at the sill as overflow fills its receiving depression.
+            return {spill, i, std::max(0.0, water - oldVolume), end};
+        }
+        i = end;
+    }
+    return {(water + weighted) / area, order.size()};
+}
+
+template<class Heights>
+std::vector<HeapNode> spillFrom(const IcoGrid& grid, const Heights& floor, const std::vector<int32_t>& seeds) {
+    std::priority_queue<HeapNode, std::vector<HeapNode>, std::greater<HeapNode>> queue;
+    std::vector<uint8_t> queued(size_t(grid.cells), 0);
+    std::vector<HeapNode> order;
+    order.reserve(size_t(grid.cells));
+    for (int32_t seed : seeds) {
+        queued[size_t(seed)] = 1;
+        queue.push({double(floor[size_t(seed)]), seed});
+    }
+    while (!queue.empty()) {
+        const auto [spill, cell] = queue.top();
+        queue.pop();
+        order.emplace_back(spill, cell);
+        const size_t c = size_t(cell);
+        for (uint8_t i = 0; i < grid.degree[c]; ++i) {
+            const size_t next = size_t(grid.neighbors[c][i]);
+            if (queued[next]) continue;
+            queued[next] = 1;
+            queue.push({std::max(spill, double(floor[next])), int32_t(next)});
+        }
+    }
+    return order;
+}
+
+} // namespace
+
+void solveSphereSeaLevel(SpherePlanet& planet) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     planet.marinePoolLevel.assign(n, DryWaterLevel);
-    const double marineWater = planet.surfaceWater - freshwaterVolume;
-    if (marineWater <= 0.0 || n == 0) {
-        planet.seaLevel = -1e5;
-        planet.oceanWet.assign(n, 0);
-        planet.oceanMask.assign(n, 0.0f);
-        planet.tideMoments = {};
+    planet.freshwaterVolume = 0.0;
+    planet.oceanWet.assign(n, 0);
+    planet.oceanMask.assign(n, 0.0f);
+    planet.seaLevel = DryWaterLevel;
+    planet.tideMoments = {};
+    if (planet.surfaceWater <= 0.0 || n == 0) {
+        std::fill(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(), float(DryWaterLevel));
         return;
     }
 
-    // Effective storage floor per cell (dry bed OR preexisting standing freshwater surface).
-    // Hydraulic connectivity (`pq` / `spillOrder`) ALWAYS uses dry bedrock `planet.elevation` so a raised
-    // lake surface never acts as a solid dam when a separating sill subsides below both heads, while
-    // `baseFloor` in volume closure conserves preexisting lake water on both merge and overflow (DREV-015).
-    std::vector<double> baseFloor(n, 0.0);
     const bool hasFresh = planet.freshwaterLevel.size() == n;
-    for (size_t i = 0; i < n; ++i) {
-        const double elev = double(planet.elevation[i]);
-        const double fw = hasFresh && planet.freshwaterLevel[i] > DryWaterLevel + 1.0f
-            ? double(planet.freshwaterLevel[i]) : -1e30;
-        baseFloor[i] = std::max(elev, fw);
-    }
-
-    // Priority-Flood spill levels from the marine seeds (docs/credits/landscape.md).
-    using HeapNode = std::pair<double, int32_t>;
-    std::priority_queue<HeapNode, std::vector<HeapNode>, std::greater<HeapNode>> pq;
-    std::vector<uint8_t> queued(n, 0);
+    // Priority-Flood reference: docs/credits/landscape.md.
+    std::vector<int32_t> seeds;
     std::vector<uint8_t> isSeed(n, 0);
-    int32_t deepestCell = 0;
-    for (size_t i = 0; i < n; ++i) {
-        if (planet.elevation[i] < planet.elevation[size_t(deepestCell)]) deepestCell = int32_t(i);
-        const double hf = planet.felsic[i] / grid.area[i];
-        if (hf < 9000.0) {
-            queued[i] = 1;
-            isSeed[i] = 1;
-            pq.push({double(planet.elevation[i]), int32_t(i)});
+    int32_t deepest = 0;
+    for (size_t c = 0; c < n; ++c) {
+        if (planet.elevation[c] < planet.elevation[size_t(deepest)]) deepest = int32_t(c);
+        if (planet.felsic[c] / grid.area[c] < 9000.0) seeds.push_back(int32_t(c));
+    }
+    if (seeds.empty()) seeds.push_back(deepest);
+    for (int32_t seed : seeds) isSeed[size_t(seed)] = 1;
+    const auto dryOrder = spillFrom(grid, planet.elevation, seeds);
+
+    std::vector<double> baseFloor(planet.elevation.begin(), planet.elevation.end());
+    double reserved = 0.0;
+    if (hasFresh) {
+        for (size_t c = 0; c < n; ++c) {
+            const double bed = planet.elevation[c];
+            baseFloor[c] = std::max(bed, double(planet.freshwaterLevel[c]));
+            if (baseFloor[c] == bed) planet.freshwaterLevel[c] = float(DryWaterLevel);
+            reserved += (baseFloor[c] - bed) * grid.area[c];
         }
     }
-    if (pq.empty()) {
-        queued[size_t(deepestCell)] = 1;
-        isSeed[size_t(deepestCell)] = 1;
-        pq.push({double(planet.elevation[size_t(deepestCell)]), deepestCell});
+    if (reserved > planet.surfaceWater) {
+        // Lower all stages by the same amount so a level lake stays level, even
+        // when its floor varies and the shallower cells dry first.
+        std::vector<std::pair<double, double>> depths;
+        for (size_t c = 0; c < n; ++c)
+            if (baseFloor[c] > planet.elevation[c])
+                depths.emplace_back(baseFloor[c] - planet.elevation[c], grid.area[c]);
+        std::sort(depths.begin(), depths.end(), std::greater<>{});
+        double area = 0.0, volume = 0.0, drawdown = 0.0;
+        for (const auto& [depth, cellArea] : depths) {
+            if (depth <= drawdown) break;
+            area += cellArea;
+            volume += depth * cellArea;
+            drawdown = std::max(0.0, (volume - planet.surfaceWater) / area);
+        }
+        reserved = 0.0;
+        for (size_t c = 0; c < n; ++c) {
+            const double bed = planet.elevation[c];
+            const double stage = std::max(bed, baseFloor[c] - drawdown);
+            float published = float(stage);
+            if (published > stage)
+                published = std::nextafter(published, -std::numeric_limits<float>::infinity());
+            planet.freshwaterLevel[c] = published > bed ? published : float(DryWaterLevel);
+            baseFloor[c] = std::max(bed, double(published));
+            reserved += (baseFloor[c] - bed) * grid.area[c];
+        }
     }
 
-    std::vector<HeapNode> spillOrder;
-    spillOrder.reserve(n);
-    while (!pq.empty()) {
-        const auto [spillH, cur] = pq.top();
-        pq.pop();
-        spillOrder.push_back({spillH, cur});
-        const uint8_t deg = grid.degree[size_t(cur)];
-        for (uint8_t k = 0; k < deg; ++k) {
-            const int32_t nb = grid.neighbors[size_t(cur)][k];
-            if (queued[size_t(nb)]) continue;
-            queued[size_t(nb)] = 1;
-            pq.push({std::max(spillH, double(planet.elevation[size_t(nb)])), nb});
-        }
-    }
+    size_t outletCount = 0;
+    const auto drainLakes = [&] {
+        // Drainage needs an actual receiving basin. An eligible but dry crust
+        // seed cannot drain a lake through a ridge.
+        while (reserved < planet.surfaceWater) {
+            const double provisionalHead = fillMarine(grid, dryOrder, planet.elevation,
+                                                       planet.surfaceWater - reserved).level;
+            std::vector<int32_t> wetSeeds;
+            for (int32_t seed : seeds)
+                if (baseFloor[size_t(seed)] < provisionalHead) wetSeeds.push_back(seed);
+            if (wetSeeds.size() == outletCount) break;
+            outletCount = wetSeeds.size();
 
-    double areaBelow = 0.0, weighted = 0.0;
-    double level = spillOrder[0].first;
-    size_t wetEnd = spillOrder.size();
-    bool spillOverflow = false;
-    double overflowExcess = 0.0;
-    size_t overflowStart = 0;
-    size_t overflowEnd = 0;
-    for (size_t i = 0; i < spillOrder.size();) {
-        const double curSpill = spillOrder[i].first;
-        const double oldVolume = areaBelow * curSpill - weighted;
-        size_t gEnd = i;
-        while (gEnd < spillOrder.size() && spillOrder[gEnd].first <= curSpill + 1e-9) {
-            const int32_t c = spillOrder[gEnd].second;
-            const double a = grid.area[size_t(c)];
-            areaBelow += a;
-            weighted += a * baseFloor[size_t(c)];
-            ++gEnd;
-        }
-        const double nextSpill = gEnd < spillOrder.size() ? spillOrder[gEnd].first : 1e30;
-        if (areaBelow * nextSpill - weighted >= marineWater) {
-            const double solved = (marineWater + weighted) / areaBelow;
-            if (solved > curSpill) {
-                level = solved;
-                wetEnd = gEnd;
-            } else {
-                // Keep the supplying ocean at the sill during partial overflow (`oceanWet` strictly
-                // graph-connected across [0, i)), while spilled excess fills breached sub-sill basins
-                // into `marinePoolLevel` via scoped recursive Priority-Flood (DREV-015).
-                level = curSpill;
-                wetEnd = i;
-                spillOverflow = true;
-                overflowExcess = std::max(0.0, marineWater - oldVolume);
-                overflowStart = i;
-                overflowEnd = gEnd;
+            // Releasing water can activate another receiving seed. The marine
+            // stock only grows here, so each repeat adds at least one outlet.
+            std::vector<HeapNode> activeSpills;
+            if (wetSeeds.size() != seeds.size()) activeSpills = spillFrom(grid, planet.elevation, wetSeeds);
+            const auto& outlets = activeSpills.empty() ? dryOrder : activeSpills;
+            reserved = 0.0;
+            for (const auto& [spill, cell] : outlets) {
+                const size_t c = size_t(cell);
+                const double bed = planet.elevation[c];
+                baseFloor[c] = std::min(baseFloor[c], spill);
+                planet.freshwaterLevel[c] = baseFloor[c] > bed ? float(baseFloor[c]) : float(DryWaterLevel);
+                reserved += (baseFloor[c] - bed) * grid.area[c];
             }
-            break;
         }
-        i = gEnd;
+    };
+
+    std::vector<HeapNode> effectiveOrder;
+    MarineFill fill{};
+    if (reserved >= planet.surfaceWater) {
+        planet.freshwaterVolume = reserved;
+        return;
     }
+    for (;;) {
+        if (reserved > 0.0) drainLakes();
+
+        // Preserve disconnected lake storage when a dry marine seed would
+        // otherwise become eligible below its current freshwater stage.
+        if (std::any_of(dryOrder.begin(), dryOrder.end(),
+                        [&](const HeapNode& entry) { return baseFloor[size_t(entry.second)] > entry.first; }))
+            effectiveOrder = spillFrom(grid, baseFloor, seeds);
+        else
+            effectiveOrder.clear();
+        const auto& order = effectiveOrder.empty() ? dryOrder : effectiveOrder;
+        fill = fillMarine(grid, order, baseFloor, planet.surfaceWater - reserved);
+        if (reserved <= 0.0) break;
+
+        // Once a sill is submerged, its lake loses its separate reserve.
+        // The new marine stock can now reach further outlets in this solve.
+        bool merged = false;
+        for (size_t k = 0; k < fill.wetEnd; ++k) {
+            const size_t c = size_t(order[k].second);
+            const double bed = planet.elevation[c];
+            if (baseFloor[c] <= bed || bed >= fill.level) continue;
+            planet.freshwaterLevel[c] = float(DryWaterLevel);
+            baseFloor[c] = bed;
+            merged = true;
+        }
+        if (!merged) break;
+        reserved = 0.0;
+        for (size_t c = 0; c < n; ++c)
+            reserved += (baseFloor[c] - planet.elevation[c]) * grid.area[c];
+    }
+    planet.freshwaterVolume = reserved;
+    const auto& spillOrder = effectiveOrder.empty() ? dryOrder : effectiveOrder;
+    const auto [level, wetEnd, overflowExcess, overflowEnd] = fill;
     planet.seaLevel = level;
 
     // Exact connected wet ocean mask (NO shoreline dilation) + its degree-1/2/3 tide moments (DREV-015/041).
-    planet.oceanWet.assign(n, 0);
     WetTideMoments moments{};
     moments.radius = PlanetRadius + planet.seaLevel;
     for (size_t k = 0; k < wetEnd; ++k) {
         const size_t c = size_t(spillOrder[k].second);
         if (double(planet.elevation[c]) >= level) continue;
         planet.oceanWet[c] = 1;
-        if (hasFresh) planet.freshwaterLevel[c] = DryWaterLevel;
         const double a = grid.area[c];
         const Vec3 u = grid.centre[c];
         const double uv[3]{u.x, u.y, u.z};
@@ -136,22 +231,14 @@ void solveSphereSeaLevel(SpherePlanet& planet, double freshwaterVolume) {
         }
     }
 
-    if (spillOverflow) {
+    if (wetEnd < overflowEnd) {
         std::vector<uint8_t> inGroup(n, 0);
-        double totalExcess = overflowExcess;
-        for (size_t k = overflowStart; k < overflowEnd; ++k) {
+        for (size_t k = wetEnd; k < overflowEnd; ++k) {
             const size_t c = size_t(spillOrder[k].second);
             inGroup[c] = 1;
-            // Any preexisting inland lake standing above the breached sill drains down to `level`.
-            if (baseFloor[c] > level + 1e-9) {
-                totalExcess += (baseFloor[c] - level) * grid.area[c];
-                baseFloor[c] = level;
-                if (hasFresh) planet.freshwaterLevel[c] = float(DryWaterLevel);
-                if (double(planet.elevation[c]) < level - 1e-9) planet.marinePoolLevel[c] = level;
-            }
         }
 
-        if (totalExcess > 1e-9) {
+        if (overflowExcess > 1e-9) {
             auto writeOverflow = [&](int32_t c, double targetLevel) {
                 const size_t ci = size_t(c);
                 if (baseFloor[ci] >= targetLevel - 1e-9) return;
@@ -323,14 +410,14 @@ void solveSphereSeaLevel(SpherePlanet& planet, double freshwaterVolume) {
                     }
                 }
             }
-            for (size_t k = overflowStart; k < overflowEnd; ++k) {
+            for (size_t k = wetEnd; k < overflowEnd; ++k) {
                 const int32_t c = spillOrder[k].second;
                 if (isSeed[size_t(c)] && !initQueued[size_t(c)] && baseFloor[size_t(c)] <= level + 1e-9) {
                     initQueued[size_t(c)] = 1;
                     initSills.push_back(c);
                 }
             }
-            (void)spillIntoGroup(spillIntoGroup, totalExcess, level, inGroup, std::move(initSills));
+            (void)spillIntoGroup(spillIntoGroup, overflowExcess, level, inGroup, std::move(initSills));
         }
     }
     if (moments.wetArea > 0.0) {
@@ -346,10 +433,8 @@ void solveSphereSeaLevel(SpherePlanet& planet, double freshwaterVolume) {
         }
     }
     planet.tideMoments = moments;
-
     // Dilate visual oceanMask by 1 ring onto immediate shoreline cells touching open ocean so coastal coves, beaches &
     // fjords flood naturally, while atmosphere evaporation & tide volume conservation strictly read `oceanWet`!
-    planet.oceanMask.assign(n, 0.0f);
     for (size_t i = 0; i < n; ++i) {
         if (planet.oceanWet[i]) {
             planet.oceanMask[i] = 1.0f;

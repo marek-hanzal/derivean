@@ -102,13 +102,82 @@ void checkBasin() {
     const double volume = -p.elevation[fixture.floor] * g.area[fixture.floor];
     expect(p.riverDischarge[fixture.ocean] > 0.0 && p.freshwaterLevel[fixture.floor] == 0.0f
                && p.freshwaterVolume == volume, "rain below marine datum fills and spills the inland basin", p.freshwaterVolume, volume);
-    solveSphereSeaLevel(p, p.freshwaterVolume);
+    solveSphereSeaLevel(p);
     double marine = 0.0;
     for (size_t c = 0; c < size_t(g.cells); ++c) {
         if (p.oceanWet[c]) marine += (p.seaLevel - p.elevation[c]) * g.area[c];
         marine += std::max(0.0, p.marinePoolLevel[c] - p.elevation[c]) * g.area[c];
     }
     expect(std::abs(marine + volume - p.surfaceWater) / p.surfaceWater < 1e-12, "freshwater storage is held out of the marine volume");
+}
+
+void checkRetainedStage() {
+    Basin fixture;
+    auto& p = fixture.planet;
+    const auto& g = *p.grid;
+    size_t shelf = fixture.floor;
+    for (uint8_t i = 0; i < g.degree[fixture.floor]; ++i) {
+        const size_t c = size_t(g.neighbors[fixture.floor][i]);
+        if (c == fixture.sill) continue;
+        const auto neighbors = g.neighbors[c].begin();
+        if (std::find(neighbors, neighbors + g.degree[c], int32_t(fixture.ocean)) == neighbors + g.degree[c]) {
+            shelf = c;
+            break;
+        }
+    }
+    expect(shelf != fixture.floor, "fixture has a second lake cell away from the ocean");
+    p.elevation[shelf] = -2.0f;
+    p.freshwaterLevel.assign(size_t(g.cells), float(DryWaterLevel));
+    p.freshwaterLevel[fixture.floor] = p.freshwaterLevel[shelf] = 0.0f;
+    p.surfaceWater = 0.8 * (5.0 * g.area[fixture.floor] + 2.0 * g.area[shelf]);
+    solveSphereSeaLevel(p);
+    const double expected = (p.surfaceWater - 5.0 * g.area[fixture.floor] - 2.0 * g.area[shelf])
+                          / (g.area[fixture.floor] + g.area[shelf]);
+    expect(p.freshwaterLevel[fixture.floor] == p.freshwaterLevel[shelf]
+               && std::abs(p.freshwaterLevel[shelf] - expected) < 1e-6
+               && p.freshwaterVolume <= p.surfaceWater,
+           "if lake storage exceeds the stock, draw down its connected cells by a common stage",
+           p.freshwaterLevel[shelf], expected);
+}
+
+void checkDryMarineSeed() {
+    Basin fixture;
+    auto& p = fixture.planet;
+    const auto& g = *p.grid;
+    p.elevation[fixture.sill] = -5.0f;
+    p.elevation[fixture.floor] = -6.0f;
+    p.freshwaterLevel.assign(size_t(g.cells), float(DryWaterLevel));
+    p.freshwaterLevel[fixture.floor] = -5.0f;
+    p.surfaceWater = 2.0 * g.area[fixture.ocean] + g.area[fixture.floor];
+    p.felsic[fixture.floor] = 8000 * g.area[fixture.floor];
+    for (int i = 0; i < 2; ++i) {
+        solveSphereSeaLevel(p);
+        expect(std::abs(p.seaLevel + 8.0) < 1e-12 && p.freshwaterLevel[fixture.floor] == -5.0f
+                   && !p.oceanWet[fixture.floor] && p.freshwaterVolume == g.area[fixture.floor],
+               "Oceanic crust above the marine head must retain rainwater behind its actual sill",
+               p.seaLevel, p.freshwaterLevel[fixture.floor]);
+    }
+    p.elevation[fixture.floor] = -20.0f;
+    p.freshwaterLevel[fixture.floor] = -18.0f;
+    p.surfaceWater = 2.0 * g.area[fixture.floor];
+    solveSphereSeaLevel(p);
+    expect(p.seaLevel == DryWaterLevel && p.freshwaterLevel[fixture.floor] == -18.0f
+               && p.freshwaterVolume == p.surfaceWater,
+           "A lake holding all the liquid stock must stay fresh even on eligible crust");
+
+    p.elevation[fixture.sill] = -7.0f;
+    p.elevation[fixture.floor] = -8.0f;
+    p.felsic[fixture.floor] = 10000 * g.area[fixture.floor];
+    p.freshwaterLevel[fixture.ocean] = -9.0f;
+    p.freshwaterLevel[fixture.floor] = -5.0f;
+    p.surfaceWater = 1.5 * g.area[fixture.ocean] + 3.0 * g.area[fixture.floor];
+    solveSphereSeaLevel(p);
+    const double settled = p.seaLevel;
+    expect(settled > -7.0 && p.oceanWet[fixture.floor] && p.freshwaterVolume == 0.0,
+           "An admitting marine seed must release water from the next lake in the same solve", settled);
+    solveSphereSeaLevel(p);
+    expect(std::abs(p.seaLevel - settled) < 1e-12,
+           "Repeating the sea solve must preserve the newly connected stage", p.seaLevel, settled);
 }
 
 void checkSediment() {
@@ -146,6 +215,8 @@ void testSphereHydrology() {
     checkAge();
     checkCondensation();
     checkBasin();
+    checkRetainedStage();
+    checkDryMarineSeed();
     checkSediment();
     checkDeepLake();
 }
