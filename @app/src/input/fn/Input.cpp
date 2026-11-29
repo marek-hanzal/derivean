@@ -83,6 +83,7 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 case SDLK_G: in.globeView.showGrid = !in.globeView.showGrid; break;
                 case SDLK_F: in.globeView.unlit = !in.globeView.unlit; break;
                 case SDLK_C: in.globeCentreRequested = true; break;
+                case SDLK_V: in.globeVolcanoes = !in.globeVolcanoes; break;
                 default: break;
             }
             return;
@@ -238,6 +239,8 @@ derivean::Command buildEngineCommand(InputState& in, double dt, bool flying) {
     cmd.timeRate = in.timeRate;
     cmd.timeJump = in.queuedTimeJump;
     in.queuedTimeJump = 0.0;
+    cmd.calendarTarget = in.queuedCalendarTarget;
+    in.queuedCalendarTarget.reset();
     if (in.queuedTeleportSphere) {
         cmd.teleportSphere = in.queuedTeleportSphere;
         in.queuedTeleportSphere.reset();

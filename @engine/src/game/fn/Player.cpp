@@ -103,7 +103,8 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
         const double depth = col.freshwaterLevel - col.ground;
         const auto& sw = game.nature.sphere;
         const sim::Vec3 u = sim::normalized(sim::localToEcef(game.anchor, point[0], col.freshwaterLevel, point[2]));
-        const auto air = sim::sampleSpectralAir(sw.air, u, col.freshwaterLevel - sim::weatherDatum(sw.planet));
+        const auto air = sim::sampleSpectralAirAt(sw.air, u, col.freshwaterLevel - sim::weatherDatum(sw.planet),
+                                                 sw.activeEvents, sw.instant.seconds);
         double meanTempC = air.temperature - 273.15;
         if (sw.planet.grid && sw.planet.temperature.size() == size_t(sw.planet.grid->cells)) {
             const sim::TriangleSample tri = sim::locateTriangle(*sw.planet.grid, u, game.terrainCellHint);

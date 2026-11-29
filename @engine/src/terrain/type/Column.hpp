@@ -19,6 +19,7 @@ struct ColumnRequest {
     int floorLevel{WorldFloorLevel};
     bool mesh{};
     std::vector<std::pair<int, ChunkEdits>> edits;
+    std::vector<int> refreshLevels;  // regenerate these existing chunks from the same natural snapshot
 };
 
 struct ColumnChunk {

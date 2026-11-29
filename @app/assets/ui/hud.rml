@@ -78,6 +78,8 @@
         </div>
     </div>
 
+    <div id="globe-volcano-pin" class="hidden">▲</div>
+
     <div id="globe-panel" class="hidden">
         <div class="globe-card">
             <div class="globe-head">
@@ -125,6 +127,25 @@
                 <button id="btn-globe-grid" class="chip active">G Grid</button>
                 <button id="btn-globe-unlit" class="chip">F Unlit</button>
                 <button id="btn-globe-centre" class="chip">C Centre</button>
+                <button id="btn-globe-volcanoes" class="chip">V Volcanoes</button>
+            </div>
+        </div>
+
+        <div id="globe-volcano-card" class="globe-card hidden">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">VOLCANIC CENTRES</span>
+                <span id="globe-volcano-position" class="value mono"></span>
+            </div>
+            <div id="globe-volcano-summary" class="globe-readout mono"></div>
+            <div id="volcano-controls">
+                <div class="globe-toggle-row">
+                    <button id="btn-volcano-prev" class="chip">Previous</button>
+                    <button id="btn-volcano-next" class="chip">Next</button>
+                    <button id="btn-volcano-locate" class="chip">Locate</button>
+                    <button id="btn-volcano-visit" class="chip">Visit</button>
+                    <button id="btn-volcano-jump" class="chip active">Jump to onset</button>
+                </div>
+                <div id="volcano-clock-hint" class="label hidden">Press 0 in the field to resume the clock.</div>
             </div>
         </div>
 

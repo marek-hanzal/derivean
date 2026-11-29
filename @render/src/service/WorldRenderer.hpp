@@ -15,6 +15,7 @@
 #include "water/fn/WaveHeight.hpp"
 #include "water/service/WaterFlowGpu.hpp"
 #include "weather/service/StormFxPass.hpp"
+#include "weather/service/VolcanicFlowPass.hpp"
 
 #include <functional>
 
@@ -75,6 +76,7 @@ private:
     OverlayRenderer overlay_;
     AtmospherePass atmosphere_;
     StormFxPass stormFx_;
+    VolcanicFlowPass volcanicFlows_;
     GlobeRenderer globe_;
     ComposePass compose_;
     WaterFlowGpu waterFlow_;

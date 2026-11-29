@@ -2,11 +2,13 @@
 
 #include "horizon/type/CubeChunk.hpp"
 #include "nature/type/Mailbox.hpp"
+#include "terrain/type/TerrainRegion.hpp"
 
 #include <array>
 #include <deque>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 namespace derivean {
@@ -22,6 +24,8 @@ struct CubeSlot {
     uint8_t dataLevel{4};
     uint64_t ticket{};
     std::unique_ptr<CubeColumn> built;
+    bool dirty{};
+    bool refreshing{};
 };
 
 struct LevelBox {
@@ -50,6 +54,7 @@ struct FarCubes {
     std::vector<CubeKey> ready;
     size_t flying{};
     size_t missing{};
+    size_t pendingRefresh{};
     bool whole{};
     uint64_t tickets{};
     uint64_t epoch{};
@@ -65,5 +70,6 @@ struct CubeDelta {
 void advanceCubes(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor, uint64_t epoch,
                   Position eye, double clearance, double speed, CubeDelta& delta);
 void resetCubes(FarCubes& far, uint64_t newEpoch, CubeDelta& delta);
+void invalidateCubes(FarCubes& far, std::span<const TerrainRegion> regions);
 
 } // namespace derivean

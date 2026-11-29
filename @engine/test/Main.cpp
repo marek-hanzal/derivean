@@ -12,6 +12,9 @@ void testSphereWeatherProjection();
 void testVoxelWater();
 void testVoxelSolids();
 void testDebrisWater();
+void testCover();
+void testVolcanicAsh();
+void testVolcanicGround();
 
 int main(int argc, char** argv) {
     std::cout << std::unitbuf;
@@ -35,10 +38,25 @@ int main(int argc, char** argv) {
         testDebrisWater();
         return 0;
     }
+    if (argc > 1 && std::string_view(argv[1]) == "cover") {
+        testCover();
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "ash-fall") {
+        testVolcanicAsh();
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "volcanic-ground") {
+        testVolcanicGround();
+        return 0;
+    }
     testTables();
     testMesh();
     if (argc > 1 && std::string_view(argv[1]) == "mesh") return 0;
     testWorld();
+    testCover();
+    testVolcanicAsh();
+    testVolcanicGround();
     testScenarios();
     testVoxelWater();
     testVoxelSolids();

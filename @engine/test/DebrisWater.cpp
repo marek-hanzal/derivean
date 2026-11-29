@@ -83,11 +83,11 @@ void testWaterInStreamedRock() {
     const Cell point = chunkBounds(key).min + Cell{16, 8, 16};
     const Cell aboveRoof = point + Cell{0, 8, 0};
     ChunkEdits edits;
-    edits.fill(uint8_t(Material::Granite));
+    edits.materials.fill(uint8_t(Material::Granite));
     for (int y = 16; y < ChunkSide; ++y)
         for (int z = 0; z < ChunkSide; ++z)
             for (int x = 0; x < ChunkSide; ++x)
-                edits[size_t((y * ChunkSide + z) * ChunkSide + x)] = uint8_t(Material::Air);
+                edits.materials[size_t((y * ChunkSide + z) * ChunkSide + x)] = uint8_t(Material::Air);
     ColumnRequest request{.x=key.x, .z=key.z, .ticket=30, .epoch=game.anchorEpoch, .anchor=game.anchor,
                           .surface=false, .low=key.y, .high=key.y, .floorLevel=game.world.voidLevel, .mesh=false};
     request.edits.emplace_back(key.y, edits);

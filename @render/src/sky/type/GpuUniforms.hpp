@@ -8,6 +8,19 @@
 namespace derivean::render {
 
 inline constexpr uint32_t MaxCubeLevels = 16;
+inline constexpr uint32_t MaxLavaLights = 8;
+
+// Layout mirror of `Volcano.VolcanoGpu`. Positions are in uncurved render space.
+struct alignas(16) VolcanoGpu {
+    glm::vec4 vent{};        // xyz = vent floor, w = vent radius m
+    glm::vec4 column{};      // x = height m, y = stem optical depth, z = vent temperature K, w = light intensity * m²
+    glm::vec4 bend{};        // xy = offset of the stem axis at the top, zw = ash advection direction
+    glm::vec4 umbrella{};    // xyz = center, w = radius m
+    glm::vec4 cloud{};       // xyz = center, w = radius m
+    glm::vec4 optics{};      // x = umbrella half-thickness m, y = its optical depth; z/w = the same for detached ash
+    glm::vec4 blast{};       // x = ejecta radius m, y = opening envelope, z = rising stem base m, w = shared ash source
+};
+static_assert(sizeof(VolcanoGpu) == 7 * 16);
 
 // Exact std140 / Slang layout mirror of `Atmosphere.SkyUniforms`.
 struct alignas(16) SkyUniforms {
@@ -34,8 +47,14 @@ struct alignas(16) SkyUniforms {
     glm::vec4 flashOrigin{};
     glm::vec4 flashDir{};
     glm::vec4 flashCone{};
+    VolcanoGpu volcano{};
+    glm::vec4 meltPlace{};   // xyz = uncurved atlas origin, w = cell metres (0 inactive)
+    glm::vec4 meltShape{};   // xy = atlas dimensions, zw = mean horizontal velocity
+    std::array<glm::vec4, MaxLavaLights> lavaLightPosition{}; // xyz = emitter centre, w = footprint radius
+    std::array<glm::vec4, MaxLavaLights> lavaLightRadiance{}; // rgb = visible radiance, w unused
+    glm::vec4 lavaLightMeta{}; // x = active sources, y = primordial surface Kelvin, z = light bounds radius squared
 };
-static_assert(sizeof(SkyUniforms) == 23 * 16);
+static_assert(sizeof(SkyUniforms) == (33 + 2 * MaxLavaLights) * 16);
 
 struct alignas(16) SkyVertUniforms {
     glm::mat4 invViewProj{1.0f};

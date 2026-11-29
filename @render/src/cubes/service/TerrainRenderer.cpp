@@ -83,7 +83,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
 
     // 1. Opaque terrain pipeline (reversed-Z GREATER, back-face culled).
     SDL_GPUShader* cVs = loadEmbeddedShader(dev, {"shader/terrain/Cube.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
-    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 0, 0, 4});
+    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 0, 0, 4});
     if (!cVs || !cFs) {
         if (cVs) SDL_ReleaseGPUShader(dev, cVs);
         if (cFs) SDL_ReleaseGPUShader(dev, cFs);
@@ -527,7 +527,7 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
 }
 
 void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
-                                  SDL_GPUTexture* snowTex, SDL_GPUTexture* waterFlowTex,
+                                  SDL_GPUTexture* snowTex, SDL_GPUTexture* waterFlowTex, SDL_GPUTexture* meltTex,
                                   const derivean::Frame& frame, const CameraMatrices& cam,
                                   const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
                                   float elapsedSec) {
@@ -548,7 +548,7 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
     }
     cu.levels = cachedTerrainRows_;
 
-    if (!snowTex || !waterFlowTex) return;
+    if (!snowTex || !waterFlowTex || !meltTex) return;
     ShadowFragUniforms sh = shadowUniforms;
     sh.shadowParams.w = float(std::clamp(frame.weather.snowpack / 20.0, 0.0, 1.0));
 
@@ -557,7 +557,7 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
     SDL_PushGPUFragmentUniformData(cmd, 2, &sh, sizeof(sh));
     SDL_PushGPUFragmentUniformData(cmd, 3, &palette_, sizeof(palette_));
 
-    SDL_GPUTextureSamplerBinding sMaps[8] = {
+    SDL_GPUTextureSamplerBinding sMaps[9] = {
         {gpu.shadowMap(0), gpu.nearestClamp()},
         {gpu.shadowMap(1), gpu.nearestClamp()},
         {gpu.shadowMap(2), gpu.nearestClamp()},
@@ -566,8 +566,9 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
         {gpu.cloudShadowMap(1), gpu.linearClamp()},
         {snowTex, gpu.nearestClamp()},
         {waterFlowTex, gpu.nearestClamp()},
+        {meltTex, gpu.nearestClamp()},
     };
-    SDL_BindGPUFragmentSamplers(pass, 0, sMaps, 8);
+    SDL_BindGPUFragmentSamplers(pass, 0, sMaps, 9);
 
     stats_.drawCalls = 0;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
@@ -579,7 +580,7 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
             float(double(anc[1]) * batch.yEdge() - cam.renderOrigin[1]),
             float(double(anc[2]) * batch.edge() - cam.renderOrigin[2]),
             elapsedSec);
-        cu.scaleAndClip = glm::vec4(float(batch.edge()), float(batch.yEdge()), 1.0f, float(lvl));
+        cu.scaleAndClip = glm::vec4(float(batch.edge()), float(batch.yEdge()), 1.0f, float(Material::VolcanicAsh));
 
         SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
         SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));

@@ -2,6 +2,14 @@
 
 Part of [Credits](../credits.md); the entry format is explained there. The renderer draws what the simulation decides; the clean-air and haze optics it reads come from the [atmosphere](atmosphere.md).
 
+### Gibson, Tsai and Parr 1998: visible incandescence
+
+Gibson, C. E., Tsai, B. K., Parr, A. C. (1998). *Radiance Temperature Calibrations*. NIST Special Publication 250-43. [NIST](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication250-43.pdf)
+
+- **Model:** use the Wien limit of Planck spectral radiance and the second radiation constant to convert exposed lava temperatures into visible irradiance. Project the finite emitting footprint toward terrain and water receivers.
+- **Used in:** `@render/src/weather/fn/LavaLight.cpp`, `@render/shader/common/LavaLighting.slang`.
+- **Approximations:** three visible bands in place of a full spectral integral, exposure-relative normalization, up to eight emitters, and diffuse local bank reflectance without a separate shadow map per patch.
+
 ### Bird and Hulstrom 1981: clear-sky light on the ground
 Bird, R. E., Hulstrom, R. L. (1981). *A simplified clear sky model for direct and diffuse insolation on horizontal surfaces*. Technical Report SERI/TR-642-761, Solar Energy Research Institute, Golden, CO. doi:10.2172/6510849
 - **Model:** the share of light scattered out of the sun's beam that reaches the ground (0.79), the forward share of haze scattering (0.84), and the split of the haze's transmittance into absorbed and scattered parts.

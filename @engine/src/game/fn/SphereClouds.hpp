@@ -18,7 +18,8 @@ CloudProjection projectSphereClouds(
     double centerX,
     double centerZ,
     double calendarSeconds,
-    sim::Workers* pool = nullptr);
+    sim::Workers* pool,
+    std::span<const sim::GeoEvent> events);
 
 CloudProjection projectSphereClouds(
     const sim::SphereWorld& sphere,

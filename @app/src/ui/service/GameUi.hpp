@@ -5,6 +5,7 @@
 #include "input/type/InputState.hpp"
 #include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
+#include "sphere/fn/VolcanicSource.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
@@ -41,6 +42,8 @@ struct UiCallbacks {
     std::function<void()> onToggleGlobeScale;
     std::function<void()> onToggleGlobeGrid;
     std::function<void()> onToggleGlobeUnlit;
+    std::function<void()> onToggleGlobeVolcanoes;
+    std::function<void(double)> onJumpToEruption;
     std::function<void()> onGlobeCentre;
     std::function<void(derivean::sim::Vec3)> onFocusGlobeTarget;
     std::function<void(derivean::sim::Vec3)> onTeleportGlobeTarget;
@@ -80,6 +83,10 @@ private:
     void setVisible(const char* id, bool visible);
     void setClassAttr(const char* id, const std::string& cls);
     void setActiveClass(const char* id, bool active);
+    void bindVolcanoInspector();
+    void updateVolcanoInspector(const derivean::Frame& frame, const derivean::sim::SpherePlanet* planet,
+                                const InputState& input, float aspect, double widthDp, double heightDp);
+    void selectVolcano(int step);
 
     struct PinPos { float x{-1e6f}; float y{-1e6f}; float halfW{-1.0f}; };
 
@@ -111,6 +118,13 @@ private:
     int lastLegendLens_{-1};
     std::array<derivean::sim::Vec3, 6> trackerTargets_{};
     std::array<bool, 6> trackerHasTarget_{};
+    std::vector<derivean::sim::VolcanicForecast> volcanoes_;
+    std::optional<derivean::sim::Vec3> selectedVent_;
+    std::optional<double> selectedEruptionStart_;
+    int32_t selectedVentCell_{-1};
+    uint64_t volcanoSeed_{};
+    double volcanoEpoch_{-1.0};
+    bool wasVolcanoInspectorOpen_{};
     uint64_t stagedSeed_{42};
     double stagedAge_{4.6e9};
     bool wasMenuOpen_{false};

@@ -12,7 +12,7 @@ namespace {
 constexpr int kBands = 3;
 constexpr int kBandLayers = 2;
 constexpr int kTotalLayers = kBands * kBandLayers;
-constexpr int kSnowLayers = 4; // 3 layers x 4 = 12 SnowLadder rungs + layer 3.x = snowLine
+constexpr int kSnowLayers = 4; // 12 snow rungs, snow line in layer 3.x, ash mass in layer 3.y
 constexpr int kSnowRungs = 12;
 constexpr int kReach = 8;
 constexpr double kBlendUploadMs = 16.0;
@@ -141,6 +141,7 @@ bool CloudFieldState::init(SDL_GPUDevice* device) {
 void CloudFieldState::reset() {
     hasField_ = false;
     hasSnow_ = false;
+    hasAshGround_ = false;
     hasCalendar_ = false;
     movedSec_ = 0.0;
     lastMoveMeters_ = 0.0;
@@ -252,7 +253,8 @@ void CloudFieldState::fillSnowUniforms(const std::array<double, 3>& renderOrigin
     const int fx = int(std::floor(gx));
     const int fz = int(std::floor(gz));
     outPlace = glm::vec4(float(gx - double(fx)), float(gz - double(fz)), float(fx), float(fz));
-    outGrid = glm::vec4(float(1.0 / cell_), float(size_), 1.0f, float(seaLevel - renderOrigin[1]));
+    const float ashResolution = hasAshGround_ ? float(derivean::CloudProjection::AshGroundResolution) : 1.0f;
+    outGrid = glm::vec4(float(1.0 / cell_), float(size_), ashResolution, float(seaLevel - renderOrigin[1]));
 }
 
 float CloudFieldState::slantTransmittance(const std::array<double, 3>& worldEye,
@@ -339,6 +341,8 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
 
     std::vector<float> encodedSnow;
     const bool hasNextSnow = cf.snowLine.size() >= cells && cf.snowLadder.size() >= cells * size_t(kSnowRungs);
+    const auto& ashGround = frame.clouds->ashGround;
+    const bool hasNextAsh = ashGround.size() == cells;
     if (hasNextSnow) {
         encodedSnow.assign(cells * 4u * size_t(kSnowLayers), 0.0f);
         for (size_t i = 0; i < cells; ++i) {
@@ -352,6 +356,7 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
             }
             const size_t l3 = 3u * cells * 4u + i * 4u;
             encodedSnow[l3 + 0] = cf.snowLine[i];
+            if (hasNextAsh) encodedSnow[l3 + 1] = ashGround[i];
         }
     }
 
@@ -417,6 +422,20 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
     if (hasNextSnow) {
         if (remappedShift && hasSnow_ && shownSnowLayers_.size() == encodedSnow.size()) {
             remapShiftedGrid(shownSnowLayers_, encodedSnow, size_, kSnowLayers, 4, shiftX, shiftZ, fromSnowLayers_);
+            if (hasAshGround_ || hasNextAsh) {
+                constexpr int ratio = derivean::CloudProjection::AshGroundResolution;
+                const size_t firstAsh = 3u * cells * 4u + 1u;
+                for (int z = 0; z < size_; ++z) {
+                    for (int x = 0; x < size_; ++x) {
+                        const int oldX = x + shiftX * ratio;
+                        const int oldZ = z + shiftZ * ratio;
+                        const size_t to = firstAsh + 4u * (size_t(z) * size_t(size_) + size_t(x));
+                        fromSnowLayers_[to] = (oldX >= 0 && oldX < size_ && oldZ >= 0 && oldZ < size_)
+                            ? shownSnowLayers_[firstAsh + 4u * (size_t(oldZ) * size_t(size_) + size_t(oldX))]
+                            : encodedSnow[to];
+                    }
+                }
+            }
             shownSnowLayers_ = fromSnowLayers_;
             toSnowLayers_ = std::move(encodedSnow);
         } else if (!hasSnow_ || dimsChanged || originMoved || snap || shownSnowLayers_.size() != encodedSnow.size()) {
@@ -428,6 +447,7 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
             toSnowLayers_ = std::move(encodedSnow);
         }
         hasSnow_ = true;
+        hasAshGround_ = hasNextAsh;
         dirtySnowUpload_ = true;
     }
 

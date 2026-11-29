@@ -2,6 +2,7 @@
 
 #include "geometry/type/Vec3.hpp"
 #include "sphere/type/StormCell.hpp"
+#include "sphere/type/VolcanicAir.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -42,6 +43,7 @@ struct AirSample {
     double snowShare{};    // 0..1
     double cloudCover{};   // 0..1
     double dust{};         // kg/m³, dust / aerosol load
+    double volcanicAshOpticalDepth{};
     double snowpack{};     // kg/m² (= mm SWE) authoritative surface snowpack (DREV-014)
     double soilMoisture{}; // kg/m² authoritative soil moisture reservoir (DREV-014)
     double surfaceWater{}; // kg/m² authoritative land surface water reservoir (DREV-014)
@@ -87,6 +89,7 @@ struct SpectralAir {
     std::vector<double> precipitation; // m/s (single authoritative flux incl. storm condensation)
     std::vector<double> cloudCover;    // 0..1
     std::vector<double> dust;          // kg/m³
+    VolcanicAir volcanic;
     std::vector<double> lakeCover;     // inland standing water share of each cell
     std::vector<double> lakeWaterKg;   // water in the cell's standing lakes, including weather transfers
     std::vector<double> lakeTargetKg;  // geological lake mass last projected into each cell

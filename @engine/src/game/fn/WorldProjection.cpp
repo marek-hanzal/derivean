@@ -1,5 +1,7 @@
-// Cohesive voxel world mesh/water/debris projection and dirty chunk batching into Frame (~285 lines).
+// Cohesive voxel world mesh/water/debris projection and dirty chunk batching into Frame (about 300 lines).
 #include "game/type/WorldProjection.hpp"
+#include "particles/type/VoxelContact.hpp"
+#include "terrain/type/CoverMesh.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -18,20 +20,25 @@ int distance(Cell a, Cell b) {
 
 Position chunkOrigin(Cell chunk) { return {chunk.x * ChunkMeters, chunk.y * ChunkMeters, chunk.z * ChunkMeters}; }
 
+sim::Vec3 terrainEditPosition(const Game& game, Cell point, const TerrainEditOrigins* origins) {
+    if (origins) {
+        const auto origin = origins->find(point);
+        if (origin != origins->end()) return origin->second;
+    }
+    const Position center = cellCenter(point);
+    return sim::localToEcef(game.anchor, center[0], center[1], center[2]);
+}
+
 // Every voxel write is journalled; this is where the journal becomes the edits that outlive the
 // chunk, the persistent ECEF world-edit map (surviving anchor shifts; DREV-012), and the simulation log.
-void keepEdits(Game& game) {
+void keepEdits(Game& game, const TerrainEditOrigins* origins = nullptr) {
     auto& journal = game.world.streamed->journal;
     if (journal.empty()) return;
-    recordEdits(game.edits, journal, game.clock);
+    logEdits(game.edits, journal, game.clock);
     std::optional<Cell> noted;
     for (const VoxelChange& change : journal) {
         reconcilePoreWater(game.water, game.world, change.point);
-        const sim::Vec3 ecef = sim::localToEcef(
-            game.anchor,
-            (change.point.x + 0.5) * double(VoxelSize),
-            (change.point.y + 0.5) * double(VoxelSize),
-            (change.point.z + 0.5) * double(VoxelSize));
+        const sim::Vec3 ecef = terrainEditPosition(game, change.point, origins);
         // Supersede any existing ECEF edit(s) currently projected onto this local cell so digging/replacing a
         // voxel after a sub-voxel anchor shift never resurrects a ghost copy in an adjacent cell (DREV-012).
         if (const auto prev = game.localEditKeys.find(change.point); prev != game.localEditKeys.end()) {
@@ -46,7 +53,15 @@ void keepEdits(Game& game) {
             int64_t(std::llround(ecef.y * EcefEditQuant)),
             int64_t(std::llround(ecef.z * EcefEditQuant)),
         };
-        game.worldEdits[key] = {ecef, change.after, ++game.worldEditSeq};
+        float priorContact = 0.0f;
+        // Air overrides and atmospheric ash never use the substrate alteration law.
+        if (change.after != Material::Air && change.after != Material::VolcanicAsh) {
+            priorContact = game.groundFlows.solverReady ? placementContact(game, ecef) : UnresolvedContact;
+            if (priorContact == UnresolvedContact)
+                game.thermalPlacements.push_back({key, game.worldEditSeq + 1, game.calendar.seconds});
+        }
+        game.worldEdits[key] = {ecef, change.after, ++game.worldEditSeq, priorContact};
+        setTerrainEdit(game.edits, change.point, change.after, priorContact);
         game.localEditKeys[change.point].push_back(key);
         const Cell chunk = chunkOf(change.point);
         if (noted == chunk) continue;
@@ -68,10 +83,7 @@ struct BuiltChunkMesh {
 
 BuiltChunkMesh buildChunkMeshPure(const VoxelWorld& world, Cell key) {
     FaceMesh faces;
-    if (world.chunks.contains(key)) {
-        const Bounds area = chunkBounds(key);
-        faces = meshFaces(sampleWorld(world, area.padded(1)), area);
-    }
+    if (world.chunks.contains(key)) faces = meshTerrainChunk(world, key);
     // Faces and their corner occlusion read every chunk that touches this one.
     bool settled = true;
     for (int y = -1; y <= 1; ++y)
@@ -111,18 +123,23 @@ void absorb(Game& game, Frame& frame) {
         // A column can enter the world and be dropped again by the plan of the same frame.
         if (!game.world.streamed->loaded.contains(chunk.key)) continue;
         if (chunk.occupied) {
-            if (chunk.meshed && !edited(chunk.key)) {
+            if (chunk.meshed && !game.world.cover.contains(chunk.key) && !edited(chunk.key)) {
                 frame.chunks.push_back({chunk.key, chunkOrigin(chunk.key), std::move(chunk.faces)});
                 game.visible.insert(chunk.key);
             } else {
                 view.queue.push_back(chunk.key);
             }
+        } else if (chunk.refreshed && game.visible.erase(chunk.key)) {
+            frame.unloaded.push_back(chunk.key);
+            view.water.erase(chunk.key);
         }
-        if (view.provisional.empty()) continue;
+        if (!chunk.refreshed && view.provisional.empty()) continue;
         for (int y = -1; y <= 1; ++y)
             for (int z = -1; z <= 1; ++z)
                 for (int x = -1; x <= 1; ++x)
-                    if (const Cell beside = chunk.key + Cell{x, y, z}; view.provisional.contains(beside)) view.queue.push_back(beside);
+                    if (const Cell beside = chunk.key + Cell{x, y, z};
+                        view.provisional.contains(beside) || (chunk.refreshed && beside != chunk.key && game.visible.contains(beside)))
+                        view.queue.push_back(beside);
     }
     if (!stream.dropped.empty() || !stream.loaded.empty()) view.boxStale = true;
     stream.dropped.clear();
@@ -238,6 +255,13 @@ std::optional<VoxelBox> voxelBox(const Game& game, Cell center) {
 
 } // namespace
 
+bool withinLocalProjection(const sim::TangentAnchor& anchor, sim::Vec3 ecef) {
+    // The same local ENU angular bound applies to every kind of world-space state.
+    constexpr double LocalProjectionCos = 0.99985; // cos of about 110 km of Earth arc
+    const double radius = sim::length(ecef);
+    return radius >= 1e-6 && sim::dot(ecef * (1.0 / radius), anchor.up) >= LocalProjectionCos;
+}
+
 void flushEdits(Game& game) { keepEdits(game); }
 
 void projectScene(Game& game, Frame& frame) {
@@ -262,9 +286,9 @@ void projectScene(Game& game, Frame& frame) {
     frame.voxelBox = view.box;
 }
 
-void markTerrainChanged(Game& game, std::span<const Cell> changed) {
+void markTerrainChanged(Game& game, std::span<const Cell> changed, const TerrainEditOrigins* origins) {
     if (changed.empty()) return;
-    keepEdits(game);
+    keepEdits(game, origins);
     for (Cell point : changed) {
         game.editedTiles.insert(tileOf(point));
         const Cell key = chunkOf(point);

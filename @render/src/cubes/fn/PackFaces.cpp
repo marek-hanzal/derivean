@@ -43,9 +43,11 @@ void packEngineFaces(const derivean::FaceMesh& src, int level, std::array<int32_
         const uint32_t sizeU = uint32_t(std::max<int16_t>(0, src[at + 5]));
         const uint32_t sizeV = uint32_t(std::max<int16_t>(0, src[at + 6]));
         const uint32_t mat = uint32_t(src[at + 7]) & 255u;
-        const uint32_t occ = uint32_t(src[at + 8]) & 255u;
+        const uint32_t shadeAndCover = uint16_t(src[at + 8]);
+        const uint32_t occ = shadeAndCover & 255u;
         PackedFace face = makeFace(axis, neg, plane, lowU, lowV, sizeU, sizeV, mat, occ, level, rise);
         face.w3 |= (uint32_t(openOcean) << 16) | (uint32_t(saline || openOcean) << 17); // CubeFace.slang
+        face.w3 |= (shadeAndCover >> 8) << 18;
         out.push_back(face);
     }
 }

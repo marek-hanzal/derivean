@@ -5,6 +5,7 @@
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::sim {
@@ -38,5 +39,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
 // Smooth seam-free evaluation of wind (ECEF ℝ³ tangent), temperature, barometric pressure,
 // humidity, precipitation, clouds and dust at any 3D point on/above the sphere.
 AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude);
+AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude);
+AirSample sampleSpectralAirAt(const SpectralAir& air, Vec3 unitDir, double altitude,
+                             std::span<const GeoEvent> sources, double calendarSeconds);
 
 } // namespace derivean::sim

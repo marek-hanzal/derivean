@@ -31,7 +31,18 @@ struct SphereTerrainColumn {
     double freshwaterLevel{-1e5}; // inland standing or channel surface elevation (m)
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
     bool marinePool{};           // inland water retained from a marine spill
+    double volcanicRise{};       // m of edifice above the surrounding geological strata
+    bool volcanicSilicic{};
+    VolcanicDepositSample volcanicDeposit;
+    Material preVolcanicSurface{Material::Air};
+    double preVolcanicCoverM{};
+    double primordialSilicaMassFraction{};
+    double primordialMeltFraction{};
+    double primordialCrustM{};
 };
+
+// Applies contact alteration to the original floor material, including an edited substrate.
+Material volcanicContactMaterial(Material material, double altitude, const SphereTerrainColumn& column);
 
 // Height of the liquid boundary below the air, or DryWaterLevel for a dry column.
 double sphereWaterSurface(const SphereTerrainColumn& column);

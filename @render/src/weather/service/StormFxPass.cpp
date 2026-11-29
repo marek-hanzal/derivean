@@ -1,6 +1,6 @@
-// Cohesive GPU storm & volcanic volumetric effects pass (~330 lines): 3D branched lightning bolts,
-// depth-aware 3D supercell tornado raymarcher, and Mastin (2009) 3D Plinian volcanic eruption plume raymarcher.
+// Cohesive GPU storm effects pass (~300 lines). It owns the lightning, tornado, and volcano pipelines.
 #include "weather/service/StormFxPass.hpp"
+#include "weather/fn/VolcanoFx.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,13 +33,10 @@ struct alignas(16) TornadoFragUniforms {
 };
 
 struct alignas(16) VolcanoPlumeFragUniforms {
-    glm::vec4 eyeRenderAndTime{};
-    glm::vec4 camForwardAndNear{};
-    glm::vec4 ventPosAndBoundR{};
-    glm::vec4 plumeMeta{};
-    glm::vec4 windAndFlash{};
-    glm::vec4 skySide{};
-    glm::vec4 groundAmbient{};
+    CloudSkyGpu sky{};
+    glm::vec4 eyeAndClouds{};
+    glm::vec4 camAndTime{};
+    glm::vec4 flash{};
 };
 
 static_assert(sizeof(LightningVertUniforms) <= 4096, "LightningVertUniforms must fit Metal 4 KB push-constant limit");
@@ -119,7 +116,7 @@ bool StormFxPass::init(GpuContext& gpu) {
     // 3. Half-res 3D Volumetric Plinian Volcanic Eruption Column pipelines (opaque + premultiplied alpha-over blend).
     {
         SDL_GPUShader* vs = loadEmbeddedShader(dev, {"shader/clouds/Clouds.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
-        SDL_GPUShader* fs = loadEmbeddedShader(dev, {"shader/fx/VolcanoPlume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 0, 2});
+        SDL_GPUShader* fs = loadEmbeddedShader(dev, {"shader/fx/VolcanoPlume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 6, 0, 0, 2});
         if (!vs || !fs) {
             if (vs) SDL_ReleaseGPUShader(dev, vs);
             if (fs) SDL_ReleaseGPUShader(dev, fs);
@@ -264,70 +261,48 @@ bool StormFxPass::drawTornado(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
 }
 
 bool StormFxPass::drawVolcanoPlume(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
-                                   const derivean::Frame& frame, const CameraMatrices& cam,
-                                   const SkyUniforms& sky, float elapsedSec, bool blendOver,
-                                   SDL_GPUTexture* shapesTex, SDL_GPUTexture* detailsTex) const {
-    const auto& geo = frame.geodynamics;
-    if (!geo.eruptionVisible || !(geo.eruptionVei >= 1.0) || sky.sunDiscAndPlain.w > 0.5f) return false;
-    SDL_GPUGraphicsPipeline* pipe = blendOver ? volcanoBlendPipeline_ : volcanoPipeline_;
+                                   const CameraMatrices& cam, const SkyUniforms& sky, const CloudSkyGpu& cloudSky,
+                                   bool cloudsActive, float elapsedSec, bool blendUnder,
+                                   SDL_GPUTexture* bandsTex, SDL_GPUTexture* shapesTex,
+                                   SDL_GPUTexture* detailsTex, SDL_GPUTexture* levelsTex,
+                                   SDL_GPUTexture* cloudColor) const {
+    const auto& volcano = sky.volcano;
+    if (volcano.column.y <= 0.001f && glm::max(volcano.optics.y, volcano.optics.w) <= 0.001f
+        && volcano.blast.y <= 0.001f) return false;
+    SDL_GPUGraphicsPipeline* pipe = blendUnder ? volcanoBlendPipeline_ : volcanoPipeline_;
     if (!pipe) return false;
-
-    const float heightM = float(std::clamp(geo.eruptionHeightM, 3000.0, 42000.0));
-    const float umbrellaR = float(std::clamp(geo.eruptionRadiusM, 1400.0, 32000.0));
-    const float ventR = std::clamp(heightM * 0.045f, 160.0f, 1800.0f);
-    // Pad bounding cylinder radius to enclose turbulent umbrella lobes (1.48*umbrellaR) + downwind bend (0.22*boundR).
-    const float boundR = std::max(umbrellaR * 2.05f, 3200.0f);
-    const float umbrellaNorm = std::clamp(umbrellaR / boundR, 0.18f, 0.52f);
-    const float ventNorm = std::clamp(ventR / boundR, 0.020f, 0.22f);
-
-    // Match Cube/Water/Overlay spherical curvature horizon drop so distant vents sit on the curved horizon.
-    const double hDist = std::hypot(geo.eruptionPos[0] - frame.eye[0], geo.eruptionPos[2] - frame.eye[2]);
-    const double rSphere = frame.sphere.radius;
-    const double curvDrop = (rSphere > 1000.0)
-        ? (hDist * hDist) / (rSphere + std::sqrt(rSphere * rSphere + hDist * hDist))
-        : 0.0;
-    const glm::vec3 ventRender(
-        float(geo.eruptionPos[0] - cam.renderOrigin[0]),
-        float(geo.eruptionPos[1] - cam.renderOrigin[1] - curvDrop) - 40.0f,
-        float(geo.eruptionPos[2] - cam.renderOrigin[2]));
-
-    // Gate internal volcanic lightning glow by proximity of the active bolt flash to the eruption column.
-    float volcFlash = 0.0f;
-    if (lastOut_.cloudFlashPos.w > 0.005f) {
-        const glm::vec2 flashDelta(lastOut_.cloudFlashPos.x - ventRender.x, lastOut_.cloudFlashPos.z - ventRender.z);
-        const float flashDist = glm::length(flashDelta);
-        volcFlash = std::min(lastOut_.cloudFlashPos.w, 1.8f) * std::exp(-flashDist / std::max(boundR, 4000.0f));
-    }
+    const auto rect = volcanoScissor(volcano, cam, sky.skyGlowAndRadius.w, int(gpu.halfWidth()), int(gpu.halfHeight()));
+    if (!rect) return false;
 
     SDL_GPUColorTargetInfo target{};
     target.texture = gpu.fogColor();
-    target.load_op = blendOver ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
+    target.load_op = blendUnder ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
+    target.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
     target.store_op = SDL_GPU_STOREOP_STORE;
 
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
     SDL_BindGPUGraphicsPipeline(pass, pipe);
+    SDL_SetGPUScissor(pass, &*rect);
 
-    TornadoVertUniforms tv{cam.invViewProjRotOnly};
-    VolcanoPlumeFragUniforms vf{};
-    vf.eyeRenderAndTime = glm::vec4(cam.eyeRender, elapsedSec);
-    vf.camForwardAndNear = glm::vec4(cam.forward, cam.nearPlane);
-    vf.ventPosAndBoundR = glm::vec4(ventRender, boundR);
-    vf.plumeMeta = glm::vec4(heightM, umbrellaNorm, ventNorm, float(geo.eruptionVei));
-    vf.windAndFlash = glm::vec4(float(frame.weather.windX), float(frame.weather.windZ),
-                                volcFlash, float(geo.eruptionAgeSec));
-    vf.skySide = glm::vec4(glm::vec3(sky.skySideAndTime), 0.0f);
-    vf.groundAmbient = glm::vec4(glm::vec3(sky.groundLightAndVeil), 0.0f);
-
+    const TornadoVertUniforms tv{cam.invViewProjRotOnly};
+    VolcanoPlumeFragUniforms vf{
+        cloudSky, glm::vec4(cam.eyeRender, cloudsActive ? 1.0f : 0.0f),
+        glm::vec4(cam.forward, elapsedSec), lastOut_.cloudFlashPos,
+    };
+    vf.sky.steerDatum.z = float(cam.renderOrigin[1]);
     SDL_PushGPUVertexUniformData(cmd, 0, &tv, sizeof(tv));
     SDL_PushGPUFragmentUniformData(cmd, 0, &vf, sizeof(vf));
     SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
 
-    SDL_GPUTextureSamplerBinding tex[3] = {
+    SDL_GPUTextureSamplerBinding tex[6] = {
+        {bandsTex, gpu.nearestClamp()},
         {shapesTex, gpu.linearWrap()},
         {detailsTex, gpu.linearWrap()},
+        {levelsTex, gpu.linearClamp()},
         {gpu.depthHalf(), gpu.nearestClamp()},
+        {cloudColor, gpu.linearClamp()},
     };
-    SDL_BindGPUFragmentSamplers(pass, 0, tex, 3);
+    SDL_BindGPUFragmentSamplers(pass, 0, tex, 6);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
     return true;

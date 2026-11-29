@@ -1,5 +1,6 @@
-// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, ~354 lines).
+// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, ~377 lines).
 #include "service/WorldRenderer.hpp"
+#include "weather/fn/LavaLight.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
@@ -12,7 +13,7 @@ namespace derivean::render {
 
 bool WorldRenderer::init(SDL_Window* window) {
     if (!gpu_.init(window) || !sky_.init(gpu_) || !celestial_.init(gpu_) || !terrain_.init(gpu_) ||
-        !overlay_.init(gpu_) || !atmosphere_.init(gpu_) || !stormFx_.init(gpu_) || !globe_.init(gpu_) ||
+        !overlay_.init(gpu_) || !atmosphere_.init(gpu_) || !stormFx_.init(gpu_) || !volcanicFlows_.init(gpu_) || !globe_.init(gpu_) ||
         !compose_.init(gpu_) || !waterFlow_.init(gpu_)) {
         destroy();
         return false;
@@ -34,6 +35,7 @@ void WorldRenderer::resetWorld() {
     overlay_.resetWorld();
     atmosphere_.reset();
     stormFx_.reset();
+    volcanicFlows_.reset();
     celestial_.reset();
     globe_.reset();
     waterFlow_.reset(gpu_.device());
@@ -50,6 +52,7 @@ void WorldRenderer::destroy() {
         compose_.destroy(dev);
         globe_.destroy(dev);
         stormFx_.destroy(dev);
+        volcanicFlows_.destroy(dev);
         atmosphere_.destroy(dev);
         overlay_.destroy(dev);
         terrain_.destroy(dev);
@@ -116,6 +119,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
     overlay_.prepareFrame(*frame, cam, dev, copy, frameStaging);
     atmosphere_.syncCloudField(dev, copy, *frame, cam, opts.elapsedSec);
+    volcanicFlows_.sync(dev, copy, frame->volcanicFlows);
     waterFlow_.sync(dev, copy, *frame);
     SDL_EndGPUCopyPass(copy);
 
@@ -124,6 +128,8 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     const IceOpticsState iceOpt = opts.plain ? IceOpticsState{} : atmosphere_.iceOpticsFor(*frame, skyRes.uniforms);
     skyRes.uniforms.j2000X.w = iceOpt.haloStrength;
     skyRes.uniforms.j2000Y.w = iceOpt.parheliaStrength;
+    volcanicFlows_.applyMeltGrid(skyRes.uniforms, cam);
+    applyLavaLight(skyRes.uniforms, *frame, cam.renderOrigin, volcanicFlows_.lavaLights());
 
     // Step transient celestial (planets, comets, IMO meteors/fireballs), bolide airburst flash & 3D storm lightning.
     const float skyBright = skyRes.skyLuminance * skyRes.uniforms.skyZenithAndScale.w;
@@ -194,8 +200,9 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 
     SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
-    terrain_.drawTerrain(cmd, mainPass, gpu_, atmosphere_.snowTexture(), waterFlow_.texture(),
+    terrain_.drawTerrain(cmd, mainPass, gpu_, atmosphere_.snowTexture(), waterFlow_.texture(), volcanicFlows_.meltTexture(),
                          *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+    volcanicFlows_.drawLava(cmd, mainPass, cam, skyRes.uniforms, opts.elapsedSec);
     overlay_.draw(cmd, mainPass, cam, skyRes.uniforms);
     sky_.draw(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, opts.pixelScale, opts.elapsedSec);
     celestial_.draw(cmd, mainPass, gpu_, cam, skyRes.uniforms, opts.pixelScale);
@@ -232,7 +239,8 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     }
     SDL_EndGPURenderPass(waterPass);
 
-    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, stormFx_, opts.elapsedSec, hasWaterFaces);
+    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms,
+                                     stormFx_, volcanicFlows_, opts.elapsedSec, hasWaterFaces);
 
     // Physical underwater optics pass (3D curved waterline, dive/emerge blur, caustics, god-rays, Beer-Lambert).
     if (underwater_.waterMode > 0 || underwater_.emergeBlur > 0.005f) {

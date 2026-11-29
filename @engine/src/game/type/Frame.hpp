@@ -4,6 +4,7 @@
 #include "astronomy/constant/Sky.hpp"
 #include "atmosphere/type/Cloud.hpp"
 #include "chronology/type/Calendar.hpp"
+#include "game/type/LavaLight.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "horizon/type/FarCubes.hpp"
 #include "particles/type/Particles.hpp"
@@ -44,7 +45,7 @@ struct VoxelBox {
 };
 
 struct LocalWeather {
-    double temperature{};    // °C at the player's ground
+    double temperature{};    // °C at the player, sampled at eye level in flight
     double rain{}, snow{};   // mm/h water equivalent
     double windX{}, windZ{}; // m/s east and south
     double cloudCover{};     // 0..1
@@ -193,10 +194,12 @@ struct MaterialImpact {
 };
 
 struct CloudProjection {
+    static constexpr int AshGroundResolution = 4;
     sim::CloudField field;
     std::array<double, 2> origin{};
     double time{};
     std::vector<float> snowpack;
+    std::vector<float> ashGround; // kg/m², centred on the cloud grid at a quarter of its cell size
 };
 
 struct GlobalStormMarker {
@@ -237,21 +240,54 @@ struct StormFrame {
     double tornadoRopeOut{};    // 0..1 late-stage sinuous thinning & upward dissipation (rope-out death)
 };
 
-// Local live seismic ground motion (Joyner & Boore 1981) and nearest visible volcanic eruption plume (Mastin 2009).
+// Local seismic ground motion, volcanic vent and transported ash, all in the terrain's uncurved datum.
 struct GeodynamicFrame {
     double seismicPgaG{};      // peak ground acceleration in units of g
     double shakeIntensity{};   // 0..1 normalized perceptual camera/body shake
     double nearestQuakeMw{};
     double nearestQuakeKm{1e9};
-    bool eruptionVisible{};    // true when an active volcanic eruption column lies within 220 km view range
-    Position eruptionPos{};    // local ENU metres of active volcanic vent base
-    double eruptionVei{};      // VEI 2..6
-    double eruptionHeightM{};  // Plinian column top height above vent (m)
-    double eruptionRadiusM{};  // umbrella/plume characteristic radius (m)
-    double eruptionAgeSec{};   // seconds since eruption onset
+    bool eruptionVisible{};
+    Position eruptionPos{};
+    Position eruptionUmbrellaPos{};
+    Position eruptionCloudPos{};
+    double eruptionVei{};
+    double eruptionHeightM{};           // top of the rising column above the vent
+    double eruptionRadiusM{};           // horizontal umbrella radius
+    double eruptionAgeSec{};
+    double eruptionVentRadiusM{};
+    double eruptionVentTemperatureK{};
+    double eruptionHeatPowerW{};
+    double eruptionBlastStrength{};
+    double eruptionBlastRadiusM{};
+    double eruptionFeedFraction{};
+    double eruptionRiseBaseM{};
+    double eruptionUmbrellaHeightM{};   // neutral buoyancy height above the vent
+    double eruptionUmbrellaThicknessM{};
+    double eruptionUmbrellaTau{};      // vertical optical depth at the umbrella centre
+    double eruptionWindX{}, eruptionWindZ{};
+    double eruptionCloudRadiusM{};
+    double eruptionCloudThicknessM{};
+    double eruptionCloudTau{};          // vertical optical depth of transported ash
+    bool eruptionCloudSharesSource{};
     double impactFlash{};      // 0..1 blinding bolide / airburst sky flash (Brown et al. 2002; Chyba et al. 1993)
     Position impactDir{0, 1, 0}; // local ENU unit direction toward active bolide/airburst flash
     double impactBlastPa{};    // Collins et al. (2005) delayed sonic-boom blast overpressure (Pa)
+};
+
+struct VolcanicBlastArrival {
+    Position source{};
+    double overpressurePa{};
+    double speedOfSoundMs{};
+    uint64_t eventId{};
+};
+
+enum class VolcanicFlowKind : uint8_t { Lava, Pyroclastic };
+
+struct VolcanicFlowCell {
+    Position floor{};
+    float depthM{}, radiusM{}, temperatureK{}, velocityX{}, velocityZ{}, opticalDepth{};
+    VolcanicFlowKind kind{};
+    float coreTemperatureK{}, baseTemperatureK{}; // lava's middle and contact; temperatureK is the exposed surface
 };
 
 struct Frame {
@@ -273,6 +309,10 @@ struct Frame {
     double debrisEscapedKg{}, excavatedKg{}, nativeMs{};
     uint16_t buildStock{};
     bool streamingReady{};
+    bool volcanicFlowsReady{true};
+    std::vector<VolcanicFlowCell> volcanicFlows;
+    float primordialTemperatureK{};
+    std::vector<LavaLightPatch> primordialLavaLights;
 
     bool flying{};
     std::array<size_t, FarDataLevels> farData{};
@@ -310,6 +350,7 @@ struct Frame {
     GeodynamicFrame geodynamics;
     AcousticEnvironment acoustics;
     std::vector<LightningBolt> lightningBolts;
+    std::optional<VolcanicBlastArrival> volcanicBlast;
     std::vector<MaterialImpact> impacts;
     Position playerVelocity{};
     Material groundMaterial{Material::Air};

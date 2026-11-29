@@ -7,6 +7,8 @@
 #include "astronomy/fn/NightSky.hpp"
 #include "astronomy/fn/Place.hpp"
 #include "game/fn/SphereClouds.hpp"
+#include "game/type/GameVolcano.hpp"
+#include "sphere/constant/Weather.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -106,14 +108,15 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             auto planetSnap = game.nature.planetSnapshot;
             // Zero-copy immutable air snapshot (avoids copying 2.1 MB SpectralAir + Legendre tables on SimThread).
             auto airSnap = game.nature.airSnapshot;
+            auto events = game.nature.sphere.activeEvents;
             const double airTime = airSnap->timeSeconds;
             auto mailbox = game.cloudJobs.finished;
             game.cloudJobs.inFlight = true;
             pool->submit([ticket, epoch, calSec, airTime, anchor, feetNow, planetSnap = std::move(planetSnap),
-                          airSnap = std::move(airSnap), mailbox = std::move(mailbox)]() mutable {
+                          airSnap = std::move(airSnap), events = std::move(events), mailbox = std::move(mailbox)]() mutable {
                 mailbox->post(CloudJobResult{
                     ticket, epoch, calSec, airTime,
-                    projectSphereClouds(*planetSnap, *airSnap, anchor, feetNow[0], feetNow[2], calSec),
+                    projectSphereClouds(*planetSnap, *airSnap, anchor, feetNow[0], feetNow[2], calSec, nullptr, events),
                 });
             }, 0);
             if (game.cloudsEpoch == game.anchorEpoch) sampleMesoCloudsAt(game, feetNow);
@@ -156,7 +159,7 @@ GlobalWeatherMap packGlobalWeatherSnapshot(const sim::SpectralAir& air) {
 }
 
 void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
-                const sim::SphereTerrainColumn* groundColumn) {
+                const sim::SphereTerrainColumn* groundColumn, bool teleported) {
     const sim::Calendar& calendar = game.calendar;
     frame.calendar = calendar;
     frame.dayOfYear = sim::dayOfYear(calendar);
@@ -171,13 +174,23 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
     const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
     const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
+    const double eyeAlt = sim::length(ecefEye) - sim::PlanetRadius;
+    const sim::Vec3 uEye = sim::normalized(ecefEye);
+    const auto atEye = game.flying
+        ? std::optional{sim::sampleSpectralAirAt(sw.air, uEye, eyeAlt - sim::weatherDatum(sw.planet),
+                                                sw.activeEvents, sw.instant.seconds)}
+        : std::nullopt;
+    const double localTemperature = atEye ? atEye->temperature : sample.temperature;
+    const double localPressure = atEye ? atEye->pressure : sample.pressure;
+    const double localHumidity = atEye ? atEye->humidity : sample.humidity;
+    const double localDust = atEye ? atEye->dust : sample.dust;
 
     // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
     const sim::Vec3 eyeSunDir = sim::normalized(sw.sky.sun - ecefEye);
     const sim::Vec3 eyeMoonDir = sim::moonDirection(sw.sky, ecefEye);
     const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
     const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
-    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
+    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, atEye ? atEye->wind : sample.wind);
 
     frame.sun = toPos(sunLocal);
     frame.moon = toPos(moonLocal);
@@ -201,7 +214,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const double localRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
     const double localSnowMmH = sample.precipitation * 3.6e6 * sample.snowShare;
     const double localCover = game.mesoValid ? game.mesoCloudCover : sample.cloudCover;
-    const double tempC = sample.temperature - 273.15;
+    const double tempC = localTemperature - 273.15;
     const double snowPack = std::clamp(sample.snowpack, 0.0, 160.0);
     const double rawLag = std::max(0.0, game.calendar.seconds - sw.air.timeSeconds);
     const double weatherLag = rawLag >= 900.0 ? rawLag : 0.0;
@@ -212,13 +225,12 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         windLocal.x,
         windLocal.z,
         localCover,
-        sample.humidity,
-        sample.pressure,
+        localHumidity,
+        localPressure,
         snowPack,
         weatherLag,
     };
 
-    const double eyeAlt = sim::length(ecefEye) - sim::PlanetRadius;
     frame.sphere = {
         sim::PlanetRadius,
         sample.seaLevel,
@@ -230,7 +242,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         toPos(game.anchor.east),
         toPos(game.anchor.south),
         sample.digFloor,
-        sample.dust,
+        localDust,
         sample.solarIrradiance,
         recentered,
     };
@@ -483,7 +495,6 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     // Authoritative local severe-weather telemetry: nearest live Hurricane / Cyclone / Supercell vortex,
     // physical saltation dust/sandstorm intensity, convective lightning activity, and visible Supercell tornado!
     const double windSpd = std::hypot(windLocal.x, windLocal.z);
-    const sim::Vec3 uEye = sim::normalized(ecefGround);
     const auto& storms = game.nature.sphere.air.storms;
     const sim::StormCell* nearest = nullptr;
     double bestRatio = 1e9;
@@ -610,37 +621,12 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     }
 
     const double weatherLightningRate = sf.lightningRate;
-    double volcanicAshCharge = 0.0;
-    double bestVolcDistM = 220000.0; // visible above horizon up to 220 km away
-    const sim::GeoEvent* bestErupt = nullptr;
-    for (const auto& ev : sw.activeEvents) {
-        if (ev.kind != sim::GeoEventKind::Eruption) continue;
-        const double d = std::acos(std::clamp(sim::dot(uEye, ev.unitDir), -1.0, 1.0)) * sim::PlanetRadius;
-        if (d < bestVolcDistM) {
-            bestVolcDistM = d;
-            bestErupt = &ev;
-        }
-    }
-    if (bestErupt) {
-        const sim::PlinianColumn col = sim::plinianColumnOf(*bestErupt);
-        const sim::SphereTerrainColumn vCol = sim::sampleSphereTerrain(sw.planet, bestErupt->unitDir);
-        const double vFloor = vCol.oceanConnected ? std::max(vCol.ground, vCol.seaLevel) : vCol.ground;
-        const sim::Vec3 localVent = sim::ecefToLocal(game.anchor, bestErupt->unitDir * (sim::PlanetRadius + vFloor));
-        frame.geodynamics.eruptionVisible = true;
-        frame.geodynamics.eruptionPos = {localVent.x, localVent.y, localVent.z};
-        frame.geodynamics.eruptionVei = bestErupt->magnitude;
-        frame.geodynamics.eruptionHeightM = col.heightM;
-        frame.geodynamics.eruptionRadiusM = col.umbrellaRadiusM;
-        frame.geodynamics.eruptionAgeSec = std::max(0.0, sw.instant.seconds - bestErupt->startSeconds);
-
-        // Dirty thunderstorm: charged tephra/ash collisions inside VEI >= 3 Plinian columns generate volcanic lightning.
-        if (bestErupt->magnitude >= 3.0 && bestVolcDistM < 65000.0) {
-            volcanicAshCharge = std::clamp((bestErupt->magnitude - 2.5) * 0.28, 0.0, 0.85)
-                              * std::exp(-bestVolcDistM / 42000.0);
-            sf.lightningRate = std::clamp(std::max(sf.lightningRate, volcanicAshCharge), 0.0, 1.0);
-            game.lastStorm = sf;
-            frame.storm = sf;
-        }
+    const double volcanicAshCharge = projectVolcano(
+        game, frame, uEye, localTemperature, localPressure, recentered || teleported || frame.timeJumped);
+    if (volcanicAshCharge > 0.0) {
+        sf.lightningRate = std::max(sf.lightningRate, volcanicAshCharge);
+        game.lastStorm = sf;
+        frame.storm = sf;
     }
 
     // Authoritative 3D lightning discharge emitter (consumed by @audio; available to @render).
@@ -681,13 +667,11 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
             double cloudBase = 0.0;
             double channelH = 0.0;
             if (nearVolcano) {
-                const double growth = std::clamp(frame.geodynamics.eruptionAgeSec / 600.0, 0.0, 1.0);
-                const double activeColH = std::max(1200.0, frame.geodynamics.eruptionHeightM * (0.35 + 0.65 * growth));
+                const double activeColH = frame.geodynamics.eruptionHeightM;
                 const double maxSpan = std::min(activeColH * 0.55, 3600.0);
                 const double baseFrac = sheetOnly ? (0.25 + 0.30 * rand01()) : (0.04 + 0.22 * rand01());
                 cloudBase = frame.geodynamics.eruptionPos[1] + activeColH * baseFrac;
                 channelH = std::min(activeColH * (0.92 - baseFrac), 750.0 + maxSpan * rand01());
-                channelH = std::max(450.0, channelH);
             } else {
                 const double baseY = nearTornado
                     ? sf.tornadoPos[1]
@@ -696,8 +680,10 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
                 channelH = sheetOnly ? (1100.0 + 1400.0 * rand01()) : (2200.0 + 2400.0 * rand01());
             }
             // Slant upper channel along local wind shear so thunder acoustically sweeps across the sky!
-            const double shearX = windLocal.x * 45.0 + (rand01() - 0.5) * 1400.0;
-            const double shearZ = windLocal.z * 45.0 + (rand01() - 0.5) * 1400.0;
+            const double shearX = (nearVolcano ? frame.geodynamics.eruptionWindX : windLocal.x) * 45.0
+                                + (rand01() - 0.5) * 1400.0;
+            const double shearZ = (nearVolcano ? frame.geodynamics.eruptionWindZ : windLocal.z) * 45.0
+                                + (rand01() - 0.5) * 1400.0;
 
             LightningBolt bolt{};
             bolt.base = {bx, cloudBase, bz};

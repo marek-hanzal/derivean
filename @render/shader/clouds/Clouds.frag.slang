@@ -3,6 +3,8 @@
 import Common;
 import Atmosphere;
 import CloudDensity;
+import CloudRay;
+import Volcano;
 
 struct CloudMarchUniforms {
     CloudSky sky;
@@ -63,41 +65,6 @@ float cloudMultiScatterFast(float4 phases, float deepPhase, float powderMix, flo
     return energy + exp(-shade * 0.16) * deepPhase * 0.55;
 }
 
-float3 cloudSunAtAltitude(float localSunY, float altM, float3 groundSun, float radius, float eclipse) {
-    if (localSunY >= 0.14) return groundSun;
-    float rSafe = max(radius, 1.0);
-    float dip = (radius > 1000.0) ? -sqrt(2.0 * max(altM, 0.0) / rSafe) : 0.0;
-    float cloudElev = localSunY - dip;
-    float earthLit = smoothstep(-0.013, 0.030, cloudElev);
-    if (earthLit <= 0.001) return float3(0.0);
-
-    float densAlt = exp(-max(altM, 0.0) / 8400.0);
-    float mTang = (1.0 / (max(cloudElev, 0.0) + 0.026)) * (0.42 + 0.58 * densAlt);
-    float3 tau = float3(0.068, 0.255, 0.62) * (mTang * 0.36);
-    float chappuisRose = smoothstep(0.038, -0.002, cloudElev) * smoothstep(2500.0, 8500.0, altM);
-    float riseGain = lerp(0.055, 0.68, pow(smoothstep(-0.012, 0.095, cloudElev), 1.35));
-    float3 baseBeam = exp(-tau) * float3(1.05, 0.78, 0.62) + float3(0.065, 0.006, 0.038) * chappuisRose;
-    float3 twiCol = baseBeam * earthLit * riseGain * (1.0 - eclipse * 0.98);
-    return lerp(twiCol, groundSun, smoothstep(0.022, 0.14, localSunY));
-}
-
-float2 rayAltShell(float h0, float dy, float H, float R) {
-    float b = (R + h0) * dy;
-    float c = (h0 - H) * (2.0 * R + h0 + H);
-    float disc = b * b - c;
-    if (disc <= 0.0) return float2(-1.0, -1.0);
-    float s = sqrt(disc);
-    float t0, t1;
-    if (b >= 0.0) {
-        t0 = -b - s;
-        t1 = -c / max(b + s, 1e-4);
-    } else {
-        float posRoot = -b + s;
-        t0 = c / max(posRoot, 1e-4);
-        t1 = posRoot;
-    }
-    return float2(min(t0, t1), max(t0, t1));
-}
 
 [shader("fragment")]
 float4 fsMain(FSIn input) : SV_Target0 {
@@ -134,6 +101,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float solarEclipse = uSky.sunDirAndEclipse.w;
     // uSky.sunLightAndExp.rgb already includes (1 - solarEclipse) from SkyLight::sunLight; never double-darken (DREV-030).
     float3 sunLight = uSky.sunLightAndExp.rgb;
+    bool hasAshShadow = max(uSky.volcano.optics.y, uSky.volcano.optics.w) > 0.001;
     float3 moon = uSky.moonDirAndIllum.xyz;
     float moonIllum = uSky.moonDirAndIllum.w * smoothstep(-0.02, 0.08, moon.y);
     float3 moonLight = float3(0.10, 0.125, 0.175) * moonIllum;
@@ -236,34 +204,9 @@ float4 fsMain(FSIn input) : SV_Target0 {
         float2 wind = cloudWind(c, band);
         float4 drift = cloudDrift(c, band);
 
-        float enter = 0.0;
-        float leave = rayLimit;
-        if (curved) {
-            float2 hitTop = rayAltShell(eyeAlt, direction.y, range.y, sphereRadius);
-            if (hitTop.y <= 0.0) continue;
-            float2 hitBot = rayAltShell(eyeAlt, direction.y, range.x, sphereRadius);
-            if (eyeAlt < range.x) {
-                if (hitBot.y <= 0.0) continue;
-                enter = max(hitBot.y, 0.0);
-                leave = min(hitTop.y, rayLimit);
-            } else if (eyeAlt > range.y) {
-                if (hitTop.x <= 0.0) continue;
-                enter = max(hitTop.x, 0.0);
-                leave = min((hitBot.x > 0.0) ? hitBot.x : hitTop.y, rayLimit);
-            } else {
-                enter = 0.0;
-                leave = min((hitBot.x > 0.0) ? min(hitTop.y, hitBot.x) : hitTop.y, rayLimit);
-            }
-        } else {
-            float low = range.x - eyeAlt;
-            float high = range.y - eyeAlt;
-            if (abs(direction.y) > 0.00002) {
-                float a = low / direction.y;
-                float b = high / direction.y;
-                enter = max(min(a, b), 0.0);
-                leave = min(max(a, b), rayLimit);
-            } else if (low > 0.0 || high < 0.0) continue;
-        }
+        float2 segment = cloudRayInterval(eyeAlt, direction.y, range.xy, sphereRadius, rayLimit);
+        float enter = segment.x;
+        float leave = segment.y;
         if (leave <= enter) continue;
 
         float t = enter;
@@ -289,6 +232,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
                                        band, range, size, wind, drift, pSample, cloudCell(c, pSample),
                                        detailFade, microFade, farFilter);
             float sigma = found.x * smoothstep(182000.0, 132000.0, tSample);
+            if (sigma > 0.0) sigma *= volcanicCloudResponse(uSky.volcano, pSph);
             if (sigma <= 0.0) {
                 t += stepNow;
                 if (fineSteps > 0) {
@@ -313,6 +257,9 @@ float4 fsMain(FSIn input) : SV_Target0 {
             float horizSunShift = curved ? (dot(dxz, sun.xz) / max(sphereRadius, 1.0)) : 0.0;
             float localSunY = sun.y + horizSunShift;
             float3 sunCol = canSunLit ? cloudSunAtAltitude(localSunY, altAsl, sunLight, sphereRadius, solarEclipse) : float3(0.0);
+            if (hasAshShadow && canSunLit && localSunY > 0.001) {
+                sunCol *= volcanicSunTrans(uSky.volcano, pSph, normalize(float3(sun.x, localSunY, sun.z)));
+            }
             float sunEnergy = sunCol.r + sunCol.g + sunCol.b;
             bool sunActive = sunEnergy > 0.002;
 
@@ -378,7 +325,8 @@ float4 fsMain(FSIn input) : SV_Target0 {
             }
 
             float3 light = (domeMix * skyVis + cleanGround * groundVis * 0.22) * (0.92 * (1.0 - mesoDark))
-                         + auGlow * (0.045 * auTopVis) + flashLit;
+                         + auGlow * (0.045 * auTopVis) + flashLit
+                         + volcanicIrradiance(uSky.volcano, pSph, float3(0.0));
             if (sunActive) {
                 float sunGain = lerp(2.2, 4.2, smoothstep(0.0, 0.14, localSunY));
                 float4 sunPhases = lerp(sunPhasesW, sunPhasesI, ice);

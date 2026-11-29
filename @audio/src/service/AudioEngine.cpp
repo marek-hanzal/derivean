@@ -277,6 +277,24 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
     for (const auto& bolt : frame->lightningBolts) {
         triggerLightning(bolt);
     }
+    if (const auto& blast = frame->volcanicBlast; blast && !snap.underwater && blast->overpressurePa >= 0.08) {
+        const Position& source = blast->source;
+        const double distance = std::hypot(source[0] - listener.eye[0], source[1] - listener.eye[1], source[2] - listener.eye[2]);
+        // These recordings have a sharp onset in their first 50 ms for the opening pressure front.
+        constexpr SoundId recordings[] = {SoundId::Thunder04, SoundId::Thunder06};
+        // The engine already advanced the pressure front to the listener. The reused low-frequency
+        // pressure recordings provide the audible crack and rumble without adding a second delay.
+        OneShotCommand boom{};
+        boom.sound = recordings[blast->eventId % std::size(recordings)];
+        boom.gain = float(std::clamp(0.18 * std::log1p(blast->overpressurePa), 0.0, 1.0))
+                  * float(1.0 - 0.65 * frame->acoustics.overheadShelter);
+        boom.azimuthRad = spatialAzimuthRad(listener.eye, listener.yaw, source);
+        boom.pitchRatio = distance < 2000.0 ? 0.86f : 0.73f;
+        boom.cutoffHz = airAbsorptionCutoffHz(distance, lastHumidity_, lastTempC_, lastPressurePa_);
+        boom.speedOfSoundMs = float(blast->speedOfSoundMs);
+        boom.attackSec = 0.002f;
+        pushOneShot(boom);
+    }
 
     const bool openAirSnow = (frame->weather.snowpack > 5.0) && (frame->acoustics.overheadShelter < 0.75);
     const bool wading = (frame->waterDepth.has_value() && *frame->waterDepth > 0.06f)

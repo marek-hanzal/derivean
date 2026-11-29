@@ -17,6 +17,8 @@
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/MagmaComposition.hpp"
+#include "sphere/fn/MeltHeat.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/fn/StormSystems.hpp"
@@ -176,6 +178,23 @@ void checkWeatherSteps(const SphereWorld& world) {
 }
 
 void checkSphereWorld() {
+    const MeltHeat freshlyErupted{1450.0, 1450.0, 1450.0, 0.0};
+    constexpr double solidus = 1250.0;
+    const auto still = coolMelt(freshlyErupted, 2.0, solidus, {}, 120.0);
+    const auto wetWind = coolMelt(freshlyErupted, 2.0, solidus, {.windMps = 12.0, .rainMps = 0.000008}, 120.0);
+    const auto flooded = coolMelt(freshlyErupted, 2.0, solidus, {.waterDepthM = 3.0}, 120.0);
+    const auto icy = coolMelt(freshlyErupted, 2.0, solidus, {.groundKelvin = 259.0, .iceDepthM = 0.35}, 120.0);
+    expect(still.heat.surfaceKelvin < solidus && still.heat.coreKelvin > solidus &&
+           still.heat.baseKelvin > still.heat.surfaceKelvin && still.groundHeatJm2 > 0.0,
+           "a radiating crust freezes above the still-mobile core while the base conducts into solid ground", still.heat.surfaceKelvin);
+    expect(wetWind.heat.surfaceKelvin < still.heat.surfaceKelvin && flooded.heat.baseKelvin < still.heat.baseKelvin,
+           "weather cools the upper skin and immersion accelerates quenching beneath it", flooded.heat.baseKelvin);
+    expect(icy.heat.baseKelvin < icy.heat.coreKelvin && icy.iceMeltM > 0.0 && icy.iceMeltM < 0.35 && icy.groundHeatJm2 == 0.0,
+           "ice melts at the basal interface and still screens the rock while its finite thickness lasts", icy.iceMeltM);
+    expect(std::abs(temperatureOfMelt(meltEnthalpy(1375.0, solidus), solidus) - 1375.0) < 1e-9 &&
+           std::abs(meltCrustDepth(3600.0) - 2.0 * meltCrustDepth(900.0)) < 1e-12,
+           "enthalpy inverts through the crystallization range and a conduction-limited crust grows with square root of age");
+
     // 1. Verify molten fast-spinning Hadean origin (t = 5 Myr): zero Voronoi, rapid rotation, magma ocean!
     const SpherePlanet hadean = evolveSpherePlanet(42, 5.0e6, 5);
     expect(hadean.mantle.dayHours < 18.0, "early Hadean Earth spins faster than present (<18 h/day)", hadean.mantle.dayHours);
@@ -187,6 +206,21 @@ void checkSphereWorld() {
     for (float m : hadean.magmaShare) meanMagma += m;
     meanMagma /= double(hadean.magmaShare.size());
     expect(meanMagma > 0.5, "early Hadean is a molten magma sphere", meanMagma);
+    expect(hadean.primitiveSilicaMassFraction == seedPrimitiveSilica(42) &&
+           hadean.primitiveSilicaMassFraction != seedPrimitiveSilica(43),
+           "primordial composition is fixed by the world's seed", hadean.primitiveSilicaMassFraction);
+    expect(primordialMeltSilica(hadean.primitiveSilicaMassFraction, 1.0) == hadean.primitiveSilicaMassFraction &&
+           primordialMeltSilica(hadean.primitiveSilicaMassFraction, 0.5) > hadean.primitiveSilicaMassFraction,
+           "full melting preserves the bulk composition while residual melt gains silica");
+    const Vec3 primordialDirection = hadean.grid->centre.front();
+    const auto primordial = sampleSphereTerrain(hadean, primordialDirection);
+    const Material primordialSurface = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 0.1);
+    const Material primordialDepth = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 6.0);
+    expect(voxelLithology(primordialSurface) == voxelLithology(primordialDepth) && voxelIsMolten(primordialDepth),
+           "quenched crust and connected molten rock below retain the same primordial lithology");
+    expect(volcanicRock(chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == Material::Basalt &&
+           volcanicRock(chamberMeltSilica(0.45, 10'000.0, 24'000.0, 0.0, true)) == Material::Andesite,
+           "crustal melt mixed into mafic recharge shifts the extrusive product to andesite");
     expect(budgetError(hadean) < 1e-12, "Hadean mass budget closed", budgetError(hadean));
 
     // 2. Evolve continuously from molten Hadean (0 Ga) to present Earth (4.6 Ga) with ZERO Voronoi!
@@ -800,7 +834,7 @@ void checkSphereBitDeterminism() {
         eventsExact = a.id == b.id && a.kind == b.kind && sameBits(a.unitDir, b.unitDir)
                    && sameBits(a.startSeconds, b.startSeconds) && sameBits(a.durationSec, b.durationSec)
                    && sameBits(a.magnitude, b.magnitude) && sameBits(a.energyJoules, b.energyJoules)
-                   && sameBits(a.ashFluxKgM3S, b.ashFluxKgM3S) && a.submarine == b.submarine;
+                   && sameBits(a.ashRateKgS, b.ashRateKgS) && a.submarine == b.submarine;
     }
     expect(eventsExact, "1-thread vs 4-thread activeEvents bit-identical");
 }
@@ -1063,7 +1097,7 @@ void checkLithologyAndKarst() {
            softSed.ledger.eroded, hardCraton.ledger.eroded);
 }
 
-void checkGeoEventsAndAsh() {
+void checkGeoEvents() {
     // 1. Dead/empty planet yields zero sites and zero events safely.
     {
         SpherePlanet dead;
@@ -1092,10 +1126,11 @@ void checkGeoEventsAndAsh() {
         }
         expect(hQuakes == 0 && hVolcs > 0, "molten Hadean magma ocean emits zero brittle quakes and active volcanic vents",
                double(hQuakes), double(hVolcs));
+        expect(activeGeoEvents(hadean, hSites, 1e8).empty(), "molten crust does not hold a pressurized chamber");
     }
 
     // 2. Mature L4 planet extracts spaced subduction/fault seismic zones & volcanic vents,
-    //    generates Gutenberg-Richter quakes (Kanamori energy) & VEI eruptions across time, and injects ash plumes.
+    //    and generates Gutenberg-Richter quakes with Kanamori energy.
     SphereWorld w = makeSphereWorld(42, 4.6e9, 4, 21, nullptr);
     int quakeSites = 0, volcSites = 0, subQuakeSites = 0;
     for (const GeoSite& s : w.geoSites) {
@@ -1110,46 +1145,21 @@ void checkGeoEventsAndAsh() {
            "mature planet extracts seismic, submarine-tsunami, and volcanic arc sites",
            double(quakeSites), double(volcSites), double(subQuakeSites));
 
-    int seenQuakes = 0, seenEruptions = 0;
-    double minMw = 99.0, maxMw = 0.0, minVei = 99.0, maxVei = 0.0;
-    GeoEvent sampleEruption{};
+    int seenQuakes = 0;
+    double minMw = 99.0, maxMw = 0.0;
     for (int h = 0; h < 240; ++h) {
-        const auto evs = activeGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
-        for (const GeoEvent& ev : evs) {
-            if (ev.kind == GeoEventKind::Earthquake) {
-                ++seenQuakes;
-                minMw = std::min(minMw, ev.magnitude);
-                maxMw = std::max(maxMw, ev.magnitude);
-                expect(ev.magnitude >= 5.5 && ev.magnitude <= 9.0, "Gutenberg-Richter Mw bounded in [5.5, 9.0]", ev.magnitude);
-                const double expectLogE = 1.5 * ev.magnitude + 4.8;
-                expect(std::abs(std::log10(ev.energyJoules) - expectLogE) < 1e-6,
-                       "Kanamori (1977) seismic energy matches 10^(1.5 Mw + 4.8)");
-            } else {
-                ++seenEruptions;
-                minVei = std::min(minVei, ev.magnitude);
-                maxVei = std::max(maxVei, ev.magnitude);
-                expect(ev.magnitude >= 2.0 && ev.magnitude <= 6.0 && ev.ashFluxKgM3S > 0.0,
-                       "Newhall & Self (1982) VEI eruption bounded in [2, 6] with positive ash flux", ev.magnitude);
-                if (sampleEruption.ashFluxKgM3S == 0.0) sampleEruption = ev;
-            }
+        const auto events = activeGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
+        for (const GeoEvent& ev : events) {
+            if (ev.kind != GeoEventKind::Earthquake) continue;
+            ++seenQuakes;
+            minMw = std::min(minMw, ev.magnitude);
+            maxMw = std::max(maxMw, ev.magnitude);
+            expect(ev.magnitude >= 5.5 && ev.magnitude <= 9.0, "Gutenberg-Richter Mw bounded in [5.5, 9.0]", ev.magnitude);
+            expect(std::abs(std::log10(ev.energyJoules) - (1.5 * ev.magnitude + 4.8)) < 1e-6,
+                   "Kanamori (1977) seismic energy matches 10^(1.5 Mw + 4.8)");
         }
     }
-    expect(seenQuakes > 0 && seenEruptions > 0, "10-day scan triggers live earthquakes and volcanic eruptions",
-           double(seenQuakes), double(seenEruptions));
-
-    // 3. Volcanic ash injection visibly enriches SpectralAir::dust at the vent and stays finite/bounded.
-    std::fill(w.air.dust.begin(), w.air.dust.end(), 1.0e-9);
-    const std::vector<GeoEvent> oneEruption{sampleEruption};
-    injectVolcanicAsh(w.air, w.planet, oneEruption, 3600.0);
-    const double ventDust = sampleSpectralAir(w.air, sampleEruption.unitDir, 0.0).dust;
-    const double antiDust = sampleSpectralAir(w.air, sampleEruption.unitDir * -1.0, 0.0).dust;
-    expect(ventDust > 5.0e-8 && ventDust > antiDust * 20.0 && ventDust <= 5.0e-4,
-           "volcanic ash injection raises SpectralAir::dust locally at vent while keeping antipode clean",
-           ventDust, antiDust);
-
-    const GeoEventSummary sum = summarizeGeoEvents(oneEruption, sampleEruption.unitDir);
-    expect(sum.activeEruptions == 1 && sum.nearestEruptionKm < 1.0 && sum.nearestEruptionVei == sampleEruption.magnitude,
-           "summarizeGeoEvents reports exact count, distance, and VEI at vent", sum.nearestEruptionKm);
+    expect(seenQuakes > 0, "10-day scan triggers live earthquakes");
 
     // 4. Joyner & Boore (1981) seismic ground-motion attenuation: strong near epicenter, weaker farther away, zero before S-wave arrival.
     {
@@ -1174,24 +1184,8 @@ void checkGeoEventsAndAsh() {
                "Joyner-Boore GMPE attenuates PGA strongly with epicentral distance", nearShake.pgaG, midShake.pgaG);
     }
 
-    // 5. Mastin et al. (2009) Plinian volcanic column scaling across VEI 2..6.
-    {
-        GeoEvent v2{}, v5{}, v6{};
-        v2.kind = GeoEventKind::Eruption; v2.magnitude = 2.0;
-        v5.kind = GeoEventKind::Eruption; v5.magnitude = 5.0;
-        v6.kind = GeoEventKind::Eruption; v6.magnitude = 6.0;
-        const PlinianColumn c2 = plinianColumnOf(v2);
-        const PlinianColumn c5 = plinianColumnOf(v5);
-        const PlinianColumn c6 = plinianColumnOf(v6);
-        expect(c2.heightM >= 4500.0 && c2.heightM <= 8000.0
-               && c5.heightM >= 26000.0 && c5.heightM <= 35000.0
-               && c6.heightM > c5.heightM + 5000.0 && c6.heightM <= 42000.0
-               && c5.umbrellaRadiusM > c2.umbrellaRadiusM * 3.0,
-               "Mastin (2009) Plinian column scales distinctly from VEI 2 (~5.8 km) to VEI 5 (~30 km) to VEI 6 (~42 km)",
-               c2.heightM, c5.heightM, c6.heightM);
-    }
-    std::printf("  [GeoEvents] %d seismic (%d sub) + %d volcanic sites | 10d: %d quakes (M%.1f..%.1f), %d eruptions (VEI %.1f..%.1f) | ventDust=%.2e\n",
-                quakeSites, subQuakeSites, volcSites, seenQuakes, minMw, maxMw, seenEruptions, minVei, maxVei, ventDust);
+    std::printf("  [GeoEvents] %d seismic (%d sub) + %d vents | 10d: %d quakes (M%.1f..%.1f)\n",
+                quakeSites, subQuakeSites, volcSites, seenQuakes, minMw, maxMw);
 }
 
 } // namespace
@@ -1201,7 +1195,7 @@ void testSphereFirst() {
     checkSpectralBasis();
     checkOceanGyresAndUpwelling();
     checkLithologyAndKarst();
-    checkGeoEventsAndAsh();
+    checkGeoEvents();
     checkSphereWorld();
     checkSphereBitDeterminism();
 }

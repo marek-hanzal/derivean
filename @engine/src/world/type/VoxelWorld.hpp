@@ -2,6 +2,7 @@
 
 #include "planet/constant/Scale.hpp"
 #include "voxel/type/CellCache.hpp"
+#include "voxel/type/Cover.hpp"
 #include "voxel/type/Volume.hpp"
 
 #include <functional>
@@ -63,6 +64,7 @@ struct VoxelWorld {
     // Only chunks that hold matter. Each of them is known: matter enters a chunk only by loading it or
     // by an edit, which marks it loaded, and unloading drops the chunk with its matter.
     std::unordered_map<Cell, TerrainChunk, CellHash> chunks;
+    TerrainCover cover;                              // stays with this anchor when chunks stream out
     int voidLevel{WorldFloorLevel};                  // chunk level below which there is nothing
     std::optional<StreamedExtent> streamed;          // absent: the stored voxels are all there is
     // What chunk lookups found: reads cluster in space. Only VoxelWorld.cpp inserts and erases chunks, and
@@ -72,6 +74,8 @@ struct VoxelWorld {
 };
 
 Material materialAt(const VoxelWorld& world, Cell point);
+// Highest stored matter in this column within the given chunk. Empty tiles and layers are skipped.
+std::optional<Cell> highestVoxel(const VoxelWorld& world, Cell chunk, int x, int z);
 Voxels sampleWorld(const VoxelWorld& world, Bounds bounds);
 void setVoxel(VoxelWorld& world, Cell point, Material material);
 void fillBox(VoxelWorld& world, Bounds area, Material material);
@@ -88,6 +92,8 @@ bool inVoid(const VoxelWorld& world, double highestPoint);
 // above a column's sky and in the void.
 bool known(const VoxelWorld& world, Cell chunk);
 void loadChunk(VoxelWorld& world, ChunkVoxels&& chunk);
+// Replaces already materialized natural terrain. Reports a real voxel change, without journaling.
+bool replaceChunk(VoxelWorld& world, ChunkVoxels&& chunk);
 void unloadChunk(VoxelWorld& world, Cell chunk);
 
 } // namespace derivean

@@ -56,7 +56,7 @@ void plan(FarCubes& far, int index, Position eye, CubeDelta& delta) {
     for (int z = centre.z - load; z <= centre.z + load; ++z)
         for (int x = centre.x - load; x <= centre.x + load; ++x) {
             const CubeSlot& slot = level.slots[{x, 0, z}];
-            if (slot.shown.empty() && !slot.built && !slot.ticket)
+            if ((slot.shown.empty() || slot.dirty) && !slot.built && !slot.ticket)
                 listed.push_back({-ringOf({x, 0, z}, centre), {x, 0, z}});
         }
     std::sort(listed.begin(), listed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -90,7 +90,10 @@ void build(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor) {
             const Cell chunk = level.todo.back();
             level.todo.pop_back();
             const auto slot = level.slots.find(chunk);
-            if (slot == level.slots.end() || slot->second.ticket || slot->second.built) continue;
+            if (slot == level.slots.end() || slot->second.ticket || slot->second.built ||
+                (!slot->second.dirty && !slot->second.shown.empty())) continue;
+            slot->second.refreshing = slot->second.dirty;
+            slot->second.dirty = false;
             slot->second.ticket = ++far.tickets;
             ++far.flying;
             pool->submit([planet = nature.planetSnapshot, anchor, box = far.finished,
@@ -123,6 +126,8 @@ void show(FarCubes& far, CubeDelta& delta) {
         far.shownByData[slot.dataLevel] += slot.shown.size();
         ++level.shown;
         slot.built.reset();
+        slot.refreshing = false;
+        if (slot.dirty) level.todo.push_back({key.x, 0, key.z});
     }
     far.ready.erase(far.ready.begin(), far.ready.begin() + std::ptrdiff_t(taken));
 }
@@ -143,6 +148,7 @@ void advanceCubes(FarCubes& far, Nature& nature, const sim::TangentAnchor& ancho
     show(far, delta);
 
     far.missing = 0;
+    far.pendingRefresh = 0;
     double outer = CubeView;
     for (int index = CoarsestCubes; index >= FinestCubes; --index) {
         CubeLevel& level = levelOf(far, index);
@@ -155,9 +161,10 @@ void advanceCubes(FarCubes& far, Nature& nature, const sim::TangentAnchor& ancho
             const double distance = squareDistance(eye, index, chunk);
             if (slot.shown.empty()) side = std::min(side, distance - CubeBand * edgeOf(index));
             if (distance >= sight) continue;
+            far.pendingRefresh += slot.dirty || slot.refreshing;
             ++level.wanted;
             level.held += !slot.shown.empty();
-            level.settled += !slot.shown.empty() && !slot.ticket && !slot.built;
+            level.settled += !slot.shown.empty() && !slot.ticket && !slot.built && !slot.dirty;
         }
         far.missing += level.wanted - level.settled;
         outer = std::max(side, 0.0);
@@ -170,8 +177,24 @@ void resetCubes(FarCubes& far, uint64_t newEpoch, CubeDelta& delta) {
     for (int index = FinestCubes; index <= CoarsestCubes; ++index) rest(far, levelOf(far, index), delta);
     far.ready.clear();
     far.missing = 0;
+    far.pendingRefresh = 0;
     far.whole = false;
     far.epoch = newEpoch;
+}
+
+void invalidateCubes(FarCubes& far, std::span<const TerrainRegion> regions) {
+    if (regions.empty()) return;
+    for (int index = FinestCubes; index <= CoarsestCubes; ++index) {
+        CubeLevel& level = levelOf(far, index);
+        const double edge = edgeOf(index);
+        for (auto& [key, slot] : level.slots) {
+            if (slot.dirty || !std::any_of(regions.begin(), regions.end(), [&](TerrainRegion r) {
+                return overlaps(r, key, CubeSide * edge, 2.0 * edge);
+            })) continue;
+            slot.dirty = true;
+            if (!slot.ticket && !slot.built) level.todo.push_back(key);
+        }
+    }
 }
 
 } // namespace derivean

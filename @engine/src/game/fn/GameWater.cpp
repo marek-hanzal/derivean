@@ -110,7 +110,8 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         for (auto& res : done) {
             if (res.ticket == game.waterFlowJobs.tickets) {
                 game.waterFlowJobs.inFlight = false;
-                if (res.epoch == game.anchorEpoch) latest = std::move(res);
+                if (res.epoch == game.anchorEpoch && !game.groundFlows.waterTerrainDirty)
+                    latest = std::move(res);
             }
         }
         if (latest) {
@@ -143,13 +144,16 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     const bool freezeTempChanged = (airTempC < 4.0 || game.waterFlowTempC < 4.0)
         && std::abs(airTempC - game.waterFlowTempC) >= 1.5;
     const bool timeRefresh = game.clock - game.lastFlowTimeSec >= FlowRefreshSeconds;
-    const bool flowDue = movedOrigin || timeRefresh || tideHeightChanged || tidePhaseChanged || freezeTempChanged || frame.timeJumped;
+    const bool terrainDirty = game.groundFlows.waterTerrainDirty;
+    const bool flowDue = movedOrigin || timeRefresh || tideHeightChanged || tidePhaseChanged
+        || freezeTempChanged || frame.timeJumped || terrainDirty;
     const bool flowSyncDue = game.waterFlowVersion == 0 || changedAnchor || frame.timeJumped;
 
     if (flowSyncDue) {
         ++game.waterFlowJobs.tickets;
         game.waterFlowJobs.inFlight = false;
-        if (changedAnchor) game.waterFlowTerrain = {};
+        if (changedAnchor || terrainDirty) game.waterFlowTerrain = {};
+        game.groundFlows.waterTerrainDirty = false;
         if (movedOrigin) game.waterFlowOrigin = eye;
         sim::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
         game.waterFlow = sim::buildWaterFlowGrid(
@@ -172,6 +176,8 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         game.waveForcingTime = game.clock;
         game.waveForcingTide = tide.tideHeight;
     } else if (flowDue && !game.waterFlowJobs.inFlight) {
+        if (terrainDirty) game.waterFlowTerrain = {};
+        game.groundFlows.waterTerrainDirty = false;
         const Position nextOrigin = movedOrigin ? eye : game.waterFlowOrigin;
         game.lastFlowTimeSec = game.clock;
         if (auto* pool = game.nature.bgCrew(); pool && game.nature.planetSnapshot && game.waterFlowJobs.finished) {
@@ -261,12 +267,19 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             const sim::Vec3 ecef = sim::localToEcef(game.anchor, local[0], local[1], local[2]);
             const double radius = sim::length(ecef);
             const sim::Vec3 up = ecef * (1.0 / radius);
-            const auto air = sim::sampleSpectralAir(world.air, up, radius - sim::PlanetRadius - sim::weatherDatum(world.planet));
+            const auto air = sim::sampleSpectralAirAt(world.air, up, radius - sim::PlanetRadius - sim::weatherDatum(world.planet),
+                                                      world.activeEvents, world.instant.seconds);
             // Approximate surface shortwave from top-of-atmosphere insolation and local cloud cover.
-            const double solar = sim::insolation(world.sky, up) * 0.70 * (1.0 - 0.65 * air.cloudCover);
+            const double solar = sim::insolation(world.sky, up) * 0.70 * (1.0 - 0.65 * air.cloudCover)
+                               * game.waterEnv.shortwaveTransmission;
             return openWaterEvaporation(air.temperature - 273.15, air.humidity, sim::length(air.wind), solar, air.pressure);
         };
     }
+    // Active voxel water spans a few metres. It shares the exact ash-shadow sample already
+    // taken at the player's footing, avoiding a plume ray for each wet tile.
+    const double clearSolar = sim::insolation(sw.sky, sample.unitDir);
+    game.waterEnv.shortwaveTransmission = clearSolar > 0.0
+        ? std::clamp(sample.solarIrradiance / clearSolar, 0.0, 1.0) : 1.0;
     game.waterEnv.rainRateMs = std::max(0.0, sample.precipitation * (1.0 - sample.snowShare));
     game.waterEnv.rainCenter = cellAt(eye);
     game.waterEnv.rainRadiusVoxels = 64;

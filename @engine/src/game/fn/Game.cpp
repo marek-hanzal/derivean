@@ -6,9 +6,11 @@
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "game/type/GroundFlows.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/VolcanicAsh.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/type/WaterTransfer.hpp"
 
@@ -21,14 +23,6 @@ namespace {
 
 constexpr double FixedStep = 1.0 / 120.0;
 constexpr double RecenterThreshold = 98304.0;   // m horizontal offset (~0.88° arc) before floating-origin ENU anchor shifts
-// Cosine of ~110 km arc on Earth (cos(110000 / 6371000) ≈ 0.999851): bounds local ENU projection of ECEF persistent state.
-constexpr double LocalProjectionCos = 0.99985;
-
-bool withinLocalProjection(const sim::TangentAnchor& anchor, sim::Vec3 ecef) {
-    const double r = sim::length(ecef);
-    if (r < 1e-6) return false;
-    return sim::dot(ecef * (1.0 / r), anchor.up) >= LocalProjectionCos;
-}
 
 sim::Vec3 rotateByQuat(Rotation q, sim::Vec3 v) {
     const sim::Vec3 u{double(q[0]), double(q[1]), double(q[2])};
@@ -78,7 +72,7 @@ bool isSolidAfterReanchor(const Game& game, const sim::TangentAnchor& anchor, Ce
     const Cell chunk = chunkOf(point);
     if (const auto it = game.edits.chunks.find(chunk); it != game.edits.chunks.end() && it->second) {
         const Cell local = point - chunk * ChunkSide;
-        const uint8_t raw = (*it->second)[size_t((local.y * ChunkSide + local.z) * ChunkSide + local.x)];
+        const uint8_t raw = it->second->materials[size_t((local.y * ChunkSide + local.z) * ChunkSide + local.x)];
         if (raw != Untouched) {
             const Material m = static_cast<Material>(raw);
             return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
@@ -108,19 +102,6 @@ void stashWaterCell(std::vector<StashedWaterCell>& stash, const WaterOrigins& or
     }
     const Position center = cellCenter(point);
     stash.push_back({sim::localToEcef(anchor, center[0], center[1], center[2]), amount});
-}
-
-void projectEditIntoLocal(Game& game, Cell point, Material material) {
-    const Cell chunk = chunkOf(point);
-    auto& edits = game.edits.chunks[chunk];
-    if (!edits) {
-        edits = std::make_unique<ChunkEdits>();
-        edits->fill(Untouched);
-        game.edits.levels[{chunk.x, 0, chunk.z}].push_back(chunk.y);
-    }
-    const Cell local = point - chunk * ChunkSide;
-    (*edits)[size_t((local.y * ChunkSide + local.z) * ChunkSide + local.x)] = uint8_t(material);
-    game.editedTiles.insert(tileOf(point));
 }
 
 using Clock = std::chrono::steady_clock;
@@ -215,6 +196,7 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
 // persistent world-space state (voxel edits, TakeEdits journal, water, sand, debris, and wave impulses; DREV-012).
 void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame& frame) {
     const sim::TangentAnchor& nextAnchor = game.anchor;
+    reanchorAshFall(game);
     resetStream(game.stream, game.world, game.anchorEpoch);
     for (Cell key : game.visible) frame.unloaded.push_back(key);
     for (Cell key : game.view.water)
@@ -252,9 +234,11 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
     for (const auto& [key, edit] : nearbyEdits) {
         const sim::Vec3 local = sim::ecefToLocal(nextAnchor, edit->ecef);
         const Cell target = cellAt({local.x, local.y, local.z});
-        projectEditIntoLocal(game, target, edit->material);
+        setTerrainEdit(game.edits, target, edit->material, edit->priorContact);
+        game.editedTiles.insert(tileOf(target));
         game.localEditKeys[target].push_back(key);
     }
+    reanchorTerrainCover(game, prevAnchor);
 
     // 2. Stash active local water cells & parcels in ECEF (reusing exact original ECEF sub-records from
     //    `water.origins` whenever a cell has not been mutated by `addWater`, preserving coalesced 80+100 cells
@@ -441,6 +425,8 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
                   feet, std::hypot(velocity[0], velocity[1], velocity[2]));
     const bool changed = !game.stream.loaded.empty() || !game.stream.dropped.empty();
     if (changed) game.colliders.stale = true;
+    for (const LoadedChunk& chunk : game.stream.loaded)
+        if (chunk.refreshed) game.dirtyColliders.insert(chunk.key);
     retryTerrainSupport(game, frame);
     // Displace any restored water cell that ended up overlapping a newly materialized natural solid voxel (DREV-012).
     if (!game.stream.loaded.empty() && !game.water.chunks.empty()) {
@@ -472,13 +458,15 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
                     }
         }
     }
+    restoreTerrainCover(game);
     suspendStrays(game);
     if (changed || moved || game.flying) resolveOverlap(game);
     frame.generationMs = game.stream.generationMs;
     frame.streamingMs += millisecondsSince(start);
 }
 
-void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereTerrainColumn* cachedColumn) {
+void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
+                   const sim::SphereTerrainColumn* cachedColumn) {
     const auto start = Clock::now();
     projectScene(game, frame);
     const Footing footing = footingAt(game, frame.eye, cachedColumn);
@@ -506,9 +494,10 @@ void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereT
         && velocity[1] <= 0.15
         && feetNow[1] <= *footing.water + 0.06
         && feetNow[1] >= *footing.water - 0.15;
-    frame.groundMaterial = onFrozenLake
-        ? Material::Ice
-        : ((voxelUnder != Material::Air) ? voxelUnder : footing.column.surface);
+    const auto surfaceCover = coverAt(game.world.cover, underFeet);
+    frame.groundMaterial = onFrozenLake ? Material::Ice
+        : surfaceCover.steps ? surfaceCover.material
+        : voxelUnder != Material::Air ? voxelUnder : footing.column.surface;
     frame.onGround = !game.flying && !game.held && (physicsGrounded || onFrozenLake);
     if (!recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2) {
         const float landEnergy = static_cast<float>(std::clamp((-game.lastVelY - 2.0) / 10.0, 0.25, 1.0));
@@ -527,12 +516,18 @@ void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereT
     frame.farData = game.cubes.shownByData;
     frame.streamingReady = !game.held;
     projectWaterState(game, frame);
-    projectSky(game, frame, footing.ground, recentered, &footing.column);
+    projectSky(game, frame, footing.ground, recentered, &footing.column, teleported);
 }
 
-void turnCalendar(Game& game, const Command& command) {
-    game.calendar.seconds += std::max(0.0, command.timeJump);
+bool turnCalendar(Game& game, const Command& command) {
+    const double before = game.calendar.seconds;
+    if (command.calendarTarget && std::isfinite(*command.calendarTarget))
+        game.calendar.seconds = std::max(game.calendar.seconds, *command.calendarTarget);
+    else
+        game.calendar.seconds += std::max(0.0, command.timeJump);
+    const bool jumped = game.calendar.seconds - before > 60.0;
     if (command.active) game.calendar.seconds += std::clamp(command.timeRate, 0.0, MaxTimeRate) * std::clamp(command.elapsed, 0.0, 0.1);
+    return jumped;
 }
 
 void recoverPlayer(Game& game) {
@@ -619,8 +614,7 @@ Frame advance(Game& game, const Command& command) {
             }
         }
     }
-    frame.timeJumped = command.timeJump > 60.0;
-    turnCalendar(game, command);
+    frame.timeJumped = turnCalendar(game, command);
 
     // Collect any completed background T42 atmospheric & global-weather atlas step before advancing.
     if (game.airJobs.finished) {
@@ -673,8 +667,7 @@ Frame advance(Game& game, const Command& command) {
                                           mailbox = std::move(mailbox)]() mutable {
                 for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= sim::WeatherStepSeconds; ++done) {
                     const sim::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                    const auto stepEv = sim::activeGeoEvents(*planetSnap, geoSites, sub.seconds);
-                    sim::injectVolcanicAsh(*airCopy, *planetSnap, stepEv, sim::WeatherStepSeconds);
+                    sim::advanceVolcanicForcing(*airCopy, *planetSnap, geoSites, sub.seconds, sim::WeatherStepSeconds);
                     sim::stepSpectralAir(*airCopy, *planetSnap, sub, sim::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
@@ -689,6 +682,7 @@ Frame advance(Game& game, const Command& command) {
         ++game.anchorEpoch;
         reanchorLoadedFrame(game, prevAnchor, frame);
     }
+    advanceGroundFlows(game);
     if (command.active && command.fly) {
         game.flying = !game.flying;
         if (!game.flying) game.physics.returnPlayer(game.physics.feet());
@@ -701,6 +695,7 @@ Frame advance(Game& game, const Command& command) {
         game.lastVelY = 0.0;
     }
     streamTerrain(game, frame, teleported || recentered);
+    advanceAshFall(game);
     streamColliders(game);
     game.held = awaitsGround(game);
     if (command.active && (command.dig || command.place)) {
@@ -743,7 +738,9 @@ Frame advance(Game& game, const Command& command) {
 
     frame.eye = game.physics.eye();
     const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
-    projectNature(game, frame, recentered, reuseColumn ? &column : nullptr);
+    projectNature(game, frame, recentered, teleported, reuseColumn ? &column : nullptr);
+    projectGroundFlows(game, frame);
+    projectPrimordialLight(game, frame);
     if (command.active && frame.geodynamics.seismicPgaG >= 0.06) {
         if (triggerSeismicRockfall(game, frame, frame.geodynamics.seismicPgaG)) {
             streamColliders(game);

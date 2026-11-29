@@ -16,6 +16,7 @@ struct InputState {
     float pitch{-0.035f};
     bool menuOpen{false};
     bool globeOpen{false};
+    bool globeVolcanoes{false};
     bool globeDragging{false};
     float globeDragStartX{};
     float globeDragStartY{};
@@ -39,6 +40,7 @@ struct InputState {
 
     double timeRate{1.0};
     double queuedTimeJump{0.0};
+    std::optional<double> queuedCalendarTarget;
     std::optional<derivean::sim::Vec3> queuedTeleportSphere;
     bool queuedFlyToggle{false};
     bool queuedJump{false};

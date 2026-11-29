@@ -2,6 +2,7 @@
 // Archean supercontinent assembly -> brittle rifting & rigid SO(3) Euler-pole continental drift ->
 // subduction cordilleras, collision sutures, mid-ocean ridges & Priority-Flood river erosion.
 #include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/VolcanicTerrain.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -14,6 +15,7 @@
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -111,6 +113,7 @@ bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
         }
         if (rasterDue || waterAppeared) finalizeSphereClimate(planet);
         publishHydrology(planet);
+        locateVolcanicVents(planet);
     }
     const double liveTime = planet.time + planet.pendingYears;
     const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
@@ -123,6 +126,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     SpherePlanet planet;
     planet.seed = seed;
     planet.time = 0.0;
+    planet.primitiveSilicaMassFraction = seedPrimitiveSilica(seed);
     planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(icoLevel));
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
@@ -211,6 +215,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     runFluvialErosion(planet, workers);
     finalizeSphereClimate(planet, nullptr, workers);
     publishHydrology(planet);
+    locateVolcanicVents(planet);
     return planet;
 }
 

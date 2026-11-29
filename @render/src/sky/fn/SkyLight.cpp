@@ -1,5 +1,6 @@
 // Cohesive physical Rayleigh + Mie + Chappuis Ozone + cervanky sky radiometry, AgX exposure, ice-halo optics & transient light (~320 lines).
 #include "sky/fn/SkyLight.hpp"
+#include "weather/fn/VolcanoFx.hpp"
 
 #include <algorithm>
 #include <array>
@@ -272,6 +273,7 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
     u.flashOrigin = glm::vec4(flashPos, fRange);
     u.flashDir = glm::vec4(cam.forward, fPower);
     u.flashCone = glm::vec4(fInner, fOuter, fRef, 0.0f);
+    if (!opts.plain) u.volcano = volcanoGpu(frame.geodynamics, cam);
 
     return res;
 }

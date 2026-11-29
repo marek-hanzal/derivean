@@ -146,12 +146,13 @@ int32_t occlusion(const BitRows& rows, int layer, int at, int cell) {
 
 // A mask entry is material + occlusion · 256, negative for a face that looks down its axis.
 // Corners shade linearly across a quad, so it may only grow along an axis its occlusion is constant on.
-bool evenAlongU(int32_t entry) { const int32_t shade = std::abs(entry) >> 8; return (shade & 0x33) == ((shade >> 2) & 0x33); }
-bool evenAlongV(int32_t entry) { const int32_t shade = std::abs(entry) >> 8; return (shade & 0x0f) == (shade >> 4); }
+bool evenAlongU(int32_t entry) { const int32_t shade = (std::abs(entry) >> 8) & 0xff; return (shade & 0x33) == ((shade >> 2) & 0x33); }
+bool evenAlongV(int32_t entry) { const int32_t shade = (std::abs(entry) >> 8) & 0xff; return (shade & 0x0f) == (shade >> 4); }
 
 } // namespace
 
-FaceMesh meshFaces(const Voxels& voxels, Bounds inner) {
+template<bool HasCover>
+FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover) {
     const Bounds box = inner.padded(1);
     const std::array<BitRows, 3> solid = solidRows(voxels, box);
     const Cell size = inner.size();
@@ -189,8 +190,22 @@ FaceMesh meshFaces(const Voxels& voxels, Bounds inner) {
                         const int i = word * 64 + bit - 1;
                         const Material* point = cells + i * stepU;
                         int32_t entry;
-                        if ((up >> bit) & 1) entry = int32_t(point[-stepAt]) + (occlusion(rows, plane + 1, j + 1, i + 1) << 8);
-                        else entry = -(int32_t(point[0]) + (occlusion(rows, plane, j + 1, i + 1) << 8));
+                        if ((up >> bit) & 1) {
+                            Material material = point[-stepAt];
+                            int32_t fraction = 0;
+                            if constexpr (HasCover) {
+                                if (axis == 1 && materialInfo(material).matter != Matter::Liquid) {
+                                    const SurfaceCover deposit = coverAt(*cover, {j, plane - 1, i});
+                                    if (deposit.steps) {
+                                        material = deposit.material;
+                                        fraction = int32_t(coverFace(0, deposit.steps)) << 8;
+                                    }
+                                }
+                            }
+                            entry = int32_t(material) + (occlusion(rows, plane + 1, j + 1, i + 1) << 8) + fraction;
+                        } else {
+                            entry = -(int32_t(point[0]) + (occlusion(rows, plane, j + 1, i + 1) << 8));
+                        }
                         mask[size_t(j) * width + i] = entry;
                         any = true;
                     }
@@ -205,6 +220,14 @@ FaceMesh meshFaces(const Voxels& voxels, Bounds inner) {
         }
     }
     return result;
+}
+
+FaceMesh meshFaces(const Voxels& voxels, Bounds inner) {
+    return mesh<false>(voxels, inner, nullptr);
+}
+
+FaceMesh meshCoveredFaces(const Voxels& voxels, Bounds inner, const ChunkCover& cover) {
+    return mesh<true>(voxels, inner, &cover);
 }
 
 // Boxes grow from the lowest untaken solid cell along x, then z, then y, as far as every cell they would take is

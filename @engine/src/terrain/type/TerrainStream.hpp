@@ -2,6 +2,7 @@
 
 #include "nature/type/Mailbox.hpp"
 #include "terrain/type/Column.hpp"
+#include "terrain/type/TerrainRegion.hpp"
 
 #include <deque>
 
@@ -17,10 +18,15 @@ inline constexpr int ReachRadius = 2;        // chunks around the player kept ma
 
 struct StreamColumn {
     uint64_t ticket{};
+    uint64_t surfaceTicket{};
     bool resolved{};
     int low{}, high{-1};
     float ground{};
     std::vector<int> levels;
+    bool dirty{};
+    bool refreshing{};
+    uint64_t editRevision{};
+    uint64_t requestedEditRevision{};
 };
 
 struct LoadedChunk {
@@ -29,11 +35,13 @@ struct LoadedChunk {
     bool occupied{};
     bool meshed{};
     FaceMesh faces;
+    bool refreshed{};
 };
 
 struct BacklogColumn {
     Cell column;
     float ground{};
+    bool refresh{};
 };
 
 // Keeps the voxel world materialised around the player from the 3D sphere in the active ENU frame.
@@ -59,6 +67,8 @@ struct TerrainStream {
 void advanceStream(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, uint64_t epoch,
                    VoxelWorld& world, const EditStore& edits, Position feet, double speed);
 void resetStream(TerrainStream& stream, VoxelWorld& world, uint64_t newEpoch);
+void invalidateTerrain(TerrainStream& stream, std::span<const TerrainRegion> regions);
+bool refreshedTerrain(const TerrainStream& stream);
 void noteEdited(TerrainStream& stream, Cell chunk);
 
 } // namespace derivean

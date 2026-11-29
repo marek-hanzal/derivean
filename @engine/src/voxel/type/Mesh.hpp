@@ -1,5 +1,6 @@
 #pragma once
 
+#include "voxel/type/Cover.hpp"
 #include "voxel/type/Volume.hpp"
 
 #include <algorithm>
@@ -18,6 +19,14 @@ using FaceMesh = std::vector<int16_t>;
 
 // `voxels` must hold every cell of `inner` padded by one, edges and corners included.
 FaceMesh meshFaces(const Voxels& voxels, Bounds inner);
+// Cover is keyed by its supporting voxel relative to the minimum corner of the chunk.
+FaceMesh meshCoveredFaces(const Voxels& voxels, Bounds inner, const ChunkCover& cover);
+
+// The upper byte of the occlusion word holds the fractional geometry. A covered top rises
+// by top / 16 voxel. An exposed cover side occupies [bottom, top] / 16.
+constexpr uint16_t coverFace(int bottom, int top) {
+    return uint16_t((top << 8) | (bottom << 12));
+}
 
 // Cuts a mask of `width` × `height` entries into rectangles of equal non-zero entries, clearing it, row by row
 // as greedy meshing does (Lysenko 2012, docs/credits/rendering.md), and hands each to

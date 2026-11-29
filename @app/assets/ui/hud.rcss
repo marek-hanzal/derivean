@@ -292,6 +292,32 @@ button.danger:hover {
     pointer-events: auto;
 }
 
+#globe-volcano-pin {
+    position: absolute;
+    width: 22dp;
+    height: 23dp;
+    margin-left: -11dp;
+    margin-top: -20dp;
+    text-align: center;
+    font-size: 16dp;
+    line-height: 21dp;
+    color: #ffe3b7;
+    border-radius: 8dp;
+    background-color: rgba(39, 24, 19, 228);
+    border: 1dp #d29a62;
+    pointer-events: none;
+}
+
+#globe-volcano-pin.active {
+    color: #fff4d7;
+    background-color: #ab431e;
+    border-color: #ffd197;
+}
+
+#volcano-clock-hint {
+    margin-top: 5dp;
+}
+
 .globe-card {
     background-color: rgba(10, 15, 24, 214);
     border: 1dp rgba(255, 255, 255, 38);
@@ -359,6 +385,11 @@ button.chip.active {
     display: flex;
     justify-content: center;
     pointer-events: none;
+}
+
+#globe-scale.active {
+    top: auto;
+    bottom: 47dp;
 }
 
 .globe-scale-wrap {

@@ -26,6 +26,7 @@ struct Command {
     bool teleportAim{};                      // Shift+Click raycast teleport to aimed surface point
     double timeRate{1};                  // calendar seconds per second of play; 0 holds the calendar still
     double timeJump{};                   // calendar seconds to skip at once
+    std::optional<double> calendarTarget; // exact forward calendar destination
 };
 
 inline constexpr double MaxTimeRate = 365.0 * 86400.0;   // a year of calendar time per second of play

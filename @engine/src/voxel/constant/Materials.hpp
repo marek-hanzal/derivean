@@ -65,7 +65,21 @@ inline constexpr std::array<MaterialInfo, sim::MaterialCount> Materials = [] {
     return materials;
 }();
 
+inline constexpr auto MoltenMaterials = [] {
+    auto materials = Materials;
+    const auto& liquid = Materials[size_t(Material::Magma)];
+    for (auto& material : materials) {
+        material.matter = Matter::Liquid;
+        material.support = material.friction = material.angleOfRepose = 0.0f;
+        material.porosity = material.conductivity = 0.0f;
+        material.dynamicViscosity = liquid.dynamicViscosity;
+        material.surfaceTension = liquid.surfaceTension;
+    }
+    return materials;
+}();
+
 inline constexpr const MaterialInfo& materialInfo(Material material) {
+    if (uint8_t(material) & sim::MoltenPhase) return MoltenMaterials[size_t(sim::voxelLithology(material))];
     return Materials[static_cast<size_t>(material)];
 }
 

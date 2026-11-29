@@ -19,6 +19,7 @@ struct FormattedClock {
 
 // Formats authoritative `@engine` J2000 calendar & longitude into proleptic Gregorian local date/time (4/100/400 leap years).
 FormattedClock formatWorldClock(const derivean::Frame& frame);
+FormattedClock formatWorldClock(double seconds, double epochJulianDay, double solarDay, double longitude);
 
 // Formats a playback speed multiplier cleanly ("PAUSED", "1x", "60x", "1.0h/s", etc.).
 std::string formatTimeRate(double rate);

@@ -47,6 +47,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     SpectralAir air;
     air.basis = makeSpectralBasis(truncation);
     air.rotation = 2.0 * std::numbers::pi / deepTimeAt(planet.time).siderealDay;
+    air.volcanic.datumM = weatherDatum(planet);
 
     const SpectralBasis& b = air.basis;
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
@@ -284,7 +285,9 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 constexpr double AlbedoSeaIce = 0.62;
                 const double oceanAlbedo = AlbedoOcean + (AlbedoSeaIce - AlbedoOcean) * seaIceFrac;
                 const double albedo = landShare > 0.5 ? AlbedoLand : oceanAlbedo;
-                const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx]);
+                const double volcanicTransmission = air.volcanic.gridOpticalDepth.empty() || cosZ <= 0.0 ? 1.0
+                    : exact::exp(-air.volcanic.gridOpticalDepth[idx] / std::max(0.15, cosZ));
+                const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx]) * volcanicTransmission;
                 // Greenhouse-adjusted radiative equilibrium coupled to simulated ocean SST (gyres + upwelling + THC) + Hadean magma.
                 const double radEq = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0);
                 const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)

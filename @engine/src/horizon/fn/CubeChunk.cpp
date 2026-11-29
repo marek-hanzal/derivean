@@ -140,7 +140,8 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             const double dx = at(i + 1, j).col.ground - at(i - 1, j).col.ground;
             const double dz = at(i, j + 1).col.ground - at(i, j - 1).col.ground;
             const float slope = float(std::hypot(dx, dz) / (2.0 * edge));
-            const bool covered = slope <= HeldSlope && cell.col.cover > 0.25;
+            // The loose-cover approximation must not extend a molten skin into deeper solid rock.
+            const bool covered = slope <= HeldSlope && cell.col.cover > 0.25 && !sim::voxelIsMolten(cell.col.surface);
 
             const auto matAt = [&](int y) {
                 if (covered || y == cell.top - 1) return cell.col.surface;

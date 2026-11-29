@@ -16,7 +16,7 @@ public struct CubeUniforms {
     public float4 eyeAndRadius;    // xyz = camera pos (render space), w = sphereRadius m
     public float4 anchorAndTime;   // xyz = batch origin in render space, w = elapsed time s
     public float4 grainAnchor;     // xyz = render origin modulo ground repeat (world grain stability), w = magmaId
-    public float4 scaleAndClip;    // x = edge m, y = yEdge m, z = clipEnabled [0/1], w = levelIdx (for batch override)
+    public float4 scaleAndClip;    // x = edge m, y = yEdge m, z = clipEnabled [0/1], w = ash material id for terrain
     public LevelRow levels[MAX_CUBE_LEVELS];
 };
 
@@ -81,6 +81,20 @@ public UnpackedFace unpackFace(uint4 f, uint cornerIdx) {
         middle = float3(midU, midV, p);
         normal = float3(0.0, 0.0, facing);
     }
+    // Thin terrain cover uses the high byte of the source face's occlusion word (PackFaces.cpp).
+    uint cover = (f.w >> 18u) & 255u;
+    if (cover != 0u) {
+        float top = float(cover & 15u) / 16.0;
+        if (axis == 1u) {
+            corner.y += top;
+            middle.y += top;
+        } else {
+            float bottom = float(cover >> 4u) / 16.0;
+            float alongY = axis == 0u ? across.x : across.y;
+            corner.y += lerp(bottom, top, alongY) - alongY;
+            middle.y += (bottom + top) * 0.5 - 0.5;
+        }
+    }
     corner.y += rise;
     middle.y += rise;
 
@@ -96,7 +110,9 @@ public UnpackedFace unpackFace(uint4 f, uint cornerIdx) {
     return outF;
 }
 
-public uint faceMaterial(uint2 zw) { return (zw.x >> 16u) & 255u; }
+// The high bit of the packed material byte is the molten phase (material/constant/Materials.hpp).
+public uint faceMaterial(uint2 zw) { return (zw.x >> 16u) & 127u; }
+public bool faceMolten(uint2 zw) { return (zw.x & (1u << 23u)) != 0u; }
 public uint faceOcclusion(uint2 zw) { return (zw.x >> 24u) & 255u; }
 public uint faceLevel(uint2 zw) { return (zw.y >> 3u) & 15u; }
 

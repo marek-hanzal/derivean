@@ -566,7 +566,8 @@ void AtmospherePass::drawOpaqueAo(SDL_GPUCommandBuffer* cmd, const GpuContext& g
 void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                                            const derivean::Frame& frame, const CameraMatrices& cam,
                                            const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
-                                           const StormFxPass& stormFx, float elapsedSec, bool refreshDepthHalf) {
+                                           const StormFxPass& stormFx, const VolcanicFlowPass& flows,
+                                           float elapsedSec, bool refreshDepthHalf) {
     ++frameIdx_;
     const uint32_t fw = gpu.width();
     const uint32_t fh = gpu.height();
@@ -718,8 +719,11 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         cmd, gpu, frame, cam, sky, currentSky_, cloudsActive_, elapsedSec,
         field_.bandsTexture(), noise_.shapes, noise_.details, noise_.levels);
     const bool drewVolcano = stormFx.drawVolcanoPlume(
-        cmd, gpu, frame, cam, sky, elapsedSec, drewTornado, noise_.shapes, noise_.details);
-    const bool hasVolumetricFx = drewTornado || drewVolcano;
+        cmd, gpu, cam, sky, currentSky_, cloudsActive_, elapsedSec, drewTornado,
+        field_.bandsTexture(), noise_.shapes, noise_.details, noise_.levels, resolvedCloudsTexture(gpu));
+    const bool drewCurrent = flows.drawCurrent(cmd, gpu, cam, sky, currentSky_, cloudsActive_,
+                                               drewTornado || drewVolcano, noise_.shapes, resolvedCloudsTexture(gpu), elapsedSec);
+    const bool hasVolumetricFx = drewTornado || drewVolcano || drewCurrent;
 
     // 3. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass (layered over tornado/volcano when active).
     {

@@ -7,6 +7,7 @@
 #include "sphere/type/Impacts.hpp"
 #include "sphere/type/SphereMantle.hpp"
 #include "sphere/type/SphereTectonics.hpp"
+#include "sphere/type/VolcanicTerrain.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -15,6 +16,7 @@
 namespace derivean::sim {
 
 inline constexpr double DryWaterLevel = -1e5;
+struct VolcanicDepositSnapshot;
 
 // Solid ledgers use m³ of original rock per lithology. The water ledger uses m³ of liquid equivalent.
 struct SphereLedger {
@@ -41,11 +43,15 @@ struct SpherePlanet {
     double surfaceWater{};         // m³ condensed liquid geometry inventory (marine and fresh)
     double freshwaterVolume{};     // m³ of that inventory reserved in standing freshwater
     double surfaceKelvin{1800.0};  // K mean radiating surface temperature
+    double primitiveSilicaMassFraction{0.45}; // bulk silicate mantle seeded at planet formation
     double salinity{};             // kg/m³ ocean salinity
     std::shared_ptr<const IcoGrid> grid;
     SphereMantle mantle;
     SphereLedger ledger;
     SphereTectonics tectonics;     // value-semantic rigid-plate state (immutable snapshots never alias!)
+    std::vector<VolcanicVent> volcanicVents;
+    std::shared_ptr<const VolcanicDepositSnapshot> volcanicDeposits;
+    std::vector<int16_t> volcanicVentByCell; // edifice lookup across the source cell and its neighbors
 
     // Conservative finite-volume crust reservoirs per Voronoi cell (m³).
     std::vector<double> felsic;    // m³ buoyant continental crust (0 everywhere at t = 0)

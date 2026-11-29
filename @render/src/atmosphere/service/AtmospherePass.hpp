@@ -8,6 +8,7 @@
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/GpuUniforms.hpp"
 #include "weather/service/StormFxPass.hpp"
+#include "weather/service/VolcanicFlowPass.hpp"
 
 #include <array>
 #include <cmath>
@@ -56,7 +57,8 @@ public:
     void drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                                const derivean::Frame& frame, const CameraMatrices& cam,
                                const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
-                               const StormFxPass& stormFx, float elapsedSec, bool refreshDepthHalf = true);
+                               const StormFxPass& stormFx, const VolcanicFlowPass& flows,
+                               float elapsedSec, bool refreshDepthHalf = true);
 
     // Draws 3D rain & snow precipitation streaks directly into the main HDR+Depth pass.
     void drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,

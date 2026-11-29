@@ -1,5 +1,6 @@
 #include "terrain/type/Column.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/fn/VolcanicDeposit.hpp"
 
 #include <algorithm>
 #include <array>
@@ -172,12 +173,39 @@ ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest
         return slabs[level] = open ? Slab{} : untouched(level);
     };
     for (int level = request.low; level <= request.high; ++level) ensure(level);
+    for (int level : request.refreshLevels) ensure(level);
+    using Contacts = std::array<std::optional<sim::SphereTerrainColumn>, ChunkSide * ChunkSide>;
+    const auto contacts = planet.volcanicDeposits && !request.edits.empty() ? std::make_unique<Contacts>() : nullptr;
     for (const auto& [level, edits] : request.edits) {
         if (!request.surface && (level < request.low || level > request.high)) continue;
         Slab& voxels = ensure(level);
         if (voxels.empty()) voxels.assign(ChunkVolume, Material::Air);
-        for (size_t i = 0; i < edits.size(); ++i)
-            if (edits[i] != Untouched) voxels[i] = Material(edits[i]);
+        for (size_t i = 0; i < edits.materials.size(); ++i) {
+            if (edits.materials[i] == Untouched) continue;
+            Material material = Material(edits.materials[i]);
+            const auto placed = edits.priorContact.empty() ? edits.priorContact.end() : edits.priorContact.find(uint16_t(i));
+            const float prior = placed == edits.priorContact.end() ? 0.0f : placed->second;
+            if (contacts && material != Material::Air && prior != UnresolvedContact) {
+                const size_t column = i % (ChunkSide * ChunkSide);
+                auto& terrain = (*contacts)[column];
+                if (!terrain) {
+                    const double x = x0 + (double(column % ChunkSide) + 0.5) * VoxelSize;
+                    const double z = z0 + (double(column / ChunkSide) + 0.5) * VoxelSize;
+                    const auto& a = request.anchor;
+                    terrain = sim::sampleSphereTerrain(planet, sim::normalized(a.up * a.radius + a.east * x + a.south * z));
+                }
+                const auto& deposit = terrain->volcanicDeposit;
+                const double floor = terrain->ground - deposit.lavaM - deposit.pyroclastM;
+                const double contactPlane = floor + deposit.contactBaseM;
+                const double altitude = (double(level * ChunkSide) + double(i / (ChunkSide * ChunkSide)) + 0.5) * VoxelSize;
+                // A placed block engulfed by the cooled sheet was directly exposed to the lava,
+                // even where the natural floor lies below it. Excavated air keeps its edit mask.
+                const double contactAltitude = altitude < floor + deposit.lavaM ? std::min(altitude, contactPlane) : altitude;
+                const double exposure = std::max(0.0, deposit.contactSeconds - prior);
+                material = sim::volcanicContactAt(material, contactPlane - contactAltitude, exposure, deposit.contactTemperatureK);
+            }
+            voxels[i] = material;
+        }
     }
 
     for (const auto& [level, voxels] : slabs) {

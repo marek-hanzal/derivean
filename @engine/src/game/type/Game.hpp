@@ -1,8 +1,12 @@
 // Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (~258 lines).
 #pragma once
 
+#include "game/type/AshFall.hpp"
 #include "game/type/Command.hpp"
 #include "game/type/Frame.hpp"
+#include "game/type/GroundFlows.hpp"
+#include "game/type/GameVolcano.hpp"
+#include "game/type/TerrainCover.hpp"
 #include "granular/type/Sand.hpp"
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
@@ -10,6 +14,7 @@
 #include "terrain/type/TerrainStream.hpp"
 #include "water/fn/WaterFlow.hpp"
 
+#include <deque>
 #include <string>
 #include <variant>
 
@@ -47,6 +52,13 @@ struct WorldVoxelEdit {
     sim::Vec3 ecef;
     Material material;
     uint64_t seq{};
+    float priorContact{};
+};
+
+struct ThermalPlacement {
+    EcefVoxelKey key;
+    uint64_t seq{};
+    double calendar{};
 };
 
 struct StashedWaterCell {
@@ -178,10 +190,14 @@ struct Game {
     bool held{};
 
     TerrainStream stream;
+    GroundFlows groundFlows;
+    PrimordialLight primordialLight;
     EditStore edits;
+    TerrainCoverProjection coverProjection;
     CollapseQueue supportQueue;
     std::vector<sim::Vec3> stashedSupportSeeds;
     std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
+    std::deque<ThermalPlacement> thermalPlacements;
     // Active anchor-local cell -> ECEF edit keys projected onto that cell so re-editing a shifted voxel
     // supersedes its prior ECEF key instead of leaving a ghost neighbor entry (DREV-012).
     std::unordered_map<Cell, std::vector<EcefVoxelKey>, CellHash> localEditKeys;
@@ -196,6 +212,7 @@ struct Game {
     CloudQueue cloudJobs;
     WaterFlowQueue waterFlowJobs;
     AirQueue airJobs;
+    AshFallState ashFall;
     std::optional<GlobalWeatherMap> pendingGlobalWeather;
     double pendingGlobalWeatherAirTime{-1e18};
     StreamView view;
@@ -242,6 +259,7 @@ struct Game {
     double acousticsProbeClock{-1e9};
     AcousticEnvironment cachedAcoustics{};
     double lightningClock{-1.0};
+    VolcanicListener volcanicListener;
     double lightningCooldown{2.0};
     uint32_t lightningRng{0x570A4123u};
     double seismicRockfallClock{-1e9};

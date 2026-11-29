@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~604 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~720 lines).
 #include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
@@ -12,11 +12,17 @@
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
+#include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRelief.hpp"
 #include "sphere/fn/SphereSurface.hpp"
+#include "sphere/fn/VolcanicTerrain.hpp"
+#include "sphere/fn/VolcanicAsh.hpp"
+#include "sphere/fn/VolcanicDeposit.hpp"
+#include "sphere/fn/VolcanicFlow.hpp"
+#include "sphere/fn/VolcanicSource.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 
 #include <algorithm>
@@ -30,6 +36,18 @@ constexpr double GravityAccel = 9.81;
 
 double posMod(double x, double period) {
     return x - period * std::floor(x / period);
+}
+
+void refreshGeoEvents(SphereWorld& world) {
+    const double now = world.instant.seconds;
+    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, now);
+    world.visibleEruptions.clear();
+    appendEruptions(world.geoSites, now - VolcanicColumnTailSeconds, std::nextafter(now, now + 1.0), world.visibleEruptions);
+    if (world.planet.volcanicDeposits) {
+        for (auto& event : world.activeEvents)
+            if (event.kind == GeoEventKind::Eruption) event.ventElevationM = volcanicMouthElevation(world.planet, event);
+        for (auto& event : world.visibleEruptions) event.ventElevationM = volcanicMouthElevation(world.planet, event);
+    }
 }
 
 // Smoothly interpolated per-vertex tangent elevation gradient (falls back to triangle gradient if unpopulated).
@@ -60,7 +78,7 @@ Material stratifiedRock(const SpherePlanet& planet, Basement basement, double or
                         double strataWarp, Vec3 u, double depth, double altitude, double seaLevel, double caveFloor,
                         bool allowCaves, bool coastalCliff, double precip) {
     const double bedDepth = depth + strataWarp;
-    if (basement == Basement::Primordial) return depth < 4.0 ? Material::Basalt : Material::Magma;
+    if (basement == Basement::Primordial) return volcanicRock(planet.primitiveSilicaMassFraction);
     const double dither = 0.14 * gradientNoise3(planet.seed ^ 0x524f434bULL, u.x * 1400.0, u.y * 1400.0, u.z * 1400.0);
     if (cratonW + orogenW + arcW + dither < 0.28) return bedDepth < 40.0 ? Material::PillowLava : Material::Basalt;
     if (arcW + dither > 0.48 && arcW >= orogenW) {
@@ -141,6 +159,8 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     // Pick dominant barycentric vertex for discrete telemetry `base`, while all rock/cliff transitions use continuous weights.
     const int dom = (tri.w[1] > tri.w[0] && tri.w[1] >= tri.w[2]) ? 1 : (tri.w[2] > tri.w[0] ? 2 : 0);
     const Basement base = planet.basement[size_t(tri.v[dom])];
+    const double primordialSilica = base == Basement::Primordial
+        ? primordialMeltSilica(planet.primitiveSilicaMassFraction, magma) : 0.0;
     const auto basementWeight = [&](Basement target) {
         return tri.w[0] * (planet.basement[size_t(tri.v[0])] == target ? 1.0 : 0.0)
              + tri.w[1] * (planet.basement[size_t(tri.v[1])] == target ? 1.0 : 0.0)
@@ -184,6 +204,11 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         relief.slope = std::sqrt(relief.slope * relief.slope + impSlope * impSlope);
     }
 
+    const VolcanicRelief volcanic = volcanicReliefAt(planet, tri, u, filterMeters);
+    if (volcanic.riseM > 0.0) {
+        relief.offset += volcanic.riseM;
+        relief.slope = std::sqrt(relief.slope * relief.slope + volcanic.slope * volcanic.slope);
+    }
     const double ground = macroElev + relief.offset;
     const double relSea = planet.surfaceWater > 0.0 ? (ground - planet.seaLevel) : (ground + 4000.0);
     // Full signed lapse rate so carved valleys warm naturally & match GlobeMesh 1:1.
@@ -192,13 +217,14 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
 
     // Slope- & source-rock-aware surface cover (Heimsath et al. 1997): hard crystalline bedrock weathers
     // slowly into thin scree/gravel, soft shale produces clay/silt, sandstone sheds quartz sand, cliffs bare rock.
-    const Material sourceRock = stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight,
-                                               warp, u, 2.0, ground - 2.0, planet.seaLevel, planet.seaLevel, false, false, meanPrec);
+    const Material sourceRock = base == Basement::Primordial ? volcanicRock(primordialSilica)
+        : stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight,
+                         warp, u, 2.0, ground - 2.0, planet.seaLevel, planet.seaLevel, false, false, meanPrec);
     const bool hardCrystalline = sourceRock == Material::Quartzite || sourceRock == Material::Granite
                               || sourceRock == Material::Gneiss;
     const bool softArgillaceous = sourceRock == Material::Shale || sourceRock == Material::Mudstone;
     const bool carbonateRock = sourceRock == Material::Limestone || sourceRock == Material::Chalk;
-    const bool volcanicRock = sourceRock == Material::Basalt || sourceRock == Material::Andesite
+    const bool volcanicSource = sourceRock == Material::Basalt || sourceRock == Material::Andesite
                            || sourceRock == Material::Tuff;
 
     double rockSlope = relSea > 1100.0 ? 0.56 : 0.70;
@@ -221,11 +247,14 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     if (snowW > 0.45) cover = std::max(cover, 1.4 * snowW);
 
     Material surf = Material::Soil;
-    if (magma > 0.35) {
-        const double fissure = std::abs(gradientNoise3(planet.seed ^ 0x1a7aULL, u.x * 14000.0, u.y * 14000.0, u.z * 14000.0));
-        const double lake = gradientNoise3(planet.seed ^ 0x2b8bULL, u.x * 2200.0, u.y * 2200.0, u.z * 2200.0);
-        const double moltenThreshold = 0.25 + 0.55 * std::clamp((magma - 0.35) / 0.65, 0.0, 1.0);
-        surf = (fissure < 0.24 * moltenThreshold || lake < (moltenThreshold * 1.15 - 0.55)) ? Material::Magma : Material::Basalt;
+    double primordialCrust = 0.0;
+    if (base == Basement::Primordial) {
+        surf = sourceRock;
+        if (magma > 0.35) {
+            if (primordialMeltExposed(planet.seed, u, magma)) surf = moltenMaterial(surf);
+            else primordialCrust = primordialCrustDepth(magma);
+            cover = primordialCrust;
+        }
     } else if (oceanConnected && relSea <= 0.0) {
         const double depth = -relSea;
         const double shelfPatchShare = std::clamp((36.0 - depth) / 16.0, 0.0, 1.0);
@@ -271,7 +300,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         surf = (relief.slope > 0.46 || hardCrystalline) ? Material::Scree : Material::Till;
     } else if (hardCrystalline && relief.slope > 0.36) {
         surf = relief.slope > 0.48 ? Material::Scree : Material::Gravel;
-    } else if (volcanicRock && meanPrec < 0.58 && relief.slope > 0.30) {
+    } else if (volcanicSource && meanPrec < 0.58 && relief.slope > 0.30) {
         surf = relief.slope > 0.44 ? Material::Scree : Material::Regolith;
     } else if (sourceRock == Material::Sandstone && (meanPrec < 0.56 || relief.slope > 0.32)) {
         surf = Material::Sand;
@@ -281,6 +310,12 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         surf = meanPrec > 0.72 ? Material::Moss : Material::Soil;
     } else if (meanPrec > 0.92) {
         surf = Material::Moss;
+    }
+
+    if (volcanic.riseM > 20.0 && (snowW <= 0.45 || volcanic.slope > 0.5)) {
+        cover = std::min(cover, 0.4);
+        surf = volcanic.silicic && posMod(ground + warp, 48.0) < 15.0 ? Material::Tuff
+             : volcanic.silicic ? Material::Andesite : Material::Basalt;
     }
 
     double riverDischarge = 0.0;
@@ -307,32 +342,102 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         }
     }
 
-    return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
-            orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge,
-            oceanConnected, localTemp, meanPrec, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5};
+    SphereTerrainColumn column{ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
+                               orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge,
+                               oceanConnected, localTemp, meanPrec, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5,
+                               volcanic.riseM, volcanic.silicic};
+    column.primordialSilicaMassFraction = primordialSilica;
+    column.primordialMeltFraction = base == Basement::Primordial ? magma : 0.0;
+    column.primordialCrustM = primordialCrust;
+    if (!planet.volcanicDeposits) return column;
+    column.volcanicDeposit = volcanicFlowDepositAt(planet, u, filterMeters);
+    column.preVolcanicSurface = surf;
+    column.preVolcanicCoverM = cover;
+    auto& deposit = column.volcanicDeposit;
+    if ((surf == Material::Snow || surf == Material::Ice) && deposit.iceMeltM > 0.0) {
+        deposit.iceMeltM = std::min(deposit.iceMeltM, cover);
+        column.ground -= deposit.iceMeltM;
+        column.cover -= deposit.iceMeltM;
+        column.preVolcanicCoverM = column.cover;
+        if (column.cover <= 0.001) column.preVolcanicSurface = column.surface = sourceRock;
+    }
+    const double thickness = deposit.lavaM + deposit.pyroclastM;
+    if (thickness > 0.0) {
+        column.ground += thickness;
+        column.rock = column.ground;
+        column.cover = 0.0;
+        column.surface = deposit.surfaceMaterial;
+    } else if (deposit.contactSeconds > 0.0) {
+        column.surface = volcanicContactMaterial(surf, ground, column);
+    }
+    if (deposit.contactSeconds > 0.0) {
+        const Material contact = deposit.contactBaseM > 0.005 && deposit.pyroclastMaterial != Material::Air
+            ? deposit.pyroclastMaterial : surf;
+        deposit.alterationDepthM = volcanicContactDepth(contact, deposit.contactSeconds, deposit.contactTemperatureK);
+    }
+    return column;
 }
+
+Material volcanicContactMaterial(Material material, double altitude, const SphereTerrainColumn& column) {
+    const auto& deposit = column.volcanicDeposit;
+    const double depth = column.ground - (deposit.lavaM + deposit.pyroclastM) + deposit.contactBaseM - altitude;
+    return volcanicContactAt(material, depth, deposit.contactSeconds, deposit.contactTemperatureK);
+}
+
+namespace {
+
+Material depositMaterialAt(const VolcanicDepositSample& deposit, double depthFromTop) {
+    const bool lavaOnTop = deposit.surfaceMaterial == deposit.lavaMaterial;
+    if (lavaOnTop) return depthFromTop < deposit.lavaM ? deposit.lavaMaterial : deposit.pyroclastMaterial;
+    return depthFromTop < deposit.pyroclastM ? deposit.pyroclastMaterial : deposit.lavaMaterial;
+}
+
+Material edificeMaterialAt(const SphereTerrainColumn& column, double altitude) {
+    if (!column.volcanicSilicic) return Material::Basalt;
+    return posMod(altitude + column.strataWarp, 48.0) < 15.0 ? Material::Tuff : Material::Andesite;
+}
+
+Material primordialRockAt(const SphereTerrainColumn& col, double depth) {
+    const Material rock = volcanicRock(col.primordialSilicaMassFraction);
+    return depth >= col.primordialCrustM && col.primordialMeltFraction > 0.35 ? moltenMaterial(rock) : rock;
+}
+
+} // namespace
 
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
     if (altitude > col.ground) return Material::Air;
-    const double depth = col.ground - altitude;
+    const double depositM = col.volcanicDeposit.lavaM + col.volcanicDeposit.pyroclastM;
+    const double depth = col.ground - depositM - altitude;
+    if (depth < 0.0)
+        return volcanicContactMaterial(depositMaterialAt(col.volcanicDeposit, col.ground - altitude), altitude, col);
     if (depth >= col.digFloor) return Material::Peridotite;
-    if (depth < col.cover) return col.surface;
+    const double cover = depositM > 0.0 ? col.preVolcanicCoverM : col.cover;
+    const Material surface = depositM > 0.0 ? col.preVolcanicSurface : col.surface;
+    if (depth < cover) return volcanicContactMaterial(surface, altitude, col);
+    if (col.basement == Basement::Primordial) return primordialRockAt(col, depth);
+    if (depth < col.volcanicRise) return volcanicContactMaterial(edificeMaterialAt(col, altitude), altitude, col);
     const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
                            && col.slope > 0.52 && col.cratonWeight > 0.45;
     const double caveFloor = std::max(col.oceanConnected ? col.seaLevel : -1e5, col.freshwaterLevel);
-    return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
-                          col.strataWarp, u, depth, altitude, col.seaLevel, caveFloor, true, coastalCliff, col.precipitation);
+    const Material rock = stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
+                                        col.strataWarp, u, depth, altitude, col.seaLevel, caveFloor, true, coastalCliff, col.precipitation);
+    return volcanicContactMaterial(rock, altitude, col);
 }
 
 Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u) {
+    if (col.volcanicDeposit.lavaM + col.volcanicDeposit.pyroclastM >= 0.001) return col.surface;
     const double depth = std::max(col.cover + 0.5, 1.0);
     if (depth >= col.digFloor) return Material::Peridotite;
+    if (col.basement == Basement::Primordial) return voxelLithology(primordialRockAt(col, depth));
+    if (depth < col.volcanicRise) return col.volcanicSilicic ? Material::Andesite : Material::Basalt;
     const double altitude = col.ground - depth;
+    if (depth < col.volcanicRise) return volcanicContactMaterial(edificeMaterialAt(col, altitude), altitude, col);
     const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
                            && col.slope > 0.52 && col.cratonWeight > 0.45;
     const double caveFloor = std::max(col.oceanConnected ? col.seaLevel : -1e5, col.freshwaterLevel);
-    return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
-                          col.strataWarp, u, depth, altitude, col.seaLevel, caveFloor, false, coastalCliff, col.precipitation);
+    const Material rock = stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
+                                        col.strataWarp, u, depth, altitude, col.seaLevel, caveFloor, false, coastalCliff, col.precipitation);
+    return volcanicContactMaterial(rock, altitude, col);
 }
 
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, Workers* workers) {
@@ -341,11 +446,14 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     world.geoSites = extractGeoSites(world.planet);
     world.air = makeSpectralAir(world.planet, spectralT);
     world.instant = Instant{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
+    world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
+    world.volcanicFlows.initialized = true;
+    world.volcanicFlows.solvedSeconds = world.instant.seconds;
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
-        const auto stepEv = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
-        injectVolcanicAsh(world.air, world.planet, stepEv, 2.0 * 3600.0);
+        advanceVolcanicForcing(world.air, world.planet, world.geoSites, world.instant.seconds, 2.0 * 3600.0);
+        advanceVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
         stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
@@ -356,7 +464,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     }
     world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
-    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+    refreshGeoEvents(world);
     world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
     updateTsunamis(world);
     return world;
@@ -380,11 +488,10 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     const int limit = std::max(0, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
-        const auto stepEv = activeGeoEvents(world.planet, world.geoSites, sub.seconds);
-        injectVolcanicAsh(world.air, world.planet, stepEv, WeatherStepSeconds);
+        advanceVolcanicForcing(world.air, world.planet, world.geoSites, sub.seconds, WeatherStepSeconds);
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
-    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+    refreshGeoEvents(world);
     world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
     updateTsunamis(world, geologyChanged);
     return geologyChanged;
@@ -403,7 +510,8 @@ Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers) {
             if (!hasOcean) {
                 // Hadean magma ocean: spawn over a hot glowing magma field near the equator/mid-latitudes.
                 const double magma = double(planet.magmaShare[size_t(c)]);
-                const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0;
+                const double exposed = primordialMeltExposed(planet.seed, grid.centre[size_t(c)], magma) ? 700.0 : 0.0;
+                const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0 - exposed;
                 if (score > chunkBest) chunkBest = score, chunkIdx = c;
                 continue;
             }
@@ -486,7 +594,8 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         ? *precomputedCol
         : sampleSphereTerrain(world.planet, u, cellHint);
     const double airHeight = std::max(altitude, sphereWaterSurface(col));
-    const AirSample air = sampleSpectralAir(world.air, u, airHeight - weatherDatum(world.planet));
+    const AirSample air = sampleSpectralAirAt(world.air, u, airHeight - weatherDatum(world.planet),
+                                             world.activeEvents, world.instant.seconds);
     // Topocentric Sun and Moon directions from ecefPos match sunCoverage() and moonAngularRadius() exactly (DREV-030).
     const Vec3 sunDir = normalized(world.sky.sun - ecefPos);
     const Vec3 moonDir = moonDirection(world.sky, ecefPos);
@@ -514,6 +623,8 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.divergence = sampleField(world.planet.divergence, tri);
     s.mantleTemp = sampleMantleAt(world.planet.mantle, u).temp;
     s.magmaShare = sampleField(world.planet.magmaShare, tri);
+    s.primordialSilicaMassFraction = col.primordialSilicaMassFraction;
+    s.volcanicDeposit = col.volcanicDeposit;
     s.dayHours = world.planet.mantle.dayHours;
     const bool inOcean = col.oceanConnected && altitude <= world.planet.seaLevel;
     const bool inFresh = !inOcean && col.freshwaterLevel > col.ground && altitude <= col.freshwaterLevel;
@@ -533,6 +644,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.surfaceWater = air.surfaceWater;
     s.cloudCover = air.cloudCover;
     s.dust = air.dust;
+    s.volcanicAshOpticalDepth = air.volcanicAshOpticalDepth;
     const size_t nCells = size_t(world.planet.grid->cells);
     const bool hasOceanFields = world.planet.surfaceWater > 0.0
                              && world.planet.seaSurfaceTemp.size() == nCells
@@ -572,7 +684,8 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;
     s.moonDir = moonDir;
-    s.solarIrradiance = insolation(world.sky, u);
+    s.solarIrradiance = insolation(world.sky, u) * volcanicSunTransmissionAt(
+        world.air, world.visibleEruptions, u, airHeight, sunDir, world.instant.seconds);
     return s;
 }
 

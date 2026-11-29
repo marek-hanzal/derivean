@@ -8,6 +8,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlates.hpp"
 
@@ -49,7 +50,7 @@ void rasterizeTectonicsToPlanet(SpherePlanet& planet, Workers* workers) {
             planet.divergence[i] = float(ms.divergence);
             planet.strainRate[i] = float(std::abs(ms.divergence) + std::abs(ms.vorticity));
             planet.viscosity[i] = 1.0f;
-            planet.magmaShare[i] = float(std::clamp(moltenBase + 0.15, 0.0, 1.0));
+            planet.magmaShare[i] = float(primordialMeltFraction(planet.surfaceKelvin, ms.temp));
             planet.meltTime[i] = float(planet.time);
             planet.basement[i] = Basement::Primordial;
             planet.felsic[i] = 0.0;

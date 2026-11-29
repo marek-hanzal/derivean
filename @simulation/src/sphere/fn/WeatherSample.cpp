@@ -4,6 +4,8 @@
 #include "geometry/fn/Frame.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/StormSystems.hpp"
+#include "sphere/fn/VolcanicAsh.hpp"
+#include "sphere/fn/VolcanicSource.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
 
 #include <array>
@@ -37,7 +39,7 @@ Vec3 sampleWind(const SpectralAir& air, WeatherRows rows, WeatherColumns columns
 
 } // namespace
 
-AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude) {
+AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude) {
     const Vec3 u = normalized(unitDir);
     const SpectralBasis& b = air.basis;
     const auto rows = weatherRows(b, exact::asin(std::clamp(u.z, -1.0, 1.0)));
@@ -77,6 +79,27 @@ AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitud
     out.soilMoisture = air.soilMoisture.empty() ? 0.0 : sample(air.soilMoisture);
     out.surfaceWater = air.surfaceWater.empty() ? 0.0 : sample(air.surfaceWater);
     return out;
+}
+
+AirSample sampleSpectralAirAt(const SpectralAir& air, Vec3 unitDir, double altitude,
+                             std::span<const GeoEvent> sources, double calendarSeconds) {
+    AirSample out = sampleAmbientSpectralAir(air, unitDir, altitude);
+    const double aboveDatum = altitude + air.volcanic.datumM;
+    const VolcanicAirSample ash = sampleVolcanicAir(air, unitDir, aboveDatum);
+    out.volcanicAshOpticalDepth = ash.opticalDepth;
+    out.dust += ash.ashKgM3;
+    for (const GeoEvent& source : sources) {
+        const auto effects = volcanicEffectsAt(air, source, unitDir, aboveDatum, calendarSeconds);
+        out.temperature += effects.temperatureDeltaK;
+        out.humidity = std::min(1.0, out.humidity + effects.humidityDelta);
+        out.cloudCover = std::min(1.0, out.cloudCover + effects.cloudDelta);
+    }
+    out.snowShare = std::clamp((275.15 - out.temperature) / 4.0, 0.0, 1.0);
+    return out;
+}
+
+AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude) {
+    return sampleSpectralAirAt(air, unitDir, altitude, air.volcanic.sources, air.timeSeconds);
 }
 
 std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {

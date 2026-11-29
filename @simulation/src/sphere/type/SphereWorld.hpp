@@ -10,6 +10,7 @@
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 #include "sphere/type/Tsunami.hpp"
+#include "sphere/type/VolcanicFlow.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -26,6 +27,8 @@ struct SphereWorld {
     std::vector<GeoSite> geoSites;
     std::vector<GeoEvent> activeEvents;
     std::vector<ImpactEvent> activeImpacts;
+    std::vector<GeoEvent> visibleEruptions; // active columns and their short post-cutoff tails
+    VolcanicFlowState volcanicFlows;
     TsunamiState tsunamis;
 };
 
@@ -52,6 +55,8 @@ struct SphereSample {
     double divergence{};     // 1/yr (>0 ridge/rift, <0 subduction/orogeny)
     double mantleTemp{};     // K mantle thermal anomaly beneath this column
     double magmaShare{};     // 0..1 surface molten fraction (1.0 in Hadean magma ocean)
+    double primordialSilicaMassFraction{}; // liquid/quenched SiO₂ of the primordial surface
+    VolcanicDepositSample volcanicDeposit;
     double dayHours{24.0};   // h current planetary rotation period
 
     // Atmosphere, Weather & Chemistry (directly in ECEF ℝ³)
@@ -64,6 +69,7 @@ struct SphereSample {
     double snowShare{};      // 0..1
     double cloudCover{};     // 0..1
     double dust{};           // kg/m³
+    double volcanicAshOpticalDepth{};
     double snowpack{};       // kg/m² authoritative SWE (DREV-014)
     double soilMoisture{};   // kg/m² authoritative soil moisture (DREV-014)
     double surfaceWater{};   // kg/m² authoritative land surface water (DREV-014)

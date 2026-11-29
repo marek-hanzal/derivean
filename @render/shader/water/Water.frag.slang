@@ -2,6 +2,8 @@
 import Common;
 import Atmosphere;
 import CubeFace;
+import LavaLighting;
+import Volcano;
 import WaterWaves;
 
 struct ShadowUniforms {
@@ -217,7 +219,7 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
         ? evalWaterCloudShadow(i.worldPos, sunDir, uShadow.cloudBeyond.x)
         : uShadow.cloudBeyond.x;
     float sunTerrainVis = (sunDir.y > -0.016) ? evalWaterSunShadow(i.worldPos, range) : 1.0;
-    float sunVis = sunTerrainVis * sunCloudVis;
+    float sunVis = sunTerrainVis * sunCloudVis * volcanicSunTrans(uSky.volcano, i.worldPos, sunDir);
     float3 sun = uSky.sunLightAndExp.rgb * sunVis;
 
     if (fromBelow) {
@@ -365,7 +367,8 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float3 waterLit = lerp(underwater, reflectedSky, fresnel);
 
     float foam = waterFoam(worldPosAbs, i.geomNormal, waterFlowVel, aeration, uWave.meta.x, foot);
-    float3 flashIrr = evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w);
+    float3 flashIrr = evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w)
+                    + volcanicIrradiance(uSky.volcano, i.worldPos, normal) + lavaIrradiance(uSky, i.worldPos, normal);
     float foamCos = max(dot(normal, sunDir), 0.0);
     float3 foamLit = float3(0.68, 0.73, 0.74)
                    * (uSky.skyAmbientAndSea.rgb + sun * foamCos + flashIrr) * INV_PI;

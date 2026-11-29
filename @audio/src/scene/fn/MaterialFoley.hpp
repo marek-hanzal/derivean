@@ -23,12 +23,12 @@ struct MaterialFoleySpec {
 };
 
 [[nodiscard]] inline MaterialFoleySpec foleySpecForMaterial(Material mat) noexcept {
-    const size_t idx = static_cast<size_t>(mat);
+    const size_t idx = static_cast<size_t>(sim::voxelLithology(mat));
     if (idx >= sim::MaterialCount || mat == Material::Air) {
         return {FoleySurface::Dirt, 0.95f, 7500.0f, 0.85f};
     }
     const sim::MaterialDefinition& def = *sim::MaterialDefinitions[idx];
-    if (def.phase == sim::Phase::Liquid || def.phase == sim::Phase::Gas) {
+    if (sim::voxelIsMolten(mat) || def.phase == sim::Phase::Liquid || def.phase == sim::Phase::Gas) {
         return {FoleySurface::Liquid, 1.0f, 14000.0f, 1.0f};
     }
     if (mat == Material::Snow) {

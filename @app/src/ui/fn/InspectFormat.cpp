@@ -81,11 +81,17 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     const double ground = findNum(record, "ground").value_or(0.0);
     const double rock = findNum(record, "rock").value_or(0.0);
     const double sea = findNum(record, "seaLevel").value_or(0.0);
+    const bool hasSea = sea > -50'000.0;
     const double digFloor = findNum(record, "digFloor m").value_or(0.0);
     const double geotherm = findNum(record, "geotherm °C/km").value_or(0.0);
     const double plateSpd = findNum(record, "Tectonic speed cm/yr").value_or(0.0);
     const double mantleK = findNum(record, "Mantle anomaly K").value_or(0.0);
     const double magma = findNum(record, "Magma fraction").value_or(0.0);
+    const auto primordial = findNum(record, "Primordial melt silica wt%");
+    const auto lavaM = findNum(record, "Volcanic / Solidified lava m");
+    const auto pyroclasts = findNum(record, "Volcanic / Dense deposits m");
+    const auto altered = findNum(record, "Volcanic / Altered substrate m");
+    const auto depositSilica = findNum(record, "Volcanic / Deposit silica wt%");
     const double dayH = findNum(record, "Day length h").value_or(24.0);
 
     const double airC = findNum(record, "Weather / Air temperature °C").value_or(0.0);
@@ -158,17 +164,26 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
         iceBuf[0] = '\0';
     }
 
-    char buf[2048];
+    char meltBuf[64]{};
+    if (primordial) std::snprintf(meltBuf, sizeof(meltBuf), "Primordial melt %.1f wt%% SiO₂<br/>", *primordial);
+    char depositBuf[140]{}, silicaBuf[48]{};
+    if (lavaM || pyroclasts || altered) {
+        std::snprintf(depositBuf, sizeof(depositBuf), "Solid lava %.2f m · Pyroclasts %.2f m<br/>Altered substrate %.2f m<br/>",
+                      lavaM.value_or(0.0), pyroclasts.value_or(0.0), altered.value_or(0.0));
+    }
+    if (depositSilica) std::snprintf(silicaBuf, sizeof(silicaBuf), "Lava deposit %.1f wt%% SiO₂<br/>", *depositSilica);
+    char buf[2304];
     std::snprintf(buf, sizeof(buf),
                   "<span class=\"insp-sec\">TERRAIN &amp; LITHOLOGY</span><br/>"
                   "Pos: %.3f°%c %.3f°%c<br/>"
-                  "Ground: %+.1f m ASL (cover %.1f m)<br/>"
+                  "Ground: %+.1f %s (cover %.1f m)<br/>"
                   "Surface: %s · Base: %s<br/>"
+                  "%s%s"
                   "Dig floor: %.0f m · Geotherm: %.1f°C/km<br/>"
                   "<span class=\"insp-sec\">TECTONICS &amp; PLANET</span><br/>"
                   "Regime: %s (%.1f cm/yr)<br/>"
                   "Mantle dT: %+.0f K · Magma: %.0f%%<br/>"
-                  "%s<br/>%s"
+                  "%s%s<br/>%s"
                   "Day: %.2f h · Gravity: %.2f m/s²<br/>"
                   "<span class=\"insp-sec\">OCEAN CIRCULATION</span><br/>"
                   "Current: %.2f m/s · SST: %.1f°C · Ice: %.0f%%<br/>"
@@ -179,12 +194,12 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   "Rain: %.1f · Snow: %.1f mm/h · Sun: %.0f W/m²",
                   std::abs(lat), lat >= 0.0 ? 'N' : 'S',
                   std::abs(lon), lon >= 0.0 ? 'E' : 'W',
-                  ground - sea, std::max(0.0, ground - rock),
+                  (hasSea ? ground - sea : ground), hasSea ? "m ASL" : "m above datum", std::max(0.0, ground - rock),
                   surf.c_str(), base.c_str(),
+                  depositBuf, silicaBuf,
                   digFloor, geotherm,
                   regime.c_str(), plateSpd,
-                  mantleK, magma * 100.0,
-                  geoBuf, craterBuf,
+                  mantleK, magma * 100.0, meltBuf, geoBuf, craterBuf,
                   dayH, grav,
                   ocCur, ocSst, ocIce,
                   ocUpw, ocSal, iceBuf,

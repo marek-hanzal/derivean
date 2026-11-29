@@ -1,6 +1,7 @@
 module Atmosphere;
 
 import Common;
+import Volcano;
 
 // Shared atmospheric & celestial uniform block consumed by Sky, Terrain, Water, Clouds, and Compose passes.
 public struct SkyUniforms {
@@ -27,6 +28,12 @@ public struct SkyUniforms {
     public float4 flashOrigin;         // xyz = flashlight render pos, w = range
     public float4 flashDir;            // xyz = flashlight dir, w = power
     public float4 flashCone;           // x = innerCos, y = outerCos, z = refDist, w = unused
+    public VolcanoGpu volcano;
+    public float4 meltPlace;
+    public float4 meltShape;
+    public float4 lavaLightPosition[8];
+    public float4 lavaLightRadiance[8];
+    public float4 lavaLightMeta;
 };
 
 public float rawAirMass(float3 dir) {
@@ -182,4 +189,23 @@ public float3 evalFlashlight(SkyUniforms sky, float3 worldPos, float3 n) {
     float ndl = max(dot(n, -dir), 0.0);
     float atten = 1.0 / (1.0 + pow(dist / max(sky.flashCone.z, 1.0), 2.0));
     return float3(1.0, 0.96, 0.88) * (power * spot * rangeFade * ndl * atten);
+}
+
+// Shared cloud and ash illumination above the observer’s local horizon.
+public float3 cloudSunAtAltitude(float localSunY, float altM, float3 groundSun, float radius, float eclipse) {
+    if (localSunY >= 0.14) return groundSun;
+    float rSafe = max(radius, 1.0);
+    float dip = (radius > 1000.0) ? -sqrt(2.0 * max(altM, 0.0) / rSafe) : 0.0;
+    float cloudElev = localSunY - dip;
+    float earthLit = smoothstep(-0.013, 0.030, cloudElev);
+    if (earthLit <= 0.001) return float3(0.0);
+
+    float densAlt = exp(-max(altM, 0.0) / 8400.0);
+    float mTang = (1.0 / (max(cloudElev, 0.0) + 0.026)) * (0.42 + 0.58 * densAlt);
+    float3 tau = float3(0.068, 0.255, 0.62) * (mTang * 0.36);
+    float chappuisRose = smoothstep(0.038, -0.002, cloudElev) * smoothstep(2500.0, 8500.0, altM);
+    float riseGain = lerp(0.055, 0.68, pow(smoothstep(-0.012, 0.095, cloudElev), 1.35));
+    float3 baseBeam = exp(-tau) * float3(1.05, 0.78, 0.62) + float3(0.065, 0.006, 0.038) * chappuisRose;
+    float3 twiCol = baseBeam * earthLit * riseGain * (1.0 - eclipse * 0.98);
+    return lerp(twiCol, groundSun, smoothstep(0.022, 0.14, localSunY));
 }

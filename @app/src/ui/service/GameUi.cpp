@@ -147,6 +147,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-globe-grid", [this] { if (callbacks_.onToggleGlobeGrid) callbacks_.onToggleGlobeGrid(); });
     bindClick("btn-globe-unlit", [this] { if (callbacks_.onToggleGlobeUnlit) callbacks_.onToggleGlobeUnlit(); });
     bindClick("btn-globe-centre", [this] { if (callbacks_.onGlobeCentre) callbacks_.onGlobeCentre(); });
+    bindVolcanoInspector();
 
     bindClick("btn-wx-all", [this] { wxFilter_ = 0; });
     bindClick("btn-wx-severe", [this] { wxFilter_ = 1; });
@@ -298,8 +299,13 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     setVisible("perf-panel", ready && input.showPerf);
     setVisible("inspect-panel", ready && input.showInspect && !input.globeOpen && !input.menuOpen);
     setVisible("globe-panel", ready && input.globeOpen && !input.menuOpen);
-    setVisible("globe-pins", ready && input.globeOpen && !input.menuOpen && input.globeView.showWeatherPins);
+    setVisible("globe-pins", ready && input.globeOpen && !input.menuOpen && !input.globeVolcanoes && input.globeView.showWeatherPins);
     setVisible("globe-scale", ready && input.globeOpen && !input.menuOpen && input.globeView.showScale);
+    setActiveClass("globe-scale", input.globeVolcanoes);
+    if (!ready || !input.globeOpen || input.menuOpen) {
+        wasVolcanoInspectorOpen_ = false;
+        setVisible("globe-volcano-pin", false);
+    }
     if (!ready) {
         char lbuf[128];
         std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
@@ -308,7 +314,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     }
     if (ready) {
         setText("hint-bar", input.globeOpen
-            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-8 Lenses · T Plates · W Pins · R Scale · G Grid · F Unlit · C Centre"
+            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1–8 Lenses · V Volcanoes · C Centre"
             : "WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu");
     }
 
@@ -465,6 +471,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
 
             const derivean::sim::Vec3 playerDir{frame->sphere.up[0], frame->sphere.up[1], frame->sphere.up[2]};
             const float aspect = float(std::max(pxW, 1u)) / float(std::max(pxH, 1u));
+            updateVolcanoInspector(*frame, spherePlanet, input, aspect, dpW, dpH);
             std::optional<derivean::sim::Vec3> hit;
             if (input.globeMouseX >= 0.0f && input.globeMouseX <= 1.0f && input.globeMouseY >= 0.0f && input.globeMouseY <= 1.0f) {
                 hit = derivean::render::GlobeRenderer::raycast(input.globeMouseX, input.globeMouseY, aspect, input.globeView);
@@ -575,7 +582,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             }
 
             // Live 3D-projected weather pins over the visible planet hemisphere (click-through to teleport).
-            if (input.globeView.showWeatherPins) {
+            if (!input.globeVolcanoes && input.globeView.showWeatherPins) {
                 struct PlacedPin { float x; float y; };
                 PlacedPin placed[16]{};
                 int pinIdx = 0;
@@ -628,7 +635,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         }
 
         if (input.showInspect && !input.globeOpen && !input.menuOpen && inspection) {
-            setText("inspect-body", formatInspectionRml(*inspection));
+            setText("inspect-body", formatInspectionRml(*inspection) + "<br/><br/>Volcano forecasts in Globe (M → V)");
         }
 
         if (input.showPerf) {
@@ -643,7 +650,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                           "Draws: %u | Exp: %.2f | SkyL: %.3f<br/>"
                           "Sun: %+.1f° | Moon: %+.1f° (%.0f%%)<br/>"
                           "Audio: %s (%zu clips, %u voices, %u thunder)<br/>"
-                          "Pending chunks: %zu | cubes: %zu",
+                          "Pending chunks: %zu | cubes: %zu<br/>"
+                          "Volcanic flow samples: %zu%s",
                           fps, frameMs, frame->nativeMs, diag.gpuDriver,
                           static_cast<unsigned long long>(diag.terrainFaces),
                           static_cast<unsigned long long>(diag.waterFaces),
@@ -651,7 +659,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                           sunDeg, moonDeg, frame->celestial.moonIllumination * 100.0,
                           audio.muted ? "MUTED" : (audio.deviceOpen ? "LIVE" : "SILENT"),
                           audio.loadedClips, audio.activeOneShots, audio.pendingThunders,
-                          frame->pendingChunks, frame->pendingCubes);
+                          frame->pendingChunks, frame->pendingCubes, frame->volcanicFlows.size(),
+                          frame->volcanicFlowsReady ? "" : " · Catching up");
             setText("perf-body", pbuf);
         }
     }

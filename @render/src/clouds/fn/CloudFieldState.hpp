@@ -70,6 +70,7 @@ private:
 
     bool hasField_{};
     bool hasSnow_{};
+    bool hasAshGround_{};
     int size_{};
     double cell_{12000.0};
     double span_{192000.0};

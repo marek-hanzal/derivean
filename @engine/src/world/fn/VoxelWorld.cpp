@@ -62,6 +62,23 @@ Material materialAt(const VoxelWorld& world, Cell point) {
     return at(chunk->tiles[spot.tile], spot.offset);
 }
 
+std::optional<Cell> highestVoxel(const VoxelWorld& world, Cell key, int x, int z) {
+    const TerrainChunk* chunk = chunkAt(world, key);
+    if (!chunk) return std::nullopt;
+    Cell point{x, (key.y + 1) * ChunkSide - 1, z};
+    for (int layer = 0; layer < TileSide; ++layer, point.y -= VoxelsPerMeter) {
+        const Spot spot = spotOf(key, point);
+        const TerrainTile& tile = chunk->tiles[spot.tile];
+        if (!tile.occupied) continue;
+        if (!tile.detail) return point;
+        Cell offset = spot.offset;
+        for (; offset.y >= 0; --offset.y)
+            if (at(tile, offset) != Material::Air)
+                return point - Cell{0, spot.offset.y - offset.y, 0};
+    }
+    return std::nullopt;
+}
+
 Voxels sampleWorld(const VoxelWorld& world, Bounds bounds) {
     Voxels result(bounds);
     if (world.streamed) {
@@ -124,6 +141,11 @@ void setVoxel(VoxelWorld& world, Cell point, Material material) {
     TerrainTile& tile = chunk.tiles[spot.tile];
     const Material before = at(tile, spot.offset);
     if (before == material) return;
+    if (!world.cover.empty()) {
+        const Matter phase = materialInfo(material).matter;
+        if (phase == Matter::Gas || phase == Matter::Liquid) setCover(world.cover, point, {});
+        if (phase != Matter::Gas) setCover(world.cover, point - Cell{0, 1, 0}, {});
+    }
     if (world.streamed) world.streamed->journal.push_back({point, before, material});
     if (before == Material::Air) {
         ++chunk.occupied;
@@ -173,7 +195,13 @@ std::vector<Cell> carve(VoxelWorld& world, Cell center, int radius, BrushShape s
                 if (allow && !allow(point)) continue;
                 const Material material = storedAt(world, point);
                 if (material == Material::Air || materialInfo(material).matter == Matter::Liquid) continue;
-                if (excavatedKg) *excavatedKg += materialInfo(material).density * double(VoxelVolume);
+                if (excavatedKg) {
+                    *excavatedKg += materialInfo(material).density * double(VoxelVolume);
+                    if (!world.cover.empty()) {
+                        const SurfaceCover layer = coverAt(world.cover, point);
+                        *excavatedKg += materialInfo(layer.material).density * double(VoxelVolume) * layer.steps / CoverSteps;
+                    }
+                }
                 setVoxel(world, point, Material::Air);
                 changed.push_back(point);
             }
@@ -191,6 +219,24 @@ void loadChunk(VoxelWorld& world, ChunkVoxels&& chunk) {
     TerrainChunk& into = world.chunks[chunk.key];
     into.occupied = chunk.occupied;
     for (auto& [key, tile] : chunk.tiles) into.tiles[spotOf(chunk.key, key * VoxelsPerMeter).tile] = std::move(tile);
+}
+
+bool replaceChunk(VoxelWorld& world, ChunkVoxels&& chunk) {
+    const Cell key = chunk.key;
+    const auto old = world.chunks.find(key);
+    if (old == world.chunks.end() && chunk.occupied == 0) return false;
+    if (old != world.chunks.end() && old->second.occupied == chunk.occupied) {
+        const bool same = std::all_of(chunk.tiles.begin(), chunk.tiles.end(), [&](const auto& entry) {
+            const auto& [tileKey, tile] = entry;
+            const TerrainTile& prior = old->second.tiles[spotOf(key, tileKey * VoxelsPerMeter).tile];
+            if (prior.occupied != tile.occupied || bool(prior.detail) != bool(tile.detail)) return false;
+            return tile.detail ? *prior.detail == *tile.detail : prior.uniform == tile.uniform;
+        });
+        if (same) return false;
+    }
+    if (old != world.chunks.end()) erase(world, key);
+    loadChunk(world, std::move(chunk));
+    return true;
 }
 
 void unloadChunk(VoxelWorld& world, Cell chunk) {

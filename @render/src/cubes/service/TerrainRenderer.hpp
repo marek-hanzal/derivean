@@ -38,7 +38,7 @@ public:
 
     // Draws opaque voxel & far-cube terrain into the active HDR+Depth render pass.
     void drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
-                     SDL_GPUTexture* snowTex, SDL_GPUTexture* waterFlowTex,
+                     SDL_GPUTexture* snowTex, SDL_GPUTexture* waterFlowTex, SDL_GPUTexture* meltTex,
                      const derivean::Frame& frame, const CameraMatrices& cam,
                      const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
                      float elapsedSec);

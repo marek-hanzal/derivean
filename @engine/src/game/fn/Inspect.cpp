@@ -1,4 +1,5 @@
 #include "game/type/Game.hpp"
+#include "sphere/fn/VolcanicAsh.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -35,13 +36,17 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("water", s.waterDepth > 0 ? s.groundHeight + s.waterDepth : s.groundHeight - 1.0);
     record.emplace_back("seaLevel", s.seaLevel);
     record.emplace_back("bedrock", std::string(basementName(s.basement)));
-    record.emplace_back("surface", std::string(materialInfo(s.surface).name));
+    std::string surface(materialInfo(s.surface).name);
+    if (sim::voxelIsMolten(s.surface)) surface += " (molten)";
+    record.emplace_back("surface", std::move(surface));
     record.emplace_back("geotherm °C/km", s.geotherm * 1000.0);
     record.emplace_back("digFloor m", s.digFloor);
     record.emplace_back("Tectonic speed cm/yr", sim::length(s.plateVelocity) * 100.0);
     record.emplace_back("Tectonic regime", std::string(s.divergence > 5e-10 ? "ridge / rift" : s.divergence < -5e-10 ? "subduction / orogeny" : "plate interior"));
     record.emplace_back("Mantle anomaly K", s.mantleTemp);
     record.emplace_back("Magma fraction", s.magmaShare);
+    if (s.primordialSilicaMassFraction > 0.0)
+        record.emplace_back("Primordial melt silica wt%", s.primordialSilicaMassFraction * 100.0);
     record.emplace_back("Day length h", s.dayHours);
     record.emplace_back("Weather / Air temperature °C", s.temperature - 273.15);
     record.emplace_back("Weather / Pressure Pa", s.pressure);
@@ -65,6 +70,16 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Volcanic / Active eruptions", double(s.geoEvents.activeEruptions));
     record.emplace_back("Volcanic / Nearest eruption km", s.geoEvents.nearestEruptionKm);
     record.emplace_back("Volcanic / Nearest eruption VEI", s.geoEvents.nearestEruptionVei);
+    record.emplace_back("Volcanic / Ash optical depth", s.volcanicAshOpticalDepth);
+    record.emplace_back("Volcanic / Settled ash kg/m²", sim::volcanicAshFallAt(game.nature.sphere.air, u));
+    const auto& deposit = s.volcanicDeposit;
+    if (deposit.lavaM > 0.0 || deposit.pyroclastM > 0.0 || deposit.alterationDepthM > 0.0) {
+        record.emplace_back("Volcanic / Solidified lava m", deposit.lavaM);
+        record.emplace_back("Volcanic / Dense deposits m", deposit.pyroclastM);
+        record.emplace_back("Volcanic / Altered substrate m", deposit.alterationDepthM);
+        if (deposit.lavaSilicaMassFraction > 0.0)
+            record.emplace_back("Volcanic / Deposit silica wt%", deposit.lavaSilicaMassFraction * 100.0);
+    }
     record.emplace_back("Impacts / Preserved craters", double(s.impacts.preservedCraters));
     record.emplace_back("Impacts / Nearest crater km", s.impacts.nearestCraterKm);
     record.emplace_back("Impacts / Nearest crater diam km", s.impacts.nearestCraterDiamKm);

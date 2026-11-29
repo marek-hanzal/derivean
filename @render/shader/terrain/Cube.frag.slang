@@ -2,6 +2,9 @@
 import Common;
 import Atmosphere;
 import CubeFace;
+import LavaLighting;
+import Volcano;
+import VolcanicLava;
 
 struct ShadowUniforms {
     float4x4 lightViewProj[4];
@@ -33,6 +36,7 @@ struct PaletteUniforms {
 [[vk::binding(5, 2)]] Sampler2D cloudShadow1      : register(t5, space2) : register(s5, space2);
 [[vk::binding(6, 2)]] Sampler2DArray snowField    : register(t6, space2) : register(s6, space2);
 [[vk::binding(7, 2)]] Sampler2DArray waterFlowTex : register(t7, space2) : register(s7, space2);
+[[vk::binding(8, 2)]] Sampler2DArray meltField    : register(t8, space2) : register(s8, space2);
 
 struct FSIn {
     float3 worldPos  : TEXCOORD0;
@@ -201,6 +205,26 @@ float evalSnowShare(float3 worldPos, float normalY) {
 }
 
 // Broad multi-octave world-anchored terrain variation matching groundTone.ts.
+float ashCoverAt(float3 worldPos, float normalY) {
+    if (uShadow.snowGrid.z <= 1.0 || normalY < 0.15 || worldPos.y < uShadow.snowGrid.w) return 0.0;
+    float cells = uShadow.snowGrid.y;
+    float2 parent = uShadow.snowPlace.xy + uShadow.snowPlace.zw + worldPos.xz * uShadow.snowGrid.x + 0.5;
+    float2 sampleAt = (parent - 0.5 * cells) * uShadow.snowGrid.z + 0.5 * cells - 0.5;
+    float2 margin = min(sampleAt + 0.5, cells - 0.5 - sampleAt);
+    float fade = saturate(min(margin.x, margin.y));
+    if (fade <= 0.0) return 0.0;
+    float2 texel = floor(sampleAt);
+    float2 uv = (texel + 0.5) / cells;
+    float stepUV = 1.0 / cells;
+    float2 t = frac(sampleAt);
+    float bottom = lerp(snowField.SampleLevel(float3(uv, 3.0), 0.0).y,
+                        snowField.SampleLevel(float3(uv + float2(stepUV, 0.0), 3.0), 0.0).y, t.x);
+    float top = lerp(snowField.SampleLevel(float3(uv + float2(0.0, stepUV), 3.0), 0.0).y,
+                     snowField.SampleLevel(float3(uv + stepUV, 3.0), 0.0).y, t.x);
+    float dose = lerp(bottom, top, t.y);
+    return (1.0 - exp(-3.0 * dose)) * fade * smoothstep(0.15, 0.9, normalY);
+}
+
 float3 evalGroundTone(float3 baseColor, float3 p, float loose) {
     float s1 = groundHash(floor(p * 0.125)) - 0.5;
     float s2 = groundHash(floor(p * 0.025)) - 0.5;
@@ -208,6 +232,50 @@ float3 evalGroundTone(float3 baseColor, float3 p, float loose) {
     float v = s1 * 0.07 + s2 * 0.10 + s3 * 0.09;
     float gain = lerp(1.0, 1.25, loose);
     return max(baseColor * (1.0 + v * gain), float3(0.01));
+}
+
+float4 meltAt(int2 index, int2 size, int layer = 0) {
+    if (any(index < 0) || any(index >= size)) return float4(0.0);
+    return meltField.SampleLevel(float3((float2(index) + 0.5) / float2(size), float(layer)), 0.0);
+}
+
+float4 moltenSkin(float3 point, float3 normal, float pixelSpan) {
+    float cell = uSky.meltPlace.w;
+    if (cell <= 0.0 || normal.y < -0.10) return float4(0.0);
+    float2 at = (point.xz - uSky.meltPlace.xz) / cell;
+    int2 index = int2(floor(at));
+    int2 size = int2(uSky.meltShape.xy);
+    float4 centre = meltAt(index, size);
+    if (centre.y <= 0.001) return float4(0.0);
+    float4 footprint = meltAt(index, size, 1);
+    float2 f = frac(at);
+    if (footprint.z > 0.0) {
+        float2 toNativeCentre = (f - 0.5) * cell - footprint.xy;
+        if (any(abs(toNativeCentre) >= footprint.z)) return float4(0.0);
+        f = toNativeCentre / (2.0 * footprint.z) + 0.5;
+    }
+
+    // Sub-cell exposed cube steps fall within this terrain chart's support band.
+    // A thin skin follows the real surface when the separately raised mesh is occluded.
+    float clearance = point.y - (uSky.meltPlace.y + centre.x);
+    float support = cell * 0.48f;
+    float held = 1.0 - smoothstep(support * 0.70, support, max(-clearance, clearance - centre.y));
+    if (held <= 0.001) return float4(0.0);
+    float4 touching = float4(0.0);
+    if (footprint.z <= 0.0) {
+        touching = float4(meltAt(index + int2(-1, 0), size).y, meltAt(index + int2(0, -1), size).y,
+                          meltAt(index + int2(1, 0), size).y, meltAt(index + int2(0, 1), size).y);
+    }
+    float4 edge = lerp(float4(f.x, f.y, 1.0 - f.x, 1.0 - f.y), float4(1.0), step(0.001, touching));
+    float lip = min(min(edge.x, edge.y), min(edge.z, edge.w));
+    if (footprint.w > 0.0) lip = min(lip, lavaBankClearance(f, uint(footprint.w), centre.y));
+    held *= smoothstep(0.0, 0.085, lip);
+    if (held <= 0.001) return float4(0.0);
+    float2 meanVelocity = uSky.meltShape.zw;
+    float2 velocity = meanVelocity * (centre.w / max(length(meanVelocity), 0.02));
+    float3 colour = lavaRadiance(uSky, point, normal, point + uCube.grainAnchor.xyz,
+                                 centre.z, velocity, uSky.skySideAndTime.w, pixelSpan);
+    return float4(colour, held);
 }
 
 [shader("fragment")]
@@ -266,9 +334,13 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float3 bare = evalGroundTone(pal.rgb, (cube + 0.5) * edgeVec + (uCube.grainAnchor.xyz - nearAnchor), loose) * tone;
 
     // Per-cell altitude-gated alpine snowpack (1:1 with SnowLadder + snowLine).
-    float snowShare = evalSnowShare(i.worldPos, normal.y);
+    float snowShare = matId == uint(uCube.scaleAndClip.w) ? 0.0 : evalSnowShare(i.worldPos, normal.y);
     float3 snowCol = float3(0.84, 0.88, 0.93) * (tone * 0.25 + 0.75);
     float3 ground = lerp(bare, snowCol, snowShare);
+    uint ashId = uint(uCube.scaleAndClip.w);
+    if (lvl > 0u && matId != ashId) {
+        ground = lerp(ground, uPalette.colors[ashId].rgb * tone, ashCoverAt(i.worldPos, normal.y));
+    }
     float3 albedo = lerp(ground, float3(0.6), uSky.sunDiscAndPlain.w);
 
     // 2-bit per-corner ambient occlusion blended across the greedy quad.
@@ -282,10 +354,12 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float open = pow(0.82, occVal);
 
     float ndl = dot(normal, uSky.sunDirAndEclipse.xyz);
-    float lit = (ndl > 0.0) ? (evalSunShadow(i.worldPos, normal, range) * evalCloudShadow(i.worldPos)) : 0.0;
+    float lit = (ndl > 0.0) ? (evalSunShadow(i.worldPos, normal, range) * evalCloudShadow(i.worldPos)
+                * volcanicSunTrans(uSky.volcano, i.worldPos, uSky.sunDirAndEclipse.xyz)) : 0.0;
 
     float3 light = evalFaceLight(uSky, normal, open, lit)
-                 + evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w);
+                 + evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w)
+                 + (volcanicIrradiance(uSky.volcano, i.worldPos, normal) + lavaIrradiance(uSky, i.worldPos, normal)) * open;
 
     // Physical wet-sand & wet-rock coastal swash zone (Twomey et al. 1986 porosity darkening + Stockdon et al. 2006 run-up):
     // Early-outs in 1 comparison for inland/high-altitude terrain so 99% of mountain pixels pay 0 extra cost.
@@ -339,10 +413,17 @@ float4 fsMain(FSIn i) : SV_Target0 {
         }
     }
 
-    bool isMagma = (uCube.grainAnchor.w >= 0.0) && (matId == uint(uCube.grainAnchor.w));
-    float heat = clamp(own * 0.75 + 0.25, 0.25, 1.0);
-    float3 magmaGlow = lerp(float3(1.15, 0.16, 0.02), float3(3.2, 1.05, 0.16), heat);
-    float3 radiance = isMagma ? magmaGlow : (albedo * light * INV_PI + wetSpec);
+    bool moltenRock = faceMolten(i.faceZW);
+    bool isMagma = moltenRock || ((uCube.grainAnchor.w >= 0.0) && (matId == uint(uCube.grainAnchor.w)));
+    float spanM = pixel * max(edge, yEdge);
+    float3 radiance = albedo * light * INV_PI + wetSpec;
+    if (isMagma) {
+        float temperature = uSky.lavaLightMeta.y > 0.0 ? uSky.lavaLightMeta.y : 1700.0;
+        radiance = lavaRadiance(uSky, i.worldPos, normal, i.worldPos + uCube.grainAnchor.xyz,
+                               temperature, float2(0.0), uSky.skySideAndTime.w, spanM, 1.0, pal.rgb);
+    }
+    float4 skin = moltenSkin(i.worldPos, normal, spanM);
+    radiance = lerp(radiance, skin.rgb, skin.a);
 
     return float4(airFade(uSky, radiance, fromEye / max(range, 1e-4), range), 1.0);
 }

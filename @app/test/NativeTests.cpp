@@ -2,6 +2,8 @@
 #include "codec/fn/OpusDecode.hpp"
 #include "cubes/type/CubeBatch.hpp"
 #include "input/type/InputState.hpp"
+#include "weather/fn/FlowField.hpp"
+#include "weather/fn/LavaLight.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "physics/fn/Acoustics.hpp"
 #include "resource/fn/AppResources.hpp"
@@ -113,6 +115,19 @@ void testPackAndShiftFaces() {
     expect(sext(packed[0].w0 & 0xFFFFu) == (10 - 50 + 20), "shifted Y plane");
     expect(sext((packed[0].w0 >> 16) & 0xFFFFu) == (4 + 200 - 30), "shifted Z lowU");
     expect(sext(packed[0].w1 & 0xFFFFu) == (6 - 100 + 10), "shifted X lowV");
+
+    const auto fraction = derivean::coverFace(12, 15);
+    raw = {0, -1, 10, 4, 6, 1, 1, 5, int16_t(fraction | 0x3A)};
+    packed.clear();
+    derivean::render::packEngineFaces(raw, 0, {}, 0, packed);
+    expect(((packed[0].w3 >> 18) & 255u) == (fraction >> 8), "cover lip keeps the two sixteenth-height fields");
+    expect(((packed[0].w2 >> 24) & 255u) == 0x3Au, "cover height leaves corner occlusion intact");
+
+    const auto melt = derivean::sim::moltenMaterial(derivean::Material::Peridotite);
+    raw = {1, 1, 1, 0, 0, 1, 1, int16_t(melt), 0};
+    packed.clear();
+    derivean::render::packEngineFaces(raw, 0, {}, 0, packed);
+    expect(((packed[0].w2 >> 16) & 255u) == uint8_t(melt), "packed terrain retains molten phase and lithology");
 }
 
 void testGlobeRaycast() {
@@ -513,6 +528,15 @@ void testInspectorAndEpochs() {
     ev.key.key = SDLK_8;
     handleInputEvent(in, ev, nullptr);
     expect(in.globeView.lens == 7, "pressing 8 on globe selects Ocean / Ice lens #8 (index 7)");
+    ev.key.key = SDLK_V;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.globeVolcanoes, "pressing V on the globe opens volcanic forecasts");
+    in.timeRate = 0.0;
+    in.queuedCalendarTarget = 425123.125;
+    const auto jump = buildEngineCommand(in, 0.016, false);
+    const auto afterJump = buildEngineCommand(in, 0.016, false);
+    expect(!jump.active && jump.calendarTarget == 425123.125 && jump.timeRate == 0.0 && !afterJump.calendarTarget,
+           "the globe dispatches the exact volcanic onset once with the play clock paused");
 
     // Verify active Earthquake & Volcanic Eruption markers surface as severe EQ / VOLC pins on the 3D globe.
     derivean::GlobalWeatherMap emptyWx{};
@@ -650,6 +674,35 @@ void testTsunamiWaterline() {
            "Live asteroid impact surfaces as severe IMP pin with yield and pin-imp class on 3D globe");
 }
 
+void testLavaLight() {
+    derivean::Frame frame{};
+    frame.eye = {6.0, 2.0, 0.0};
+    frame.volcanicFlows.push_back({.floor = {0.0, 0.0, 0.0}, .depthM = 1.0f, .radiusM = 5.0f,
+                                  .temperatureK = 1450.0f, .kind = derivean::VolcanicFlowKind::Lava});
+    frame.volcanicFlows.push_back({.floor = {0.0, 1.0, 0.0}, .depthM = 2.0f, .radiusM = 5.0f,
+                                  .temperatureK = 1300.0f, .kind = derivean::VolcanicFlowKind::Pyroclastic});
+    frame.volcanicFlows.push_back({.floor = {0.0, 1.0, 0.0}, .depthM = 1.0f, .radiusM = 5.0f,
+                                  .temperatureK = 620.0f, .kind = derivean::VolcanicFlowKind::Lava});
+    derivean::render::SkyUniforms sky{};
+    derivean::render::applyLavaLight(sky, frame, {}, derivean::render::surfaceFlows(frame.volcanicFlows).lavaLights);
+    expect(sky.lavaLightMeta.x == 0.0f, "buried hot lava and dense ash do not illuminate nearby banks");
+
+    frame.volcanicFlows.back().coreTemperatureK = 1450.0f;
+    const auto edge = derivean::render::surfaceFlows(frame.volcanicFlows);
+    expect(edge.lavaLights.size() == 4 && edge.lavaLights.front().surface[1] == 1.5,
+           "the four exposed glowing sides illuminate around a cold lava surface");
+
+    frame.volcanicFlows.back().temperatureK = 1400.0f;
+    frame.volcanicFlows.back().coreTemperatureK = 0.0f;
+    frame.primordialTemperatureK = 1900.0f;
+    frame.primordialLavaLights.push_back({{5.0, 0.0, 0.0}, 4.0f, 1900.0f});
+    derivean::render::applyLavaLight(sky, frame, {4.0, 0.0, 0.0}, derivean::render::surfaceFlows(frame.volcanicFlows).lavaLights);
+    expect(sky.lavaLightMeta.x == 2.0f && sky.lavaLightMeta.y == 1900.0f && sky.lavaLightPosition[0].x == 1.0f &&
+           sky.lavaLightRadiance[0].r > sky.lavaLightRadiance[1].r &&
+           sky.lavaLightRadiance[1].r > sky.lavaLightRadiance[1].g && sky.lavaLightRadiance[1].g > sky.lavaLightRadiance[1].b,
+           "exposed lava and primordial melt are warm local emitters positioned in render space");
+}
+
 void testDoubleSpaceFlight() {
     derivean::app::InputState in{};
     auto sendKey = [&](SDL_Keycode key, uint64_t timeMs) {
@@ -702,8 +755,9 @@ int main() {
     testInspectorAndEpochs();
     testDoubleSpaceFlight();
     testTsunamiWaterline();
+    testLavaLight();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (13 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (14 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

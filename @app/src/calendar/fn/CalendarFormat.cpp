@@ -30,15 +30,19 @@ void civilFromDays(int64_t z, int& y, int& m, int& d) {
 } // namespace
 
 FormattedClock formatWorldClock(const derivean::Frame& frame) {
+    return formatWorldClock(frame.calendar.seconds, frame.calendarEpoch, frame.solarDay, frame.sphere.longitude);
+}
+
+FormattedClock formatWorldClock(double seconds, double epochJulianDay, double solarDaySeconds, double longitude) {
     FormattedClock out{};
     constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
-    const double lonDeg = frame.sphere.longitude * kRadToDeg;
+    const double lonDeg = longitude * kRadToDeg;
     out.utcOffsetHours = std::clamp(int(std::lround(lonDeg / 15.0)), -12, 12);
 
     // Authoritative J2000 days elapsed using planet mean solar day length (fallback to 86400 s; DREV-031).
-    const double solarDay = (std::isfinite(frame.solarDay) && frame.solarDay >= 3600.0) ? frame.solarDay : 86400.0;
-    const double utcDaysSinceEpoch = frame.calendar.seconds / solarDay;
-    const double unixDaysUtc = (frame.calendarEpoch - 2440587.5) + utcDaysSinceEpoch;
+    const double solarDay = (std::isfinite(solarDaySeconds) && solarDaySeconds >= 3600.0) ? solarDaySeconds : 86400.0;
+    const double utcDaysSinceEpoch = seconds / solarDay;
+    const double unixDaysUtc = (epochJulianDay - 2440587.5) + utcDaysSinceEpoch;
     const double localUnixDays = unixDaysUtc + double(out.utcOffsetHours) / 24.0;
 
     const int64_t wholeDay = int64_t(std::floor(localUnixDays));

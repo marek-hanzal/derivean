@@ -130,6 +130,34 @@ void testIso9613MaekawaAndBinaural() {
     expect(valleyEchoMs > 300.0f, "85 m wide valley has ZERO early 53 ms hallway echo (first reflection > 300 ms)");
 }
 
+void testVolcanicArrival() {
+    using namespace derivean::audio;
+    AudioEngine engine;
+    expect(engine.init(false), "volcanic audio fixture loads the embedded pressure recordings");
+    derivean::Frame frame{};
+    frame.eye = {0.0, 10.0, 0.0};
+    frame.weather.pressure = 101325.0;
+    const ListenerPose listener{frame.eye, 0.0f, 0.0f};
+    std::array<float, 1024> pcm{};
+
+    engine.update(&frame, listener, 1.0f / 60.0f, false);
+    for (int block = 0; block < 20; ++block) engine.renderBlock(pcm.data(), pcm.size() / 2);
+    expect(engine.stats().activeOneShots == 0, "the listener has no volcanic sound before the wave arrives");
+
+    frame.volcanicBlast = derivean::VolcanicBlastArrival{{300.0, 10.0, -100.0}, 80.0, 343.0, 3};
+    engine.update(&frame, listener, 1.0f / 60.0f, false);
+    frame.volcanicBlast.reset();
+    engine.renderBlock(pcm.data(), pcm.size() / 2);
+    expect(engine.stats().activeOneShots == 1 && engine.stats().pendingThunders == 0,
+           "the arrival starts one spatial voice on the first audio block");
+    float peak = engine.stats().peakLevel;
+    for (int block = 0; block < 16; ++block) {
+        engine.renderBlock(pcm.data(), pcm.size() / 2);
+        peak = std::max(peak, engine.stats().peakLevel);
+    }
+    expect(peak > 0.02f && peak <= 1.0f, "the volcanic onset produces audible PCM in its first 200 ms");
+}
+
 void testSceneAcousticsAndSynthesis() {
     using namespace derivean::audio;
     AudioEngine engine;
@@ -456,8 +484,9 @@ int main() {
     testSceneAcousticsAndSynthesis();
     testWave2TravelingThunderFoleyAndDunes();
     testWave3ExtremeStormsFlightAndPolar();
+    testVolcanicArrival();
     if (gFailures == 0) {
-        std::printf("All DeRivean @audio physics tests PASSED (5 suites, 0 failures).\n");
+        std::printf("All DeRivean @audio physics tests PASSED (6 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d @audio test assertions FAILED.\n", gFailures);

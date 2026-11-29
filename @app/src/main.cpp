@@ -1,4 +1,4 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (~495 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (~535 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "runtime/fn/FrameBench.hpp"
@@ -36,7 +36,7 @@ uint64_t sanitizeSeed(uint64_t seed) {
 }
 
 double sanitizeAge(double ageYears) {
-    return std::isfinite(ageYears) ? std::clamp(ageYears, 1.0e6, 5.0e9) : kDefaultAgeYears;
+    return std::isfinite(ageYears) ? std::clamp(ageYears, 0.0, 5.0e9) : kDefaultAgeYears;
 }
 
 struct AsyncWorldLoader {
@@ -142,6 +142,7 @@ int main(int argc, char** argv) {
     bool openInspectOnStart = false;
     bool openMenuOnStart = false;
     bool openGlobeOnStart = false;
+    bool openVolcanoesOnStart = false;
     int startGlobeLens = 0;
     bool startGlobePlates = false;
     bool startGlobeUnlit = false;
@@ -177,6 +178,7 @@ int main(int argc, char** argv) {
         else if (arg == "--inspect") openInspectOnStart = true;
         else if (arg == "--menu") openMenuOnStart = true;
         else if (arg == "--globe") openGlobeOnStart = true;
+        else if (arg == "--volcanoes") { openGlobeOnStart = true; openVolcanoesOnStart = true; }
         else if (arg == "--lens" && i + 1 < argc) startGlobeLens = std::clamp(std::atoi(argv[++i]), 0, 7);
         else if (arg == "--plates") startGlobePlates = true;
         else if (arg == "--unlit") startGlobeUnlit = true;
@@ -235,6 +237,7 @@ int main(int argc, char** argv) {
     input.showInspect = openInspectOnStart;
     input.menuOpen = openMenuOnStart;
     input.globeOpen = openGlobeOnStart;
+    input.globeVolcanoes = openVolcanoesOnStart;
     input.globeView.lens = startGlobeLens;
     input.globeView.showPlates = startGlobePlates;
     input.globeView.unlit = startGlobeUnlit;
@@ -263,6 +266,7 @@ int main(int argc, char** argv) {
         input.globeOpen = false;
         input.digHolding = false;
         input.queuedTimeJump = 0.0;
+        input.queuedCalendarTarget.reset();
         input.queuedTeleportSphere.reset();
         input.queuedFlyToggle = false;
         input.queuedJump = false;
@@ -307,6 +311,11 @@ int main(int argc, char** argv) {
     uiCb.onToggleGlobeScale = [&] { input.globeView.showScale = !input.globeView.showScale; };
     uiCb.onToggleGlobeGrid = [&] { input.globeView.showGrid = !input.globeView.showGrid; };
     uiCb.onToggleGlobeUnlit = [&] { input.globeView.unlit = !input.globeView.unlit; };
+    uiCb.onToggleGlobeVolcanoes = [&] { input.globeVolcanoes = !input.globeVolcanoes; };
+    uiCb.onJumpToEruption = [&](double seconds) {
+        input.timeRate = 0.0;
+        input.queuedCalendarTarget = seconds;
+    };
     uiCb.onGlobeCentre = [&] { input.globeCentreRequested = true; };
     uiCb.onFocusGlobeTarget = [&](derivean::sim::Vec3 dir) {
         input.globeView.yaw = float(std::atan2(dir.y, dir.x));
@@ -336,6 +345,8 @@ int main(int argc, char** argv) {
     float smoothFps = 60.0f;
     float smoothMs = 16.6f;
     int smokeFrames = 0;
+    std::optional<std::chrono::steady_clock::time_point> captureStarted;
+    const bool benchmarkPausedSeek = bench.enabled() && jumpHours > 0.0 && startTimeRate <= 0.001;
 
     int exitCode = 0;
     while (!input.quitRequested) {
@@ -461,6 +472,15 @@ int main(int argc, char** argv) {
                              });
 
         if (bench.enabled() && framePtr) {
+            if (benchmarkPausedSeek && !framePtr->volcanicFlowsReady) {
+                if (!captureStarted) captureStarted = frameStart;
+                if (frameStart - *captureStarted > std::chrono::seconds(45)) {
+                    std::fprintf(stderr, "Benchmark terrain still catching up with volcanic ground flows\n");
+                    exitCode = 1;
+                    break;
+                }
+                continue;
+            }
             const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count();
             bench.record(wallMs, framePtr->nativeMs);
             if (bench.finished()) {
@@ -471,12 +491,20 @@ int main(int argc, char** argv) {
             ++smokeFrames;
             bool worldSettled = true;
             if (screenshotPath && !input.globeOpen && !input.menuOpen) {
+                if (!captureStarted) captureStarted = frameStart;
+                const bool flowSettled = input.timeRate > 0.001 || framePtr->volcanicFlowsReady;
+                if (!flowSettled && frameStart - *captureStarted > std::chrono::seconds(45)) {
+                    std::fprintf(stderr, "Screenshot terrain still catching up with volcanic ground flows\n");
+                    exitCode = 1;
+                    break;
+                }
                 bool hasFineCubes = false;
                 for (const auto& lv : framePtr->cubeLevels) {
                     if (lv.level <= 2 && lv.box.has_value()) { hasFineCubes = true; break; }
                 }
-                worldSettled = (smokeFrames >= 45 && framePtr->voxelBox.has_value() && hasFineCubes && framePtr->pendingChunks == 0)
-                            || (smokeFrames >= 420);
+                worldSettled = flowSettled &&
+                    ((smokeFrames >= 45 && framePtr->voxelBox.has_value() && hasFineCubes && framePtr->pendingChunks == 0)
+                     || smokeFrames >= 420);
             } else {
                 worldSettled = smokeFrames >= (screenshotPath ? 45 : 5);
             }

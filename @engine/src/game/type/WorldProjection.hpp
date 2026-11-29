@@ -6,11 +6,14 @@ namespace derivean {
 
 void streamColliders(Game& game);
 void flushEdits(Game& game);
-void markTerrainChanged(Game& game, std::span<const Cell> changed);
+using TerrainEditOrigins = std::unordered_map<Cell, sim::Vec3, CellHash>;
+void markTerrainChanged(Game& game, std::span<const Cell> changed,
+                        const TerrainEditOrigins* origins = nullptr);
+bool withinLocalProjection(const sim::TangentAnchor& anchor, sim::Vec3 ecef);
 void projectScene(Game& game, Frame& frame);
 void prepareClouds(Game& game, Frame& frame, bool recentered);
 GlobalWeatherMap packGlobalWeatherSnapshot(const sim::SpectralAir& air);
 void projectSky(Game& game, Frame& frame, std::optional<double> ground, bool recentered,
-                const sim::SphereTerrainColumn* groundColumn = nullptr);
+                const sim::SphereTerrainColumn* groundColumn = nullptr, bool teleported = false);
 
 } // namespace derivean

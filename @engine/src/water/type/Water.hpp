@@ -39,6 +39,7 @@ struct WaterEnvironment {
     double solarIrradiance{300.0}; // W/m² reaching the surface
     double pressurePa{101325.0};
     std::function<double(Cell)> evaporationAt; // outdoor water depth loss in m/s at a tile's representative surface
+    double shortwaveTransmission{1.0};
     double rainRateMs{};                       // standalone uniform liquid rainfall rate in m/s
     std::function<double(Cell)> rainAt;        // optional spatially varying liquid rainfall rate in m/s
     std::optional<Cell> rainCenter;            // focus voxel for rainfall ponding (unset = all loaded chunks)

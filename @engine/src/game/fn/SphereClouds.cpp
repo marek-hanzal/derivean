@@ -11,6 +11,7 @@
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
+#include "sphere/fn/VolcanicAsh.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -60,7 +61,8 @@ CloudProjection projectSphereClouds(
     double centerX,
     double centerZ,
     double calendarSeconds,
-    sim::Workers* pool) {
+    sim::Workers* pool,
+    std::span<const sim::GeoEvent> events) {
     CloudProjection proj;
     // Snap projection center to the player's current 12 km cell so the 384 km domain stays centered without jitter.
     const double snapX = std::floor(centerX / CellMetres) * CellMetres;
@@ -101,6 +103,22 @@ CloudProjection projectSphereClouds(
     field.hazeColour.assign(total * sim::HazeColours, 0.0f);
     field.ashAloft.assign(total, 0.0f);
     field.ashLevel.assign(total, 0.0f);
+    if (airState.volcanic.fallRevision != 0) {
+        constexpr double ashCell = CellMetres / CloudProjection::AshGroundResolution;
+        const double ashX = snapX - 0.5 * GridCells * ashCell;
+        const double ashZ = snapZ - 0.5 * GridCells * ashCell;
+        proj.ashGround.resize(total);
+        for (int z = 0; z < GridCells; ++z) {
+            for (int x = 0; x < GridCells; ++x) {
+                const auto dir = sim::normalized(sim::localToEcef(
+                    anchor, ashX + (x + 0.5) * ashCell, 0.0, ashZ + (z + 0.5) * ashCell));
+                proj.ashGround[size_t(z) * GridCells + size_t(x)] = float(sim::volcanicAshFallAt(airState, dir));
+            }
+        }
+        if (std::none_of(proj.ashGround.begin(), proj.ashGround.end(), [](float dose) { return dose > 0.0f; })) {
+            proj.ashGround.clear();
+        }
+    }
 
     // Pass 1: Sample terrain height, climate anchor, and T42 global air across all 32x32 cells (parallel across rows when `pool` is provided).
     std::vector<CellSample> cells(total);
@@ -115,7 +133,7 @@ CloudProjection projectSphereClouds(
                 const sim::Vec3 uDir = sim::normalized(ecef);
                 const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &rowHint, CellMetres);
                 const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
-                const sim::AirSample air = sim::sampleSpectralAir(airState, uDir, localGround - sea);
+                const sim::AirSample air = sim::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
                 const sim::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
                 const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, uDir, rowHint);
                 const double macroElev = sim::sampleField(planet.elevation, tri);
@@ -444,7 +462,7 @@ CloudProjection projectSphereClouds(
     double centerZ,
     double calendarSeconds,
     sim::Workers* pool) {
-    return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds, pool);
+    return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds, pool, sphere.activeEvents);
 }
 
 } // namespace derivean

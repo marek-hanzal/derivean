@@ -1,3 +1,4 @@
+// Cohesive asynchronous voxel column planning, publication and localized refresh (about 270 lines).
 #include "terrain/type/TerrainStream.hpp"
 #include "nature/service/Nature.hpp"
 #include "particles/type/VoxelContact.hpp"
@@ -5,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace derivean {
 namespace {
@@ -41,18 +43,35 @@ void commit(TerrainStream& stream, VoxelWorld& world, ColumnResult&& result) {
     if (found == stream.columns.end() || found->second.ticket != result.ticket) return;
     StreamColumn& state = found->second;
     state.ticket = 0;
+    const bool refresh = std::exchange(state.refreshing, false);
+    if (refresh && state.requestedEditRevision != state.editRevision) {
+        // A brush edit made during sampling still belongs in the column being rebuilt.
+        state.dirty = true;
+        stream.planned = false;
+        return;
+    }
+    if (state.dirty) stream.planned = false;
     for (ColumnChunk& chunk : result.chunks) {
         ChunkVoxels& voxels = chunk.voxels;
-        if (world.streamed->loaded.contains(voxels.key)) continue;
-        state.levels.push_back(voxels.key.y);
-        stream.loaded.push_back({voxels.key, voxels.openFaces, voxels.occupied != 0, chunk.meshed, std::move(chunk.faces)});
-        loadChunk(world, std::move(voxels));
+        const bool knownChunk = world.streamed->loaded.contains(voxels.key);
+        const Cell key = voxels.key;
+        if (knownChunk && !refresh) continue;
+        const uint8_t openFaces = voxels.openFaces;
+        const bool occupied = voxels.occupied != 0;
+        if (knownChunk) {
+            if (!replaceChunk(world, std::move(voxels))) continue;
+        } else {
+            state.levels.push_back(key.y);
+            loadChunk(world, std::move(voxels));
+        }
+        stream.loaded.push_back({key, openFaces, occupied, chunk.meshed, std::move(chunk.faces), refresh});
         ++stream.builtChunks;
     }
     ++stream.builtColumns;
     stream.builtMs += result.milliseconds;
     if (result.surface) {
         state.resolved = true;
+        state.surfaceTicket = result.ticket;
         state.low = result.low;
         state.high = result.high;
         world.streamed->sky[column] = result.sky;
@@ -61,7 +80,7 @@ void commit(TerrainStream& stream, VoxelWorld& world, ColumnResult&& result) {
 }
 
 void submit(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits,
-            Cell column, StreamColumn& state, bool surface, int low, int high, int floorLevel) {
+            Cell column, StreamColumn& state, bool surface, int low, int high, int floorLevel, bool refresh = false) {
     ColumnRequest request{column.x, column.z, ++stream.tickets, stream.epoch, anchor, surface, low, high, floorLevel, true, {}};
     for (int z = -1; z <= 1; ++z)
         for (int x = -1; x <= 1; ++x)
@@ -73,6 +92,10 @@ void submit(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anc
                 request.edits.emplace_back(level, *edits.chunks.at({column.x, level, column.z}));
         }
     }
+    if (refresh) request.refreshLevels = state.levels;
+    if (surface) state.dirty = false;
+    state.refreshing = refresh;
+    state.requestedEditRevision = state.editRevision;
     state.ticket = request.ticket;
     ++stream.flying;
     nature.crew->submit([planet = nature.planetSnapshot, box = stream.finished, request = std::move(request)] {
@@ -113,12 +136,19 @@ void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anch
     while (!stream.backlog.empty() && stream.flying < capacity(nature)) {
         const BacklogColumn item = stream.backlog.back();
         stream.backlog.pop_back();
-        if (stream.columns.contains(item.column)) continue;
-        StreamColumn& state = stream.columns[item.column];
+        auto found = stream.columns.find(item.column);
+        if (item.refresh) {
+            if (found == stream.columns.end() || !found->second.dirty || found->second.ticket) continue;
+        } else {
+            if (found != stream.columns.end()) continue;
+            found = stream.columns.try_emplace(item.column).first;
+        }
+        StreamColumn& state = found->second;
         // Reuse ground already computed in plan() instead of re-sampling terrain a second time.
         state.ground = item.ground;
         const bool reach = chebyshev(item.column, here) <= ReachRadius;
-        submit(stream, nature, anchor, edits, item.column, state, true, reach ? here.y - ReachRadius : 0, reach ? here.y + ReachRadius : -1, floorLevel);
+        submit(stream, nature, anchor, edits, item.column, state, true, reach ? here.y - ReachRadius : 0,
+               reach ? here.y + ReachRadius : -1, floorLevel, item.refresh);
     }
 }
 
@@ -151,6 +181,11 @@ void plan(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& ancho
             const Cell column{here.x + dx, 0, here.z + dz};
             const auto found = stream.columns.find(column);
             if (found != stream.columns.end() && found->second.resolved) {
+                if (found->second.dirty && !found->second.ticket) {
+                    const double ground = groundAtColumn(nature.sphere.planet, anchor, column, hint);
+                    wanted.push_back({dx * dx + dz * dz, {column, float(ground), true}});
+                    continue;
+                }
                 int low, high;
                 if (!found->second.ticket && chebyshev(column, here) <= ReachRadius && stream.flying < capacity(nature) &&
                     reachMissing(world, column, here, low, high))
@@ -206,8 +241,27 @@ void resetStream(TerrainStream& stream, VoxelWorld& world, uint64_t newEpoch) {
 void noteEdited(TerrainStream& stream, Cell chunk) {
     const auto found = stream.columns.find(columnOf(chunk));
     if (found == stream.columns.end()) return;
+    ++found->second.editRevision;
     auto& levels = found->second.levels;
     if (std::find(levels.begin(), levels.end(), chunk.y) == levels.end()) levels.push_back(chunk.y);
+}
+
+void invalidateTerrain(TerrainStream& stream, std::span<const TerrainRegion> regions) {
+    if (regions.empty()) return;
+    for (auto& [key, column] : stream.columns) {
+        if (!std::any_of(regions.begin(), regions.end(), [&](TerrainRegion r) {
+            return overlaps(r, key, ChunkMeters, VoxelSize);
+        })) continue;
+        column.dirty = true;
+        stream.planned = false;
+    }
+}
+
+bool refreshedTerrain(const TerrainStream& stream) {
+    return std::none_of(stream.columns.begin(), stream.columns.end(), [&](const auto& entry) {
+        return chebyshev(entry.first, stream.center) <= LoadRadius &&
+               (entry.second.dirty || entry.second.refreshing);
+    });
 }
 
 } // namespace derivean

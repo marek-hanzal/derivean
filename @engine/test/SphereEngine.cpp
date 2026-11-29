@@ -1,11 +1,15 @@
-// Cohesive spherical engine boot, streaming, terrain, water and frame reanchoring scenarios (~340 lines).
+// Shared spherical engine fixtures exercise boot, streaming, terrain, water and frame reanchoring (~860 lines).
 #include "game/fn/GameWater.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "game/type/Game.hpp"
+#include "game/type/GameVolcano.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "sphere/fn/VolcanicSource.hpp"
 #include "water/type/WaterTransfer.hpp"
 #include "Expect.hpp"
 
@@ -185,7 +189,7 @@ void testSphereBootAndStreaming() {
         expect(!shakeFrame.impacts.empty() && shakeFrame.impacts.back().kind == ImpactKind::Collapse,
                "strong seismic shaking emits physical collapse/rumble impact");
 
-        // Nearby active VEI 4.5 eruption projects visible Plinian column geometry and dirty-thunderstorm lightning rate.
+        // A material source feeds the projected column and its opening wave.
         sim::GeoEvent erupt{};
         erupt.id = 0x564f4c4301ULL;
         erupt.kind = sim::GeoEventKind::Eruption;
@@ -193,16 +197,95 @@ void testSphereBootAndStreaming() {
         erupt.startSeconds = game.nature.sphere.instant.seconds - 600.0;
         erupt.durationSec = 18000.0;
         erupt.magnitude = 4.5;
+        erupt.ventElevationM = 430.0;
+        erupt.ventTemperatureK = 1173.0;
+        erupt.eruptionRateKgS = 2.0e7;
+        erupt.ashRateKgS = 2.0e6;
+        erupt.heatWatts = 8.0e11;
+        erupt.energyJoules = 8.0e11;
+        erupt.openingDurationSec = 4.0;
         game.nature.sphere.activeEvents = {erupt};
+        game.nature.sphere.visibleEruptions = {erupt};
         Frame volcFrame{};
         volcFrame.eye = game.physics.eye();
         projectSky(game, volcFrame, std::nullopt, false, nullptr);
         expect(volcFrame.geodynamics.eruptionVisible
+               && std::abs(volcFrame.geodynamics.eruptionPos[1] - erupt.ventElevationM) < 1e-6
                && volcFrame.geodynamics.eruptionHeightM > 15000.0
-               && volcFrame.geodynamics.eruptionRadiusM > 6000.0
+               && volcFrame.geodynamics.eruptionRadiusM > 1000.0
+               && volcFrame.geodynamics.eruptionUmbrellaTau > 0.0
                && volcFrame.storm.lightningRate >= 0.25,
-               "nearby VEI 4.5 eruption projects Mastin Plinian column and boosts volcanic lightning rate");
+               "eruption projects its grounded, mass-fed column, optically thick umbrella and lightning");
+        auto weaker = erupt;
+        weaker.eruptionRateKgS /= 16.0;
+        expect(sim::plinianColumnOf(weaker).heightM < 0.6 * volcFrame.geodynamics.eruptionHeightM,
+               "a sixteenfold drop in the erupting mass flux produces a substantially lower column");
+        const auto wave = volcanoWave(erupt, 1000.0, 1000.0, 10.0, 288.0, 101325.0);
+        const auto farWave = volcanoWave(erupt, 2000.0, 2000.0, 10.0, 288.0, 101325.0);
+        expect(wave.groundTravelSeconds < wave.airTravelSeconds && wave.airTravelSeconds > 2.8
+               && wave.airTravelSeconds < 3.1 && wave.peakOverpressurePa > 0.0
+               && std::abs(farWave.peakOverpressurePa / wave.peakOverpressurePa - 0.5) < 1e-10,
+               "the opening wave reaches rock first and air pressure follows hemispherical spreading");
+
+        const double now = game.nature.sphere.instant.seconds;
+        erupt.startSeconds = now;
+        erupt.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (1000.0 / sim::PlanetRadius));
+        erupt.ventElevationM = game.physics.eye()[1];
+        game.nature.sphere.activeEvents = {erupt};
+        game.nature.sphere.visibleEruptions = {erupt};
+        game.volcanicListener = {game.anchor.up, game.physics.eye()[1], now - 1.0, std::nullopt};
+        Frame blastFrame{};
+        blastFrame.eye = game.physics.eye();
+        projectSky(game, blastFrame, std::nullopt, false, nullptr);
+        expect(blastFrame.geodynamics.eruptionBlastStrength > 0.0
+               && blastFrame.geodynamics.eruptionHeightM == 0.0 && !blastFrame.volcanicBlast,
+               "the opening flash starts before the rising ash and the distant sound arrival");
+        game.nature.sphere.instant.seconds = now + 5.0;
+        Frame arrivalFrame{};
+        arrivalFrame.eye = blastFrame.eye;
+        projectSky(game, arrivalFrame, std::nullopt, false, nullptr);
+        expect(arrivalFrame.volcanicBlast && arrivalFrame.volcanicBlast->eventId == erupt.id
+               && arrivalFrame.geodynamics.eruptionHeightM > 0.0,
+               "a frame crossing the local wavefront sends exactly one spatial blast arrival");
+        game.nature.sphere.instant.seconds = now + 5.1;
+        Frame nextFrame{};
+        nextFrame.eye = blastFrame.eye;
+        projectSky(game, nextFrame, std::nullopt, false, nullptr);
+        expect(!nextFrame.volcanicBlast, "the eruption opening audio does not repeat after the front");
+
+        const bool wasFlying = game.flying;
+        game.flying = true;
+        erupt.startSeconds = now - 600.0;
+        erupt.unitDir = game.anchor.up;
+        game.nature.sphere.activeEvents = {erupt};
+        game.nature.sphere.visibleEruptions = {erupt};
+        Frame hotAir{};
+        hotAir.eye = {0.0, erupt.ventElevationM + 40.0, 0.0};
+        projectSky(game, hotAir, erupt.ventElevationM - 250.0, false, nullptr);
         game.nature.sphere.activeEvents.clear();
+        game.nature.sphere.visibleEruptions.clear();
+        Frame ambientAir{};
+        ambientAir.eye = hotAir.eye;
+        projectSky(game, ambientAir, erupt.ventElevationM - 250.0, false, nullptr);
+        expect(hotAir.weather.temperature > ambientAir.weather.temperature + 3.0,
+               "an airborne player samples temperature inside the eruptive air at eye height");
+        game.flying = wasFlying;
+        game.nature.sphere.instant.seconds = now;
+
+        const auto& air = sphere.air;
+        const double weatherDatum = sim::weatherDatum(planet);
+        const auto ambient = sim::sampleAmbientSpectralAir(air, game.anchor.up, 0.0);
+        auto coldLake = lake;
+        coldLake.freshwaterLevel = weatherDatum + (ambient.temperature - 258.15) / sim::WeatherLapseRate;
+        coldLake.ground = coldLake.freshwaterLevel - 1.0;
+        coldLake.riverDischarge = 0.0;
+        const Position lakePoint{0.0, coldLake.freshwaterLevel, 0.0};
+        expect(footingAt(game, lakePoint, &coldLake).walkableIce, "cold lake supports a player before vent heating");
+        erupt.ventElevationM = coldLake.freshwaterLevel;
+        sphere.activeEvents = {erupt};
+        expect(!footingAt(game, lakePoint, &coldLake).walkableIce,
+               "vent-heated freshwater loses its walkable ice in the same calendar step");
+        sphere.activeEvents.clear();
 
         // Walkable frozen freshwater lake (>= 0.10 m black ice) supports player feet on iceFloorY without swimming lift.
         Footing frozenFooting{};
