@@ -27,6 +27,11 @@ Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal o
 - **Model:** a barrier is overwashed where run-up exceeds its crest.
 - **Used in:** `@simulation/src/coast/fn/Waves.cpp:79`.
 
+### Battjes and Janssen 1978: depth-limited wave breaking
+Battjes, J. A., Janssen, J. P. F. M. (1978). Energy loss and set-up due to breaking of random waves. *Proceedings of the 16th International Conference on Coastal Engineering*, ASCE, 569–587. https://repository.tudelft.nl/record/uuid%3A2fba43fe-f8bd-42ac-85ee-848312d2e27e
+- **Model:** depth-limited coastal breaking wave amplitude cap (`maxAmp = 0.44 * max(0.20, d)`) shared across physics, CPU height sampling, and GPU surface displacement.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp:238`, `@game/src/water/service/WaveField.ts:171`, `@game/src/water/fn/waveSurface.ts:59,276` (DREV-019).
+
 ## Cliffs, beaches and banks
 
 ### Sunamura 1977: wave force against rock

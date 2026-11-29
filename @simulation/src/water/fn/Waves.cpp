@@ -231,7 +231,8 @@ WaveSample sampleWaveField(
     WaveSample s{};
     const double fetch = isOcean ? 1.0 : std::clamp(lakeFetch, 0.15, 0.75);
     const double d = std::max(0.02, bedDepth);
-    // Match GPU `waveDisplaceNode` & CPU `WaveField.ts` McCowan depth damping so buoyancy, swash & visuals agree.
+    // Depth-limited breaking amplitude cap (Battjes & Janssen 1978, gamma ~ 0.88 -> maxAmp = 0.44 * d)
+    // shared identically by C++ sampleWaveField, TS WaveField.surfaceHeightAt, and GPU waveSurface.ts (DREV-019).
     const double s1 = std::clamp((bedDepth + 0.75) / 6.25, 0.0, 1.0);
     const double s2 = std::clamp((bedDepth + 0.85) / 1.20, 0.0, 1.0);
     const double depthDamp = (s1 * s1 * (3.0 - 2.0 * s1)) * 0.88 + (s2 * s2 * (3.0 - 2.0 * s2)) * 0.12;

@@ -1,4 +1,4 @@
-// Cohesive stateless WebGPU ocean & lake wave WGSL node suite (~512 lines): combines C++ authoritative
+// Cohesive stateless WebGPU ocean & lake wave WGSL node suite (~480 lines): combines C++ authoritative
 // 6-train short-crested curved Gerstner swells, Moon+Sun tide, barometric storm surge, up to 8 radial
 // impulses, 6-octave 2D domain-warped short-crested Seascape wind waves (zero straight rods or waffle grids),
 // anisotropic pixel-footprint Nyquist anti-aliasing + Cox-Munk roughness, and 2-layer raindrop ripples.
@@ -22,13 +22,13 @@ fn waveNoise(p: vec2f) -> f32 {
   );
 }
 
-fn evalWaveDispXZ(worldXZ: vec2f, t: f32, waveTex: texture_2d<f32>, openScale: f32) -> vec2f {
+fn evalWaveDispXZ(worldXZ: vec2f, t: f32, waveTex: texture_2d<f32>, depthDamp: f32, maxAmp: f32) -> vec2f {
   var dispXZ = vec2f(0.0);
   for (var i = 0; i < 6; i++) {
     let cA = textureLoad(waveTex, vec2i(i, 0), 0);
     let cB = textureLoad(waveTex, vec2i(i, 1), 0);
     let k = cA.w;
-    if (cA.z <= 1e-4 || k <= 1e-4) { continue; }
+    if (cA.z <= 1e-5 || k <= 1e-4) { continue; }
     let dir = cA.xy;
     let perp = vec2f(-dir.y, dir.x);
     let spd = cB.x;
@@ -37,7 +37,7 @@ fn evalWaveDispXZ(worldXZ: vec2f, t: f32, waveTex: texture_2d<f32>, openScale: f
     let cell = vec2f(along * k * 0.16 - t * spd * k * 0.08 + f32(i) * 3.7, across * k * 0.34 + f32(i) * 5.3);
     let localBend = (waveNoise(cell * 1.15) - 0.5) * 3.4 + (waveNoise(cell * 0.52 + vec2f(9.1, 4.3)) - 0.5) * 2.2;
     let groupEnv = 0.28 + 1.22 * waveNoise(cell);
-    let amp = cA.z * openScale * groupEnv;
+    let amp = min(cA.z * depthDamp * groupEnv, maxAmp);
     let q = cB.y / max(1.0, k * amp * 6.0);
     let theta = k * (along - spd * t) + cB.z + localBend;
     dispXZ += dir * (q * amp * cos(theta));
@@ -45,9 +45,8 @@ fn evalWaveDispXZ(worldXZ: vec2f, t: f32, waveTex: texture_2d<f32>, openScale: f
   return dispXZ;
 }
 
-// Evaluates exact ocean surface world Y at worldXZ using the IDENTICAL coastal shoaling, Snell surf
-// waves, and 1-step inverse Gerstner XZ correction as waveDisplaceNode so the 3D ocean mesh and the
-// per-pixel underwater waterline NEVER split into two layers!
+// Evaluates exact ocean surface world Y at worldXZ matching C++ sampleWaveField & TS WaveField.surfaceHeightAt
+// identically (Battjes & Janssen 1978 depth-limited cap + Green's law impulse shoaling; DREV-019).
 fn evalOceanSurfaceY(
   worldXZ: vec2f,
   waveTex: texture_2d<f32>,
@@ -56,22 +55,20 @@ fn evalOceanSurfaceY(
   shoreInfo: vec4f
 ) -> f32 {
   let t = waveMeta.x;
-  let windSpd = waveMeta.z;
   let bedDepth = shoreInfo.x;
-  let shoreSlope = shoreInfo.yz;
   let hasShore = shoreInfo.w;
-  let gradLen = length(shoreSlope);
+  let d = max(0.02, bedDepth);
   let depthDamp = mix(1.0, smoothstep(-0.75, 5.5, bedDepth) * 0.88 + smoothstep(-0.85, 0.35, bedDepth) * 0.12, hasShore);
-  let shoreZone = hasShore * smoothstep(14.0, 1.2, bedDepth) * smoothstep(-1.4, -0.05, bedDepth) * smoothstep(0.012, 0.055, gradLen);
-  let openScale = depthDamp * mix(1.0, 0.18, shoreZone * smoothstep(9.0, 1.2, bedDepth));
+  let maxAmp = select(1e6, 0.44 * max(0.20, d), hasShore > 0.5);
+  let impShoal = select(1.0, 1.0 + 0.45 * exp(-d * 0.35), hasShore > 0.5);
 
-  let p0 = worldXZ - evalWaveDispXZ(worldXZ, t, waveTex, openScale);
+  let p0 = worldXZ - evalWaveDispXZ(worldXZ, t, waveTex, depthDamp, maxAmp);
   var h = waveMeta.w + waveMeta.y;
   for (var i = 0; i < 6; i++) {
     let cA = textureLoad(waveTex, vec2i(i, 0), 0);
     let cB = textureLoad(waveTex, vec2i(i, 1), 0);
     let k = cA.w;
-    if (cA.z <= 1e-4 || k <= 1e-4) { continue; }
+    if (cA.z <= 1e-5 || k <= 1e-4) { continue; }
     let dir = cA.xy;
     let perp = vec2f(-dir.y, dir.x);
     let spd = cB.x;
@@ -80,20 +77,9 @@ fn evalOceanSurfaceY(
     let cell = vec2f(along * k * 0.16 - t * spd * k * 0.08 + f32(i) * 3.7, across * k * 0.34 + f32(i) * 5.3);
     let localBend = (waveNoise(cell * 1.15) - 0.5) * 3.4 + (waveNoise(cell * 0.52 + vec2f(9.1, 4.3)) - 0.5) * 2.2;
     let groupEnv = 0.28 + 1.22 * waveNoise(cell);
-    let amp = cA.z * openScale * groupEnv;
+    let amp = min(cA.z * depthDamp * groupEnv, maxAmp);
     let theta = k * (along - spd * t) + cB.z + localBend;
     h += amp * (exp(sin(theta) - 1.0) - 0.48) * 1.45;
-  }
-  if (shoreZone > 0.005) {
-    let shoreDist = bedDepth / clamp(gradLen, 0.045, 0.42);
-    let shoreCurl = (waveNoise(p0 * 0.052 - vec2f(t * 0.05, -t * 0.04)) - 0.5) * 1.35;
-    let surfSpd = 1.65 + clamp(windSpd * 0.11, 0.0, 1.6);
-    let p1 = shoreDist * 0.36 + t * surfSpd * 0.48 + shoreCurl;
-    let p2 = shoreDist * 0.64 + t * surfSpd * 0.80 - shoreCurl * 0.7 + 2.1;
-    let sw1 = (exp(sin(p1) - 1.0) - 0.44) * 1.35;
-    let sw2 = (exp(sin(p2) - 1.0) - 0.44) * 0.52;
-    let surfAmp = shoreZone * clamp(0.24 + waveStats.x * 0.11, 0.24, 0.58) * smoothstep(-0.75, 0.45, bedDepth);
-    h += (sw1 + sw2) * surfAmp;
   }
   let impCount = i32(waveStats.w + 0.5);
   for (var j = 0; j < 8; j++) {
@@ -109,7 +95,7 @@ fn evalOceanSurfaceY(
     let delta = r - front;
     if (abs(delta) > 3.5 * sigma) { continue; }
     let refR = max(3.0, wl * 0.5);
-    let env = iA.w * exp(-iB.z * r) / sqrt(1.0 + r / refR) * exp(-(delta * delta) / (2.0 * sigma * sigma));
+    let env = iA.w * impShoal * exp(-iB.z * r) / sqrt(1.0 + r / refR) * exp(-(delta * delta) / (2.0 * sigma * sigma));
     h += env * cos((6.2831853 / wl) * delta);
   }
   return h;
@@ -275,16 +261,14 @@ fn waveDisplace(
   let fetch = mix(0.24, 1.0, isOcean);
   let distFade = 1.0 - smoothstep(220.0, 560.0, range);
 
-  // Coastal bathymetry & shoreline normal from LevelHeights: bedDepth > 0 underwater, < 0 dry beach.
+  // Coastal bathymetry from LevelHeights: bedDepth > 0 underwater, < 0 dry beach.
+  // Unified Battjes & Janssen (1978) depth-limited amplitude cap matches C++ sampleWaveField & TS WaveField (DREV-019).
   let bedDepth = shoreInfo.x;
-  let shoreSlope = shoreInfo.yz;
   let hasShore = shoreInfo.w * isOcean;
-  let gradLen = length(shoreSlope);
-  // McCowan depth-limited damping: full open-ocean swells in deep water -> gently damped near the beach.
+  let d = max(0.02, bedDepth);
   let depthDamp = mix(1.0, smoothstep(-0.75, 5.5, bedDepth) * 0.88 + smoothstep(-0.85, 0.35, bedDepth) * 0.12, hasShore);
-  // Snell refraction zone: oblique open-ocean trains hand off to perpendicular head-on surf breakers near shore.
-  let shoreZone = hasShore * smoothstep(14.0, 1.2, bedDepth) * smoothstep(-1.4, -0.05, bedDepth) * smoothstep(0.012, 0.055, gradLen);
-  let openWeight = mix(1.0, 0.18, shoreZone * smoothstep(9.0, 1.2, bedDepth));
+  let maxAmp = select(1e6, 0.44 * max(0.20, d), hasShore > 0.5);
+  let impShoal = select(1.0, 1.0 + 0.45 * exp(-d * 0.35), hasShore > 0.5);
 
   var disp = vec3f(0.0, tide * isOcean, 0.0);
   var crest = 0.0;
@@ -294,7 +278,7 @@ fn waveDisplace(
       let cA = textureLoad(waveTex, vec2i(i, 0), 0);
       let cB = textureLoad(waveTex, vec2i(i, 1), 0);
       let k = cA.w;
-      if (cA.z <= 1e-4 || k <= 1e-4) { continue; }
+      if (cA.z <= 1e-5 || k <= 1e-4) { continue; }
       let dir = cA.xy;
       let perp = vec2f(-dir.y, dir.x);
       let spd = cB.x;
@@ -303,7 +287,7 @@ fn waveDisplace(
       let cell = vec2f(along * k * 0.16 - t * spd * k * 0.08 + f32(i) * 3.7, across * k * 0.34 + f32(i) * 5.3);
       let localBend = (waveNoise(cell * 1.15) - 0.5) * 3.4 + (waveNoise(cell * 0.52 + vec2f(9.1, 4.3)) - 0.5) * 2.2;
       let groupEnv = 0.28 + 1.22 * waveNoise(cell);
-      let amp = cA.z * fetch * distFade * depthDamp * openWeight * groupEnv;
+      let amp = min(cA.z * fetch * depthDamp * groupEnv, maxAmp) * distFade;
       let q = cB.y / max(1.0, k * amp * 6.0);
       let theta = k * (along - spd * t) + cB.z + localBend;
       let s = sin(theta);
@@ -313,26 +297,6 @@ fn waveDisplace(
       disp.y += amp * peaked;
       disp.z += q * amp * dir.y * c;
       crest += max(0.0, peaked) * k * amp;
-    }
-
-    // Refracted head-on coastal surf waves: crests wrap parallel to any curved coastline (constant bedDepth)
-    // and roll strictly perpendicular into the beach instead of sliding sideways along the sand!
-    if (shoreZone > 0.005) {
-      let shoreDist = bedDepth / clamp(gradLen, 0.045, 0.42);
-      let shoreDir = shoreSlope / max(gradLen, 1e-4);
-      let shoreCurl = (waveNoise(worldXZ * 0.052 - vec2f(t * 0.05, -t * 0.04)) - 0.5) * 1.35;
-      let surfSpd = 1.65 + clamp(windSpd * 0.11, 0.0, 1.6);
-      let p1 = shoreDist * 0.36 + t * surfSpd * 0.48 + shoreCurl;
-      let p2 = shoreDist * 0.64 + t * surfSpd * 0.80 - shoreCurl * 0.7 + 2.1;
-      let sw1 = (exp(sin(p1) - 1.0) - 0.44) * 1.35;
-      let sw2 = (exp(sin(p2) - 1.0) - 0.44) * 0.52;
-      let surfAmp = shoreZone * distFade * clamp(0.24 + waveStats.x * 0.11, 0.24, 0.58) * smoothstep(-0.75, 0.45, bedDepth);
-      disp.y += (sw1 + sw2) * surfAmp;
-      // Gentle shoreward surge on crests, seaward undertow in troughs.
-      let surge = (cos(p1) * 0.28 + cos(p2) * 0.10) * surfAmp;
-      disp.x += shoreDir.x * surge;
-      disp.z += shoreDir.y * surge;
-      crest += max(0.0, sw1) * surfAmp * 0.65;
     }
 
     let impCount = i32(waveStats.w + 0.5);
@@ -352,7 +316,7 @@ fn waveDisplace(
       let delta = r - front;
       if (abs(delta) > 3.5 * sigma) { continue; }
       let refR = max(3.0, wl * 0.5);
-      let env = iA.w * distFade * exp(-damp * r) / sqrt(1.0 + r / refR) * exp(-(delta * delta) / (2.0 * sigma * sigma));
+      let env = iA.w * impShoal * distFade * exp(-damp * r) / sqrt(1.0 + r / refR) * exp(-(delta * delta) / (2.0 * sigma * sigma));
       let k = 6.2831853 / wl;
       let eta = env * cos(k * delta);
       disp.y += eta;
@@ -388,9 +352,10 @@ fn waveNormal(
   let shoreSlope = shoreInfo.yz;
   let hasShore = shoreInfo.w * isOcean;
   let gradLen = length(shoreSlope);
+  let d = max(0.02, bedDepth);
   let depthDamp = mix(1.0, smoothstep(-0.75, 5.5, bedDepth) * 0.88 + smoothstep(-0.85, 0.35, bedDepth) * 0.12, hasShore);
-  let shoreZone = hasShore * smoothstep(14.0, 1.2, bedDepth) * smoothstep(-1.4, -0.05, bedDepth) * smoothstep(0.012, 0.055, gradLen);
-  let openWeight = mix(1.0, 0.18, shoreZone * smoothstep(9.0, 1.2, bedDepth));
+  let maxAmp = select(1e6, 0.44 * max(0.20, d), hasShore > 0.5);
+  let shoreZone = hasShore * smoothstep(14.0, 1.2, bedDepth) * smoothstep(-1.4, -0.05, bedDepth) * smoothstep(0.012, 0.055, gradLen) * smoothstep(0.0, 0.25, waveStats.x);
 
   var dhdx = 0.0;
   var dhdz = 0.0;
@@ -402,7 +367,7 @@ fn waveNormal(
     let cA = textureLoad(waveTex, vec2i(i, 0), 0);
     let cB = textureLoad(waveTex, vec2i(i, 1), 0);
     let k = cA.w;
-    if (cA.z <= 1e-4 || k <= 1e-4) { continue; }
+    if (cA.z <= 1e-5 || k <= 1e-4) { continue; }
     let swellAA = 1.0 - smoothstep(0.075, 0.28, foot * k * 0.15915494);
     if (swellAA <= 0.005) { continue; }
     let dir = cA.xy;
@@ -413,7 +378,7 @@ fn waveNormal(
     let cell = vec2f(along * k * 0.16 - t * spd * k * 0.08 + f32(i) * 3.7, across * k * 0.34 + f32(i) * 5.3);
     let localBend = (waveNoise(cell * 1.15) - 0.5) * 3.4 + (waveNoise(cell * 0.52 + vec2f(9.1, 4.3)) - 0.5) * 2.2;
     let groupEnv = 0.28 + 1.22 * waveNoise(cell);
-    let amp = cA.z * fetch * swellAA * depthDamp * openWeight * groupEnv;
+    let amp = min(cA.z * fetch * depthDamp * groupEnv, maxAmp) * swellAA;
     let theta = k * (along - spd * t) + cB.z + localBend;
     let s = sin(theta);
     let c = cos(theta);

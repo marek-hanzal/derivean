@@ -63,10 +63,11 @@ export function createWaveField() {
         if (lastFrameTime < 0 || Math.abs(waves.time - lastFrameTime) > 1.5) {
           simTime = waves.time;
         } else if (waves.time > lastFrameTime) {
-          simTime += Math.min(0.05, Math.max(0, dt));
+          simTime = Math.min(waves.time, simTime + Math.min(0.05, Math.max(0, dt)));
           simTime += (waves.time - simTime) * 0.25;
         } else {
-          simTime += Math.min(0.05, Math.max(0, dt));
+          // Engine clock paused or unchanged: hold authoritative wave clock with zero drift (DREV-019).
+          simTime = waves.time;
         }
         lastFrameTime = waves.time;
 
@@ -150,27 +151,31 @@ export function createWaveField() {
       nodes.waveOrigin.value.w = eyeDepthCenter;
     },
     // Evaluates the instantaneous wave + tide + barometric surge + impulse surface height (world Y) at (worldX, worldZ)
-    // using the exact GPU waveDisplaceNode envelope & phase warp so the underwater transition never desyncs from crests.
+    // using the exact C++ Waves.cpp & GPU waveSurface.ts Battjes & Janssen (1978) depth-limited formula (DREV-019).
     surfaceHeightAt(waves: WaveFrame | undefined, worldX: number, worldZ: number, groundY: number | null = null): number | null {
       if (!waves || waves.seaLevel <= -50000) return null;
       const t = nodes.waveMeta.value.x;
       const baseH = waves.seaLevel + waves.tideHeight;
       let h = baseH;
-      // Mirror McCowan shallow-water damping from waveDisplaceNode so coastal waterline matches 3D mesh.
       let depthDamp = 1;
+      let maxAmp = Infinity;
+      let impShoal = 1;
       if (groundY !== null) {
         const bedDepth = baseH - groundY;
+        const d = Math.max(0.02, bedDepth);
         const s1 = Math.max(0, Math.min(1, (bedDepth + 0.75) / 6.25));
         const s2 = Math.max(0, Math.min(1, (bedDepth + 0.85) / 1.2));
         depthDamp = (s1 * s1 * (3 - 2 * s1)) * 0.88 + (s2 * s2 * (3 - 2 * s2)) * 0.12;
+        maxAmp = 0.44 * Math.max(0.20, d);
+        impShoal = 1 + 0.45 * Math.exp(-d * 0.35);
       }
 
-      // 1-step inverse Gerstner XZ correction matching GPU evalOceanSurfaceY (short-crested curved swells).
+      // 1-step inverse Gerstner XZ correction matching C++ sampleWaveField & GPU evalOceanSurfaceY.
       let dispX = 0;
       let dispZ = 0;
       for (let i = 0; i < waves.components.length; i++) {
         const c = waves.components[i];
-        if (!c || c.amplitude <= 1e-4 || c.wavelength <= 1e-3) continue;
+        if (!c || c.amplitude <= 1e-5 || c.wavelength <= 1e-3) continue;
         const k = (Math.PI * 2) / c.wavelength;
         const perpX = -c.dirZ;
         const perpZ = c.dirX;
@@ -181,7 +186,7 @@ export function createWaveField() {
         const localBend = (waveNoise(cellX * 1.15, cellY * 1.15) - 0.5) * 3.4
           + (waveNoise(cellX * 0.52 + 9.1, cellY * 0.52 + 4.3) - 0.5) * 2.2;
         const groupEnv = 0.28 + 1.22 * waveNoise(cellX, cellY);
-        const amp = c.amplitude * depthDamp * groupEnv;
+        const amp = Math.min(c.amplitude * depthDamp * groupEnv, maxAmp);
         const q = c.steepness / Math.max(1, k * amp * 6);
         const theta = k * (along - c.speed * t) + c.phase + localBend;
         const shift = q * amp * Math.cos(theta);
@@ -194,7 +199,7 @@ export function createWaveField() {
 
       for (let i = 0; i < waves.components.length; i++) {
         const c = waves.components[i];
-        if (!c || c.amplitude <= 1e-4 || c.wavelength <= 1e-3) continue;
+        if (!c || c.amplitude <= 1e-5 || c.wavelength <= 1e-3) continue;
         const k = (Math.PI * 2) / c.wavelength;
         const perpX = -c.dirZ;
         const perpZ = c.dirX;
@@ -205,8 +210,9 @@ export function createWaveField() {
         const localBend = (waveNoise(cellX * 1.15, cellY * 1.15) - 0.5) * 3.4
           + (waveNoise(cellX * 0.52 + 9.1, cellY * 0.52 + 4.3) - 0.5) * 2.2;
         const groupEnv = 0.28 + 1.22 * waveNoise(cellX, cellY);
+        const amp = Math.min(c.amplitude * depthDamp * groupEnv, maxAmp);
         const theta = k * (along - c.speed * t) + c.phase + localBend;
-        h += c.amplitude * depthDamp * groupEnv * (Math.exp(Math.sin(theta) - 1) - 0.48) * 1.45;
+        h += amp * (Math.exp(Math.sin(theta) - 1) - 0.48) * 1.45;
       }
       for (const imp of waves.impulses) {
         const age = t - imp.startTime;
@@ -217,7 +223,7 @@ export function createWaveField() {
         const sigma = Math.max(wl * 0.85, 3 + 0.14 * front);
         const delta = r - front;
         if (Math.abs(delta) > 3.5 * sigma) continue;
-        const env = imp.amplitude * Math.exp(-imp.damping * r) / Math.sqrt(1 + r / Math.max(3, wl * 0.5))
+        const env = imp.amplitude * impShoal * Math.exp(-imp.damping * r) / Math.sqrt(1 + r / Math.max(3, wl * 0.5))
           * Math.exp(-(delta * delta) / (2 * sigma * sigma));
         h += env * Math.cos(((Math.PI * 2) / wl) * delta);
       }

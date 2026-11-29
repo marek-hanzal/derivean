@@ -2,7 +2,9 @@
 #include "particles/type/VoxelContact.hpp"
 #include "physics/service/JoltRuntime.hpp"
 #include "voxel/type/Mesh.hpp"
+#include "water/fn/CoastalWaves.hpp"
 #include "water/type/Water.hpp"
+#include "water/type/WaterTransfer.hpp"
 
 #include "WaterChecks.hpp"
 
@@ -170,6 +172,38 @@ void contactsAndSediment() {
            "Settled sand must become world material");
 }
 
+void coastalSwashAndSleepingPools() {
+    // DREV-018 part A: sealed granite pits behind a tall dike receive 0 units from calm coastal swash.
+    VoxelWorld sealed;
+    for (int z = -10; z <= 10; ++z)
+        for (int x = -10; x <= 10; ++x) {
+            setVoxel(sealed, {x, -1, z}, Material::Granite);
+            if ((x + 10) % 2 == 0 || (z + 10) % 2 == 0)
+                for (int y = 0; y < 6; ++y) setVoxel(sealed, {x, y, z}, Material::Granite);
+        }
+    WaterState swashWater;
+    sim::WaveField calm{};
+    calm.seaLevel = 0.14;
+    uint64_t cursor = 0;
+    for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(swashWater, sealed, calm, {0, 1.4, 0}, cursor);
+    expect(swashWater.budget.bulk == 0 && swashWater.budget.oceanInflow == 0,
+           "Sealed granite pits must receive zero swash water");
+
+    // DREV-018 part B: sleeping pools on Sand (256) and Granite (256 full cell) keep losing water without manual wake.
+    for (Material floor : {Material::Sand, Material::Granite}) {
+        VoxelWorld pit;
+        const Cell p{0, 0, 0};
+        setVoxel(pit, {0, -1, 0}, floor);
+        for (Cell d : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) setVoxel(pit, p + d, Material::Granite);
+        WaterState w;
+        seedWater(w, pit, {p, p + Cell{1, 1, 1}}, WaterUnits);
+        const WaterEnvironment env{true, 27.0, 0.4, 8.0, 700.0};
+        for (int tick = 0; tick < 300; ++tick) tickWater(w, pit, env);
+        expect(w.budget.bulk < WaterUnits && (w.budget.infiltrated + w.budget.evaporated) > 0,
+               "Sleeping exposed standing water must continue infiltrating/evaporating");
+    }
+}
+
 } // namespace
 
 void testWorld() {
@@ -181,4 +215,5 @@ void testWorld() {
     saturatedImpactSpreadsSideways();
     weakBearingFails();
     contactsAndSediment();
+    coastalSwashAndSleepingPools();
 }

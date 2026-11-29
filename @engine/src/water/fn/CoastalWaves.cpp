@@ -2,7 +2,9 @@
 #include "water/type/WaterTransfer.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <vector>
 
 namespace derivean {
 namespace {
@@ -10,6 +12,7 @@ namespace {
 constexpr int ShoreRadiusM = 20;
 constexpr int ColumnsPerTick = 96;
 constexpr size_t MaxSwashChunks = 48;
+constexpr int MaxOceanPathSteps = 16;
 
 double hash01(uint64_t x) {
     x ^= x >> 33;
@@ -29,6 +32,47 @@ std::optional<int> coastalTop(const VoxelWorld& world, int vx, int vz, int minY,
         if (materialAt(world, {vx, y, vz}) != Material::Air) return y;
     }
     return std::nullopt;
+}
+
+// Verifies an unobstructed hydraulic air path at or below `passY` connecting `start` to an open-sea column
+// (ground below `baseSea - 0.15 m` and open sky above), so sealed dikes/pits never fill without overtopping (DREV-018).
+bool hasOceanPath(const VoxelWorld& world, Cell start, double baseSea, int passY, int minY, int maxY) {
+    constexpr int Side = 2 * MaxOceanPathSteps + 1;
+    std::array<uint8_t, size_t(Side * Side)> visited{};
+    std::vector<std::pair<int, int>> queue;
+    queue.reserve(128);
+    const auto mark = [&](int dx, int dz) {
+        visited[size_t((dz + MaxOceanPathSteps) * Side + (dx + MaxOceanPathSteps))] = 1;
+    };
+    const auto seen = [&](int dx, int dz) {
+        return visited[size_t((dz + MaxOceanPathSteps) * Side + (dx + MaxOceanPathSteps))] != 0;
+    };
+    mark(0, 0);
+    queue.emplace_back(0, 0);
+    constexpr std::array<std::pair<int, int>, 4> Dirs{{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}};
+    for (size_t head = 0; head < queue.size() && head < 128; ++head) {
+        const auto [dx, dz] = queue[head];
+        for (const auto [ox, oz] : Dirs) {
+            const int nx = dx + ox, nz = dz + oz;
+            if (std::abs(nx) > MaxOceanPathSteps || std::abs(nz) > MaxOceanPathSteps) continue;
+            if (seen(nx, nz)) continue;
+            const int vx = start.x + nx, vz = start.z + nz;
+            if (materialAt(world, {vx, passY, vz}) != Material::Air) continue;
+            mark(nx, nz);
+            const auto top = coastalTop(world, vx, vz, minY, maxY);
+            if (!top) {
+                // Deep seabed below minY with open air at maxY counts as open ocean (not unloaded void).
+                if (known(world, chunkOf({vx, passY, vz})) && materialAt(world, {vx, maxY, vz}) == Material::Air) {
+                    return true;
+                }
+                continue;
+            }
+            const double groundY = double(*top + 1) * VoxelSize;
+            if (groundY < baseSea - 0.15) return true;
+            queue.emplace_back(nx, nz);
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -82,16 +126,13 @@ void stepCoastalWaves(
         const sim::WaveSample sample = sim::sampleWaveField(field, wx, wz, std::max(0.05, bedDepth), true);
         const double surfaceY = field.seaLevel + sample.height;
 
-        // 1. Shoreline voxel swash (coherent basin/trench overtopping — never scattered checkerboard speckles!):
-        //    Inject finite 1/8 m voxel water ONLY when an energetic wave crest genuinely overtops into a
-        //    concave pocket, rockpool, or player-dug beach trench (an air cell adjacent to lower terrain or
-        //    existing water), where it pools, flows downslope, infiltrates porous sand, and evaporates.
+        // 1. Shoreline voxel swash (hydraulically connected overtopping — never floods sealed dikes/pits; DREV-018):
         const double overrun = surfaceY - groundY;
-        if (allowSwash && groundY >= baseSea - 0.15 && overrun > 0.12 && overrun < 1.6) {
+        const bool energeticOvertop = (sample.height > field.tideHeight + 0.04) || (baseSea > groundY + 0.04);
+        if (allowSwash && energeticOvertop && groundY >= baseSea - 0.15 && overrun > 0.12 && overrun < 1.6) {
             const Cell airCell{vx, *top + 1, vz};
-            if (materialAt(world, airCell) == Material::Air) {
-                // Only fill contiguous hollows/basins (at least one horizontal neighbor is already solid wall
-                // or holds water), preventing isolated random single-voxel checkerboards on flat smooth beaches.
+            const int passY = std::max(airCell.y, int(std::floor(surfaceY / VoxelSize)));
+            if (materialAt(world, airCell) == Material::Air && hasOceanPath(world, airCell, baseSea, passY, minY, maxY)) {
                 bool inBasin = waterAt(water, airCell) > 0;
                 if (!inBasin) {
                     int wallCount = 0;
@@ -100,7 +141,7 @@ void stepCoastalWaves(
                         if (materialAt(world, nb) != Material::Air) ++wallCount;
                         else if (waterAt(water, nb) > 0) inBasin = true;
                     }
-                    inBasin = inBasin || wallCount >= 3;
+                    inBasin = inBasin || wallCount >= 2;
                 }
                 if (inBasin) {
                     const int targetUnits = std::clamp(int(std::round((overrun / VoxelSize) * double(WaterUnits) * 0.45)), 24, WaterUnits);
@@ -108,7 +149,7 @@ void stepCoastalWaves(
                     if (targetUnits > held + 16) {
                         const int inject = std::min(targetUnits - held, WaterUnits / 3);
                         addWater(water, airCell, inject);
-                        water.budget.initial += uint64_t(inject);
+                        water.budget.oceanInflow += uint64_t(inject);
                     }
                 }
             }

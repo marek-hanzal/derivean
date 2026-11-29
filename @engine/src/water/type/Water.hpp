@@ -38,7 +38,7 @@ struct WaterEnvironment {
 };
 
 struct WaterBudget {
-    uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{};
+    uint64_t initial{}, bulk{}, airborne{}, escaped{}, infiltrated{}, evaporated{}, oceanInflow{}, rainInflow{};
 };
 
 // The water of one tile's cells, and which of them are awake. A cell that dries keeps its wake until
