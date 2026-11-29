@@ -1,8 +1,10 @@
 #include "physics/service/JoltResources.hpp"
+#include "physics/fn/DebrisMass.hpp"
 #include "voxel/type/Mesh.hpp"
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -77,7 +79,9 @@ JPH::BodyID JoltRuntime::addDebris(const VoxelPiece& piece) {
 }
 
 JPH::BodyID JoltRuntime::addDebris(const VoxelPiece& piece, Pose pose, Position linearVel, Position angularVel) {
-    auto shape = terrainShape(piece.voxels);
+    const DebrisMass mass = debrisMassProperties(piece.voxels, piece.mass);
+    const auto collider = terrainShape(piece.voxels);
+    const TerrainShape shape = new JPH::OffsetCenterOfMassShape(collider, mass.center - collider->GetCenterOfMass());
     JPH::Quat q(pose.rotation[0], pose.rotation[1], pose.rotation[2], pose.rotation[3]);
     const float qLen = q.Length();
     q = qLen > 1e-6f ? (q / qLen) : JPH::Quat::sIdentity();
@@ -89,8 +93,8 @@ JPH::BodyID JoltRuntime::addDebris(const VoxelPiece& piece, Pose pose, Position 
         MovingLayer);
     settings.mFriction = piece.friction;
     settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
-    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-    settings.mMassPropertiesOverride.mMass = piece.mass;
+    settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+    settings.mMassPropertiesOverride = mass.properties;
     settings.mMaxLinearVelocity = 45.0f;
     settings.mLinearVelocity = JPH::Vec3(float(linearVel[0]), float(linearVel[1]), float(linearVel[2]));
     settings.mAngularVelocity = JPH::Vec3(float(angularVel[0]), float(angularVel[1]), float(angularVel[2]));

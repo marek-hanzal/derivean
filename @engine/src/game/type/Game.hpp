@@ -5,6 +5,7 @@
 #include "granular/type/Sand.hpp"
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
+#include "structure/type/Collapse.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/fn/WaterFlow.hpp"
 
@@ -142,6 +143,8 @@ struct Game {
 
     TerrainStream stream;
     EditStore edits;
+    CollapseQueue supportQueue;
+    std::vector<sim::Vec3> stashedSupportSeeds;
     std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
     // Active anchor-local cell -> ECEF edit keys projected onto that cell so re-editing a shifted voxel
     // supersedes its prior ECEF key instead of leaving a ghost neighbor entry (DREV-012).

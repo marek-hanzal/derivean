@@ -9,6 +9,7 @@ void testStreamedWorld();
 void testSphereEngine();
 void testSphereWeatherProjection();
 void testVoxelWater();
+void testVoxelSolids();
 void testDebrisWater();
 
 int main(int argc, char** argv) {
@@ -21,6 +22,10 @@ int main(int argc, char** argv) {
         testVoxelWater();
         return 0;
     }
+    if (argc > 1 && std::string_view(argv[1]) == "solids") {
+        testVoxelSolids();
+        return 0;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "debris-water") {
         testDebrisWater();
         return 0;
@@ -31,6 +36,7 @@ int main(int argc, char** argv) {
     testWorld();
     testScenarios();
     testVoxelWater();
+    testVoxelSolids();
     testStreamedWorld();
     testSphereWeatherProjection();
     testSphereEngine();
