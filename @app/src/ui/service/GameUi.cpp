@@ -132,6 +132,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
         bindClick(id, [this, l] { if (callbacks_.onSetGlobeLens) callbacks_.onSetGlobeLens(l); });
     }
     bindClick("btn-globe-plates", [this] { if (callbacks_.onToggleGlobePlates) callbacks_.onToggleGlobePlates(); });
+    bindClick("btn-globe-scale", [this] { if (callbacks_.onToggleGlobeScale) callbacks_.onToggleGlobeScale(); });
     bindClick("btn-globe-grid", [this] { if (callbacks_.onToggleGlobeGrid) callbacks_.onToggleGlobeGrid(); });
     bindClick("btn-globe-unlit", [this] { if (callbacks_.onToggleGlobeUnlit) callbacks_.onToggleGlobeUnlit(); });
     bindClick("btn-globe-centre", [this] { if (callbacks_.onGlobeCentre) callbacks_.onGlobeCentre(); });
@@ -227,9 +228,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
     setVisible("menu-overlay", ready && input.menuOpen);
     setVisible("perf-panel", ready && input.showPerf);
     setVisible("globe-panel", ready && input.globeOpen && !input.menuOpen);
+    setVisible("globe-scale", ready && input.globeOpen && !input.menuOpen && input.globeView.showScale);
     if (ready) {
         setText("hint-bar", input.globeOpen
-            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-7 Lenses · T Plates · G Grid · F Unlit · C Centre · M/Esc Back"
+            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-7 Lenses · T Plates · R Scale · G Grid · F Unlit · C Centre · M/Esc Back"
             : "WASD Move · F Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · L Light · Z Zoom · F3 Perf · Esc Menu");
     }
 
@@ -280,8 +282,59 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
                 if (auto* el = doc_->GetElementById(lid)) el->SetClass("active", l == lens);
             }
             if (auto* el = doc_->GetElementById("btn-globe-plates")) el->SetClass("active", input.globeView.showPlates);
+            if (auto* el = doc_->GetElementById("btn-globe-scale")) el->SetClass("active", input.globeView.showScale);
             if (auto* el = doc_->GetElementById("btn-globe-grid")) el->SetClass("active", input.globeView.showGrid);
             if (auto* el = doc_->GetElementById("btn-globe-unlit")) el->SetClass("active", input.globeView.unlit);
+
+            // Central 3-segment geodesic scale bar (1:1 with Electron WorldMap.ts ScaleStepsKm projection).
+            if (input.globeView.showScale) {
+                static constexpr double kScaleStepsKm[] = {
+                    0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 1500.0, 2000.0
+                };
+                const double radiusKm = std::max(frame->sphere.radius * 0.001, 100.0);
+                const double dist = std::clamp(double(input.globeView.distance), 1.18, 5.5);
+                const double dpW = double(std::max(pxW, 1u)) / std::max(double(pixelScale), 0.5);
+                const double dpH = double(std::max(pxH, 1u)) / std::max(double(pixelScale), 0.5);
+                const double maxBarDp = std::min(340.0, dpW * 0.34);
+                const double minBarDp = std::min(140.0, maxBarDp * 0.5);
+                double chosenKm = kScaleStepsKm[0];
+                double barDp = 0.0;
+                for (double stepKm : kScaleStepsKm) {
+                    const double halfAng = (1.5 * stepKm) / radiusKm;
+                    if (halfAng > 0.52) break;
+                    const double zView = dist - std::cos(halfAng);
+                    if (zView <= 0.05) break;
+                    const double widthDp = (std::sin(halfAng) / (zView * double(derivean::render::GlobeRenderer::kTanHalfFov))) * dpH;
+                    if (barDp > 0.0 && widthDp > maxBarDp) break;
+                    chosenKm = stepKm;
+                    barDp = widthDp;
+                    if (widthDp >= minBarDp) break;
+                }
+                if (barDp <= 4.0) {
+                    setVisible("globe-scale", false);
+                } else {
+                    auto fmtTick = [](double km, bool withUnit) {
+                        char tbuf[32];
+                        if (km < 1.0) {
+                            std::snprintf(tbuf, sizeof(tbuf), "%.0f m", std::round(km * 1000.0));
+                        } else if (withUnit) {
+                            std::snprintf(tbuf, sizeof(tbuf), "%.0f km", km);
+                        } else {
+                            std::snprintf(tbuf, sizeof(tbuf), "%.0f", km);
+                        }
+                        return std::string(tbuf);
+                    };
+                    char wbuf[32], twbuf[32];
+                    std::snprintf(wbuf, sizeof(wbuf), "%.1fdp", barDp);
+                    std::snprintf(twbuf, sizeof(twbuf), "%.1fdp", barDp + 24.0);
+                    if (auto* barEl = doc_->GetElementById("globe-scale-bar")) barEl->SetProperty("width", wbuf);
+                    if (auto* ticksEl = doc_->GetElementById("globe-scale-ticks")) ticksEl->SetProperty("width", twbuf);
+                    setText("globe-tick-0", "0");
+                    setText("globe-tick-1", fmtTick(chosenKm, false));
+                    setText("globe-tick-2", fmtTick(chosenKm * 2.0, false));
+                    setText("globe-tick-3", fmtTick(chosenKm * 3.0, true));
+                }
+            }
 
             const float aspect = float(std::max(pxW, 1u)) / float(std::max(pxH, 1u));
             std::optional<derivean::sim::Vec3> hit;

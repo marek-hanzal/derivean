@@ -1,0 +1,204 @@
+#include "geometry/constant/Sphere.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/SpectralBasis.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/WeatherTransport.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <numbers>
+#include <numeric>
+
+using namespace derivean::sim;
+
+namespace {
+
+void expect(bool condition, const char* message, double value = 0.0) {
+    if (condition) return;
+    std::fprintf(stderr, "SphereWeather FAILED: %s (%.12g)\n", message, value);
+    std::exit(1);
+}
+
+void fill(std::vector<double>& values, double value) {
+    std::fill(values.begin(), values.end(), value);
+}
+
+void isolateAir(SpectralAir& air) {
+    air.storms.clear();
+    for (auto* field : {&air.moisture, &air.soilMoisture, &air.surfaceWater, &air.snowpack, &air.eastWind,
+                        &air.northWind, &air.stream, &air.cloudCover, &air.orography, &air.magma,
+                        &air.lakeCover, &air.lakeWaterKg}) fill(*field, 0.0);
+    fill(air.temperature, 288.0);
+    fill(air.landMask, 1.0);
+}
+
+void checkPoles(const SphereWorld& world) {
+    auto air = world.air;
+    // Give the polar wind a nearby storm too, so the base wind and vortex projection
+    // must both converge in the physical ECEF frame.
+    StormCell storm{};
+    storm.kind = StormKind::Extratropical;
+    storm.center = normalized(Vec3{0.043, 0.0, 1.0});
+    storm.intensity = 0.8;
+    storm.radiusMax = 300000.0;
+    storm.radiusOuter = 1800000.0;
+    storm.maxWind = 28.0;
+    storm.coreDropPa = 3500.0;
+    air.storms.push_back(storm);
+    constexpr double metre = 1.0 / PlanetRadius;
+    for (const double hemisphere : {-1.0, 1.0}) {
+        const auto pole = sampleSpectralAir(air, {0.0, 0.0, hemisphere}, 0.0);
+        for (const Vec3 dir : {Vec3{metre, 0.0, hemisphere}, Vec3{0.0, metre, hemisphere},
+                              Vec3{-metre, 0.0, hemisphere}, Vec3{0.0, -metre, hemisphere}}) {
+            const auto near = sampleSpectralAir(air, dir, 0.0);
+            expect(std::abs(near.temperature - pole.temperature) < 1e-3, "polar temperatures converge toward one point",
+                   near.temperature - pole.temperature);
+            expect(std::abs(near.humidity - pole.humidity) < 1e-4, "polar humidity converges toward one point",
+                   near.humidity - pole.humidity);
+            expect(length(near.wind - pole.wind) < 1e-3, "physical polar wind including storms is continuous",
+                   length(near.wind - pole.wind));
+        }
+    }
+}
+
+void checkSignedAltitude(const SphereWorld& world) {
+    const Vec3 u{1.0, 0.0, 0.0};
+    const double datum = weatherDatum(world.planet);
+    SphereTerrainColumn col{};
+    col.seaLevel = datum;
+    col.ground = datum - 500.0;
+    col.oceanConnected = false;
+    const Vec3 feet = u * (PlanetRadius + col.ground);
+    const auto dry = sampleSphere(world, feet, nullptr, &col);
+    const auto expected = sampleSpectralAir(world.air, u, -500.0);
+    expect(std::abs(dry.pressure - expected.pressure) < 1e-5 && dry.pressure > dry.seaLevelPressure,
+           "dry land below sea level uses signed pressure altitude", dry.pressure);
+    expect(std::abs(dry.temperature - expected.temperature) < 1e-6, "dry land below sea level uses signed lapse",
+           dry.temperature - expected.temperature);
+    col.oceanConnected = true;
+    const auto ocean = sampleSphere(world, feet, nullptr, &col);
+    expect(ocean.pressure == ocean.seaLevelPressure, "underwater air is sampled at the ocean surface");
+    col.oceanConnected = false;
+    col.freshwaterLevel = datum - 300.0;
+    const auto lake = sampleSphere(world, feet, nullptr, &col);
+    expect(std::abs(lake.pressure - sampleSpectralAir(world.air, u, -300.0).pressure) < 1e-5,
+           "underwater air is sampled at the lake surface", lake.pressure);
+}
+
+void checkOrographicAdvection(const SphereWorld& world) {
+    auto planet = world.planet;
+    planet.surfaceWater = 0.0;
+    auto still = world.air;
+    isolateAir(still);
+    const int nLon = still.basis.nLon;
+    const size_t ridge = size_t(nLon / 2);
+    for (int j = 0; j < still.basis.nLat; ++j) {
+        const size_t cell = size_t(j) * size_t(nLon) + ridge;
+        still.orography[cell] = 3000.0;
+        still.temperature[cell] -= WeatherLapseRate * still.orography[cell];
+    }
+    auto moving = still;
+    fill(moving.eastWind, 20.0);
+    stepSpectralAir(still, planet, world.instant, 900.0);
+    stepSpectralAir(moving, planet, world.instant, 900.0);
+    const size_t cell = size_t(still.basis.nLat / 2) * size_t(nLon) + ridge;
+    const double delta = moving.temperature[cell] - still.temperature[cell];
+    expect(std::abs(delta) < 1e-10, "horizontal advection leaves a uniform reference temperature over a ridge", delta);
+}
+
+void checkLakeExchange(const SphereWorld& world) {
+    auto planet = world.planet;
+    std::fill(planet.oceanWet.begin(), planet.oceanWet.end(), 0);
+    std::fill(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(), float(DryWaterLevel));
+    std::fill(planet.marinePoolLevel.begin(), planet.marinePoolLevel.end(), DryWaterLevel);
+    const size_t lake = 0;
+    planet.freshwaterLevel[lake] = planet.elevation[lake] + 50.0f;
+    planet.freshwaterVolume = 50.0 * planet.grid->area[lake];
+    auto air = makeSpectralAir(planet, 42);
+    const auto cover = std::max_element(air.lakeCover.begin(), air.lakeCover.end());
+    const size_t idx = size_t(cover - air.lakeCover.begin());
+    expect(*cover == 1.0, "single lake covers the selected weather cell in this fixture", *cover);
+    const double oldLake = air.lakeWaterKg[idx];
+    expect(std::abs(air.waterLedger.lakeMassKg / (1000.0 * planet.freshwaterVolume) - 1.0) < 1e-12,
+           "lake projection preserves the volume from geology");
+
+    air.storms.clear();
+    for (auto* field : {&air.moisture, &air.soilMoisture, &air.surfaceWater, &air.snowpack,
+                        &air.eastWind, &air.northWind, &air.stream}) fill(*field, 0.0);
+    fill(air.temperature, 288.0);
+    air.waterLedger.vapourMassKg = air.waterLedger.soilMassKg = air.waterLedger.snowpackMassKg = 0.0;
+    air.waterLedger.surfaceMassKg = 0.0;
+    auto rainy = air;
+    const double area = air.basis.weight[idx / size_t(air.basis.nLon)]
+        * (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius / air.basis.nLon);
+    rainy.moisture[idx] = 30.0;
+    rainy.waterLedger.vapourMassKg = rainy.moisture[idx] * area;
+    const double rainBudget = rainy.waterLedger.totalMassKg();
+    stepSpectralAir(rainy, planet, world.instant, 900.0);
+    const double rain = rainy.precipitation[idx] * 1000.0 * 900.0 * area;
+    expect(rain > 0.0 && std::abs((rainy.lakeWaterKg[idx] - oldLake) / rain - 1.0) < 1e-9 && rainy.soilMoisture[idx] == 0.0,
+           "precipitation over the lake fills its water instead of the soil", rain);
+    expect(std::abs(rainy.waterLedger.totalMassKg() / rainBudget - 1.0) < 1e-13, "rain conserves the closed water inventory");
+
+    const double dryBudget = air.waterLedger.totalMassKg();
+    stepSpectralAir(air, planet, world.instant, 900.0);
+    expect(air.lakeWaterKg[idx] < oldLake && air.moisture[idx] > 0.0 && air.precipitation[idx] == 0.0,
+           "lake evaporation supplies its own air cell", air.moisture[idx]);
+    expect(std::abs(air.waterLedger.totalMassKg() / dryBudget - 1.0) < 1e-13,
+           "lake evaporation conserves the closed water inventory");
+    const auto stored = rainy.lakeWaterKg;
+    syncSpectralAirSurface(rainy, planet);
+    expect(rainy.lakeWaterKg == stored, "resync at the same lake geometry preserves weather transfers");
+    planet.freshwaterLevel[lake] = float(DryWaterLevel);
+    planet.freshwaterVolume = 0.0;
+    syncSpectralAirSurface(rainy, planet);
+    expect(rainy.waterLedger.lakeMassKg == 0.0 && std::abs(rainy.waterLedger.totalMassKg() / rainBudget - 1.0) < 1e-13,
+           "a disappearing lake returns its remaining water to the liquid inventory");
+}
+
+void checkLocalTransport() {
+    SpectralAir air;
+    air.basis = makeSpectralBasis(42);
+    const auto& b = air.basis;
+    const size_t nLon = size_t(b.nLon), cells = size_t(b.nLat) * nLon;
+    air.moisture.assign(cells, 0.5);
+    air.stream.resize(cells);
+    for (size_t i = 0; i < cells; ++i) {
+        const double lon = 2.0 * std::numbers::pi * (i % nLon) / nLon;
+        air.stream[i] = -30.0 * PlanetRadius * b.cosLat[i / nLon] * std::cos(lon);
+    }
+    const auto uniform = transportVapour(air, 7200.0);
+    for (double q : uniform) expect(std::abs(q - 0.5) < 1e-12, "divergence-free polar transport maintains a uniform tracer", q);
+    const size_t source = nLon + nLon / 4;
+    air.moisture[source] += 1.0;
+    const auto transported = transportVapour(air, 900.0);
+    const size_t far = (size_t(b.nLat) - 1) * nLon + nLon / 4;
+    expect(std::abs(transported[far] - uniform[far]) < 1e-12, "vapour does not correct remote cells", transported[far]);
+    expect(transported[source - nLon] > 0.5, "northward transport crosses unequal polar band areas");
+    double before = 0.0, after = 0.0;
+    for (size_t i = 0; i < cells; ++i) {
+        expect(transported[i] >= 0.0 && transported[i] <= 1.5 + 1e-12, "CFL substeps keep vapour bounded", transported[i]);
+        before += air.moisture[i] * b.weight[i / nLon];
+        after += transported[i] * b.weight[i / nLon];
+    }
+    expect(std::abs(after / before - 1.0) < 1e-12, "closed spherical transport preserves total tracer mass", after / before);
+    fill(air.moisture, 0.0);
+    for (size_t i = 0; i < cells; ++i) air.stream[i] = -20.0 * PlanetRadius * b.mu[i / nLon];
+    const size_t equator = size_t(b.nLat / 2) * nLon;
+    air.moisture[equator + nLon - 1] = 1.0;
+    expect(transportVapour(air, 900.0)[equator] > 0.0, "eastward transport wraps the longitude seam");
+}
+
+} // namespace
+
+void testSphereWeather() {
+    const auto world = makeSphereWorld(42, 4.6e9, 3, 42);
+    checkPoles(world);
+    checkSignedAltitude(world);
+    checkOrographicAdvection(world);
+    checkLakeExchange(world);
+    checkLocalTransport();
+}

@@ -45,8 +45,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     const sim::SphereSample sample = sim::sampleSphere(sw, ecefGround, &game.terrainCellHint, &column);
     const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
-    const double liquidRainMmH = game.mesoValid ? game.mesoRain
-        : sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
+    const double liquidRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
     const double tempC = sample.temperature - 273.15;
     const Material bedMat = sample.surface;
     const double sedTurb =

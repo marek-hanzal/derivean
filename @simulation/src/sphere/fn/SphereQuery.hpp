@@ -31,6 +31,9 @@ struct SphereTerrainColumn {
     bool marinePool{};           // inland water retained from a marine spill
 };
 
+// Height of the liquid boundary below the air, or DryWaterLevel for a dry column.
+double sphereWaterSurface(const SphereTerrainColumn& column);
+
 // Unified snow cover fraction [0..1] shared identically by SphereQuery (3D terrain cover & Snow/Ice),
 // GlobeMesh (3D globe map), and SphereClouds (snowline parity).
 double sphereSnowCover(double tempK, double aboveSea, double slope, double precip);

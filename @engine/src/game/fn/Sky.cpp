@@ -31,8 +31,6 @@ void sampleMesoCloudsAt(Game& game, Position feet) {
                        * (1.0 - double(cf.band[1].cover[cidx]))
                        * (1.0 - double(cf.band[2].cover[cidx]));
     game.mesoCloudCover = std::clamp(1.0 - clear, 0.0, 1.0);
-    game.mesoRain = double(cf.rain[cidx]) * 3600.0;
-    game.mesoSnow = double(cf.snow[cidx]) * 3600.0;
     game.mesoValid = true;
 }
 
@@ -179,8 +177,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         game.weatherMapClock = game.clock;
     }
 
-    const double localRainMmH = game.mesoValid ? game.mesoRain : (sample.precipitation * 3.6e6 * (1.0 - sample.snowShare));
-    const double localSnowMmH = game.mesoValid ? game.mesoSnow : (sample.precipitation * 3.6e6 * sample.snowShare);
+    const double localRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
+    const double localSnowMmH = sample.precipitation * 3.6e6 * sample.snowShare;
     const double localCover = game.mesoValid ? game.mesoCloudCover : sample.cloudCover;
     const double tempC = sample.temperature - 273.15;
     const double snowPack = std::clamp(sample.snowpack, 0.0, 160.0);

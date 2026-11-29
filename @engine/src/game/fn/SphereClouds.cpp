@@ -6,6 +6,7 @@
 
 #include "atmosphere/constant/Snow.hpp"
 #include "core/fn/Noise.hpp"
+#include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -69,7 +70,7 @@ CloudProjection projectSphereClouds(
     sim::CloudField& field = proj.field;
     const size_t total = size_t(GridCells) * GridCells;
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
-    const double sea = hasOcean ? planet.seaLevel : -4000.0;
+    const double sea = sim::weatherDatum(planet);
 
     field.size = GridCells;
     field.cell = CellMetres;
@@ -111,7 +112,7 @@ CloudProjection projectSphereClouds(
             const sim::Vec3 ecef = sim::localToEcef(anchor, lx, sea, lz);
             const sim::Vec3 uDir = sim::normalized(ecef);
             const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &terrainHint, CellMetres);
-            const double localGround = std::max(sea, col.ground);
+            const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
             const sim::AirSample air = sim::sampleSpectralAir(airState, uDir, localGround - sea);
             const sim::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
             const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, uDir, terrainHint);
@@ -132,11 +133,6 @@ CloudProjection projectSphereClouds(
 
     std::vector<AnvilSeed> anvils;
     anvils.reserve(24);
-    std::vector<double> authPrecipKg(total, 0.0);
-    std::vector<double> precipWeight(total, 1.0);
-    double authPrecipSum = 0.0;
-    double weightedPrecipSum = 0.0;
-
     // Pass 2: Local orographic forcing (wind · ∇h), mesoscale fronts & convective cells, and separated WMO regimes.
     for (int z = 0; z < GridCells; ++z) {
         const int zm = std::max(0, z - 1);
@@ -230,16 +226,11 @@ CloudProjection projectSphereClouds(
             const bool frontRain = hasOcean && !stormCb && (
                 (basePrecipMmH > 0.18 && synEnv > 0.56)
                 || (synEnv > 0.72 && rhEff > 0.70 && (lowPress > 0.35 || oroLift > 0.35)));
-            // Conservative volume-preserving downscaling of authoritative air.precipitation (DREV-014):
-            // strictly zero where global air has zero condensation, strictly positive where it rains,
-            // and domain-integrated total equals the authoritative integral exactly.
-            const double authKgM2S = hasOcean ? std::max(0.0, air.precipitation * 1000.0) : 0.0;
-            const double pWeight = 0.25 + 0.75 * std::clamp(
-                0.45 * synEnv + 0.55 * mesoCell + 0.70 * stormStrength + 0.30 * std::max(0.0, oroLift), 0.0, 2.0);
-            authPrecipKg[idx] = authKgM2S;
-            precipWeight[idx] = pWeight;
-            authPrecipSum += authKgM2S;
-            weightedPrecipSum += authKgM2S * pWeight;
+            // Sample the authoritative flux at this world position. Projection extent and
+            // cloud styling cannot change the rain and snow falling on a cell.
+            const double precip = basePrecipMmH / 3600.0; // kg/m²/s
+            field.rain[idx] = float(precip * (1.0 - air.snowShare));
+            field.snow[idx] = float(precip * air.snowShare);
 
             const double heaping = std::clamp(
                 warmInstab * (0.45 + 0.40 * mesoCell + 0.25 * std::max(0.0, oroLift)) * (1.0 - 0.55 * (frontRain ? 1.0 : 0.0))
@@ -388,15 +379,6 @@ CloudProjection projectSphereClouds(
             field.ashAloft[idx] = 0.0f;
             field.ashLevel[idx] = 0.0f;
         }
-    }
-
-    // Pass 2b: Normalize downscaled precipitation so the 32x32 integral matches authoritative air.precipitation (DREV-014).
-    const double precipNorm = weightedPrecipSum > 0.0 ? (authPrecipSum / weightedPrecipSum) : 0.0;
-    for (size_t idx = 0; idx < total; ++idx) {
-        const double pKgM2S = authPrecipKg[idx] * precipWeight[idx] * precipNorm;
-        const double snowShare = std::clamp(cells[idx].air.snowShare, 0.0, 1.0);
-        field.rain[idx] = float(pKgM2S * (1.0 - snowShare));
-        field.snow[idx] = float(pKgM2S * snowShare);
     }
 
     // Pass 3: Project wind-sheared Cumulonimbus ice anvils (incus) 1..4 cells (12..48 km) downwind along upper wind!

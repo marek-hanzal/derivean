@@ -5,6 +5,7 @@
 #include "core/type/Vec.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "sphere/constant/Weather.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,12 +17,6 @@ namespace {
 constexpr int TargetHurricanes = 4;
 constexpr int TargetExtratropical = 6;
 constexpr int TargetSupercells = 6;
-
-// Clausius-Clapeyron column moisture capacity (kg/m²) matching SpectralAir.cpp.
-double vapourCapacity(double kelvin) {
-    const double c = std::clamp(kelvin - 273.15, -50.0, 45.0);
-    return 4.5 * std::exp(17.67 * c / (c + 243.5));
-}
 
 uint64_t splitMix64(uint64_t x) {
     x += 0x9E3779B97F4A7C15ULL;
@@ -84,7 +79,8 @@ Vec3 computeSteerVel(const SpectralAir& air, StormKind kind, Vec3 center) {
 // Thermodynamic intensity relaxation target & rate (Emanuel 1986 WISHE; DREV-017).
 std::pair<double, double> computeIntensityDynamics(const SpectralAir& air, const StormCell& s) {
     const size_t idx = nearestGridIdx(air.basis, s.center);
-    const double land = air.landMask[idx];
+    const double nonOceanShare = air.landMask[idx];
+    const double land = air.landMask[idx] - air.lakeCover[idx];
     const double tempC = air.temperature[idx] - 273.15;
     const double lifeFrac = s.age / std::max(1.0, s.lifetime);
     if (s.kind == StormKind::Hurricane) {
@@ -93,11 +89,11 @@ std::pair<double, double> computeIntensityDynamics(const SpectralAir& air, const
         const double tempFuel = std::clamp((tempC - 23.5) / 5.5, 0.0, 1.0);
         const double moistFuel = std::clamp((rh - 0.50) / 0.30, 0.0, 1.0);
         const double fuel = tempFuel * moistFuel;
-        const bool warmMoistOcean = (land < 0.35 && fuel > 0.12 && std::abs(s.center.z) < 0.58);
+        const bool warmMoistOcean = (nonOceanShare < 0.35 && fuel > 0.12 && std::abs(s.center.z) < 0.58);
         if (warmMoistOcean && lifeFrac < 0.80) {
             return {std::clamp(0.45 + 0.55 * fuel, 0.45, 1.0), 1.0 / (1.2 * 86400.0)};
         }
-        return {0.0, land > 0.45 ? (1.0 / (0.85 * 86400.0)) : (1.0 / (1.5 * 86400.0))};
+        return {0.0, nonOceanShare > 0.45 ? (1.0 / (0.85 * 86400.0)) : (1.0 / (1.5 * 86400.0))};
     }
     if (s.kind == StormKind::Extratropical) {
         const double target = lifeFrac < 0.70
@@ -132,7 +128,8 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
         if (!farFromStorms(air.storms, u, minSepKm)) continue;
 
         const size_t idx = nearestGridIdx(b, u);
-        const double land = air.landMask[idx];
+        const double land = air.landMask[idx] - air.lakeCover[idx];
+        const double nonOceanShare = air.landMask[idx];
         const double tempK = air.temperature[idx];
         const double tempC = tempK - 273.15;
         const double moist = air.moisture[idx];
@@ -143,7 +140,7 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
         // Physical tropical cyclone genesis (NOAA 2024, Emanuel 1986 WISHE): requires warm tropical ocean (>=24.5 C air),
         // deep column humidity (rh >= 0.56, >=14 kg/m²), wind, and non-zero pre-existing synoptic vorticity (DREV-024).
         if (kind == StormKind::Hurricane
-            && (land > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0 || windSpd < 3.5 || absVort < 2.0e-6)) continue;
+            && (nonOceanShare > 0.25 || tempC < 24.5 || rh < 0.56 || moist < 14.0 || windSpd < 3.5 || absVort < 2.0e-6)) continue;
         if (kind == StormKind::Extratropical && (rh < 0.35 || moist < 3.0 || windSpd < 2.5)) continue;
         if (kind == StormKind::Supercell && (land < 0.50 || tempC < 12.0 || rh < 0.45 || moist < 6.0 || windSpd < 2.0 || cloud < 0.15)) continue;
 
@@ -254,6 +251,7 @@ StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u) {
     StormContribution out;
     if (air.storms.empty()) return out;
 
+    Vec3 wind{};
     double cloudNum = 0.0;
     double cloudDen = 0.0;
 
@@ -285,8 +283,7 @@ StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u) {
         const double tx = -hemi * ry, ty = hemi * rx;
         const double ux = tx * 0.95 - rx * 0.31;
         const double uy = ty * 0.95 - ry * 0.31;
-        out.dEast += vMag * ux;
-        out.dNorth += vMag * uy;
+        wind = wind + transport((cf.first * ux + cf.second * uy) * vMag, s.center, u);
         out.dPressurePa -= pDrop;
         out.vorticity += hemi * (vMag / std::max(s.radiusMax, 30000.0)) * std::exp(-rn * 0.65);
 
@@ -359,6 +356,9 @@ StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u) {
         }
     }
 
+    const SurfaceFrame frame = geographicFrame(u);
+    out.dEast = dot(wind, frame.first);
+    out.dNorth = dot(wind, frame.second);
     if (cloudDen > 1e-4) {
         out.cloudTarget = std::clamp(cloudNum / cloudDen, 0.0, 1.0);
         out.cloudWeight = std::clamp(cloudDen, 0.0, 0.98);

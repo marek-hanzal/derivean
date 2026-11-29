@@ -187,6 +187,7 @@ int main(int argc, char** argv) {
     uiCb.onQuit = [&] { input.quitRequested = true; };
     uiCb.onSetGlobeLens = [&](int lens) { input.globeView.lens = std::clamp(lens, 0, 6); };
     uiCb.onToggleGlobePlates = [&] { input.globeView.showPlates = !input.globeView.showPlates; };
+    uiCb.onToggleGlobeScale = [&] { input.globeView.showScale = !input.globeView.showScale; };
     uiCb.onToggleGlobeGrid = [&] { input.globeView.showGrid = !input.globeView.showGrid; };
     uiCb.onToggleGlobeUnlit = [&] { input.globeView.unlit = !input.globeView.unlit; };
     uiCb.onGlobeCentre = [&] { input.globeCentreRequested = true; };

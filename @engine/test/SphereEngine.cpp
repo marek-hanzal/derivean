@@ -532,22 +532,22 @@ void testPolarTransportAndEditPersistence() {
         expect(!game.water.origins.contains(waterLoopCell), "Refilling via addWater must not revive stale cell origin");
     }
 
-    // 2c. DREV-050: moving across a cloud cell within < 3 s updates mesoRain immediately from cached latestClouds.
+    // 2c. DREV-050: moving across a cloud cell within < 3 s updates mesoCloudCover immediately from cached latestClouds.
     {
         expect(game.latestClouds.has_value(), "Cloud projection is cached on Game");
         auto& cf = game.latestClouds->field;
-        std::fill(cf.rain.begin(), cf.rain.end(), 0.0f);
+        for (int b = 0; b < 3; ++b) std::fill(cf.band[b].cover.begin(), cf.band[b].cover.end(), 0.0f);
         const int targetCx = std::min(cf.size - 2, std::max(2, cf.size / 2 + 2));
         const int targetCz = std::min(cf.size - 2, std::max(2, cf.size / 2));
-        cf.rain[size_t(targetCz) * size_t(cf.size) + size_t(targetCx)] = 10.0f / 3600.0f;
+        cf.band[0].cover[size_t(targetCz) * size_t(cf.size) + size_t(targetCx)] = 0.85f;
         const double targetX = double(game.latestClouds->origin[0]) + (double(targetCx) + 0.5) * double(cf.cell);
         const double targetZ = double(game.latestClouds->origin[1]) + (double(targetCz) + 0.5) * double(cf.cell);
         Command hop = idleCommand();
         hop.elapsed = 1.0 / 60.0;
         hop.teleport = Position{targetX, *ready.ground + 50.0, targetZ};
         const Frame hopped = advance(game, hop);
-        expect(std::abs(hopped.weather.rain - 10.0) < 0.05,
-               "Crossing a cloud cell boundary within < 3 s must update local rain immediately");
+        expect(std::abs(hopped.weather.cloudCover - 0.85) < 0.02,
+               "Crossing a cloud cell boundary within < 3 s must update local cloudCover immediately");
     }
 
     // 3. Recenter > 98,304 m away and verify edits.log is still readable via takeEdits().

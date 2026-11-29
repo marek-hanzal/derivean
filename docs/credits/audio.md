@@ -61,6 +61,16 @@ Part of [Credits](../credits.md). Records the acoustic models, real-time DSP alg
   - **Used in:** `@audio/src/dsp/type/GranularAcoustics.hpp`, `@audio/src/scene/fn/FrameToAcoustics.cpp`, `@audio/src/service/AudioEngine.cpp`.
   - **Checked by:** `testWave2TravelingThunderFoleyAndDunes` in `@audio/test/AudioTests.cpp`.
 
+- **Bedard, A. J., Jr. (2005).** "Low-Frequency Atmospheric Acoustic Energy Associated with Vortices Produced by Thunderstorms." *Monthly Weather Review* 133(1), 241–263, doi:10.1175/MWR-2851.1.
+  - **Model:** Tornado vortex fundamental acoustic pitch scales inversely with funnel radius (`tornadoRadius`) and rises as the vortex thins during rope-out dissipation (`tornadoRopeOut`), driving pitch/spectral shaping of the binaural `StormRumble` vortex core and ISO 9613-1 distance filtering.
+  - **Used in:** `@audio/src/scene/fn/FrameToAcoustics.cpp`, `@audio/src/service/AudioEngine.cpp`.
+  - **Checked by:** `testWave3ExtremeStormsFlightAndPolar` in `@audio/test/AudioTests.cpp`.
+
+- **Laine, U. K. (2016).** "Auroral Acoustics project — a progress report with a new hypothesis." *Proceedings of the Baltic-Nordic Acoustic Meeting (BNAM 2016)*, Stockholm, Sweden (Aalto University, https://www.aalto.fi/en/news/northern-lights-make-sounds-at-a-height-of-70-metres).
+  - **Model:** Temperature Inversion Layer (TIL) hypothesis: during intense geomagnetic aurora under calm, cold, clear night skies, electrical discharges ~70 m overhead produce faint, sparse high-frequency electrostatic micro-crackles.
+  - **Used in:** `@audio/src/scene/fn/FrameToAcoustics.cpp`, `@audio/src/dsp/type/NoiseOsc.hpp`.
+  - **Checked by:** `testWave3ExtremeStormsFlightAndPolar` in `@audio/test/AudioTests.cpp`.
+
 - **Reiss, J. D., Tez, H. E., & Selfridge, R. (2021).** "A Comparative Perceptual Evaluation of Thunder Synthesis Techniques." *150th Audio Engineering Society (AES) Convention*, May 2021, https://aes.org/publications/elibrary/elibrary-page/?id=21101; and **Blanco, F., La Rocca, P., Petta, C., & Riggi, F. (2009).** "Modelling digital thunder." *European Journal of Physics* 30(1), 139–145, doi:10.1088/0143-0807/30/1/014.
   - **Model:** Empirical finding that purely procedural thunder synthesis falls short of real thunder recordings perceptually, motivating DeRivean's hybrid architecture: real isolated CC0 thunder recordings modulated by physical propagation delay, distance low-pass filtering, pitch variation, and channel-length layering.
   - **Used in:** `@audio/src/scene/fn/FrameToAcoustics.cpp`, `@audio/src/service/AudioEngine.cpp`.
@@ -79,7 +89,7 @@ Part of [Credits](../credits.md). Records the acoustic models, real-time DSP alg
 
 ## Embedded natural field recordings (CC0 / Public Domain)
 
-All 42 embedded 48 kHz Ogg Opus clips under `@audio/assets/sfx/` originate from verified **CC0 / Public Domain** sources ([BigSoundBank](https://bigsoundbank.com/), [Freesound](https://freesound.org/) CC0, and [Wikimedia Commons](https://commons.wikimedia.org/) Public Domain) for commercial and non-commercial use, editing, and redistribution. Exact download URLs, raw master SHA-256 hashes, processing steps, and verified peak/RMS measurements are recorded in [`@audio/assets/manifest.json`](../../@audio/assets/manifest.json) and reproduced by [`@audio/tools/fetch_assets.py`](../../@audio/tools/fetch_assets.py).
+All 47 embedded 48 kHz Ogg Opus clips under `@audio/assets/sfx/` originate from verified **CC0 / Public Domain** sources ([BigSoundBank](https://bigsoundbank.com/), [Freesound](https://freesound.org/) CC0, and [Wikimedia Commons](https://commons.wikimedia.org/) Public Domain) for commercial and non-commercial use, editing, and redistribution. Exact download URLs, raw master SHA-256 hashes, processing steps, and verified peak/RMS measurements are recorded in [`@audio/assets/manifest.json`](../../@audio/assets/manifest.json) and reproduced by [`@audio/tools/fetch_assets.py`](../../@audio/tools/fetch_assets.py).
 
 | Embedded key | Source | Title | Author | Licence | Role |
 | --- | --- | --- | --- | --- | --- |
@@ -112,3 +122,6 @@ All 42 embedded 48 kHz Ogg Opus clips under `@audio/assets/sfx/` originate from 
 | `sfx/place_rock.opus` | BigSoundBank `s1022` | [Fall of Stone](https://bigsoundbank.com/fall-of-stone-s1022.html) | Joseph Sardin | CC0 | Real solid stone placement impact |
 | `sfx/collapse_rock_01.opus` | Freesound `512243` | [Rock Smash](https://freesound.org/people/NeoSpica/sounds/512243/) | NeoSpica | CC0-1.0 | Heavy rock fracture & structural collapse (variant 1) |
 | `sfx/collapse_rock_02.opus` | BigSoundBank `s1022` | [Fall of Stone](https://bigsoundbank.com/fall-of-stone-s1022.html) | Joseph Sardin | CC0 | Heavy falling rocks & debris collapse (variant 2) |
+| `sfx/storm_rumble.opus` | Freesound `17785` | [Earth-01.wav](https://freesound.org/people/Halion/sounds/17785/) | Halion | CC0-1.0 | Deep sub-bass tornado vortex & hurricane eyewall surround rumble |
+| `sfx/blizzard.opus` | Freesound `117136` | [Wind__Artic__Cold.wav](https://freesound.org/people/cobratronik/sounds/117136/) | cobratronik | CC0-1.0 | Arctic snowstorm & blowing spindrift blizzard wind |
+| `sfx/ice_crack_01..03.opus` | Freesound `737896` | [Ice - Lake fractures](https://freesound.org/people/Vrymaa/sounds/737896/) | Vrymaa | CC0-1.0 | 3 deep glacier / frozen-lake thermal ice fractures |

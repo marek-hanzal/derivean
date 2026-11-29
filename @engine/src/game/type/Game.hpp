@@ -184,8 +184,6 @@ struct Game {
     double weatherMapClock{-1e9};
     uint64_t cloudsEpoch{0};
     std::optional<CloudProjection> latestClouds;
-    double mesoRain{};
-    double mesoSnow{};
     double mesoCloudCover{};
     bool mesoValid{};
     double windX{};

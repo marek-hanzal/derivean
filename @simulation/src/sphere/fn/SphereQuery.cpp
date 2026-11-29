@@ -6,6 +6,7 @@
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -347,6 +348,12 @@ Vec3 findSphereSpawn(const SphereWorld& world) {
     return grid.centre[size_t(best)];
 }
 
+double sphereWaterSurface(const SphereTerrainColumn& column) {
+    const double ocean = column.oceanConnected && column.seaLevel > column.ground ? column.seaLevel : DryWaterLevel;
+    const double fresh = column.freshwaterLevel > column.ground ? column.freshwaterLevel : DryWaterLevel;
+    return std::max(ocean, fresh);
+}
+
 SphereSample sampleSphereSurface(const SphereWorld& world, Vec3 unitDir, int32_t* cellHint) {
     const Vec3 u = normalized(unitDir);
     const SphereTerrainColumn col = sampleSphereTerrain(world.planet, u, cellHint);
@@ -361,8 +368,8 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     const SphereTerrainColumn col = precomputedCol
         ? *precomputedCol
         : sampleSphereTerrain(world.planet, u, cellHint);
-    const double airBase = world.planet.surfaceWater > 0.0 ? world.planet.seaLevel : -4000.0;
-    const AirSample air = sampleSpectralAir(world.air, u, std::max(0.0, altitude - airBase));
+    const double airHeight = std::max(altitude, sphereWaterSurface(col));
+    const AirSample air = sampleSpectralAir(world.air, u, airHeight - weatherDatum(world.planet));
     // Topocentric Sun and Moon directions from ecefPos match sunCoverage() and moonAngularRadius() exactly (DREV-030).
     const Vec3 sunDir = normalized(world.sky.sun - ecefPos);
     const Vec3 moonDir = moonDirection(world.sky, ecefPos);

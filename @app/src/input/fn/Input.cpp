@@ -73,6 +73,7 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 case SDLK_6: in.globeView.lens = 5; break;
                 case SDLK_7: in.globeView.lens = 6; break;
                 case SDLK_T: in.globeView.showPlates = !in.globeView.showPlates; break;
+                case SDLK_R: in.globeView.showScale = !in.globeView.showScale; break;
                 case SDLK_G: in.globeView.showGrid = !in.globeView.showGrid; break;
                 case SDLK_F: in.globeView.unlit = !in.globeView.unlit; break;
                 case SDLK_C: in.globeCentreRequested = true; break;
@@ -149,8 +150,13 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 if (std::hypot(ev.motion.x - in.globeDragStartX, ev.motion.y - in.globeDragStartY) > 4.0f) {
                     in.globeDragged = true;
                 }
-                in.globeView.yaw -= ev.motion.xrel * 0.0055f;
-                in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * 0.0055f, -1.48f, 1.48f);
+                // Geodesic surface-locked drag speed scaled by altitude above globe & viewport height (gentle & precise).
+                const float radPerPx = (2.0f * std::max(0.08f, in.globeView.distance - 0.92f)
+                                        * derivean::render::GlobeRenderer::kTanHalfFov)
+                                     / float(std::max(lh, 1));
+                const float dragScale = radPerPx * 0.72f;
+                in.globeView.yaw -= ev.motion.xrel * dragScale;
+                in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * dragScale, -1.48f, 1.48f);
             }
         } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && !overInspector) {
             in.globeDragging = true;

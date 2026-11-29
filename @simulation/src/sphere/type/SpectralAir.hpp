@@ -50,7 +50,7 @@ struct WaterCycleLedger {
     double initialMassKg{};
     double uncondensedMassKg{};
     double oceanMassKg{};
-    double lakeMassKg{};        // reserved geological standing water
+    double lakeMassKg{};        // inland standing water after local weather transfers
     double vapourMassKg{};
     double snowpackMassKg{};
     double surfaceMassKg{};
@@ -67,8 +67,8 @@ struct SpectralAir {
     // Spectral vorticity ζ_lm (real and imaginary parts, size == basis.modes).
     std::vector<double> zetaRe, zetaIm;
     // Grid-space fields (size == nLat * nLon, j=0 northmost .. nLat-1 southmost, i=0 lon=0 .. 2π).
-    std::vector<double> orography;     // m above sea level (0 over ocean)
-    std::vector<double> landMask;      // 0 ocean, 1 land
+    std::vector<double> orography;     // m relative to the air model's vertical datum
+    std::vector<double> landMask;      // 1 minus marine surface fraction, including inland lakes
     std::vector<double> magma;         // 0..1 surface magma ocean / rift fraction
     std::vector<double> vorticity;     // 1/s
     std::vector<double> stream;        // m²/s
@@ -83,6 +83,9 @@ struct SpectralAir {
     std::vector<double> precipitation; // m/s (single authoritative flux incl. storm condensation)
     std::vector<double> cloudCover;    // 0..1
     std::vector<double> dust;          // kg/m³
+    std::vector<double> lakeCover;     // inland standing water share of each cell
+    std::vector<double> lakeWaterKg;   // water in the cell's standing lakes, including weather transfers
+    std::vector<double> lakeTargetKg;  // geological lake mass last projected into each cell
     WaterCycleLedger waterLedger;
     double condensedReferenceKg{};     // last geological condensation target, before weather transfers
 

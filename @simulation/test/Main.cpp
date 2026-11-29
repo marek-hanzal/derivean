@@ -13,6 +13,7 @@
 void testBuildGraph();
 void testSphereFirst();
 void testSphereHydrology();
+void testSphereWeather();
 void testMaterials();
 void testAeolian();
 void testClimate();
@@ -88,6 +89,7 @@ constexpr Test Tests[] = {
     {"testBuildGraph", testBuildGraph, "unit"},
     {"testSphereFirst", testSphereFirst, "unit"},
     {"testSphereHydrology", testSphereHydrology, "unit"},
+    {"testSphereWeather", testSphereWeather, "unit"},
     {"testMaterials", testMaterials, "unit"},
     {"testAeolian", testAeolian, "unit"},
     {"testClimate", testClimate, "weather"},

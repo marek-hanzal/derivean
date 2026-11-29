@@ -12,7 +12,7 @@
 namespace derivean::render {
 namespace {
 
-constexpr float kTanHalfFov = 0.46630766f; // ~50 deg orbital FOV
+constexpr float kTanHalfFov = GlobeRenderer::kTanHalfFov;
 
 struct alignas(16) GlobeVertexGpu {
     glm::vec4 posElev{};   // xyz = unitPos, w = elev (m)

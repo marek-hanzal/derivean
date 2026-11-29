@@ -38,6 +38,22 @@
         <div id="perf-body">Initializing...</div>
     </div>
 
+    <div id="globe-scale" class="hidden">
+        <div class="globe-scale-wrap">
+            <div id="globe-scale-bar">
+                <div class="globe-scale-seg"><div class="globe-scale-line"></div></div>
+                <div class="globe-scale-seg"><div class="globe-scale-line"></div></div>
+                <div class="globe-scale-seg"><div class="globe-scale-line"></div></div>
+            </div>
+            <div id="globe-scale-ticks" class="mono">
+                <span id="globe-tick-0">0</span>
+                <span id="globe-tick-1">500</span>
+                <span id="globe-tick-2">1000</span>
+                <span id="globe-tick-3">1,500 km</span>
+            </div>
+        </div>
+    </div>
+
     <div id="globe-panel" class="hidden">
         <div class="globe-card">
             <div class="globe-head">
@@ -64,6 +80,7 @@
             <div id="globe-lens-hint" class="label">Biomes, snowline &amp; ocean bathymetry</div>
             <div class="globe-toggle-row">
                 <button id="btn-globe-plates" class="chip">T Plates</button>
+                <button id="btn-globe-scale" class="chip active">R Scale</button>
                 <button id="btn-globe-grid" class="chip active">G Grid</button>
                 <button id="btn-globe-unlit" class="chip">F Unlit</button>
                 <button id="btn-globe-centre" class="chip">C Centre</button>
