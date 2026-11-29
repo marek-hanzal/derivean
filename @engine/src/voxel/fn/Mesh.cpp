@@ -151,8 +151,8 @@ bool evenAlongV(int32_t entry) { const int32_t shade = (std::abs(entry) >> 8) & 
 
 } // namespace
 
-template<bool HasCover>
-FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover) {
+template<bool HasCover, bool HasThermal>
+FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover, const ChunkThermal* thermal) {
     const Bounds box = inner.padded(1);
     const std::array<BitRows, 3> solid = solidRows(voxels, box);
     const Cell size = inner.size();
@@ -193,18 +193,41 @@ FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover) {
                         if ((up >> bit) & 1) {
                             Material material = point[-stepAt];
                             int32_t fraction = 0;
+                            uint8_t therm = 0;
+                            Cell local{};
+                            if constexpr (HasCover || HasThermal) {
+                                local[axis] = plane - 1;
+                                local[u] = i;
+                                local[v] = j;
+                            }
+                            if constexpr (HasThermal) {
+                                therm = thermalAt(*thermal, local);
+                            }
                             if constexpr (HasCover) {
-                                if (axis == 1 && materialInfo(material).matter != Matter::Liquid) {
-                                    const SurfaceCover deposit = coverAt(*cover, {j, plane - 1, i});
-                                    if (deposit.steps) {
+                                if (axis == 1 && material != Material::Water) {
+                                    const SurfaceCover deposit = coverAt(*cover, local);
+                                    if (deposit.steps && coverSupportedBy(material, deposit.material)) {
                                         material = deposit.material;
                                         fraction = int32_t(coverFace(0, deposit.steps)) << 8;
+                                        // Cover owns its own surface thermal code (cold snow/sand does not
+                                        // inherit the underlying warm voxel's blackbody glow).
+                                        therm = deposit.thermal;
                                     }
                                 }
                             }
-                            entry = int32_t(material) + (occlusion(rows, plane + 1, j + 1, i + 1) << 8) + fraction;
+                            entry = int32_t(material) + (occlusion(rows, plane + 1, j + 1, i + 1) << 8)
+                                  + fraction + (int32_t(therm & 63u) << 24);
                         } else {
-                            entry = -(int32_t(point[0]) + (occlusion(rows, plane, j + 1, i + 1) << 8));
+                            uint8_t therm = 0;
+                            if constexpr (HasThermal) {
+                                Cell local{};
+                                local[axis] = plane;
+                                local[u] = i;
+                                local[v] = j;
+                                therm = thermalAt(*thermal, local);
+                            }
+                            entry = -(int32_t(point[0]) + (occlusion(rows, plane, j + 1, i + 1) << 8)
+                                      + (int32_t(therm & 63u) << 24));
                         }
                         mask[size_t(j) * width + i] = entry;
                         any = true;
@@ -214,8 +237,9 @@ FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover) {
             if (!any) continue;
             mergeMask(mask, width, height, evenAlongU, evenAlongV, [&](int i, int j, int w, int h, int32_t entry) {
                 const int32_t face = std::abs(entry);
+                const int16_t matWord = int16_t((face & 0xff) | (((face >> 24) & 0x3f) << 8));
                 result.insert(result.end(), {int16_t(axis), int16_t(entry > 0 ? 1 : -1), int16_t(plane), int16_t(i), int16_t(j),
-                                             int16_t(w), int16_t(h), int16_t(face & 0xff), int16_t(face >> 8)});
+                                             int16_t(w), int16_t(h), matWord, int16_t((face >> 8) & 0xffff)});
             });
         }
     }
@@ -223,11 +247,17 @@ FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover) {
 }
 
 FaceMesh meshFaces(const Voxels& voxels, Bounds inner) {
-    return mesh<false>(voxels, inner, nullptr);
+    return mesh<false, false>(voxels, inner, nullptr, nullptr);
 }
 
-FaceMesh meshCoveredFaces(const Voxels& voxels, Bounds inner, const ChunkCover& cover) {
-    return mesh<true>(voxels, inner, &cover);
+FaceMesh meshCoveredFaces(const Voxels& voxels, Bounds inner, const ChunkCover& cover, const ChunkThermal* thermal) {
+    if (thermal && !thermal->empty()) return mesh<true, true>(voxels, inner, &cover, thermal);
+    return mesh<true, false>(voxels, inner, &cover, nullptr);
+}
+
+FaceMesh meshThermalFaces(const Voxels& voxels, Bounds inner, const ChunkThermal& thermal) {
+    if (thermal.empty()) return mesh<false, false>(voxels, inner, nullptr, nullptr);
+    return mesh<false, true>(voxels, inner, nullptr, &thermal);
 }
 
 // Boxes grow from the lowest untaken solid cell along x, then z, then y, as far as every cell they would take is

@@ -1,6 +1,6 @@
-// Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`) and
-// analytic Nyquist mip-filtering (`filterMeters = edge`). Emits greedy-merged tops and only exposed
-// side risers without allocating a dense 3D Voxels volume (~285 lines).
+// Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`),
+// analytic Nyquist mip-filtering (`filterMeters = edge`), and per-cube thermal encoding. Emits
+// greedy-merged tops and only exposed side risers without allocating a dense 3D Voxels volume (~340 lines).
 #include "horizon/type/CubeChunk.hpp"
 
 #include <algorithm>
@@ -25,12 +25,14 @@ struct CubeColumnSample {
     sim::Vec3 dir;
     int top{};
     bool wet{};
+    uint8_t thermal{};
 };
 
-void pushFace(FaceMesh& out, int axis, int sign, int plane, int lowU, int lowV, int sizeU, int sizeV, Material mat, uint8_t occ) {
+void pushFace(FaceMesh& out, int axis, int sign, int plane, int lowU, int lowV, int sizeU, int sizeV,
+              Material mat, uint8_t occ, uint8_t thermal = 0) {
     out.insert(out.end(), {
         int16_t(axis), int16_t(sign), int16_t(plane), int16_t(lowU), int16_t(lowV),
-        int16_t(sizeU), int16_t(sizeV), int16_t(mat), int16_t(occ)
+        int16_t(sizeU), int16_t(sizeV), packMaterialThermal(mat, thermal), int16_t(occ)
     });
 }
 
@@ -63,6 +65,8 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
     int32_t hint = -1;
     const int seaAbove = int(std::ceil(sea / yEdge));
 
+    const double bulkLavaK = std::clamp(planet.surfaceKelvin, 1320.0, 1780.0);
+
     for (int j = -Halo; j < CubeSide + Halo; ++j) {
         const double lz = originZ + (j + 0.5) * edge;
         for (int i = -Halo; i < CubeSide + Halo; ++i) {
@@ -74,6 +78,35 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             cell.top = int(std::floor(cell.col.ground / yEdge + 0.5));
             if (cell.col.oceanConnected) {
                 cell.top = cell.wet ? std::min(cell.top, seaAbove - 1) : std::max(cell.top, seaAbove);
+            }
+            if (sim::voxelIsMolten(cell.col.surface)) {
+                const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
+                cell.thermal = encodeThermal(convectiveLavaKelvin(
+                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.col.surface), edge, 1));
+            } else if (cell.col.primordialMeltFraction > 0.35
+                       && sim::voxelIsMolten(sim::sphereSolidAt(planet, cell.col, cell.dir, cell.col.ground - double(VoxelSize) * 1.5))) {
+                const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
+                cell.thermal = encodeThermal(thinCrustOverLavaKelvin(
+                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.col.surface), edge, 1));
+            } else if (cell.col.impactHeatK > 300.0) {
+                cell.thermal = encodeThermal(cell.col.temperatureK + cell.col.impactHeatK);
+            }
+        }
+    }
+
+    // Warm solid crust columns bordering molten magma so Hadean crust margins transition smoothly.
+    for (int j = 0; j < CubeSide; ++j) {
+        for (int i = 0; i < CubeSide; ++i) {
+            CubeColumnSample& cell = at(i, j);
+            if (cell.thermal != 0 || cell.wet) continue;
+            const bool touchesMolten = sim::voxelIsMolten(at(i - 1, j).col.surface)
+                                    || sim::voxelIsMolten(at(i + 1, j).col.surface)
+                                    || sim::voxelIsMolten(at(i, j - 1).col.surface)
+                                    || sim::voxelIsMolten(at(i, j + 1).col.surface);
+            if (touchesMolten) {
+                const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
+                cell.thermal = encodeThermal(thinCrustOverLavaKelvin(
+                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.col.surface), edge, 1));
             }
         }
     }
@@ -103,11 +136,13 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             const CubeColumnSample& cell = at(i, j);
             const int h = cell.top;
             const Material mat = cell.col.surface;
+            const uint8_t therm = cell.thermal;
             const uint8_t occ = topOcc[size_t(j) * CubeSide + size_t(i)];
             const auto same = [&](int ci, int cj) {
                 if (visited[size_t(cj) * CubeSide + size_t(ci)]) return false;
                 const CubeColumnSample& other = at(ci, cj);
-                return other.top == h && other.col.surface == mat && topOcc[size_t(cj) * CubeSide + size_t(ci)] == occ;
+                return other.top == h && other.col.surface == mat && other.thermal == therm
+                    && topOcc[size_t(cj) * CubeSide + size_t(ci)] == occ;
             };
             int sizeU = 1;
             if (evenU(occ)) {
@@ -129,7 +164,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                     visited[size_t(j + dj) * CubeSide + size_t(i + di)] = 1;
 
             const int slab = floorDiv(h - 1, CubeSide);
-            pushFace(slabs[slab], 1, 1, h - slab * CubeSide, j, i, sizeU, sizeV, mat, occ);
+            pushFace(slabs[slab], 1, 1, h - slab * CubeSide, j, i, sizeU, sizeV, mat, occ, therm);
         }
     }
 
@@ -149,6 +184,13 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                 const Material m = sim::sphereSolidAt(planet, cell.col, cell.dir, alt);
                 return m == Material::Air ? Material::Limestone : m;
             };
+            const auto thermAt = [&](int y, Material m) -> uint8_t {
+                if (y == cell.top - 1) return cell.thermal;
+                if (!sim::voxelIsMolten(m)) return 0;
+                const double alt = (double(y) + 0.5) * yEdge;
+                const sim::Vec3 ecef = cell.dir * (anchor.radius + alt);
+                return encodeThermal(convectiveLavaKelvin(ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(m), edge, 2));
+            };
             const auto emitWall = [&](int axis, int sign, int plane, int fixedCoord, int yStart, int yEnd) {
                 if (yStart >= yEnd) return;
                 const int sMin = floorDiv(yStart, CubeSide);
@@ -161,9 +203,10 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                     int y = lo;
                     while (y < hi) {
                         const Material m = matAt(y);
+                        const uint8_t therm = thermAt(y, m);
                         int yRun = y + 1;
-                        if (covered) yRun = hi;
-                        else while (yRun < hi && matAt(yRun) == m) ++yRun;
+                        if (covered && therm == 0 && (hi < cell.top || cell.thermal == 0)) yRun = hi;
+                        else while (yRun < hi && matAt(yRun) == m && thermAt(yRun, m) == therm) ++yRun;
                         const int localLo = y - slabBase;
                         const int spanY = yRun - y;
                         // Subtle bottom crease AO where a riser meets the step floor at yStart.
@@ -171,11 +214,11 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                         if (axis == 0) {
                             // X face: U = y, V = z; lowU corners are bits 0..1 and 4..5.
                             const uint8_t occ = (touchesFloor && spanY == 1) ? 0x11 : 0;
-                            pushFace(mesh, 0, sign, plane, localLo, fixedCoord, spanY, 1, m, occ);
+                            pushFace(mesh, 0, sign, plane, localLo, fixedCoord, spanY, 1, m, occ, therm);
                         } else {
                             // Z face: U = x, V = y; lowV corners are bits 0..1 and 2..3.
                             const uint8_t occ = (touchesFloor && spanY == 1) ? 0x05 : 0;
-                            pushFace(mesh, 2, sign, plane, fixedCoord, localLo, 1, spanY, m, occ);
+                            pushFace(mesh, 2, sign, plane, fixedCoord, localLo, 1, spanY, m, occ, therm);
                         }
                         y = yRun;
                     }

@@ -137,10 +137,128 @@ void promotionKeepsAliasedOrigin() {
            "Changing back to separate projected columns restores the unconsumed original ash cover");
 }
 
+void thermalCoverAndViscousLava() {
+    // 1. Per-voxel thermal encoding round-trips and packs cleanly into mesh material bits 8..13.
+    const uint8_t hotCode = encodeThermal(1480.0);
+    const uint8_t coolCode = encodeThermal(920.0);
+    expect(hotCode > coolCode && coolCode > 0 && std::abs(decodeThermal(hotCode) - 1480.0) <= 12.0,
+           "Per-voxel thermal code quantizes [500..1802 K] monotonically within ~10.5 K");
+    expect(encodeThermal(300.0) == 0 && decodeThermal(0) == 0.0,
+           "Ambient temperatures below 500 K encode as 0 (unheated)");
+
+    VoxelWorld world;
+    const Material moltenBasalt = sim::moltenMaterial(Material::Basalt);
+    const Cell a{4, 4, 4}, b{5, 4, 4};
+    setVoxel(world, a, Material::Basalt);
+    setVoxel(world, b, Material::Basalt);
+    setCover(world.cover, a, {moltenBasalt, 10, hotCode});
+    setThermal(world.thermal, b, coolCode);
+
+    const FaceMesh faces = meshTerrainChunk(world, chunkOf(a));
+    bool foundHotTop = false, foundHotLip = false, foundCoolVoxel = false;
+    for (size_t i = 0; i < faces.size(); i += FaceWords) {
+        const uint16_t matWord = uint16_t(faces[i + 7]);
+        const Material mat = Material(matWord & 0xffu);
+        const uint8_t therm = uint8_t((matWord >> 8) & 0x3fu);
+        const uint16_t cov = uint16_t(faces[i + 8]) & 0xff00u;
+        if (faces[i] == 1 && mat == moltenBasalt && therm == hotCode && cov == coverFace(0, 10)) foundHotTop = true;
+        if (faces[i] == 0 && mat == moltenBasalt && therm == hotCode && cov == coverFace(0, 10)) foundHotLip = true;
+        if (faces[i] == 1 && mat == Material::Basalt && therm == coolCode && cov == 0) foundCoolVoxel = true;
+    }
+    expect(foundHotTop && foundHotLip && foundCoolVoxel,
+           "Mesher packs 6-bit per-voxel thermal codes onto molten 1/16 cover tops, exposed lips, and cooling voxels");
+
+    // Cold cover (e.g. Snow) over a warm voxel does not inherit the underlying voxel's blackbody glow;
+    // quenched solid Basalt crust over molten Basalt stays visible via coverSupportedBy.
+    const Cell c{6, 4, 4}, d{7, 4, 4};
+    setVoxel(world, c, Material::Basalt);
+    setThermal(world.thermal, c, hotCode);
+    setCover(world.cover, c, {Material::Snow, 4, 0});
+    setVoxel(world, d, moltenBasalt);
+    setCover(world.cover, d, {Material::Basalt, 6, coolCode});
+    const FaceMesh mixedFaces = meshTerrainChunk(world, chunkOf(c));
+    bool snowInheritedHeat = false, foundQuenchedCrustOnMolten = false;
+    for (size_t i = 0; i < mixedFaces.size(); i += FaceWords) {
+        const uint16_t matWord = uint16_t(mixedFaces[i + 7]);
+        const Material mat = Material(matWord & 0xffu);
+        const uint8_t therm = uint8_t((matWord >> 8) & 0x3fu);
+        const uint16_t cov = uint16_t(mixedFaces[i + 8]) & 0xff00u;
+        if (mat == Material::Snow && therm != 0) snowInheritedHeat = true;
+        if (mixedFaces[i] == 1 && mat == Material::Basalt && therm == coolCode && cov == coverFace(0, 6))
+            foundQuenchedCrustOnMolten = true;
+    }
+    expect(!snowInheritedHeat && foundQuenchedCrustOnMolten,
+           "Cold cover keeps ambient thermal=0 over warm rock while quenched solid crust remains visible on molten rock");
+
+    // 2. Cellular 1/16 viscous lava slumps downslope conservatively and quenches to solid basalt below solidus.
+    Game game;
+    const Cell base = cellAt(game.physics.feet()) + Cell{2, -1, 0};
+    const Cell lower = base + Cell{1, 0, 0};
+    const Cell key = chunkOf(base);
+    loadChunk(game.world, ChunkVoxels{key, {}, 0, 0});
+    if (chunkOf(lower) != key) loadChunk(game.world, ChunkVoxels{chunkOf(lower), {}, 0, 0});
+    if (chunkOf(base + Cell{0, 1, 0}) != key) loadChunk(game.world, ChunkVoxels{chunkOf(base + Cell{0, 1, 0}), {}, 0, 0});
+    if (chunkOf(lower + Cell{0, 1, 0}) != key) loadChunk(game.world, ChunkVoxels{chunkOf(lower + Cell{0, 1, 0}), {}, 0, 0});
+    setVoxel(game.world, base, Material::Granite);
+    setVoxel(game.world, lower, Material::Granite);
+    setCover(game.world.cover, base, {moltenBasalt, 10, encodeThermal(1480.0)});
+    wakeLavaCell(game.viscousLava, base);
+
+    stepViscousLava(game, 0.25, 290.0);
+    const SurfaceCover afterBase = coverAt(game.world.cover, base);
+    const SurfaceCover afterLower = coverAt(game.world.cover, lower);
+    expect(afterLower.steps > 0 && (int(afterBase.steps) + int(afterLower.steps)) == 10,
+           "Hot 1/16 molten lava slumps onto adjacent lower support while strictly conserving volume");
+
+    // Cool below solidus -> solidifies into solid basalt, then continues cooling to thermal=0 and sleeps.
+    setCover(game.world.cover, base, {moltenBasalt, 4, encodeThermal(1160.0)});
+    wakeLavaCell(game.viscousLava, base);
+    stepViscousLava(game, 0.25, 290.0);
+    const SurfaceCover quenched = coverAt(game.world.cover, base);
+    expect(quenched.steps == 4 && quenched.material == Material::Basalt && quenched.thermal > 0,
+           "Molten 1/16 lava quenches below solidus into solid basalt while retaining residual thermal glow");
+
+    for (int step = 0; step < 300 && coverAt(game.world.cover, base).thermal > 0; ++step) {
+        stepViscousLava(game, 0.125, 290.0);
+    }
+    stepViscousLava(game, 0.125, 290.0);
+    expect(coverAt(game.world.cover, base).thermal == 0 && !game.viscousLava.awake.contains(base),
+           "Quenched solid lava cover continues cooling to ambient thermal=0 and retires from the awake ring");
+}
+
+void lightSixteenthGrainSettling() {
+    VoxelWorld world;
+    WaterState water;
+    SandState sand;
+    const Cell floor{6, 2, 6};
+    setVoxel(world, floor, Material::Granite);
+    launchSandGrain(sand, cellCenter(floor + Cell{0, 1, 0}), {0.0, -0.5, 0.0}, Material::Snow, 3);
+    std::vector<Cell> landed;
+    for (int i = 0; i < 30 && !sand.grains.empty(); ++i) {
+        stepSand(sand, world, water, 1.0 / 60.0, landed);
+    }
+    expect(sand.grains.empty() && materialAt(world, floor + Cell{0, 1, 0}) == Material::Air
+               && coverAt(world.cover, floor).material == Material::Snow
+               && coverAt(world.cover, floor).steps == 3
+               && !sand.dirtyCoverChunks.empty(),
+           "A 3/16 snow grain settles into 3/16 SurfaceCover without popping a full 12.5 cm voxel");
+
+    // Mixed-material 1/16 grain landing on existing 3/16 Snow conserves volume (5/16 total, no 16x amplification).
+    launchSandGrain(sand, cellCenter(floor + Cell{0, 1, 0}), {0.0, -0.5, 0.0}, Material::Sand, 2);
+    for (int i = 0; i < 30 && !sand.grains.empty(); ++i) {
+        stepSand(sand, world, water, 1.0 / 60.0, landed);
+    }
+    expect(sand.grains.empty() && materialAt(world, floor + Cell{0, 1, 0}) == Material::Air
+               && coverAt(world.cover, floor).steps == 5 && coverAt(world.cover, floor).material == Material::Sand,
+           "A 2/16 sand grain landing on 3/16 snow conserves mass into 5/16 cover without spawning a full voxel");
+}
+
 } // namespace
 
 void testCover() {
     coverFacesFollowSurface();
     coverPromotesAndSurvivesStreaming();
     promotionKeepsAliasedOrigin();
+    thermalCoverAndViscousLava();
+    lightSixteenthGrainSettling();
 }

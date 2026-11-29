@@ -42,12 +42,15 @@ void packEngineFaces(const derivean::FaceMesh& src, int level, std::array<int32_
         const int32_t lowV = int32_t(src[at + 4]) + homeCubes[(axis + 2) % 3];
         const uint32_t sizeU = uint32_t(std::max<int16_t>(0, src[at + 5]));
         const uint32_t sizeV = uint32_t(std::max<int16_t>(0, src[at + 6]));
-        const uint32_t mat = uint32_t(src[at + 7]) & 255u;
+        const uint32_t matAndThermal = uint16_t(src[at + 7]);
+        const uint32_t mat = matAndThermal & 255u;
+        const uint32_t thermal = (matAndThermal >> 8) & 63u;
         const uint32_t shadeAndCover = uint16_t(src[at + 8]);
         const uint32_t occ = shadeAndCover & 255u;
         PackedFace face = makeFace(axis, neg, plane, lowU, lowV, sizeU, sizeV, mat, occ, level, rise);
         face.w3 |= (uint32_t(openOcean) << 16) | (uint32_t(saline || openOcean) << 17); // CubeFace.slang
         face.w3 |= (shadeAndCover >> 8) << 18;
+        face.w3 |= thermal << 26;
         out.push_back(face);
     }
 }
@@ -221,7 +224,13 @@ void CubeLevelBatch::updateLodSeams(const std::optional<CubeCut>& worldInnerCut,
                 const int32_t sizeU = int32_t((f.w1 >> 16) & 0xFFFFu);
                 const int32_t sizeV = int32_t(f.w2 & 0xFFFFu);
                 const uint32_t mat = (f.w2 >> 16) & 255u;
+                const uint32_t thermalBits = f.w3 & (63u << 26);
                 if (sizeU <= 0 || sizeV <= 0) continue;
+                const auto pushSeam = [&](int axisS, bool negS, int32_t pS, int32_t uS, int32_t vS, uint32_t suS, uint32_t svS) {
+                    PackedFace seam = makeFace(axisS, negS, pS, uS, vS, suS, svS, mat, 0, level_, 0, true);
+                    seam.w3 |= thermalBits;
+                    out.push_back(seam);
+                };
                 const int32_t z1 = z0 + sizeU;
                 const int32_t x1 = x0 + sizeV;
 
@@ -229,22 +238,22 @@ void CubeLevelBatch::updateLodSeams(const std::optional<CubeCut>& worldInnerCut,
                 const int32_t zHi = std::min(z1, cut.z1);
                 if (zHi > zLo) {
                     if (outwardSkirt) {
-                        if (x0 <= cut.x0 && x1 > cut.x0) out.push_back(makeFace(0, true, cut.x0, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
-                        if (x0 < cut.x1 && x1 >= cut.x1) out.push_back(makeFace(0, false, cut.x1, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
+                        if (x0 <= cut.x0 && x1 > cut.x0) pushSeam(0, true, cut.x0, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo));
+                        if (x0 < cut.x1 && x1 >= cut.x1) pushSeam(0, false, cut.x1, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo));
                     } else {
-                        if (x0 < cut.x0 && x1 >= cut.x0) out.push_back(makeFace(0, false, cut.x0, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
-                        if (x0 <= cut.x1 && x1 > cut.x1) out.push_back(makeFace(0, true, cut.x1, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
+                        if (x0 < cut.x0 && x1 >= cut.x0) pushSeam(0, false, cut.x0, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo));
+                        if (x0 <= cut.x1 && x1 > cut.x1) pushSeam(0, true, cut.x1, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo));
                     }
                 }
                 const int32_t xLo = std::max(x0, cut.x0);
                 const int32_t xHi = std::min(x1, cut.x1);
                 if (xHi > xLo) {
                     if (outwardSkirt) {
-                        if (z0 <= cut.z0 && z1 > cut.z0) out.push_back(makeFace(2, true, cut.z0, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
-                        if (z0 < cut.z1 && z1 >= cut.z1) out.push_back(makeFace(2, false, cut.z1, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
+                        if (z0 <= cut.z0 && z1 > cut.z0) pushSeam(2, true, cut.z0, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth));
+                        if (z0 < cut.z1 && z1 >= cut.z1) pushSeam(2, false, cut.z1, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth));
                     } else {
-                        if (z0 < cut.z0 && z1 >= cut.z0) out.push_back(makeFace(2, false, cut.z0, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
-                        if (z0 <= cut.z1 && z1 > cut.z1) out.push_back(makeFace(2, true, cut.z1, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
+                        if (z0 < cut.z0 && z1 >= cut.z0) pushSeam(2, false, cut.z0, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth));
+                        if (z0 <= cut.z1 && z1 > cut.z1) pushSeam(2, true, cut.z1, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth));
                     }
                 }
             }

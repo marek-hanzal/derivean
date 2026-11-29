@@ -143,8 +143,14 @@ void setVoxel(VoxelWorld& world, Cell point, Material material) {
     if (before == material) return;
     if (!world.cover.empty()) {
         const Matter phase = materialInfo(material).matter;
-        if (phase == Matter::Gas || phase == Matter::Liquid) setCover(world.cover, point, {});
+        if (const SurfaceCover existing = coverAt(world.cover, point);
+            existing.steps && !coverSupportedBy(material, existing.material)) {
+            setCover(world.cover, point, {});
+        }
         if (phase != Matter::Gas) setCover(world.cover, point - Cell{0, 1, 0}, {});
+    }
+    if (!world.thermal.empty() && (material == Material::Air || material == Material::Water)) {
+        setThermal(world.thermal, point, 0);
     }
     if (world.streamed) world.streamed->journal.push_back({point, before, material});
     if (before == Material::Air) {
@@ -234,6 +240,7 @@ bool replaceChunk(VoxelWorld& world, ChunkVoxels&& chunk) {
         });
         if (same) return false;
     }
+    world.thermal.erase(key);
     if (old != world.chunks.end()) erase(world, key);
     loadChunk(world, std::move(chunk));
     return true;
@@ -241,6 +248,7 @@ bool replaceChunk(VoxelWorld& world, ChunkVoxels&& chunk) {
 
 void unloadChunk(VoxelWorld& world, Cell chunk) {
     world.streamed->loaded.erase(chunk);
+    world.thermal.erase(chunk);
     erase(world, chunk);
 }
 

@@ -14,7 +14,7 @@ namespace {
 
 bool hasMaterial(const FaceMesh& faces, Material material) {
     for (size_t i = 7; i < faces.size(); i += FaceWords)
-        if (faces[i] == int16_t(material)) return true;
+        if (unpackFaceMaterial(faces[i]) == material) return true;
     return false;
 }
 
@@ -54,7 +54,7 @@ void moltenRockKeepsItsLithology() {
         const auto horizon = buildCubes(primordial, sim::anchorAt(dir), {FinestCubes, 0, 0});
         for (const CubeChunk& chunk : horizon.chunks) {
             for (size_t i = 0; i < chunk.faces.size(); i += FaceWords) {
-                if (chunk.faces[i] == 1 && chunk.faces[i + 1] > 0 && chunk.faces[i + 7] == int16_t(surface))
+                if (chunk.faces[i] == 1 && chunk.faces[i + 1] > 0 && unpackFaceMaterial(chunk.faces[i + 7]) == surface)
                     visible = surface != Material::Magma;
             }
         }

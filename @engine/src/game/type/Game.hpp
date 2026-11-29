@@ -7,7 +7,9 @@
 #include "game/type/GroundFlows.hpp"
 #include "game/type/GameVolcano.hpp"
 #include "game/type/TerrainCover.hpp"
+#include "granular/type/LooseCover.hpp"
 #include "granular/type/Sand.hpp"
+#include "granular/type/ViscousLava.hpp"
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
 #include "structure/type/Collapse.hpp"
@@ -76,6 +78,7 @@ struct StashedSandGrain {
     sim::Vec3 ecefPos;
     sim::Vec3 ecefVel;
     Material material{Material::Sand};
+    uint8_t sixteenths{CoverSteps};
 };
 
 struct StashedDebris {
@@ -165,6 +168,8 @@ struct Game {
     VoxelWorld world;
     WaterState water;
     SandState sand;
+    ViscousLavaState viscousLava;
+    LooseCoverState looseCover;
     JoltRuntime physics;
     std::unordered_map<Cell, JPH::BodyID, CellHash> terrain;
     std::vector<Cell> colliderCenters;

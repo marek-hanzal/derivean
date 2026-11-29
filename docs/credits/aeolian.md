@@ -16,7 +16,7 @@ Lettau, K., Lettau, H. (1978). Experimental and micrometeorological field studie
 ### Bagnold 1941: threshold of grain motion by wind
 Bagnold, R. A. (1941). *The Physics of Blown Sand and Desert Dunes*. Methuen, London. (unverified: publisher; reprinted by Springer 1971, doi:10.1007/978-94-009-5682-7)
 - **Model:** the friction velocity at which dry grains of a given size start to hop.
-- **Used in:** `@simulation/src/aeolian/fn/Regime.hpp:9` (cited by name only).
+- **Used in:** `@simulation/src/aeolian/fn/Regime.hpp:9` (cited by name only); `@engine/src/granular/fn/LooseCover.cpp`.
 
 ### Ku et al. 1998 and Lowenstein et al. 1999: deposition in a sinking closed basin
 Ku, T.-L., Luo, S., Lowenstein, T. K., et al. (1998). U-series chronology of lacustrine deposits in Death Valley, California. *Quaternary Research* 50(3), 261–275. doi:10.1006/qres.1998.1995

@@ -177,12 +177,26 @@ void advanceTerrainGrains(Game& game, Frame& frame, double dt, double lowestMovi
     if (firstRemoval < game.landed.size()) resolveTerrainRemovals(game, frame, game.landed, firstRemoval);
     else markTerrainChanged(game, game.landed);
     game.landed.clear();
+    if (!game.sand.dirtyCoverChunks.empty()) {
+        for (const Cell ck : game.sand.dirtyCoverChunks) {
+            if (!game.dirtyTerrain.contains(ck) && game.world.chunks.contains(ck)) {
+                game.view.queue.push_back(ck);
+            }
+        }
+        game.sand.dirtyCoverChunks.clear();
+    }
 }
 
 void editTerrain(Game& game, Frame& frame, const RayHit& hit, const Command& command) {
     if (!hit.terrain) return;
-    if (command.dig) dig(game, frame, hit.voxel, std::clamp(command.radius, 1, MaxBrushRadius), command.shape);
-    else if (command.place && hit.face != Cell{}) place(game, frame, hit.voxel + hit.face);
+    if (command.dig) {
+        const int r = std::clamp(command.radius, 1, MaxBrushRadius);
+        dig(game, frame, hit.voxel, r, command.shape);
+        wakeLavaAround(game, hit.voxel, r + 2);
+    } else if (command.place && hit.face != Cell{}) {
+        place(game, frame, hit.voxel + hit.face);
+        wakeLavaAround(game, hit.voxel + hit.face, 2);
+    }
 }
 
 } // namespace derivean

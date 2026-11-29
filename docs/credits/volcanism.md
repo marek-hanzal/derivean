@@ -29,7 +29,7 @@ Keszthelyi, L., Harris, A. J. L., Dehn, J. (2003). Observations of the effect of
 Oddsson, B., Gudmundsson, M. T., Sonder, I., Zimanowski, B., Schmid, A. (2016). Experimental studies of heat transfer at the dynamic magma ice/water interface: Application to subglacially emplaced lava. *Journal of Geophysical Research: Solid Earth* 121, 2301–2311. doi:10.1002/2016JB012865
 
 - **Model:** outer nodes cool through radiation, wind, rain and contact, while the core supplies energy by conduction. The state includes sensible heat and latent heat through crystallization. The basal boundary exchanges energy with rock, water, or a finite local ice layer, whose loss uses the enthalpy of warming and melting it. Intact crust over primordial melt uses the same √t Stefan front and the 0.7 mm²/s diffusivity and 0.421 parameter from the thermal imagery model.
-- **Used in:** `@simulation/src/sphere/fn/MeltHeat.cpp`, `MagmaComposition.cpp` and the live lava solver.
+- **Used in:** `@simulation/src/sphere/fn/MeltHeat.cpp`, `MagmaComposition.cpp`, `@engine/src/granular/fn/ViscousLava.cpp` and the live lava solver.
 - **Approximations:** three vertical temperatures replace distributed heat transport. Wind and liquid boundary coefficients and core properties are effective model parameters. The primordial lid uses a convective exposure-time estimate while the geological clock owns bulk cooling.
 
 ### Johnson and Aster 2005, Sciotto et al. 2011, and Lopez et al. 2013
@@ -47,7 +47,7 @@ Lopez, T., Fee, D., Prata, F., Dehn, J. (2013). Characterization and interpretat
 ### Hulme 1974: lava as a Bingham body
 Hulme, G. (1974). The interpretation of lava flow morphology. *Geophysical Journal of the Royal Astronomical Society* 39(2), 361–383. doi:10.1111/j.1365-246X.1974.tb05460.x
 - **Model:** a flow stops where its depth no longer exceeds yield / (ρ g sin α) on a slope (his eq. 14) and spreads on level ground until h² = yield · w (eq. 12); yield strengths of stopped flows from his table 3; the test reads his tables 2 and 3.
-- **Used in:** `@simulation/src/volcanic/fn/Volcanic.hpp:42`, `:44`, `:45`; `@simulation/src/volcanic/constant/Rheology.hpp:23`; `docs/handoff/volcanic.md:33`.
+- **Used in:** `@simulation/src/volcanic/fn/Volcanic.hpp:42`, `:44`, `:45`; `@simulation/src/volcanic/constant/Rheology.hpp:23`; `@engine/src/granular/fn/ViscousLava.cpp`; `docs/handoff/volcanic.md:33`.
 - **Checked by:** `@simulation/test/VolcanicPile.cpp:126` against the flows he measured (Mauna Loa 1942, Etna 1966, Hekla 1947, Parícutin 1945).
 - **Approximations:** his density 2000 kg/m³ is kept for the yield values (`Rheology.hpp:23`).
 

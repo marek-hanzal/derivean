@@ -13,6 +13,17 @@ namespace {
 constexpr float GrainSize = VoxelSize;
 
 constexpr Cell Down{0, -1, 0};
+constexpr Cell Up{0, 1, 0};
+
+void dirtyCoverWithBorder(std::vector<Cell>& dirty, Cell cell) {
+    const Cell ck = chunkOf(cell);
+    dirty.push_back(ck);
+    const Cell local = cell - ck * ChunkSide;
+    if (local.x == 0) dirty.push_back(ck - Cell{1, 0, 0});
+    if (local.x == ChunkSide - 1) dirty.push_back(ck + Cell{1, 0, 0});
+    if (local.z == 0) dirty.push_back(ck - Cell{0, 0, 1});
+    if (local.z == ChunkSide - 1) dirty.push_back(ck + Cell{0, 0, 1});
+}
 
 bool hasBearing(const VoxelWorld& world, Cell site) {
     const Cell below = site + Down;
@@ -72,8 +83,8 @@ void scatterSand(SandState& sand, std::span<const Cell> cells, Material material
     for (Cell point : cells) sand.grains.push_back({cellCenter(point), {}, material});
 }
 
-void launchSandGrain(SandState& sand, Position position, Position velocity, Material material) {
-    sand.grains.push_back({position, velocity, material});
+void launchSandGrain(SandState& sand, Position position, Position velocity, Material material, uint8_t sixteenths) {
+    sand.grains.push_back({position, velocity, material, std::clamp<uint8_t>(sixteenths, 1, CoverSteps)});
 }
 
 size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt, std::vector<Cell>& landed,
@@ -125,6 +136,36 @@ size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt
                     && probeTerrain(world, vertical, GrainSize * 0.5) == Contact::Solid;
                 if (floorContact && materialAt(world, site) == Material::Air &&
                     (!physics || !physics->overlapsMovingVoxel(site)) && displaceWater(water, world, site)) {
+                    if (grain.sixteenths < CoverSteps) {
+                        const Cell support = site + Down;
+                        const Material supportMat = materialAt(world, support);
+                        if (!coverSupportedBy(supportMat, grain.material)) {
+                            slide(grain, world, lastFree, sample);
+                            return false;
+                        }
+                        const SurfaceCover prev = coverAt(world.cover, support);
+                        const int total = int(prev.steps) + int(grain.sixteenths);
+                        if (total >= CoverSteps) {
+                            const Material promotedMat = (!prev.steps || int(grain.sixteenths) >= int(prev.steps))
+                                ? grain.material : prev.material;
+                            setCover(world.cover, support, {});
+                            setVoxel(world, site, promotedMat);
+                            const int rem = total - CoverSteps;
+                            const Cell aboveSite = site + Up;
+                            if (rem > 0 && known(world, chunkOf(aboveSite))
+                                && materialAt(world, aboveSite) == Material::Air && waterAt(water, aboveSite) == 0) {
+                                setCover(world.cover, site, {grain.material, uint8_t(rem), 0});
+                            }
+                            landed.push_back(site);
+                            dirtyCoverWithBorder(sand.dirtyCoverChunks, support);
+                            dirtyCoverWithBorder(sand.dirtyCoverChunks, site);
+                        } else {
+                            setCover(world.cover, support, {grain.material, uint8_t(total), 0});
+                            dirtyCoverWithBorder(sand.dirtyCoverChunks, support);
+                        }
+                        ++sand.deposited;
+                        return true;
+                    }
                     setVoxel(world, site, grain.material);
                     landed.push_back(site);
                     ++sand.deposited;
@@ -150,8 +191,11 @@ size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt
 void projectSand(ParticleProjection& output, const SandState& sand, Bounds visible, Position origin) {
     for (const auto& grain : sand.grains) {
         if (!visible.contains(cellAt(grain.position))) continue;
+        const float size = grain.sixteenths < CoverSteps
+            ? GrainSize * (0.28f + 0.45f * float(grain.sixteenths) / float(CoverSteps))
+            : GrainSize;
         appendParticle(output, float(grain.position[0] - origin[0]), float(grain.position[1] - origin[1]),
-                       float(grain.position[2] - origin[2]), GrainSize, ParticleKind::Sand);
+                       float(grain.position[2] - origin[2]), size, ParticleKind::Sand);
     }
 }
 

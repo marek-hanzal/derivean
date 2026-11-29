@@ -9,16 +9,19 @@ struct SandGrain {
     Position position;
     Position velocity;
     Material material{Material::Sand};   // what it settles back into
+    uint8_t sixteenths{CoverSteps};      // 16 = full voxel; 1..15 = light 1/16 height-step parcel
 };
 
 struct SandState {
     std::vector<SandGrain> grains;
-    uint64_t deposited{}, escaped{}; // deposition events (a grain can settle again), and grains lost to the floor
+    std::vector<Cell> dirtyCoverChunks;  // chunks whose 1/16 SurfaceCover changed when light grains settled
+    uint64_t deposited{}, escaped{};     // deposition events (a grain can settle again), and grains lost to the floor
 };
 
 void releaseSand(SandState& sand, VoxelWorld& world, std::vector<Cell>& changed);
 void scatterSand(SandState& sand, std::span<const Cell> cells, Material material = Material::Sand);
-void launchSandGrain(SandState& sand, Position position, Position velocity, Material material = Material::Sand);
+void launchSandGrain(SandState& sand, Position position, Position velocity,
+                     Material material = Material::Sand, uint8_t sixteenths = CoverSteps);
 // The appended removals start at the returned index, after this step’s deposits.
 // Optional horizontal `wind` (m/s ENU) exerts aerodynamic drag on airborne grains (impact ejecta & blown dust).
 size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt, std::vector<Cell>& landed,

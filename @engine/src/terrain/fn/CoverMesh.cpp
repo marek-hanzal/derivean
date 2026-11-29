@@ -11,8 +11,10 @@ inline uint8_t lipBase(const TerrainCover& cover, const ChunkCover& chunk, const
     const Cell beside = surface + side;
     if (voxels[beside + Up] != Material::Air) return CoverSteps;
     const Material support = voxels[beside];
-    if (support == Material::Air || materialInfo(support).matter == Matter::Liquid) return 0;
-    return (area.contains(beside) ? coverAt(chunk, beside - area.min) : coverAt(cover, beside)).steps;
+    if (support == Material::Air || support == Material::Water) return 0;
+    const SurfaceCover neighbor = area.contains(beside) ? coverAt(chunk, beside - area.min) : coverAt(cover, beside);
+    if (!neighbor.steps || !coverSupportedBy(support, neighbor.material)) return 0;
+    return neighbor.steps;
 }
 
 void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& chunk,
@@ -20,15 +22,17 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
     // Fallout maps commonly fill a whole chunk at the same dose. Join those edge faces into strips.
     const SurfaceCover first = chunk.begin()->second;
     const bool uniform = chunk.size() >= ChunkSide && std::all_of(chunk.begin(), chunk.end(), [&](const auto& entry) {
-        return entry.second.steps == first.steps && entry.second.material == first.material;
+        return entry.second.steps == first.steps && entry.second.material == first.material
+            && entry.second.thermal == first.thermal;
     });
     for (const auto& [index, deposit] : chunk) {
         const Cell local = coverOffset(index);
         const Cell surface = area.min + local;
         const Cell above = surface + Up;
         const Material support = voxels[surface];
-        if (support == Material::Air || materialInfo(support).matter == Matter::Liquid || voxels[above] != Material::Air)
+        if (!coverSupportedBy(support, deposit.material) || voxels[above] != Material::Air)
             continue;
+        const uint8_t therm = deposit.thermal;
         for (const Cell side : Sides) {
             const uint8_t bottom = lipBase(cover, chunk, voxels, area, surface, side);
             if (deposit.steps <= bottom) continue;
@@ -38,8 +42,11 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
             if (uniform) {
                 const Cell along = axis == 0 ? Cell{0, 0, 1} : Cell{1, 0, 0};
                 const auto continues = [&](Cell next) {
-                    return area.contains(next) && coverAt(chunk, next - area.min).steps &&
-                           voxels[next] != Material::Air && materialInfo(voxels[next]).matter != Matter::Liquid &&
+                    if (!area.contains(next)) return false;
+                    const Cell nextLocal = next - area.min;
+                    const SurfaceCover nextCover = coverAt(chunk, nextLocal);
+                    return nextCover.steps && nextCover.thermal == therm &&
+                           coverSupportedBy(voxels[next], nextCover.material) &&
                            voxels[next + Up] == Material::Air && lipBase(cover, chunk, voxels, area, next, side) == bottom;
                 };
                 if (continues(surface - along)) continue;
@@ -49,7 +56,7 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
             faces.insert(faces.end(), {int16_t(axis), int16_t(sign), int16_t(air[axis] + (sign > 0)),
                                       int16_t(air[(axis + 1) % 3]), int16_t(air[(axis + 2) % 3]),
                                       int16_t(axis == 0 ? 1 : length), int16_t(axis == 0 ? length : 1),
-                                      int16_t(deposit.material), int16_t(coverFace(bottom, deposit.steps))});
+                                      packMaterialThermal(deposit.material, therm), int16_t(coverFace(bottom, deposit.steps))});
         }
     }
 }
@@ -60,8 +67,12 @@ FaceMesh meshTerrainChunk(const VoxelWorld& world, Cell key) {
     const Bounds area = chunkBounds(key);
     const Voxels voxels = sampleWorld(world, area.padded(1));
     const auto cover = world.cover.find(key);
-    if (cover == world.cover.end() || cover->second.empty()) return meshFaces(voxels, area);
-    FaceMesh faces = meshCoveredFaces(voxels, area, cover->second);
+    const auto thermIt = world.thermal.find(key);
+    const ChunkThermal* thermal = (thermIt != world.thermal.end() && !thermIt->second.empty()) ? &thermIt->second : nullptr;
+    if (cover == world.cover.end() || cover->second.empty()) {
+        return thermal ? meshThermalFaces(voxels, area, *thermal) : meshFaces(voxels, area);
+    }
+    FaceMesh faces = meshCoveredFaces(voxels, area, cover->second, thermal);
     appendLips(faces, world.cover, cover->second, voxels, area);
     return faces;
 }

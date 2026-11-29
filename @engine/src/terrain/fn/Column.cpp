@@ -1,3 +1,6 @@
+// Cohesive worker-thread terrain column generator: samples spherical strata, applies persisted
+// edits & volcanic contact alteration, compresses chunks, and pre-meshes with per-voxel thermal
+// encoding for molten columns (~260 lines).
 #include "terrain/type/Column.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
@@ -119,7 +122,49 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
                 std::copy_n(outside.begin() + size_t(y * size.z + z) * size.x, size.x,
                             padded.cells.begin() + padded.index(face.min + Cell{0, y, z}));
     }
-    return meshFaces(padded, area);
+    bool hasMolten = false;
+    for (Material m : padded.cells) {
+        if (sim::voxelIsMolten(m)) {
+            hasMolten = true;
+            break;
+        }
+    }
+    if (!hasMolten) return meshFaces(padded, area);
+
+    const double bulkK = std::clamp(planet.surfaceKelvin, 1320.0, 1780.0);
+    ChunkThermal thermal;
+    for (int y = area.min.y; y < area.max.y; ++y) {
+        for (int z = area.min.z; z < area.max.z; ++z) {
+            for (int x = area.min.x; x < area.max.x; ++x) {
+                const Cell p{x, y, z};
+                const Material m = padded[p];
+                if (m == Material::Air || m == Material::Water) continue;
+                int exposed = 0;
+                bool touchesMolten = false;
+                for (Cell dir : Neighbors) {
+                    const Material nb = padded[p + dir];
+                    if (nb == Material::Air) ++exposed;
+                    else if (sim::voxelIsMolten(nb)) touchesMolten = true;
+                }
+                if (exposed == 0) continue;
+                const bool molten = sim::voxelIsMolten(m);
+                if (!molten && !touchesMolten) continue;
+                const double cx = (double(p.x) + 0.5) * double(VoxelSize);
+                const double cy = (double(p.y) + 0.5) * double(VoxelSize);
+                const double cz = (double(p.z) + 0.5) * double(VoxelSize);
+                const sim::Vec3 dir = sim::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
+                const sim::Vec3 ecef = dir * (anchor.radius + cy);
+                const double solidusK = moltenSolidusKelvin(m);
+                const double k = molten
+                    ? convectiveLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed)
+                    : thinCrustOverLavaKelvin(ecef.x, ecef.y, ecef.z, bulkK, solidusK, double(VoxelSize), exposed);
+                if (const uint8_t code = encodeThermal(k)) {
+                    thermal.emplace(coverIndex(p - area.min), code);
+                }
+            }
+        }
+    }
+    return thermal.empty() ? meshFaces(padded, area) : meshThermalFaces(padded, area, thermal);
 }
 
 } // namespace

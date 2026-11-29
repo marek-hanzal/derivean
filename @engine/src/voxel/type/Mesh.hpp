@@ -19,8 +19,19 @@ using FaceMesh = std::vector<int16_t>;
 
 // `voxels` must hold every cell of `inner` padded by one, edges and corners included.
 FaceMesh meshFaces(const Voxels& voxels, Bounds inner);
-// Cover is keyed by its supporting voxel relative to the minimum corner of the chunk.
-FaceMesh meshCoveredFaces(const Voxels& voxels, Bounds inner, const ChunkCover& cover);
+// Cover and optional per-voxel thermal codes are keyed by cell offset relative to `inner.min`.
+FaceMesh meshCoveredFaces(const Voxels& voxels, Bounds inner, const ChunkCover& cover,
+                          const ChunkThermal* thermal = nullptr);
+FaceMesh meshThermalFaces(const Voxels& voxels, Bounds inner, const ChunkThermal& thermal);
+
+// Packs a material byte and 6-bit thermal code [0..63] into the mesh's material word (src[at + 7]).
+constexpr int16_t packMaterialThermal(Material material, uint8_t thermal = 0) {
+    return int16_t(uint16_t(uint8_t(material)) | (uint16_t(thermal & 63u) << 8));
+}
+
+constexpr Material unpackFaceMaterial(int16_t packed) {
+    return Material(uint8_t(uint16_t(packed) & 0xffu));
+}
 
 // The upper byte of the occlusion word holds the fractional geometry. A covered top rises
 // by top / 16 voxel. An exposed cover side occupies [bottom, top] / 16.

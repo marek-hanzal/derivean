@@ -65,6 +65,7 @@ struct VoxelWorld {
     // by an edit, which marks it loaded, and unloading drops the chunk with its matter.
     std::unordered_map<Cell, TerrainChunk, CellHash> chunks;
     TerrainCover cover;                              // stays with this anchor when chunks stream out
+    TerrainThermal thermal;                          // sparse per-voxel quantized thermal codes (0 bytes when cold)
     int voidLevel{WorldFloorLevel};                  // chunk level below which there is nothing
     std::optional<StreamedExtent> streamed;          // absent: the stored voxels are all there is
     // What chunk lookups found: reads cluster in space. Only VoxelWorld.cpp inserts and erases chunks, and

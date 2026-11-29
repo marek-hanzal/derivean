@@ -415,9 +415,35 @@ float4 fsMain(FSIn i) : SV_Target0 {
 
     bool moltenRock = faceMolten(i.faceZW);
     bool isMagma = moltenRock || ((uCube.grainAnchor.w >= 0.0) && (matId == uint(uCube.grainAnchor.w)));
+    uint thermalCode = faceThermal(i.faceZW);
     float spanM = pixel * max(edge, yEdge);
     float3 radiance = albedo * light * INV_PI + wetSpec;
-    if (isMagma) {
+    if (thermalCode > 0u) {
+        // Per-voxel / per-cube physical blackbody incandescence directly from the 6-bit thermal code
+        // (zero stretched world-noise cheat across vertical walls or viewing angles; NIST SP 250-43).
+        float voxelK = 500.0 + float(thermalCode - 1u) * (1302.0 / 62.0);
+        float cellVar = 0.86 + 0.28 * own;
+        float3 darkCrust = lerp(float3(0.024, 0.021, 0.021), pal.rgb * 0.30, 0.24) * cellVar;
+        // Molten rock always uses dark glassy basalt crust; cooling solid rock & impact-heated
+        // bedrock blend smoothly from their natural albedo so cooling past 500 K never pops.
+        float crustBlend = isMagma ? 1.0 : smoothstep(540.0, 860.0, voxelK);
+        float3 thermalAlbedo = lerp(albedo, darkCrust, crustBlend);
+        float3 baseLit = thermalAlbedo * light * INV_PI + wetSpec * (1.0 - crustBlend);
+        // Subtle glassy obsidian Fresnel sheen on cool crust + warm crimson rim bounce near glowing voxels.
+        float3 toEyeL = -fromEye / max(range, 1e-4);
+        float ndvL = saturate(dot(normal, toEyeL));
+        float crustMask = (1.0 - smoothstep(820.0, 1280.0, voxelK)) * crustBlend;
+        float fresnelL = (0.03 + 0.97 * pow(1.0 - ndvL, 5.0)) * smoothstep(0.15, 0.70, abs(normal.y)) * crustMask;
+        float3 reflL = reflect(-toEyeL, normal);
+        float3 obsidianSpec = evalSkyRadiance(uSky, normalize(float3(reflL.x, max(reflL.y, 0.04), reflL.z)))
+                            * (fresnelL * 0.16 * open);
+        float rimHeat = smoothstep(610.0, 960.0, voxelK) * crustMask;
+        float3 emberRim = float3(0.18, 0.016, 0.001) * (rimHeat * open);
+        float glow = smoothstep(690.0, 1020.0, voxelK);
+        float3 incand = lavaBlackbody(voxelK) * (glow * (0.80 + 0.20 * open) * (0.92 + 0.08 * cellVar));
+        float3 thermalRad = (baseLit + obsidianSpec + emberRim) * (1.0 - 0.85 * smoothstep(940.0, 1400.0, voxelK)) + incand;
+        radiance = lerp(thermalRad, float3(0.16), uSky.sunDiscAndPlain.w);
+    } else if (isMagma) {
         float temperature = uSky.lavaLightMeta.y > 0.0 ? uSky.lavaLightMeta.y : 1700.0;
         radiance = lavaRadiance(uSky, i.worldPos, normal, i.worldPos + uCube.grainAnchor.xyz,
                                temperature, float2(0.0), uSky.skySideAndTime.w, spanM, uCube.eyeAndRadius.xyz, 1.0, pal.rgb);

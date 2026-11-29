@@ -7,7 +7,7 @@ Part of [Credits](../credits.md); the entry format is explained there. The rende
 Gibson, C. E., Tsai, B. K., Parr, A. C. (1998). *Radiance Temperature Calibrations*. NIST Special Publication 250-43. [NIST](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication250-43.pdf)
 
 - **Model:** use the Wien limit of Planck spectral radiance and the second radiation constant to convert exposed lava temperatures into visible irradiance. Project the finite emitting footprint toward terrain and water receivers.
-- **Used in:** `@render/src/weather/fn/LavaLight.cpp`, `@render/shader/common/LavaLighting.slang`, `@render/shader/common/Volcano.slang`, `@render/shader/common/VolcanicLava.slang`.
+- **Used in:** `@render/src/weather/fn/LavaLight.cpp`, `@render/shader/common/LavaLighting.slang`, `@render/shader/common/Volcano.slang`, `@render/shader/common/VolcanicLava.slang`, `@render/shader/terrain/Cube.frag.slang`.
 - **Approximations:** three visible bands in place of a full spectral integral, exposure-relative normalization, up to eight emitters, and diffuse local bank reflectance without a separate shadow map per patch.
 
 ### Bird and Hulstrom 1981: clear-sky light on the ground

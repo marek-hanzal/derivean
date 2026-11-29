@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~792 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~808 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -329,16 +329,19 @@ void reanchorLoadedFrame(Game& game, const sim::TangentAnchor& prevAnchor, Frame
             sim::localToEcef(prevAnchor, g.position[0], g.position[1], g.position[2]),
             sim::localVectorToEcef(prevAnchor, {g.velocity[0], g.velocity[1], g.velocity[2]}),
             g.material,
+            g.sixteenths,
         });
     }
     game.sand = SandState{};
     game.sand.deposited = savedSandDeposited;
     game.sand.escaped = savedSandEscaped;
+    game.viscousLava = ViscousLavaState{};
+    game.world.thermal.clear();
     std::erase_if(game.stashedSand, [&](const StashedSandGrain& g) {
         if (!withinLocalProjection(nextAnchor, g.ecefPos)) return false;
         const sim::Vec3 lp = sim::ecefToLocal(nextAnchor, g.ecefPos);
         const sim::Vec3 lv = sim::ecefVectorToLocal(nextAnchor, g.ecefVel);
-        game.sand.grains.push_back({{lp.x, lp.y, lp.z}, {lv.x, lv.y, lv.z}, g.material});
+        game.sand.grains.push_back({{lp.x, lp.y, lp.z}, {lv.x, lv.y, lv.z}, g.material, g.sixteenths});
         return true;
     });
 
@@ -427,8 +430,10 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
                   feet, std::hypot(velocity[0], velocity[1], velocity[2]));
     const bool changed = !game.stream.loaded.empty() || !game.stream.dropped.empty();
     if (changed) game.colliders.stale = true;
-    for (const LoadedChunk& chunk : game.stream.loaded)
+    for (const LoadedChunk& chunk : game.stream.loaded) {
         if (chunk.refreshed) game.dirtyColliders.insert(chunk.key);
+        if (chunk.occupied) seedChunkLavaThermal(game, chunk.key, chunk.meshed);
+    }
     retryTerrainSupport(game, frame);
     // Displace any restored water cell that ended up overlapping a newly materialized natural solid voxel (DREV-012).
     if (!game.stream.loaded.empty() && !game.water.chunks.empty()) {
@@ -468,19 +473,11 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
 }
 
 void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
-                   const sim::SphereTerrainColumn* cachedColumn) {
+                   const sim::SphereTerrainColumn* cachedColumn, double elapsed) {
     const auto start = Clock::now();
-    projectScene(game, frame);
     const Footing footing = footingAt(game, frame.eye, cachedColumn);
     const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
     const Position velocity = game.physics.velocity();
-    advanceCubes(game.cubes, game.nature, game.anchor, game.anchorEpoch, frame.eye, clearance,
-                 std::hypot(velocity[0], velocity[1], velocity[2]), frame.cubes);
-    for (int level = FinestCubes; level <= CoarsestCubes; ++level) {
-        const CubeLevel& held = game.cubes.levels[size_t(level - FinestCubes)];
-        frame.cubeLevels.push_back({level, held.wanted, held.held, held.settled, held.box});
-    }
-    frame.streamingMs += millisecondsSince(start);
 
     frame.ground = footing.ground;
     frame.playerVelocity = velocity;
@@ -501,12 +498,33 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
         : surfaceCover.steps ? surfaceCover.material
         : voxelUnder != Material::Air ? voxelUnder : footing.column.surface;
     frame.onGround = !game.flying && !game.held && (physicsGrounded || onFrozenLake);
-    if (!recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2) {
+    const bool landedHard = !recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2;
+    if (landedHard) {
         const float landEnergy = static_cast<float>(std::clamp((-game.lastVelY - 2.0) / 10.0, 0.25, 1.0));
         frame.impacts.push_back({feetNow, frame.groundMaterial, landEnergy, ImpactKind::Land});
     }
     game.lastOnGround = frame.onGround;
     game.lastVelY = velocity[1];
+
+    // Step cellular 1/16 viscous lava thermal physics and active 1/16 light granular cover BEFORE the
+    // single scene projection pass so dirtyTerrain, dirtyColliders, and view.queue flush together.
+    if (elapsed > 0.0) {
+        const double airK = footing.column.temperatureK;
+        const Position wind{game.windX, 0.0, game.windZ};
+        stepViscousLava(game, elapsed, airK);
+        disturbLooseCoverByPlayer(game, feetNow, velocity, wind, frame.onGround, landedHard, elapsed);
+        stepWindLooseCover(game, feetNow, wind, elapsed);
+        if (!game.dirtyColliders.empty()) streamColliders(game);
+    }
+
+    projectScene(game, frame);
+    advanceCubes(game.cubes, game.nature, game.anchor, game.anchorEpoch, frame.eye, clearance,
+                 std::hypot(velocity[0], velocity[1], velocity[2]), frame.cubes);
+    for (int level = FinestCubes; level <= CoarsestCubes; ++level) {
+        const CubeLevel& held = game.cubes.levels[size_t(level - FinestCubes)];
+        frame.cubeLevels.push_back({level, held.wanted, held.held, held.settled, held.box});
+    }
+    frame.streamingMs += millisecondsSince(start);
 
     frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
     frame.overOcean = !inRoofedCave && footing.overOcean;
@@ -742,7 +760,8 @@ Frame advance(Game& game, const Command& command) {
 
     frame.eye = game.physics.eye();
     const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
-    projectNature(game, frame, recentered, teleported, reuseColumn ? &column : nullptr);
+    const double activeDt = command.active ? std::clamp(command.elapsed, 0.0, 0.1) : 0.0;
+    projectNature(game, frame, recentered, teleported, reuseColumn ? &column : nullptr, activeDt);
     projectGroundFlows(game, frame);
     projectPrimordialLight(game, frame);
     if (command.active && frame.geodynamics.seismicPgaG >= 0.06) {

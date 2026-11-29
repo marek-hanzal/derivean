@@ -28,7 +28,8 @@ void testVolcanicAsh() {
     Game game(options);
     const sim::TangentAnchor initial = game.anchor;
     const Cell feet = cellAt(game.physics.feet());
-    const auto surface = [&] { return coverSurface(game, feet.x, feet.z); };
+    // Sample 1 m beside the player's capsule so sub-voxel spawn rounding cannot block promotion via overlapsMovingVoxel.
+    const auto surface = [&] { return coverSurface(game, feet.x + 8, feet.z); };
     waitFor(game, [&] { return surface().has_value(); }, "the initial dry voxel column must stream");
     const Cell original = *surface();
     const Cell key = chunkOf(original);
