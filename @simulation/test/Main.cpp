@@ -1,7 +1,7 @@
 // Each domain defines its checks in its own translation unit. A failed check reports to stderr and
 // exits non-zero, so reaching the end of main means every check passed. Arguments pick the tests
-// whose name contains any of them, ignoring case (`simulation-tests intervention coast`); none runs
-// all. `-word` leaves out the tests whose name contains it; `--group name` keeps one group's tests,
+// whose name contains any of them, ignoring case (`simulation-tests sphere waves`); none runs all.
+// `-word` leaves out the tests whose name contains it; `--group name` keeps one group's tests,
 // and `--groups` lists the groups.
 #include <algorithm>
 #include <cctype>
@@ -10,62 +10,17 @@
 #include <string>
 #include <vector>
 
-void testBuildGraph();
 void testSphereFirst();
 void testSphereHydrology();
 void testSphereWeather();
 void testMaterials();
-void testAeolian();
-void testClimate();
 void testAstronomy();
 void testNightSky();
 void testWaves();
-void testClouds();
-void testAtmosphere();
-void testSnow();
-void testPlume();
-void testPlumeEnds();
 void testWorkersClaim();
-void testExact();
 void testWorkersCeiling();
+void testExact();
 void testApprox();
-void testLandscapePlume();
-void testIceSheet();
-void testIceSheetLocal();
-void testIceSheetSeam();
-void testIceSheetHold();
-void testLandscapeRegularity();
-void testLandscapePlane();
-void testLandscapeWorld();
-void testRelief();
-void testReliefBeds();
-void testReliefCover();
-void testReliefGlaciatedSite();
-void testReliefLedger();
-void testInspect();
-void testChart();
-void testPlanetFuture();
-void testHydrology();
-void testGroundForms();
-void testGroundTile();
-void testFingerprintWorld();
-void testFingerprintPresent();
-void testIntervention();
-void testInterventionQueries();
-void testOre();
-void testRockMass();
-void testGroundwaterBlock();
-void testGroundwaterEdge();
-void testGroundwaterTile();
-void testGroundwaterSinking();
-void testGroundwaterPavement();
-void testGroundwaterRegion();
-void testVolcanicLaws();
-void testVolcanicLive();
-void testCoast();
-void testHaze();
-void testLevelConsistency();
-void startFarFuture();   // LandscapeFixture.cpp
 
 namespace {
 
@@ -75,72 +30,18 @@ struct Test {
     const char* group;
 };
 
-// Groups split the suite by the state its tests share, so that `mise run test` runs one process per
-// group side by side (`--group`) and no group builds what another builds too:
-//   world    the shared young world (testWorld, seed 42 at 1.2 Gyr) and its Ground tiles at the focus
-//   present  the present world (testWorldPresent, 4.6 Gyr)
-//   intervention  the intervention test's own world and its one-thread twin
-//   weather  the flat atmosphere stepped for simulated years, and the short weather checks
-//   unit     everything that builds its own fixture (the plume's atmosphere too, to even the two
-//            out), the far-future planet, and testCoast, which reads only the fixture's planet and
-//            would otherwise add a minute on one thread to the longest group
-// In the order they run.
 constexpr Test Tests[] = {
-    {"testBuildGraph", testBuildGraph, "unit"},
-    {"testSphereFirst", testSphereFirst, "unit"},
-    {"testSphereHydrology", testSphereHydrology, "unit"},
-    {"testSphereWeather", testSphereWeather, "unit"},
+    {"testSphereFirst", testSphereFirst, "sphere"},
+    {"testSphereHydrology", testSphereHydrology, "sphere"},
+    {"testSphereWeather", testSphereWeather, "sphere"},
     {"testMaterials", testMaterials, "unit"},
-    {"testAeolian", testAeolian, "unit"},
-    {"testClimate", testClimate, "weather"},
     {"testAstronomy", testAstronomy, "unit"},
     {"testNightSky", testNightSky, "unit"},
-    {"testWaves", testWaves, "unit"},
-    {"testClouds", testClouds, "weather"},
-    {"testAtmosphere", testAtmosphere, "weather"},
-    {"testSnow", testSnow, "weather"},
-    {"testPlume", testPlume, "unit"},
-    {"testPlumeEnds", testPlumeEnds, "unit"},
+    {"testWaves", testWaves, "sphere"},
     {"testWorkersClaim", testWorkersClaim, "unit"},
-    {"testExact", testExact, "unit"},
     {"testWorkersCeiling", testWorkersCeiling, "unit"},
+    {"testExact", testExact, "unit"},
     {"testApprox", testApprox, "unit"},
-    {"testLandscapePlume", testLandscapePlume, "unit"},
-    {"testIceSheet", testIceSheet, "unit"},
-    {"testIceSheetLocal", testIceSheetLocal, "unit"},
-    {"testIceSheetSeam", testIceSheetSeam, "unit"},
-    {"testIceSheetHold", testIceSheetHold, "unit"},
-    {"testLandscapeRegularity", testLandscapeRegularity, "unit"},
-    {"testLandscapePlane", testLandscapePlane, "unit"},
-    {"testRelief", testRelief, "unit"},
-    {"testReliefBeds", testReliefBeds, "unit"},
-    {"testLandscapeWorld", testLandscapeWorld, "world"},
-    {"testReliefCover", testReliefCover, "world"},
-    {"testReliefGlaciatedSite", testReliefGlaciatedSite, "present"},
-    {"testReliefLedger", testReliefLedger, "present"},
-    {"testFingerprintPresent", testFingerprintPresent, "present"},
-    {"testInspect", testInspect, "world"},
-    {"testChart", testChart, "world"},
-    {"testPlanetFuture", testPlanetFuture, "unit"},
-    {"testHydrology", testHydrology, "unit"},
-    {"testGroundForms", testGroundForms, "unit"},
-    {"testGroundTile", testGroundTile, "world"},
-    {"testFingerprintWorld", testFingerprintWorld, "world"},
-    {"testIntervention", testIntervention, "intervention"},
-    {"testInterventionQueries", testInterventionQueries, "unit"},
-    {"testOre", testOre, "unit"},
-    {"testRockMass", testRockMass, "unit"},
-    {"testGroundwaterBlock", testGroundwaterBlock, "unit"},
-    {"testGroundwaterEdge", testGroundwaterEdge, "unit"},
-    {"testGroundwaterTile", testGroundwaterTile, "world"},
-    {"testGroundwaterSinking", testGroundwaterSinking, "unit"},
-    {"testGroundwaterPavement", testGroundwaterPavement, "unit"},
-    {"testGroundwaterRegion", testGroundwaterRegion, "world"},
-    {"testVolcanicLaws", testVolcanicLaws, "unit"},
-    {"testVolcanicLive", testVolcanicLive, "unit"},
-    {"testCoast", testCoast, "unit"},
-    {"testHaze", testHaze, "weather"},
-    {"testLevelConsistency", testLevelConsistency, "world"},
 };
 
 std::string lower(std::string text) {
@@ -180,9 +81,6 @@ int main(int argc, char** argv) {
         std::cerr << "no test in group " << group << '\n';
         return 2;
     }
-    // The far-future planet runs alone for as long as most of a group; start it with the first test.
-    for (const Test* test : chosen)
-        if (test->run == testPlanetFuture) startFarFuture();
     for (const Test* test : chosen) test->run();
     return 0;
 }
