@@ -48,6 +48,7 @@ CameraMatrices buildCameraMatrices(const CameraInput& in, const std::array<doubl
     out.aspect = std::max(in.aspect, 0.25f);
     const float f = 1.0f / out.tanHalfFovY;
     const float nearZ = std::max(in.nearPlane, 0.02f);
+    out.nearPlane = nearZ;
 
     out.proj = glm::mat4(0.0f);
     out.proj[0][0] = f / out.aspect;

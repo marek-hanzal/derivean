@@ -5,11 +5,12 @@ struct FogFragUniforms {
     float4 eyeWorldAndTime; // xyz = world eye (m), w = elapsed time s
     float4 fogParams;       // x = density (1/m), y = heightScale (m), z = baseHeight (m), w = nearPlane
     float4 weatherParams;   // x = rain [0..1], y = humidity [0..1], z = windX, w = windZ
+    float4 camForward;      // xyz = camera forward unit vector, w = unused
 };
 
-[[vk::binding(0, 3)]] ConstantBuffer<FogFragUniforms> uFog;
-[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky;
-[[vk::binding(0, 2)]] Sampler2D sceneDepthTex;
+[[vk::binding(0, 3)]] ConstantBuffer<FogFragUniforms> uFog : register(b0, space3);
+[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b1, space3);
+[[vk::binding(0, 2)]] Sampler2D sceneDepthTex : register(t0, space2) : register(s0, space2);
 
 struct FSIn {
     float2 uv  : TEXCOORD0;
@@ -57,7 +58,8 @@ float4 fsMain(FSIn i) : SV_Target0 {
 
     float3 dir = normalize(i.ray);
     float rawDepth = sceneDepthTex.SampleLevel(i.uv, 0.0).r;
-    float maxDist = (rawDepth > 1e-6) ? (uFog.fogParams.w / rawDepth) : 4200.0;
+    float cosFwd = max(dot(dir, uFog.camForward.xyz), 0.1);
+    float maxDist = (rawDepth > 1e-9) ? ((uFog.fogParams.w / rawDepth) / cosFwd) : 4200.0;
     maxDist = min(maxDist, 4200.0);
 
     float3 sunDir = uSky.sunDirAndEclipse.xyz;

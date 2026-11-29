@@ -14,9 +14,9 @@ struct WaveUniforms {
     WaveCompGpu comps[6];
 };
 
-[[vk::binding(0, 3)]] ConstantBuffer<CubeUniforms> uCube;
-[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky;
-[[vk::binding(2, 3)]] ConstantBuffer<WaveUniforms> uWave;
+[[vk::binding(0, 3)]] ConstantBuffer<CubeUniforms> uCube : register(b0, space3);
+[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b1, space3);
+[[vk::binding(2, 3)]] ConstantBuffer<WaveUniforms> uWave : register(b2, space3);
 
 struct FSIn {
     float3 worldPos : TEXCOORD0;

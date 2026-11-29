@@ -9,11 +9,11 @@ set_exceptions("cxx")
 add_rules("mode.release", "mode.debug")
 
 if is_plat("windows") then
+    set_runtimes("MT")
     if is_host("windows") then
         set_toolchains("clang-cl")
     else
         set_toolchains("llvm")
-        set_runtimes("MT")
     end
 end
 
@@ -104,7 +104,7 @@ target("derivean-tests")
     set_default(false)
     add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp")
     add_includedirs("src")
-    add_deps("derivean-engine", "derivean-render")
+    add_deps("derivean-engine", "derivean-render", "derivean")
     add_packages("libsdl3")
     set_targetdir("../.out/app")
     if is_plat("macosx") then
@@ -112,5 +112,9 @@ target("derivean-tests")
     end
     on_load(function (target)
         local embedout = path.join(os.scriptdir(), "../.out/embedded/AppResources.cpp")
+        if not os.isfile(embedout) then
+            os.mkdir(path.directory(embedout))
+            io.writefile(embedout, "// Placeholder generated at configure time.\n")
+        end
         target:add("files", embedout)
     end)

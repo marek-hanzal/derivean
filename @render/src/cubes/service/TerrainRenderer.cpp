@@ -1,4 +1,4 @@
-// Cohesive 15-level packed voxel & far-cube terrain, 4-cascade sun shadow, and standing water renderer (~458 lines).
+// Cohesive 15-level packed voxel & far-cube terrain, 4-cascade curved sun shadow, and Gerstner water renderer (~530 lines).
 #include "cubes/service/TerrainRenderer.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -70,7 +70,11 @@ bool TerrainRenderer::init(GpuContext& gpu) {
     // 1. Opaque terrain pipeline (reversed-Z GREATER, back-face culled).
     SDL_GPUShader* cVs = loadEmbeddedShader(dev, {"shader/terrain/Cube.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
     SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 0, 4});
-    if (!cVs || !cFs) return false;
+    if (!cVs || !cFs) {
+        if (cVs) SDL_ReleaseGPUShader(dev, cVs);
+        if (cFs) SDL_ReleaseGPUShader(dev, cFs);
+        return false;
+    }
 
     SDL_GPUColorTargetDescription hdrTarget{};
     hdrTarget.format = gpu.hdrFormat();
@@ -98,10 +102,14 @@ bool TerrainRenderer::init(GpuContext& gpu) {
         return false;
     }
 
-    // 2. Depth-only 4-cascade Sun shadow map pipeline (standard ortho LESS, front-face culled to prevent peter-panning).
+    // 2. Depth-only 4-cascade Sun shadow map pipeline (standard ortho LESS, two-sided with slope bias).
     SDL_GPUShader* sVs = loadEmbeddedShader(dev, {"shader/terrain/Shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
     SDL_GPUShader* sFs = loadEmbeddedShader(dev, {"shader/terrain/Shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 0});
-    if (!sVs || !sFs) return false;
+    if (!sVs || !sFs) {
+        if (sVs) SDL_ReleaseGPUShader(dev, sVs);
+        if (sFs) SDL_ReleaseGPUShader(dev, sFs);
+        return false;
+    }
 
     SDL_GPUGraphicsPipelineCreateInfo sp{};
     sp.vertex_shader = sVs;
@@ -130,7 +138,11 @@ bool TerrainRenderer::init(GpuContext& gpu) {
     // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write OFF).
     SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 2});
     SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 3});
-    if (!wVs || !wFs) return false;
+    if (!wVs || !wFs) {
+        if (wVs) SDL_ReleaseGPUShader(dev, wVs);
+        if (wFs) SDL_ReleaseGPUShader(dev, wFs);
+        return false;
+    }
 
     SDL_GPUColorTargetDescription waterTarget{};
     waterTarget.format = gpu.hdrFormat();
@@ -373,8 +385,8 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
     buildLevelRows(frame, cam, rows);
 
     constexpr std::array<float, 4> kHalfExtents = {56.0f, 240.0f, 1250.0f, 6800.0f};
-    constexpr std::array<int, 4> kMinLevel = {0, 1, 3, 6};
-    constexpr std::array<int, 4> kMaxLevel = {2, 5, 9, 12};
+    constexpr std::array<int, 4> kMinLevel = {0, 0, 2, 5};
+    constexpr std::array<int, 4> kMaxLevel = {4, 6, 9, 13};
 
     for (int c = 0; c < ShadowCascadeCount; ++c) {
         outShadow.lightViewProj[c] = buildOrthoLightMatrix(cam.eyeRender, sunDir, kHalfExtents[c], ShadowCascadeSizes[c]);

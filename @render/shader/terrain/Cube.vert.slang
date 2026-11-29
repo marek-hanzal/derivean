@@ -1,8 +1,13 @@
 import Common;
 import CubeFace;
 
+#ifdef DERIVEAN_DXIL
+[[vk::binding(0, 1)]] ConstantBuffer<CubeUniforms> uCube : register(b0, space1);
+[[vk::binding(0, 0)]] StructuredBuffer<uint4> bFaces : register(t0, space0);
+#else
 [[vk::binding(0, 1)]] ConstantBuffer<CubeUniforms> uCube;
 [[vk::binding(0, 0)]] StructuredBuffer<uint4> bFaces;
+#endif
 
 struct VSOut {
     float4 pos       : SV_Position;

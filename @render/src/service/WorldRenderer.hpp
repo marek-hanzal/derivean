@@ -57,6 +57,11 @@ public:
     [[nodiscard]] RenderDiagnostics diagnostics() const noexcept { return diag_; }
 
 private:
+    void recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTarget, uint32_t w, uint32_t h,
+                     const derivean::Frame* frame, const CameraInput& camIn,
+                     const RenderOptions& opts, float dt,
+                     std::vector<SDL_GPUTransferBuffer*>& frameStaging);
+
     GpuContext gpu_;
     SkyRenderer sky_;
     TerrainRenderer terrain_;

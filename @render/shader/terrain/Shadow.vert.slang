@@ -8,8 +8,13 @@ struct ShadowVertUniforms {
     LevelRow row;          // own & inner LOD box for this batch level (prevents coarse-over-fine shadow acne)
 };
 
+#ifdef DERIVEAN_DXIL
+[[vk::binding(0, 1)]] ConstantBuffer<ShadowVertUniforms> uSh : register(b0, space1);
+[[vk::binding(0, 0)]] StructuredBuffer<uint4> bFaces : register(t0, space0);
+#else
 [[vk::binding(0, 1)]] ConstantBuffer<ShadowVertUniforms> uSh;
 [[vk::binding(0, 0)]] StructuredBuffer<uint4> bFaces;
+#endif
 
 struct VSOut {
     float4 pos : SV_Position;

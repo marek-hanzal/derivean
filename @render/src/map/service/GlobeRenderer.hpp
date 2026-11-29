@@ -20,6 +20,7 @@ struct GlobeView {
 class GlobeRenderer {
 public:
     bool init(GpuContext& gpu);
+    void reset();
     void destroy(SDL_GPUDevice* device);
 
     // Bakes a 512x256 equirectangular planet relief/biome/ocean texture directly from `@simulation::SpherePlanet`.

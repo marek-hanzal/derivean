@@ -102,7 +102,11 @@ bool RmlGpuRenderer::init(SDL_GPUDevice* device, SDL_GPUTextureFormat targetForm
     device_ = device;
     SDL_GPUShader* vs = derivean::render::loadEmbeddedShader(device_, {"shader/ui/RmlUi.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
     SDL_GPUShader* fs = derivean::render::loadEmbeddedShader(device_, {"shader/ui/RmlUi.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 1});
-    if (!vs || !fs) return false;
+    if (!vs || !fs) {
+        if (vs) SDL_ReleaseGPUShader(device_, vs);
+        if (fs) SDL_ReleaseGPUShader(device_, fs);
+        return false;
+    }
 
     SDL_GPUVertexBufferDescription vbDesc{};
     vbDesc.slot = 0;

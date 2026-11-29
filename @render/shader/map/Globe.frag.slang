@@ -12,10 +12,10 @@ struct GlobeUniforms {
     float4 j2000EcefZ;
 };
 
-[[vk::binding(0, 3)]] ConstantBuffer<GlobeUniforms> uGl;
-[[vk::binding(0, 2)]] Sampler2D planetAtlasTex;
-[[vk::binding(1, 2)]] Sampler2D weatherAtlasTex;
-[[vk::binding(2, 2)]] Sampler2D milkyWayTex;
+[[vk::binding(0, 3)]] ConstantBuffer<GlobeUniforms> uGl : register(b0, space3);
+[[vk::binding(0, 2)]] Sampler2D planetAtlasTex : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D weatherAtlasTex : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler2D milkyWayTex : register(t2, space2) : register(s2, space2);
 
 struct FSIn {
     float2 uv : TEXCOORD0;

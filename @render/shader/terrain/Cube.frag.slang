@@ -12,15 +12,15 @@ struct PaletteUniforms {
     float4 colors[64]; // rgb = linear material albedo, a = loose grain flag [0/1]
 };
 
-[[vk::binding(0, 3)]] ConstantBuffer<CubeUniforms> uCube;
-[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky;
-[[vk::binding(2, 3)]] ConstantBuffer<ShadowUniforms> uShadow;
-[[vk::binding(3, 3)]] ConstantBuffer<PaletteUniforms> uPalette;
+[[vk::binding(0, 3)]] ConstantBuffer<CubeUniforms> uCube : register(b0, space3);
+[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b1, space3);
+[[vk::binding(2, 3)]] ConstantBuffer<ShadowUniforms> uShadow : register(b2, space3);
+[[vk::binding(3, 3)]] ConstantBuffer<PaletteUniforms> uPalette : register(b3, space3);
 
-[[vk::binding(0, 2)]] Sampler2D shadowMap0;
-[[vk::binding(1, 2)]] Sampler2D shadowMap1;
-[[vk::binding(2, 2)]] Sampler2D shadowMap2;
-[[vk::binding(3, 2)]] Sampler2D shadowMap3;
+[[vk::binding(0, 2)]] Sampler2D shadowMap0 : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D shadowMap1 : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler2D shadowMap2 : register(t2, space2) : register(s2, space2);
+[[vk::binding(3, 2)]] Sampler2D shadowMap3 : register(t3, space2) : register(s3, space2);
 
 struct FSIn {
     float3 worldPos  : TEXCOORD0;

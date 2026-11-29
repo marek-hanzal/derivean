@@ -7,7 +7,7 @@ struct PrecipUniforms {
     float4 windAndRates;  // x = windX, y = windZ, z = rain [0..1], w = snow [0..1]
 };
 
-[[vk::binding(0, 1)]] ConstantBuffer<PrecipUniforms> uPr;
+[[vk::binding(0, 1)]] ConstantBuffer<PrecipUniforms> uPr : register(b0, space1);
 
 struct VSOut {
     float4 pos  : SV_Position;

@@ -18,7 +18,11 @@ GpuContext::~GpuContext() {
 
 bool GpuContext::init(SDL_Window* window) {
     window_ = window;
-    SDL_GPUShaderFormat formats = SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_SPIRV;
+#if defined(__APPLE__)
+    const SDL_GPUShaderFormat formats = SDL_GPU_SHADERFORMAT_MSL;
+#else
+    const SDL_GPUShaderFormat formats = SDL_GPU_SHADERFORMAT_DXIL;
+#endif
     device_ = SDL_CreateGPUDevice(formats, false, nullptr);
     if (!device_) {
         std::fprintf(stderr, "[gpu] SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
@@ -46,6 +50,10 @@ bool GpuContext::init(SDL_Window* window) {
     linearClamp_ = makeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
     linearWrap_ = makeSampler(SDL_GPU_FILTER_LINEAR, SDL_GPU_SAMPLERADDRESSMODE_REPEAT);
     nearestClamp_ = makeSampler(SDL_GPU_FILTER_NEAREST, SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE);
+    if (!linearClamp_ || !linearWrap_ || !nearestClamp_) {
+        destroy();
+        return false;
+    }
 
     for (int i = 0; i < ShadowCascadeCount; ++i) {
         SDL_GPUTextureCreateInfo sinfo{};
@@ -58,11 +66,19 @@ bool GpuContext::init(SDL_Window* window) {
         sinfo.num_levels = 1;
         sinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
         shadowMaps_[i] = SDL_CreateGPUTexture(device_, &sinfo);
+        if (!shadowMaps_[i]) {
+            destroy();
+            return false;
+        }
     }
 
     int pw = 1280, ph = 720;
     SDL_GetWindowSizeInPixels(window_, &pw, &ph);
     ensureTargets(uint32_t(pw > 0 ? pw : 1280), uint32_t(ph > 0 ? ph : 720));
+    if (!hdrColor_ || !sceneDepth_ || !cloudColor_ || !fogColor_) {
+        destroy();
+        return false;
+    }
     return true;
 }
 
@@ -155,7 +171,7 @@ SDL_GPUShader* loadEmbeddedShader(SDL_GPUDevice* device, const ShaderMeta& meta)
 #if defined(__APPLE__)
     info.format = SDL_GPU_SHADERFORMAT_MSL;
 #else
-    info.format = (supported & SDL_GPU_SHADERFORMAT_DXIL) ? SDL_GPU_SHADERFORMAT_DXIL : SDL_GPU_SHADERFORMAT_SPIRV;
+    info.format = SDL_GPU_SHADERFORMAT_DXIL;
 #endif
     (void)supported;
 
@@ -190,12 +206,20 @@ SDL_GPUTexture* createTextureRgba8(SDL_GPUDevice* device, const uint8_t* rgba, u
     if (!staging) { SDL_ReleaseGPUTexture(device, tex); return nullptr; }
 
     void* dst = SDL_MapGPUTransferBuffer(device, staging, false);
-    if (dst) {
-        std::memcpy(dst, rgba, byteSize);
-        SDL_UnmapGPUTransferBuffer(device, staging);
+    if (!dst) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_ReleaseGPUTexture(device, tex);
+        return nullptr;
     }
+    std::memcpy(dst, rgba, byteSize);
+    SDL_UnmapGPUTransferBuffer(device, staging);
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    if (!cmd) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_ReleaseGPUTexture(device, tex);
+        return nullptr;
+    }
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureTransferInfo src{};
     src.transfer_buffer = staging;
@@ -263,12 +287,20 @@ SDL_GPUBuffer* createBufferWithData(SDL_GPUDevice* device, SDL_GPUBufferUsageFla
     if (!staging) { SDL_ReleaseGPUBuffer(device, buf); return nullptr; }
 
     void* dst = SDL_MapGPUTransferBuffer(device, staging, false);
-    if (dst) {
-        std::memcpy(dst, data, size);
-        SDL_UnmapGPUTransferBuffer(device, staging);
+    if (!dst) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_ReleaseGPUBuffer(device, buf);
+        return nullptr;
     }
+    std::memcpy(dst, data, size);
+    SDL_UnmapGPUTransferBuffer(device, staging);
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    if (!cmd) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_ReleaseGPUBuffer(device, buf);
+        return nullptr;
+    }
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTransferBufferLocation src{staging, 0};
     SDL_GPUBufferRegion region{buf, 0, size};

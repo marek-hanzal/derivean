@@ -4,7 +4,7 @@ struct FogVertUniforms {
     float4x4 invViewProj;
 };
 
-[[vk::binding(0, 1)]] ConstantBuffer<FogVertUniforms> uFogV;
+[[vk::binding(0, 1)]] ConstantBuffer<FogVertUniforms> uFogV : register(b0, space1);
 
 struct VSOut {
     float4 pos : SV_Position;
@@ -16,7 +16,7 @@ struct VSOut {
 VSOut vsMain(uint vid : SV_VertexID) {
     VSOut o;
     fullscreenTriangle(vid, o.pos, o.uv);
-    float4 w = mul(uFogV.invViewProj, float4(o.pos.xy, 0.0, 1.0));
-    o.ray = w.xyz / max(abs(w.w), 1e-6);
+    float4 w = mul(uFogV.invViewProj, float4(o.pos.xy, 1.0, 1.0));
+    o.ray = w.xyz / w.w;
     return o;
 }

@@ -37,8 +37,10 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     Rml::SetRenderInterface(&renderer_);
     if (!Rml::Initialise()) {
         std::fprintf(stderr, "[ui] Rml::Initialise failed\n");
+        renderer_.destroy();
         return false;
     }
+    rmlInitialised_ = true;
 
     // Load both embedded TrueType fonts directly through RmlEmbeddedFiles (zero disk reads!).
     Rml::LoadFontFace("fonts/Inter.ttf", "Inter", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal, false);
@@ -48,12 +50,16 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     lastH_ = pxH;
     lastScale_ = pixelScale;
     ctx_ = Rml::CreateContext("hud", Rml::Vector2i(int(pxW), int(pxH)));
-    if (!ctx_) return false;
+    if (!ctx_) {
+        destroy();
+        return false;
+    }
     ctx_->SetDensityIndependentPixelRatio(pixelScale);
 
     doc_ = ctx_->LoadDocument("ui/hud.rml");
     if (!doc_) {
         std::fprintf(stderr, "[ui] Failed to load embedded ui/hud.rml\n");
+        destroy();
         return false;
     }
 
@@ -79,8 +85,13 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
 void GameUi::destroy() {
     if (doc_) { doc_->Close(); doc_ = nullptr; }
     if (ctx_) { Rml::RemoveContext("hud"); ctx_ = nullptr; }
-    Rml::Shutdown();
+    if (rmlInitialised_) {
+        Rml::Shutdown();
+        rmlInitialised_ = false;
+    }
     listeners_.clear();
+    textCache_.clear();
+    visCache_.clear();
     renderer_.destroy();
 }
 
@@ -95,17 +106,23 @@ void GameUi::bindClick(const char* id, std::function<void()> fn) {
 
 void GameUi::setText(const char* id, const std::string& text) {
     if (!doc_) return;
+    auto& cached = textCache_[id];
+    if (cached == text) return;
     if (auto* el = doc_->GetElementById(id)) {
         el->SetInnerRML(text);
+        cached = text;
     }
 }
 
 void GameUi::setVisible(const char* id, bool visible) {
     if (!doc_) return;
+    auto it = visCache_.find(id);
+    if (it != visCache_.end() && it->second == visible) return;
     if (auto* el = doc_->GetElementById(id)) {
         el->SetClass("hidden", !visible);
         if (visible) el->RemoveProperty("display");
         else el->SetProperty("display", "none");
+        visCache_[id] = visible;
     }
 }
 

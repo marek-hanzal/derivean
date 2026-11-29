@@ -220,11 +220,13 @@ void CubeLevelBatch::syncToGpu(SDL_GPUDevice* device, SDL_GPUCopyPass* copyPass,
             if (dst) {
                 std::memcpy(dst, cpu_.data() + startFace, byteLen);
                 SDL_UnmapGPUTransferBuffer(device, tb);
+                SDL_GPUTransferBufferLocation src{tb, 0};
+                SDL_GPUBufferRegion region{gpuBuf_, byteOff, byteLen};
+                SDL_UploadToGPUBuffer(copyPass, &src, &region, false);
+                frameStaging.push_back(tb);
+            } else {
+                SDL_ReleaseGPUTransferBuffer(device, tb);
             }
-            SDL_GPUTransferBufferLocation src{tb, 0};
-            SDL_GPUBufferRegion region{gpuBuf_, byteOff, byteLen};
-            SDL_UploadToGPUBuffer(copyPass, &src, &region, false);
-            frameStaging.push_back(tb);
         }
     }
     dirty_ = false;

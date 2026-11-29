@@ -3,7 +3,7 @@ struct UiUniforms {
     float4 translateAndFlags; // xy = translation, z = hasTexture [0/1]
 };
 
-[[vk::binding(0, 1)]] ConstantBuffer<UiUniforms> uUi;
+[[vk::binding(0, 1)]] ConstantBuffer<UiUniforms> uUi : register(b0, space1);
 
 struct VSIn {
     [[vk::location(0)]] float2 pos : TEXCOORD0;

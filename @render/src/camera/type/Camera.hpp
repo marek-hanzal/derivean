@@ -29,6 +29,7 @@ struct CameraMatrices {
     glm::mat4 invViewProjRotOnly{1.0f};
     float tanHalfFovY{};
     float aspect{16.0f / 9.0f};
+    float nearPlane{0.08f};
 };
 
 CameraMatrices buildCameraMatrices(const CameraInput& in, const std::array<double, 3>& currentOrigin);

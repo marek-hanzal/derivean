@@ -3,7 +3,7 @@
 
 add_requires("libsdl3 3.4.20", {configs = {shared = false}})
 add_requires("glm 1.0.3")
-add_requires("stb")
+add_requires("stb 2026.03.18")
 add_requires("libwebp 1.3.0", {configs = {shared = false}})
 
 target("derivean-render")
@@ -81,6 +81,7 @@ target("derivean-render")
                     if target_fmt == "dxil" then
                         table.insert(args, "-profile")
                         table.insert(args, "sm_6_2")
+                        table.insert(args, "-DDERIVEAN_DXIL")
                     end
                     print("[slang] " .. rel .. " -> " .. path.unix(path.relative(outfile, renderdir)))
                     os.vrunv(slangc, args)

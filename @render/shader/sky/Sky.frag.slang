@@ -1,9 +1,9 @@
 import Common;
 import Atmosphere;
 
-[[vk::binding(0, 3)]] ConstantBuffer<SkyUniforms> uSky;
-[[vk::binding(0, 2)]] Sampler2D milkyWayTex;
-[[vk::binding(1, 2)]] Sampler2D moonTex;
+[[vk::binding(0, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b0, space3);
+[[vk::binding(0, 2)]] Sampler2D milkyWayTex : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D moonTex : register(t1, space2) : register(s1, space2);
 
 struct VSOut {
     float4 pos : SV_Position;

@@ -1,7 +1,7 @@
 import Common;
 import Atmosphere;
 
-[[vk::binding(0, 3)]] ConstantBuffer<SkyUniforms> uSky;
+[[vk::binding(0, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b0, space3);
 
 struct VSOut {
     float4 pos   : SV_Position;

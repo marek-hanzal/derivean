@@ -8,7 +8,11 @@ bool ComposePass::init(GpuContext& gpu) {
     SDL_GPUDevice* dev = gpu.device();
     SDL_GPUShader* vs = loadEmbeddedShader(dev, {"shader/post/Compose.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0});
     SDL_GPUShader* fs = loadEmbeddedShader(dev, {"shader/post/Compose.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 0, 1});
-    if (!vs || !fs) return false;
+    if (!vs || !fs) {
+        if (vs) SDL_ReleaseGPUShader(dev, vs);
+        if (fs) SDL_ReleaseGPUShader(dev, fs);
+        return false;
+    }
 
     SDL_GPUColorTargetDescription target{};
     target.format = gpu.swapchainFormat();

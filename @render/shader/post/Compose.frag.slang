@@ -8,11 +8,11 @@ struct ComposeUniforms {
     float4 bleach[6];      // xy = retinal UV, z = strength [0..1], w = age s
 };
 
-[[vk::binding(0, 3)]] ConstantBuffer<ComposeUniforms> uComp;
-[[vk::binding(0, 2)]] Sampler2D sceneHdr;
-[[vk::binding(1, 2)]] Sampler2D sceneDepth;
-[[vk::binding(2, 2)]] Sampler2D cloudTex;
-[[vk::binding(3, 2)]] Sampler2D fogTex;
+[[vk::binding(0, 3)]] ConstantBuffer<ComposeUniforms> uComp : register(b0, space3);
+[[vk::binding(0, 2)]] Sampler2D sceneHdr : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D sceneDepth : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler2D cloudTex : register(t2, space2) : register(s2, space2);
+[[vk::binding(3, 2)]] Sampler2D fogTex : register(t3, space2) : register(s3, space2);
 
 struct FSIn {
     float2 uv : TEXCOORD0;
@@ -55,7 +55,7 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
             for (int k = 0; k < 5; ++k) {
                 float2 sUv = clamp(probeCenter + taps[k].xy * discStep, float2(0.001), float2(0.999));
                 float d = sceneDepth.SampleLevel(sUv, 0.0).r;
-                if (d <= 1e-6) {
+                if (d <= 1e-9) {
                     float cTrans = saturate(cloudTex.SampleLevel(sUv, 0.0).a);
                     openW += taps[k].z * cTrans;
                 }

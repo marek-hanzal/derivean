@@ -44,7 +44,11 @@ bool GlobeRenderer::init(GpuContext& gpu) {
     SDL_GPUDevice* dev = gpu.device();
     SDL_GPUShader* vs = loadEmbeddedShader(dev, {"shader/map/Globe.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0});
     SDL_GPUShader* fs = loadEmbeddedShader(dev, {"shader/map/Globe.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 0, 1});
-    if (!vs || !fs) return false;
+    if (!vs || !fs) {
+        if (vs) SDL_ReleaseGPUShader(dev, vs);
+        if (fs) SDL_ReleaseGPUShader(dev, fs);
+        return false;
+    }
 
     SDL_GPUColorTargetDescription target{};
     target.format = gpu.swapchainFormat();
@@ -67,6 +71,10 @@ bool GlobeRenderer::init(GpuContext& gpu) {
     const uint8_t fallbackWx[4] = {0, 0, 0, 0};
     weatherAtlas_ = createTextureRgba8(dev, fallbackWx, 1, 1, false);
     return true;
+}
+
+void GlobeRenderer::reset() {
+    hasWeather_ = false;
 }
 
 void GlobeRenderer::destroy(SDL_GPUDevice* device) {

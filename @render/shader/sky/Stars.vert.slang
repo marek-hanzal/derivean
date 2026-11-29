@@ -14,8 +14,13 @@ struct StarData {
     float4 colorAndSeed; // rgb = B-V linear color, w = scintillation phase
 };
 
+#ifdef DERIVEAN_DXIL
+[[vk::binding(0, 1)]] ConstantBuffer<StarVertUniforms> uStar : register(b0, space1);
+[[vk::binding(0, 0)]] StructuredBuffer<StarData> stars : register(t0, space0);
+#else
 [[vk::binding(0, 1)]] ConstantBuffer<StarVertUniforms> uStar;
 [[vk::binding(0, 0)]] StructuredBuffer<StarData> stars;
+#endif
 
 struct VSOut {
     float4 pos   : SV_Position;
@@ -43,7 +48,7 @@ VSOut vsMain(uint vid : SV_VertexID) {
     o.dir = enu;
     o.quad = corners[cornerIdx];
 
-    if (clip.w <= 0.0 || enu.y < -0.15) {
+    if (clip.w <= 0.0) {
         o.pos = float4(2.0, 2.0, 0.0, 1.0);
         o.color = float4(0.0);
         return o;

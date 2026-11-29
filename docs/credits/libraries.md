@@ -7,7 +7,7 @@ Part of [Credits](../credits.md). A citation credits the people whose work we bu
 | [Jolt Physics](https://github.com/jrouwe/JoltPhysics) | Jorrit Rouwe and contributors | MIT | 5.7.0 | `@engine/xmake.lua:1` | Rigid-body collision and physics of the engine |
 | [SDL3 / SDL_GPU](https://libsdl.org) | Sam Lantinga and SDL contributors | Zlib | 3.4.20 | `@render/xmake.lua:4` | Native windowing, HiDPI input, and cross-platform Metal / Direct3D 12 GPU backend (statically linked) |
 | [Slang](https://shader-slang.org) | Khronos Group / NVIDIA and Slang contributors | Apache-2.0 with LLVM exception | 2026.23 | `@app/mise.toml:3` | Build-time shader compiler compiling `.slang` modules into embedded Metal MSL and DXIL bytecode |
-| [RmlUi](https://mikke89.github.io/RmlUiDoc/) | Mikkel Hjortshoej and contributors | MIT | 6.3 | `@app/xmake.lua:20` | Native HTML/CSS-style HUD and pause/clock menus rendered directly on `SDL_GPU` (statically linked) |
+| [RmlUi](https://mikke89.github.io/RmlUiDoc/) | Mikkel Hjortshoej and contributors | MIT | 6.3 | `@app/xmake.lua:22` | Native HTML/CSS-style HUD and pause/clock menus rendered directly on `SDL_GPU` (statically linked) |
 | [FreeType](https://freetype.org) | The FreeType Project | FTL / GPLv2 | 2.14.1 | via `rmlui` | TrueType glyph rasterization for embedded HUD fonts (statically linked) |
 | [GLM](https://github.com/g-truc/glm) | Christophe Riccio (G-Truc) | MIT | 1.0.3 | `@render/xmake.lua:5` | Header-only C++20 linear algebra for camera, shadows, and GPU uniform packing |
 | [stb](https://github.com/nothings/stb) | Sean Barrett and contributors | MIT / Public Domain | 2026.03.18 | `@render/xmake.lua:6` | In-memory JPEG/PNG decoding (`stb_image`) and verification PNG capture (`stb_image_write`) |
@@ -44,6 +44,8 @@ No code from these projects is in the repository, so none of their licences bind
 | [app.getAppMetrics](https://www.electronjs.org/docs/latest/api/app#appgetappmetrics) and [ProcessMetric](https://www.electronjs.org/docs/latest/api/structures/process-metric) | Electron | The share of a core per app process since the last call, stamped on capture records, `@game/main/capture.mjs` |
 | [Node-API](https://nodejs.org/api/n-api.html) | Node.js project | The addon's binary interface; on Windows its exports are imported from the host executable |
 
-## Data
+## Data & Algorithms
 
-No third-party dataset is bundled or read at run time. The datasets and measurements the planet is compared with are cited under [reference data](reference-data.md); images on Wikimedia Commons linked from `docs/reference-landscapes.md` are linked, not copied, and keep their own licences.
+- **Yale Bright Star Catalogue (BSC5)** (`@render/assets/bsc5.bin`, 9,096 J2000 stars), **NASA/GSFC SVS #4851 / ESA Gaia DR2** Milky Way panorama (`@render/assets/milkyway.webp`), and **NASA LRO/CGI Moon** albedo (`@render/assets/moon.jpg`) are embedded directly into the native binary at build time.
+- **AgX Tone Mapping** (Troy Sobotka / Blender 4.x, 16.5 EV inset/outset polynomial fit): `@render/shader/common/Common.slang:37`.
+- **Proleptic Gregorian `civil_from_days`** (Howard Hinnant, 2013, `howardhinnant.github.io/date_algorithms.html`): `@app/src/calendar/fn/CalendarFormat.cpp:16`.

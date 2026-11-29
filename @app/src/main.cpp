@@ -1,3 +1,4 @@
+// Cohesive native SDL3 + SDL_GPU + RmlUi desktop entry point, async planet loader, and main loop (~270 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "service/WorldRenderer.hpp"
@@ -10,9 +11,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <string>
+#include <string_view>
 #include <thread>
 
 namespace {
@@ -29,19 +34,26 @@ struct AsyncWorldLoader {
     }
 
     void start(uint64_t seed) {
+        if (loading.load()) return;
         if (worker.joinable()) worker.join();
         ready.store(false);
         loading.store(true);
         worker = std::thread([this, seed] {
-            derivean::PlanetOptions opts{};
-            opts.seed = seed;
-            opts.age = 4.6e9;
-            auto g = std::make_unique<derivean::Game>(opts);
-            {
-                std::lock_guard<std::mutex> lock(mu);
-                built = std::move(g);
+            try {
+                derivean::PlanetOptions opts{};
+                opts.seed = seed;
+                opts.age = 4.6e9;
+                auto g = std::make_unique<derivean::Game>(opts);
+                {
+                    std::lock_guard<std::mutex> lock(mu);
+                    built = std::move(g);
+                }
+                ready.store(true);
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "[loader] Planet build failed: %s\n", e.what());
+            } catch (...) {
+                std::fprintf(stderr, "[loader] Planet build failed with unknown exception\n");
             }
-            ready.store(true);
             loading.store(false);
         });
     }
@@ -152,10 +164,17 @@ int main(int argc, char** argv) {
     float smoothMs = 16.6f;
     int smokeFrames = 0;
 
+    int exitCode = 0;
     while (!input.quitRequested) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
-            derivean::app::handleInputEvent(input, ev, window);
+            if (ev.type == SDL_EVENT_QUIT) {
+                input.quitRequested = true;
+                continue;
+            }
+            if (game) {
+                derivean::app::handleInputEvent(input, ev, window);
+            }
             if (input.menuOpen || !game) {
                 ui.handleEvent(ev, pixelScale);
             }
@@ -231,6 +250,7 @@ int main(int argc, char** argv) {
                             ui.render(cmdBuf, target, sw, sh);
                         });
                     std::printf("Screenshot %s: %s\n", screenshotPath, saved ? "OK" : "FAILED");
+                    if (!saved) exitCode = 1;
                 }
                 const auto d = renderer.diagnostics();
                 std::printf("DeRivean native smoke OK | driver=%s | faces=%llu | water=%llu | draws=%u | exp=%.2f\n",
@@ -247,5 +267,5 @@ int main(int argc, char** argv) {
     renderer.destroy();
     SDL_DestroyWindow(window);
     SDL_Quit();
-    return 0;
+    return exitCode;
 }

@@ -1,3 +1,4 @@
+// Cohesive half-res 3D volumetric cloud raymarch, heterogeneous valley fog & rainbow, and 3D rain/snow pass (~265 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -19,6 +20,7 @@ struct alignas(16) CloudFragUniforms {
     glm::vec4 bandMid{};
     glm::vec4 bandHigh{};
     glm::vec4 cameraParams{};
+    glm::vec4 camForward{};
     glm::mat4 invViewProj{1.0f};
 };
 
@@ -26,6 +28,7 @@ struct alignas(16) FogFragUniforms {
     glm::vec4 eyeWorldAndTime{};
     glm::vec4 fogParams{};
     glm::vec4 weatherParams{};
+    glm::vec4 camForward{};
 };
 
 struct alignas(16) PrecipUniforms {
@@ -53,7 +56,11 @@ bool AtmospherePass::init(GpuContext& gpu) {
     // 1. Volumetric Clouds pipeline (half-res RGBA16F).
     SDL_GPUShader* cVs = loadEmbeddedShader(dev, {"shader/clouds/Clouds.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
     SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/clouds/Clouds.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 0, 2});
-    if (!cVs || !cFs) return false;
+    if (!cVs || !cFs) {
+        if (cVs) SDL_ReleaseGPUShader(dev, cVs);
+        if (cFs) SDL_ReleaseGPUShader(dev, cFs);
+        return false;
+    }
     SDL_GPUGraphicsPipelineCreateInfo cp{};
     cp.vertex_shader = cVs;
     cp.fragment_shader = cFs;
@@ -70,7 +77,11 @@ bool AtmospherePass::init(GpuContext& gpu) {
     // 2. Volumetric Valley Fog & Rainbow pipeline (half-res RGBA16F).
     SDL_GPUShader* fVs = loadEmbeddedShader(dev, {"shader/post/Fog.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
     SDL_GPUShader* fFs = loadEmbeddedShader(dev, {"shader/post/Fog.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 2});
-    if (!fVs || !fFs) return false;
+    if (!fVs || !fFs) {
+        if (fVs) SDL_ReleaseGPUShader(dev, fVs);
+        if (fFs) SDL_ReleaseGPUShader(dev, fFs);
+        return false;
+    }
     SDL_GPUGraphicsPipelineCreateInfo fp = cp;
     fp.vertex_shader = fVs;
     fp.fragment_shader = fFs;
@@ -82,7 +93,11 @@ bool AtmospherePass::init(GpuContext& gpu) {
     // 3. Rain & Snow streaks pipeline (alpha-blended in main HDR+Depth pass).
     SDL_GPUShader* pVs = loadEmbeddedShader(dev, {"shader/fx/WeatherFx.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
     SDL_GPUShader* pFs = loadEmbeddedShader(dev, {"shader/fx/WeatherFx.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 1});
-    if (!pVs || !pFs) return false;
+    if (!pVs || !pFs) {
+        if (pVs) SDL_ReleaseGPUShader(dev, pVs);
+        if (pFs) SDL_ReleaseGPUShader(dev, pFs);
+        return false;
+    }
 
     SDL_GPUColorTargetDescription blendTarget{};
     blendTarget.format = gpu.hdrFormat();
@@ -111,6 +126,10 @@ bool AtmospherePass::init(GpuContext& gpu) {
     SDL_ReleaseGPUShader(dev, pVs);
     SDL_ReleaseGPUShader(dev, pFs);
     return precipPipeline_ != nullptr;
+}
+
+void AtmospherePass::reset() {
+    hasCloudField_ = false;
 }
 
 void AtmospherePass::destroy(SDL_GPUDevice* device) {
@@ -177,7 +196,8 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         cf.bandLow = glm::vec4(1250.0f, 2550.0f, std::clamp(cover * 0.92f, 0.08f, 0.95f), windX);
         cf.bandMid = glm::vec4(3800.0f, 5100.0f, std::clamp(cover * 0.65f, 0.04f, 0.85f), windZ);
         cf.bandHigh = glm::vec4(8600.0f, 9900.0f, std::clamp(0.22f + cover * 0.55f, 0.12f, 0.85f), 0.45f);
-        cf.cameraParams = glm::vec4(0.08f, cam.tanHalfFovY, cam.aspect, float(frameIdx_));
+        cf.cameraParams = glm::vec4(cam.nearPlane, cam.tanHalfFovY, cam.aspect, float(frameIdx_));
+        cf.camForward = glm::vec4(cam.forward, 0.0f);
         cf.invViewProj = cam.invViewProjRotOnly;
 
         SDL_PushGPUVertexUniformData(cmd, 0, &cv, sizeof(cv));
@@ -212,8 +232,9 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
 
         FogFragUniforms ff{};
         ff.eyeWorldAndTime = glm::vec4(float(frame.eye[0]), float(frame.eye[1]), float(frame.eye[2]), elapsedSec);
-        ff.fogParams = glm::vec4(fogDensity, 55.0f + rainNorm * 65.0f, baseH, 0.08f);
+        ff.fogParams = glm::vec4(fogDensity, 55.0f + rainNorm * 65.0f, baseH, cam.nearPlane);
         ff.weatherParams = glm::vec4(rainNorm, hum, windX, windZ);
+        ff.camForward = glm::vec4(cam.forward, 0.0f);
 
         SDL_PushGPUVertexUniformData(cmd, 0, &fv, sizeof(fv));
         SDL_PushGPUFragmentUniformData(cmd, 0, &ff, sizeof(ff));

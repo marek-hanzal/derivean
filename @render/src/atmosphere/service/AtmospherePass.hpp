@@ -13,6 +13,7 @@ namespace derivean::render {
 class AtmospherePass {
 public:
     bool init(GpuContext& gpu);
+    void reset();
     void destroy(SDL_GPUDevice* device);
 
     // Uploads updated 2D cloud cover field when `@engine` delivers a new `CloudProjection`.

@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace derivean::app {
@@ -58,7 +59,10 @@ private:
     RmlGpuRenderer renderer_;
     Rml::Context* ctx_{};
     Rml::ElementDocument* doc_{};
+    bool rmlInitialised_{false};
     std::vector<std::unique_ptr<ClickListener>> listeners_;
+    std::unordered_map<std::string, std::string> textCache_;
+    std::unordered_map<std::string, bool> visCache_;
     UiCallbacks callbacks_{};
 
     uint32_t lastW_{};

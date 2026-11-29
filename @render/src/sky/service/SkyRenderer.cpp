@@ -31,7 +31,11 @@ bool SkyRenderer::init(GpuContext& gpu) {
     // 1. Sky dome pipeline (depth == 0.0 in reversed-Z -> full hardware Early-Z sky rejection behind terrain).
     SDL_GPUShader* skyVs = loadEmbeddedShader(dev, {"shader/sky/Sky.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
     SDL_GPUShader* skyFs = loadEmbeddedShader(dev, {"shader/sky/Sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 0, 1});
-    if (!skyVs || !skyFs) return false;
+    if (!skyVs || !skyFs) {
+        if (skyVs) SDL_ReleaseGPUShader(dev, skyVs);
+        if (skyFs) SDL_ReleaseGPUShader(dev, skyFs);
+        return false;
+    }
 
     SDL_GPUColorTargetDescription hdrTarget{};
     hdrTarget.format = gpu.hdrFormat();
@@ -61,7 +65,11 @@ bool SkyRenderer::init(GpuContext& gpu) {
     // 2. BSC5 9,096 star field pipeline (additive over sky dome at depth == 0.0).
     SDL_GPUShader* starVs = loadEmbeddedShader(dev, {"shader/sky/Stars.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
     SDL_GPUShader* starFs = loadEmbeddedShader(dev, {"shader/sky/Stars.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 1});
-    if (!starVs || !starFs) return false;
+    if (!starVs || !starFs) {
+        if (starVs) SDL_ReleaseGPUShader(dev, starVs);
+        if (starFs) SDL_ReleaseGPUShader(dev, starFs);
+        return false;
+    }
 
     SDL_GPUColorTargetDescription starTarget{};
     starTarget.format = gpu.hdrFormat();

@@ -8,13 +8,14 @@ struct CloudFragUniforms {
     float4 bandMid;            // x = base m, y = top m, z = cover [0..1], w = windZ
     float4 bandHigh;           // x = base m, y = top m, z = cover [0..1], w = heaping [0..1]
     float4 cameraParams;       // x = nearPlane, y = tanHalfFovY, z = aspect, w = frameIndex
+    float4 camForward;         // xyz = camera forward unit vector, w = unused
     float4x4 invViewProj;
 };
 
-[[vk::binding(0, 3)]] ConstantBuffer<CloudFragUniforms> uCloud;
-[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky;
-[[vk::binding(0, 2)]] Sampler2D cloudFieldTex;
-[[vk::binding(1, 2)]] Sampler2D sceneDepthTex;
+[[vk::binding(0, 3)]] ConstantBuffer<CloudFragUniforms> uCloud : register(b0, space3);
+[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b1, space3);
+[[vk::binding(0, 2)]] Sampler2D cloudFieldTex : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D sceneDepthTex : register(t1, space2) : register(s1, space2);
 
 struct FSIn {
     float2 uv  : TEXCOORD0;
@@ -123,9 +124,10 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float R = max(uSky.skyGlowAndRadius.w, 100000.0);
     float hEye = max(uSky.skyHorizonAndAlt.w, 0.0);
 
-    // Reconstruct linear distance to solid terrain from reversed-Z depth (z = near / dist).
+    // Reconstruct true Euclidean ray distance from reversed-Z depth (z = near / viewZ -> rayDist = viewZ / cosAngle).
     float rawDepth = sceneDepthTex.SampleLevel(i.uv, 0.0).r;
-    float maxDist = (rawDepth > 1e-6) ? (uCloud.cameraParams.x / rawDepth) : 140000.0;
+    float cosFwd = max(dot(dir, uCloud.camForward.xyz), 0.1);
+    float maxDist = (rawDepth > 1e-9) ? ((uCloud.cameraParams.x / rawDepth) / cosFwd) : 140000.0;
     maxDist = min(maxDist, 140000.0);
 
     // Interleave starting jitter per pixel for smooth step integration.
