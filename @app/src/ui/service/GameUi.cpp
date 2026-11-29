@@ -255,6 +255,7 @@ void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
 
 void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
                     const std::vector<derivean::sim::StormCell>* activeStorms,
+                    const std::vector<derivean::sim::GeoEvent>* activeEvents,
                     const derivean::Inspection* inspection,
                     const InputState& input,
                     const derivean::render::RenderDiagnostics& diag,
@@ -456,7 +457,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                 ? &(*frame->globalWeather)
                 : (cachedWeather_ ? &(*cachedWeather_) : nullptr);
             if (wxPtr && (weatherDigestDirty_ || (now - lastDigestSec_) >= 0.5)) {
-                weatherDigest_ = analyzeGlobalWeather(*wxPtr, activeStorms, frame->calendar.seconds);
+                weatherDigest_ = analyzeGlobalWeather(*wxPtr, activeStorms, frame->calendar.seconds, activeEvents);
                 weatherDigestDirty_ = false;
                 lastDigestSec_ = now;
             }

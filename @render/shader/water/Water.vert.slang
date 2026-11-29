@@ -67,7 +67,8 @@ VSOut vsMain(uint vid : SV_VertexID) {
     bool ocean = faceOpenOcean(raw.zw);
     float fade = waveDistanceFade(vertRange);
     if (ocean) displaced.y += uWave.meta.y;
-    if (fade > 0.0 && uCube.scaleAndClip.z > 0.5 && (ocean || uWave.stats.w > 0.5)) {
+    bool tsunami = ocean && uWave.tsunamiOrigin.z > 0.0 && vertRange < 4200.0;
+    if (uCube.scaleAndClip.z > 0.5 && (tsunami || (fade > 0.0 && (ocean || uWave.stats.w > 0.5)))) {
         bedDepth = ocean ? sampleWaterBed(waterFlowTex, worldBaseXZ, uWave).x
                          : sampleWaterCurrent(waterFlowTex, worldBaseXZ, uWave, false).w;
         displaced.y += sampleSurfaceWave(worldBaseXZ, uWave, bedDepth, ocean, 0.0, fade).height;

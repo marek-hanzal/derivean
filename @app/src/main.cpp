@@ -436,6 +436,7 @@ int main(int argc, char** argv) {
         const derivean::Frame* framePtr = (step && step->frame) ? step->frame.get() : nullptr;
         const derivean::sim::SpherePlanet* planetPtr = step ? step->globe.planet.get() : nullptr;
         const std::vector<derivean::sim::StormCell>* stormsPtr = step ? &step->globe.storms : nullptr;
+        const std::vector<derivean::sim::GeoEvent>* eventsPtr = step ? &step->globe.activeEvents : nullptr;
         const derivean::Inspection* inspPtr = (step && step->inspection) ? &(*step->inspection) : nullptr;
 
         derivean::render::RenderOptions rOpts{};
@@ -450,7 +451,7 @@ int main(int argc, char** argv) {
             framePtr ? framePtr->eye : derivean::Position{}, input.yaw, input.pitch};
         audio.update(framePtr, listener, dt, input.menuOpen || input.globeOpen);
 
-        ui.update(framePtr, planetPtr, stormsPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
+        ui.update(framePtr, planetPtr, stormsPtr, eventsPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
                   smoothFps, smoothMs, uint32_t(pxW), uint32_t(pxH), pixelScale);
 
         renderer.renderFrame(framePtr, camIn, rOpts, dt,
@@ -481,7 +482,7 @@ int main(int argc, char** argv) {
             if (worldSettled) {
                 if (screenshotPath) {
                     // Warm up and capture crisp 1440x900 native screenshot including RmlUi overlay.
-                    ui.update(framePtr, planetPtr, stormsPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
+                    ui.update(framePtr, planetPtr, stormsPtr, eventsPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
                               smoothFps, smoothMs, 1440, 900, 1.0f);
                     const bool saved = renderer.captureFramePng(
                         screenshotPath, 1440, 900, framePtr, camIn, rOpts, dt,

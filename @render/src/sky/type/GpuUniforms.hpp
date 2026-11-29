@@ -107,6 +107,11 @@ struct alignas(16) WaveImpulseGpu {
     glm::vec4 wlSpdDamp{};   // x = wavelength m, y = speed m/s, z = damping 1/m, w = kind
 };
 
+struct alignas(16) TsunamiGpu {
+    glm::vec4 pulse{}; // x = age (s) at eye, y = period (s), z = amplitude (m), w = reference depth (m)
+    glm::vec4 slowness{}; // xy = projected travel-time gradient in s/m
+};
+
 // Exact std140 mirror of `WaterWaves.WaveUniforms` (shared by Water.vert, Water.frag, and Underwater.frag).
 struct alignas(16) WaveUniforms {
     glm::vec4 meta{};        // x = time s, y = tide+surge m, z = windSpeed m/s, w = seaLevel world m
@@ -122,6 +127,8 @@ struct alignas(16) WaveUniforms {
     glm::vec4 flowMeta{};    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = unused
     std::array<WaveCompGpu, 6> comps{};
     std::array<WaveImpulseGpu, 8> impulses{};
+    glm::vec4 tsunamiOrigin{}; // xy = eye XZ (m), z = projected tsunami count
+    std::array<TsunamiGpu, 8> tsunamis{};
 };
 
 struct alignas(16) UnderwaterUniforms {

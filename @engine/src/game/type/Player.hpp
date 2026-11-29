@@ -5,6 +5,7 @@
 namespace derivean {
 
 struct Footing {
+    sim::Vec3 tsunamiVelocity; // local ENU, m/s
     std::optional<double> ground;
     std::optional<double> water;
     bool overOcean{};

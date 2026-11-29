@@ -18,6 +18,7 @@ namespace derivean::app {
 struct GlobeUiSnapshot {
     std::shared_ptr<const derivean::sim::SpherePlanet> planet;
     std::vector<derivean::sim::StormCell> storms;
+    std::vector<derivean::sim::GeoEvent> activeEvents;
 };
 
 struct SimStepResult {

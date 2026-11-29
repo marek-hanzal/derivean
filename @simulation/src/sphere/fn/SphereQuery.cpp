@@ -1,4 +1,5 @@
 // Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~548 lines).
+#include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -341,6 +342,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     world.air.timeSeconds = world.instant.seconds;
     world.sky = skyAt(world.instant);
     world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+    updateTsunamis(world);
     return world;
 }
 
@@ -367,6 +369,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
     world.activeEvents = activeGeoEvents(world.planet, world.geoSites, world.instant.seconds);
+    updateTsunamis(world, geologyChanged);
     return geologyChanged;
 }
 

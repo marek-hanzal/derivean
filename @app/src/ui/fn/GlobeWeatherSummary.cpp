@@ -138,7 +138,8 @@ DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& w
 
 GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                                          const std::vector<derivean::sim::StormCell>* storms,
-                                         double calendarSeconds) {
+                                         double calendarSeconds,
+                                         const std::vector<derivean::sim::GeoEvent>* activeEvents) {
     GlobalWeatherDigest out{};
 
     // 1. Authoritative named storm cells (Hurricanes, Supercells + live Tornadoes, Extratropical Cyclones).
@@ -156,8 +157,16 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
             pushStormMarker(out, kindCode, sc.center, sc.intensity, sc.maxWind,
                             sc.radiusMax * 0.001, sc.radiusOuter * 0.001, tornPtr);
         }
-        // 1b. Live tectonic earthquakes (EQ / TSUNAMI) & volcanic eruptions (VOLC) from SphereWorld::activeEvents.
-        for (const auto& ev : sphereWorld->activeEvents) {
+    } else {
+        for (const auto& st : wx.storms) {
+            pushStormMarker(out, st.kind, {st.center[0], st.center[1], st.center[2]},
+                            st.intensity, st.maxWind, st.radiusMaxKm, st.radiusOuterKm, nullptr);
+        }
+    }
+
+    // 1b. Live tectonic earthquakes (EQ / TSUNAMI) & volcanic eruptions (VOLC) from SphereWorld::activeEvents.
+    if (activeEvents) {
+        for (const auto& ev : *activeEvents) {
             char pbuf[48], dbuf[64];
             WeatherMarker m{};
             m.center = ev.unitDir;
@@ -183,11 +192,6 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
             m.pinLabel = pbuf;
             m.detail = dbuf;
             out.markers.push_back(std::move(m));
-        }
-    } else {
-        for (const auto& st : wx.storms) {
-            pushStormMarker(out, st.kind, {st.center[0], st.center[1], st.center[2]},
-                            st.intensity, st.maxWind, st.radiusMaxKm, st.radiusOuterKm, nullptr);
         }
     }
 
@@ -391,6 +395,16 @@ bool isSevereWeatherMarker(WeatherMarkerKind kind) {
         || kind == WeatherMarkerKind::Hurricane
         || kind == WeatherMarkerKind::Supercell
         || kind == WeatherMarkerKind::Cyclone;
+}
+
+GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
+                                         const derivean::sim::SphereWorld* sphereWorld,
+                                         double calendarSeconds) {
+    return analyzeGlobalWeather(
+        wx,
+        sphereWorld ? &sphereWorld->air.storms : nullptr,
+        calendarSeconds,
+        sphereWorld ? &sphereWorld->activeEvents : nullptr);
 }
 
 } // namespace derivean::app

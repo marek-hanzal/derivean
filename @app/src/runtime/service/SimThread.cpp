@@ -81,6 +81,7 @@ void SimThread::loop() {
         res.anchorUp = game_->anchor.up;
         res.globe.planet = game_->nature.planetSnapshot;
         res.globe.storms = game_->nature.sphere.air.storms;
+        res.globe.activeEvents = game_->nature.sphere.activeEvents;
 
         lock.lock();
         completed_ = std::move(res);

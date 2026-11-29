@@ -218,9 +218,9 @@ struct Game {
     double waveForcingTide{};
     WaterEnvironment waterEnv;
     uint64_t coastalCursor{};
+    double lastTsunamiCoastCalendar{};
     uint64_t lastCoastalTick{};
     std::unordered_set<uint32_t> splashedBodies;
-    std::unordered_set<uint64_t> emittedGeoEvents;
     double cloudsClock{-1e9};
     double cloudsCalendar{-1e9};
     double cloudsAirTime{-1e18};

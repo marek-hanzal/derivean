@@ -13,6 +13,7 @@
 #include "sky/type/CelestialFX.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
+#include "water/fn/WaveHeight.hpp"
 #include "weather/type/LightningState.hpp"
 
 #include <cmath>
@@ -542,6 +543,22 @@ void testInspectorAndEpochs() {
            "Submarine M7.6 earthquake surfaces as TSUNAMI/EQ severe pin with pin-eq class");
 }
 
+void testTsunamiWaterline() {
+    using namespace derivean::render;
+    derivean::Frame frame{};
+    frame.eye = {0.0, 2.0, 0.0};
+    frame.ground = -40.0;
+    frame.overOcean = true;
+    frame.waterLevel = 3.0;
+    frame.waves.tsunamis.push_back({200.0, 300.0, 3.0, 40.0, 0.05, 0.0});
+    UnderwaterState state;
+    WaveUniforms waves;
+    UnderwaterUniforms underwater;
+    updateWaterAndUnderwater(state, frame, nullptr, {}, {}, 1.0f / 60.0f, 1920, 1080, waves, underwater);
+    expect(state.waterMode == 1 && state.eyeDepth == 1.0f && waves.tsunamiOrigin.z == 1.0f,
+           "A marine tsunami crest above the wind-wave envelope enables the underwater pass");
+}
+
 void testDoubleSpaceFlight() {
     derivean::app::InputState in{};
     auto sendKey = [&](SDL_Keycode key, uint64_t timeMs) {
@@ -593,8 +610,9 @@ int main() {
     testStormLightningFx();
     testInspectorAndEpochs();
     testDoubleSpaceFlight();
+    testTsunamiWaterline();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (12 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (13 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

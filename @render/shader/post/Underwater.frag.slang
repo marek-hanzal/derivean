@@ -240,7 +240,8 @@ float4 fsMain(FSIn i) : SV_Target0 {
         float maxWaveCrest = uWave.meta.w + uWave.meta.y + max(0.45, uWave.stats.x * 1.15) + 0.25;
         if (uUw.waterMeta.y > 0.65) {
             localWaterY = max(eyeWorld.y + uUw.waterMeta.y, uUw.waterMeta.x);
-        } else if (uWave.stats.w < 0.5 && nearWorld.y > maxWaveCrest && nearWorld.y > uUw.waterMeta.x + 0.05) {
+        } else if (uWave.stats.w < 0.5 && uWave.tsunamiOrigin.z < 0.5
+                   && nearWorld.y > maxWaveCrest && nearWorld.y > uUw.waterMeta.x + 0.05) {
             localWaterY = min(maxWaveCrest, nearWorld.y - 0.1);
         } else {
             localWaterY = max(evalOceanSurfaceY(nearWorld.xz, uWave, uUw.shoreInfo), uUw.waterMeta.x);

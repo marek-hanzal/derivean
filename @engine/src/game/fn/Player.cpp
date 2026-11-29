@@ -1,6 +1,7 @@
 // Cohesive player locomotion, swimming, water-current/vortex drift, wind/storm drag, and collision recovery (~260 lines).
 #include "game/type/Player.hpp"
 #include "sphere/fn/StormSystems.hpp"
+#include "sphere/fn/Tsunami.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
 
@@ -82,10 +83,14 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
     if (col.oceanConnected && col.seaLevel > -50000.0) {
         const double bedDepth = std::max(0.0, col.seaLevel + game.waves.tideHeight - col.ground);
         const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true, 0.34, &game.waterFlow);
-        const double surfaceY = col.seaLevel + ws.height;
+        const auto& world = game.nature.sphere;
+        const auto dir = sim::normalized(sim::localToEcef(game.anchor, point[0], 0.0, point[2]));
+        const auto tsunami = sim::sampleTsunami(world, dir, bedDepth, world.instant.seconds);
+        const double surfaceY = col.seaLevel + ws.height + tsunami.height;
         if (surfaceY > col.ground) {
             footing.water = surfaceY;
             footing.overOcean = true;
+            footing.tsunamiVelocity = sim::ecefVectorToLocal(game.anchor, tsunami.velocity);
         }
     }
     if (col.freshwaterLevel > col.ground + 0.05) {
@@ -170,6 +175,10 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     // eddy/maelstrom tangential swirl + gentle core suction when wading or swimming in open surface water.
     const bool aboveGround = !footing.ground || feet[1] > *footing.ground - 3.0;
     if (aboveGround && naturalDepth > 0.15 && !game.held) {
+        if (footing.overOcean) {
+            move.velocity[0] += float(footing.tsunamiVelocity.x);
+            move.velocity[2] += float(footing.tsunamiVelocity.z);
+        }
         const auto medium = footing.overOcean ? sim::WaterMedium::Marine : sim::WaterMedium::Fresh;
         const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, feet[0], feet[2], medium);
         const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);

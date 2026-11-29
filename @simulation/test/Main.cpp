@@ -17,6 +17,7 @@ void testMaterials();
 void testAstronomy();
 void testNightSky();
 void testWaves();
+void testTsunami();
 void testWorkersClaim();
 void testWorkersCeiling();
 void testExact();
@@ -38,6 +39,7 @@ constexpr Test Tests[] = {
     {"testAstronomy", testAstronomy, "unit"},
     {"testNightSky", testNightSky, "unit"},
     {"testWaves", testWaves, "sphere"},
+    {"testTsunami", testTsunami, "sphere"},
     {"testWorkersClaim", testWorkersClaim, "unit"},
     {"testWorkersCeiling", testWorkersCeiling, "unit"},
     {"testExact", testExact, "unit"},
