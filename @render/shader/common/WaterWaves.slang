@@ -1,4 +1,4 @@
-// Cohesive surface waves, current advection, rain, foam, and caustics (~290 lines).
+// Cohesive surface waves, current advection, rain, foam, and caustics (324 lines).
 module WaterWaves;
 
 import Common;
@@ -18,9 +18,11 @@ public struct WaveUniforms {
     public float4 stats;       // x = significantHeight m, y = dominantPeriod s, z = rainIntensity, w = impulseCount
     public float4 absorption;  // rgb = Beer-Lambert k(R,G,B)
     public float4 scatter;     // rgb = backscatter albedo
+    public float4 freshAbsorption;
+    public float4 freshScatter;
     public float4 origin;      // xyz = renderOrigin world m, w = eyeDepthCenter m
     public float4 camFwdNear;  // xyz = camForward, w = nearPlane m
-    public float4 screenInv;   // xy = 1/w, 1/h, zw = w, h
+    public float4 screenInv;   // xy = 1/w, 1/h, zw = tan half horizontal/vertical FOV
     public float4 flowGrid;    // xy = flow originXZ (world m), z = 1/span (1/m)
     public float4 flowMeta;    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = unused
     public WaveCompGpu comps[6];
@@ -52,6 +54,11 @@ public float4 sampleWaterBed(Sampler2DArray flowTex, float2 worldXZ, WaveUniform
 
 public float4 sampleWaterCurrent(Sampler2DArray flowTex, float2 worldXZ, WaveUniforms waves, bool ocean) {
     return sampleFlowLayer(flowTex, worldXZ, waves, ocean ? 1.0 : 2.0, float4(0.0));
+}
+
+// Inland layer: wet coverage, wind fetch (m), bank aeration.
+public float3 sampleInlandWater(Sampler2DArray flowTex, float2 worldXZ, WaveUniforms waves) {
+    return sampleFlowLayer(flowTex, worldXZ, waves, 3.0, float4(0.0)).xyz;
 }
 
 public float waveHash(float2 p) {
@@ -88,7 +95,7 @@ public struct SurfaceWave {
     public float foam;
 };
 
-public float waveDistanceFade(float range) { return 1.0 - smoothstep(130.0, 230.0, range); }
+public float waveDistanceFade(float range) { return 1.0 - smoothstep(175.0, 400.0, range); }
 
 float waterWaveFilter(float foot, float k) {
     return 1.0 - smoothstep(0.16, 0.5, foot * k / TWO_PI);
@@ -196,30 +203,45 @@ float2 rippleSlope(float2 p, float2 dir, float time, float foot, float slope, fl
     return dir * (slope * lerp(0.24, 1.35, packet) * cos(phase) * waterWaveFilter(foot, k));
 }
 
-float2 currentRippleSlope(float2 p, float foot) {
+float2 currentRippleSlope(float2 p, float foot, float scale) {
     // Aperiodic, gently elongated detail gives flow something visible to carry
     // without imprinting a globally coherent set of crests across a river.
     const float2 axis = float2(0.80, 0.60);
     const float2 across = float2(-0.60, 0.80);
-    float2 u = float2(dot(p, axis), dot(p, across));
+    float2 u = float2(dot(p, axis), dot(p, across)) * scale;
     float2 broad = waterNoiseGradient(u * float2(1.35, 0.78));
     float2 fine = waterNoiseGradient(u * float2(3.7, 2.25) + float2(18.7, 6.4));
-    return (axis * broad.x + across * broad.y * 0.58) * (1.0 - smoothstep(0.15, 0.85, foot))
-         + (axis * fine.x + across * fine.y * 0.61) * (0.32 * (1.0 - smoothstep(0.08, 0.40, foot)));
+    return (axis * broad.x + across * broad.y * 0.58) * (1.0 - smoothstep(0.15, 0.85, foot * scale))
+         + (axis * fine.x + across * fine.y * 0.61) * (0.32 * (1.0 - smoothstep(0.08, 0.40, foot * scale)));
 }
 
-public float2 waterDetailSlope(float2 xz, float2 velocity, float t, float wind, float2 windDir, float foot, bool ocean) {
+public float2 waterDetailSlope(float2 xz, float2 velocity, float t, float wind, float2 windDir,
+                              float foot, float depth, float inlandFetch, bool ocean) {
     float2 across = float2(-windDir.y, windDir.x);
-    float breeze = lerp(0.070, 0.18, float(ocean)) * sqrt(saturate(wind / 10.0)) * smoothstep(0.03, 0.35, wind);
+    float exposedLake = smoothstep(24.0, 144.0, inlandFetch) * smoothstep(0.2, 1.3, depth);
+    float breeze = lerp(0.060 + 0.10 * exposedLake, 0.19, float(ocean)) * sqrt(saturate(wind / 10.0));
     float2 slope = rippleSlope(xz, windDir, t, foot, breeze, 3.5, 1.65)
                  + rippleSlope(xz, normalize(windDir + across * 0.65), t, foot, breeze * 0.70, 5.3, 1.30)
                  + rippleSlope(xz, normalize(windDir - across * 1.05), t, foot, breeze * 0.48, 10.6, 0.96);
+    // Longer waves on exposed lake surfaces retain structure at a larger footprint.
+    float lakeSwell = breeze * exposedLake;
+    if (lakeSwell > 0.001) {
+        slope += rippleSlope(xz, windDir, t, foot, lakeSwell * 0.65, 1.35, 2.5)
+               + rippleSlope(xz, normalize(windDir - across * 0.35), t, foot, lakeSwell * 0.42, 2.2, 2.0);
+    }
+
     float speed = length(velocity);
-    float currentDetail = lerp(0.095, 0.024, float(ocean)) * smoothstep(0.03, 0.75, speed);
-    if (currentDetail > 0.001 && foot < 0.85) {
+    float currentDetail = lerp(0.21, 0.025, float(ocean)) * smoothstep(0.08, 2.0, speed);
+    if (currentDetail > 0.001 && foot < 2.0) {
         FlowTrace advected = flowTrace(xz, velocity, t);
-        slope += currentDetail * lerp(currentRippleSlope(advected.first, foot),
-                                      currentRippleSlope(advected.second, foot), advected.blend);
+        // Blend fixed fine and broad structures with current speed. Changing local
+        // speed never rescales or rotates the phase of an existing world-space lattice.
+        float broaden = smoothstep(0.30, 2.4, speed);
+        float2 fine = lerp(currentRippleSlope(advected.first, foot, 1.0),
+                          currentRippleSlope(advected.second, foot, 1.0), advected.blend);
+        float2 broad = lerp(currentRippleSlope(advected.first + 17.0, foot, 0.43),
+                           currentRippleSlope(advected.second + 17.0, foot, 0.43), advected.blend);
+        slope += currentDetail * lerp(fine, broad, broaden);
     }
     return slope;
 }
@@ -272,7 +294,9 @@ public float waterFoam(float3 position, float3 geomNormal, float2 velocity, floa
     }
     if (aeration <= 0.001) return 0.0;
     FlowTrace advected = flowTrace(position.xz, velocity, t);
-    float mask = lerp(foamPatch(advected.first, foot), foamPatch(advected.second, foot), advected.blend);
+    float2 churn = float2(sin(t * 1.1), cos(t * 0.87)) * 0.14;
+    float mask = lerp(foamPatch(advected.first + churn, foot),
+                      foamPatch(advected.second + churn, foot), advected.blend);
     return aeration * (0.10 + 0.65 * mask);
 }
 

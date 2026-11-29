@@ -102,3 +102,6 @@ public uint faceLevel(uint2 zw) { return (zw.y >> 3u) & 15u; }
 
 // Bit 16 is set only on the connected marine sheet (PackFaces.cpp).
 public bool faceOpenOcean(uint2 faceZW) { return (faceZW.y & (1u << 16u)) != 0u; }
+
+// Detached marine pools use seawater optics without open-ocean dynamics.
+public bool faceSalineWater(uint2 faceZW) { return (faceZW.y & (1u << 17u)) != 0u; }

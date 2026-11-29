@@ -113,9 +113,11 @@ struct alignas(16) WaveUniforms {
     glm::vec4 stats{};       // x = significantHeight m, y = dominantPeriod s, z = rainIntensity, w = impulseCount
     glm::vec4 absorption{0.36f, 0.055f, 0.018f, 0.0f};
     glm::vec4 scatter{0.0016f, 0.014f, 0.032f, 0.0f};
+    glm::vec4 freshAbsorption{};
+    glm::vec4 freshScatter{};
     glm::vec4 origin{};      // xyz = renderOrigin world m, w = eyeDepthCenter m (>0 underwater)
     glm::vec4 camFwdNear{};  // xyz = camera forward unit dir, w = nearPlane m
-    glm::vec4 screenInv{};   // xy = 1/fullW, 1/fullH, z = fullW, w = fullH
+    glm::vec4 screenInv{};   // xy = 1/fullW, 1/fullH, zw = tan half horizontal/vertical FOV
     glm::vec4 flowGrid{};    // xy = flow originXZ (world m), z = 1/span (1/m)
     glm::vec4 flowMeta{};    // x = gridSize (64), y = flowActive [0/1], z = fetchMeters, w = unused
     std::array<WaveCompGpu, 6> comps{};
@@ -130,7 +132,7 @@ struct alignas(16) UnderwaterUniforms {
     glm::vec4 renderOrigin{};// xyz = renderOrigin world m, w = unused
     glm::vec4 waterMeta{};   // x = flatVoxelWaterY (-1e9 if none), y = eyeDepthCenter m, z = waveTime s, w = waterMode (0/1/2)
     glm::vec4 blurMeta{};    // x = diveBlur, y = emergeBlur, z = aspect, w = rayGain
-    glm::vec4 shoreInfo{};   // x = bedDepth m, yz = shoreSlope, w = hasShore [0/1]
+    glm::vec4 shoreInfo{};   // x = bedDepth m, y = saline, w = hasShore [0/1]
     glm::vec4 auroraUnder{}; // rgb = aurora underwater tint, w = strength
 };
 

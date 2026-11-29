@@ -303,13 +303,63 @@ void testWaves() {
             "sampleWaterFlow returns finite bathymetry, currents, and bounded estuarine plume");
     const WaveForcing forcing = computeWaveForcing(
         world, anchor, 0.0, 0.0, 9.0, 3.0, world.planet.seaLevel, 0.2, fs.velX, fs.velZ, std::max(0.5, fs.bedDepth));
-    require(forcing.fetchMeters >= 0.0 && forcing.fetchMeters <= 420000.0 && forcing.swellHeight == 0.0,
-            "local wind forcing reports bounded fetch and does not synthesize incoming remote swell");
+    require(forcing.fetchMeters >= 0.0 && forcing.fetchMeters <= 420000.0 && forcing.swellHeight >= 0.0 && forcing.swellHeight <= 1.45,
+            "local forcing reports bounded wind fetch and boundary swell");
     const auto land = sampleSphereTerrain(world.planet, anchor.up);
     const double drySea = std::min(world.planet.seaLevel, land.ground - 1.0);
     const WaveForcing dryForcing = computeWaveForcing(world, anchor, 0.0, 0.0, 9.0, 3.0, drySea, 0.0, 0.0, 0.0, 40.0);
     require(dryForcing.fetchMeters == 0.0 && dryForcing.swellHeight == 0.0,
             "the dry query cannot acquire open-water fetch or swell");
+
+    SphereWorld openSea = world;
+    std::fill(openSea.planet.elevation.begin(), openSea.planet.elevation.end(), float(world.planet.seaLevel - 2600.0));
+    std::fill(openSea.planet.oceanMask.begin(), openSea.planet.oceanMask.end(), 1.0f);
+    std::fill(openSea.planet.oceanWet.begin(), openSea.planet.oceanWet.end(), 1);
+    const auto calmBasin = computeWaveForcing(openSea, anchor, 0.0, 0.0, 0.0, 0.0, world.planet.seaLevel, 0.0);
+    const auto windyBasin = computeWaveForcing(openSea, anchor, 0.0, 0.0, -5.0, 2.0, world.planet.seaLevel, 0.0);
+    require(calmBasin.fetchMeters == 0.0 && calmBasin.swellHeight > 1.0
+                && calmBasin.swellHeight == windyBasin.swellHeight
+                && calmBasin.swellDirX == windyBasin.swellDirX && calmBasin.swellDirZ == windyBasin.swellDirZ,
+            "exposed ocean carries incoming swell with no local wind and keeps its direction when the wind turns");
+
+    // Controlled descending reach ending at a dry bank. Wet faces and their
+    // midpoint samples are fixed, so mass flow cannot appear in the dry cell.
+    constexpr int n = WaterFlowGridSize;
+    WaterFlowTerrain river;
+    river.planet = &world.planet;
+    river.planetTime = world.planet.time;
+    river.anchor = anchor;
+    river.originX = river.originZ = -4.0 * n;
+    river.centers.assign(n * n, {100.0, DryWaterLevel, 0.0, false});
+    river.midpoints.assign(2 * n * n, WaterFlowTerrain::Column{-40.0, 10.0, 0.0, false});
+    const auto index = [](int x, int z) { return size_t(z) * n + size_t(x); };
+    for (int z = 30; z <= 33; ++z) {
+        for (int x = 24; x <= 34; ++x) {
+            const double stage = 8.0 - 0.20 * (x - 24);
+            const Material bed = z >= 32 ? Material::Silt : Material::Bedrock;
+            river.centers[index(x, z)] = {stage - 0.4, stage, 80.0 * 31557600.0, false, bed};
+        }
+    }
+    const auto reach = buildWaterFlowGrid(world, anchor, 0.0, 0.0, world.planet.seaLevel,
+                                          0.0, 0.0, 5.0, 0.0, 0.0, &river);
+    const size_t middle = index(30, 31), bank = index(34, 31), dry = index(35, 31);
+    require(reach.velX[middle] > 1.5f && reach.bankFoam[middle] == 0.0f
+                && reach.velX[bank] == 0.0f && reach.bankFoam[bank] > 0.5f && reach.bankFoam[dry] == 0.0f,
+            "only removed incoming normal flow foams at the obstruction and the bank blocks transport");
+    require(reach.windFetch[middle] > 40.0f && reach.windFetch[index(24, 31)] == 4.0f
+                && reach.windFetch[dry] == 0.0f, "inland wind fetch starts at connected upwind water and stops at a bank");
+    require(reach.plumeTurbidity[index(30, 32)] > reach.plumeTurbidity[middle] + 0.05f,
+            "the same current lifts a local optical sediment contribution over loose silt");
+    for (auto& cell : river.centers) {
+        if (cell.freshwaterLevel > DryWaterLevel) {
+            cell.freshwaterLevel = 8.0;
+            cell.ground = 7.6;
+        }
+    }
+    const auto still = buildWaterFlowGrid(world, anchor, 0.0, 0.0, world.planet.seaLevel,
+                                          0.0, 0.0, 5.0, 0.0, 0.0, &river);
+    require(still.bankFoam[bank] == 0.0f && still.plumeTurbidity[index(30, 32)] == 0.0f,
+            "the same still shallow bed has no contact foam or resuspended sediment");
 
     std::cout << "PASS [Waves] springTide=" << springCalm.tideHeight << "m stormHs=" << storm.significantHeight
               << "m bayHs=" << bayWaves.significantHeight << "m oceanHs=" << oceanWaves.significantHeight

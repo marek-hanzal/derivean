@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace derivean {
 namespace {
@@ -22,7 +23,7 @@ constexpr double FlowTideTolerance = double(VoxelSize) / 10.0;
 constexpr double FlowTideRefreshSeconds = 60.0;
 
 Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye) {
-    double nearest = 64.0 * 64.0;
+    double nearest = std::numeric_limits<double>::infinity();
     Position point = eye;
     for (int z = 0; z < grid.size; ++z) {
         for (int x = 0; x < grid.size; ++x) {
@@ -49,30 +50,11 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
     const double liquidRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
-    const double tempC = sample.temperature - 273.15;
-    const Material bedMat = sample.surface;
-    const double sedTurb =
-        (bedMat == Material::Clay || bedMat == Material::Silt || bedMat == Material::Mudstone) ? 0.72
-        : (bedMat == Material::Soil || bedMat == Material::Shale || bedMat == Material::Till) ? 0.42
-        : (bedMat == Material::Sand) ? 0.08
-        : 0.02;
-    const double carb =
-        (bedMat == Material::Chalk || bedMat == Material::Limestone || bedMat == Material::Travertine || bedMat == Material::Marble)
-            ? 0.85
-            : (bedMat == Material::Sand ? 0.25 : 0.0);
-    const double ironMin =
-        std::clamp(sample.geotherm * 6.0 + sample.magmaShare * 0.9
-            + ((bedMat == Material::IronFormation || bedMat == Material::Sinter || bedMat == Material::Hyaloclastite) ? 0.55 : 0.0),
-            0.0, 1.0);
-    const sim::WaterChemistry chem{
-        tempC,
-        sample.salinity > 0.0 ? sample.salinity : game.nature.sphere.planet.salinity,
-        sedTurb,
-        carb,
-        ironMin,
-        game.nature.sphere.planet.time * 1e-9,
-        sample.waterDepth,
-    };
+    // Base optical media are independent of the observer's ground material and
+    // altitude. Spatial sediment variation comes from the water grid.
+    sim::WaterChemistry chem{};
+    chem.salinity = sw.planet.salinity;
+    chem.planetAgeGyr = sw.planet.time * 1e-9;
     sim::pruneWaveImpulses(game.waveImpulses, game.clock);
     const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
     const double seaScale = hasOcean ? 1.0 : 0.0;
@@ -106,7 +88,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     if (forcingDue) {
         // The local field can be viewed from dry shore. Trace the wind fetch from a nearby mapped
         // marine cell, while keeping the wave reference independent of the observer's depth.
-        const Position point = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight
+        const Position point = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight - 0.15
             ? eye : marineForcingPoint(game.waterFlow, eye);
         game.waveForcing = sim::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
             sample.seaLevel, tide.tideHeight);
@@ -145,6 +127,12 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
 }
 
 void projectWaterState(const Game& game, Frame& frame) {
+    const sim::WaterOptics fresh = sim::computeWaterOptics({
+        .temperatureC = 15.0,
+        .salinity = 0.0,
+        .sedimentTurbidity = 0.06,
+        .planetAgeGyr = game.nature.sphere.planet.time * 1e-9,
+    }, 0.0);
     frame.waves = {
         game.waves.tideHeight,
         game.waves.barometricSurge,
@@ -162,6 +150,8 @@ void projectWaterState(const Game& game, Frame& frame) {
         game.waves.components,
         game.waves.impulses,
         game.waves.vortices,
+        fresh.absorption,
+        fresh.scatter,
     };
 }
 

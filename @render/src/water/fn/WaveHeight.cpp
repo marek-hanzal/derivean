@@ -27,9 +27,11 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
                               float(wf.rainIntensity), float(nImp));
     outWave.absorption = glm::vec4(float(wf.absorption[0]), float(wf.absorption[1]), float(wf.absorption[2]), 0.0f);
     outWave.scatter = glm::vec4(float(wf.scatter[0]), float(wf.scatter[1]), float(wf.scatter[2]), 0.0f);
+    outWave.freshAbsorption = glm::vec4(float(wf.freshAbsorption[0]), float(wf.freshAbsorption[1]), float(wf.freshAbsorption[2]), 0.0f);
+    outWave.freshScatter = glm::vec4(float(wf.freshScatter[0]), float(wf.freshScatter[1]), float(wf.freshScatter[2]), 0.0f);
     outWave.camFwdNear = glm::vec4(cam.forward, cam.nearPlane);
     outWave.screenInv = glm::vec4(1.0f / float(std::max(width, 1u)), 1.0f / float(std::max(height, 1u)),
-                                  float(std::max(width, 1u)), float(std::max(height, 1u)));
+                                  cam.tanHalfFovY * cam.aspect, cam.tanHalfFovY);
     const bool flowValid = flowGrid && flowGrid->size > 0
         && flowGrid->bedDepth.size() == size_t(flowGrid->size) * size_t(flowGrid->size);
     const float flowSpan = flowValid ? float(flowGrid->cell * double(flowGrid->size)) : 512.0f;
@@ -114,7 +116,8 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
                                    float(cam.renderOrigin[2]), 0.0f);
     outUw.waterMeta = glm::vec4(float(flatSurfY), eyeDepth, float(wf.time), float(mode));
     outUw.blurMeta = glm::vec4(state.diveBlur, state.emergeBlur, aspect, 1.0f);
-    outUw.shoreInfo = glm::vec4(float(bedDepthAtEye), 0.0f, 0.0f, hasGround ? 1.0f : 0.0f);
+    const bool salineView = mode == 1 || (frame.overMarinePool && lakeSurfY >= voxelSurfY);
+    outUw.shoreInfo = glm::vec4(float(bedDepthAtEye), salineView ? 1.0f : 0.0f, 0.0f, hasGround ? 1.0f : 0.0f);
     const float auNight = std::clamp((-sky.sunDirAndEclipse.y + 0.04f) / 0.16f, 0.0f, 1.0f);
     outUw.auroraUnder = glm::vec4(0.10f, 0.72f, 0.42f, sky.auroraParams.w * auNight * 0.45f);
 }

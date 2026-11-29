@@ -298,7 +298,7 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
                     yCube - anchor[1],
                     fc.at.z * derivean::CubeSide - anchor[2],
                 };
-                packEngineFaces(sheet.faces, fc.level, relHome, rise, packedWater, sheet.openOcean);
+                packEngineFaces(sheet.faces, fc.level, relHome, rise, packedWater, sheet.openOcean, sheet.saline);
             }
             wb.setPackedChunk(fc.id, packedWater);
         } else {

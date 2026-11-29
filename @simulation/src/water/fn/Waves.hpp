@@ -21,6 +21,8 @@ TideEstimate computeTideEstimate(
     double pressurePa = 101325.0,
     double eqTideMean = 0.0);
 
+WaterOptics computeWaterOptics(const WaterChemistry& chemistry, double windSpeed);
+
 // Computes the authoritative astronomical tide (Moon + Sun degree-2/3 potential with IERS Love
 // factor, coastal shelf amplification, and wet-ocean-mask mean `eqTideMean` subtracted to conserve
 // global ocean volume), spring-neap lunar phase factor, and six linear directional wave components

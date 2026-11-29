@@ -1,4 +1,4 @@
-// Cohesive wave spectrum, phase transport, impulses and point evaluation (~439 lines).
+// Cohesive wave spectrum, phase transport, impulses and point evaluation (450 lines).
 #include "water/fn/Waves.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -88,6 +88,36 @@ TideEstimate computeTideEstimate(
     return est;
 }
 
+WaterOptics computeWaterOptics(const WaterChemistry& chemistry, double windSpeed) {
+    // Physical water optics from local chemistry, temperature, salinity, sediment, and planetary epoch
+    //    (Pope & Fry 1997 pure-water baseline + phytoplankton chlorophyll + CDOM + suspended fines + Fe2+/silica).
+    const double coldFrac = std::clamp((22.0 - chemistry.temperatureC) / 22.0, 0.0, 1.0);
+    const double chlorophyll = 0.06 + 0.78 * coldFrac * coldFrac;
+    const double brackish = std::clamp((20.0 - chemistry.salinity) / 20.0, 0.0, 1.0);
+    const double shelfStir = std::clamp((12.0 - chemistry.waterDepth) / 12.0, 0.0, 1.0)
+                           * std::clamp(windSpeed / 16.0, 0.0, 1.0);
+    const double turbidity = std::clamp(chemistry.sedimentTurbidity * (0.45 + 0.55 * shelfStir) + brackish * 0.25, 0.0, 1.0);
+    const double archeanFe = std::clamp((2.3 - chemistry.planetAgeGyr) / 1.0, 0.0, 1.0);
+    const double mineral = std::clamp(chemistry.mineralIron + archeanFe * 0.65, 0.0, 1.0);
+    const double carb = std::clamp(chemistry.carbonate, 0.0, 1.0);
+
+    // Beer-Lambert spectral absorption (1/m): clear warm seas see 25..45 m; cold/turbid/anoxic seas shift naturally.
+    WaterOptics optics;
+    optics.absorption = {
+        0.35 + 0.04 * chlorophyll + 0.14 * turbidity + 0.08 * mineral,
+        0.048 + 0.022 * chlorophyll + 0.11 * turbidity + 0.015 * mineral,
+        0.016 + 0.036 * chlorophyll + 0.16 * turbidity + 0.065 * mineral + 0.025 * brackish,
+    };
+    // Dark volume back-scatter albedo (never milky cream!): jewel sapphire in tropics, emerald in cold/Fe seas.
+    optics.scatter = {
+        0.0014 + 0.0010 * chlorophyll + 0.016 * turbidity + 0.004 * mineral + 0.002 * carb,
+        0.0125 + 0.0095 * chlorophyll + 0.015 * turbidity + 0.018 * mineral + 0.014 * carb,
+        0.0320 - 0.0100 * chlorophyll - 0.012 * turbidity + 0.006 * mineral + 0.010 * carb,
+    };
+
+    return optics;
+}
+
 WaveField computeWaveField(
     const Sky& sky,
     Vec3 ecefObserver,
@@ -106,30 +136,10 @@ WaveField computeWaveField(
     out.time = waveTime;
     out.phasesInitialized = true;
 
-    // 0. Physical water optics from local chemistry, temperature, salinity, sediment, and planetary epoch
-    //    (Pope & Fry 1997 pure-water baseline + phytoplankton chlorophyll + CDOM + suspended fines + Fe2+/silica).
-    const double coldFrac = std::clamp((22.0 - chemistry.temperatureC) / 22.0, 0.0, 1.0);
-    const double chlorophyll = 0.06 + 0.78 * coldFrac * coldFrac;
-    const double brackish = std::clamp((20.0 - chemistry.salinity) / 20.0, 0.0, 1.0);
-    const double shelfStir = std::clamp((12.0 - chemistry.waterDepth) / 12.0, 0.0, 1.0)
-                           * std::clamp(exact::hypot(windX, windZ) / 16.0, 0.0, 1.0);
-    const double turbidity = std::clamp(chemistry.sedimentTurbidity * (0.45 + 0.55 * shelfStir) + brackish * 0.25, 0.0, 1.0);
-    const double archeanFe = std::clamp((2.3 - chemistry.planetAgeGyr) / 1.0, 0.0, 1.0);
-    const double mineral = std::clamp(chemistry.mineralIron + archeanFe * 0.65, 0.0, 1.0);
-    const double carb = std::clamp(chemistry.carbonate, 0.0, 1.0);
-
-    // Beer-Lambert spectral absorption (1/m): clear warm seas see 25..45 m; cold/turbid/anoxic seas shift naturally.
-    out.absorption = {
-        0.35 + 0.04 * chlorophyll + 0.14 * turbidity + 0.08 * mineral,
-        0.048 + 0.022 * chlorophyll + 0.11 * turbidity + 0.015 * mineral,
-        0.016 + 0.036 * chlorophyll + 0.16 * turbidity + 0.065 * mineral + 0.025 * brackish,
-    };
-    // Dark volume back-scatter albedo (never milky cream!): jewel sapphire in tropics, emerald in cold/Fe seas.
-    out.scatter = {
-        0.0014 + 0.0010 * chlorophyll + 0.016 * turbidity + 0.004 * mineral + 0.002 * carb,
-        0.0125 + 0.0095 * chlorophyll + 0.015 * turbidity + 0.018 * mineral + 0.014 * carb,
-        0.0320 - 0.0100 * chlorophyll - 0.012 * turbidity + 0.006 * mineral + 0.010 * carb,
-    };
+    const double speed = exact::hypot(windX, windZ);
+    const WaterOptics optics = computeWaterOptics(chemistry, speed);
+    out.absorption = optics.absorption;
+    out.scatter = optics.scatter;
 
     // 1. Volume-conserving astronomical tide (wet-mask mean removed; DREV-041) + inverse barometer storm surge.
     const TideEstimate tide = computeTideEstimate(sky, ecefObserver, seaScale, pressurePa, eqTideMean);
@@ -140,7 +150,6 @@ WaveField computeWaveField(
 
     // 2. Wind velocity & JONSWAP fetch-limited sea state (Hasselmann et al. 1973; Kahma & Calkoen 1992)
     //    partitioned into distant-storm open-ocean swell + local wind-sea.
-    const double speed = exact::hypot(windX, windZ);
     out.windSpeed = speed;
     if (speed > 0.15) {
         out.windDirX = windX / speed;
@@ -172,9 +181,8 @@ WaveField computeWaveField(
     // 3. Build six directional gravity-wave carriers:
     //    - Bands 0..1: long-period propagating distant-storm ocean swell (narrow directional spread).
     //    - Bands 2..5: local JONSWAP fetch-limited wind-sea (Mitsuyasu cos^(2s) directional spreading).
-    //    Square-root weights preserve variance in each spectrum partition. WaveHeightPerAmplitude
-    //    is 4 times the RMS of the zero-mean crest profile and the procedural group envelope
-    //    under uniform phase and value-noise corners. Energy density is ρ g Hs² / 16 (EPRI 2011).
+    //    Square-root weights preserve variance in each spectrum partition.
+    //    Energy density is ρ g Hs² / 16 (EPRI 2011).
     const double windAngle = exact::atan2(out.windDirZ, out.windDirX);
     const double swellLen = exact::hypot(forcing.swellDirX, forcing.swellDirZ);
     const double swellAngle = (swellLen > 0.1)
@@ -185,7 +193,7 @@ WaveField computeWaveField(
     // Wavelength scale from peak period Tp via deep-water L_p = g * Tp^2 / (2*pi).
     const double lpSwell = std::clamp((Gravity * forcing.swellPeriod * forcing.swellPeriod) / TwoPi, 32.0, 220.0);
     const double lpWind = std::clamp((Gravity * tpWind * tpWind) / TwoPi, 6.0, 140.0);
-    constexpr std::array<double, 2> kSwellLenMul = {0.62, 0.40};
+    constexpr std::array<double, 2> kSwellLenMul = {0.62, 0.25};
     constexpr std::array<double, 2> kSwellWeight = {0.62, 0.38};
     constexpr std::array<double, 2> kSwellSpread = {-0.14, 0.19};
     constexpr std::array<double, 4> kWindLenMul  = {0.72, 0.46, 0.28, 0.16};

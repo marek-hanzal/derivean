@@ -4,6 +4,12 @@ Part of [Credits](../credits.md); the entry format is explained there.
 
 ## Waves
 
+### Ardhuin, Chapron and Collard 2009 — swell across ocean basins
+
+Ardhuin, F., Chapron, B., Collard, F. (2009). Observation of swell dissipation across oceans. *Geophysical Research Letters* 36, L06607. [doi:10.1029/2008GL037030](https://doi.org/10.1029/2008GL037030).
+- **Model:** observations motivate separating incoming swell from local wind. DeRivean uses a bounded, fair-weather boundary weighted by water exposure, with a prescribed maximum significant height of 1.45 m and a period of 7.5–9.2 s. These are rendering and gameplay calibration values.
+- **Used in:** `@simulation/src/water/fn/WaterForcing.cpp`.
+
 ### Airy 1845 — linear gravity waves
 
 Airy, G. B. (1845). Tides and Waves. *Encyclopaedia Metropolitana*, vol. 5. [Whipple Library, University of Cambridge](https://www.whipplelib.hps.cam.ac.uk/special/exhibitions-and-displays/george-darwin/tides-and-waves).
@@ -75,6 +81,12 @@ Battjes, J. A., Janssen, J. P. F. M. (1978). Energy loss and set-up due to break
 - **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@render/shader/common/WaterWaves.slang` (DREV-019).
 
 ## Cliffs, beaches and banks
+
+### Cochrane and Greene 2009 — shelf sediment and reef outcrops
+
+Cochrane, G. R., Greene, H. G. (2009). Estimating rocky seafloor extent on the Southern California continental shelf. *Geological Society of America Special Paper* 454, 29–35. [doi:10.1130/2009.2454(1.3)](https://doi.org/10.1130/2009.2454(1.3)).
+- **Model:** sonar surveys distinguish exposed bedrock from nearby sediment cover. The shallow shelf uses world-anchored patches around its slope and grain-sorting thresholds, representing unresolved pockets of sediment between outcrops. Patch lengths and transition widths are procedural calibration.
+- **Used in:** `@simulation/src/sphere/fn/SphereQuery.cpp`.
 
 ### Sunamura 1977: wave force against rock
 Sunamura, T. (1977). A relationship between wave-induced cliff erosion and erosive force of waves. *The Journal of Geology* 85(5), 613–618. doi:10.1086/628340
@@ -194,6 +206,17 @@ Manning, R. (1890). On the flow of water in open channels and pipes. *Transactio
 Chow, V. T. (1959). *Open-Channel Hydraulics*. McGraw-Hill, New York. ISBN 978-0-07-010776-2.
 - **Model:** uniform open-channel river velocity `v = (1/n)·R_h^(2/3)·S^(1/2)` (natural gravel/cobble bed roughness `n ≈ 0.035`) using the free-surface gradient and the wet depth as hydraulic radius in the wide-channel approximation. Resolved discharge caps the flux. Froude number compares speed with the shallow-water gravity wave speed.
 - **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@engine/src/game/fn/Player.cpp`, `@render/shader/common/WaterWaves.slang`.
+
+### Chanson 2009 — contact aeration
+
+Chanson, H. (2009). Similitude and scale effects of air entrainment in hydraulic jumps. *Journal of Hydraulic Research* 47(1), 20–29. [doi:10.1080/00221686.2008.9521841](https://doi.org/10.1080/00221686.2008.9521841).
+- **Model:** an optical proxy for aeration at resolved obstructions from the incoming normal velocity removed at a closed wet face. Its Froude ratio and absolute speed gate the effect. The proxy does not resolve air bubbles or the geometry of a hydraulic jump.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+
+### Loose bed sediment optics
+
+The Manning shear estimate uses Chow 1959 above and the onset scale follows [Shields 1936](landscape.md#shields-1936-the-critical-shear-stress-of-a-grain). Silt, soil and sand use representative grain sizes and bounded optical source strengths. The thresholds and source strengths map strong mobilization to visible suspended fines. They are not measured concentrations or sediment transport rates.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
 
 ### Geyer and MacCready 2014: estuarine circulation and river plumes
 Geyer, W. R., MacCready, P. (2014). The estuarine circulation. *Annual Review of Fluid Mechanics* 46, 175–197. doi:10.1146/annurev-fluid-010313-141302

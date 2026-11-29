@@ -1,4 +1,4 @@
-// Cohesive surface optics for ocean, inland and voxel water (~288 lines).
+// Cohesive surface optics for ocean, inland and voxel water (358 lines).
 import Common;
 import Atmosphere;
 import CubeFace;
@@ -72,6 +72,29 @@ float evalWaterCloudShadow(float3 renderPos, float3 lightDir, float fallbackTran
     return lerp(farMix, nearLit, nearHeld);
 }
 
+// View-space Z from the reversed depth buffer and the corresponding world ray.
+float3 bedAtUv(float2 uv, float viewZ) {
+    float2 ndc = 2.0 * uv - 1.0;
+    float3 viewOffset = float3(ndc.x * uWave.screenInv.z, -ndc.y * uWave.screenInv.w, -1.0) * viewZ;
+    return uCube.eyeAndRadius.xyz + mul(transpose(uCube.view), float4(viewOffset, 0.0)).xyz;
+}
+
+float opticalFloorDepth(float3 curvedFloor, float surfaceY) {
+    float floorY = curvedFloor.y + horizonDrop(curvedFloor, uCube.eyeAndRadius.xyz, uCube.eyeAndRadius.w);
+    return surfaceY - floorY;
+}
+
+float dielectricFresnel(float incident, float transmitted, float eta) {
+    float rs = (incident - eta * transmitted) / max(incident + eta * transmitted, 1e-4);
+    float rp = (eta * incident - transmitted) / max(eta * incident + transmitted, 1e-4);
+    return saturate(0.5 * (rs * rs + rp * rp));
+}
+
+float windowTransmission(float incident, float ior) {
+    float airCos2 = 1.0 - ior * ior * (1.0 - incident * incident);
+    return airCos2 > 0.0 ? 1.0 - dielectricFresnel(incident, sqrt(airCos2), 1.0 / ior) : 0.0;
+}
+
 struct FSIn {
     float4 svPos      : SV_Position;
     float3 worldPos   : TEXCOORD0;
@@ -113,47 +136,64 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float foot = clamp(max(length(ddx(worldPosAbs.xz)), length(ddy(worldPosAbs.xz))), 0.005, 500.0);
     float glintRoughness = waterGlintRoughness(foot, uWave.meta.z);
 
-    // Reconstruct exact seabed depth & world position from reversed-Z bedDepth snapshot along the curved screen ray.
-    float2 screenUv = clamp(i.svPos.xy * uWave.screenInv.xy, float2(0.001), float2(0.999));
+    // Screen depth determines geometric contact and locates the sampled bed.
+    // Prefer a stable world-space optical column wherever wet terrain was sampled.
+    float2 screenUv = i.svPos.xy * uWave.screenInv.xy;
     float rawBed = bedDepthTex.SampleLevel(screenUv, 0.0).r;
-    float cosFwd = max(dot(screenRay, uWave.camFwdNear.xyz), 0.05);
-    float bedDist = (rawBed > 1e-9) ? ((uWave.camFwdNear.w / rawBed) / cosFwd) : 2000.0;
-    float3 floorRender = uCube.eyeAndRadius.xyz + screenRay * bedDist;
-    float rawDepth = max(curvedPos.y - floorRender.y, 0.0);
-    float depth = (rawBed <= 1e-9) ? 80.0 : rawDepth;
+    float nearZ = uWave.camFwdNear.w;
+    float waterViewZ = dot(fromEyeCurved, uWave.camFwdNear.xyz);
+    float floorViewZ = rawBed > 1e-9 ? nearZ / rawBed : 2000.0;
+    float3 floorRender = bedAtUv(screenUv, floorViewZ);
+    float screenDepth = rawBed > 1e-9 ? max(opticalFloorDepth(floorRender, i.worldPos.y), 0.0) : 80.0;
 
     bool ocean = faceOpenOcean(i.faceZW);
     bool sheet = lvl != 0u;
     float4 localBed = sheet ? sampleWaterBed(waterFlowTex, worldPosAbs.xz, uWave) : float4(0.0);
     float4 current = sheet ? sampleWaterCurrent(waterFlowTex, worldPosAbs.xz, uWave, ocean) : float4(0.0);
+    float3 inland = sheet && !ocean ? sampleInlandWater(waterFlowTex, worldPosAbs.xz, uWave) : float3(0.0);
     float2 waterFlowVel = current.xy;
+    float coverage = ocean ? current.z : inland.x;
+    float column = current.w / max(coverage, 0.01);
+    if (ocean) column += worldPosAbs.y - (uWave.meta.w + uWave.meta.y);
+    float depthTrust = smoothstep(0.30, 0.86, coverage);
+    float depth = lerp(screenDepth, max(column, 0.0), depthTrust);
+    float fetchMeters = inland.y / max(inland.x, 0.01);
+
+    float plume = saturate(localBed.w) * 0.82;
+    bool saline = faceSalineWater(i.faceZW);
+    float3 baseAbsorb = saline ? uWave.absorption.rgb : uWave.freshAbsorption.rgb;
+    float3 baseScatter = saline ? uWave.scatter.rgb : uWave.freshScatter.rgb;
+    float3 localAbsorb = lerp(baseAbsorb, float3(0.64, 0.36, 0.32), plume);
+    float3 localScatter = lerp(baseScatter, float3(0.052, 0.068, 0.050), plume);
 
     float3 normal = normalize(i.geomNormal);
     float aeration = 0.0;
     if (i.geomNormal.y > 0.5) {
-        float fade = waveDistanceFade(range);
-        float waveDepth = i.depthDrop.x;
+        // Geometry fades with tessellation reach. Resolved lighting keeps its
+        // long bands farther out until their projected wavelength runs out.
+        float fade = ocean ? 1.0 - smoothstep(250.0, 1000.0, range) : waveDistanceFade(range);
+        float waveDepth = ocean ? localBed.x : i.depthDrop.x;
         SurfaceWave wave = {};
         if (sheet && (ocean || uWave.stats.w > 0.5)) {
             wave = sampleSurfaceWave(worldPosAbs.xz, uWave, waveDepth, ocean, foot, fade);
         }
         float2 windDir = uWave.comps[2].dirAmpK.xy;
         if (length(windDir) < 0.1) windDir = float2(0.8, 0.6);
-        float2 ripple = waterDetailSlope(worldPosAbs.xz, waterFlowVel, uWave.meta.x, uWave.meta.z, windDir, foot, ocean);
+        float2 ripple = waterDetailSlope(worldPosAbs.xz, waterFlowVel, uWave.meta.x, uWave.meta.z, windDir, foot, depth, fetchMeters, ocean);
         float2 rain = rainRippleSlope(worldPosAbs.xz, uWave.meta.x, uWave.stats.z, range, foot);
         float2 slope = wave.slope + ripple + rain;
         normal = normalize(float3(-slope.x, 1.0, -slope.y));
-        aeration = ocean ? wave.foam : current.z * 0.52 * smoothstep(0.25, 0.95, length(waterFlowVel));
+        aeration = ocean ? wave.foam : max(current.z * 0.70, inland.z * 0.82);
     }
 
-    // Geometric face orientation determines above-water vs underwater Snell's Window view.
-    float eyeDepth = uWave.origin.w;
-    bool fromBelow = !isFrontFace && (i.geomNormal.y > 0.5);
-    bool hiddenCrestBack = fromBelow && (i.worldPos.y < uCube.eyeAndRadius.y - 0.04);
-    bool hiddenUnderTop = (!fromBelow) && (i.geomNormal.y > 0.5) && (eyeDepth > 0.25);
-    if (hiddenCrestBack || hiddenUnderTop || ((!fromBelow) && (depth < 0.002) && (i.geomNormal.y > 0.5))) {
-        discard;
-    }
+    // Integrate a small angular footprint across the critical-angle boundary.
+    // Compute the derivative before divergent front/back-face tests.
+    float underFacing = saturate(dot(toEye, -normal));
+    float criticalWidth = clamp(fwidth(underFacing) * 0.75 + 0.013 + 0.028 * glintRoughness, 0.013, 0.12);
+
+    // The rasterized surface orientation and scene depth select the first interface.
+    bool fromBelow = !isFrontFace && i.geomNormal.y > 0.5;
+    if (!fromBelow && i.geomNormal.y > 0.5 && screenDepth < 0.002) discard;
 
     float3 sunDir = uSky.sunDirAndEclipse.xyz;
     float sunCloudVis = (sunDir.y > 0.005)
@@ -163,57 +203,62 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float sunVis = sunTerrainVis * sunCloudVis;
     float3 sun = uSky.sunLightAndExp.rgb * sunVis;
 
-    // Screen-space refraction perturbation relative to a flat interface. Project the
-    // perturbation with the camera and keep it bounded near foreground discontinuities.
-    float2 refrUv = screenUv;
-    if (!fromBelow && i.geomNormal.y > 0.5 && rawBed > 1e-9) {
+    if (fromBelow) {
+        // Snell's window uses the same wave slopes as the topside surface.
+        const float ior = 1.333;
+        float3 nDown = -normal;
+        float cosUnder = underFacing;
+        float airCos2 = 1.0 - ior * ior * (1.0 - cosUnder * cosUnder);
+        float cosAir = sqrt(max(airCos2, 0.0));
+        float3 airDir = normalize(viewRay * ior + nDown * (cosUnder * ior - cosAir));
+        float windowTransmit = 0.5 * windowTransmission(cosUnder, ior)
+            + 0.25 * windowTransmission(max(0.0, cosUnder - criticalWidth), ior)
+            + 0.25 * windowTransmission(min(1.0, cosUnder + criticalWidth), ior);
+
+        float sunDot = saturate(dot(airDir, sunDir));
+        float3 windowSun = sun * (pow(sunDot, 180.0) * 0.36 + pow(sunDot, 10.0) * 0.055)
+                              * smoothstep(0.16, 0.72, sunCloudVis);
+        float3 skyThrough = evalSkyRadiance(uSky, normalize(float3(airDir.x, max(airDir.y, 0.003), airDir.z)));
+        float skyGradient = lerp(0.78, 1.12, sqrt(saturate(airDir.y)));
+        skyThrough = lerp(skyThrough, uSky.airVeilColor.rgb * skyGradient, saturate(uShadow.cloudBeyond.w) * 0.56);
+        float3 windowSky = skyThrough * 0.84 + windowSun;
+
+        // A reflected underwater ray looks into the volume. Darker at depth, with
+        // a bounded downwelling highlight on wave facets near the lit surface.
+        float3 tirRay = reflect(viewRay, nDown);
+        float down = saturate(-tirRay.y);
+        float3 tirLight = uSky.skyAmbientAndSea.rgb * lerp(0.66, 0.30, down)
+                        + sun * max(sunDir.y, 0.0) * (0.18 + 0.22 * pow(saturate(dot(tirRay, sunDir * float3(1.0, -1.0, 1.0))), 7.0));
+        float3 tirLiquid = localScatter * 5.0 * tirLight;
+        return float4(lerp(tirLiquid, windowSky, windowTransmit), 1.0);
+    }
+
+    // Refraction offsets a shallow bed sample in screen space. Its hit is
+    // reconstructed using its own ray; feather disagreement at geometry silhouettes.
+    float3 seabedRaw = bedColorTex.SampleLevel(screenUv, 0.0).rgb;
+    if (rawBed > 1e-9 && i.geomNormal.y > 0.5 && screenDepth < 8.0) {
         const float invIor = 1.0 / 1.333;
         float3 flatRefr = refract(screenRay, i.geomNormal, invIor);
         float3 tiltedRefr = refract(screenRay, normal, invIor);
-        float rayDepth = min(depth, 4.0) * smoothstep(0.04, 0.48, depth);
+        float rayDepth = min(depth, 3.0) * smoothstep(0.06, 0.50, screenDepth);
         float3 shift = rayDepth * (tiltedRefr / max(-tiltedRefr.y, 0.55) - flatRefr / max(-flatRefr.y, 0.55));
         float4 shiftedClip = mul(uCube.viewProj, float4(floorRender + shift, 1.0));
         float4 bedClip = mul(uCube.viewProj, float4(floorRender, 1.0));
         float2 uvShift = float2(0.5, -0.5) * (shiftedClip.xy / max(shiftedClip.w, 1e-4)
                                               - bedClip.xy / max(bedClip.w, 1e-4));
-        refrUv = clamp(screenUv + clamp(uvShift, -0.012, 0.012), 0.002, 0.998);
-    }
-    // Guard against refracting foreground objects shallower than water or sky pixels behind shallow shoreline seabed.
-    float refrBedD = bedDepthTex.SampleLevel(refrUv, 0.0).r;
-    bool refrHitsFg = (refrBedD > 1e-9) && (((uWave.camFwdNear.w / refrBedD) / cosFwd) < curvedRange * 0.96);
-    bool refrHitsSky = (rawBed > 1e-9) && (refrBedD <= 1e-9);
-    float2 useRefrUv = (refrHitsFg || refrHitsSky) ? screenUv : refrUv;
-    float3 seabedRaw = bedColorTex.SampleLevel(useRefrUv, 0.0).rgb;
-
-    if (fromBelow) {
-        // Underwater upward view: living liquid-glass Snell's Window (48.6° critical cone) & undulating TIR ceiling.
-        float3 nDown = -normal;
-        float cosUnder = saturate(dot(toEye, nDown));
-        float sin2Air = 1.777 * (1.0 - cosUnder * cosUnder);
-        float cosAir = sqrt(max(0.001, 1.0 - sin2Air));
-        float3 airDir = normalize((-toEye) * 1.333 + nDown * (cosUnder * 1.333 - cosAir));
-
-        float sunDot = max(dot(airDir, sunDir), 0.0);
-        float sunDiscClearUp = smoothstep(0.16, 0.72, sunCloudVis);
-        float3 windowSun = sun * (pow(sunDot, 36.0) * 0.56 + pow(sunDot, 5.0) * 0.11) * sunDiscClearUp;
-        float3 skyThrough = evalSkyRadiance(uSky, normalize(float3(airDir.x, max(airDir.y, 0.05), airDir.z)));
-        skyThrough = lerp(skyThrough, uSky.airVeilColor.rgb, saturate(uShadow.cloudBeyond.w) * 0.68);
-        float rippleShimmer = clamp(0.72 + (1.0 + nDown.y) * 2.4, 0.55, 1.25);
-        float3 windowSky = (skyThrough * float3(0.64, 0.90, 0.98) * 0.72 + windowSun * float3(0.78, 0.96, 1.0)) * rippleShimmer;
-
-        float insideCone = smoothstep(0.56, 0.72, cosUnder);
-        float fresnelAir = clamp(pow(1.0 - cosAir, 4.5) * 0.98 + 0.02, 0.02, 1.0);
-        float windowTransmit = insideCone * (1.0 - fresnelAir);
-
-        float3 tirRefl = reflect(-toEye, nDown);
-        float tirFacet = pow(max(dot(tirRefl, float3(sunDir.x, -sunDir.y, sunDir.z)), 0.0), 14.0) * 0.38;
-        float tirRipple = saturate((1.0 + nDown.y) * 4.2);
-        float3 tirLiquid = lerp(uWave.scatter.rgb * 4.6, uWave.scatter.rgb * 7.4, tirRipple * 0.55 + tirFacet);
-        float3 tirDepthCol = tirLiquid * (uSky.skyAmbientAndSea.rgb * 0.50 + sun * (max(sunDir.y, 0.0) * 0.44));
-
-        float grazingCalm = smoothstep(42.0, 12.0, range);
-        float3 underRaw = lerp(tirDepthCol, windowSky, windowTransmit);
-        return float4(lerp(tirDepthCol, underRaw, grazingCalm), 1.0);
+        float2 refrUv = screenUv + clamp(uvShift, -0.008, 0.008);
+        float edge = min(min(refrUv.x, refrUv.y), 1.0 - max(refrUv.x, refrUv.y));
+        float rawRefr = bedDepthTex.SampleLevel(saturate(refrUv), 0.0).r;
+        if (rawRefr > 1e-9 && edge > 0.0) {
+            float refrZ = nearZ / rawRefr;
+            float refrDepth = opticalFloorDepth(bedAtUv(refrUv, refrZ), i.worldPos.y);
+            float agreement = 1.0 - smoothstep(0.045 + 0.025 * screenDepth,
+                                              0.26 + 0.09 * screenDepth, abs(refrDepth - screenDepth));
+            float behind = smoothstep(0.015, 0.22, min(refrZ, floorViewZ) - waterViewZ);
+            float visible = agreement * behind * smoothstep(0.0, 0.015, edge)
+                          * smoothstep(0.015, 0.16, refrDepth) * (1.0 - smoothstep(5.0, 8.0, screenDepth));
+            seabedRaw = lerp(seabedRaw, bedColorTex.SampleLevel(refrUv, 0.0).rgb, visible);
+        }
     }
 
     // Unpolarized dielectric Fresnel and transmitted path via Snell
@@ -221,9 +266,7 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     const float ior = 1.333;
     float facing = clamp(dot(toEye, normal), 0.001, 1.0);
     float cosWater = sqrt(1.0 - (1.0 - facing * facing) / (ior * ior));
-    float rS = (facing - ior * cosWater) / (facing + ior * cosWater);
-    float rP = (ior * facing - cosWater) / (ior * facing + cosWater);
-    float fresnel = 0.5 * (rS * rS + rP * rP);
+    float fresnel = dielectricFresnel(facing, cosWater, ior);
     float3 rawMirror = reflect(-toEye, normal);
     float3 mirror = normalize(float3(rawMirror.x, max(rawMirror.y, 0.006), rawMirror.z));
 
@@ -233,14 +276,21 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float causticVis = smoothstep(0.0, 0.35, sunDir.y) * sunVis;
     float3 seabedLit = seabedRaw * (1.0 + caustic * causticVis * 0.15);
 
-    // Geyer & MacCready 2014: sediment-rich outflow raises extinction and shifts backscatter.
-    float plumeMix = saturate(localBed.w);
-    float3 localAbsorb = lerp(uWave.absorption.rgb, float3(0.64, 0.36, 0.32), plumeMix * 0.85);
-    float3 localScatter = lerp(uWave.scatter.rgb, float3(0.052, 0.068, 0.050), plumeMix * 0.85);
+    // Beer-Lambert on the two legs of the bed return. The incident path is
+    // approximated by an effective diffuse downwelling cosine.
     float3 transmittance = exp(-localAbsorb * (depth / cosWater));
+    float3 bedLightPath = exp(-localAbsorb * (depth / 0.80));
+    float bedVisible = rawBed > 1e-9 ? smoothstep(0.0, 0.012, floorViewZ - waterViewZ) : 0.0;
+    // A grazing ray can hit a far bank through the surface. A trusted local
+    // column lets us fade that incompatible bed return before the sky boundary.
+    float depthMismatch = abs(screenDepth - max(column, 0.0));
+    float bedMatches = 1.0 - smoothstep(0.45 + depth * 0.14, 2.1 + depth * 0.45, depthMismatch);
+    float grazing = 1.0 - smoothstep(0.16, 0.60, facing);
+    bedVisible *= lerp(1.0, bedMatches, depthTrust * grazing);
+
     float directLift = max(dot(normal, sunDir), 0.0);
-    float3 deepScatter = localScatter * (uSky.skyAmbientAndSea.rgb * 0.66 + sun * directLift * 0.28);
-    float3 underwater = seabedLit * transmittance + deepScatter * (1.0 - transmittance);
+    float3 deepScatter = localScatter * (uSky.skyAmbientAndSea.rgb * 0.84 + sun * directLift * 0.28);
+    float3 underwater = seabedLit * transmittance * bedLightPath * bedVisible + deepScatter * (1.0 - transmittance);
 
     // A bounded angular disk lobe replaces a fraction of the sky inside the Fresnel reflection.
     float specExp = lerp(380.0, 52.0, glintRoughness);
@@ -279,7 +329,15 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     if (auVis > 0.005) {
         reflectedSky += float3(0.06, 0.34, 0.20) * (auVis * smoothstep(0.04, 0.55, mirror.y) * 0.52);
     }
-    reflectedSky = lerp(reflectedSky, uSky.airVeilColor.rgb, saturate(uShadow.cloudBeyond.w) * 0.68);
+    // Approximate the unresolved angular sky integral (Bruneton et al. 2010).
+    // Retain horizon-to-zenith contrast even under overcast and soften the
+    // grazing transition into reflection directions bound for the water itself.
+    float skyUp = sqrt(saturate(mirror.y));
+    float3 cloudSky = uSky.airVeilColor.rgb * lerp(0.72, 1.16, skyUp);
+    reflectedSky = lerp(reflectedSky, cloudSky, saturate(uShadow.cloudBeyond.w) * 0.68);
+    float roughHorizon = lerp(0.026, 0.09, glintRoughness);
+    float horizonSky = smoothstep(-roughHorizon, roughHorizon, rawMirror.y);
+    reflectedSky = lerp(reflectedSky * 0.56, reflectedSky, horizonSky);
     reflectedSky = lerp(reflectedSky, uSky.sunLightAndExp.rgb * 0.42, sunGlint);
     reflectedSky = lerp(reflectedSky, moonRadiance, moonGlint);
     float3 waterLit = lerp(underwater, reflectedSky, fresnel);
@@ -289,11 +347,11 @@ float4 fsMain(FSIn i, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     float foamCos = max(dot(normal, sunDir), 0.0);
     float3 foamLit = float3(0.68, 0.73, 0.74)
                    * (uSky.skyAmbientAndSea.rgb + sun * foamCos + flashIrr) * INV_PI;
-    float3 waterFlash = (uWave.scatter.rgb * 0.95 + float3(0.06, 0.08, 0.09)) * (flashIrr * 0.35);
+    float3 waterFlash = (localScatter * 0.95 + float3(0.06, 0.08, 0.09)) * (flashIrr * 0.35);
     float3 aboveColor = lerp(waterLit + waterFlash, foamLit, foam);
 
     float3 relief = lerp(float3(0.20, 0.36, 0.52), float3(0.07, 0.15, 0.30), 1.0 - exp(-depth / 12.0));
-    float shoreFeather = smoothstep(0.0, 0.14, depth);
+    float shoreFeather = smoothstep(0.0, 0.14, screenDepth);
     float3 finalCol = airFade(uSky, lerp(aboveColor, relief, uSky.sunDiscAndPlain.w), viewRay, range);
     float finalAlpha = lerp(shoreFeather, (1.0 - exp(-depth / 0.85)) * shoreFeather, uSky.sunDiscAndPlain.w);
     return float4(finalCol, finalAlpha);
