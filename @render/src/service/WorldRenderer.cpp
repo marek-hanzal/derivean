@@ -1,4 +1,4 @@
-// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, 317 lines).
+// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, ~335 lines).
 #include "service/WorldRenderer.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -11,8 +11,8 @@
 namespace derivean::render {
 
 bool WorldRenderer::init(SDL_Window* window) {
-    if (!gpu_.init(window) || !sky_.init(gpu_) || !terrain_.init(gpu_) ||
-        !overlay_.init(gpu_) || !atmosphere_.init(gpu_) || !globe_.init(gpu_) ||
+    if (!gpu_.init(window) || !sky_.init(gpu_) || !celestial_.init(gpu_) || !terrain_.init(gpu_) ||
+        !overlay_.init(gpu_) || !atmosphere_.init(gpu_) || !stormFx_.init(gpu_) || !globe_.init(gpu_) ||
         !compose_.init(gpu_) || !waterFlow_.init(gpu_)) {
         destroy();
         return false;
@@ -33,6 +33,8 @@ void WorldRenderer::resetWorld() {
     terrain_.resetWorld(gpu_.device());
     overlay_.resetWorld();
     atmosphere_.reset();
+    stormFx_.reset();
+    celestial_.reset();
     globe_.reset();
     waterFlow_.reset(gpu_.device());
     renderOrigin_ = {0.0, 0.0, 0.0};
@@ -47,9 +49,11 @@ void WorldRenderer::destroy() {
         waterFlow_.destroy(dev);
         compose_.destroy(dev);
         globe_.destroy(dev);
+        stormFx_.destroy(dev);
         atmosphere_.destroy(dev);
         overlay_.destroy(dev);
         terrain_.destroy(dev);
+        celestial_.destroy(dev);
         sky_.destroy(dev);
     }
     gpu_.destroy();
@@ -77,6 +81,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
             globe_.syncWeather(dev, copy, *frame->globalWeather);
             SDL_EndGPUCopyPass(copy);
         }
+        stormFx_.reset();
         globe_.draw(cmd, outTarget, gpu_, sky_.milkyWayTexture(), *frame, opts.globeView, float(w) / float(h), opts.elapsedSec);
         return;
     }
@@ -98,7 +103,17 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     SDL_EndGPUCopyPass(copy);
 
     SkyBuildOptions skyOpts{opts.plain, opts.flashlight, opts.elapsedSec, 260000.0f};
-    const SkyLightResult skyRes = buildSkyUniforms(*frame, cam, skyOpts);
+    SkyLightResult skyRes = buildSkyUniforms(*frame, cam, skyOpts);
+
+    // Step transient celestial (planets, comets, IMO meteors/fireballs) & 3D storm lightning before lighting passes.
+    const float skyBright = skyRes.skyLuminance * skyRes.uniforms.skyZenithAndScale.w;
+    const auto fireballLight = celestial_.update(*frame, skyBright, dt);
+    const auto& stormOut = stormFx_.step(*frame, cam.renderOrigin, dt);
+    if (fireballLight && (!stormOut.groundFlash || fireballLight->strength >= stormOut.groundFlash->strength)) {
+        applyTransientSkyLight(skyRes.uniforms, *fireballLight);
+    } else if (stormOut.groundFlash) {
+        applyTransientSkyLight(skyRes.uniforms, *stormOut.groundFlash);
+    }
 
     ShadowFragUniforms shadowUniforms{};
     terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
@@ -150,6 +165,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
                          *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
     overlay_.draw(cmd, mainPass, cam, skyRes.uniforms);
     sky_.draw(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, opts.pixelScale, opts.elapsedSec);
+    celestial_.draw(cmd, mainPass, gpu_, cam, skyRes.uniforms, opts.pixelScale);
     SDL_EndGPURenderPass(mainPass);
 
     // Run opaque half-res GTAO + 1-bounce SSGI before water & precipitation so snowflakes never flash SSGI
@@ -169,7 +185,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
         SDL_EndGPUCopyPass(bedCopy);
     }
 
-    // Main Pass 2: 3D Ocean/Lake/Voxel water (depth-write ON + Snell's Window) & above-water precipitation.
+    // Main Pass 2: 3D Ocean/Lake/Voxel water (depth-write ON + Snell's Window) & above-water precipitation/lightning.
     colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
     depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
     SDL_GPURenderPass* waterPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
@@ -178,9 +194,12 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
                            *frame, cam, skyRes.uniforms, waveUniforms, shadowUniforms, opts.elapsedSec);
     }
     atmosphere_.drawPrecipitation(cmd, waterPass, *frame, cam, skyRes.uniforms, opts.elapsedSec, underwater_.eyeDepth);
+    if (underwater_.eyeDepth <= 0.08f) {
+        stormFx_.drawLightning(cmd, waterPass, cam, skyRes.uniforms);
+    }
     SDL_EndGPURenderPass(waterPass);
 
-    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec, hasWaterFaces);
+    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, stormFx_, opts.elapsedSec, hasWaterFaces);
 
     // Physical underwater optics pass (3D curved waterline, dive/emerge blur, caustics, god-rays, Beer-Lambert).
     if (underwater_.waterMode > 0 || underwater_.emergeBlur > 0.005f) {

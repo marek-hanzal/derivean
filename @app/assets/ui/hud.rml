@@ -38,17 +38,17 @@
         <div id="perf-body">Initializing...</div>
     </div>
 
-    <div id="inspector-panel" class="hidden">
+    <div id="inspect-panel" class="hidden mono">
         <div class="insp-head">
-            <span class="perf-title" style="margin-bottom: 0;">Geology Inspector (I)</span>
+            <span class="perf-title" style="margin-bottom: 0;">Field Inspector (I)</span>
             <span id="insp-class" class="badge">Rock</span>
         </div>
         <div class="insp-mat-row">
             <span id="insp-material" class="insp-mat">Basalt</span>
-            <span id="insp-source" class="label mono">GROUND</span>
+            <span id="insp-source" class="label mono">UNDERFOOT</span>
         </div>
         <div id="insp-why" class="insp-why">Scanning planetary geology...</div>
-        <div id="insp-meta" class="insp-meta mono"></div>
+        <div id="inspect-body">Sampling site...</div>
     </div>
 
     <div id="globe-pins" class="hidden">
@@ -187,23 +187,30 @@
     </div>
 
     <div id="menu-overlay" class="hidden">
-        <div class="card">
+        <div class="card menu-card">
             <div class="brand">DeRivean</div>
-            <div id="menu-world-info" class="subtitle mono">Seed 42 · Native SDL_GPU + Slang + RmlUi</div>
+            <div id="menu-world-info" class="subtitle mono">Seed 42 · 4.60 Gyr · Native SDL_GPU + Slang + RmlUi</div>
 
             <div class="btn-row">
                 <button id="btn-resume" class="primary">Resume Game (Esc)</button>
                 <button id="btn-new-world">New Random Planet</button>
             </div>
 
-            <div class="section-label">Geological Epoch (Re-Evolve Current Seed)</div>
+            <div class="section-label">Geological Epoch &amp; Seed</div>
+            <div id="menu-staged-world" class="label mono">Selected: Seed 42 · Present Earth (4.6 Gyr)</div>
             <div class="btn-row">
-                <button id="btn-age-0" class="chip">0 Ma Hadean</button>
-                <button id="btn-age-100" class="chip">100 Ma</button>
-                <button id="btn-age-500" class="chip">500 Ma</button>
-                <button id="btn-age-1000" class="chip">1 Ga</button>
-                <button id="btn-age-2000" class="chip">2 Ga</button>
-                <button id="btn-age-4600" class="chip active">4.6 Ga</button>
+                <button id="btn-epoch-0" class="chip">5 Myr Hadean</button>
+                <button id="btn-epoch-1" class="chip">80 Myr Early Sea</button>
+                <button id="btn-epoch-2" class="chip">1.5 Gyr Archean</button>
+                <button id="btn-epoch-3" class="chip">3.0 Gyr Proter.</button>
+                <button id="btn-epoch-4" class="chip active">4.6 Gyr Present</button>
+            </div>
+            <div class="btn-row">
+                <button id="btn-seed-prev">Seed -1</button>
+                <button id="btn-seed-next">Seed +1</button>
+                <button id="btn-seed-42">Seed 42</button>
+                <button id="btn-seed-rand">Random Seed</button>
+                <button id="btn-evolve-world" class="primary">Evolve World</button>
             </div>
 
             <div class="section-label">Solar Time &amp; Season Jump</div>
@@ -230,7 +237,7 @@
             <div class="section-label">Visual &amp; System</div>
             <div class="btn-row">
                 <button id="btn-toggle-audio">Audio: On</button>
-                <button id="btn-toggle-inspector">Geology Inspector (I)</button>
+                <button id="btn-toggle-inspect">Field Inspector (I)</button>
                 <button id="btn-toggle-plain">Plain Shading (P)</button>
                 <button id="btn-toggle-perf">Diagnostics (F3)</button>
                 <button id="btn-quit" class="danger">Quit</button>

@@ -1,4 +1,4 @@
-// Cohesive RmlUi HUD, pause/world/clock menu, geology inspector, F3 perf overlay, and 3D globe inspector/weather/geology controller (~670 lines).
+// Cohesive RmlUi HUD, pause/world/clock/epoch menu, F3 perf overlay, Field Inspector (I), and 3D globe weather/geology controller (~740 lines).
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "game/fn/MaterialExplain.hpp"
@@ -97,12 +97,25 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
 
     bindClick("btn-resume", [this] { if (callbacks_.onResume) callbacks_.onResume(); });
     bindClick("btn-new-world", [this] { if (callbacks_.onNewWorld) callbacks_.onNewWorld(); });
-    static constexpr double kAgePresetsMa[] = {0.0, 100.0, 500.0, 1000.0, 2000.0, 4600.0};
-    for (double ageMa : kAgePresetsMa) {
-        char id[24];
-        std::snprintf(id, sizeof(id), "btn-age-%.0f", ageMa);
-        bindClick(id, [this, ageMa] { if (callbacks_.onSetPlanetAgeMa) callbacks_.onSetPlanetAgeMa(ageMa); });
+    for (int e = 0; e < int(kEpochPresets.size()); ++e) {
+        char eid[24];
+        std::snprintf(eid, sizeof(eid), "btn-epoch-%d", e);
+        bindClick(eid, [this, e] { stagedAge_ = kEpochPresets[size_t(e)].ageYears; });
     }
+    bindClick("btn-seed-prev", [this] { stagedSeed_ = (stagedSeed_ > 1) ? (stagedSeed_ - 1) : 1; });
+    bindClick("btn-seed-next", [this] { stagedSeed_ = (stagedSeed_ == UINT64_MAX) ? 1 : (stagedSeed_ + 1); });
+    bindClick("btn-seed-42", [this] { stagedSeed_ = 42; });
+    bindClick("btn-seed-rand", [this] {
+        // Deterministic splitmix step mixed with elapsed clock so repeated clicks produce fresh seeds.
+        uint64_t x = stagedSeed_ ^ uint64_t(sys_.GetElapsedTime() * 1e6) ^ 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        stagedSeed_ = ((x ^ (x >> 31)) & 0xFFFFFFULL);
+        if (stagedSeed_ == 0) stagedSeed_ = 1;
+    });
+    bindClick("btn-evolve-world", [this] {
+        if (callbacks_.onBuildWorld) callbacks_.onBuildWorld(stagedSeed_, stagedAge_);
+    });
     bindClick("btn-season-spring", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(80.0); });
     bindClick("btn-season-summer", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(172.0); });
     bindClick("btn-season-autumn", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(266.0); });
@@ -117,7 +130,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-rate-600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(600.0); });
     bindClick("btn-rate-3600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(3600.0); });
     bindClick("btn-toggle-audio", [this] { if (callbacks_.onToggleMute) callbacks_.onToggleMute(); });
-    bindClick("btn-toggle-inspector", [this] { if (callbacks_.onToggleInspector) callbacks_.onToggleInspector(); });
+    bindClick("btn-toggle-inspect", [this] { if (callbacks_.onToggleInspect) callbacks_.onToggleInspect(); });
     bindClick("btn-toggle-plain", [this] { if (callbacks_.onTogglePlain) callbacks_.onTogglePlain(); });
     bindClick("btn-toggle-perf", [this] { if (callbacks_.onTogglePerf) callbacks_.onTogglePerf(); });
     bindClick("btn-quit", [this] { if (callbacks_.onQuit) callbacks_.onQuit(); });
@@ -237,10 +250,11 @@ void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
 
 void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
                     const std::vector<derivean::sim::StormCell>* activeStorms,
+                    const derivean::Inspection* inspection,
                     const InputState& input,
                     const derivean::render::RenderDiagnostics& diag,
                     const derivean::audio::AudioStats& audio,
-                    uint64_t worldSeed, float fps, float frameMs,
+                    uint64_t worldSeed, double worldAge, float fps, float frameMs,
                     uint32_t pxW, uint32_t pxH, float pixelScale) {
     if (!ctx_ || !doc_) return;
     if (pxW != lastW_ || pxH != lastH_ || std::abs(pixelScale - lastScale_) > 0.01f) {
@@ -252,6 +266,12 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     }
 
     const bool ready = frame != nullptr;
+    if (input.menuOpen && !wasMenuOpen_) {
+        stagedSeed_ = worldSeed;
+        stagedAge_ = worldAge;
+    }
+    wasMenuOpen_ = input.menuOpen;
+
     if (ready && frame->globalWeather) {
         cachedWeather_ = *frame->globalWeather;
         weatherDigestDirty_ = true;
@@ -279,18 +299,27 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     setVisible("hint-bar", ready && !input.menuOpen);
     setVisible("menu-overlay", ready && input.menuOpen);
     setVisible("perf-panel", ready && input.showPerf);
-    setVisible("inspector-panel", ready && input.showInspector && !input.globeOpen && !input.menuOpen);
+    setVisible("inspect-panel", ready && input.showInspect && !input.globeOpen && !input.menuOpen);
     setVisible("globe-panel", ready && input.globeOpen && !input.menuOpen);
     setVisible("globe-pins", ready && input.globeOpen && !input.menuOpen && input.globeView.showWeatherPins);
     setVisible("globe-scale", ready && input.globeOpen && !input.menuOpen && input.globeView.showScale);
+    if (!ready) {
+        char lbuf[128];
+        std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
+                      static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
+        setText("loading-status", lbuf);
+    }
     if (ready) {
         setText("hint-bar", input.globeOpen
             ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-7 Lenses · T Plates · W Pins · R Scale · G Grid · F Unlit · C Centre"
             : "WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu");
     }
 
+    const bool inspectRising = input.showInspect && !wasInspectOpen_;
+    wasInspectOpen_ = input.showInspect;
+
     const double now = sys_.GetElapsedTime();
-    if (ready && (now - lastHudRefresh_ >= 0.08 || input.menuOpen || input.globeOpen)) {
+    if (ready && (now - lastHudRefresh_ >= 0.08 || input.menuOpen || input.globeOpen || inspectRising)) {
         lastHudRefresh_ = now;
         constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
         const double lat = frame->sphere.latitude * kRadToDeg;
@@ -321,24 +350,32 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         std::snprintf(buf, sizeof(buf), "%u", unsigned(frame->buildStock));
         setText("hud-stock", buf);
 
-        const double planetAgeMa = spherePlanet ? (spherePlanet->time * 1e-6) : 4600.0;
-        std::snprintf(buf, sizeof(buf), "Seed %llu · %.0f Ma · Native (%s)",
-                      static_cast<unsigned long long>(worldSeed), planetAgeMa, diag.gpuDriver);
+        std::snprintf(buf, sizeof(buf), "Seed %llu · %s · Native (%s)",
+                      static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str(), diag.gpuDriver);
         setText("menu-world-info", buf);
 
         if (input.menuOpen) {
-            static constexpr double kAgePresetsMa[] = {0.0, 100.0, 500.0, 1000.0, 2000.0, 4600.0};
-            for (double a : kAgePresetsMa) {
-                char aid[24];
-                std::snprintf(aid, sizeof(aid), "btn-age-%.0f", a);
-                setActiveClass(aid, std::abs(planetAgeMa - a) < 35.0);
+            const int activeEpoch = nearestEpochPreset(stagedAge_);
+            const double presetAge = kEpochPresets[size_t(activeEpoch)].ageYears;
+            const bool exactPreset = std::abs(stagedAge_ - presetAge) <= presetAge * 0.01;
+            const std::string ageDesc = exactPreset
+                ? std::string(kEpochPresets[size_t(activeEpoch)].fullLabel)
+                : ("Custom (" + formatEpochLabel(stagedAge_) + ")");
+            std::snprintf(buf, sizeof(buf), "Selected: Seed %llu · %s",
+                          static_cast<unsigned long long>(stagedSeed_),
+                          ageDesc.c_str());
+            setText("menu-staged-world", buf);
+            for (int e = 0; e < int(kEpochPresets.size()); ++e) {
+                char eid[24];
+                std::snprintf(eid, sizeof(eid), "btn-epoch-%d", e);
+                setActiveClass(eid, exactPreset && e == activeEpoch);
             }
         }
 
         setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
-        setText("btn-toggle-inspector", input.showInspector ? "Geology Inspector (I): On" : "Geology Inspector (I): Off");
+        setText("btn-toggle-inspect", input.showInspect ? "Inspector: On (I)" : "Field Inspector (I)");
 
-        if (input.showInspector && !input.globeOpen && !input.menuOpen && spherePlanet) {
+        if (input.showInspect && !input.globeOpen && !input.menuOpen && spherePlanet) {
             const derivean::sim::TangentAnchor anchor{
                 {frame->sphere.up[0], frame->sphere.up[1], frame->sphere.up[2]},
                 {frame->sphere.east[0], frame->sphere.east[1], frame->sphere.east[2]},
@@ -350,18 +387,6 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             setText("insp-material", rep.materialName);
             setText("insp-source", rep.aimedAtVoxel ? "AIMED VOXEL" : "UNDERFOOT");
             setText("insp-why", rep.whyHere);
-            char mbuf[512];
-            std::snprintf(mbuf, sizeof(mbuf),
-                          "Epoch: %.0f Ma · Elev: %+.0f %s · Slope: %.0f°<br/>"
-                          "Basement: %s<br/>"
-                          "Tectonics: %s (%.1f cm/yr)<br/>"
-                          "Geotherm: %.0f°C/km · Dig floor: %.0f m%s",
-                          rep.planetAgeMa, rep.elevationAslM, rep.hasOcean ? "m ASL" : "m", rep.slopeDeg,
-                          rep.bedrockName.c_str(),
-                          rep.tectonicRegime.c_str(), rep.plateSpeedCmYr,
-                          rep.geothermCPerKm, rep.digFloorM,
-                          rep.nearArch ? "<br/>Landmark: Natural Sandstone Arch nearby" : "");
-            setText("insp-meta", mbuf);
         }
 
         if (input.globeOpen) {
@@ -651,6 +676,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                     setVisible(pid, false);
                 }
             }
+        }
+
+        if (input.showInspect && !input.globeOpen && !input.menuOpen && inspection) {
+            setText("inspect-body", formatInspectionRml(*inspection));
         }
 
         if (input.showPerf) {

@@ -1,0 +1,146 @@
+#include "ui/fn/InspectFormat.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <optional>
+#include <variant>
+
+namespace derivean::app {
+namespace {
+
+const std::variant<double, std::string>* findField(const derivean::Inspection& rec, std::string_view key) {
+    for (const auto& [k, v] : rec) {
+        if (k == key) return &v;
+    }
+    return nullptr;
+}
+
+std::optional<double> findNum(const derivean::Inspection& rec, std::string_view key) {
+    const auto* v = findField(rec, key);
+    if (!v) return std::nullopt;
+    if (const auto* d = std::get_if<double>(v)) return *d;
+    return std::nullopt;
+}
+
+std::string findStr(const derivean::Inspection& rec, std::string_view key, const char* fallback = "-") {
+    const auto* v = findField(rec, key);
+    if (!v) return fallback;
+    if (const auto* s = std::get_if<std::string>(v)) return escapeRml(*s);
+    return fallback;
+}
+
+} // namespace
+
+std::string formatEpochLabel(double ageYears) {
+    char buf[48];
+    const double clamped = std::isfinite(ageYears) ? std::max(0.0, ageYears) : 4.6e9;
+    if (clamped >= 1.0e9) {
+        std::snprintf(buf, sizeof(buf), "%.2f Gyr", clamped * 1e-9);
+    } else if (clamped >= 1.0e6) {
+        std::snprintf(buf, sizeof(buf), "%.0f Myr", clamped * 1e-6);
+    } else if (clamped >= 1.0e3) {
+        std::snprintf(buf, sizeof(buf), "%.0f kyr", clamped * 1e-3);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.0f yr", clamped);
+    }
+    return buf;
+}
+
+int nearestEpochPreset(double ageYears) {
+    if (!std::isfinite(ageYears)) return 4;
+    const double logA = std::log10(std::max(ageYears, 1.0e5));
+    int best = 4;
+    double bestDist = 1e30;
+    for (size_t i = 0; i < kEpochPresets.size(); ++i) {
+        const double d = std::abs(logA - std::log10(kEpochPresets[i].ageYears));
+        if (d < bestDist) {
+            bestDist = d;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
+std::string escapeRml(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (char ch : text) {
+        if (ch == '&') out += "&amp;";
+        else if (ch == '<') out += "&lt;";
+        else if (ch == '>') out += "&gt;";
+        else out.push_back(ch);
+    }
+    return out;
+}
+
+std::string formatInspectionRml(const derivean::Inspection& record) {
+    if (record.empty()) return "No site data.";
+    const double lat = findNum(record, "latitude °").value_or(0.0);
+    const double lon = findNum(record, "longitude °").value_or(0.0);
+    const double ground = findNum(record, "ground").value_or(0.0);
+    const double rock = findNum(record, "rock").value_or(0.0);
+    const double sea = findNum(record, "seaLevel").value_or(0.0);
+    const double digFloor = findNum(record, "digFloor m").value_or(0.0);
+    const double geotherm = findNum(record, "geotherm °C/km").value_or(0.0);
+    const double plateSpd = findNum(record, "Tectonic speed cm/yr").value_or(0.0);
+    const double mantleK = findNum(record, "Mantle anomaly K").value_or(0.0);
+    const double magma = findNum(record, "Magma fraction").value_or(0.0);
+    const double dayH = findNum(record, "Day length h").value_or(24.0);
+
+    const double airC = findNum(record, "Weather / Air temperature °C").value_or(0.0);
+    const double pressHpa = findNum(record, "Weather / Pressure Pa").value_or(101325.0) * 0.01;
+    const double rhPct = findNum(record, "Weather / Relative humidity").value_or(0.0) * 100.0;
+    const double rain = findNum(record, "Weather / Rain mm/h").value_or(0.0);
+    const double snow = findNum(record, "Weather / Snow mm/h").value_or(0.0);
+    const double wE = findNum(record, "Weather / Wind east m/s").value_or(0.0);
+    const double wS = findNum(record, "Weather / Wind south m/s").value_or(0.0);
+    const double cloudPct = findNum(record, "Weather / Cloud cover").value_or(0.0) * 100.0;
+
+    const double ocCur = findNum(record, "Ocean / Current speed m/s").value_or(0.0);
+    const double ocSst = findNum(record, "Ocean / Sea surface temp °C").value_or(0.0);
+    const double ocUpw = findNum(record, "Ocean / Upwelling m/day").value_or(0.0);
+    const double ocSal = findNum(record, "Ocean / Salinity kg/m³").value_or(0.0);
+
+    const double solar = findNum(record, "Solar irradiance W/m²").value_or(0.0);
+    const double grav = findNum(record, "Gravity m/s²").value_or(9.81);
+
+    const std::string surf = findStr(record, "surface");
+    const std::string base = findStr(record, "bedrock");
+    const std::string regime = findStr(record, "Tectonic regime");
+
+    char buf[1536];
+    std::snprintf(buf, sizeof(buf),
+                  "<span class=\"insp-sec\">TERRAIN &amp; LITHOLOGY</span><br/>"
+                  "Pos: %.3f°%c %.3f°%c<br/>"
+                  "Ground: %+.1f m ASL (cover %.1f m)<br/>"
+                  "Surface: %s · Base: %s<br/>"
+                  "Dig floor: %.0f m · Geotherm: %.1f°C/km<br/>"
+                  "<span class=\"insp-sec\">TECTONICS &amp; PLANET</span><br/>"
+                  "Regime: %s (%.1f cm/yr)<br/>"
+                  "Mantle dT: %+.0f K · Magma: %.0f%%<br/>"
+                  "Day: %.2f h · Gravity: %.2f m/s²<br/>"
+                  "<span class=\"insp-sec\">OCEAN CIRCULATION</span><br/>"
+                  "Current: %.2f m/s · SST: %.1f°C<br/>"
+                  "Upwelling: %+.2f m/d · Salt: %.1f kg/m³<br/>"
+                  "<span class=\"insp-sec\">ATMOSPHERE &amp; SKY</span><br/>"
+                  "Air: %.1f°C · %.0f hPa · RH %.0f%%<br/>"
+                  "Wind: %.1f m/s · Cloud: %.0f%%<br/>"
+                  "Rain: %.1f · Snow: %.1f mm/h · Sun: %.0f W/m²",
+                  std::abs(lat), lat >= 0.0 ? 'N' : 'S',
+                  std::abs(lon), lon >= 0.0 ? 'E' : 'W',
+                  ground - sea, std::max(0.0, ground - rock),
+                  surf.c_str(), base.c_str(),
+                  digFloor, geotherm,
+                  regime.c_str(), plateSpd,
+                  mantleK, magma * 100.0,
+                  dayH, grav,
+                  ocCur, ocSst,
+                  ocUpw, ocSal,
+                  airC, pressHpa, rhPct,
+                  std::hypot(wE, wS), cloudPct,
+                  rain, snow, solar);
+    return buf;
+}
+
+} // namespace derivean::app

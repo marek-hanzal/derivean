@@ -19,7 +19,8 @@ void step(WaterState& water, const VoxelWorld& world, int ticks, const WaterEnvi
     for (const auto& parcel : water.parcels) parcels += parcel.amount;
     const auto& b = water.budget;
     expect(bulk == b.bulk && pores == b.infiltrated && parcels == b.airborne, "Water stores match their ledger");
-    expect(b.initial == bulk + pores + parcels + b.escaped + b.evaporated, "Voxel water volume is accounted for");
+    expect(b.initial + b.oceanInflow + b.rainInflow == bulk + pores + parcels + b.escaped + b.evaporated + b.stashed,
+           "Voxel water volume is accounted for");
 }
 
 void channel(VoxelWorld& world, int lo, int hi) {
@@ -170,6 +171,207 @@ void waitForPoreGeometry() {
            "Once the pore cell resolves as air, its water is available to the bulk solver");
 }
 
+void rainPondingAndRunoff() {
+    auto budgetClosed = [](const WaterState& w) {
+        const auto& b = w.budget;
+        return b.bulk + b.airborne + b.escaped + b.infiltrated + b.evaporated + b.stashed
+            == b.initial + b.oceanInflow + b.rainInflow;
+    };
+
+    // 1. Impermeable granite pit + roofed shelter: rain ponds in open sky, roofed floor stays completely dry.
+    {
+        VoxelWorld world;
+        WaterState water;
+        fillBox(world, {{-2, 0, -2}, {4, 1, 3}}, Material::Granite);
+        // Perimeter walls keeping water inside the open courtyard (x in [-1, 0]) and enclosed covered bay (x == 2).
+        for (int z = -2; z <= 2; ++z) {
+            setVoxel(world, {-2, 1, z}, Material::Granite);
+            for (int y = 1; y <= 4; ++y) {
+                setVoxel(world, {1, y, z}, Material::Granite);
+                setVoxel(world, {3, y, z}, Material::Granite);
+            }
+        }
+        for (int x = -2; x <= 3; ++x) {
+            setVoxel(world, {x, 1, -2}, Material::Granite);
+            setVoxel(world, {x, 1, 2}, Material::Granite);
+            if (x >= 1) {
+                for (int y = 2; y <= 4; ++y) {
+                    setVoxel(world, {x, y, -2}, Material::Granite);
+                    setVoxel(world, {x, y, 2}, Material::Granite);
+                }
+            }
+        }
+        // Solid stone roof spanning wall-to-wall over x == 2 bay at y == 4 (rain runs off outside, never into bay).
+        fillBox(world, {{1, 4, -2}, {4, 5, 3}}, Material::Granite);
+
+        WaterEnvironment env{};
+        env.active = true;
+        env.humidity = 1.0;        // saturated storm air -> zero evaporation
+        env.solarIrradiance = 0.0;
+        env.rainRateMs = 5.0e-4;   // intense cloudburst for fast test convergence (~1.024 units/s)
+        env.rainCenter = Cell{0, 1, 0};
+        env.rainRadiusVoxels = 3;
+
+        step(water, world, 150, env); // 5 seconds
+        expect(water.budget.rainInflow > 0 && budgetClosed(water),
+               "Rainfall ponding on impermeable granite maintains exact closed WaterBudget");
+        expect(waterAt(water, {0, 1, 0}) > 0, "Sky-exposed granite courtyard accumulates rain puddle");
+        expect(waterAt(water, {2, 1, 0}) == 0, "Roofed granite bay stays completely dry during rainfall");
+        expect(waterAt(water, {2, 5, 0}) > 0, "Top of solid roof catches rainfall exposed to the sky");
+    }
+
+    // 2. Horton (1933) infiltration-excess & Dunne (1970) saturation-excess on Soil (K_sat = 1e-5 m/s).
+    {
+        VoxelWorld world;
+        WaterState water;
+        fillBox(world, {{-1, -1, -1}, {2, 2, 2}}, Material::Granite);
+        const Cell soilCell{0, 0, 0}, airAbove{0, 1, 0};
+        setVoxel(world, soilCell, Material::Soil);
+        setVoxel(world, airAbove, Material::Air);
+        const int soilCap = int(materialInfo(Material::Soil).porosity * WaterUnits);
+
+        // Phase A: light rain below Soil K_sat (8e-6 <= 1e-5 m/s) infiltrates into pores without ponding.
+        WaterEnvironment light{};
+        light.active = true;
+        light.humidity = 1.0;
+        light.solarIrradiance = 0.0;
+        light.rainRateMs = 8.0e-6;
+        light.rainCenter = airAbove;
+        light.rainRadiusVoxels = 0;
+        step(water, world, 30 * 120, light); // 120 s -> ~1.96 units earned (< soilCap)
+        expect(water.budget.rainInflow > 0 && water.budget.infiltrated == water.budget.rainInflow && waterAt(water, airAbove) == 0,
+               "Sub-conductivity rain infiltrates into unsaturated soil pores without surface ponding");
+        expect(budgetClosed(water), "Light-rain infiltration keeps closed WaterBudget");
+
+        // Phase B: cloudburst exceeding K_sat (5e-4 >> 1e-5 m/s) ponds immediately (Horton excess) and fills pores.
+        WaterEnvironment storm = light;
+        storm.rainRateMs = 5.0e-4;
+        step(water, world, 30 * 5, storm); // 5 s
+        expect(waterAt(water, airAbove) > 0, "Cloudburst exceeding soil K_sat triggers Horton surface ponding");
+        expect(budgetClosed(water), "Horton excess ponding keeps closed WaterBudget");
+
+        // Phase C: once pores saturate completely, even light rain ponds on top (Dunne saturation-excess).
+        water.poreWater[soilCell] = soilCap;
+        const uint64_t addedPore = uint64_t(soilCap) - water.budget.infiltrated;
+        water.budget.infiltrated = uint64_t(soilCap);
+        water.budget.initial += addedPore;
+        const int beforeDunne = waterAt(water, airAbove);
+        step(water, world, 30 * 120, light);
+        expect(waterAt(water, airAbove) > beforeDunne && budgetClosed(water),
+               "Saturated soil ponds even light rain (Dunne saturation-excess) with exact budget closure");
+    }
+
+    // 3. Underwater ocean seabed below rainSeaLevel receives zero rain voxels.
+    {
+        VoxelWorld world;
+        WaterState water;
+        fillBox(world, {{-1, 0, -1}, {2, 1, 2}}, Material::Sand);
+        WaterEnvironment sea{};
+        sea.active = true;
+        sea.humidity = 1.0;
+        sea.solarIrradiance = 0.0;
+        sea.rainRateMs = 5.0e-4;
+        sea.rainCenter = Cell{0, 1, 0};
+        sea.rainRadiusVoxels = 2;
+        sea.rainSeaLevel = 2.0; // seabed top at 0.125 m is submerged beneath sea surface
+        step(water, world, 150, sea);
+        expect(water.budget.rainInflow == 0 && water.budget.bulk == 0,
+               "Submerged seabed below rainSeaLevel does not spawn voxel rain puddles");
+    }
+
+    // 4. Loaded Material::Bedrock ponds rain, exposed Material::Magma (liquid) rejects rain, and excavation
+    //    reconciles rain-infiltrated pores back to bulk cleanly with closed WaterBudget.
+    {
+        VoxelWorld world;
+        WaterState water;
+        fillBox(world, {{-1, -1, -1}, {4, 2, 2}}, Material::Granite);
+        setVoxel(world, {0, 0, 0}, Material::Bedrock);
+        setVoxel(world, {0, 1, 0}, Material::Air);
+        setVoxel(world, {2, 0, 0}, Material::Magma);
+        setVoxel(world, {2, 1, 0}, Material::Air);
+        WaterEnvironment env{};
+        env.active = true;
+        env.humidity = 1.0;
+        env.solarIrradiance = 0.0;
+        env.rainRateMs = 5.0e-4;
+        env.rainCenter = Cell{0, 1, 0};
+        env.rainRadiusVoxels = 0;
+        step(water, world, 150, env);
+        expect(waterAt(water, {0, 1, 0}) > 0 && budgetClosed(water),
+               "Loaded exposed Material::Bedrock must pond rainfall");
+
+        env.rainCenter = Cell{2, 1, 0};
+        step(water, world, 150, env);
+        expect(waterAt(water, {2, 1, 0}) == 0, "Exposed liquid Material::Magma must not pond rainfall");
+
+        // Excavation after rain infiltration reconciles pore water back into bulk cleanly.
+        VoxelWorld soilWorld;
+        WaterState soilWater;
+        fillBox(soilWorld, {{-1, -1, -1}, {2, 2, 2}}, Material::Granite);
+        setVoxel(soilWorld, {0, 0, 0}, Material::Soil);
+        setVoxel(soilWorld, {0, 1, 0}, Material::Air);
+        env.rainRateMs = 8.0e-6;
+        env.rainCenter = Cell{0, 1, 0};
+        step(soilWater, soilWorld, 30 * 120, env);
+        const uint64_t soaked = soilWater.budget.infiltrated;
+        expect(soaked > 0 && soilWater.budget.rainInflow == soaked, "Soil soaked rain before excavation");
+        setVoxel(soilWorld, {0, 0, 0}, Material::Air);
+        reconcilePoreWater(soilWater, soilWorld, {0, 0, 0});
+        expect(soilWater.budget.infiltrated == 0 && waterAt(soilWater, {0, 0, 0}) == int(soaked) && budgetClosed(soilWater),
+               "Excavating rain-infiltrated soil returns pore water to bulk with closed WaterBudget");
+
+        // > 6 km rainCenter jump (100,000 voxels = 12.5 km) prunes rainCredit cleanly without int32 overflow.
+        soilWater.rainCredit[{0, 0, 0}] = 0.5;
+        env.rainCenter = Cell{100000, 1, 100000};
+        env.rainRadiusVoxels = 16;
+        step(soilWater, soilWorld, 30, env);
+        expect(!soilWater.rainCredit.contains(Cell{0, 0, 0}),
+               "Distant rainCredit entries > 6 km away prune cleanly with 64-bit distance math");
+    }
+
+    // 5. Streamed world rejects rain when sky column is missing or an unknown chunk intervenes above terrain,
+    //    and shallow puddle over Soil infiltrates at <= K_sat (no double-infiltration from RainPonding + SurfaceExchange).
+    {
+        VoxelWorld streamed;
+        streamed.streamed.emplace();
+        streamed.streamed->loaded.insert(chunkOf({0, 0, 0}));
+        setVoxel(streamed, {0, 0, 0}, Material::Granite);
+        expect(materialAt(streamed, {0, 0, 0}) == Material::Granite, "Loaded streamed chunk accepts granite placement");
+        WaterState sw;
+        WaterEnvironment env{};
+        env.active = true;
+        env.humidity = 1.0;
+        env.solarIrradiance = 0.0;
+        env.rainRateMs = 5.0e-4;
+        env.rainCenter = Cell{0, 1, 0};
+        env.rainRadiusVoxels = 0;
+        step(sw, streamed, 150, env);
+        expect(sw.budget.rainInflow == 0, "Missing streamed sky column receives zero rainfall");
+
+        streamed.streamed->sky[{0, 0, 0}] = 2; // chunk y=1 is NOT in loaded -> unknown chunk above terrain!
+        step(sw, streamed, 150, env);
+        expect(sw.budget.rainInflow == 0, "Unknown chunk between terrain and streamed sky blocks rainfall");
+
+        streamed.streamed->loaded.insert({0, 1, 0}); // resolve intervening air chunk -> sky proof now succeeds
+        step(sw, streamed, 150, env);
+        expect(sw.budget.rainInflow > 0 && waterAt(sw, {0, 1, 0}) > 0 && budgetClosed(sw),
+               "Once intervening streamed air chunk resolves, rainfall ponds with exact budget closure");
+
+        // Shallow puddle over Soil under light rain must not exceed single-K_sat infiltration rate.
+        VoxelWorld wetSoil;
+        WaterState wetWater;
+        fillBox(wetSoil, {{-1, -1, -1}, {2, 2, 2}}, Material::Granite);
+        setVoxel(wetSoil, {0, 0, 0}, Material::Soil);
+        setVoxel(wetSoil, {0, 1, 0}, Material::Air);
+        seedWater(wetWater, wetSoil, {{0, 1, 0}, {1, 2, 1}}, 64); // partial puddle (64 < 256)
+        env.rainRateMs = 8.0e-6;
+        step(wetWater, wetSoil, 30 * 60, env); // 60 s -> K_sat * 60 s = 1.2288 units (floor = 1 unit, never 2!)
+        const uint64_t maxSingleKsat = uint64_t(std::floor(double(materialInfo(Material::Soil).conductivity) * 60.0 * WaterUnits / VoxelSize));
+        expect(wetWater.budget.infiltrated == maxSingleKsat && budgetClosed(wetWater),
+               "Shallow puddle over soil under light rain does not double-infiltrate above K_sat");
+    }
+}
+
 } // namespace
 
 void testVoxelWater() {
@@ -181,4 +383,5 @@ void testVoxelWater() {
     standingEvaporation();
     sealedSand();
     waitForPoreGeometry();
+    rainPondingAndRunoff();
 }

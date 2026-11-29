@@ -6,6 +6,7 @@
 #include "game/type/Frame.hpp"
 #include "gpu/type/GpuContext.hpp"
 #include "sky/type/GpuUniforms.hpp"
+#include "weather/service/StormFxPass.hpp"
 
 #include <array>
 #include <cmath>
@@ -50,11 +51,11 @@ public:
     void drawOpaqueAo(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                       const CameraMatrices& cam, const SkyUniforms& sky);
 
-    // Refreshes half-res linear depth (when water drew), marches 3D volumetric clouds + temporal resolve, and renders valley fog/rainbow.
+    // Refreshes half-res linear depth (when water drew), marches 3D volumetric clouds + temporal resolve, optional 3D tornado, and valley fog/rainbow.
     void drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                                const derivean::Frame& frame, const CameraMatrices& cam,
                                const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
-                               float elapsedSec, bool refreshDepthHalf = true);
+                               const StormFxPass& stormFx, float elapsedSec, bool refreshDepthHalf = true);
 
     // Draws 3D rain & snow precipitation streaks directly into the main HDR+Depth pass.
     void drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
@@ -93,6 +94,7 @@ private:
     SDL_GPUGraphicsPipeline* cloudResolvePipeline_{};
     SDL_GPUGraphicsPipeline* cloudShadowPipeline_{};
     SDL_GPUGraphicsPipeline* fogPipeline_{};
+    SDL_GPUGraphicsPipeline* fogBlendPipeline_{};
     SDL_GPUGraphicsPipeline* precipPipeline_{};
 
     std::array<ShadowCascadeState, CloudShadowCascadeCount> shadowCascades_{};

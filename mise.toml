@@ -24,3 +24,28 @@ run = [
 [tasks.release]
 description = "Package standalone single-binary DeRivean desktop bundle (macos-arm64)"
 run = "mise -C @app run package-macos"
+
+[tasks.sanitize-asan]
+description = "Build and run simulation-tests, engine-tests, and derivean-tests under ASan + UBSan (isolated .out/sanitizers/asan-ubsan)"
+run = """
+cd @app
+export XMAKE_CONFIGDIR="$(pwd)/../.out/sanitizers/asan-ubsan/xmake"
+export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+xmake f -m release --sanitize=asan --builddir=../.out/sanitizers/asan-ubsan/build -y
+xmake build simulation-tests engine-tests derivean-tests
+xmake run simulation-tests SphereFirst Astronomy NightSky Waves Exact Geometry
+xmake run engine-tests
+xmake run derivean-tests
+"""
+
+[tasks.sanitize-tsan]
+description = "Build and run Workers, SphereFirst, and engine-tests under ThreadSanitizer (macOS only; isolated .out/sanitizers/tsan)"
+run = """
+cd @app
+export XMAKE_CONFIGDIR="$(pwd)/../.out/sanitizers/tsan/xmake"
+export TSAN_OPTIONS="suppressions=$(pwd)/../@engine/tsan.supp:halt_on_error=1"
+xmake f -m release --sanitize=tsan --builddir=../.out/sanitizers/tsan/build -y
+xmake build simulation-tests engine-tests
+xmake run simulation-tests SphereFirst WorkersClaim
+xmake run engine-tests
+"""

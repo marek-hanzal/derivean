@@ -1,4 +1,5 @@
 #include "water/fn/WaterFlow.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "sphere/fn/SphereQuery.hpp"
 
@@ -28,7 +29,7 @@ WaveForcing computeWaveForcing(
     // Distant wind is not an incoming wave boundary condition. No swell is sourced without a travel history.
     f.swellHeight = 0.0;
 
-    const double speed = std::hypot(windX, windZ);
+    const double speed = exact::hypot(windX, windZ);
     if (planet.surfaceWater <= 0.0 || seaLevel < -50000.0 || speed <= 0.15) return f;
     f.swellDirX = windX / speed;
     f.swellDirZ = windZ / speed;

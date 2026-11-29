@@ -2,6 +2,7 @@
 // estuarine plumes, and their terrain-aware point queries (~560 lines).
 // Building and sampling share wet faces for current and plume transport.
 #include "water/fn/WaterFlow.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "geometry/fn/Frame.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -239,12 +240,12 @@ WaterFlowGrid buildWaterFlowGrid(
     const Vec3 equator = normalized(Vec3{centerDir.x, centerDir.y, 0.0});
     const double moonEast = dot(moonDir, frame.first);
     const double moonMeridian = dot(moonDir, equator);
-    const double phase = std::hypot(moonEast, moonMeridian) > 1.0
-        ? 2.0 * std::atan2(-moonEast, moonMeridian)
+    const double phase = exact::hypot(moonEast, moonMeridian) > 1.0
+        ? 2.0 * exact::atan2(-moonEast, moonMeridian)
         : kTwoPi * std::remainder(calendarSeconds, 44714.0) / 44714.0;
-    const double tideAmp = hasOcean ? (0.28 + 0.42 * clamp01(springNeap)) * std::hypot(centerDir.x, centerDir.y) : 0.0;
-    const Vec3 tide = frame.first * (std::cos(phase) * tideAmp)
-        - frame.second * (std::sin(phase) * tideAmp * 0.72 * std::clamp(2.0 * sinLat, -1.0, 1.0));
+    const double tideAmp = hasOcean ? (0.28 + 0.42 * clamp01(springNeap)) * exact::hypot(centerDir.x, centerDir.y) : 0.0;
+    const Vec3 tide = frame.first * (exact::cos(phase) * tideAmp)
+        - frame.second * (exact::sin(phase) * tideAmp * 0.72 * std::clamp(2.0 * sinLat, -1.0, 1.0));
     const double tideUx = dot(tide, anchor.east), tideUz = dot(tide, anchor.south);
 
     std::vector<double> ground(cells, baseSea - 40.0);
@@ -330,7 +331,7 @@ WaterFlowGrid buildWaterFlowGrid(
             g.slopeZ[idx] = float(gz);
 
             const double depth = double(g.bedDepth[idx]);
-            const double slopeMag = std::hypot(gx, gz);
+            const double slopeMag = exact::hypot(gx, gz);
             double vx = 0.0, vz = 0.0;
             double plume = 0.0;
 
@@ -366,14 +367,14 @@ WaterFlowGrid buildWaterFlowGrid(
                     return 0.0;
                 };
                 const double sx = slope(West, East, 1), sz = slope(North, South, size_t(n));
-                const double energySlope = std::hypot(sx, sz);
+                const double energySlope = exact::hypot(sx, sz);
                 if (energySlope > 1e-8) {
                     const double wetDepth = g.waterDepth[idx];
-                    const double manning = std::pow(wetDepth, 2.0 / 3.0) * std::sqrt(energySlope) / kManningN;
+                    const double manning = exact::pow(wetDepth, 2.0 / 3.0) * std::sqrt(energySlope) / kManningN;
                     const double speed = std::min({manning, qM3s / (g.cell * wetDepth), 6.5});
                     vx = -sx * speed / energySlope;
                     vz = -sz * speed / energySlope;
-                    plume = clamp01(std::log10(1.0 + qM3s * 0.25) * 0.42);
+                    plume = clamp01(exact::log10(1.0 + qM3s * 0.25) * 0.42);
                 }
             }
             limitNormalFlow(g, {x, z}, vx, vz);
@@ -381,7 +382,7 @@ WaterFlowGrid buildWaterFlowGrid(
             g.velX[idx] = float(std::clamp(vx, -7.0, 7.0));
             g.velZ[idx] = float(std::clamp(vz, -7.0, 7.0));
             if (medium == WaterMedium::Fresh) {
-                const double speed = std::hypot(g.velX[idx], g.velZ[idx]);
+                const double speed = exact::hypot(g.velX[idx], g.velZ[idx]);
                 const double froude = speed / std::sqrt(kGravity * g.waterDepth[idx]);
                 g.rapids[idx] = float(smoothstepD(0.8, 1.35, froude));
             }
@@ -472,13 +473,13 @@ void addVortex(WaterVortexSample& value, const WaterVortex& vortex, double x, do
     const double den = 1.0 + kCoreShape * u;
     const double depth = std::max(0.0, vortex.depression);
     value.funnelDrop += depth * taper / den;
-    value.downPull += vortex.suction * 0.85 * std::exp(-u * 1.2) * taper;
+    value.downPull += vortex.suction * 0.85 * exact::exp(-u * 1.2) * taper;
     if (r <= 1e-8) return;
 
     const double ux = dx / r, uz = dz / r;
     const double slope = depth * ((2.0 * kCoreShape * r * taper / (rc * rc * den * den)) + taperSlope / den);
     const double swirl = vortex.circulation != 0.0 ? std::copysign(std::sqrt(kGravity * r * slope), vortex.circulation) : 0.0;
-    const double intake = vortex.suction * std::exp(-u * 0.35) * smoothstepD(0.0, 0.35, r / rc) * taper;
+    const double intake = vortex.suction * exact::exp(-u * 0.35) * smoothstepD(0.0, 0.35, r / rc) * taper;
     value.slopeX += ux * slope;
     value.slopeZ += uz * slope;
     value.velX += -uz * swirl - ux * intake;

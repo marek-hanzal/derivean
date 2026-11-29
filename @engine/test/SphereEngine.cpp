@@ -32,7 +32,13 @@ void testSphereBootAndStreaming() {
     Game game(opts);
     const double bootMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
+#if defined(__has_feature)
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
     expect(bootMs < 5000.0, "Sphere-first Game must boot in < 5 s");
+#endif
+#elif !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+    expect(bootMs < 5000.0, "Sphere-first Game must boot in < 5 s");
+#endif
     expect(std::abs(sim::length(game.anchor.up) - 1.0) < 1e-12, "Tangent anchor up must be unit");
     expect(std::abs(sim::dot(game.anchor.east, game.anchor.up)) < 1e-12, "Tangent anchor east ⊥ up");
     expect(std::abs(sim::dot(game.anchor.south, game.anchor.up)) < 1e-12, "Tangent anchor south ⊥ up");

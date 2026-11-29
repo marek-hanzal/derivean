@@ -1,4 +1,5 @@
 #include "geometry/fn/Frame.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 
@@ -11,11 +12,11 @@ Vec3 ecefOf(Vec3 direction, double height) { return normalized(direction) * (Pla
 
 double heightOf(Vec3 ecef) { return length(ecef) - PlanetRadius; }
 
-LatLon latLonOf(Vec3 d) { return {std::atan2(d.z, std::hypot(d.x, d.y)), std::atan2(d.y, d.x)}; }
+LatLon latLonOf(Vec3 d) { return {exact::atan2(d.z, exact::hypot(d.x, d.y)), exact::atan2(d.y, d.x)}; }
 
 Vec3 directionFromLatLon(LatLon place) {
-    const double c = std::cos(place.latitude);
-    return {c * std::cos(place.longitude), c * std::sin(place.longitude), std::sin(place.latitude)};
+    const double c = exact::cos(place.latitude);
+    return {c * exact::cos(place.longitude), c * exact::sin(place.longitude), exact::sin(place.latitude)};
 }
 
 SurfaceFrame geographicFrame(Vec3 direction) {

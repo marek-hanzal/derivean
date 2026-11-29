@@ -1,4 +1,5 @@
 #include "sphere/fn/SphereMantle.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Hash.hpp"
@@ -42,14 +43,14 @@ double sampleScalar(const SpectralBasis& b, const std::vector<double>& field, do
 }
 
 void departureOnSphere(double lat, double lon, double uEast, double vNorth, double dtYears, double& dLat, double& dLon) {
-    const double sinL = std::sin(lat), cosL = std::cos(lat);
-    const double sinP = std::sin(lon), cosP = std::cos(lon);
+    const double sinL = exact::sin(lat), cosL = exact::cos(lat);
+    const double sinP = exact::sin(lon), cosP = exact::cos(lon);
     const Vec3 pos{cosL * cosP, cosL * sinP, sinL};
     const Vec3 east{-sinP, cosP, 0.0};
     const Vec3 north{-sinL * cosP, -sinL * sinP, cosL};
     const Vec3 dep = normalized(pos - (east * uEast + north * vNorth) * (dtYears / PlanetRadius));
-    dLat = std::asin(std::clamp(dep.z, -1.0, 1.0));
-    dLon = std::atan2(dep.y, dep.x);
+    dLat = exact::asin(std::clamp(dep.z, -1.0, 1.0));
+    dLon = exact::atan2(dep.y, dep.x);
 }
 
 void refreshMantleVelocity(SphereMantle& m) {
@@ -70,7 +71,7 @@ void refreshMantleVelocity(SphereMantle& m) {
             const int k = spectralMode(b.truncation, l, mOrd);
             if (l == 0) continue;
             // Real Earth 2,900 km mantle shell excites spherical degrees l = 2..6 (6-10 tectonic plates & 4-6 continents!).
-            const double band = std::exp(-std::pow((double(l) - 3.9) / 2.5, 2.0));
+            const double band = exact::exp(-exact::pow((double(l) - 3.9) / 2.5, 2.0));
             const double l1Damp = l == 1 ? 0.45 : 1.0;
             const double gain = alpha * l1Damp * (0.14 + 1.10 * band);
             divRe[size_t(k)] = tRe[size_t(k)] * gain;
@@ -97,7 +98,7 @@ void refreshMantleVelocity(SphereMantle& m) {
     for (size_t i = 0; i < total; ++i) {
         double u = uPol[i] + uTor[i];
         double v = vPol[i] + vTor[i];
-        const double sp = std::hypot(u, v);
+        const double sp = exact::hypot(u, v);
         if (sp > MaxMantleSpeed) {
             const double s = MaxMantleSpeed / sp;
             u *= s, v *= s;
@@ -112,7 +113,7 @@ void updateDeepTimeState(SphereMantle& m, double timeYears, bool hasOcean) {
     m.dayHours = secondsPerDay / 3600.0;
     m.omega = 2.0 * std::numbers::pi / secondsPerDay;
     // Radiogenic + primordial internal heat declines from ~4x present in early Hadean to ~1x at 4.6 Ga.
-    m.radiogenicHeat = 0.72 + 3.28 * std::exp(-std::max(0.0, timeYears) / 1.85e9);
+    m.radiogenicHeat = 0.72 + 3.28 * exact::exp(-std::max(0.0, timeYears) / 1.85e9);
     // Liquid water hydrates faults and lowers lithospheric yield stress (enabling mobile-lid plates).
     m.yieldStress = hasOcean ? 0.55 : 1.35;
 }
@@ -143,7 +144,7 @@ SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
             const double amp = AmpByL[l] * (mOrd == 0 ? 0.65 : 1.0);
             tRe[size_t(k)] = ranged(hash(tSeed, l, mOrd, 1), -amp, amp);
             if (mOrd > 0) tIm[size_t(k)] = ranged(hash(tSeed, l, mOrd, 2), -amp, amp);
-            const double vAmp = 1.1e-8 / std::pow(double(l), 1.25);
+            const double vAmp = 1.1e-8 / exact::pow(double(l), 1.25);
             m.vortRe[size_t(k)] = ranged(hash(vSeed, l, mOrd, 1), -vAmp, vAmp);
             if (mOrd > 0) m.vortIm[size_t(k)] = ranged(hash(vSeed, l, mOrd, 2), -vAmp, vAmp);
         }
@@ -215,8 +216,8 @@ void stepSphereMantle(SphereMantle& m,
     for (int k = 1; k < b.modes; ++k) {
         // lapSq is (l(l+1)/R²)²; rescale to dimensionless (l(l+1))² keeping l=2..9 active and asymmetric.
         const double l2 = -1.0 / (b.lapInv[size_t(k)] / (PlanetRadius * PlanetRadius));
-        const double dampT = std::exp(-diffScale * l2 * l2 * 4.5e2);
-        const double dampV = std::exp(-diffScale * l2 * l2 * 6.0e2);
+        const double dampT = exact::exp(-diffScale * l2 * l2 * 4.5e2);
+        const double dampV = exact::exp(-diffScale * l2 * l2 * 6.0e2);
         tRe[size_t(k)] *= dampT;
         tIm[size_t(k)] *= dampT;
         m.vortRe[size_t(k)] *= dampV;
@@ -231,8 +232,8 @@ void stepSphereMantle(SphereMantle& m,
 
 MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir) {
     const Vec3 u = normalized(unitDir);
-    const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
-    const double lon = std::atan2(u.y, u.x);
+    const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
+    const double lon = exact::atan2(u.y, u.x);
     const SurfaceFrame f = geographicFrame(u);
     const double ue = sampleScalar(m.basis, m.velEast, lat, lon);
     const double vn = sampleScalar(m.basis, m.velNorth, lat, lon);

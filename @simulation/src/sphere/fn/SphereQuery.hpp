@@ -27,6 +27,7 @@ struct SphereTerrainColumn {
     double ridge{};    // 0..1 sharp crest / alpine arête index
     bool oceanConnected{true}; // false inside landlocked continental interiors (dry sub-0 basins & canyons)
     double temperatureK{288.15}; // local annual mean temperature (K) at ground elevation (DREV-032)
+    double precipitation{0.8};   // local annual precipitation (m/yr) driving soil weathering & karst dissolution
     double freshwaterLevel{-1e5}; // inland standing or channel surface elevation (m)
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
     bool marinePool{};           // inland water retained from a marine spill

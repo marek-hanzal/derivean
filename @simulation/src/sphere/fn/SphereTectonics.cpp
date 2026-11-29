@@ -4,6 +4,7 @@
 // into rigid SO(3) Euler-pole plates whose coastlines match across opening oceans, build cordilleras
 // and collision sutures, and spawn volcanic island arcs & mantle-plume hotspot trails.
 #include "sphere/fn/SphereTectonics.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Hash.hpp"
@@ -44,7 +45,7 @@ void refreshBlockBounds(CrustBlock& b) {
     b.restCenter = normalized(sum);
     double maxAng = 0.0;
     for (const Vec3& p : pts) {
-        const double ang = std::acos(std::clamp(dot(b.restCenter, p), -1.0, 1.0));
+        const double ang = exact::acos(std::clamp(dot(b.restCenter, p), -1.0, 1.0));
         if (ang > maxAng) maxAng = ang;
     }
     // Margin covers shelf + cordillera + offshore trench (~0.14 rad ~ 890 km).
@@ -78,15 +79,15 @@ void nucleateSupercontinent(SpherePlanet& planet) {
                           : ranged(hash(s, k, 1), 0.66, 1.12);
         const double az = (double(k) * GoldenAngle) + ranged(hash(s, k, 2), -0.35, 0.35);
         // Stretch supercontinent asymmetrically (like real C-shaped Pangaea wrapping a Tethys gulf!).
-        const double stretch = 1.0 + 0.34 * std::cos(az * 2.0 + ranged(hash(s, 99, 1), 0.0, 6.28));
+        const double stretch = 1.0 + 0.34 * exact::cos(az * 2.0 + ranged(hash(s, 99, 1), 0.0, 6.28));
         const double ang = std::min(1.36, ring * stretch);
-        const Vec3 dir = normalized(primaryCenter * std::cos(ang) + (n0 * std::cos(az) + e0 * std::sin(az)) * std::sin(ang));
+        const Vec3 dir = normalized(primaryCenter * exact::cos(ang) + (n0 * exact::cos(az) + e0 * exact::sin(az)) * exact::sin(ang));
         Vec3 ln, le;
         tangentBasis(dir, ln, le);
         const double rotA = ranged(hash(s, k, 3), 0.0, std::numbers::pi);
         CratonLobe lobe;
         lobe.center = dir;
-        lobe.majorAxis = normalized(ln * std::cos(rotA) + le * std::sin(rotA));
+        lobe.majorAxis = normalized(ln * exact::cos(rotA) + le * exact::sin(rotA));
         lobe.radius = ranged(hash(s, k, 4), 0.28, 0.47);
         lobe.aspect = ranged(hash(s, k, 5), 1.15, 1.80);
         lobe.height = ranged(hash(s, k, 6), 0.85, 1.15);
@@ -97,13 +98,13 @@ void nucleateSupercontinent(SpherePlanet& planet) {
     for (int k = 0; k < 6; ++k) {
         const double ang = ranged(hash(s, 40 + k, 1), 0.14, 0.85);
         const double az = double(k) * GoldenAngle + ranged(hash(s, 40 + k, 2), -0.4, 0.4);
-        const Vec3 dir = normalized(primaryCenter * std::cos(ang) + (n0 * std::cos(az) + e0 * std::sin(az)) * std::sin(ang));
+        const Vec3 dir = normalized(primaryCenter * exact::cos(ang) + (n0 * exact::cos(az) + e0 * exact::sin(az)) * exact::sin(ang));
         Vec3 ln, le;
         tangentBasis(dir, ln, le);
         const double rotA = ranged(hash(s, 40 + k, 6), 0.0, std::numbers::pi);
         CratonLobe basin;
         basin.center = dir;
-        basin.majorAxis = normalized(ln * std::cos(rotA) + le * std::sin(rotA));
+        basin.majorAxis = normalized(ln * exact::cos(rotA) + le * exact::sin(rotA));
         basin.radius = ranged(hash(s, 40 + k, 3), 0.14, 0.27);
         basin.aspect = ranged(hash(s, 40 + k, 4), 1.35, 2.4);
         basin.lobeSeed = hash(s, 40 + k, 5);
@@ -130,13 +131,13 @@ void nucleateSupercontinent(SpherePlanet& planet) {
     for (int k = 0; k < 7; ++k) {
         const double ang = ranged(hash(s, 70 + k, 1), 0.05, 0.46);
         const double az = double(k) * GoldenAngle;
-        const Vec3 dir = normalized(secCenter * std::cos(ang) + (sn * std::cos(az) + se * std::sin(az)) * std::sin(ang));
+        const Vec3 dir = normalized(secCenter * exact::cos(ang) + (sn * exact::cos(az) + se * exact::sin(az)) * exact::sin(ang));
         Vec3 ln, le;
         tangentBasis(dir, ln, le);
         const double rotA = ranged(hash(s, 70 + k, 2), 0.0, std::numbers::pi);
         CratonLobe lobe;
         lobe.center = dir;
-        lobe.majorAxis = normalized(ln * std::cos(rotA) + le * std::sin(rotA));
+        lobe.majorAxis = normalized(ln * exact::cos(rotA) + le * exact::sin(rotA));
         lobe.radius = ranged(hash(s, 70 + k, 3), 0.22, 0.36);
         lobe.aspect = ranged(hash(s, 70 + k, 4), 1.15, 1.80);
         lobe.height = ranged(hash(s, 70 + k, 5), 0.88, 1.14);
@@ -175,7 +176,7 @@ bool crackBlockAlongRift(SpherePlanet& planet, size_t blockIdx, bool marginalMic
     double maxPlumeT = -1e9;
     for (int i = 0; i < 640; ++i) {
         const Vec3 u0 = fibonacciDir(i, 640);
-        if (dot(u0, parent.restCenter) < std::cos(parent.restBoundRad)) continue;
+        if (dot(u0, parent.restCenter) < exact::cos(parent.restBoundRad)) continue;
         if (evalBlockSignedDist(parent, u0) <= 0.0) continue;
         insidePts.push_back(u0);
         const Vec3 uw = mulMat(parent.rot, u0);
@@ -197,14 +198,14 @@ bool crackBlockAlongRift(SpherePlanet& planet, size_t blockIdx, bool marginalMic
     // (rejecting skinny bread-crust planks!) with authentic jagged rock fracture profiles.
     for (int cand = 0; cand < 18; ++cand) {
         const double az = ranged(hash(rSeed, cand, 1), 0.0, std::numbers::pi);
-        const Vec3 axis = normalized(bn * std::cos(az) + be * std::sin(az));
+        const Vec3 axis = normalized(bn * exact::cos(az) + be * exact::sin(az));
         Vec3 cn, ce;
         tangentBasis(axis, cn, ce);
 
         // Compute angular projection of interior points along `axis` to target either central or marginal split.
         std::vector<double> proj;
         proj.reserve(insidePts.size());
-        for (const Vec3& p : insidePts) proj.push_back(std::asin(std::clamp(dot(p, axis), -1.0, 1.0)));
+        for (const Vec3& p : insidePts) proj.push_back(exact::asin(std::clamp(dot(p, axis), -1.0, 1.0)));
         std::sort(proj.begin(), proj.end());
         const double targetQ = marginalMicro
             ? (cand % 2 == 0 ? ranged(hash(rSeed, cand, 2), 0.12, 0.24) : ranged(hash(rSeed, cand, 2), 0.76, 0.88))
@@ -238,10 +239,10 @@ bool crackBlockAlongRift(SpherePlanet& planet, size_t blockIdx, bool marginalMic
         double posR2 = 0.0, negR2 = 0.0;
         for (const Vec3& p : insidePts) {
             if (evalRiftSignedDist(cut, p) > 0.0) {
-                const double a = std::acos(std::clamp(dot(p, posC), -1.0, 1.0));
+                const double a = exact::acos(std::clamp(dot(p, posC), -1.0, 1.0));
                 posR2 += a * a;
             } else {
-                const double a = std::acos(std::clamp(dot(p, negC), -1.0, 1.0));
+                const double a = exact::acos(std::clamp(dot(p, negC), -1.0, 1.0));
                 negR2 += a * a;
             }
         }
@@ -326,7 +327,7 @@ void refreshOceanicArcs(SpherePlanet& planet) {
         bool underLand = false;
         for (const CrustBlock& b : tec.blocks) {
             const Vec3 wc = mulMat(b.rot, b.restCenter);
-            if (dot(u, wc) > std::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.03) {
+            if (dot(u, wc) > exact::cos(b.restBoundRad) && evalBlockSignedDist(b, mulMatT(b.rot, u)) > -0.03) {
                 underLand = true;
                 break;
             }
@@ -340,7 +341,7 @@ void refreshOceanicArcs(SpherePlanet& planet) {
     for (const PlumeCand& c : cands) {
         bool tooClose = false;
         for (const Vec3& prev : plumePts) {
-            if (dot(c.u, prev) > std::cos(0.28)) { tooClose = true; break; }
+            if (dot(c.u, prev) > exact::cos(0.28)) { tooClose = true; break; }
         }
         if (tooClose) continue;
         plumePts.push_back(c.u);
@@ -376,8 +377,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet,
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
         const Vec3 u = grid.centre[i];
-        const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
-        double lon = std::atan2(u.y, u.x);
+        const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
+        double lon = exact::atan2(u.y, u.x);
         if (lon < 0) lon += 2.0 * std::numbers::pi;
         int j = 0;
         while (j + 1 < b.nLat && b.lat[size_t(j + 1)] > lat) ++j;
@@ -442,7 +443,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
 
     // 2. Compute rigid Euler rotation poles from basal mantle convection torque inside each block's local cap
     //    (so both large cratons and small microcontinents experience accurate basal mantle drag).
-    const double drag = std::exp(-dtYears / (220.0 * Myr));
+    const double drag = exact::exp(-dtYears / (220.0 * Myr));
     for (CrustBlock& b : tec.blocks) {
         Vec3 torque{};
         int count = 0;
@@ -454,7 +455,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
             const double frac = (double(i) + 0.5) / double(CapSamples);
             const double rAng = capR * std::sqrt(frac);
             const double phi = 2.39996322972865332 * double(i);
-            const Vec3 u0 = normalized(b.restCenter * std::cos(rAng) + (bn * std::cos(phi) + be * std::sin(phi)) * std::sin(rAng));
+            const Vec3 u0 = normalized(b.restCenter * exact::cos(rAng) + (bn * exact::cos(phi) + be * exact::sin(phi)) * exact::sin(rAng));
             if (evalBlockSignedDist(b, u0) <= 0.0) continue;
             const Vec3 uw = mulMat(b.rot, u0);
             const Vec3 vm = sampleMantleAt(planet.mantle, uw).velocity;
@@ -476,12 +477,12 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears) {
     }
 
     // 3. Continental collision coupling: timestep-invariant damping when closing blocks suture together.
-    const double dampFrac = 1.0 - std::exp(-dtYears / (50.0 * Myr));
+    const double dampFrac = 1.0 - exact::exp(-dtYears / (50.0 * Myr));
     for (size_t i = 0; i < tec.blocks.size(); ++i) {
         const Vec3 ci = mulMat(tec.blocks[i].rot, tec.blocks[i].restCenter);
         for (size_t j = i + 1; j < tec.blocks.size(); ++j) {
             const Vec3 cj = mulMat(tec.blocks[j].rot, tec.blocks[j].restCenter);
-            const double ang = std::acos(std::clamp(dot(ci, cj), -1.0, 1.0));
+            const double ang = exact::acos(std::clamp(dot(ci, cj), -1.0, 1.0));
             if (ang > tec.blocks[i].restBoundRad + tec.blocks[j].restBoundRad - 0.12) continue;
             const Vec3 delta = cj - ci;
             if (length(delta) < 1e-9) continue;

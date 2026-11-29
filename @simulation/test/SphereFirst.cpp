@@ -1,17 +1,20 @@
-// Cohesive end-to-end verification suite for the sphere-first planetary simulation (~522 lines):
+// Cohesive end-to-end verification suite for the sphere-first planetary simulation (~695 lines):
 // checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
 #include "core/fn/Noise.hpp"
+#include "core/service/Workers.hpp"
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "astronomy/fn/Tide.hpp"
 #include "water/fn/Waves.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -22,6 +25,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <numbers>
 
 using namespace derivean::sim;
@@ -175,6 +179,9 @@ void checkSphereWorld() {
     const SpherePlanet hadean = evolveSpherePlanet(42, 5.0e6, 5);
     expect(hadean.mantle.dayHours < 18.0, "early Hadean Earth spins faster than present (<18 h/day)", hadean.mantle.dayHours);
     expect(hadean.surfaceWater == 0.0, "early Hadean has no condensed liquid ocean yet", hadean.surfaceWater);
+    double hadeanMaxCur = 0.0;
+    for (const Vec3& v : hadean.oceanCurrent) hadeanMaxCur = std::max(hadeanMaxCur, length(v));
+    expect(hadeanMaxCur == 0.0, "Hadean ocean-free planet has zero ocean currents", hadeanMaxCur);
     double meanMagma = 0;
     for (float m : hadean.magmaShare) meanMagma += m;
     meanMagma /= double(hadean.magmaShare.size());
@@ -303,6 +310,9 @@ void checkSphereWorld() {
     expect(dot(surf.gravity, surf.unitDir) < -9.8, "gravity points toward centre");
     expect(surf.digFloor >= 2500.0 && surf.digFloor <= 38000.0, "physical dig floor in range", surf.digFloor);
     expect(surf.pressure > 50000.0 && surf.pressure < 110000.0, "realistic surface pressure", surf.pressure);
+    expect(surf.groundHeight > surf.seaLevel && length(surf.oceanCurrent) == 0.0 && surf.oceanUpwelling == 0.0,
+           "dry coastal land reports zero oceanCurrent and oceanUpwelling in sampleSphere",
+           length(surf.oceanCurrent), surf.oceanUpwelling);
 
     // DREV-028/029/030: canonical Instant{J2000, sec, age}, physical W/m² irradiance & topocentric Moon direction.
     expect(std::abs(world.instant.epoch - J2000) < 1e-6 && std::abs(world.instant.age - 4.6e9) < 1.0,
@@ -686,6 +696,33 @@ void checkSphereWorld() {
                 expect(got == one, "sampleSphereBlock matches sampleSphere voxel-for-voxel");
             }
 
+    // Check ocean circulation on the mature L5 planet: finite currents, realistic SST gradient & subtropical salinity peak.
+    {
+        double maxCur = 0.0, eqSstSum = 0.0, hiSstSum = 0.0, subSalSum = 0.0, polSalSum = 0.0;
+        int eqSstN = 0, hiSstN = 0, subSalN = 0, polSalN = 0;
+        for (int32_t c = 0; c < grid.cells; ++c) {
+            const size_t i = size_t(c);
+            const double spd = length(world.planet.oceanCurrent[i]);
+            if (!world.planet.oceanWet[i]) {
+                expect(spd == 0.0 && world.planet.oceanUpwelling[i] == 0.0f, "mature planet dry land has zero ocean current");
+                continue;
+            }
+            maxCur = std::max(maxCur, spd);
+            const double absZ = std::abs(grid.centre[i].z);
+            if (absZ < 0.25) eqSstSum += double(world.planet.seaSurfaceTemp[i]), ++eqSstN;
+            if (absZ > 0.80) hiSstSum += double(world.planet.seaSurfaceTemp[i]), ++hiSstN;
+            if (absZ > 0.30 && absZ < 0.55) subSalSum += double(world.planet.oceanSalinity[i]), ++subSalN;
+            if (absZ > 0.78) polSalSum += double(world.planet.oceanSalinity[i]), ++polSalN;
+        }
+        expect(maxCur > 0.10 && maxCur <= 2.0, "mature planet has physical ocean current speeds", maxCur);
+        expect(eqSstN > 0 && hiSstN > 0 && (eqSstSum / eqSstN) > (hiSstSum / hiSstN) + 15.0,
+               "mature planet tropical SST exceeds polar SST by >15 K",
+               eqSstN ? eqSstSum / eqSstN - 273.15 : 0.0, hiSstN ? hiSstSum / hiSstN - 273.15 : 0.0);
+        expect(subSalN > 0 && polSalN > 0 && (subSalSum / subSalN) > (polSalSum / polSalN) + 0.3,
+               "subtropical ocean salinity exceeds subpolar salinity",
+               subSalN ? subSalSum / subSalN : 0.0, polSalN ? polSalSum / polSalN : 0.0);
+    }
+
     const GlobeMeshData mesh = buildGlobeMesh(world);
     const size_t expectedTris = grid.level <= 6 ? grid.triangles.size() * 4 : grid.triangles.size();
     expect(mesh.indices.size() == expectedTris * 3, "globe mesh index count");
@@ -693,10 +730,305 @@ void checkSphereWorld() {
                 buildMs, landShare * 100.0, world.planet.seaLevel, err, airMs);
 }
 
+void checkSphereBitDeterminism() {
+    // CORE-MATH exact:: + thread-order-independent loops must make 1-thread and 4-thread worlds bit-identical.
+    Workers pool(4);
+    const SphereWorld single = makeSphereWorld(77, 4.6e9, 4, 21, nullptr);
+    const SphereWorld multi = makeSphereWorld(77, 4.6e9, 4, 21, &pool);
+
+    auto sameVec = [](const auto& a, const auto& b) {
+        return a.size() == b.size()
+            && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+    };
+    expect(std::memcmp(&single.planet.seaLevel, &multi.planet.seaLevel, sizeof(double)) == 0,
+           "1-thread vs 4-thread seaLevel bit-identical");
+    expect(sameVec(single.planet.elevation, multi.planet.elevation), "1-thread vs 4-thread elevation bit-identical");
+    expect(sameVec(single.planet.oceanWet, multi.planet.oceanWet), "1-thread vs 4-thread oceanWet bit-identical");
+    expect(sameVec(single.planet.freshwaterLevel, multi.planet.freshwaterLevel),
+           "1-thread vs 4-thread freshwaterLevel bit-identical");
+    expect(sameVec(single.planet.riverDischarge, multi.planet.riverDischarge),
+           "1-thread vs 4-thread riverDischarge bit-identical");
+    expect(sameVec(single.planet.temperature, multi.planet.temperature),
+           "1-thread vs 4-thread climate temperature bit-identical");
+    expect(sameVec(single.planet.precipitation, multi.planet.precipitation),
+           "1-thread vs 4-thread climate precipitation bit-identical");
+    expect(sameVec(single.planet.seaSurfaceTemp, multi.planet.seaSurfaceTemp),
+           "1-thread vs 4-thread ocean SST bit-identical");
+    expect(sameVec(single.planet.oceanSalinity, multi.planet.oceanSalinity),
+           "1-thread vs 4-thread ocean salinity bit-identical");
+    expect(sameVec(single.planet.oceanUpwelling, multi.planet.oceanUpwelling),
+           "1-thread vs 4-thread ocean upwelling bit-identical");
+    expect(sameVec(single.planet.oceanCurrent, multi.planet.oceanCurrent),
+           "1-thread vs 4-thread ocean current bit-identical");
+    expect(sameVec(single.air.temperature, multi.air.temperature), "1-thread vs 4-thread T21 air temp bit-identical");
+    expect(sameVec(single.air.moisture, multi.air.moisture), "1-thread vs 4-thread T21 air moisture bit-identical");
+    expect(sameVec(single.air.cloudCover, multi.air.cloudCover), "1-thread vs 4-thread T21 air clouds bit-identical");
+}
+
+void checkOceanGyresAndUpwelling() {
+    // Controlled Stommel (1948) + Ekman (1905) + Stommel (1961) ocean basin benchmark on L4 IcoGrid:
+    // A meridional continent spans lon in [-30 deg, +30 deg]; open ocean spans [+30 deg, +330 deg].
+    // Western boundary of the ocean lies just East of the continent (lon in [+32 deg, +58 deg]);
+    // Eastern boundary of the ocean lies just West of the continent (lon in [-58 deg, -32 deg]).
+    SpherePlanet basin;
+    basin.grid = std::make_shared<const IcoGrid>(makeIcoGrid(4));
+    const IcoGrid& g = *basin.grid;
+    const size_t n = size_t(g.cells);
+    basin.surfaceWater = 1.0e18;
+    basin.surfaceKelvin = 288.0;
+    basin.salinity = 35.0;
+    basin.mantle.omega = 7.292115e-5;
+    basin.magmaShare.assign(n, 0.0f);
+    basin.precipitation.assign(n, 1.0f);
+    basin.oceanWet.assign(n, 1);
+    basin.elevation.assign(n, -3000.0f);
+    for (size_t i = 0; i < n; ++i) {
+        const double lon = std::atan2(g.centre[i].y, g.centre[i].x);
+        if (std::abs(lon) < 0.5235987756) { // ±30 deg meridional continental barrier
+            basin.oceanWet[i] = 0;
+            basin.elevation[i] = 500.0f;
+        }
+    }
+
+    solveSphereOcean(basin, nullptr);
+
+    double westVNorth = 0.0, eastVNorth = 0.0;
+    double westSst = 0.0, eastSst = 0.0;
+    double eqUpwell = 0.0;
+    int westN = 0, eastN = 0, eqN = 0;
+    double maxSpeed = 0.0;
+
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3 u = g.centre[i];
+        const double spd = length(basin.oceanCurrent[i]);
+        if (!basin.oceanWet[i]) {
+            expect(spd == 0.0 && basin.oceanUpwelling[i] == 0.0f, "dry land has zero ocean current and upwelling");
+            continue;
+        }
+        maxSpeed = std::max(maxSpeed, spd);
+        const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
+        const double lon = std::atan2(u.y, u.x);
+        const SurfaceFrame f = geographicFrame(u);
+        const double vNorth = dot(basin.oceanCurrent[i], f.second);
+
+        if (lat > 0.35 && lat < 0.80) { // 20..46 deg N subtropical/mid-latitude gyre
+            if (lon > 0.55 && lon < 1.05) {
+                westVNorth += vNorth;
+                westSst += double(basin.seaSurfaceTemp[i]);
+                ++westN;
+            } else if (lon < -0.55 && lon > -1.05) {
+                eastVNorth += vNorth;
+                eastSst += double(basin.seaSurfaceTemp[i]);
+                ++eastN;
+            }
+        }
+        if (std::abs(lat) < 0.14) { // ±8 deg equatorial belt
+            eqUpwell += double(basin.oceanUpwelling[i]);
+            ++eqN;
+        }
+    }
+
+    expect(westN > 0 && eastN > 0 && eqN > 0, "benchmark ocean basin bands populated");
+    westVNorth /= double(westN);
+    eastVNorth /= double(eastN);
+    westSst /= double(westN);
+    eastSst /= double(eastN);
+    eqUpwell /= double(eqN);
+
+    expect(maxSpeed > 0.15 && maxSpeed <= 2.0, "physical ocean gyre speed (0.15..2.0 m/s)", maxSpeed);
+    expect(westVNorth > 0.0 && westVNorth > std::abs(eastVNorth),
+           "Stommel westward intensification: poleward western boundary current exceeds eastern return flow",
+           westVNorth, eastVNorth);
+    expect(westSst > eastSst + 0.5,
+           "warm western boundary current (Gulf Stream) is warmer than eastern boundary at same latitude",
+           westSst - 273.15, eastSst - 273.15);
+    expect(eqUpwell > 0.0, "Ekman divergence drives positive equatorial upwelling", eqUpwell);
+    std::printf("  [SphereOcean] W-bdy vN=+%.3f m/s (%.1f C) vs E-bdy vN=%+.3f m/s (%.1f C) | eqUpwell=%.2e m/s | peak=%.2f m/s\n",
+                westVNorth, westSst - 273.15, eastVNorth, eastSst - 273.15, eqUpwell, maxSpeed);
+
+    // Young hot low-salinity primordial ocean (e.g. ~60 Myr): must preserve hot SST (>345 K) and low salinity (<5 kg/m³).
+    SpherePlanet young = basin;
+    young.surfaceKelvin = 420.0;
+    young.salinity = 1.5;
+    solveSphereOcean(young, nullptr);
+    double youngMeanSst = 0.0, youngMaxSal = 0.0;
+    int youngWetN = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!young.oceanWet[i]) continue;
+        youngMeanSst += double(young.seaSurfaceTemp[i]);
+        youngMaxSal = std::max(youngMaxSal, double(young.oceanSalinity[i]));
+        ++youngWetN;
+    }
+    youngMeanSst /= double(std::max(1, youngWetN));
+    expect(youngMeanSst > 400.0 && youngMaxSal > 0.0 && youngMaxSal < 3.0,
+           "young hot low-salinity ocean preserves hot SST and low salinity without present-day hard clamps",
+           youngMeanSst, youngMaxSal);
+}
+
+void checkLithologyAndKarst() {
+    // 1. Palmer (1991) precipitation-coupled carbonate karst dissolution: humid limestone dissolves far more
+    //    subsurface cave void volume than hyper-arid limestone at identical seed and coordinates.
+    SpherePlanet p;
+    p.seed = 99;
+    p.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+    const size_t n = size_t(p.grid->cells);
+    p.surfaceWater = 1.0e18;
+    p.seaLevel = 0.0;
+    p.elevation.assign(n, 200.0f);
+    p.basement.assign(n, Basement::Craton);
+    p.temperature.assign(n, 288.0f);
+    p.geotherm.assign(n, 0.025f);
+    p.digFloor.assign(n, 10000.0f);
+    p.magmaShare.assign(n, 0.0f);
+    p.divergence.assign(n, 0.0f);
+    p.strainRate.assign(n, 0.0f);
+    p.oceanWet.assign(n, 0);
+    p.oceanMask.assign(n, 0.0f);
+    p.felsic.resize(n);
+    p.basalt.assign(n, 0.0);
+    p.sediment.assign(n, 0.0);
+    for (size_t i = 0; i < n; ++i) p.felsic[i] = 25000.0 * p.grid->area[i];
+
+    SphereTerrainColumn dryCol{};
+    dryCol.ground = 200.0;
+    dryCol.cover = 1.0;
+    dryCol.seaLevel = 0.0;
+    dryCol.digFloor = 10000.0;
+    dryCol.surface = Material::Soil;
+    dryCol.basement = Basement::Craton;
+    dryCol.cratonWeight = 1.0;
+    dryCol.strataWarp = 0.0;
+    dryCol.oceanConnected = false;
+    dryCol.precipitation = 0.05; // hyper-arid desert
+
+    SphereTerrainColumn wetCol = dryCol;
+    wetCol.precipitation = 1.60; // humid tropical karst
+
+    int dryCaves = 0, wetCaves = 0;
+    const Vec3 baseDir = normalized(Vec3{0.4, 0.5, 0.7});
+    const SurfaceFrame f = geographicFrame(baseDir);
+    for (int ix = 0; ix < 24; ++ix) {
+        for (int iz = 0; iz < 24; ++iz) {
+            const Vec3 u = normalized(baseDir + f.first * (double(ix) * 12.0 / PlanetRadius)
+                                      + f.second * (double(iz) * 12.0 / PlanetRadius));
+            // Sample strictly inside the Limestone band (strataY = posMod(alt, 54) in [18, 38), depth > 5 m).
+            for (int ia = 0; ia < 16; ++ia) {
+                const double alt = 180.0 + double(ia); // 180 mod 54 = 18 .. 195 mod 54 = 33, depth = 5..20 m
+                if (sphereSolidAt(p, dryCol, u, alt) == Material::Air) ++dryCaves;
+                if (sphereSolidAt(p, wetCol, u, alt) == Material::Air) ++wetCaves;
+            }
+        }
+    }
+    expect(wetCaves > 0 && wetCaves > dryCaves * 4,
+           "humid limestone dissolves substantially more karst cave voids than hyper-arid limestone",
+           double(wetCaves), double(dryCaves));
+    expect(sphereBedrockAt(p, wetCol, baseDir) != Material::Air,
+           "sphereBedrockAt never returns Air even in humid karst limestone");
+
+    // 1b. Volcanic arc lava tubes carve cylindrical Air voids in Basalt/Andesite while sphereBedrockAt stays solid.
+    SphereTerrainColumn arcCol = dryCol;
+    arcCol.basement = Basement::Arc;
+    arcCol.cratonWeight = 0.0;
+    arcCol.arcWeight = 1.0;
+    int lavaTubes = 0;
+    for (int ix = 0; ix < 24; ++ix) {
+        for (int iz = 0; iz < 24; ++iz) {
+            const Vec3 u = normalized(baseDir + f.first * (double(ix) * 8.0 / PlanetRadius)
+                                      + f.second * (double(iz) * 8.0 / PlanetRadius));
+            expect(sphereBedrockAt(p, arcCol, u) != Material::Air, "sphereBedrockAt never returns Air in volcanic arc");
+            for (int ia = 0; ia < 18; ++ia) {
+                const double alt = 170.0 + double(ia); // depth = 13..30 m, band = posMod(alt, 48) in [26, 43] >= 15
+                if (sphereSolidAt(p, arcCol, u, alt) == Material::Air) ++lavaTubes;
+            }
+        }
+    }
+    expect(lavaTubes > 0, "volcanic arc basalt/andesite hosts lava tube voids", double(lavaTubes));
+
+    // 2. Heimsath et al. (1997) lithologic cover at matched elevation & slope: soft Shale weathers thicker cover
+    //    than carbonate Limestone on identical-elevation craton cells, and inland Orogens below seaLevel+900 m
+    //    stay consistent between sampleSphereTerrain sourceRock and sphereBedrockAt (no seaLevel/caveFloor leak).
+    SpherePlanet cratonP = p;
+    cratonP.precipitation.assign(n, 0.85f);
+    double shaleCover = 0.0, limeCover = 0.0;
+    int shaleN = 0, limeN = 0, clayOrSiltHits = 0;
+    for (int32_t c = 0; c < p.grid->cells; ++c) {
+        const Vec3 u = p.grid->centre[size_t(c)];
+        const SphereTerrainColumn cc = sampleSphereTerrain(cratonP, u);
+        if (cc.slope >= 0.20 || cc.cover <= 0.0) continue;
+        const Material bed = sphereBedrockAt(cratonP, cc, u);
+        if (bed == Material::Shale) {
+            shaleCover += cc.cover;
+            ++shaleN;
+            if (cc.surface == Material::Clay || cc.surface == Material::Silt) ++clayOrSiltHits;
+        } else if (bed == Material::Limestone) {
+            limeCover += cc.cover;
+            ++limeN;
+        }
+    }
+    expect(shaleN > 0 && limeN > 0 && (shaleCover / double(shaleN)) > (limeCover / double(limeN)) + 0.35 && clayOrSiltHits > 0,
+           "at matched elevation and low slope, soft shale weathers thicker clay/silt cover than limestone",
+           shaleN ? shaleCover / double(shaleN) : 0.0, limeN ? limeCover / double(limeN) : 0.0);
+
+    // Regression: landlocked Orogen below seaLevel+900 m must NOT trigger crystalline gneiss/granite via caveFloor=-1e5.
+    SpherePlanet lowOrogen = cratonP;
+    lowOrogen.basement.assign(n, Basement::Orogen);
+    lowOrogen.elevation.assign(n, 200.0f); // strictly below seaLevel(0) + 900 m
+    const SphereTerrainColumn loCol = sampleSphereTerrain(lowOrogen, baseDir);
+    const Material loBed = sphereBedrockAt(lowOrogen, loCol, baseDir);
+    expect(loBed != Material::Gneiss && loBed != Material::Granite && loBed != Material::Quartzite,
+           "inland Orogen below seaLevel+900 m keeps sedimentary stratigraphy in sphereBedrockAt");
+
+    // 3. Whipple & Tucker (1999) lithology-coupled incision: unconsolidated sediment/arc erodes faster than crystalline craton.
+    auto makeSlopePlanet = [&](Basement bm, bool withSedCover) {
+        SpherePlanet sp;
+        sp.seed = 77;
+        sp.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+        const size_t m = size_t(sp.grid->cells);
+        sp.surfaceWater = 1.0e18;
+        sp.seaLevel = 0.0;
+        sp.basement.assign(m, bm);
+        sp.precipitation.assign(m, 1.2f);
+        sp.oceanWet.assign(m, 0);
+        sp.oceanMask.assign(m, 0.0f);
+        sp.felsic.assign(m, 0.0);
+        sp.basalt.assign(m, 0.0);
+        sp.sediment.assign(m, 0.0);
+        sp.basaltSediment.assign(m, 0.0);
+        sp.elevation.assign(m, 0.0f);
+        sp.freshwaterLevel.assign(m, float(DryWaterLevel));
+        sp.riverLevel.assign(m, float(DryWaterLevel));
+        sp.marinePoolLevel.assign(m, DryWaterLevel);
+        for (size_t i = 0; i < m; ++i) {
+            const double z = sp.grid->centre[i].z;
+            if (z < 0.0) {
+                sp.oceanWet[i] = 1;
+                sp.oceanMask[i] = 1.0f;
+                sp.elevation[i] = -500.0f;
+                sp.basalt[i] = 6000.0 * sp.grid->area[i];
+            } else {
+                sp.elevation[i] = float(2000.0 * z);
+                sp.felsic[i] = 20000.0 * sp.grid->area[i];
+                if (withSedCover) sp.sediment[i] = 100.0 * sp.grid->area[i];
+            }
+        }
+        return sp;
+    };
+    SpherePlanet hardCraton = makeSlopePlanet(Basement::Craton, false);
+    SpherePlanet softSed = makeSlopePlanet(Basement::Arc, true);
+    erodeSphereSurface(hardCraton, 2.0e6);
+    erodeSphereSurface(softSed, 2.0e6);
+    expect(softSed.ledger.eroded > hardCraton.ledger.eroded * 1.25,
+           "unconsolidated sediment/arc erodes faster than hard crystalline craton bedrock",
+           softSed.ledger.eroded, hardCraton.ledger.eroded);
+}
+
 } // namespace
 
 void testSphereFirst() {
     checkIcoGrid();
     checkSpectralBasis();
+    checkOceanGyresAndUpwelling();
+    checkLithologyAndKarst();
     checkSphereWorld();
+    checkSphereBitDeterminism();
 }

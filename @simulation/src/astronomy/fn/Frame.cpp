@@ -1,4 +1,5 @@
 #include "astronomy/fn/Frame.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 
@@ -11,12 +12,12 @@ namespace {
 constexpr double Degree = std::numbers::pi / 180;
 
 Vec3 aboutX(Vec3 v, double angle) {
-    const double c = std::cos(angle), s = std::sin(angle);
+    const double c = exact::cos(angle), s = exact::sin(angle);
     return {v.x, v.y * c - v.z * s, v.y * s + v.z * c};
 }
 
 Vec3 aboutZ(Vec3 v, double angle) {
-    const double c = std::cos(angle), s = std::sin(angle);
+    const double c = exact::cos(angle), s = exact::sin(angle);
     return {v.x * c - v.y * s, v.x * s + v.y * c, v.z};
 }
 

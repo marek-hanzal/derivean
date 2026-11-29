@@ -35,13 +35,14 @@ void SimThread::stop() {
     game_.reset();
 }
 
-void SimThread::submit(const derivean::Command& cmd) {
+void SimThread::submit(const derivean::Command& cmd, bool wantInspect) {
     if (!worker_.joinable()) return;
     {
         std::unique_lock lock(mu_);
         cvDone_.wait(lock, [this] { return stopping_ || (!busy_ && !hasPending_); });
         if (stopping_) return;
         pendingCmd_ = cmd;
+        pendingInspect_ = wantInspect;
         hasPending_ = true;
         busy_ = true;
     }
@@ -67,11 +68,15 @@ void SimThread::loop() {
         cvWork_.wait(lock, [this] { return stopping_ || hasPending_; });
         if (stopping_) return;
         const derivean::Command cmd = pendingCmd_;
+        const bool wantInspect = pendingInspect_;
         hasPending_ = false;
         lock.unlock();
 
         SimStepResult res{};
         res.frame = std::make_unique<derivean::Frame>(derivean::advance(*game_, cmd));
+        if (wantInspect) {
+            res.inspection = derivean::inspect(*game_, res.frame->eye[0], res.frame->eye[2]);
+        }
         res.flying = game_->flying;
         res.anchorUp = game_->anchor.up;
         res.globe.planet = game_->nature.planetSnapshot;

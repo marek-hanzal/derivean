@@ -1,4 +1,5 @@
 #include "astronomy/fn/DeepTime.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -13,7 +14,7 @@ namespace {
 // Before today the distance runs along the record; after it, a constant Q makes a^(13/2) grow
 // linearly in time from today's rate.
 double moonAxisAt(double before) {
-    if (before <= 0) return MoonOrbitAxis * std::pow(1 + 6.5 * MoonRecessionToday * -before / MoonOrbitAxis, 1 / 6.5);
+    if (before <= 0) return MoonOrbitAxis * exact::pow(1 + 6.5 * MoonRecessionToday * -before / MoonOrbitAxis, 1 / 6.5);
     const double elatina = ElatinaMoonShare * MoonOrbitAxis;
     if (before <= ElatinaAge) return MoonOrbitAxis + (elatina - MoonOrbitAxis) * before / ElatinaAge;
     return elatina - ProterozoicRecession * (before - ElatinaAge);
@@ -33,11 +34,11 @@ DeepTime deepTimeAt(double age) {
     DeepTime state;
     state.moonAxis = moonAxisAt(before);
     const double ratio = state.moonAxis / MoonOrbitAxis;
-    state.siderealMonth = SiderealMonth * std::pow(ratio, 1.5);
+    state.siderealMonth = SiderealMonth * exact::pow(ratio, 1.5);
     // The Sun drives both precessions at a rate of n☉² / n☾ (Murray & Dermott 1999), so their periods
     // shorten as the Moon recedes.
-    state.nodalPeriod = NodalPeriod * std::pow(ratio, -1.5);
-    state.apsidalPeriod = ApsidalPeriod * std::pow(ratio, -1.5);
+    state.nodalPeriod = NodalPeriod * exact::pow(ratio, -1.5);
+    state.apsidalPeriod = ApsidalPeriod * exact::pow(ratio, -1.5);
 
     // The Moon's orbit gains what the Earth's spin loses (the spin's moment of inertia from Yoder 1995);
     // the spin cannot fall below the month (lock).

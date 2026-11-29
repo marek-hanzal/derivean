@@ -13,6 +13,8 @@ void tickWater(WaterState& state, const VoxelWorld& world, const WaterEnvironmen
 bool waterCellOrder(Cell a, Cell b);
 void flowLaterally(WaterState& state, const VoxelWorld& world, std::span<const Cell> active);
 void exchangeWaterAtSurface(WaterState& state, const VoxelWorld& world, const WaterEnvironment& env);
+void applyRainPonding(WaterState& state, const VoxelWorld& world, const WaterEnvironment& env);
+int poreCapacity(const MaterialInfo& soil);
 void applyBackwater(WaterState& state, const VoxelWorld& world, std::span<const Cell> active);
 void moveWaterParcels(WaterState& state, const VoxelWorld& world, double step,
                       const JoltRuntime* physics, double lowestMoving);

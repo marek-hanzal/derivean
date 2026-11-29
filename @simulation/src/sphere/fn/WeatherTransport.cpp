@@ -1,4 +1,5 @@
 #include "sphere/fn/WeatherTransport.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
@@ -23,7 +24,7 @@ std::vector<double> transportVapour(const SpectralAir& air, double seconds) {
     std::vector<double> corners((nLat + 1) * nLon);
     const auto index = [nLon](size_t j, size_t i) { return j * nLon + i; };
     for (size_t j = 0; j <= nLat; ++j) {
-        const auto rows = weatherRows(b, std::asin(std::clamp(edges[j], -1.0, 1.0)));
+        const auto rows = weatherRows(b, exact::asin(std::clamp(edges[j], -1.0, 1.0)));
         const double mean = rows.poleWeight > 0.0 ? weatherRowMean(b, air.stream, rows.north) : 0.0;
         for (size_t i = 0; i < nLon; ++i) {
             // Each pole has one physical position and no flux across its collapsed face.

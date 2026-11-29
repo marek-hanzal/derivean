@@ -62,7 +62,10 @@ void tickWater(WaterState& state, const VoxelWorld& world, const WaterEnvironmen
         applyBackwater(state, world, active);
     }
 
-    if (env.active) exchangeWaterAtSurface(state, world, env);
+    if (env.active) {
+        exchangeWaterAtSurface(state, world, env);
+        applyRainPonding(state, world, env);
+    }
 }
 
 } // namespace derivean

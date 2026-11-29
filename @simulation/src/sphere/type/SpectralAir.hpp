@@ -70,6 +70,7 @@ struct SpectralAir {
     std::vector<double> orography;     // m relative to the air model's vertical datum
     std::vector<double> landMask;      // 1 minus marine surface fraction, including inland lakes
     std::vector<double> magma;         // 0..1 surface magma ocean / rift fraction
+    std::vector<double> seaSurfaceTemp;// K coupled ocean SST sampled from SpherePlanet (drives air-sea heat exchange)
     std::vector<double> vorticity;     // 1/s
     std::vector<double> stream;        // m²/s
     std::vector<double> eastWind;      // m/s

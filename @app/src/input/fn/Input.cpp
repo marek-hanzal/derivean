@@ -1,6 +1,6 @@
 // Cohesive DeRivean WorldControls (Ctrl = turbo boost, Shift = sprint/descend, Double-Space = flight,
-// I = geology inspector, Z = hold zoom, wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence,
-// M = 3D globe orbit & teleport; ~315 lines).
+// I = field/geology inspector, Z = hold zoom, wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence,
+// M = 3D globe orbit & teleport; ~320 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -99,9 +99,6 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 }
                 break;
             }
-            case SDLK_I:
-                in.showInspector = !in.showInspector;
-                break;
             case SDLK_1:
                 in.brushShape = derivean::BrushShape::Sphere;
                 break;
@@ -115,6 +112,9 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
             }
             case SDLK_P:
                 in.plainShading = !in.plainShading;
+                break;
+            case SDLK_I:
+                in.showInspect = !in.showInspect;
                 break;
             case SDLK_Z:
                 in.zoomHold = true;

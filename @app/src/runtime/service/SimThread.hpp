@@ -23,6 +23,7 @@ struct GlobeUiSnapshot {
 struct SimStepResult {
     std::unique_ptr<derivean::Frame> frame;
     GlobeUiSnapshot globe;
+    std::optional<derivean::Inspection> inspection;
     bool flying{};
     derivean::sim::Vec3 anchorUp{0.0, 0.0, 1.0};
 };
@@ -44,7 +45,7 @@ public:
     [[nodiscard]] bool active() const noexcept { return worker_.joinable(); }
 
     // Queues the next engine command; executes asynchronously while the main thread renders the previous frame.
-    void submit(const derivean::Command& cmd);
+    void submit(const derivean::Command& cmd, bool wantInspect = false);
 
     // Collects the completed step result (waits if the in-flight step is still running when `waitIfBusy` is true).
     [[nodiscard]] std::optional<SimStepResult> takeCompleted(bool waitIfBusy);
@@ -61,6 +62,7 @@ private:
     bool stopping_{false};
     bool hasPending_{false};
     bool busy_{false};
+    bool pendingInspect_{false};
     derivean::Command pendingCmd_{};
     std::optional<SimStepResult> completed_;
 };

@@ -8,6 +8,36 @@ set_languages("cxx20")
 set_exceptions("cxx")
 add_rules("mode.release", "mode.debug")
 
+option("sanitize")
+    set_default("none")
+    set_values("none", "asan", "tsan")
+    set_description("Enable runtime sanitizer instrumentation (asan = ASan+UBSan, tsan = TSan on macOS)")
+option_end()
+
+if get_config("sanitize") == "asan" then
+    set_symbols("debug")
+    if is_plat("macosx") then
+        add_cxflags("-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-fno-sanitize-recover=undefined", {force = true})
+        add_ldflags("-fsanitize=address,undefined", {force = true})
+    elseif is_plat("windows") then
+        if is_host("windows") then
+            add_cxflags("/clang:-fsanitize=address,undefined", "/clang:-fno-omit-frame-pointer", {force = true})
+            add_ldflags("/clang:-fsanitize=address,undefined", {force = true})
+        else
+            add_cxflags("-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer", {force = true})
+            add_ldflags("-fsanitize=address,undefined", {force = true})
+        end
+    end
+elseif get_config("sanitize") == "tsan" then
+    set_symbols("debug")
+    if is_plat("macosx") then
+        add_cxflags("-g", "-fsanitize=thread", "-fno-omit-frame-pointer", {force = true})
+        add_ldflags("-fsanitize=thread", {force = true})
+    else
+        raise("sanitize=tsan is supported on macOS only (clang-cl has no TSan)")
+    end
+end
+
 if is_plat("windows") then
     set_runtimes("MT")
     if is_host("windows") then
@@ -27,7 +57,9 @@ target("derivean")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render", "derivean-audio")
     add_packages("libsdl3", "rmlui")
-    set_targetdir("../.out/app")
+    if get_config("sanitize") == "none" then
+        set_targetdir("../.out/app")
+    end
 
     if is_plat("macosx") then
         add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
@@ -102,11 +134,14 @@ target("derivean")
 target("derivean-tests")
     set_kind("binary")
     set_default(false)
-    add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp", "src/ui/fn/GlobeGeologySummary.cpp")
+    add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp",
+              "src/ui/fn/InspectFormat.cpp", "src/ui/fn/GlobeGeologySummary.cpp")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render", "derivean-audio", "derivean")
     add_packages("libsdl3")
-    set_targetdir("../.out/app")
+    if get_config("sanitize") == "none" then
+        set_targetdir("../.out/app")
+    end
     if is_plat("macosx") then
         add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
     end
