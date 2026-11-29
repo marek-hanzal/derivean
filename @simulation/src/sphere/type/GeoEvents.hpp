@@ -43,4 +43,20 @@ struct GeoEventSummary {
     double nearestEruptionVei{};
 };
 
+// Local seismic ground-motion estimate from Joyner & Boore (1981) GMPE attenuation.
+struct SeismicShaking {
+    double pgaG{};          // peak ground acceleration in units of g (0 when calm)
+    double intensity01{};   // normalized [0..1] perceptual shake amplitude
+    double nearestMw{};     // magnitude of dominant felt earthquake
+    double nearestKm{1e9};  // epicentral distance (km)
+    uint64_t eventId{};     // dominant felt earthquake ID (0 when calm)
+};
+
+// Mastin et al. (2009) Plinian volcanic eruption column dimensions derived from VEI.
+struct PlinianColumn {
+    double heightM{};         // column top height above vent (m)
+    double umbrellaRadiusM{}; // spreading umbrella anvil radius (m)
+    double ventRadiusM{};     // gas-thrust stem radius at vent base (m)
+};
+
 } // namespace derivean::sim

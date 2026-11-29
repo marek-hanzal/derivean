@@ -1,4 +1,4 @@
-// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, ~335 lines).
+// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, ~354 lines).
 #include "service/WorldRenderer.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -88,6 +88,23 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
 
     CameraInput adjustedCam = camIn;
     adjustedCam.aspect = float(w) / float(h);
+    // Tactile seismic ground-motion camera shake (Joyner & Boore 1981 PGA), strongest near ground and damped in high flight.
+    if (frame->geodynamics.shakeIntensity > 0.005) {
+        const double groundY = frame->ground.value_or(adjustedCam.worldEye[1] - 1.7);
+        const double altAgl = std::max(0.0, adjustedCam.worldEye[1] - groundY);
+        const double s = std::clamp(frame->geodynamics.shakeIntensity, 0.0, 1.0) * std::exp(-altAgl / 45.0);
+        if (s > 0.003) {
+            const double t = double(opts.elapsedSec);
+            const double jx = std::sin(t * 27.3) * 0.55 + std::cos(t * 49.7 + 1.1) * 0.45;
+            const double jy = std::sin(t * 34.1 + 0.7) * 0.60 + std::sin(t * 63.2 + 2.3) * 0.40;
+            const double jz = std::cos(t * 29.8 + 1.9) * 0.55 + std::sin(t * 53.4 + 0.4) * 0.45;
+            adjustedCam.worldEye[0] += jx * 0.14 * s;
+            adjustedCam.worldEye[1] += jy * 0.09 * s;
+            adjustedCam.worldEye[2] += jz * 0.14 * s;
+            adjustedCam.yaw += float(jx * 0.012 * s);
+            adjustedCam.pitch = std::clamp(adjustedCam.pitch + float(jy * 0.015 * s), -1.52f, 1.52f);
+        }
+    }
     const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
     renderOrigin_ = cam.renderOrigin;
 

@@ -1,3 +1,5 @@
+// Cohesive spherical seismic & volcanic geodynamics (~295 lines): site extraction, Gutenberg-Richter/Kanamori/VEI
+// event scheduling, Joyner-Boore (1981) GMPE ground motion, Mastin (2009) Plinian column scaling & ash injection.
 #include "sphere/fn/GeoEvents.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -223,6 +225,65 @@ GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, Vec3 uni
         }
     }
     return sum;
+}
+
+SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, Vec3 unitDir, double calendarSeconds) {
+    SeismicShaking out{};
+    if (events.empty() || !std::isfinite(calendarSeconds)) return out;
+    const Vec3 u = normalized(unitDir);
+    constexpr double ShearWaveKmS = 3.5;     // crustal S-wave arrival speed (km/s)
+    constexpr double FocalDepthKm = 7.3;     // Joyner & Boore (1981) effective shallow fault depth h = 7.3 km
+    constexpr double MaxFeltDistKm = 650.0;
+
+    for (const GeoEvent& ev : events) {
+        if (ev.kind != GeoEventKind::Earthquake) continue;
+        const double distKm = exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * PlanetRadius * 0.001;
+        if (distKm > MaxFeltDistKm) continue;
+        const double tau = calendarSeconds - (ev.startSeconds + distKm / ShearWaveKmS);
+        if (tau < 0.0 || calendarSeconds > ev.startSeconds + ev.durationSec) continue;
+
+        // Joyner & Boore (1981): log10(PGA/g) = -1.02 + 0.249*Mw - log10(R) - 0.00255*R, R = sqrt(d^2 + h^2).
+        const double r = std::sqrt(distKm * distKm + FocalDepthKm * FocalDepthKm);
+        const double logPga = -1.02 + 0.249 * ev.magnitude - exact::log10(r) - 0.00255 * r;
+        const double peakPga = std::clamp(exact::pow(10.0, logPga), 0.0, 2.5);
+
+        const double mainDur = 24.0 + 28.0 * std::max(0.0, ev.magnitude - 5.5);
+        double env = 0.0;
+        if (tau <= mainDur) {
+            const double attack = std::clamp(tau / 2.5, 0.0, 1.0);
+            env = attack * exact::exp(-tau / (mainDur * 0.45));
+        } else if (distKm < 160.0) {
+            // Intermittent near-field aftershock tremor while the rupture sequence stays active.
+            const double pulse = 0.5 + 0.5 * exact::sin(tau * 0.17 + double(ev.id & 0xFFu));
+            env = 0.22 * pulse * pulse * exact::exp(-distKm / 90.0);
+        }
+        const double pga = peakPga * env;
+        if (pga > out.pgaG) {
+            out.pgaG = pga;
+            out.nearestMw = ev.magnitude;
+            out.nearestKm = distKm;
+            out.eventId = ev.id;
+        }
+    }
+    if (out.pgaG >= 0.004) {
+        out.intensity01 = std::clamp(std::sqrt(out.pgaG / 0.45), 0.0, 1.0);
+    } else {
+        out = SeismicShaking{};
+    }
+    return out;
+}
+
+PlinianColumn plinianColumnOf(const GeoEvent& eruption) {
+    if (eruption.kind != GeoEventKind::Eruption || !std::isfinite(eruption.magnitude)) return {};
+    // Mastin et al. (2009): H(km) = 2.0 * V_DRE^(0.241) where dense-rock volume rate V_DRE (m³/s) scales
+    // ~10^(1.00 * VEI - 0.10) across VEI 2 (~5.8 km), VEI 3 (~10 km), VEI 4 (~17.5 km), VEI 5 (~30 km), VEI 6 (~42 km).
+    const double vei = std::clamp(eruption.magnitude, 1.0, 7.0);
+    const double vDreM3S = exact::pow(10.0, 1.00 * vei - 0.10);
+    const double heightKm = std::clamp(2.0 * exact::pow(vDreM3S, 0.241), 3.0, 42.0);
+    const double heightM = heightKm * 1000.0;
+    const double umbrellaR = std::clamp(heightM * (0.38 + 0.08 * std::max(0.0, vei - 2.0)), 1400.0, 32000.0);
+    const double ventR = std::clamp(heightM * 0.045, 160.0, 1800.0);
+    return {heightM, umbrellaR, ventR};
 }
 
 } // namespace derivean::sim

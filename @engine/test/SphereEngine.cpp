@@ -159,6 +159,44 @@ void testSphereBootAndStreaming() {
         prepareWater(game, tmpFrame, seaCol);
         expect(game.emittedGeoEvents.empty(),
                "expired earthquake IDs are pruned from emittedGeoEvents cleanly");
+
+        // Nearby earthquake drives Joyner-Boore shaking in Frame::geodynamics and triggers seismic cliff rockfall.
+        sim::GeoEvent localQuake{};
+        localQuake.id = 0x5348414b4501ULL;
+        localQuake.kind = sim::GeoEventKind::Earthquake;
+        localQuake.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (8000.0 / sim::PlanetRadius));
+        localQuake.startSeconds = game.nature.sphere.instant.seconds - 6.0;
+        localQuake.durationSec = 1800.0;
+        localQuake.magnitude = 7.4;
+        game.nature.sphere.activeEvents = {localQuake};
+        Frame shakeFrame{};
+        shakeFrame.eye = game.physics.eye();
+        projectSky(game, shakeFrame, std::nullopt, false, nullptr);
+        expect(shakeFrame.geodynamics.seismicPgaG > 0.15 && shakeFrame.geodynamics.shakeIntensity > 0.5,
+               "nearby active earthquake projects strong Joyner-Boore PGA and shakeIntensity into Frame");
+        game.seismicRockfallClock = -1e9;
+        triggerSeismicRockfall(game, shakeFrame, shakeFrame.geodynamics.seismicPgaG);
+        expect(!shakeFrame.impacts.empty() && shakeFrame.impacts.back().kind == ImpactKind::Collapse,
+               "strong seismic shaking emits physical collapse/rumble impact");
+
+        // Nearby active VEI 4.5 eruption projects visible Plinian column geometry and dirty-thunderstorm lightning rate.
+        sim::GeoEvent erupt{};
+        erupt.id = 0x564f4c4301ULL;
+        erupt.kind = sim::GeoEventKind::Eruption;
+        erupt.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (18000.0 / sim::PlanetRadius));
+        erupt.startSeconds = game.nature.sphere.instant.seconds - 600.0;
+        erupt.durationSec = 18000.0;
+        erupt.magnitude = 4.5;
+        game.nature.sphere.activeEvents = {erupt};
+        Frame volcFrame{};
+        volcFrame.eye = game.physics.eye();
+        projectSky(game, volcFrame, std::nullopt, false, nullptr);
+        expect(volcFrame.geodynamics.eruptionVisible
+               && volcFrame.geodynamics.eruptionHeightM > 15000.0
+               && volcFrame.geodynamics.eruptionRadiusM > 6000.0
+               && volcFrame.storm.lightningRate >= 0.25,
+               "nearby VEI 4.5 eruption projects Mastin Plinian column and boosts volcanic lightning rate");
+        game.nature.sphere.activeEvents.clear();
     }
     expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),
            "Calendar jump must refresh water without advancing wave playback time");

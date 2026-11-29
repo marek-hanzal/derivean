@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, severe-storm & acoustic geometry projection (619 lines):
+// Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~695 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -7,6 +7,7 @@
 #include "astronomy/fn/NightSky.hpp"
 #include "astronomy/fn/Place.hpp"
 #include "game/fn/SphereClouds.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
 
@@ -578,6 +579,48 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     game.lastStorm = sf;
     frame.storm = sf;
 
+    // Live seismic ground motion (Joyner & Boore 1981 GMPE) & nearest visible Plinian eruption column (Mastin 2009).
+    frame.geodynamics = {};
+    const sim::SeismicShaking shake = sim::seismicShakingAt(sw.activeEvents, uEye, sw.instant.seconds);
+    frame.geodynamics.seismicPgaG = shake.pgaG;
+    frame.geodynamics.shakeIntensity = shake.intensity01;
+    frame.geodynamics.nearestQuakeMw = shake.nearestMw;
+    frame.geodynamics.nearestQuakeKm = shake.nearestKm;
+
+    const double weatherLightningRate = sf.lightningRate;
+    double volcanicAshCharge = 0.0;
+    double bestVolcDistM = 220000.0; // visible above horizon up to 220 km away
+    const sim::GeoEvent* bestErupt = nullptr;
+    for (const auto& ev : sw.activeEvents) {
+        if (ev.kind != sim::GeoEventKind::Eruption) continue;
+        const double d = std::acos(std::clamp(sim::dot(uEye, ev.unitDir), -1.0, 1.0)) * sim::PlanetRadius;
+        if (d < bestVolcDistM) {
+            bestVolcDistM = d;
+            bestErupt = &ev;
+        }
+    }
+    if (bestErupt) {
+        const sim::PlinianColumn col = sim::plinianColumnOf(*bestErupt);
+        const sim::SphereTerrainColumn vCol = sim::sampleSphereTerrain(sw.planet, bestErupt->unitDir);
+        const double vFloor = vCol.oceanConnected ? std::max(vCol.ground, vCol.seaLevel) : vCol.ground;
+        const sim::Vec3 localVent = sim::ecefToLocal(game.anchor, bestErupt->unitDir * (sim::PlanetRadius + vFloor));
+        frame.geodynamics.eruptionVisible = true;
+        frame.geodynamics.eruptionPos = {localVent.x, localVent.y, localVent.z};
+        frame.geodynamics.eruptionVei = bestErupt->magnitude;
+        frame.geodynamics.eruptionHeightM = col.heightM;
+        frame.geodynamics.eruptionRadiusM = col.umbrellaRadiusM;
+        frame.geodynamics.eruptionAgeSec = std::max(0.0, sw.instant.seconds - bestErupt->startSeconds);
+
+        // Dirty thunderstorm: charged tephra/ash collisions inside VEI >= 3 Plinian columns generate volcanic lightning.
+        if (bestErupt->magnitude >= 3.0 && bestVolcDistM < 65000.0) {
+            volcanicAshCharge = std::clamp((bestErupt->magnitude - 2.5) * 0.28, 0.0, 0.85)
+                              * std::exp(-bestVolcDistM / 42000.0);
+            sf.lightningRate = std::clamp(std::max(sf.lightningRate, volcanicAshCharge), 0.0, 1.0);
+            game.lastStorm = sf;
+            frame.storm = sf;
+        }
+    }
+
     // Authoritative 3D lightning discharge emitter (consumed by @audio; available to @render).
     // Uses real-time `game.clock` delta (never floods during calendar timelapse) and places bolts in storm space.
     const double dtReal = (game.lightningClock >= 0.0) ? std::clamp(game.clock - game.lightningClock, 0.0, 0.25) : 0.0;
@@ -595,20 +638,41 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
 
             const double az = rand01() * 6.283185307179586;
             const bool nearTornado = sf.tornadoStrength > 0.05;
+            // Route 100% of strikes into the volcanic column when skies are clear, or share proportionally during storms.
+            const double volcShare = (volcanicAshCharge > 0.05)
+                ? (weatherLightningRate <= 0.05 ? 1.0 : volcanicAshCharge / (volcanicAshCharge + weatherLightningRate))
+                : 0.0;
+            const bool nearVolcano = !nearTornado && frame.geodynamics.eruptionVisible && rand01() < volcShare;
             const double dist = nearTornado
                 ? (240.0 + 1300.0 * rand01())
-                : (380.0 + (4600.0 - 2400.0 * rate) * rand01());
-            const double cx = nearTornado ? sf.tornadoPos[0] : frame.eye[0];
-            const double cz = nearTornado ? sf.tornadoPos[2] : frame.eye[2];
+                : (nearVolcano
+                    ? (100.0 + std::min(frame.geodynamics.eruptionRadiusM * 0.25, 1800.0) * rand01())
+                    : (380.0 + (4600.0 - 2400.0 * rate) * rand01()));
+            const double cx = nearTornado ? sf.tornadoPos[0]
+                            : (nearVolcano ? frame.geodynamics.eruptionPos[0] : frame.eye[0]);
+            const double cz = nearTornado ? sf.tornadoPos[2]
+                            : (nearVolcano ? frame.geodynamics.eruptionPos[2] : frame.eye[2]);
             const double bx = cx + std::cos(az) * dist;
             const double bz = cz + std::sin(az) * dist;
-            const double baseY = nearTornado
-                ? sf.tornadoPos[1]
-                : standing.value_or(hasOcean ? sample.seaLevel : frame.eye[1]);
 
-            const bool sheetOnly = rand01() < 0.34;
-            const double cloudBase = baseY + (sheetOnly ? (1400.0 + 900.0 * rand01()) : 0.0);
-            const double channelH = sheetOnly ? (1100.0 + 1400.0 * rand01()) : (2200.0 + 2400.0 * rand01());
+            bool sheetOnly = rand01() < 0.34;
+            double cloudBase = 0.0;
+            double channelH = 0.0;
+            if (nearVolcano) {
+                const double growth = std::clamp(frame.geodynamics.eruptionAgeSec / 600.0, 0.0, 1.0);
+                const double activeColH = std::max(1200.0, frame.geodynamics.eruptionHeightM * (0.35 + 0.65 * growth));
+                const double maxSpan = std::min(activeColH * 0.55, 3600.0);
+                const double baseFrac = sheetOnly ? (0.25 + 0.30 * rand01()) : (0.04 + 0.22 * rand01());
+                cloudBase = frame.geodynamics.eruptionPos[1] + activeColH * baseFrac;
+                channelH = std::min(activeColH * (0.92 - baseFrac), 750.0 + maxSpan * rand01());
+                channelH = std::max(450.0, channelH);
+            } else {
+                const double baseY = nearTornado
+                    ? sf.tornadoPos[1]
+                    : standing.value_or(hasOcean ? sample.seaLevel : frame.eye[1]);
+                cloudBase = baseY + (sheetOnly ? (1400.0 + 900.0 * rand01()) : 0.0);
+                channelH = sheetOnly ? (1100.0 + 1400.0 * rand01()) : (2200.0 + 2400.0 * rand01());
+            }
             // Slant upper channel along local wind shear so thunder acoustically sweeps across the sky!
             const double shearX = windLocal.x * 45.0 + (rand01() - 0.5) * 1400.0;
             const double shearZ = windLocal.z * 45.0 + (rand01() - 0.5) * 1400.0;

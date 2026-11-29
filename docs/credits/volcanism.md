@@ -35,8 +35,8 @@ Box, G. E. P., Muller, M. E. (1958). A note on the generation of random normal d
 
 ### Mastin et al. 2009: eruption column height
 Mastin, L. G., Guffanti, M., Servranckx, R., et al. (2009). A multidisciplinary effort to assign realistic source parameters to models of volcanic ash-cloud transport and dispersion during eruptions. *Journal of Volcanology and Geothermal Research* 186(1–2), 10–21. doi:10.1016/j.jvolgeores.2009.01.008
-- **Model:** column height against the rate of dense rock through the vent.
-- **Used in:** `@simulation/src/volcanic/fn/Outbreak.cpp:26`; `docs/handoff/volcanic.md:23`.
+- **Model:** column height against the rate of dense rock through the vent ($H \approx 2.0\,V_{\mathrm{DRE}}^{0.241}$ km).
+- **Used in:** `@simulation/src/sphere/fn/GeoEvents.cpp` (`plinianColumnOf`); `@render/shader/fx/VolcanoPlume.frag.slang`; `@simulation/src/volcanic/fn/Outbreak.cpp:26`; `docs/handoff/volcanic.md:23`.
 
 ### Settle 1978: plumes over flowing lava
 Settle, M. (1978). Volcanic eruption clouds and the thermal power output of explosive eruptions. *Journal of Volcanology and Geothermal Research* 3(3–4), 309–324. doi:10.1016/0377-0273(78)90041-0

@@ -123,6 +123,54 @@ void retryTerrainSupport(Game& game, Frame& frame) {
     publishCollapse(game, frame, changed, std::move(detached), 0);
 }
 
+bool triggerSeismicRockfall(Game& game, Frame& frame, double pgaG) {
+    if (!std::isfinite(pgaG) || pgaG < 0.06) return false;
+    const Position eye = game.physics.eye();
+    const double altAgl = frame.ground ? std::max(0.0, eye[1] - *frame.ground) : 0.0;
+    if (altAgl > 60.0) return false;
+    if (game.clock - game.seismicRockfallClock < 2.5) return false;
+    game.seismicRockfallClock = game.clock;
+
+    const Cell center = cellAt(eye);
+    std::vector<Cell> changed;
+    constexpr int Step = 4; // 0.5 m stride across local loaded cliffs/overhangs
+    for (int dy = -8; dy <= 56 && changed.size() < 4; dy += Step) {
+        for (int dz = -48; dz <= 48 && changed.size() < 4; dz += Step) {
+            for (int dx = -48; dx <= 48 && changed.size() < 4; dx += Step) {
+                const Cell c{center.x + dx, center.y + dy, center.z + dz};
+                if (!known(game.world, chunkOf(c))) continue;
+                const Material m = materialAt(game.world, c);
+                const MaterialInfo info = materialInfo(m);
+                if (m == Material::Bedrock || info.matter == Matter::Gas || info.matter == Matter::Liquid) continue;
+                const Cell below{c.x, c.y - 1, c.z};
+                if (!known(game.world, chunkOf(below)) || materialAt(game.world, below) != Material::Air) continue;
+                const bool loose = (info.matter == Matter::Granular || m == Material::Leaf);
+                if (!loose && pgaG < 0.14) continue;
+                if (belowDigFloor(game, c)) continue;
+                setVoxel(game.world, c, Material::Air);
+                changed.push_back(c);
+                if (loose) {
+                    scatterSand(game.sand, std::span<const Cell>(&c, 1), m);
+                } else {
+                    const float mass = float(info.density * double(VoxelSize) * double(VoxelSize) * double(VoxelSize));
+                    VoxelPiece piece{Voxels(Bounds{c, c + Cell{1, 1, 1}}), mass, info.friction};
+                    piece.voxels[c] = m;
+                    spawnDebris(game, frame, piece, true);
+                }
+            }
+        }
+    }
+    if (!changed.empty()) {
+        releaseSand(game.sand, game.world, changed);
+        resolveTerrainRemovals(game, frame, changed, 0);
+    }
+    // Emit a low-frequency ground-motion rumble impact attenuated with altitude AGL.
+    const double altDamp = std::exp(-altAgl / 45.0);
+    const float energy = static_cast<float>(std::clamp(std::sqrt(pgaG / 0.35) * altDamp, 0.15, 1.0));
+    frame.impacts.push_back({{eye[0], eye[1] - 1.5, eye[2]}, Material::Basalt, energy, ImpactKind::Collapse});
+    return !changed.empty();
+}
+
 void advanceTerrainGrains(Game& game, Frame& frame, double dt, double lowestMoving) {
     const size_t firstRemoval = stepSand(game.sand, game.world, game.water, dt, game.landed, &game.physics, lowestMoving);
     if (firstRemoval < game.landed.size()) resolveTerrainRemovals(game, frame, game.landed, firstRemoval);

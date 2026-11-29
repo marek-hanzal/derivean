@@ -1150,6 +1150,46 @@ void checkGeoEventsAndAsh() {
     const GeoEventSummary sum = summarizeGeoEvents(oneEruption, sampleEruption.unitDir);
     expect(sum.activeEruptions == 1 && sum.nearestEruptionKm < 1.0 && sum.nearestEruptionVei == sampleEruption.magnitude,
            "summarizeGeoEvents reports exact count, distance, and VEI at vent", sum.nearestEruptionKm);
+
+    // 4. Joyner & Boore (1981) seismic ground-motion attenuation: strong near epicenter, weaker farther away, zero before S-wave arrival.
+    {
+        GeoEvent eq{};
+        eq.id = 0x777ULL;
+        eq.kind = GeoEventKind::Earthquake;
+        eq.unitDir = Vec3{1.0, 0.0, 0.0};
+        eq.startSeconds = 1000.0;
+        eq.durationSec = 3600.0;
+        eq.magnitude = 7.2;
+        const std::vector<GeoEvent> evs{eq};
+        const Vec3 dirNear = normalized(Vec3{1.0, 10.0 / (PlanetRadius * 0.001), 0.0});   // ~10 km away
+        const Vec3 dirMid = normalized(Vec3{1.0, 80.0 / (PlanetRadius * 0.001), 0.0});    // ~80 km away
+        const Vec3 dirFar = normalized(Vec3{0.0, 1.0, 0.0});                              // ~10,000 km away
+        const SeismicShaking preArrive = seismicShakingAt(evs, dirMid, 1005.0);           // S-wave needs ~22.9 s
+        const SeismicShaking nearShake = seismicShakingAt(evs, dirNear, 1006.0);
+        const SeismicShaking midShake = seismicShakingAt(evs, dirMid, 1026.0);
+        const SeismicShaking farShake = seismicShakingAt(evs, dirFar, 1026.0);
+        expect(preArrive.pgaG == 0.0 && farShake.pgaG == 0.0,
+               "no seismic shaking before S-wave arrival or beyond felt range", preArrive.pgaG, farShake.pgaG);
+        expect(nearShake.pgaG > 0.15 && nearShake.intensity01 > 0.5 && nearShake.pgaG > midShake.pgaG * 3.0 && midShake.pgaG > 0.01,
+               "Joyner-Boore GMPE attenuates PGA strongly with epicentral distance", nearShake.pgaG, midShake.pgaG);
+    }
+
+    // 5. Mastin et al. (2009) Plinian volcanic column scaling across VEI 2..6.
+    {
+        GeoEvent v2{}, v5{}, v6{};
+        v2.kind = GeoEventKind::Eruption; v2.magnitude = 2.0;
+        v5.kind = GeoEventKind::Eruption; v5.magnitude = 5.0;
+        v6.kind = GeoEventKind::Eruption; v6.magnitude = 6.0;
+        const PlinianColumn c2 = plinianColumnOf(v2);
+        const PlinianColumn c5 = plinianColumnOf(v5);
+        const PlinianColumn c6 = plinianColumnOf(v6);
+        expect(c2.heightM >= 4500.0 && c2.heightM <= 8000.0
+               && c5.heightM >= 26000.0 && c5.heightM <= 35000.0
+               && c6.heightM > c5.heightM + 5000.0 && c6.heightM <= 42000.0
+               && c5.umbrellaRadiusM > c2.umbrellaRadiusM * 3.0,
+               "Mastin (2009) Plinian column scales distinctly from VEI 2 (~5.8 km) to VEI 5 (~30 km) to VEI 6 (~42 km)",
+               c2.heightM, c5.heightM, c6.heightM);
+    }
     std::printf("  [GeoEvents] %d seismic (%d sub) + %d volcanic sites | 10d: %d quakes (M%.1f..%.1f), %d eruptions (VEI %.1f..%.1f) | ventDust=%.2e\n",
                 quakeSites, subQuakeSites, volcSites, seenQuakes, minMw, maxMw, seenEruptions, minVei, maxVei, ventDust);
 }

@@ -22,4 +22,10 @@ void injectVolcanicAsh(SpectralAir& air, const SpherePlanet& planet, const std::
 // Computes active global counts and nearest earthquake / volcanic eruption distance (km) relative to `unitDir`.
 GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, Vec3 unitDir);
 
+// Computes local peak ground acceleration (Joyner & Boore 1981 GMPE) and normalized shake intensity at `unitDir`.
+SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, Vec3 unitDir, double calendarSeconds);
+
+// Computes Plinian eruption column height & umbrella radius from VEI (Mastin et al. 2009).
+PlinianColumn plinianColumnOf(const GeoEvent& eruption);
+
 } // namespace derivean::sim

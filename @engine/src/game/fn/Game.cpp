@@ -726,6 +726,12 @@ Frame advance(Game& game, const Command& command) {
     frame.eye = game.physics.eye();
     const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
     projectNature(game, frame, recentered, reuseColumn ? &column : nullptr);
+    if (command.active && frame.geodynamics.seismicPgaG >= 0.06) {
+        if (triggerSeismicRockfall(game, frame, frame.geodynamics.seismicPgaG)) {
+            streamColliders(game);
+            projectScene(game, frame);
+        }
+    }
     const Bounds view = particleView(frame.eye);
     const Cell pAnchor = chunkBounds(chunkOf(cellAt(frame.eye))).min;
     frame.particleOrigin = {pAnchor.x * double(VoxelSize), pAnchor.y * double(VoxelSize), pAnchor.z * double(VoxelSize)};

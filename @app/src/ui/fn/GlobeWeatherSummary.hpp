@@ -10,6 +10,8 @@ namespace derivean::app {
 
 enum class WeatherMarkerKind : uint8_t {
     Tornado = 0,
+    Volcano,
+    Earthquake,
     Hurricane,
     Supercell,
     Thunderstorm,
@@ -46,6 +48,8 @@ struct GlobalWeatherDigest {
     int tornadoes{};
     int supercells{};
     int cyclones{};
+    int earthquakes{};
+    int eruptions{};
     int thunderstorms{};
     int rainZones{};
     int snowZones{};

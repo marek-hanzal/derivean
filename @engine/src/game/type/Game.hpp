@@ -240,6 +240,7 @@ struct Game {
     double lightningClock{-1.0};
     double lightningCooldown{2.0};
     uint32_t lightningRng{0x570A4123u};
+    double seismicRockfallClock{-1e9};
     bool lastOnGround{true};
     double lastVelY{0.0};
 };

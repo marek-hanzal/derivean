@@ -531,10 +531,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             setActiveClass("btn-wx-precip", wxFilter_ == 2);
             char sbuf[256];
             std::snprintf(sbuf, sizeof(sbuf),
-                          "Hurr %d · Torn %d · Supr %d · Cycl %d<br/>"
+                          "Hurr %d · Torn %d · EQ %d · Volc %d<br/>"
                           "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %.0f hPa",
                           weatherDigest_.hurricanes, weatherDigest_.tornadoes,
-                          weatherDigest_.supercells, weatherDigest_.cyclones,
+                          weatherDigest_.earthquakes, weatherDigest_.eruptions,
                           weatherDigest_.rainPct, weatherDigest_.snowPct,
                           weatherDigest_.maxWindMs, weatherDigest_.minPresHpa);
             setText("globe-wx-summary", sbuf);
