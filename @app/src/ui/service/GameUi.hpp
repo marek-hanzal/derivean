@@ -2,6 +2,7 @@
 
 #include "game/type/Frame.hpp"
 #include "input/type/InputState.hpp"
+#include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
 
@@ -22,6 +23,7 @@ struct UiCallbacks {
     std::function<void()> onNewWorld;
     std::function<void(double)> onTimeJump;
     std::function<void(double)> onSetTimeRate;
+    std::function<void()> onToggleMute;
     std::function<void()> onTogglePlain;
     std::function<void()> onTogglePerf;
     std::function<void()> onQuit;
@@ -37,6 +39,7 @@ public:
     void handleEvent(const SDL_Event& ev, float pixelScale);
     void update(const derivean::Frame* frame, const InputState& input,
                 const derivean::render::RenderDiagnostics& diag,
+                const derivean::audio::AudioStats& audio,
                 uint64_t worldSeed, float fps, float frameMs,
                 uint32_t pxW, uint32_t pxH, float pixelScale);
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);

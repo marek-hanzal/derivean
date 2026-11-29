@@ -1,6 +1,7 @@
-// Cohesive native SDL3 + SDL_GPU + RmlUi desktop entry point, async planet loader, and main loop (~270 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~286 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
+#include "service/AudioEngine.hpp"
 #include "service/WorldRenderer.hpp"
 #include "ui/service/GameUi.hpp"
 
@@ -93,6 +94,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
+    // Audio subsystem is optional so headless smoke tests never fail without an audio device.
+    if (!smokeExit && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        std::fprintf(stderr, "[audio] SDL_INIT_AUDIO unavailable: %s\n", SDL_GetError());
+    }
 
     SDL_WindowFlags winFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (smokeExit) winFlags |= SDL_WINDOW_HIDDEN;
@@ -129,6 +134,9 @@ int main(int argc, char** argv) {
 
     std::mt19937_64 rng(std::random_device{}());
 
+    derivean::audio::AudioEngine audio;
+    audio.init(!smokeExit);
+
     derivean::app::GameUi ui;
     derivean::app::UiCallbacks uiCb{};
     uiCb.onResume = [&] {
@@ -139,18 +147,21 @@ int main(int argc, char** argv) {
         worldSeed = rng() & 0xFFFFFFULL;
         game.reset();
         renderer.resetWorld();
+        audio.resetWorld();
         input.menuOpen = false;
         SDL_SetWindowRelativeMouseMode(window, false);
         loader.start(worldSeed);
     };
     uiCb.onTimeJump = [&](double sec) { input.queuedTimeJump += sec; };
     uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
+    uiCb.onToggleMute = [&] { audio.setMuted(!audio.isMuted()); };
     uiCb.onTogglePlain = [&] { input.plainShading = !input.plainShading; };
     uiCb.onTogglePerf = [&] { input.showPerf = !input.showPerf; };
     uiCb.onQuit = [&] { input.quitRequested = true; };
 
     if (!ui.init(renderer.device(), renderer.swapchainFormat(), uint32_t(pxW), uint32_t(pxH), pixelScale, std::move(uiCb))) {
         std::fprintf(stderr, "GameUi init failed\n");
+        audio.destroy();
         renderer.destroy();
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -230,7 +241,11 @@ int main(int argc, char** argv) {
         rOpts.elapsedSec = elapsedSec;
         rOpts.pixelScale = pixelScale;
 
-        ui.update(frame.get(), input, renderer.diagnostics(), worldSeed, smoothFps, smoothMs,
+        const derivean::audio::ListenerPose listener{
+            frame ? frame->eye : derivean::Position{}, input.yaw, input.pitch};
+        audio.update(frame.get(), listener, dt, input.menuOpen || input.globeOpen);
+
+        ui.update(frame.get(), input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
                   uint32_t(pxW), uint32_t(pxH), pixelScale);
 
         renderer.renderFrame(frame.get(), camIn, rOpts, dt,
@@ -242,7 +257,7 @@ int main(int argc, char** argv) {
             if (++smokeFrames >= (screenshotPath ? 45 : 5)) {
                 if (screenshotPath) {
                     // Warm up and capture crisp 1440x900 native screenshot including RmlUi overlay.
-                    ui.update(frame.get(), input, renderer.diagnostics(), worldSeed, smoothFps, smoothMs,
+                    ui.update(frame.get(), input, renderer.diagnostics(), audio.stats(), worldSeed, smoothFps, smoothMs,
                               1440, 900, 1.0f);
                     const bool saved = renderer.captureFramePng(
                         screenshotPath, 1440, 900, frame.get(), camIn, rOpts, dt,
@@ -263,6 +278,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    audio.destroy();
     ui.destroy();
     renderer.destroy();
     SDL_DestroyWindow(window);

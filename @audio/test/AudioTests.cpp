@@ -1,0 +1,314 @@
+// Cohesive standalone @audio unit test binary covering embedded Opus codec, ISO 9613-1/Maekawa/Binaural
+// acoustics, scene interpretation, 3D traveling thunder, FoleyAutomatic, and Song of the Dunes (~306 lines).
+#include "codec/fn/OpusDecode.hpp"
+#include "dsp/type/BinauralPanner.hpp"
+#include "dsp/type/GranularAcoustics.hpp"
+#include "dsp/type/LiquidPhysics.hpp"
+#include "dsp/type/ModalFoley.hpp"
+#include "physics/fn/Acoustics.hpp"
+#include "resource/fn/AudioResources.hpp"
+#include "scene/fn/FrameToAcoustics.hpp"
+#include "service/AudioEngine.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+int gFailures = 0;
+
+void expect(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL: %s\n", msg);
+        ++gFailures;
+    }
+}
+
+void testOpusResourcesAndDecode() {
+    using namespace derivean::audio;
+    expect(embeddedAudioCount() == SoundCount, "all 21 CC0/PD Opus assets embedded");
+    SampleBank bank{};
+    expect(loadEmbeddedSampleBank(bank), "all 21 embedded Opus assets decode cleanly");
+    expect(bank.loadedCount == SoundCount, "SampleBank loadedCount == SoundCount");
+    for (size_t i = 0; i < SoundCount; ++i) {
+        expect(bank.clips[i].sampleRate == 48000 && bank.clips[i].durationSec() > 1.0,
+               SoundResourceKeys[i].data());
+    }
+    // Verify rain_light.opus is an ultra-smooth drop-impact-free bed (crest <= 15.5 dB).
+    const AudioClip& rainLight = bank.get(SoundId::RainLight);
+    double sumSq = 0.0;
+    int16_t maxAbs = 0;
+    for (int16_t s : rainLight.samples) {
+        const double v = double(s);
+        sumSq += v * v;
+        maxAbs = std::max<int16_t>(maxAbs, s == -32768 ? 32767 : int16_t(std::abs(int(s))));
+    }
+    const double rms = std::sqrt(sumSq / std::max<size_t>(1, rainLight.samples.size()));
+    const double crestDb = 20.0 * std::log10(double(maxAbs) / std::max(rms, 1.0));
+    expect(crestDb <= 15.5, "rain_light.opus crest factor <= 15.5 dB (zero discrete droplet impacts)");
+}
+
+void testIso9613MaekawaAndBinaural() {
+    using namespace derivean::audio;
+    // Cramer (1993) speed of sound
+    const double c20 = speedOfSound(20.0, 0.5);
+    expect(c20 > 343.0 && c20 < 345.0, "speedOfSound(20C, 50% RH) near 343.8 m/s");
+    expect(speedOfSound(-20.0, 0.2) < c20, "colder air lowers speed of sound");
+
+    // Exact ISO 9613-1:1993 verification against standard reference (20 C, 50% RH, 101.325 kPa):
+    // 1 kHz ~= 0.00466 dB/m, 4 kHz ~= 0.0298 dB/m, 8 kHz ~= 0.104 dB/m.
+    const double a1k = iso9613AlphaDbPerMeter(1000.0, 0.5, 20.0, 101325.0);
+    const double a4k = iso9613AlphaDbPerMeter(4000.0, 0.5, 20.0, 101325.0);
+    const double a8k = iso9613AlphaDbPerMeter(8000.0, 0.5, 20.0, 101325.0);
+    const double a16kSea = iso9613AlphaDbPerMeter(16000.0, 0.05, -20.0, 101325.0);
+    const double a16kAlt = iso9613AlphaDbPerMeter(16000.0, 0.05, -20.0, 50000.0);
+    expect(a1k > 0.0042 && a1k < 0.0052, "ISO 9613-1 alpha(1 kHz, 20C, 50% RH) matches standard ~0.00466 dB/m");
+    expect(a4k > 0.027 && a4k < 0.033, "ISO 9613-1 alpha(4 kHz, 20C, 50% RH) matches standard ~0.0298 dB/m");
+    expect(a8k > 0.095 && a8k < 0.115, "ISO 9613-1 alpha(8 kHz, 20C, 50% RH) matches standard ~0.104 dB/m");
+    expect(a16kAlt > a16kSea * 1.15, "ISO 9613-1 cold dry high-altitude classical absorption rises as pressure drops");
+
+    const float fcNear = airAbsorptionCutoffHz(100.0, 0.5, 20.0, 101325.0);
+    const float fcFar = airAbsorptionCutoffHz(3000.0, 0.5, 20.0, 101325.0);
+    const float fcDry = airAbsorptionCutoffHz(3000.0, 0.1, 20.0, 101325.0);
+    expect(fcNear > fcFar && fcFar > 200.0f, "ISO 9613-1 distance attenuation lowers cutoff");
+    expect(fcDry < fcFar, "ISO 9613-1 drier air absorbs treble more strongly");
+
+    // Maekawa (1968) terrain barrier diffraction: smooth at tiny deltas, shadows treble behind cliffs.
+    expect(maekawaBarrierCutoffHz(0.0, 343.0) > 18000.0f, "no barrier = full bandwidth");
+    expect(maekawaBarrierCutoffHz(0.005, 343.0) > 10000.0f, "tiny barrier delta transitions smoothly without step");
+    expect(maekawaBarrierCutoffHz(4.0, 343.0) < 500.0f && maekawaBarrierGain(4.0, 343.0) < 0.7f,
+           "Maekawa cliff barrier shadows treble while preserving low rumble");
+
+    // Minnaert (1933) / van den Doel (2005) 1 mm bubble: f_M ~= 3260 Hz, d ~= 357.7 s^-1, noticeable upward chirp!
+    LiquidPhysics::Bubble b{};
+    b.spawn(1.0f, 0.2f, 0.0f, 48000.0f, 0.14f);
+    expect(std::abs(b.freqHz - 3260.0f) < 10.0f, "Minnaert 1 mm bubble frequency ~= 3260 Hz");
+    const float expectedDecay = std::exp(-357.7f / 48000.0f);
+    expect(std::abs(b.decayPerSample - expectedDecay) < 0.0005f, "van den Doel SI damping rate ~= 357.7 s^-1");
+    const float fStart = b.freqHz;
+    for (int i = 0; i < 134; ++i) { // ~1 decay time (2.8 ms)
+        float l = 0.0f, r = 0.0f;
+        b.renderSample(6.2831853f / 48000.0f, 1.0f / 48000.0f, l, r);
+    }
+    expect(b.freqHz > fStart * 1.10f, "van den Doel bubble exhibits audible >10% upward pitch chirp over 1/d");
+
+    // Brown & Duda (1998) head-shadow + Woodworth (1938) ITD
+    BinauralHead head{};
+    head.configure(1.2f, 48000.0f, 1.0f, 343.0f, true);
+    float energyL = 0.0f, energyR = 0.0f;
+    int firstR = -1, firstL = -1;
+    for (int i = 0; i < 64; ++i) {
+        float l = 0.0f, r = 0.0f;
+        head.processMonoAdd(i == 0 ? 1.0f : 0.0f, 1.0f, l, r);
+        energyL += l * l;
+        energyR += r * r;
+        if (firstR < 0 && std::abs(r) > 0.05f) firstR = i;
+        if (firstL < 0 && std::abs(l) > 0.05f) firstL = i;
+    }
+    expect(energyR > energyL * 1.4f, "Brown & Duda head-shadow boosts ipsilateral ear");
+    expect(firstR >= 0 && firstL > firstR, "Woodworth ITD delays contralateral ear");
+}
+
+void testSceneAcousticsAndSynthesis() {
+    using namespace derivean::audio;
+    AudioEngine engine;
+    expect(engine.init(false), "headless AudioEngine init succeeds");
+
+    derivean::Frame f{};
+    f.eye = {0.0, 2.0, 0.0};
+    f.ground = 0.2;
+    f.waterLevel = 0.0;
+    f.waves.seaLevel = 0.0;
+    f.waves.significantHeight = 2.4;
+    f.weather.temperature = 20.0;
+    f.weather.humidity = 0.7;
+    f.weather.pressure = 101325.0;
+    f.weather.rain = 12.0;
+    f.weather.windX = 14.0;
+    const ListenerPose pose{f.eye, 0.0f, 0.0f};
+
+    // Beach proximity & Maekawa headland diffraction
+    derivean::Frame beach = f;
+    beach.waterLevel = std::nullopt;
+    beach.acoustics.oceanDistance = 6.0;
+    beach.acoustics.oceanDirX = 1.0;
+    const AcousticSnapshot beachSnap = interpretFrame(beach, pose, 0.85f, false, false);
+    expect(beachSnap.oceanWavesGain + beachSnap.oceanBeachGain + beachSnap.oceanCliffGain > 0.25f,
+           "beach continuously hears ocean surf");
+    expect(beachSnap.oceanAzimuthRad > 0.5f && beachSnap.oceanBinauralWidth > 0.1f,
+           "ocean steers binaurally toward East");
+
+    derivean::Frame behindCliff = beach;
+    behindCliff.acoustics.oceanBarrierDelta = 5.0;
+    const AcousticSnapshot cliffSnap = interpretFrame(behindCliff, pose, 0.85f, false, false);
+    expect(cliffSnap.oceanCutoffHz < beachSnap.oceanCutoffHz * 0.5f,
+           "Maekawa cliff diffraction lowers surf cutoff behind ridge");
+
+    // Granite canyon vs snow-blanketed canyon (Delany-Bazley 1970 winter snow hush)
+    derivean::Frame openRain = f;
+    openRain.acoustics.overheadShelter = 0.0;
+    const AcousticSnapshot openRainSnap = interpretFrame(openRain, pose, 0.85f, false, false);
+    expect(openRainSnap.waterDropsGain == 0.0f && openRainSnap.dripBubbleRate == 0.0f,
+           "open-air rain never triggers isolated overhang droplet impacts");
+
+    derivean::Frame graniteCanyon = f;
+    graniteCanyon.acoustics.canyonEnclosure = 0.85;
+    graniteCanyon.acoustics.overheadShelter = 0.96;
+    graniteCanyon.acoustics.groundAbsorption = 0.04;
+    const AcousticSnapshot graniteSnap = interpretFrame(graniteCanyon, pose, 0.85f, false, false);
+    derivean::Frame snowCanyon = graniteCanyon;
+    snowCanyon.weather.snowpack = 40.0;
+    const AcousticSnapshot snowSnap = interpretFrame(snowCanyon, pose, 0.85f, false, false);
+    expect(graniteSnap.reverbWet > 0.20f && snowSnap.reverbWet < graniteSnap.reverbWet * 0.6f,
+           "Delany-Bazley snowpack hushes canyon reverb");
+    expect(graniteSnap.dripBubbleRate > 0.25f && graniteSnap.rainCutoffHz < 2200.0f,
+           "deep cave roof muffles rain and spawns subtle overhang drips");
+
+    // Nystuen (1986) underwater rain in open sea vs submerged sea cave (overhead shelter suppresses rain shimmer)
+    derivean::Frame dive = f;
+    dive.eye = {0.0, -0.5, 0.0};
+    const AcousticSnapshot diveSnap = interpretFrame(dive, {dive.eye, 0.0f, 0.0f}, 0.85f, false, false);
+    expect(diveSnap.underwater && diveSnap.underwaterRainGain > 0.2f,
+           "diving during rain engages Nystuen 14-15 kHz underwater rain shimmer");
+    derivean::Frame seaCave = dive;
+    seaCave.acoustics.overheadShelter = 1.0;
+    const AcousticSnapshot caveSnap = interpretFrame(seaCave, {seaCave.eye, 0.0f, 0.0f}, 0.85f, false, false);
+    expect(caveSnap.underwaterRainGain < diveSnap.underwaterRainGain * 0.2f,
+           "submerged sea cave suppresses overhead Nystuen rain shimmer");
+
+    // Dry planet (seaLevel = -1e5, pressure = 101.3 kPa) still has full wind and Aeolian tones (B2)!
+    derivean::Frame dryPlanet{};
+    dryPlanet.eye = {0.0, 200.0, 0.0};
+    dryPlanet.ground = 198.0;
+    dryPlanet.waves.seaLevel = -1e5;
+    dryPlanet.weather.pressure = 101325.0;
+    dryPlanet.weather.windX = 16.0;
+    const AcousticSnapshot dryPlanetSnap = interpretFrame(dryPlanet, {dryPlanet.eye, 0.0f, 0.0f}, 0.85f, false, false);
+    expect(dryPlanetSnap.procWindGain > 0.15f && dryPlanetSnap.windSampleGain > 0.10f,
+           "dry desert planet (seaLevel=-1e5) preserves full atmospheric wind");
+
+    // Small surrounded island (zero directional coherence) centers ocean immersion instead of hard-panning East.
+    derivean::Frame island = beach;
+    island.acoustics.oceanDirX = 0.0;
+    island.acoustics.oceanDirZ = 0.0;
+    const AcousticSnapshot islandSnap = interpretFrame(island, pose, 0.85f, false, false);
+    expect(islandSnap.oceanBinauralWidth == 0.0f, "surrounded island centers ocean binaural width");
+
+    // Full offline DSP synthesis including Kaimal wind, Strouhal Aeolian canyon, Minnaert splash burst & binaural thunder
+    engine.update(&graniteCanyon, pose, 0.016f, false);
+    engine.triggerSplash({8.0, 0.0, 0.0}, 0.9f, true);
+    engine.triggerLightning({{344.0, 0.0, 0.0}, {1200.0, 2600.0, -800.0}, 1.0f, false, 0x12345u});
+    for (int i = 0; i < 6; ++i) engine.update(&graniteCanyon, pose, 0.2f, false);
+
+    std::vector<float> pcm(512 * 2, 0.0f);
+    float peak = 0.0f;
+    bool allFinite = true;
+    for (int b = 0; b < 24; ++b) {
+        engine.renderBlock(pcm.data(), 512);
+        for (float v : pcm) {
+            if (!std::isfinite(v)) allFinite = false;
+            peak = std::max(peak, std::abs(v));
+        }
+    }
+    expect(allFinite && peak > 0.02f && peak <= 1.0f, "full physics DSP renders finite bounded stereo PCM");
+    engine.destroy();
+}
+
+void testWave2TravelingThunderFoleyAndDunes() {
+    using namespace derivean::audio;
+    // 1. 3D multi-segment "traveling" thunder along a slanted bolt sweeps arrival time and stereo azimuth.
+    std::vector<PendingThunder> q;
+    uint32_t rng = 0x5150u;
+    const derivean::LightningBolt bolt{{-350.0, 0.0, -500.0}, {1400.0, 2800.0, -500.0}, 1.1f, false, 0xA1B2C3u};
+    enqueuePhysicalThunder(q, bolt, {0.0, 2.0, 0.0}, 20.0, 0.55, 101325.0, rng);
+    expect(q.size() >= 4 && q.size() <= 6, "3D slanted lightning bolt decomposes into 4..6 traveling segments");
+    double minT = 1e9, maxT = 0.0;
+    float minAz = 10.0f, maxAz = -10.0f;
+    for (const auto& pt : q) {
+        minT = std::min(minT, pt.delayRemainingSec);
+        maxT = std::max(maxT, pt.delayRemainingSec);
+        const float az = spatialAzimuthRad({0.0, 2.0, 0.0}, 0.0f, pt.sourcePos);
+        minAz = std::min(minAz, az);
+        maxAz = std::max(maxAz, az);
+    }
+    expect(maxT > minT + 2.0, "traveling thunder segments span > 2 s from closest strike to cloud top");
+    expect(minAz < -0.25f && maxAz > 0.35f, "slanted bolt thunder sweeps binaurally from left to right across sky");
+
+    // 2. FoleyAutomatic (van den Doel et al. 2001): material stiffness & phase drive pitch and decay.
+    const ModalMaterialProfile granite = profileForMaterial(derivean::Material::Granite);
+    const ModalMaterialProfile ice = profileForMaterial(derivean::Material::Ice);
+    const ModalMaterialProfile sand = profileForMaterial(derivean::Material::Sand);
+    const ModalMaterialProfile snow = profileForMaterial(derivean::Material::Snow);
+    const ModalMaterialProfile water = profileForMaterial(derivean::Material::Water);
+    expect(granite.baseFreqHz > sand.baseFreqHz && granite.decayRate < sand.decayRate,
+           "Granite resonates brighter and rings longer than loose Sand");
+    expect(ice.baseFreqHz > snow.baseFreqHz && ice.modalShare > snow.modalShare * 3.0f,
+           "Ice has crisp glassy modal ring vs soft crunchy Snow");
+    expect(water.modalShare == 0.0f, "Liquids never fall through to solid-rock modal ringing");
+
+    // 3. Song of the Dunes (Douady et al. 2006): dry warm desert avalanche sings; wet/cold snow suppresses song.
+    derivean::Frame desert{};
+    desert.eye = {0.0, 2.0, 0.0};
+    desert.ground = 0.0;
+    desert.waves.seaLevel = -1e5;
+    desert.weather.temperature = 32.0;
+    desert.weather.humidity = 0.18;
+    desert.weather.rain = 0.0;
+    desert.sandAirborne = 85;
+    const ListenerPose pose{desert.eye, 0.0f, 0.0f};
+    const AcousticSnapshot dryDune = interpretFrame(desert, pose, 0.85f, false, false);
+    expect(dryDune.sandSlideGain > 0.15f && dryDune.duneSongGain > 0.10f,
+           "dry desert sand avalanche activates both granular slide and Song of the Dunes");
+    derivean::Frame wetDune = desert;
+    wetDune.weather.rain = 1.5;
+    const AcousticSnapshot wetSnap = interpretFrame(wetDune, pose, 0.85f, false, false);
+    expect(wetSnap.sandSlideGain > 0.15f && wetSnap.duneSongGain == 0.0f,
+           "rain moisture suppresses booming dune self-synchronization while keeping sand slide");
+    derivean::Frame snowSlide = desert;
+    snowSlide.weather.temperature = -8.0;
+    snowSlide.weather.snowpack = 20.0;
+    const AcousticSnapshot snowSlideSnap = interpretFrame(snowSlide, pose, 0.85f, false, false);
+    expect(snowSlideSnap.duneSongGain == 0.0f, "cold snow avalanche never emits desert dune booming");
+
+    // 4. End-to-end headless synthesis of Dig/Collapse impacts, footsteps on Granite, and booming dunes.
+    AudioEngine engine;
+    expect(engine.init(false), "headless Wave 2 AudioEngine init");
+    desert.onGround = true;
+    desert.groundMaterial = derivean::Material::Granite;
+    desert.playerVelocity = {4.5, 0.0, 0.0};
+    desert.impacts.push_back({{2.0, 1.0, 0.0}, derivean::Material::Granite, 0.8f, derivean::ImpactKind::Dig});
+    desert.impacts.push_back({{-4.0, 2.0, 1.0}, derivean::Material::Basalt, 0.9f, derivean::ImpactKind::Collapse});
+    engine.update(&desert, pose, 0.2f, false);
+    desert.impacts.clear();
+    for (int i = 0; i < 3; ++i) engine.update(&desert, pose, 0.2f, false); // crosses 1.75 m footstep stride
+
+    std::vector<float> pcm(512 * 2, 0.0f);
+    float peak = 0.0f;
+    bool allFinite = true;
+    for (int b = 0; b < 16; ++b) {
+        engine.renderBlock(pcm.data(), 512);
+        for (float v : pcm) {
+            if (!std::isfinite(v)) allFinite = false;
+            peak = std::max(peak, std::abs(v));
+        }
+    }
+    expect(allFinite && peak > 0.02f && peak <= 1.0f, "Wave 2 foley + footsteps + booming dune render clean PCM");
+    engine.destroy();
+}
+
+} // namespace
+
+int main() {
+    testOpusResourcesAndDecode();
+    testIso9613MaekawaAndBinaural();
+    testSceneAcousticsAndSynthesis();
+    testWave2TravelingThunderFoleyAndDunes();
+    if (gFailures == 0) {
+        std::printf("All DeRivean @audio physics tests PASSED (4 suites, 0 failures).\n");
+        return 0;
+    }
+    std::fprintf(stderr, "%d @audio test assertions FAILED.\n", gFailures);
+    return 1;
+}

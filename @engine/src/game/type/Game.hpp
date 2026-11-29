@@ -165,6 +165,14 @@ struct Game {
     double windX{};
     double windZ{};
     StormFrame lastStorm{};
+    Position acousticsProbePos{1e30, 1e30, 1e30};
+    uint64_t acousticsProbeEpoch{0};
+    AcousticEnvironment cachedAcoustics{};
+    double lightningClock{-1.0};
+    double lightningCooldown{2.0};
+    uint32_t lightningRng{0x570A4123u};
+    bool lastOnGround{true};
+    double lastVelY{0.0};
 };
 
 Frame advance(Game& game, const Command& command);

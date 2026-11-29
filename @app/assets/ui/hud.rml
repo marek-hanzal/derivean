@@ -78,6 +78,7 @@
 
             <div class="section-label">Visual &amp; System</div>
             <div class="btn-row">
+                <button id="btn-toggle-audio">Audio: On</button>
                 <button id="btn-toggle-plain">Toggle Plain Shading (P)</button>
                 <button id="btn-toggle-perf">Diagnostics (F3)</button>
                 <button id="btn-quit" class="danger">Quit</button>

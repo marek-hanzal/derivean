@@ -74,6 +74,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-rate-60", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(60.0); });
     bindClick("btn-rate-600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(600.0); });
     bindClick("btn-rate-3600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(3600.0); });
+    bindClick("btn-toggle-audio", [this] { if (callbacks_.onToggleMute) callbacks_.onToggleMute(); });
     bindClick("btn-toggle-plain", [this] { if (callbacks_.onTogglePlain) callbacks_.onTogglePlain(); });
     bindClick("btn-toggle-perf", [this] { if (callbacks_.onTogglePerf) callbacks_.onTogglePerf(); });
     bindClick("btn-quit", [this] { if (callbacks_.onQuit) callbacks_.onQuit(); });
@@ -143,6 +144,7 @@ void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
 
 void GameUi::update(const derivean::Frame* frame, const InputState& input,
                     const derivean::render::RenderDiagnostics& diag,
+                    const derivean::audio::AudioStats& audio,
                     uint64_t worldSeed, float fps, float frameMs,
                     uint32_t pxW, uint32_t pxH, float pixelScale) {
     if (!ctx_ || !doc_) return;
@@ -202,10 +204,12 @@ void GameUi::update(const derivean::Frame* frame, const InputState& input,
                       static_cast<unsigned long long>(worldSeed), diag.gpuDriver);
         setText("menu-world-info", buf);
 
+        setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
+
         if (input.showPerf) {
             const double sunDeg = std::asin(std::clamp(frame->sun[1], -1.0, 1.0)) * kRadToDeg;
             const double moonDeg = std::asin(std::clamp(frame->moon[1], -1.0, 1.0)) * kRadToDeg;
-            char pbuf[512];
+            char pbuf[640];
             std::snprintf(pbuf, sizeof(pbuf),
                           "FPS: %.0f (%.2f ms)<br/>"
                           "Engine tick: %.2f ms<br/>"
@@ -213,12 +217,15 @@ void GameUi::update(const derivean::Frame* frame, const InputState& input,
                           "Terrain faces: %llu | Water: %llu<br/>"
                           "Draws: %u | Exp: %.2f | SkyL: %.3f<br/>"
                           "Sun: %+.1f° | Moon: %+.1f° (%.0f%%)<br/>"
+                          "Audio: %s (%zu clips, %u voices, %u thunder)<br/>"
                           "Pending chunks: %zu | cubes: %zu",
                           fps, frameMs, frame->nativeMs, diag.gpuDriver,
                           static_cast<unsigned long long>(diag.terrainFaces),
                           static_cast<unsigned long long>(diag.waterFaces),
                           diag.drawCalls, diag.exposure, diag.skyLuminance,
                           sunDeg, moonDeg, frame->celestial.moonIllumination * 100.0,
+                          audio.muted ? "MUTED" : (audio.deviceOpen ? "LIVE" : "SILENT"),
+                          audio.loadedClips, audio.activeOneShots, audio.pendingThunders,
                           frame->pendingChunks, frame->pendingCubes);
             setText("perf-body", pbuf);
         }

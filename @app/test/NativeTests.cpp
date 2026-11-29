@@ -1,9 +1,14 @@
 #include "calendar/type/Clock.hpp"
+#include "codec/fn/OpusDecode.hpp"
 #include "cubes/type/CubeBatch.hpp"
 #include "input/type/InputState.hpp"
 #include "map/service/GlobeRenderer.hpp"
+#include "physics/fn/Acoustics.hpp"
 #include "resource/fn/AppResources.hpp"
+#include "resource/fn/AudioResources.hpp"
 #include "resource/fn/Resources.hpp"
+#include "scene/fn/FrameToAcoustics.hpp"
+#include "service/AudioEngine.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -125,6 +130,192 @@ void testPolarParallelTransport() {
            "reprojectYaw preserves ECEF forward across 90 deg basis rotation");
 }
 
+void testAudioResourcesAndCodec() {
+    using namespace derivean::audio;
+    expect(embeddedAudioCount() == SoundCount, "all 21 CC0 Opus assets must be embedded");
+    for (size_t i = 0; i < SoundCount; ++i) {
+        const auto view = getAudioResource(SoundResourceKeys[i]);
+        expect(!view.empty() && view.size > 4096, SoundResourceKeys[i].data());
+    }
+    SampleBank bank{};
+    expect(loadEmbeddedSampleBank(bank), "all 21 embedded Opus streams decode cleanly");
+    expect(bank.loadedCount == SoundCount, "SampleBank loadedCount matches SoundCount");
+    for (size_t i = 0; i < SoundCount; ++i) {
+        const auto& clip = bank.clips[i];
+        expect(clip.sampleRate == 48000, "decoded Opus sample rate is 48 kHz");
+        expect(clip.durationSec() > 1.0, "decoded Opus clip has valid non-zero duration");
+    }
+}
+
+void testAcousticPhysics() {
+    using namespace derivean::audio;
+    // Speed of sound at 20 °C, 50% RH is ~343.5 m/s (Cramer 1993).
+    const double c20 = speedOfSound(20.0, 0.5);
+    expect(c20 > 342.5 && c20 < 344.5, "speedOfSound(20C, 50% RH) near 343.5 m/s");
+    expect(speedOfSound(-20.0, 0.2) < c20, "colder air has lower speed of sound");
+
+    // Exact ISO 9613-1 air absorption cutoff decreases with distance and drier air.
+    const float fcNear = airAbsorptionCutoffHz(100.0, 0.5, 20.0, 101325.0);
+    const float fcFar = airAbsorptionCutoffHz(3000.0, 0.5, 20.0, 101325.0);
+    const float fcDry = airAbsorptionCutoffHz(3000.0, 0.1, 20.0, 101325.0);
+    expect(fcNear > fcFar && fcFar > 200.0f, "distant thunder loses high frequencies via ISO 9613-1");
+    expect(fcDry < fcFar, "drier air absorbs treble more strongly");
+
+    // Maekawa (1968) barrier diffraction shadows high frequencies behind a cliff while preserving low rumble.
+    const float barOpen = maekawaBarrierCutoffHz(0.0, 343.0);
+    const float barCliff = maekawaBarrierCutoffHz(4.0, 343.0);
+    expect(barOpen > 18000.0f && barCliff < 500.0f && maekawaBarrierGain(4.0, 343.0) < 0.7f,
+           "Maekawa diffraction shadows treble behind intervening terrain barrier");
+
+    // Brown & Duda (1998) binaural head-shadow + Woodworth ITD: source on right delivers earlier & brighter right-ear impulse.
+    BinauralHead head{};
+    head.configure(1.2f, 48000.0f, 1.0f, 343.0f, true);
+    float energyL = 0.0f, energyR = 0.0f;
+    for (int i = 0; i < 64; ++i) {
+        float l = 0.0f, r = 0.0f;
+        head.processMonoAdd(i == 0 ? 1.0f : 0.0f, 1.0f, l, r);
+        energyL += l * l;
+        energyR += r * r;
+    }
+    expect(energyR > energyL * 1.4f, "Brown & Duda head-shadow delivers brighter energy to ipsilateral right ear");
+
+    // ENU spatial panning matches Camera.cpp: yaw=0 faces -Z (North), so +X (East) is right ear;
+    // yaw=+pi/2 faces -X (West), so -Z (North) is right ear!
+    const StereoPan eastPan = spatialPan({0, 0, 0}, 0.0f, {500, 0, 0});
+    expect(eastPan.right > eastPan.left * 2.0f, "source to East pans right when facing North (yaw=0)");
+    const StereoPan westPan = spatialPan({0, 0, 0}, 0.0f, {-500, 0, 0});
+    expect(westPan.left > westPan.right * 2.0f, "source to West pans left when facing North (yaw=0)");
+    const StereoPan northWhenWest = spatialPan({0, 0, 0}, 1.5707963f, {0, 0, -500});
+    expect(northWhenWest.right > northWhenWest.left * 2.0f, "source to North pans right when facing West (yaw=+pi/2)");
+}
+
+void testAudioEngineSynthesis() {
+    using namespace derivean::audio;
+    AudioEngine engine;
+    expect(engine.init(false), "headless AudioEngine init loads embedded sample bank");
+
+    // Build a coastal storm frame with rain, waves, wind, and a close lightning strike.
+    derivean::Frame f{};
+    f.eye = {0.0, 2.0, 0.0};
+    f.ground = 0.2;
+    f.waterLevel = 0.0;
+    f.waves.seaLevel = 0.0;
+    f.waves.significantHeight = 2.4;
+    f.weather.temperature = 20.0;
+    f.weather.humidity = 0.7;
+    f.weather.rain = 12.0;
+    f.weather.windX = 14.0;
+    f.storm.lightningRate = 0.0;
+
+    const ListenerPose pose{f.eye, 0.0f, 0.0f};
+    const AcousticSnapshot snap = interpretFrame(f, pose, 0.85f, false, false);
+    expect(snap.oceanWavesGain > 0.05f && snap.oceanCliffGain > 0.05f, "coastal storm drives surf & cliff layers");
+    expect(snap.rainHeavyGain > 0.2f, "heavy rain (12 mm/h) drives heavy downpour bed");
+    expect(!snap.underwater && snap.surfaceLowpassHz > 18000.0f, "above water keeps full bandwidth");
+
+    // Standing on dry beach 4 m from ocean (waterLevel == nullopt, oceanDistance = 4 m, sea to East)
+    // must STILL hear smooth ocean surf panned right toward the sea!
+    derivean::Frame beachFrame = f;
+    beachFrame.waterLevel = std::nullopt;
+    beachFrame.acoustics.oceanDistance = 4.0;
+    beachFrame.acoustics.oceanDirX = 1.0;
+    beachFrame.acoustics.oceanDirZ = 0.0;
+    beachFrame.weather.rain = 0.8; // light drizzle
+    const AcousticSnapshot beachSnap = interpretFrame(beachFrame, pose, 0.85f, false, false);
+    expect(beachSnap.oceanWavesGain + beachSnap.oceanBeachGain + beachSnap.oceanCliffGain > 0.25f,
+           "standing on dry beach near ocean continuously hears surf");
+    expect(beachSnap.oceanAzimuthRad > 0.5f && beachSnap.oceanBinauralWidth > 0.1f,
+           "ocean surf steers binaurally toward sea on the East");
+    expect(beachSnap.rainLightGain > 0.10f && beachSnap.rainHeavyGain == 0.0f,
+           "light drizzle (0.8 mm/h) plays gentle rain_light without heavy downpour");
+    expect(beachSnap.reverbWet == 0.0f && beachSnap.waterDropsGain == 0.0f,
+           "open beach stays dry with zero overhang drips");
+
+    // Deep rocky granite canyon vs snow-blanketed canyon (Delany-Bazley 1970 winter snow hush):
+    derivean::Frame canyonFrame = f;
+    canyonFrame.acoustics.canyonEnclosure = 0.85;
+    canyonFrame.acoustics.overheadShelter = 0.96;
+    canyonFrame.acoustics.groundAbsorption = 0.05; // bare granite
+    const AcousticSnapshot canyonSnap = interpretFrame(canyonFrame, pose, 0.85f, false, false);
+    expect(canyonSnap.reverbWet > 0.20f && canyonSnap.procEnclosure01 > 0.8f,
+           "canyon enclosure engages rocky reflections and canyon wind resonance");
+    expect(canyonSnap.windPitch < snap.windPitch, "canyon deepens wind pitch compared to open plain");
+    expect(canyonSnap.rainCutoffHz < 2200.0f && canyonSnap.waterDropsGain > 0.04f && canyonSnap.dripBubbleRate > 0.25f,
+           "deep cave roof muffles direct rain and introduces subtle Minnaert lip dripping");
+
+    derivean::Frame snowCanyon = canyonFrame;
+    snowCanyon.weather.snowpack = 40.0; // deep fresh snowpack
+    const AcousticSnapshot snowSnap = interpretFrame(snowCanyon, pose, 0.85f, false, false);
+    expect(snowSnap.reverbWet < canyonSnap.reverbWet * 0.6f && snowSnap.reverbDamp > canyonSnap.reverbDamp,
+           "Delany-Bazley deep snowpack damps and hushes canyon reflections");
+
+    // Ocean diving during rain engages BOTH underwater LPF/hydrophone AND Nystuen (1986) 14-15 kHz underwater rain!
+    derivean::Frame oceanDive = f;
+    oceanDive.eye = {0.0, -0.5, 0.0};
+    const AcousticSnapshot diveSnap = interpretFrame(oceanDive, {oceanDive.eye, 0.0f, 0.0f}, 0.85f, false, false);
+    expect(diveSnap.underwater && diveSnap.surfaceLowpassHz < 600.0f && diveSnap.underwaterGain > 0.2f
+           && diveSnap.underwaterRainGain > 0.2f,
+           "ocean diving in rain engages underwater LPF, hydrophone bed, and Nystuen 14 kHz rain shimmer");
+
+    // Ankle-deep wading (feet-based waterDepth=0.25m, ears 1.5m above water) must NOT muffle audio.
+    derivean::Frame wadeFrame = f;
+    wadeFrame.waterLevel = std::nullopt;
+    wadeFrame.waterDepth = 0.25f;
+    const AcousticSnapshot wadeSnap = interpretFrame(wadeFrame, pose, 0.85f, false, false);
+    expect(!wadeSnap.underwater && wadeSnap.surfaceLowpassHz > 18000.0f,
+           "ankle-deep wading must not trigger underwater muffling");
+
+    // Dry inland lowland (no local waterLevel or foam) must NOT play ocean surf; alpine stream at 2400 m MUST play.
+    derivean::Frame dryInland{};
+    dryInland.eye = {0.0, 12.0, 0.0};
+    dryInland.ground = 10.0;
+    dryInland.waves.seaLevel = 0.0;
+    dryInland.waves.significantHeight = 2.0;
+    const AcousticSnapshot drySnap = interpretFrame(dryInland, {dryInland.eye, 0.0f, 0.0f}, 0.85f, false, false);
+    expect(drySnap.oceanWavesGain == 0.0f && drySnap.oceanBeachGain == 0.0f,
+           "dry inland lowland does not play ocean surf");
+    derivean::Frame alpine = dryInland;
+    alpine.eye = {0.0, 2400.0, 0.0};
+    alpine.ground = 2398.0;
+    alpine.water.airborne = 60;
+    const AcousticSnapshot alpineSnap = interpretFrame(alpine, {alpine.eye, 0.0f, 0.0f}, 0.85f, false, false);
+    expect(alpineSnap.streamGain > 0.05f, "alpine stream plays above 320 m elevation");
+
+    // Physical 3D multi-segment traveling thunder arrival delay along a slanted bolt (base at 343.5 m ~ 1.0 s).
+    engine.update(&f, pose, 0.016f, false);
+    engine.triggerLightning({{343.5, 0.0, 0.0}, {1000.0, 2400.0, 400.0}, 1.0f, false, 0x42u});
+    const uint32_t initialSegs = engine.stats().pendingThunders;
+    expect(initialSegs >= 3, "slanted 3D lightning bolt schedules >= 3 traveling thunder segments");
+    for (int i = 0; i < 3; ++i) engine.update(&f, pose, 0.2f, false); // 0.6 s elapsed
+    expect(engine.stats().pendingThunders == initialSegs, "all thunder segments still in flight at t=0.6s");
+    for (int i = 0; i < 3; ++i) engine.update(&f, pose, 0.2f, false); // 1.2 s elapsed
+    expect(engine.stats().pendingThunders < initialSegs && engine.stats().pendingThunders >= 1,
+           "nearest thunder segment arrived after ~1.0s while upper cloud segments continue traveling");
+
+    // Recenter / resetWorld clears stale world-space pending thunders.
+    derivean::Frame recentered = f;
+    recentered.sphere.recentered = true;
+    engine.update(&recentered, pose, 0.016f, false);
+    expect(engine.stats().pendingThunders == 0, "recenter clears stale pending thunders");
+
+    // Render ~250 ms of stereo audio across blocks (allows organic 550 ms environmental fade-in)
+    // and verify finite, bounded, audible output.
+    std::vector<float> pcm(512 * 2, 0.0f);
+    float peak = 0.0f;
+    bool allFinite = true;
+    for (int blk = 0; blk < 24; ++blk) {
+        engine.renderBlock(pcm.data(), 512);
+        for (float v : pcm) {
+            if (!std::isfinite(v)) allFinite = false;
+            peak = std::max(peak, std::abs(v));
+        }
+    }
+    expect(allFinite, "AudioEngine rendered PCM is 100% finite (zero NaN/Inf)");
+    expect(peak > 0.01f && peak <= 1.0f, "AudioEngine renders audible bounded stereo signal");
+    engine.resetWorld();
+    engine.destroy();
+}
+
 } // namespace
 
 int main() {
@@ -133,8 +324,11 @@ int main() {
     testPackAndShiftFaces();
     testGlobeRaycast();
     testPolarParallelTransport();
+    testAudioResourcesAndCodec();
+    testAcousticPhysics();
+    testAudioEngineSynthesis();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (5 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (8 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

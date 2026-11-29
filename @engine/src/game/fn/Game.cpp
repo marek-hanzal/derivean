@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (~497 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (~520 lines).
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -326,8 +326,22 @@ void projectNature(Game& game, Frame& frame, bool recentered, const Footing* cac
     frame.streamingMs += millisecondsSince(start);
 
     frame.ground = footing.ground;
+    frame.playerVelocity = velocity;
     // Clear ocean waterLevel only when player is actually beneath a solid cave roof below the natural bed.
     const Position feetNow = game.physics.feet();
+    const Cell underFeet = cellAt({feetNow[0], feetNow[1] - 0.18, feetNow[2]});
+    const Material voxelUnder = known(game.world, chunkOf(underFeet)) ? materialAt(game.world, underFeet) : Material::Air;
+    frame.groundMaterial = (voxelUnder != Material::Air)
+        ? voxelUnder
+        : (footing.hasColumn ? footing.column.surface : Material::Basalt);
+    frame.onGround = !game.flying && !game.held && game.physics.onGround();
+    if (!recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2) {
+        const float landEnergy = static_cast<float>(std::clamp((-game.lastVelY - 2.0) / 10.0, 0.25, 1.0));
+        frame.impacts.push_back({feetNow, frame.groundMaterial, landEnergy, ImpactKind::Land});
+    }
+    game.lastOnGround = frame.onGround;
+    game.lastVelY = velocity[1];
+
     const bool inRoofedCave = footing.ground && feetNow[1] <= *footing.ground - 1.0
         && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
     frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
@@ -433,8 +447,14 @@ Frame advance(Game& game, const Command& command) {
     if (command.active && command.fly) {
         game.flying = !game.flying;
         if (!game.flying) game.physics.returnPlayer(game.physics.feet());
+        game.lastOnGround = true;
+        game.lastVelY = 0.0;
     }
     recentered = maybeRecenter(game, frame) || recentered;
+    if (teleported || recentered) {
+        game.lastOnGround = true;
+        game.lastVelY = 0.0;
+    }
     streamTerrain(game, frame, teleported || recentered);
     streamColliders(game);
     game.held = awaitsGround(game);
