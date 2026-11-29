@@ -39,7 +39,7 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
 
 // Advances the astronomical clock, continuous planetary physics and spectral atmosphere toward `calendarSeconds`.
-// Integrates up to `maxAirSteps` canonical hourly steps per call without discarding remaining lag (DREV-013).
+// Integrates complete quarter-hour weather intervals, up to `maxAirSteps` per call, retaining any lag.
 // Returns true if a geological surface step updated planet elevation / sea level.
 bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps = 8);
 

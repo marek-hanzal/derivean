@@ -20,6 +20,7 @@ namespace derivean::sim {
 namespace {
 
 constexpr double GravityAccel = 9.81;
+constexpr double WeatherStepSeconds = 15.0 * 60.0;
 
 double posMod(double x, double period) {
     return x - period * std::floor(x / period);
@@ -285,16 +286,12 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
         syncSpectralAirSurface(world.air, world.planet);
         geologyChanged = true;
     }
-    // Integrate atmosphere in canonical 3600 s steps (up to `maxAirSteps` per tick) without overwriting
-    // `air.timeSeconds`, so large calendar jumps match sequential hourly stepping bit-for-bit and expose
-    // honest remaining lag while catching up (DREV-013).
+    // Every path to the same calendar time consumes the same complete weather intervals.
+    // Leave partial intervals and any catch-up beyond this call's budget on the calendar.
     const int limit = std::max(1, maxAirSteps);
-    for (int done = 0; done < limit; ++done) {
-        const double lag = target - world.air.timeSeconds;
-        if (lag < 900.0) break;
-        const double stepDt = lag >= 3600.0 ? 3600.0 : lag;
+    for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
-        stepSpectralAir(world.air, world.planet, sub, stepDt);
+        stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
     return geologyChanged;
 }

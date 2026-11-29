@@ -134,6 +134,41 @@ void checkSpectralBasis() {
     expect(maxWindErr < 1e-12, "exact spectral curl wind for Y_10", maxWindErr);
 }
 
+void checkWeatherSteps(const SphereWorld& world) {
+    const auto sameWeather = [](const SpectralAir& a, const SpectralAir& b) {
+        return a.timeSeconds == b.timeSeconds && a.temperature == b.temperature && a.cloudCover == b.cloudCover
+            && a.moisture == b.moisture && a.precipitation == b.precipitation
+            && a.eastWind == b.eastWind && a.northWind == b.northWind
+            && a.stormRng == b.stormRng && a.waterLedger.oceanMassKg == b.waterLedger.oceanMassKg;
+    };
+    const double start = world.instant.seconds;
+    const double airStart = world.air.timeSeconds;
+    const double shortTarget = start + 4070.0;
+    SphereWorld single = world;
+    SphereWorld irregular = world;
+    advanceSphereWorld(single, shortTarget);
+    for (double elapsed : {43.0, 611.0, 1272.0, 1777.0, 2567.0, 3100.0, 4070.0})
+        advanceSphereWorld(irregular, start + elapsed);
+    expect(sameWeather(single.air, irregular.air), "irregular calendar updates give the same weather as a single jump");
+    expect(single.air.timeSeconds == airStart + 3600.0 && single.instant.seconds == shortTarget,
+           "weather keeps a partial interval on the calendar", shortTarget - single.air.timeSeconds);
+    advanceSphereWorld(single, shortTarget);
+    expect(sameWeather(single.air, irregular.air), "repeating the target cannot advance a partial weather interval");
+
+    // A long jump leaves real work pending, and catching up consumes the same intervals as hourly updates.
+    SphereWorld hourly = world;
+    SphereWorld jumped = world;
+    for (int h = 1; h <= 96; ++h) advanceSphereWorld(hourly, start + double(h) * 3600.0);
+    const double target = start + 96.0 * 3600.0;
+    advanceSphereWorld(jumped, target, 3);
+    expect(jumped.air.timeSeconds == airStart + 3 * 900.0,
+           "catch-up respects the per-call budget", jumped.air.timeSeconds - airStart);
+    for (int i = 0; i < 64 && target - jumped.air.timeSeconds >= 900.0; ++i)
+        advanceSphereWorld(jumped, target);
+    expect(sameWeather(hourly.air, jumped.air) && target - jumped.air.timeSeconds < 900.0,
+           "caught-up calendar jump matches hourly updates and retains only a partial interval", target - jumped.air.timeSeconds);
+}
+
 void checkSphereWorld() {
     // 1. Verify molten fast-spinning Hadean origin (t = 5 Myr): zero Voronoi, rapid rotation, magma ocean!
     const SpherePlanet hadean = evolveSpherePlanet(42, 5.0e6, 5);
@@ -243,10 +278,11 @@ void checkSphereWorld() {
     expect(nhN > 0 && nhJet / nhN > 1.0, "NH mid-latitude jet must be westerly (u > 0)", nhN ? nhJet / nhN : 0);
     expect(shN > 0 && shJet / shN > 1.0, "SH mid-latitude jet must be westerly (u > 0)", shN ? shJet / shN : 0);
 
-    // Verify incremental small steps advance SpectralAir once cumulative elapsed >= 900 s!
+    // Minute advances accumulate on the same quarter-hour weather clock.
     const double airT0 = world.air.timeSeconds;
     for (int s = 0; s < 20; ++s) advanceSphereWorld(world, world.instant.seconds + 60.0);
-    expect(world.air.timeSeconds > airT0 + 899.0, "incremental 60s steps must advance spectral air", world.air.timeSeconds - airT0);
+    expect(world.air.timeSeconds == airT0 + 900.0, "incremental 60s steps complete one weather interval", world.air.timeSeconds - airT0);
+    checkWeatherSteps(world);
 
     // Step spectral atmosphere 4 days and measure speed + stability.
     const auto a0 = std::chrono::steady_clock::now();
@@ -434,32 +470,6 @@ void checkSphereWorld() {
         expect(sillPlanet.seaLevel > 0 && sillPlanet.oceanWet[size_t(saddle)] && sillPlanet.oceanWet[size_t(subBasin)]
                    && sillPlanet.marinePoolLevel[size_t(subBasin)] == DryWaterLevel,
                "marine pool joins the ocean after the sill becomes submerged", sillPlanet.seaLevel);
-    }
-
-    // DREV-013: a +96 h calendar jump caught up incrementally produces identical hourly steps & final state as 96 x +1 h.
-    {
-        SphereWorld hourly = world;
-        SphereWorld jumped = world;
-        const double tStart = world.instant.seconds;
-        for (int h = 1; h <= 96; ++h) advanceSphereWorld(hourly, tStart + double(h) * 3600.0);
-        const double target = tStart + 96.0 * 3600.0;
-        advanceSphereWorld(jumped, target);
-        const double firstLag = target - jumped.air.timeSeconds;
-        expect(firstLag > 3600.0, "large +96h jump reports genuine intermediate remaining lag", firstLag);
-        int iters = 1;
-        while (target - jumped.air.timeSeconds >= 900.0 && iters < 64) {
-            advanceSphereWorld(jumped, target);
-            ++iters;
-        }
-        expect(std::abs(jumped.air.timeSeconds - hourly.air.timeSeconds) < 1e-6,
-               "caught-up +96h jump finishes at exact target time", jumped.air.timeSeconds - hourly.air.timeSeconds);
-        double maxTDiff = 0.0, maxCDiff = 0.0;
-        for (size_t i = 0; i < hourly.air.temperature.size(); ++i) {
-            maxTDiff = std::max(maxTDiff, std::abs(hourly.air.temperature[i] - jumped.air.temperature[i]));
-            maxCDiff = std::max(maxCDiff, std::abs(hourly.air.cloudCover[i] - jumped.air.cloudCover[i]));
-        }
-        expect(maxTDiff < 1e-12 && maxCDiff < 1e-12,
-               "caught-up +96h jump matches 96 x +1h temperature and cloud cover bit-for-bit", maxTDiff, maxCDiff);
     }
 
     // DREV-014: closed hydrologic mass ledger (ocean + vapour + snowpack + surface + soil) & persisted inland freshwater.
