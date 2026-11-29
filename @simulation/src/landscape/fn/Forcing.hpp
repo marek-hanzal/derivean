@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/fn/Exact.hpp"
 #include "landscape/type/Level.hpp"
 #include "landscape/type/Setting.hpp"
 #include "strata/type/Column.hpp"
@@ -58,7 +59,7 @@ inline float evaporativeDemand(float temperature) {
 inline float runoffOf(float rain, float temperature) {
     if (rain <= 1e-4f) return 0;
     const float demand = evaporativeDemand(temperature);
-    return rain * (StormShare + (1.0f - StormShare) * std::exp(-demand / rain));
+    return rain * (StormShare + (1.0f - StormShare) * float(exact::exp(-double(demand) / double(rain))));
 }
 
 } // namespace derivean::sim

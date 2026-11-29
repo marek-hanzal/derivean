@@ -31,8 +31,20 @@ Barnes, R., Callaghan, K. L., Wickert, A. D. (2021). Computing water flow throug
 Whipple, K. X., Tucker, G. E. (1999). Dynamics of the stream-power river incision model: Implications for height limits of mountain ranges, landscape response timescales, and research needs. *Journal of Geophysical Research* 104(B8), 17661–17674. doi:10.1029/1999JB900120
 
 Davy, P., Lague, D. (2009). Fluvial erosion/transport equation of landscape evolution models revisited. *Journal of Geophysical Research: Earth Surface* 114, F03007. doi:10.1029/2008JF001146
-- **Model:** incision increases with discharge and slope. A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
+- **Model:** incision increases with discharge and slope, scaled by bedrock lithology vs. unconsolidated sediment cover. A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` and `SphereSurface.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#erosion-and-isostasy) gives the game's coefficients and approximations.
+
+### Palmer 1991: karst cave origin and climatic control
+Palmer, A. N. (1991). Origin and morphology of limestone caves. *Geological Society of America Bulletin* 103(1), 1–21. doi:10.1130/0016-7606(1991)103<0001:OAMOLC>2.3.CO;2
+- **Model:** dissolution caves in soluble carbonate rocks (limestone and chalk) require meteoric water recharge above local base level; humid climates develop extensive passages while hyper-arid regions dissolve minimal karst void space.
+- **Used in:** `@simulation/src/sphere/fn/SphereQuery.cpp` (`stratifiedRock`).
+- **Checked by:** `checkLithologyAndKarst` in `@simulation/test/SphereFirst.cpp`.
+
+### Heimsath et al. 1997: lithologic soil production and cover thickness
+Heimsath, A. M., Dietrich, W. E., Nishiizumi, K., Finkel, R. C. (1997). The soil production function and landscape equilibrium. *Nature* 388, 358–361. doi:10.1038/41056
+- **Model:** soil and regolith cover thickness balances bedrock conversion against slope-driven erosion; resistant crystalline rocks (granite, gneiss, quartzite) maintain thinner scree/gravel mantles and bare rock at lower slopes than rapidly weathering argillaceous shales and mudstones.
+- **Used in:** `@simulation/src/sphere/fn/SphereQuery.cpp` (`sampleSphereTerrain`).
+- **Checked by:** `checkLithologyAndKarst` in `@simulation/test/SphereFirst.cpp`.
 
 ### Stream-power incision
 `@simulation/src/landscape/fn/Process.hpp:50`, `@simulation/src/landscape/fn/Fluvial.cpp:50` and `@simulation/src/landscape/fn/Trunks.cpp:18` use stream-power incision with transport-length deposition and coefficients by rock (sandstone 3 × 10⁻⁶, gneiss 1 × 10⁻⁶ m^(1−2m)/yr). No paper is named for the law, the transport-length term or the coefficients ([gaps](../credits.md#gaps)).

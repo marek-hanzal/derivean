@@ -1,5 +1,7 @@
 // Cohesive drainage, equilibrium lake storage and sediment sweeps over the same river graph (~253 lines).
+// Cohesive Priority-Flood fluvial drainage, lake equilibrium and lithology-coupled stream-power erosion (~263 lines).
 #include "sphere/fn/SphereSurface.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 #include "landscape/fn/Forcing.hpp"
@@ -170,7 +172,7 @@ RiverNetwork routeWater(SpherePlanet& planet) {
         if (below >= 0) flow.discharge[below] += water;
         // Channel depth is a gameplay-scale rating curve. Standing water has its own level.
         if (below >= 0 && lakeIndex < 0 && water > 5e9) {
-            const double stage = std::clamp(0.4 + 1.8 * std::pow(water / 1e11, 0.35), 0.4, 8.0);
+            const double stage = std::clamp(0.4 + 1.8 * exact::pow(water / 1e11, 0.35), 0.4, 8.0);
             planet.riverLevel[cell] = float(planet.elevation[cell] + stage);
         }
     }
@@ -206,12 +208,21 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
             const double drop = submerged ? 0.0 : std::max(0.0, double(planet.elevation[i]) - base);
             const double dist = std::max(1e3, length(grid.centre[j] - grid.centre[i]) * PlanetRadius);
             const double slope = drop / dist;
-            const double qNorm = std::pow(flow.discharge[i] / 1e11, 0.45);
+            const double qNorm = exact::pow(flow.discharge[i] / 1e11, 0.45);
             const double cover = sedimentVolume(planet, i);
             const double hAvail = (planet.felsic[i] + planet.basalt[i] + cover) / area;
+            // Lithology-dependent stream-power erodibility (Whipple & Tucker 1999): unconsolidated sediment cover
+            // incises faster while hard crystalline craton/orogen bedrock resists incision.
+            const Basement bm = i < planet.basement.size() ? planet.basement[i] : Basement::Oceanic;
+            const double rockK = bm == Basement::Craton ? 0.84
+                               : bm == Basement::Orogen ? 0.90
+                               : bm == Basement::Arc ? 1.04
+                               : 1.0;
+            const double coverShare = std::clamp(cover / (area * 25.0), 0.0, 1.0);
+            const double erodibility = rockK * (1.0 - coverShare) + 1.22 * coverShare;
             // Whipple & Tucker (docs/credits/landscape.md), with the game tuning documented in
             // docs/simulation/sphere-surface.md. Every cut is limited by physical rock/cover volume.
-            const double depth = std::min({(11000.0 * qNorm * slope + 0.0045 * drop) * dtMyr, drop * 0.35, hAvail * 0.14});
+            const double depth = std::min({(11000.0 * erodibility * qNorm * slope + 0.0045 * drop) * dtMyr, drop * 0.35, hAvail * 0.14});
             double take = depth * area;
             if (cover > 0.0) {
                 const double fraction = std::min(1.0, take / cover);
@@ -247,7 +258,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
 
 double sedimentPassage(double slope, double distance) {
     constexpr double ReferenceReach = 110000.0;
-    return std::pow(std::clamp(slope * 450.0, 0.15, 0.92), distance / ReferenceReach);
+    return exact::pow(std::clamp(slope * 450.0, 0.15, 0.92), distance / ReferenceReach);
 }
 
 } // namespace derivean::sim

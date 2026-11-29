@@ -865,12 +865,170 @@ void checkOceanGyresAndUpwelling() {
            youngMeanSst, youngMaxSal);
 }
 
+void checkLithologyAndKarst() {
+    // 1. Palmer (1991) precipitation-coupled carbonate karst dissolution: humid limestone dissolves far more
+    //    subsurface cave void volume than hyper-arid limestone at identical seed and coordinates.
+    SpherePlanet p;
+    p.seed = 99;
+    p.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+    const size_t n = size_t(p.grid->cells);
+    p.surfaceWater = 1.0e18;
+    p.seaLevel = 0.0;
+    p.elevation.assign(n, 200.0f);
+    p.basement.assign(n, Basement::Craton);
+    p.temperature.assign(n, 288.0f);
+    p.geotherm.assign(n, 0.025f);
+    p.digFloor.assign(n, 10000.0f);
+    p.magmaShare.assign(n, 0.0f);
+    p.divergence.assign(n, 0.0f);
+    p.strainRate.assign(n, 0.0f);
+    p.oceanWet.assign(n, 0);
+    p.oceanMask.assign(n, 0.0f);
+    p.felsic.resize(n);
+    p.basalt.assign(n, 0.0);
+    p.sediment.assign(n, 0.0);
+    for (size_t i = 0; i < n; ++i) p.felsic[i] = 25000.0 * p.grid->area[i];
+
+    SphereTerrainColumn dryCol{};
+    dryCol.ground = 200.0;
+    dryCol.cover = 1.0;
+    dryCol.seaLevel = 0.0;
+    dryCol.digFloor = 10000.0;
+    dryCol.surface = Material::Soil;
+    dryCol.basement = Basement::Craton;
+    dryCol.cratonWeight = 1.0;
+    dryCol.strataWarp = 0.0;
+    dryCol.oceanConnected = false;
+    dryCol.precipitation = 0.05; // hyper-arid desert
+
+    SphereTerrainColumn wetCol = dryCol;
+    wetCol.precipitation = 1.60; // humid tropical karst
+
+    int dryCaves = 0, wetCaves = 0;
+    const Vec3 baseDir = normalized(Vec3{0.4, 0.5, 0.7});
+    const SurfaceFrame f = geographicFrame(baseDir);
+    for (int ix = 0; ix < 24; ++ix) {
+        for (int iz = 0; iz < 24; ++iz) {
+            const Vec3 u = normalized(baseDir + f.first * (double(ix) * 12.0 / PlanetRadius)
+                                      + f.second * (double(iz) * 12.0 / PlanetRadius));
+            // Sample strictly inside the Limestone band (strataY = posMod(alt, 54) in [18, 38), depth > 5 m).
+            for (int ia = 0; ia < 16; ++ia) {
+                const double alt = 180.0 + double(ia); // 180 mod 54 = 18 .. 195 mod 54 = 33, depth = 5..20 m
+                if (sphereSolidAt(p, dryCol, u, alt) == Material::Air) ++dryCaves;
+                if (sphereSolidAt(p, wetCol, u, alt) == Material::Air) ++wetCaves;
+            }
+        }
+    }
+    expect(wetCaves > 0 && wetCaves > dryCaves * 4,
+           "humid limestone dissolves substantially more karst cave voids than hyper-arid limestone",
+           double(wetCaves), double(dryCaves));
+    expect(sphereBedrockAt(p, wetCol, baseDir) != Material::Air,
+           "sphereBedrockAt never returns Air even in humid karst limestone");
+
+    // 1b. Volcanic arc lava tubes carve cylindrical Air voids in Basalt/Andesite while sphereBedrockAt stays solid.
+    SphereTerrainColumn arcCol = dryCol;
+    arcCol.basement = Basement::Arc;
+    arcCol.cratonWeight = 0.0;
+    arcCol.arcWeight = 1.0;
+    int lavaTubes = 0;
+    for (int ix = 0; ix < 24; ++ix) {
+        for (int iz = 0; iz < 24; ++iz) {
+            const Vec3 u = normalized(baseDir + f.first * (double(ix) * 8.0 / PlanetRadius)
+                                      + f.second * (double(iz) * 8.0 / PlanetRadius));
+            expect(sphereBedrockAt(p, arcCol, u) != Material::Air, "sphereBedrockAt never returns Air in volcanic arc");
+            for (int ia = 0; ia < 18; ++ia) {
+                const double alt = 170.0 + double(ia); // depth = 13..30 m, band = posMod(alt, 48) in [26, 43] >= 15
+                if (sphereSolidAt(p, arcCol, u, alt) == Material::Air) ++lavaTubes;
+            }
+        }
+    }
+    expect(lavaTubes > 0, "volcanic arc basalt/andesite hosts lava tube voids", double(lavaTubes));
+
+    // 2. Heimsath et al. (1997) lithologic cover at matched elevation & slope: soft Shale weathers thicker cover
+    //    than carbonate Limestone on identical-elevation craton cells, and inland Orogens below seaLevel+900 m
+    //    stay consistent between sampleSphereTerrain sourceRock and sphereBedrockAt (no seaLevel/caveFloor leak).
+    SpherePlanet cratonP = p;
+    cratonP.precipitation.assign(n, 0.85f);
+    double shaleCover = 0.0, limeCover = 0.0;
+    int shaleN = 0, limeN = 0, clayOrSiltHits = 0;
+    for (int32_t c = 0; c < p.grid->cells; ++c) {
+        const Vec3 u = p.grid->centre[size_t(c)];
+        const SphereTerrainColumn cc = sampleSphereTerrain(cratonP, u);
+        if (cc.slope >= 0.20 || cc.cover <= 0.0) continue;
+        const Material bed = sphereBedrockAt(cratonP, cc, u);
+        if (bed == Material::Shale) {
+            shaleCover += cc.cover;
+            ++shaleN;
+            if (cc.surface == Material::Clay || cc.surface == Material::Silt) ++clayOrSiltHits;
+        } else if (bed == Material::Limestone) {
+            limeCover += cc.cover;
+            ++limeN;
+        }
+    }
+    expect(shaleN > 0 && limeN > 0 && (shaleCover / double(shaleN)) > (limeCover / double(limeN)) + 0.35 && clayOrSiltHits > 0,
+           "at matched elevation and low slope, soft shale weathers thicker clay/silt cover than limestone",
+           shaleN ? shaleCover / double(shaleN) : 0.0, limeN ? limeCover / double(limeN) : 0.0);
+
+    // Regression: landlocked Orogen below seaLevel+900 m must NOT trigger crystalline gneiss/granite via caveFloor=-1e5.
+    SpherePlanet lowOrogen = cratonP;
+    lowOrogen.basement.assign(n, Basement::Orogen);
+    lowOrogen.elevation.assign(n, 200.0f); // strictly below seaLevel(0) + 900 m
+    const SphereTerrainColumn loCol = sampleSphereTerrain(lowOrogen, baseDir);
+    const Material loBed = sphereBedrockAt(lowOrogen, loCol, baseDir);
+    expect(loBed != Material::Gneiss && loBed != Material::Granite && loBed != Material::Quartzite,
+           "inland Orogen below seaLevel+900 m keeps sedimentary stratigraphy in sphereBedrockAt");
+
+    // 3. Whipple & Tucker (1999) lithology-coupled incision: unconsolidated sediment/arc erodes faster than crystalline craton.
+    auto makeSlopePlanet = [&](Basement bm, bool withSedCover) {
+        SpherePlanet sp;
+        sp.seed = 77;
+        sp.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+        const size_t m = size_t(sp.grid->cells);
+        sp.surfaceWater = 1.0e18;
+        sp.seaLevel = 0.0;
+        sp.basement.assign(m, bm);
+        sp.precipitation.assign(m, 1.2f);
+        sp.oceanWet.assign(m, 0);
+        sp.oceanMask.assign(m, 0.0f);
+        sp.felsic.assign(m, 0.0);
+        sp.basalt.assign(m, 0.0);
+        sp.sediment.assign(m, 0.0);
+        sp.basaltSediment.assign(m, 0.0);
+        sp.elevation.assign(m, 0.0f);
+        sp.freshwaterLevel.assign(m, float(DryWaterLevel));
+        sp.riverLevel.assign(m, float(DryWaterLevel));
+        sp.marinePoolLevel.assign(m, DryWaterLevel);
+        for (size_t i = 0; i < m; ++i) {
+            const double z = sp.grid->centre[i].z;
+            if (z < 0.0) {
+                sp.oceanWet[i] = 1;
+                sp.oceanMask[i] = 1.0f;
+                sp.elevation[i] = -500.0f;
+                sp.basalt[i] = 6000.0 * sp.grid->area[i];
+            } else {
+                sp.elevation[i] = float(2000.0 * z);
+                sp.felsic[i] = 20000.0 * sp.grid->area[i];
+                if (withSedCover) sp.sediment[i] = 100.0 * sp.grid->area[i];
+            }
+        }
+        return sp;
+    };
+    SpherePlanet hardCraton = makeSlopePlanet(Basement::Craton, false);
+    SpherePlanet softSed = makeSlopePlanet(Basement::Arc, true);
+    erodeSphereSurface(hardCraton, 2.0e6);
+    erodeSphereSurface(softSed, 2.0e6);
+    expect(softSed.ledger.eroded > hardCraton.ledger.eroded * 1.25,
+           "unconsolidated sediment/arc erodes faster than hard crystalline craton bedrock",
+           softSed.ledger.eroded, hardCraton.ledger.eroded);
+}
+
 } // namespace
 
 void testSphereFirst() {
     checkIcoGrid();
     checkSpectralBasis();
     checkOceanGyresAndUpwelling();
+    checkLithologyAndKarst();
     checkSphereWorld();
     checkSphereBitDeterminism();
 }

@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~475 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~522 lines).
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -52,15 +52,22 @@ Vec3 sampleMacroGrad(const SpherePlanet& planet, const TriangleSample& tri, Vec3
 
 // Stratified geological rock at `(depth, altitude)` driven by continuous barycentric basement weights
 // (zero discrete 111 km Voronoi cell rock seams!) and true floor-modulo bedding locked to `sphereStrataWarp`.
+// Limestone/chalk dissolution caves scale with local precipitation (Palmer 1991); volcanic arcs host lava tubes.
 Material stratifiedRock(const SpherePlanet& planet, Basement basement, double orogenW, double arcW, double cratonW,
-                        double strataWarp, Vec3 u, double depth, double altitude, double seaLevel,
-                        bool allowCaves, bool coastalCliff) {
+                        double strataWarp, Vec3 u, double depth, double altitude, double seaLevel, double caveFloor,
+                        bool allowCaves, bool coastalCliff, double precip) {
     const double bedDepth = depth + strataWarp;
     if (basement == Basement::Primordial) return depth < 4.0 ? Material::Basalt : Material::Magma;
     const double dither = 0.14 * gradientNoise3(planet.seed ^ 0x524f434bULL, u.x * 1400.0, u.y * 1400.0, u.z * 1400.0);
     if (cratonW + orogenW + arcW + dither < 0.28) return bedDepth < 40.0 ? Material::PillowLava : Material::Basalt;
     if (arcW + dither > 0.48 && arcW >= orogenW) {
         const double band = posMod(altitude + strataWarp, 48.0);
+        if (allowCaves && band >= 15.0 && depth > 4.0 && depth < 34.0 && altitude > caveFloor + 2.0) {
+            // Cylindrical volcanic lava tubes formed where two orthogonal 3D noise fields cross zero.
+            const double t1 = gradientNoise3(planet.seed ^ 0x1a7a01ULL, u.x * 210000.0, u.y * 210000.0, u.z * 210000.0 + altitude * 0.06);
+            const double t2 = gradientNoise3(planet.seed ^ 0x1a7a02ULL, u.x * 210000.0 + 7.3, u.y * 210000.0 - 4.1, u.z * 210000.0 + altitude * 0.06);
+            if (t1 * t1 + t2 * t2 < 0.095 * 0.095) return Material::Air;
+        }
         return band < 15.0 ? Material::Tuff : (band < 34.0 ? Material::Andesite : Material::Basalt);
     }
 
@@ -73,13 +80,22 @@ Material stratifiedRock(const SpherePlanet& planet, Basement basement, double or
 
     if (bedDepth < 165.0) {
         const double strataY = posMod(altitude + strataWarp, 54.0);
-        if (coastalCliff && strataY > 14.0 && strataY < 34.0) return Material::Chalk;
+        const auto karstVoid = [&]() {
+            if (!allowCaves || altitude <= caveFloor + 4.0 || depth <= 5.0) return false;
+            // Palmer (1991): carbonate dissolution scales with meteoric water recharge (dry desert -> rare caves,
+            // humid karst -> active galleries and chambers).
+            const double karstDrive = std::clamp((precip - 0.14) / 0.95, 0.0, 1.0);
+            const double caveThresh = 0.78 - 0.26 * karstDrive;
+            const double cave = gradientNoise3(planet.seed ^ 0xca7eULL, u.x * 180000.0, u.y * 180000.0, u.z * 180000.0 + altitude * 0.045);
+            return cave > caveThresh;
+        };
+        if (coastalCliff && strataY > 14.0 && strataY < 34.0) {
+            if (karstVoid()) return Material::Air;
+            return Material::Chalk;
+        }
         if (strataY < 18.0) return Material::Sandstone;
         if (strataY < 38.0) {
-            if (allowCaves && altitude > seaLevel + 4.0 && depth > 5.0) {
-                const double cave = gradientNoise3(planet.seed ^ 0xca7eULL, u.x * 180000.0, u.y * 180000.0, u.z * 180000.0 + altitude * 0.045);
-                if (cave > 0.58) return Material::Air;
-            }
+            if (karstVoid()) return Material::Air;
             return Material::Limestone;
         }
         return Material::Shale;
@@ -165,18 +181,34 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     const double localTemp = meanTemp - 0.0065 * relief.offset;
     const double warp = sphereStrataWarp(planet.seed, u);
 
-    // Slope-aware surface cover & stratigraphy: steep cliffs expose bedrock; alpine walls shed snow.
-    const double rockSlope = relSea > 1100.0 ? 0.56 : 0.70;
+    // Slope- & source-rock-aware surface cover (Heimsath et al. 1997): hard crystalline bedrock weathers
+    // slowly into thin scree/gravel, soft shale produces clay/silt, sandstone sheds quartz sand, cliffs bare rock.
+    const Material sourceRock = stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight,
+                                               warp, u, 2.0, ground - 2.0, planet.seaLevel, planet.seaLevel, false, false, meanPrec);
+    const bool hardCrystalline = sourceRock == Material::Quartzite || sourceRock == Material::Granite
+                              || sourceRock == Material::Gneiss;
+    const bool softArgillaceous = sourceRock == Material::Shale || sourceRock == Material::Mudstone;
+    const bool carbonateRock = sourceRock == Material::Limestone || sourceRock == Material::Chalk;
+    const bool volcanicRock = sourceRock == Material::Basalt || sourceRock == Material::Andesite
+                           || sourceRock == Material::Tuff;
+
+    double rockSlope = relSea > 1100.0 ? 0.56 : 0.70;
+    if (hardCrystalline) rockSlope -= 0.08;
+    else if (carbonateRock) rockSlope -= 0.06;
     const bool bareRock = relief.slope > rockSlope;
     const bool coastalCliff = oceanConnected && relSea > 1.5 && relSea < 130.0 && relief.slope > 0.52 && cratonWeight > 0.45;
     const double snowW = (magma <= 0.35 && (!oceanConnected || relSea > 0.0))
         ? sphereSnowCover(localTemp, std::max(0.0, relSea), relief.slope, meanPrec) : 0.0;
 
+    const double lithCoverScale = hardCrystalline ? 0.68
+                                : softArgillaceous ? 1.24
+                                : carbonateRock ? 0.74
+                                : 1.0;
     double cover = magma > 0.35 ? 1.2
                  : (oceanConnected && relSea < -2.0) ? 1.5
                  : bareRock ? 0.0
                  : (oceanConnected && relSea < 4.5 && relief.slope < 0.38) ? 2.2
-                 : std::clamp(2.5 - std::max(0.0, relSea) / 1800.0 - relief.slope * 2.1, 0.25, 2.5);
+                 : std::clamp((2.5 - std::max(0.0, relSea) / 1800.0 - relief.slope * 2.1) * lithCoverScale, 0.25, 2.8);
     if (snowW > 0.45) cover = std::max(cover, 1.4 * snowW);
 
     Material surf = Material::Soil;
@@ -187,13 +219,13 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         surf = (fissure < 0.24 * moltenThreshold || lake < (moltenThreshold * 1.15 - 0.55)) ? Material::Magma : Material::Basalt;
     } else if (oceanConnected && relSea <= 0.0) {
         surf = (relief.slope > 0.65)
-            ? stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 1.0, ground, planet.seaLevel, false, false)
+            ? stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 1.0, ground, planet.seaLevel, planet.seaLevel, false, false, meanPrec)
             : (relSea > -18.0 ? Material::Sand : Material::Silt);
     } else if (snowW > 0.45) {
         surf = (relSea > 2650.0 && relief.slope < 0.55) ? Material::Ice : Material::Snow;
     } else if (bareRock || coastalCliff) {
         cover = 0.0;
-        surf = stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 0.5, ground, planet.seaLevel, false, coastalCliff);
+        surf = stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 0.5, ground, planet.seaLevel, planet.seaLevel, false, coastalCliff, meanPrec);
     } else if (oceanConnected && relSea < 4.5 && relief.slope < 0.36) {
         surf = Material::Sand;
     } else if (!oceanConnected && relSea < -12.0 && meanPrec < 0.72) {
@@ -202,7 +234,15 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     } else if (relief.dune > 0.15 || meanPrec < 0.40) {
         surf = relief.slope > 0.45 ? Material::Regolith : Material::Sand;
     } else if (relSea > 1350.0 || (relSea > 650.0 && relief.slope > 0.42)) {
-        surf = relief.slope > 0.48 ? Material::Gravel : Material::Till;
+        surf = (relief.slope > 0.46 || hardCrystalline) ? Material::Scree : Material::Till;
+    } else if (hardCrystalline && relief.slope > 0.36) {
+        surf = relief.slope > 0.48 ? Material::Scree : Material::Gravel;
+    } else if (volcanicRock && meanPrec < 0.58 && relief.slope > 0.30) {
+        surf = relief.slope > 0.44 ? Material::Scree : Material::Regolith;
+    } else if (sourceRock == Material::Sandstone && (meanPrec < 0.56 || relief.slope > 0.32)) {
+        surf = Material::Sand;
+    } else if (softArgillaceous && relief.slope < 0.24 && meanPrec > 0.50) {
+        surf = (relief.valley > 0.35 || meanPrec > 0.78) ? Material::Clay : Material::Silt;
     } else if (relief.valley > 0.48 && relief.slope < 0.28 && meanPrec > 0.38) {
         surf = meanPrec > 0.72 ? Material::Moss : Material::Soil;
     } else if (meanPrec > 0.92) {
@@ -235,7 +275,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
 
     return {ground, ground - cover, cover, planet.seaLevel, geotherm, digFloor, surf, base,
             orogenWeight, arcWeight, cratonWeight, warp, relief.slope, relief.valley, relief.ridge,
-            oceanConnected, localTemp, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5};
+            oceanConnected, localTemp, meanPrec, freshwaterLevel, riverDischarge, marinePool && standingShare > 0.5};
 }
 
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u, double altitude) {
@@ -245,9 +285,9 @@ Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& co
     if (depth < col.cover) return col.surface;
     const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
                            && col.slope > 0.52 && col.cratonWeight > 0.45;
-    const double caveFloor = col.oceanConnected ? col.seaLevel : -1e5;
+    const double caveFloor = std::max(col.oceanConnected ? col.seaLevel : -1e5, col.freshwaterLevel);
     return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
-                          col.strataWarp, u, depth, altitude, caveFloor, true, coastalCliff);
+                          col.strataWarp, u, depth, altitude, col.seaLevel, caveFloor, true, coastalCliff, col.precipitation);
 }
 
 Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 u) {
@@ -256,9 +296,9 @@ Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& 
     const double altitude = col.ground - depth;
     const bool coastalCliff = col.oceanConnected && col.ground > col.seaLevel + 1.5 && col.ground < col.seaLevel + 130.0
                            && col.slope > 0.52 && col.cratonWeight > 0.45;
-    const double caveFloor = col.oceanConnected ? col.seaLevel : -1e5;
+    const double caveFloor = std::max(col.oceanConnected ? col.seaLevel : -1e5, col.freshwaterLevel);
     return stratifiedRock(planet, col.basement, col.orogenWeight, col.arcWeight, col.cratonWeight,
-                          col.strataWarp, u, depth, altitude, caveFloor, false, coastalCliff);
+                          col.strataWarp, u, depth, altitude, col.seaLevel, caveFloor, false, coastalCliff, col.precipitation);
 }
 
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, Workers* workers) {

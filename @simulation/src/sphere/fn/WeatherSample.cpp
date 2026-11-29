@@ -1,4 +1,5 @@
 #include "sphere/fn/SpectralAir.hpp"
+#include "core/fn/Exact.hpp"
 
 #include "geometry/fn/Frame.hpp"
 #include "sphere/constant/Weather.hpp"
@@ -17,7 +18,7 @@ Vec3 poleWind(const SpectralAir& air, size_t row) {
     Vec3 wind{};
     for (int i = 0; i < b.nLon; ++i) {
         const double lon = double(i) * (2.0 * std::numbers::pi / b.nLon);
-        const double x = std::cos(lon), y = std::sin(lon);
+        const double x = exact::cos(lon), y = exact::sin(lon);
         const Vec3 east{-y, x, 0.0}, north{-b.mu[row] * x, -b.mu[row] * y, b.cosLat[row]};
         const size_t idx = row * size_t(b.nLon) + size_t(i);
         wind = wind + east * air.eastWind[idx] + north * air.northWind[idx];
@@ -39,8 +40,8 @@ Vec3 sampleWind(const SpectralAir& air, WeatherRows rows, WeatherColumns columns
 AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude) {
     const Vec3 u = normalized(unitDir);
     const SpectralBasis& b = air.basis;
-    const auto rows = weatherRows(b, std::asin(std::clamp(u.z, -1.0, 1.0)));
-    const auto columns = weatherColumns(b, std::atan2(u.y, u.x));
+    const auto rows = weatherRows(b, exact::asin(std::clamp(u.z, -1.0, 1.0)));
+    const auto columns = weatherColumns(b, exact::atan2(u.y, u.x));
     const auto sample = [&](const std::vector<double>& values) { return sampleWeatherGrid(b, values, rows, columns); };
     const SurfaceFrame frame = geographicFrame(u);
     const StormContribution storm = sampleStormSystems(air, u);
@@ -55,7 +56,7 @@ AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitud
     const double surfT = sample(air.temperature);
     const double temp = std::max(185.0, surfT - WeatherLapseRate * dAlt);
     const double surfP = std::clamp(sample(air.pressure) + storm.dPressurePa, 93000.0, 104800.0);
-    const double pressure = surfP * std::exp(-altitude / WeatherScaleHeight);
+    const double pressure = surfP * exact::exp(-altitude / WeatherScaleHeight);
     const double baseRh = std::clamp(sample(air.moisture) / std::max(0.1, vapourCapacity(surfT)), 0.0, 1.0);
     const double rh = std::clamp(baseRh + storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18), 0.05, 1.0);
     const double snowShare = std::clamp((275.15 - temp) / 4.0, 0.0, 1.0);
@@ -71,7 +72,7 @@ AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitud
     out.precipitation = sample(air.precipitation);
     out.snowShare = snowShare;
     out.cloudCover = cloudCover;
-    out.dust = sample(air.dust) * std::exp(-std::max(0.0, altitude) / 3000.0);
+    out.dust = sample(air.dust) * exact::exp(-std::max(0.0, altitude) / 3000.0);
     out.snowpack = air.snowpack.empty() ? 0.0 : sample(air.snowpack);
     out.soilMoisture = air.soilMoisture.empty() ? 0.0 : sample(air.soilMoisture);
     out.surfaceWater = air.surfaceWater.empty() ? 0.0 : sample(air.surfaceWater);
@@ -88,8 +89,8 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {
     const std::array fields{&air.cloudCover, &air.precipitation, &air.pressure, &air.temperature, &air.moisture, &air.vorticity};
     for (int j = 0; j < H; ++j) {
         const double lat = 0.5 * std::numbers::pi - ((double(j) + 0.5) / double(H)) * std::numbers::pi;
-        const double sinL = std::sin(lat), cosL = std::cos(lat);
-        const double coriolisSign = std::tanh(sinL / 0.18);
+        const double sinL = exact::sin(lat), cosL = exact::cos(lat);
+        const double coriolisSign = exact::tanh(sinL / 0.18);
         const auto rows = weatherRows(b, lat);
         std::array<double, fields.size()> poles{};
         Vec3 windAtPole{};
@@ -99,7 +100,7 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {
         }
         for (int i = 0; i < W; ++i) {
             const double lon = -std::numbers::pi + ((double(i) + 0.5) / double(W)) * (2.0 * std::numbers::pi);
-            const double x = std::cos(lon), y = std::sin(lon);
+            const double x = exact::cos(lon), y = exact::sin(lon);
             const Vec3 uDir{cosL * x, cosL * y, sinL};
             const SurfaceFrame frame{{-y, x, 0.0}, {-sinL * x, -sinL * y, cosL}};
             const auto columns = weatherColumns(b, lon);
