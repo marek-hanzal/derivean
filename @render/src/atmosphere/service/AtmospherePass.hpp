@@ -41,11 +41,15 @@ public:
                             const SkyUniforms& sky, float elapsedSec,
                             ShadowFragUniforms& ioShadow);
 
-    // Extracts half-res linear depth, marches 3D volumetric clouds + temporal resolve, and renders valley fog/rainbow.
+    // Extracts opaque half-res linear depth and computes GTAO + 1-bounce SSGI before water/precipitation (no snow SSGI flashes).
+    void drawOpaqueAo(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                      const CameraMatrices& cam, const SkyUniforms& sky);
+
+    // Refreshes half-res linear depth (when water drew), marches 3D volumetric clouds + temporal resolve, and renders valley fog/rainbow.
     void drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
                                const derivean::Frame& frame, const CameraMatrices& cam,
                                const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
-                               float elapsedSec);
+                               float elapsedSec, bool refreshDepthHalf = true);
 
     // Draws 3D rain & snow precipitation streaks directly into the main HDR+Depth pass.
     void drawPrecipitation(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,

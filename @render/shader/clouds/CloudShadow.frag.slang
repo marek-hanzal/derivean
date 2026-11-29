@@ -21,7 +21,8 @@ struct FSIn {
 [shader("fragment")]
 float4 fsMain(FSIn input) : SV_Target0 {
     float3 sun = uGen.sunDir.xyz;
-    if (sun.y <= 0.01) return float4(1.0, 0.0, 0.0, 1.0);
+    // Match SkyLight::discGate extinction (-0.016) so cloud shadows never flash off while direct sunset light is still active.
+    if (sun.y <= -0.02) return float4(1.0, 0.0, 0.0, 1.0);
 
     float slant = 1.0 / max(sun.y, 0.12);
     float3 foot = float3(

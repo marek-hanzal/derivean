@@ -1,4 +1,4 @@
-// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (774 lines).
+// Cohesive half-res GTAO+SSGI, volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog, rainbow & precipitation orchestrator (795 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
@@ -387,8 +387,8 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
     const float overheadCov = cloudsActive_ ? std::clamp(overhead_.cover, 0.0f, 1.0f) : fallbackCov;
     ioShadow.cloudBeyond = glm::vec4(sunCloudTrans, moonCloudTrans, auroraCloudTrans, overheadCov);
 
-    // Project 2-cascade cloud shadow maps along Sun by day/sunset, Moon on moonlit nights, or zenith on moonless aurora nights!
-    const bool sunLit = cloudsActive_ && (sunDir.y > 0.005f) && (sky.sunDirAndEclipse.w < 0.98f)
+    // Project 2-cascade cloud shadow maps along Sun down to discGate (-0.016), Moon on moonlit nights, or zenith on moonless aurora nights.
+    const bool sunLit = cloudsActive_ && (sunDir.y > -0.016f) && (sky.sunDirAndEclipse.w < 0.98f)
         && (sky.sunDiscAndPlain.w < 0.5f);
     const bool moonLit = !sunLit && cloudsActive_ && (sunDir.y <= -0.02f) && (moonDir.y > 0.015f)
         && (sky.moonDirAndIllum.w > 0.04f) && (sky.moonSunwardAndUmbra.w < 0.92f) && (sky.sunDiscAndPlain.w < 0.5f);
@@ -466,25 +466,11 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
     }
 }
 
-void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
-                                           const derivean::Frame& frame, const CameraMatrices& cam,
-                                           const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
-                                           float elapsedSec) {
-    ++frameIdx_;
-    const uint32_t fw = gpu.width();
-    const uint32_t fh = gpu.height();
+void AtmospherePass::drawOpaqueAo(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                                  const CameraMatrices& cam, const SkyUniforms& sky) {
     const uint32_t hw = gpu.halfWidth();
     const uint32_t hh = gpu.halfHeight();
-    // Reset temporal cloud history on ANY full-res or half-res resize (e.g. 1280->1281 recreates history textures; DREV-071).
-    if (fw != lastFullW_ || fh != lastFullH_ || hw != lastHalfW_ || hh != lastHalfH_) {
-        lastFullW_ = fw;
-        lastFullH_ = fh;
-        lastHalfW_ = hw;
-        lastHalfH_ = hh;
-        cloudFrames_ = 0;
-    }
-
-    // 0. Extract shared half-res linear depth (R32F) from reversed-Z sceneDepth.
+    // 0a. Extract opaque half-res linear depth (R32F) from reversed-Z sceneDepth before water & precipitation.
     {
         SDL_GPUColorTargetInfo target{};
         target.texture = gpu.depthHalf();
@@ -500,7 +486,7 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         SDL_EndGPURenderPass(pass);
     }
 
-    // 0b. Half-res GTAO + 1-bounce SSGI + 3x3 cross-bilateral denoise reading shared depthHalf.
+    // 0b. Half-res GTAO + 1-bounce SSGI + 3x3 cross-bilateral denoise on clean opaque terrain (zero rain/snow SSGI flash).
     {
         const float refLum = std::max(0.2126f * sky.skyAmbientAndSea.x + 0.7152f * sky.skyAmbientAndSea.y + 0.0722f * sky.skyAmbientAndSea.z
                                     + (0.2126f * sky.sunLightAndExp.x + 0.7152f * sky.sunLightAndExp.y + 0.0722f * sky.sunLightAndExp.z) * std::max(sky.sunDirAndEclipse.y, 0.0f) * 0.4f,
@@ -537,6 +523,41 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
             {gpu.depthHalf(), gpu.nearestClamp()},
         };
         SDL_BindGPUFragmentSamplers(pass, 0, tex, 2);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(pass);
+    }
+}
+
+void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                                           const derivean::Frame& frame, const CameraMatrices& cam,
+                                           const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
+                                           float elapsedSec, bool refreshDepthHalf) {
+    ++frameIdx_;
+    const uint32_t fw = gpu.width();
+    const uint32_t fh = gpu.height();
+    const uint32_t hw = gpu.halfWidth();
+    const uint32_t hh = gpu.halfHeight();
+    // Reset temporal cloud history on ANY full-res or half-res resize (e.g. 1280->1281 recreates history textures; DREV-071).
+    if (fw != lastFullW_ || fh != lastFullH_ || hw != lastHalfW_ || hh != lastHalfH_) {
+        lastFullW_ = fw;
+        lastFullH_ = fh;
+        lastHalfW_ = hw;
+        lastHalfH_ = hh;
+        cloudFrames_ = 0;
+    }
+
+    // Refresh shared half-res linear depth after waterPass so clouds, fog & Compose bilateral upsample see the water surface.
+    if (refreshDepthHalf) {
+        SDL_GPUColorTargetInfo target{};
+        target.texture = gpu.depthHalf();
+        target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, halfDepthPipeline_);
+        HalfDepthUniforms hu{glm::vec4(float(gpu.width()), float(gpu.height()), cam.nearPlane, 0.0f)};
+        SDL_PushGPUFragmentUniformData(cmd, 0, &hu, sizeof(hu));
+        SDL_GPUTextureSamplerBinding dep{gpu.sceneDepth(), gpu.nearestClamp()};
+        SDL_BindGPUFragmentSamplers(pass, 0, &dep, 1);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
     }

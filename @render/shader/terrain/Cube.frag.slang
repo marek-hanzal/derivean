@@ -62,19 +62,45 @@ float sampleCascade(Sampler2D smap, float4 lightClip, float texelSize) {
 }
 
 float evalSunShadow(float3 worldPos, float3 normal, float range) {
-    if (uShadow.shadowParams.z < 0.5 || uSky.sunDirAndEclipse.y <= 0.005) return 1.0;
+    if (uShadow.shadowParams.z < 0.5 || uSky.sunDirAndEclipse.y <= -0.016) return 1.0;
     float3 p = worldPos + normal * clamp(0.04 + range * 0.0012, 0.04, 1.5);
     // Match curved shadow caster coordinates (DREV-045).
     float drop = horizonDropFrom(p.xz, uCube.eyeAndRadius.xz, uCube.eyeAndRadius.w);
     float4 p4 = float4(p.x, p.y - drop, p.z, 1.0);
-    if (range < uShadow.cascadeSplits.x) {
-        return sampleCascade(shadowMap0, mul(uShadow.lightViewProj[0], p4), uShadow.shadowParams.x);
-    } else if (range < uShadow.cascadeSplits.y) {
-        return sampleCascade(shadowMap1, mul(uShadow.lightViewProj[1], p4), uShadow.shadowParams.x * 1.5);
-    } else if (range < uShadow.cascadeSplits.z) {
-        return sampleCascade(shadowMap2, mul(uShadow.lightViewProj[2], p4), uShadow.shadowParams.x * 1.5);
-    } else if (range < uShadow.cascadeSplits.w) {
-        return sampleCascade(shadowMap3, mul(uShadow.lightViewProj[3], p4), uShadow.shadowParams.x * 1.5);
+    // Cascade texel scales match ShadowCascadeSizes {2048, 2048, 1024, 1024} with 12% overlap crossfade + smooth far fade.
+    float t0 = uShadow.shadowParams.x;
+    float t2 = uShadow.shadowParams.x * 2.0;
+    float s0 = uShadow.cascadeSplits.x;
+    float s1 = uShadow.cascadeSplits.y;
+    float s2 = uShadow.cascadeSplits.z;
+    float s3 = uShadow.cascadeSplits.w;
+    if (range < s0) {
+        float a = sampleCascade(shadowMap0, mul(uShadow.lightViewProj[0], p4), t0);
+        float blend = smoothstep(s0 * 0.88, s0, range);
+        if (blend > 0.001) {
+            float b = sampleCascade(shadowMap1, mul(uShadow.lightViewProj[1], p4), t0);
+            a = lerp(a, b, blend);
+        }
+        return a;
+    } else if (range < s1) {
+        float a = sampleCascade(shadowMap1, mul(uShadow.lightViewProj[1], p4), t0);
+        float blend = smoothstep(s1 * 0.88, s1, range);
+        if (blend > 0.001) {
+            float b = sampleCascade(shadowMap2, mul(uShadow.lightViewProj[2], p4), t2);
+            a = lerp(a, b, blend);
+        }
+        return a;
+    } else if (range < s2) {
+        float a = sampleCascade(shadowMap2, mul(uShadow.lightViewProj[2], p4), t2);
+        float blend = smoothstep(s2 * 0.88, s2, range);
+        if (blend > 0.001) {
+            float b = sampleCascade(shadowMap3, mul(uShadow.lightViewProj[3], p4), t2);
+            a = lerp(a, b, blend);
+        }
+        return a;
+    } else if (range < s3) {
+        float a = sampleCascade(shadowMap3, mul(uShadow.lightViewProj[3], p4), t2);
+        return lerp(a, 1.0, smoothstep(s3 * 0.88, s3, range));
     }
     return 1.0;
 }
@@ -90,7 +116,7 @@ float sampleCloudShadow4(Sampler2D cmap, float2 at) {
 // 1:1 port of @game/src/clouds/fn/cloudShadow.ts: projects ground point along sun rays onto near/far cloud shadow maps.
 float evalCloudShadow(float3 worldPos) {
     float3 sun = uSky.sunDirAndEclipse.xyz;
-    if (sun.y <= 0.005 || uShadow.cloudPlace1.z <= 0.0) return uShadow.cloudBeyond.x;
+    if (sun.y <= -0.016 || uShadow.cloudPlace1.z <= 0.0) return uShadow.cloudBeyond.x;
     float invY = max(sun.y, 0.12);
 
     float4 p0 = uShadow.cloudPlace0;

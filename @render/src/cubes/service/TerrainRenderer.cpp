@@ -1,4 +1,4 @@
-// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and Gerstner water renderer (632 lines).
+// Cohesive 15-level packed voxel & far-cube terrain, watertight LOD seam, 4-cascade curved sun shadow, and Gerstner water renderer (655 lines).
 #include "cubes/service/TerrainRenderer.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "voxel/constant/Materials.hpp"
@@ -22,22 +22,35 @@ float srgbToLinear(float c) {
     return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
 }
 
-glm::mat4 buildOrthoLightMatrix(const glm::vec3& eye, const glm::vec3& sunDir, float halfExtent, uint32_t texSize) {
-    const glm::vec3 up = std::abs(sunDir.y) > 0.96f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-    const glm::vec3 dir = glm::normalize(sunDir);
+glm::mat4 buildOrthoLightMatrix(const glm::vec3& eye, const std::array<double, 3>& renderOrigin,
+                                const glm::vec3& sunDir, float halfExtent, uint32_t texSize) {
+    // Clamp grazing light slope so ortho shadows stay active down to discGate (-0.016) without infinite elongation.
+    const glm::vec3 dir = glm::normalize(glm::vec3(sunDir.x, std::max(sunDir.y, 0.04f), sunDir.z));
+    // Smoothly transition up basis near zenith (58..72 deg) instead of a 90-degree snap at |y| == 0.96.
+    const float tUp = std::clamp((std::abs(dir.y) - 0.85f) / 0.10f, 0.0f, 1.0f);
+    const float sUp = tUp * tUp * (3.0f - 2.0f * tUp);
+    const glm::vec3 up = glm::normalize(glm::vec3(0.0f, 1.0f - sUp, sUp));
     const glm::mat4 lightView = glm::lookAt(eye + dir * (halfExtent * 2.5f + 400.0f), eye, up);
 
-    // Snap light-space origin to shadow texel grid to eliminate shadow edge shimmering when moving.
-    const float texelWorld = (2.0f * halfExtent) / float(texSize);
-    glm::vec4 originLs = lightView * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-    originLs.x = std::floor(originLs.x / texelWorld) * texelWorld - originLs.x;
-    originLs.y = std::floor(originLs.y / texelWorld) * texelWorld - originLs.y;
+    // Snap world origin (0,0,0) in double precision to the shadow texel grid so 64 m renderOrigin shifts never jump cascades.
+    const double texelWorld = (2.0 * double(halfExtent)) / double(texSize);
+    const glm::dvec3 worldOriginInRender(-renderOrigin[0], -renderOrigin[1], -renderOrigin[2]);
+    const double lsX = double(lightView[0][0]) * worldOriginInRender.x
+                     + double(lightView[1][0]) * worldOriginInRender.y
+                     + double(lightView[2][0]) * worldOriginInRender.z
+                     + double(lightView[3][0]);
+    const double lsY = double(lightView[0][1]) * worldOriginInRender.x
+                     + double(lightView[1][1]) * worldOriginInRender.y
+                     + double(lightView[2][1]) * worldOriginInRender.z
+                     + double(lightView[3][1]);
+    const double snapX = std::floor(lsX / texelWorld) * texelWorld - lsX;
+    const double snapY = std::floor(lsY / texelWorld) * texelWorld - lsY;
 
     const float zNear = 1.0f;
     const float zFar = halfExtent * 5.0f + 1200.0f;
     glm::mat4 proj = glm::orthoRH_ZO(-halfExtent, halfExtent, -halfExtent, halfExtent, zNear, zFar);
-    proj[3][0] += originLs.x / halfExtent;
-    proj[3][1] += originLs.y / halfExtent;
+    proj[3][0] += float(snapX / double(halfExtent));
+    proj[3][1] += float(snapY / double(halfExtent));
     return proj * lightView;
 }
 
@@ -451,9 +464,9 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
                                   const SkyUniforms& sky, ShadowFragUniforms& outShadow) {
     const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
     const glm::vec3 moonDir(sky.moonDirAndIllum.x, sky.moonDirAndIllum.y, sky.moonDirAndIllum.z);
-    const bool sunAbove = sunDir.y > 0.005f && sky.sunDirAndEclipse.w < 0.98f;
+    const bool sunAbove = sunDir.y > -0.016f && sky.sunDirAndEclipse.w < 0.98f;
     // At night (`sunDir.y <= -0.02`), repurpose the 4 terrain shadow cascades for Moon occlusion on the ocean!
-    const bool moonAbove = !sunAbove && (sunDir.y <= -0.02f) && (moonDir.y > 0.02f)
+    const bool moonAbove = !sunAbove && (sunDir.y <= -0.02f) && (moonDir.y > 0.015f)
         && (sky.moonDirAndIllum.w > 0.04f) && (sky.moonSunwardAndUmbra.w < 0.92f);
     const bool castShadows = sunAbove || moonAbove;
     outShadow.cascadeSplits = glm::vec4(48.0f, 220.0f, 1200.0f, 6500.0f);
@@ -469,7 +482,7 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
     constexpr std::array<int, 4> kMaxLevel = {4, 6, 9, 13};
 
     for (int c = 0; c < ShadowCascadeCount; ++c) {
-        outShadow.lightViewProj[c] = buildOrthoLightMatrix(cam.eyeRender, lightDir, kHalfExtents[c], ShadowCascadeSizes[c]);
+        outShadow.lightViewProj[c] = buildOrthoLightMatrix(cam.eyeRender, cam.renderOrigin, lightDir, kHalfExtents[c], ShadowCascadeSizes[c]);
 
         SDL_GPUDepthStencilTargetInfo ds{};
         ds.texture = gpu.shadowMap(c);
@@ -513,10 +526,12 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
     cu.viewProj = cam.viewProj;
     cu.view = cam.view;
     cu.eyeAndRadius = glm::vec4(cam.eyeRender, float(frame.sphere.radius));
+    // Euclidean positive wrap mod 20000 m is an exact integer multiple of 1/0.004 (250 m) and 1/0.025 (40 m) in evalGroundTone.
+    const auto wrap20k = [](double v) { return float(v - std::floor(v / 20000.0) * 20000.0); };
     cu.grainAnchor = glm::vec4(
-        float(std::fmod(cam.renderOrigin[0], 4096.0)),
-        float(std::fmod(cam.renderOrigin[1], 4096.0)),
-        float(std::fmod(cam.renderOrigin[2], 4096.0)),
+        wrap20k(cam.renderOrigin[0]),
+        wrap20k(cam.renderOrigin[1]),
+        wrap20k(cam.renderOrigin[2]),
         magmaId_);
     buildLevelRows(frame, cam, cu.levels);
 

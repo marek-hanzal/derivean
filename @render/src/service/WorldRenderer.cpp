@@ -146,8 +146,13 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     sky_.draw(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, opts.pixelScale, opts.elapsedSec);
     SDL_EndGPURenderPass(mainPass);
 
-    // Snapshot seabed color & reversed-Z depth so water refracts real seabed and computes exact Beer-Lambert depth.
-    {
+    // Run opaque half-res GTAO + 1-bounce SSGI before water & precipitation so snowflakes never flash SSGI
+    // and water glints/foam never bleed into adjacent terrain AO.
+    atmosphere_.drawOpaqueAo(cmd, gpu_, cam, skyRes.uniforms);
+
+    const bool hasWaterFaces = terrain_.stats().waterFaces > 0;
+    // Snapshot seabed color & reversed-Z depth ONLY when water is present (skips ~62 MB/frame Retina copy inland).
+    if (hasWaterFaces) {
         SDL_GPUCopyPass* bedCopy = SDL_BeginGPUCopyPass(cmd);
         SDL_GPUTextureLocation cSrc{gpu_.hdrColor(), 0, 0, 0, 0, 0};
         SDL_GPUTextureLocation cDst{gpu_.bedColor(), 0, 0, 0, 0, 0};
@@ -162,12 +167,14 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
     depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
     SDL_GPURenderPass* waterPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
-    terrain_.drawWater(cmd, waterPass, gpu_, waterFlow_.texture(),
-                       *frame, cam, skyRes.uniforms, waveUniforms, shadowUniforms, opts.elapsedSec);
+    if (hasWaterFaces) {
+        terrain_.drawWater(cmd, waterPass, gpu_, waterFlow_.texture(),
+                           *frame, cam, skyRes.uniforms, waveUniforms, shadowUniforms, opts.elapsedSec);
+    }
     atmosphere_.drawPrecipitation(cmd, waterPass, *frame, cam, skyRes.uniforms, opts.elapsedSec, underwater_.eyeDepth);
     SDL_EndGPURenderPass(waterPass);
 
-    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec, hasWaterFaces);
 
     // Physical underwater optics pass (3D curved waterline, dive/emerge blur, caustics, god-rays, Beer-Lambert).
     if (underwater_.waterMode > 0 || underwater_.emergeBlur > 0.005f) {

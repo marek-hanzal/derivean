@@ -23,7 +23,12 @@ void updateOcularState(OcularState& state, const CameraMatrices& cam, const SkyL
 
     const float aspect = float(std::max(width, 1u)) / float(std::max(height, 1u));
     const float highSun = std::clamp((sunDir.y - 0.14f) / 0.24f, 0.0f, 1.0f);
-    const float onScreen = (sunUv.x > 0.02f && sunUv.x < 0.98f && sunUv.y > 0.02f && sunUv.y < 0.98f) ? 1.0f : 0.0f;
+    const auto edgeRamp = [](float u) {
+        const float d = std::min(u, 1.0f - u);
+        const float t = std::clamp(d / 0.06f, 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    const float onScreen = edgeRamp(sunUv.x) * edgeRamp(sunUv.y);
     const float glareDrive = underwater ? 0.0f : sky.glareStrength;
     // Smooth overcast suppression (thick overcast keeps eyelids open; broken/partly cloudy allows steady squint).
     const float ct = std::clamp((sunCloudTrans - 0.08f) / 0.34f, 0.0f, 1.0f);

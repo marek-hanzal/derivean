@@ -56,7 +56,7 @@ float evalFogTerrainShadow(float3 renderPos, float range) {
 }
 
 float evalFogCloudShadow(float3 renderPos, float3 lightDir, float fallbackTrans) {
-    if (lightDir.y <= 0.005 || uShadow.cloudPlace1.z <= 0.0) return fallbackTrans;
+    if (lightDir.y <= -0.016 || uShadow.cloudPlace1.z <= 0.0) return fallbackTrans;
     float invY = max(lightDir.y, 0.12);
     float4 p0 = uShadow.cloudPlace0;
     float2 foot0 = renderPos.xz - lightDir.xz * ((renderPos.y - p0.w) / invY);
@@ -236,8 +236,8 @@ float4 fsMain(FSIn i) : SV_Target0 {
         float3 stepLight = ambFogLight;
         float3 rp = uFog.eyeRenderAndRadius.xyz + dir * dMid;
         if (sunDirectActive) {
-            float sCloud = (sunDir.y > 0.005) ? evalFogCloudShadow(rp, sunDir, uShadow.cloudBeyond.x) : uShadow.cloudBeyond.x;
-            float sTerr = (sunDir.y > 0.005) ? evalFogTerrainShadow(rp, dMid) : 1.0;
+            float sCloud = evalFogCloudShadow(rp, sunDir, uShadow.cloudBeyond.x);
+            float sTerr = evalFogTerrainShadow(rp, dMid);
             stepLight += sunFogLight * (sCloud * sTerr);
         } else {
             float mCloud = uShadow.cloudBeyond.y;
