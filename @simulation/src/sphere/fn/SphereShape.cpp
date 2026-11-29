@@ -98,7 +98,7 @@ double evalBlockSignedDist(const CrustBlock& block, Vec3 u0) {
         if (lobe.isBasin) continue;
         const double d = exact::acos(std::clamp(dot(u0, lobe.center), -1.0, 1.0));
         // Exact smoothMax(sd, lobeSd, 0.050) == sd reject whenever lobeSd <= sd - 0.050:
-        // |fractalNoise3| <= 1.0 so |jag| <= 0.145 (0.155 with safety margin).
+        // 3D Perlin gradientNoise3 supremum is ~1.0364, so |jag| <= 0.145 * 1.0364 < 0.155.
         const double maxR = lobe.radius * std::sqrt(std::max(lobe.aspect, 1.0 / lobe.aspect));
         if (sd >= -3.0 && maxR + 0.155 - d <= sd - 0.050) continue;
         const Vec3 tang = u0 - lobe.center * dot(u0, lobe.center);

@@ -1,3 +1,4 @@
+// Cohesive voxel world mesh/water/debris projection and dirty chunk batching into Frame (~285 lines).
 #include "game/type/WorldProjection.hpp"
 
 #include <chrono>

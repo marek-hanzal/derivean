@@ -193,6 +193,7 @@ void TerrainRenderer::resetWorld(SDL_GPUDevice* device) {
     }
     voxelWater_.clear();
     farChunkLevel_.clear();
+    hasCachedTerrainRows_ = false;
 }
 
 void TerrainRenderer::destroy(SDL_GPUDevice* device) {
@@ -204,6 +205,7 @@ void TerrainRenderer::destroy(SDL_GPUDevice* device) {
     }
     voxelWater_.clear();
     farChunkLevel_.clear();
+    hasCachedTerrainRows_ = false;
     if (cubePipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, cubePipeline_); cubePipeline_ = nullptr; }
     if (shadowPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, shadowPipeline_); shadowPipeline_ = nullptr; }
     if (waterPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, waterPipeline_); waterPipeline_ = nullptr; }

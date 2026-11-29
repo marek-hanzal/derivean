@@ -55,8 +55,12 @@ struct AsyncWorldLoader {
     bool loading{false};
     std::thread worker;
 
-    ~AsyncWorldLoader() {
+    void join() {
         if (worker.joinable()) worker.join();
+    }
+
+    ~AsyncWorldLoader() {
+        join();
     }
 
     void launchLocked(uint64_t seed, double ageYears) {
@@ -206,6 +210,7 @@ int main(int argc, char** argv) {
     derivean::render::WorldRenderer renderer;
     if (!renderer.init(window)) {
         std::fprintf(stderr, "WorldRenderer init failed\n");
+        loader.join();
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
@@ -317,6 +322,7 @@ int main(int argc, char** argv) {
 
     if (!ui.init(renderer.device(), renderer.swapchainFormat(), uint32_t(pxW), uint32_t(pxH), pixelScale, std::move(uiCb))) {
         std::fprintf(stderr, "GameUi init failed\n");
+        loader.join();
         audio.destroy();
         renderer.destroy();
         SDL_DestroyWindow(window);
@@ -497,6 +503,7 @@ int main(int argc, char** argv) {
     }
 
     simThread.stop();
+    loader.join();
     audio.destroy();
     ui.destroy();
     renderer.destroy();

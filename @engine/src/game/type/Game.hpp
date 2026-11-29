@@ -1,3 +1,4 @@
+// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (~258 lines).
 #pragma once
 
 #include "game/type/Command.hpp"

@@ -178,6 +178,11 @@ void GameUi::destroy() {
     textCache_.clear();
     classCache_.clear();
     visCache_.clear();
+    activeCache_.clear();
+    lastScaleBarDp_ = -1.0;
+    lastLegendLens_ = -1;
+    hasHoverTerrain_ = false;
+    globeHoverHint_ = -1;
     pinPosCache_.fill({});
     renderer_.destroy();
 }

@@ -7,7 +7,7 @@
 
 namespace derivean::render {
 
-// Owns the 64x64x2 RGBA32F GPU coastal bathymetry, current velocity, estuarine plume, and vorticity array texture.
+// Owns the 64x64x4 RGBA32F GPU coastal bathymetry, marine/freshwater velocity, estuarine plume, and inland fetch array texture.
 class WaterFlowGpu {
 public:
     bool init(GpuContext& gpu);

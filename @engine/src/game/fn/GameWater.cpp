@@ -1,3 +1,4 @@
+// Cohesive local ocean/river water projection, async WaterFlow/WaveForcing bake, sea-ice & tsunami coupling (~296 lines).
 #include "game/fn/GameWater.hpp"
 
 #include "astronomy/fn/Place.hpp"
