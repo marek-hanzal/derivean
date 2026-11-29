@@ -41,6 +41,8 @@ public:
 
     [[nodiscard]] SDL_GPUTexture* hdrColor() const noexcept { return hdrColor_; }
     [[nodiscard]] SDL_GPUTexture* sceneDepth() const noexcept { return sceneDepth_; }
+    [[nodiscard]] SDL_GPUTexture* cloudColor() const noexcept { return cloudColor_; }
+    [[nodiscard]] SDL_GPUTexture* fogColor() const noexcept { return fogColor_; }
     [[nodiscard]] SDL_GPUTexture* shadowMap(int i) const noexcept { return shadowMaps_[i]; }
     [[nodiscard]] SDL_GPUSampler* linearClamp() const noexcept { return linearClamp_; }
     [[nodiscard]] SDL_GPUSampler* linearWrap() const noexcept { return linearWrap_; }
@@ -57,6 +59,8 @@ private:
 
     SDL_GPUTexture* hdrColor_{};
     SDL_GPUTexture* sceneDepth_{};
+    SDL_GPUTexture* cloudColor_{};
+    SDL_GPUTexture* fogColor_{};
     std::array<SDL_GPUTexture*, ShadowCascadeCount> shadowMaps_{};
 
     SDL_GPUSampler* linearClamp_{};

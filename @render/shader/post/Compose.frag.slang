@@ -3,14 +3,16 @@ import Common;
 struct ComposeUniforms {
     float4 sunScreen;      // xy = sun UV [0..1], z = cos(angle to camForward), w = glareStrength
     float4 ocularState;    // x = squint [0..1], y = maxBleach [0..1], z = exposure, w = aspect
-    float4 sunColorAndSize;// rgb = direct sun color, w = unused
-    float4 screenSize;     // xy = fullSize px, z = underwater [0..1], w = unused
+    float4 sunColorAndSize;// rgb = direct sun color, w = underwaterDepth m
+    float4 screenSize;     // xy = fullSize px, z = underwater [0..1], w = elapsedSec
     float4 bleach[6];      // xy = retinal UV, z = strength [0..1], w = age s
 };
 
 [[vk::binding(0, 3)]] ConstantBuffer<ComposeUniforms> uComp;
 [[vk::binding(0, 2)]] Sampler2D sceneHdr;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
+[[vk::binding(2, 2)]] Sampler2D cloudTex;
+[[vk::binding(3, 2)]] Sampler2D fogTex;
 
 struct FSIn {
     float2 uv : TEXCOORD0;
@@ -53,9 +55,13 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
             for (int k = 0; k < 5; ++k) {
                 float2 sUv = clamp(probeCenter + taps[k].xy * discStep, float2(0.001), float2(0.999));
                 float d = sceneDepth.SampleLevel(sUv, 0.0).r;
-                if (d <= 1e-6) openW += taps[k].z;
+                if (d <= 1e-6) {
+                    float cTrans = saturate(cloudTex.SampleLevel(sUv, 0.0).a);
+                    openW += taps[k].z * cTrans;
+                }
             }
-            float rawVis = openW * 0.25;
+            float fogTrans = saturate(fogTex.SampleLevel(probeCenter, 0.0).a);
+            float rawVis = (openW * 0.25) * fogTrans;
             if (rawVis > 0.001) {
                 float vis = smoothstep(0.0, 1.0, rawVis) * edgeFade;
                 sunVis = smoothstep(0.0, 1.0, rawVis);
@@ -98,7 +104,6 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
         }
     }
 
-    // Anatomical upper & lower squinting eyelids (smoothly open all the way when looking away).
     if (hasSquint) {
         float facingGate = probedSun ? smoothstep(0.84, 0.92, uComp.sunScreen.z) : 0.0;
         float lidSquint = uComp.ocularState.x * lerp(1.0, sunVis, facingGate);
@@ -115,7 +120,6 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
         }
     }
 
-    // 6-spot multi-dot retinal photobleaching afterimages with flight-of-colors decay.
     if (hasBleach) {
         float totalAtten = 1.0;
         float3 totalTint = float3(1.0);
@@ -148,10 +152,24 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
 [shader("fragment")]
 float4 fsMain(FSIn i) : SV_Target0 {
     float3 hdr = sceneHdr.SampleLevel(i.uv, 0.0).rgb;
+
+    // 1. Composite 3D volumetric clouds (premultiplied radiance + transmittance).
+    float4 cloud = cloudTex.SampleLevel(i.uv, 0.0);
+    hdr = hdr * cloud.a + cloud.rgb;
+
+    // 2. Composite heterogeneous wispy volumetric valley fog & rainbows.
+    float4 fog = fogTex.SampleLevel(i.uv, 0.0);
+    hdr = hdr * fog.a + fog.rgb;
+
+    // 3. Underwater Beer-Lambert depth absorption + subtle caustic sun-shaft shimmer.
     if (uComp.screenSize.z > 0.5) {
-        // Subtle blue-green underwater tint when eyes are submerged.
-        hdr = hdr * float3(0.42, 0.76, 0.88) + float3(0.004, 0.018, 0.028);
+        float depthM = max(uComp.sunColorAndSize.w, 0.0);
+        float3 absorb = exp(-float3(0.36, 0.055, 0.018) * (1.2 + depthM * 0.65));
+        float shaft = 0.5 + 0.5 * sin(i.uv.x * 28.0 + uComp.screenSize.w * 1.4 + sin(i.uv.y * 8.0));
+        float3 scatter = float3(0.006, 0.032, 0.048) * (0.75 + 0.35 * shaft * (1.0 - i.uv.y));
+        hdr = hdr * absorb + scatter * (1.0 - absorb * 0.5);
     }
+
     hdr = evalSolarGlare(hdr, i.uv);
     float3 mapped = agxToneMap(hdr, uComp.ocularState.z);
     return float4(linearToSrgb(mapped), 1.0);

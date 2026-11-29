@@ -33,8 +33,8 @@ public:
 
     // Renders 4 orthographic sun shadow cascades into `gpu.shadowMap(0..3)`.
     void drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
-                     const CameraMatrices& cam, const SkyUniforms& sky,
-                     ShadowFragUniforms& outShadowUniforms);
+                     const derivean::Frame& frame, const CameraMatrices& cam,
+                     const SkyUniforms& sky, ShadowFragUniforms& outShadowUniforms);
 
     // Draws opaque voxel & far-cube terrain into the active HDR+Depth render pass.
     void drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,

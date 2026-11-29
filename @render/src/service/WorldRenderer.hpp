@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atmosphere/service/AtmospherePass.hpp"
 #include "camera/type/Camera.hpp"
 #include "cubes/service/TerrainRenderer.hpp"
 #include "game/type/Frame.hpp"
@@ -55,6 +56,7 @@ private:
     GpuContext gpu_;
     SkyRenderer sky_;
     TerrainRenderer terrain_;
+    AtmospherePass atmosphere_;
     ComposePass compose_;
 
     std::array<double, 3> renderOrigin_{0.0, 0.0, 0.0};

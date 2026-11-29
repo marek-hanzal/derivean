@@ -6,6 +6,7 @@
 #include <stb_image.h>
 #include <webp/decode.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -69,11 +70,13 @@ void GpuContext::releaseTargets() {
     if (!device_) return;
     if (hdrColor_) { SDL_ReleaseGPUTexture(device_, hdrColor_); hdrColor_ = nullptr; }
     if (sceneDepth_) { SDL_ReleaseGPUTexture(device_, sceneDepth_); sceneDepth_ = nullptr; }
+    if (cloudColor_) { SDL_ReleaseGPUTexture(device_, cloudColor_); cloudColor_ = nullptr; }
+    if (fogColor_) { SDL_ReleaseGPUTexture(device_, fogColor_); fogColor_ = nullptr; }
 }
 
 void GpuContext::ensureTargets(uint32_t width, uint32_t height) {
     if (!device_ || width == 0 || height == 0) return;
-    if (width == width_ && height == height_ && hdrColor_ && sceneDepth_) return;
+    if (width == width_ && height == height_ && hdrColor_ && sceneDepth_ && cloudColor_ && fogColor_) return;
 
     releaseTargets();
     width_ = width;
@@ -89,6 +92,12 @@ void GpuContext::ensureTargets(uint32_t width, uint32_t height) {
     cinfo.num_levels = 1;
     cinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
     hdrColor_ = SDL_CreateGPUTexture(device_, &cinfo);
+
+    SDL_GPUTextureCreateInfo halfInfo = cinfo;
+    halfInfo.width = std::max(width / 2u, 1u);
+    halfInfo.height = std::max(height / 2u, 1u);
+    cloudColor_ = SDL_CreateGPUTexture(device_, &halfInfo);
+    fogColor_ = SDL_CreateGPUTexture(device_, &halfInfo);
 
     SDL_GPUTextureCreateInfo dinfo{};
     dinfo.type = SDL_GPU_TEXTURETYPE_2D;

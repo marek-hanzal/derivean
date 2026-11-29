@@ -128,8 +128,8 @@ bool TerrainRenderer::init(GpuContext& gpu) {
     }
 
     // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write OFF).
-    SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
-    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 2});
+    SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 2});
+    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 3});
     if (!wVs || !wFs) return false;
 
     SDL_GPUColorTargetDescription waterTarget{};
@@ -264,68 +264,113 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
 
 void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraMatrices& cam,
                                      std::array<LevelRowGpu, MaxCubeLevels>& outRows) const {
-    const auto toRender = [&](const derivean::Position& p) {
-        return glm::vec3(float(p[0] - cam.renderOrigin[0]),
-                         float(p[1] - cam.renderOrigin[1]),
-                         float(p[2] - cam.renderOrigin[2]));
+    constexpr double kHuge = 1e9;
+    struct Box2 {
+        double minX{kHuge}, maxX{-kHuge}, minZ{kHuge}, maxZ{-kHuge};
+        bool valid() const { return minX < maxX && minZ < maxZ; }
+    };
+    const auto holds = [](const Box2& outer, const Box2& inner) {
+        return outer.minX <= inner.minX && outer.minZ <= inner.minZ &&
+               outer.maxX >= inner.maxX && outer.maxZ >= inner.maxZ;
+    };
+    const auto snapped = [](const Box2& b, double step) -> Box2 {
+        const double x0 = std::ceil(b.minX / step) * step;
+        const double z0 = std::ceil(b.minZ / step) * step;
+        const double x1 = std::floor(b.maxX / step) * step;
+        const double z1 = std::floor(b.maxZ / step) * step;
+        return (x0 < x1 && z0 < z1) ? Box2{x0, x1, z0, z1} : Box2{};
+    };
+    const auto shared = [](const Box2& a, const Box2& b) -> Box2 {
+        Box2 r{std::max(a.minX, b.minX), std::min(a.maxX, b.maxX),
+               std::max(a.minZ, b.minZ), std::min(a.maxZ, b.maxZ)};
+        return r.valid() ? r : Box2{};
     };
 
-    const glm::vec3 hugeMin(-1e9f);
-    const glm::vec3 hugeMax(1e9f);
-    const glm::vec3 emptyMin(1e9f);
-    const glm::vec3 emptyMax(-1e9f);
-
+    // Default every level to Nowhere (+1e9..-1e9) so unsettled levels never bleed through near terrain!
     for (uint32_t i = 0; i < MaxCubeLevels; ++i) {
         const float edge = float(terrainBatches_[i].edge());
         const float yEdge = float(terrainBatches_[i].yEdge());
-        outRows[i].ownMinAndEdge = glm::vec4(hugeMin, edge);
-        outRows[i].ownMaxAndPad = glm::vec4(hugeMax, 0.0f);
-        outRows[i].innerMinAndZero = glm::vec4(emptyMin, 0.0f);
-        outRows[i].innerMaxAndYEdge = glm::vec4(emptyMax, yEdge);
+        outRows[i].ownMinAndEdge = glm::vec4(float(kHuge), float(kHuge), float(kHuge), edge);
+        outRows[i].ownMaxAndPad = glm::vec4(float(-kHuge), float(-kHuge), float(-kHuge), 0.0f);
+        outRows[i].innerMinAndZero = glm::vec4(float(kHuge), float(kHuge), float(kHuge), 0.0f);
+        outRows[i].innerMaxAndYEdge = glm::vec4(float(-kHuge), float(-kHuge), float(-kHuge), yEdge);
     }
 
-    // Level 0 voxel box.
-    glm::vec3 prevMin = emptyMin;
-    glm::vec3 prevMax = emptyMax;
+    struct DrawnLevel {
+        int level{};
+        double edge{};
+        Box2 own{};
+    };
+    std::vector<DrawnLevel> drawn;
+    drawn.reserve(MaxCubeLevels);
+
     if (frame.voxelBox) {
-        prevMin = toRender(frame.voxelBox->min);
-        prevMax = toRender(frame.voxelBox->max);
-        outRows[0].ownMinAndEdge = glm::vec4(prevMin, derivean::VoxelSize);
-        outRows[0].ownMaxAndPad = glm::vec4(prevMax, 0.0f);
+        Box2 b{frame.voxelBox->min[0], frame.voxelBox->max[0], frame.voxelBox->min[2], frame.voxelBox->max[2]};
+        if (b.valid()) drawn.push_back({0, derivean::VoxelSize, b});
+    }
+    for (const auto& lv : frame.cubeLevels) {
+        if (lv.level < 1 || lv.level >= int(MaxCubeLevels) || !lv.box) continue;
+        Box2 b{lv.box->min[0], lv.box->max[0], lv.box->min[2], lv.box->max[2]};
+        if (!b.valid()) continue;
+        if (drawn.empty() || holds(b, drawn.back().own)) {
+            drawn.push_back({lv.level, terrainBatches_[lv.level].edge(), b});
+        }
     }
 
-    // Far-cube level boxes (each level clips out the active finer level's box).
-    for (const auto& lv : frame.cubeLevels) {
-        if (lv.level < 1 || lv.level >= int(MaxCubeLevels)) continue;
-        auto& row = outRows[lv.level];
-        row.innerMinAndZero = glm::vec4(prevMin, 0.0f);
-        row.innerMaxAndYEdge.x = prevMax.x;
-        row.innerMaxAndYEdge.y = prevMax.y;
-        row.innerMaxAndYEdge.z = prevMax.z;
-        if (lv.box) {
-            const glm::vec3 bMin = toRender(lv.box->min);
-            const glm::vec3 bMax = toRender(lv.box->max);
-            row.ownMinAndEdge.x = bMin.x;
-            row.ownMinAndEdge.y = bMin.y;
-            row.ownMinAndEdge.z = bMin.z;
-            row.ownMaxAndPad.x = bMax.x;
-            row.ownMaxAndPad.y = bMax.y;
-            row.ownMaxAndPad.z = bMax.z;
-            row.ownMaxAndPad.w = float(terrainBatches_[lv.level].edge()) * 0.5f;
-            prevMin = bMin;
-            prevMax = bMax;
+    // Snap each level's outer square onto the next coarser level's cube lattice and nest strictly inward.
+    for (size_t i = 0; i + 1 < drawn.size(); ++i) {
+        drawn[i].own = snapped(drawn[i].own, drawn[i + 1].edge);
+    }
+    for (int i = int(drawn.size()) - 2; i >= 0; --i) {
+        drawn[i].own = shared(drawn[i].own, drawn[i + 1].own);
+    }
+
+    const auto toRowMin = [&](const Box2& b) {
+        return glm::vec3(float(b.minX - cam.renderOrigin[0]), float(-kHuge), float(b.minZ - cam.renderOrigin[2]));
+    };
+    const auto toRowMax = [&](const Box2& b) {
+        return glm::vec3(float(b.maxX - cam.renderOrigin[0]), float(kHuge), float(b.maxZ - cam.renderOrigin[2]));
+    };
+
+    Box2 prev{};
+    for (const auto& d : drawn) {
+        if (!d.own.valid()) continue;
+        auto& row = outRows[d.level];
+        const glm::vec3 oMin = toRowMin(d.own);
+        const glm::vec3 oMax = toRowMax(d.own);
+        row.ownMinAndEdge.x = oMin.x;
+        row.ownMinAndEdge.y = oMin.y;
+        row.ownMinAndEdge.z = oMin.z;
+        row.ownMaxAndPad.x = oMax.x;
+        row.ownMaxAndPad.y = oMax.y;
+        row.ownMaxAndPad.z = oMax.z;
+        row.ownMaxAndPad.w = 0.0f;
+
+        if (prev.valid()) {
+            const glm::vec3 iMin = toRowMin(prev);
+            const glm::vec3 iMax = toRowMax(prev);
+            row.innerMinAndZero.x = iMin.x;
+            row.innerMinAndZero.y = iMin.y;
+            row.innerMinAndZero.z = iMin.z;
+            row.innerMaxAndYEdge.x = iMax.x;
+            row.innerMaxAndYEdge.y = iMax.y;
+            row.innerMaxAndYEdge.z = iMax.z;
         }
+        prev = d.own;
     }
 }
 
 void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
-                                  const CameraMatrices& cam, const SkyUniforms& sky,
-                                  ShadowFragUniforms& outShadow) {
+                                  const derivean::Frame& frame, const CameraMatrices& cam,
+                                  const SkyUniforms& sky, ShadowFragUniforms& outShadow) {
     const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
     const bool sunAbove = sunDir.y > 0.015f && sky.sunDirAndEclipse.w < 0.98f;
     outShadow.cascadeSplits = glm::vec4(48.0f, 220.0f, 1200.0f, 6500.0f);
-    outShadow.shadowParams = glm::vec4(1.0f / float(ShadowCascadeSizes[0]), 0.0018f, sunAbove ? 1.0f : 0.0f, 0.0f);
+    outShadow.shadowParams = glm::vec4(1.0f / float(ShadowCascadeSizes[0]), 0.0022f, sunAbove ? 1.0f : 0.0f, 0.0f);
     if (!sunAbove) return;
+
+    std::array<LevelRowGpu, MaxCubeLevels> rows{};
+    buildLevelRows(frame, cam, rows);
 
     constexpr std::array<float, 4> kHalfExtents = {56.0f, 240.0f, 1250.0f, 6800.0f};
     constexpr std::array<int, 4> kMinLevel = {0, 1, 3, 6};
@@ -356,6 +401,7 @@ void TerrainRenderer::drawShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& g
             sv.lightViewProj = outShadow.lightViewProj[c];
             sv.anchorAndScale = glm::vec4(anchorRender, float(batch.edge()));
             sv.extra = glm::vec4(float(batch.yEdge()), sky.skyGlowAndRadius.w, cam.eyeRender.x, cam.eyeRender.z);
+            sv.row = rows[lvl];
 
             SDL_PushGPUVertexUniformData(cmd, 0, &sv, sizeof(sv));
             SDL_GPUBuffer* buf = batch.buffer();
@@ -432,8 +478,23 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         -1.0f);
     buildLevelRows(frame, cam, cu.levels);
 
+    WaveUniforms wu{};
+    wu.meta = glm::vec4(float(frame.waves.time), float(frame.waves.tideHeight),
+                        float(frame.waves.windSpeed), float(frame.waves.significantHeight));
+    wu.absorption = glm::vec4(float(frame.waves.absorption[0]), float(frame.waves.absorption[1]),
+                              float(frame.waves.absorption[2]), float(frame.waves.rainIntensity));
+    wu.scatter = glm::vec4(float(frame.waves.scatter[0]), float(frame.waves.scatter[1]),
+                           float(frame.waves.scatter[2]), 0.0f);
+    for (size_t k = 0; k < std::min<size_t>(frame.waves.components.size(), wu.comps.size()); ++k) {
+        const auto& c = frame.waves.components[k];
+        wu.comps[k].dirAmpLen = glm::vec4(float(c.dirX), float(c.dirZ), float(c.amplitude), float(c.wavelength));
+        wu.comps[k].spdSteepPh = glm::vec4(float(c.speed), float(c.steepness), float(c.phase), 0.0f);
+    }
+
     SDL_BindGPUGraphicsPipeline(pass, waterPipeline_);
+    SDL_PushGPUVertexUniformData(cmd, 1, &wu, sizeof(wu));
     SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
+    SDL_PushGPUFragmentUniformData(cmd, 2, &wu, sizeof(wu));
 
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
         const auto& batch = waterBatches_[lvl];

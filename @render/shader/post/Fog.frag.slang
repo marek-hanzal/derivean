@@ -1,0 +1,118 @@
+import Common;
+import Atmosphere;
+
+struct FogFragUniforms {
+    float4 eyeWorldAndTime; // xyz = world eye (m), w = elapsed time s
+    float4 fogParams;       // x = density (1/m), y = heightScale (m), z = baseHeight (m), w = nearPlane
+    float4 weatherParams;   // x = rain [0..1], y = humidity [0..1], z = windX, w = windZ
+};
+
+[[vk::binding(0, 3)]] ConstantBuffer<FogFragUniforms> uFog;
+[[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky;
+[[vk::binding(0, 2)]] Sampler2D sceneDepthTex;
+
+struct FSIn {
+    float2 uv  : TEXCOORD0;
+    float3 ray : TEXCOORD1;
+};
+
+float hash3(float3 p) {
+    p = frac(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return frac((p.x + p.y) * p.z);
+}
+
+float vnoise(float3 p) {
+    float3 i = floor(p);
+    float3 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lerp(hash3(i), hash3(i + float3(1, 0, 0)), f.x);
+    float b = lerp(hash3(i + float3(0, 1, 0)), hash3(i + float3(1, 1, 0)), f.x);
+    float c = lerp(hash3(i + float3(0, 0, 1)), hash3(i + float3(1, 0, 1)), f.x);
+    float d = lerp(hash3(i + float3(0, 1, 1)), hash3(i + float3(1, 1, 1)), f.x);
+    return lerp(lerp(a, b, f.y), lerp(c, d, f.y), f.z);
+}
+
+// Physical 42° primary & 51° secondary rainbow arc when rain + sunlit anti-solar direction coincide.
+float3 evalRainbow(float3 dir, float3 sunDir, float rain, float sunLit) {
+    if (rain < 0.08 || sunLit < 0.05 || sunDir.y <= 0.01) return float3(0.0);
+    float antiCos = dot(dir, -sunDir);
+    float deg = acos(clamp(antiCos, -1.0, 1.0)) * (180.0 / PI);
+    float pR = exp(-pow((deg - 42.3) / 0.85, 2.0));
+    float pG = exp(-pow((deg - 41.4) / 0.85, 2.0));
+    float pB = exp(-pow((deg - 40.5) / 0.85, 2.0));
+    float sR = exp(-pow((deg - 50.6) / 1.15, 2.0)) * 0.32;
+    float sG = exp(-pow((deg - 51.7) / 1.15, 2.0)) * 0.32;
+    float sB = exp(-pow((deg - 52.8) / 1.15, 2.0)) * 0.32;
+    float3 bow = float3(pR + sR, pG + sG, pB + sB);
+    return bow * (smoothstep(0.08, 0.45, rain) * sunLit * 0.16 * smoothstep(-0.05, 0.06, dir.y));
+}
+
+[shader("fragment")]
+float4 fsMain(FSIn i) : SV_Target0 {
+    if (uSky.sunDiscAndPlain.w > 0.5) return float4(0.0, 0.0, 0.0, 1.0);
+
+    float3 dir = normalize(i.ray);
+    float rawDepth = sceneDepthTex.SampleLevel(i.uv, 0.0).r;
+    float maxDist = (rawDepth > 1e-6) ? (uFog.fogParams.w / rawDepth) : 4200.0;
+    maxDist = min(maxDist, 4200.0);
+
+    float3 sunDir = uSky.sunDirAndEclipse.xyz;
+    float sunLum = dot(uSky.sunLightAndExp.rgb, float3(0.2126, 0.7152, 0.0722));
+    float3 rainbow = evalRainbow(dir, sunDir, uFog.weatherParams.x, saturate(sunLum * 0.5));
+
+    float baseDens = uFog.fogParams.x;
+    if (baseDens <= 1e-6) {
+        return float4(rainbow, 1.0);
+    }
+
+    float hScale = max(uFog.fogParams.y, 18.0);
+    float baseH = uFog.fogParams.z;
+    float tTime = uFog.eyeWorldAndTime.w;
+    float2 wind = uFog.weatherParams.zw * (tTime * 0.35);
+
+    // Directional Mie forward scatter + twilight crimson + Aurora mist glow.
+    float cosSun = dot(dir, sunDir);
+    float g = 0.62;
+    float mie = ((1.0 - g * g) / pow(max(0.06, 1.0 + g * g - 2.0 * g * cosSun), 1.5)) * 0.18;
+    float sunDeg = asin(clamp(sunDir.y, -1.0, 1.0)) * (180.0 / PI);
+    float twi = smoothstep(6.0, -1.0, sunDeg) * smoothstep(-8.0, -1.5, sunDeg);
+    float3 fogLight = uSky.skyAmbientAndSea.rgb * 0.36
+                    + uSky.sunLightAndExp.rgb * (0.28 + mie * 0.85)
+                    + float3(0.42, 0.11, 0.08) * (twi * 0.32)
+                    + float3(0.03, 0.24, 0.12) * (uSky.auroraParams.w * 0.35 * smoothstep(0.02, -0.08, sunDir.y));
+
+    float jitter = frac(sin(dot(i.uv * float2(931.1, 617.9), float2(12.9898, 78.233))) * 43758.5453);
+    const int STEPS = 14;
+    float trans = 1.0;
+    float3 inscatter = float3(0.0);
+
+    for (int s = 0; s < STEPS; ++s) {
+        if (trans < 0.04) break;
+        float u0 = float(s) / float(STEPS);
+        float u1 = float(s + 1) / float(STEPS);
+        // Quadratic distance distribution concentrates samples near foreground valleys while reaching 4.2 km.
+        float d0 = u0 * u0 * maxDist;
+        float d1 = u1 * u1 * maxDist;
+        float dt = d1 - d0;
+        float d = d0 + dt * jitter;
+        float3 wp = uFog.eyeWorldAndTime.xyz + dir * d;
+
+        float hAbove = max(0.0, wp.y - baseH);
+        float hFactor = exp(-hAbove / hScale);
+        if (hFactor < 0.02) continue;
+
+        // 2-octave heterogeneous wispy mist patches drifting gently with local wind.
+        float3 np = float3((wp.x - wind.x) * 0.0045, wp.y * 0.018, (wp.z - wind.y) * 0.0045);
+        float n1 = vnoise(np);
+        float n2 = vnoise(np * 2.35 + float3(11.3, 4.7, 19.1));
+        float wisp = smoothstep(0.24, 0.82, n1 * 0.65 + n2 * 0.35);
+
+        float ext = baseDens * hFactor * (0.35 + 1.15 * wisp) * dt;
+        float stepT = exp(-ext);
+        inscatter += trans * fogLight * (1.0 - stepT);
+        trans *= stepT;
+    }
+
+    return float4(inscatter + rainbow * trans, saturate(trans));
+}

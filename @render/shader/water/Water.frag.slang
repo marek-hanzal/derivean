@@ -2,13 +2,27 @@ import Common;
 import Atmosphere;
 import CubeFace;
 
+struct WaveCompGpu {
+    float4 dirAmpLen;
+    float4 spdSteepPh;
+};
+
+struct WaveUniforms {
+    float4 meta;       // x = time s, y = tideHeight m, z = windSpeed m/s, w = significantHeight m
+    float4 absorption; // rgb = Beer-Lambert k(R,G,B), w = rainIntensity
+    float4 scatter;    // rgb = backscatter albedo, w = unused
+    WaveCompGpu comps[6];
+};
+
 [[vk::binding(0, 3)]] ConstantBuffer<CubeUniforms> uCube;
 [[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky;
+[[vk::binding(2, 3)]] ConstantBuffer<WaveUniforms> uWave;
 
 struct FSIn {
     float3 worldPos : TEXCOORD0;
     float3 normal   : TEXCOORD1;
-    nointerpolation uint2 faceZW : TEXCOORD2;
+    float  foam     : TEXCOORD2;
+    nointerpolation uint2 faceZW : TEXCOORD3;
 };
 
 [shader("fragment")]
@@ -30,13 +44,14 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float range = max(length(fromEye), 1e-4);
     float3 V = -fromEye / range;
 
-    // Gentle multi-frequency capillary wave perturbation for lively natural reflections.
-    float t = uSky.skySideAndTime.w;
+    // Multi-frequency capillary ripples + wind-driven chop layered on top of analytic Gerstner wave normals.
+    float t = uWave.meta.x;
+    float windBoost = 0.6 + min(uWave.meta.z, 22.0) * 0.08;
     float2 p = i.worldPos.xz + uCube.grainAnchor.xz;
-    float w1 = sin(p.x * 0.65 + p.y * 0.35 + t * 1.65) * 0.025;
-    float w2 = cos(p.x * 0.38 - p.y * 0.82 + t * 1.25) * 0.022;
-    float w3 = sin(p.x * 1.75 + p.y * 1.45 - t * 2.40) * 0.010;
-    float rippleAtten = 1.0 - smoothstep(120.0, 1400.0, range);
+    float w1 = sin(p.x * 0.72 + p.y * 0.41 + t * 1.95) * 0.024 * windBoost;
+    float w2 = cos(p.x * 0.43 - p.y * 0.89 + t * 1.48) * 0.021 * windBoost;
+    float w3 = sin(p.x * 2.10 + p.y * 1.65 - t * 2.80) * 0.011 * windBoost;
+    float rippleAtten = 1.0 - smoothstep(120.0, 1600.0, range);
     float3 N = normalize(i.normal + float3(w1 + w3, 0.0, w2 - w3) * rippleAtten);
 
     float ndv = saturate(dot(N, V));
@@ -46,22 +61,28 @@ float4 fsMain(FSIn i) : SV_Target0 {
     R.y = max(R.y, 0.01);
     float3 skyRefl = evalSkyRadiance(uSky, normalize(R));
 
-    // Deep ocean/lake absorption tint illuminated by sky hemisphere & Sun.
-    float3 deepScatter = float3(0.018, 0.068, 0.115) * (uSky.skyAmbientAndSea.rgb * 0.65 + uSky.sunLightAndExp.rgb * max(uSky.sunDirAndEclipse.y, 0.0) * 0.35);
+    // Pope & Fry water chemistry backscatter & absorption tint illuminated by hemisphere + Sun.
+    float3 waterTint = uWave.scatter.rgb * 4.5 + exp(-uWave.absorption.rgb * 8.0) * float3(0.014, 0.052, 0.088);
+    float3 deepScatter = waterTint * (uSky.skyAmbientAndSea.rgb * 0.65 + uSky.sunLightAndExp.rgb * max(uSky.sunDirAndEclipse.y, 0.0) * 0.35);
 
-    // Crisp GGX-like solar & lunar specular glint on wavelets.
+    // Crisp solar & lunar specular glint on wavelets.
     float3 H = normalize(V + uSky.sunDirAndEclipse.xyz);
     float ndh = saturate(dot(N, H));
-    float specSun = pow(ndh, 320.0) * 1.8 + pow(ndh, 36.0) * 0.08;
+    float specSun = pow(ndh, 320.0) * 1.9 + pow(ndh, 36.0) * 0.09;
     float3 sunGlint = uSky.sunLightAndExp.rgb * (specSun * smoothstep(-0.02, 0.08, uSky.sunDirAndEclipse.y));
 
     float3 Hm = normalize(V + uSky.moonDirAndIllum.xyz);
-    float specMoon = pow(saturate(dot(N, Hm)), 180.0) * 0.14 * uSky.moonDirAndIllum.w * smoothstep(0.0, 0.15, uSky.moonDirAndIllum.y);
+    float specMoon = pow(saturate(dot(N, Hm)), 180.0) * 0.16 * uSky.moonDirAndIllum.w * smoothstep(0.0, 0.15, uSky.moonDirAndIllum.y);
     float3 moonGlint = float3(0.55, 0.68, 0.88) * specMoon;
 
+    // Whitecap crest foam in windy seas.
+    float foamMask = saturate(i.foam * (0.4 + 0.6 * groundHash(floor(float3(p.x * 2.5, 0.0, p.y * 2.5)))));
+    float3 foamCol = (uSky.skyAmbientAndSea.rgb + uSky.sunLightAndExp.rgb * max(uSky.sunDirAndEclipse.y, 0.0)) * 0.28;
+
     float3 col = lerp(deepScatter, skyRefl, fresnel) + sunGlint + moonGlint;
+    col = lerp(col, foamCol, foamMask * 0.72);
     col = airFade(uSky, col, -V, range);
 
-    float alpha = clamp(0.76 + fresnel * 0.23, 0.76, 0.99);
+    float alpha = clamp(0.76 + fresnel * 0.23 + foamMask * 0.15, 0.76, 0.99);
     return float4(col, alpha);
 }

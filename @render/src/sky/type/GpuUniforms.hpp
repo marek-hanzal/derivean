@@ -75,6 +75,7 @@ struct alignas(16) ShadowVertUniforms {
     glm::mat4 lightViewProj{1.0f};
     glm::vec4 anchorAndScale{};
     glm::vec4 extra{};
+    LevelRowGpu row{};
 };
 
 struct alignas(16) ShadowFragUniforms {
@@ -85,6 +86,18 @@ struct alignas(16) ShadowFragUniforms {
 
 struct alignas(16) PaletteUniforms {
     std::array<glm::vec4, 64> colors{};
+};
+
+struct alignas(16) WaveCompGpu {
+    glm::vec4 dirAmpLen{};
+    glm::vec4 spdSteepPh{};
+};
+
+struct alignas(16) WaveUniforms {
+    glm::vec4 meta{};
+    glm::vec4 absorption{0.36f, 0.055f, 0.018f, 0.0f};
+    glm::vec4 scatter{0.0016f, 0.014f, 0.032f, 0.0f};
+    std::array<WaveCompGpu, 6> comps{};
 };
 
 struct alignas(16) ComposeUniforms {
