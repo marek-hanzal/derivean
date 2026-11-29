@@ -38,6 +38,25 @@
         <div id="perf-body">Initializing...</div>
     </div>
 
+    <div id="globe-pins" class="hidden">
+        <div id="globe-pin-0" class="globe-pin hidden"></div>
+        <div id="globe-pin-1" class="globe-pin hidden"></div>
+        <div id="globe-pin-2" class="globe-pin hidden"></div>
+        <div id="globe-pin-3" class="globe-pin hidden"></div>
+        <div id="globe-pin-4" class="globe-pin hidden"></div>
+        <div id="globe-pin-5" class="globe-pin hidden"></div>
+        <div id="globe-pin-6" class="globe-pin hidden"></div>
+        <div id="globe-pin-7" class="globe-pin hidden"></div>
+        <div id="globe-pin-8" class="globe-pin hidden"></div>
+        <div id="globe-pin-9" class="globe-pin hidden"></div>
+        <div id="globe-pin-10" class="globe-pin hidden"></div>
+        <div id="globe-pin-11" class="globe-pin hidden"></div>
+        <div id="globe-pin-12" class="globe-pin hidden"></div>
+        <div id="globe-pin-13" class="globe-pin hidden"></div>
+        <div id="globe-pin-14" class="globe-pin hidden"></div>
+        <div id="globe-pin-15" class="globe-pin hidden"></div>
+    </div>
+
     <div id="globe-scale" class="hidden">
         <div class="globe-scale-wrap">
             <div id="globe-scale-bar">
@@ -78,12 +97,66 @@
                 <button id="btn-lens-6" class="chip">7 Weather / Radar</button>
             </div>
             <div id="globe-lens-hint" class="label">Biomes, snowline &amp; ocean bathymetry</div>
+            <div class="globe-legend-wrap">
+                <div id="globe-legend-bar">
+                    <div id="globe-leg-0" class="globe-leg-seg"></div>
+                    <div id="globe-leg-1" class="globe-leg-seg"></div>
+                    <div id="globe-leg-2" class="globe-leg-seg"></div>
+                    <div id="globe-leg-3" class="globe-leg-seg"></div>
+                    <div id="globe-leg-4" class="globe-leg-seg"></div>
+                    <div id="globe-leg-5" class="globe-leg-seg"></div>
+                </div>
+                <div class="globe-legend-ticks mono">
+                    <span id="globe-leg-t0">Ocean</span>
+                    <span id="globe-leg-t1">Coast</span>
+                    <span id="globe-leg-t2">Peaks</span>
+                </div>
+            </div>
             <div class="globe-toggle-row">
                 <button id="btn-globe-plates" class="chip">T Plates</button>
+                <button id="btn-globe-pins" class="chip active">W Pins</button>
                 <button id="btn-globe-scale" class="chip active">R Scale</button>
                 <button id="btn-globe-grid" class="chip active">G Grid</button>
                 <button id="btn-globe-unlit" class="chip">F Unlit</button>
                 <button id="btn-globe-centre" class="chip">C Centre</button>
+            </div>
+        </div>
+
+        <div id="globe-weather-card" class="globe-card">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">WEATHER OVERVIEW</span>
+                <div class="wx-filter-row">
+                    <button id="btn-wx-all" class="wx-tab active">All</button>
+                    <button id="btn-wx-severe" class="wx-tab">Severe</button>
+                    <button id="btn-wx-precip" class="wx-tab">Precip</button>
+                </div>
+            </div>
+            <div id="globe-wx-summary" class="wx-summary mono">Scanning global atmosphere...</div>
+            <div id="globe-wx-list" class="wx-list">
+                <div id="globe-wx-row-0" class="wx-row hidden">
+                    <button id="globe-wx-focus-0" class="wx-focus"><span id="globe-wx-badge-0" class="wx-badge">HURR</span><span id="globe-wx-text-0" class="wx-text mono"></span></button>
+                    <button id="globe-wx-go-0" class="wx-go">Go</button>
+                </div>
+                <div id="globe-wx-row-1" class="wx-row hidden">
+                    <button id="globe-wx-focus-1" class="wx-focus"><span id="globe-wx-badge-1" class="wx-badge">TORN</span><span id="globe-wx-text-1" class="wx-text mono"></span></button>
+                    <button id="globe-wx-go-1" class="wx-go">Go</button>
+                </div>
+                <div id="globe-wx-row-2" class="wx-row hidden">
+                    <button id="globe-wx-focus-2" class="wx-focus"><span id="globe-wx-badge-2" class="wx-badge">SUPR</span><span id="globe-wx-text-2" class="wx-text mono"></span></button>
+                    <button id="globe-wx-go-2" class="wx-go">Go</button>
+                </div>
+                <div id="globe-wx-row-3" class="wx-row hidden">
+                    <button id="globe-wx-focus-3" class="wx-focus"><span id="globe-wx-badge-3" class="wx-badge">TSTR</span><span id="globe-wx-text-3" class="wx-text mono"></span></button>
+                    <button id="globe-wx-go-3" class="wx-go">Go</button>
+                </div>
+                <div id="globe-wx-row-4" class="wx-row hidden">
+                    <button id="globe-wx-focus-4" class="wx-focus"><span id="globe-wx-badge-4" class="wx-badge">CYCL</span><span id="globe-wx-text-4" class="wx-text mono"></span></button>
+                    <button id="globe-wx-go-4" class="wx-go">Go</button>
+                </div>
+                <div id="globe-wx-row-5" class="wx-row hidden">
+                    <button id="globe-wx-focus-5" class="wx-focus"><span id="globe-wx-badge-5" class="wx-badge">RAIN</span><span id="globe-wx-text-5" class="wx-text mono"></span></button>
+                    <button id="globe-wx-go-5" class="wx-go">Go</button>
+                </div>
             </div>
         </div>
     </div>

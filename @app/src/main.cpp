@@ -1,4 +1,4 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~301 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~353 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "service/AudioEngine.hpp"
@@ -187,10 +187,22 @@ int main(int argc, char** argv) {
     uiCb.onQuit = [&] { input.quitRequested = true; };
     uiCb.onSetGlobeLens = [&](int lens) { input.globeView.lens = std::clamp(lens, 0, 6); };
     uiCb.onToggleGlobePlates = [&] { input.globeView.showPlates = !input.globeView.showPlates; };
+    uiCb.onToggleGlobePins = [&] { input.globeView.showWeatherPins = !input.globeView.showWeatherPins; };
     uiCb.onToggleGlobeScale = [&] { input.globeView.showScale = !input.globeView.showScale; };
     uiCb.onToggleGlobeGrid = [&] { input.globeView.showGrid = !input.globeView.showGrid; };
     uiCb.onToggleGlobeUnlit = [&] { input.globeView.unlit = !input.globeView.unlit; };
     uiCb.onGlobeCentre = [&] { input.globeCentreRequested = true; };
+    uiCb.onFocusGlobeTarget = [&](derivean::sim::Vec3 dir) {
+        input.globeView.yaw = float(std::atan2(dir.y, dir.x));
+        input.globeView.pitch = std::clamp(float(std::asin(std::clamp(dir.z, -1.0, 1.0))), -1.48f, 1.48f);
+        input.globeView.distance = std::min(input.globeView.distance, 1.85f);
+    };
+    uiCb.onTeleportGlobeTarget = [&](derivean::sim::Vec3 dir) {
+        input.queuedTeleportSphere = dir;
+        input.globeOpen = false;
+        input.globeDragging = false;
+        SDL_SetWindowRelativeMouseMode(window, true);
+    };
 
     if (!ui.init(renderer.device(), renderer.swapchainFormat(), uint32_t(pxW), uint32_t(pxH), pixelScale, std::move(uiCb))) {
         std::fprintf(stderr, "GameUi init failed\n");

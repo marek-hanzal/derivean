@@ -73,6 +73,7 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 case SDLK_6: in.globeView.lens = 5; break;
                 case SDLK_7: in.globeView.lens = 6; break;
                 case SDLK_T: in.globeView.showPlates = !in.globeView.showPlates; break;
+                case SDLK_W: in.globeView.showWeatherPins = !in.globeView.showWeatherPins; break;
                 case SDLK_R: in.globeView.showScale = !in.globeView.showScale; break;
                 case SDLK_G: in.globeView.showGrid = !in.globeView.showGrid; break;
                 case SDLK_F: in.globeView.unlit = !in.globeView.unlit; break;

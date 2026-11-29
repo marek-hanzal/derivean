@@ -1,4 +1,4 @@
-/* Cohesive RmlUi HUD, loading overlay, pause/clock/world menu, F3 diagnostics, and 3D globe inspector stylesheet (320 lines). */
+/* Cohesive RmlUi HUD, loading overlay, pause/clock/world menu, F3 diagnostics, and 3D globe inspector/weather stylesheet (~527 lines). */
 body {
     font-family: Inter;
     font-size: 13dp;
@@ -132,8 +132,8 @@ body {
     position: absolute;
     bottom: 14dp;
     left: 50%;
-    width: 580dp;
-    margin-left: -290dp;
+    width: 690dp;
+    margin-left: -345dp;
     text-align: center;
     background-color: rgba(10, 15, 22, 145);
     border: 1dp rgba(255, 255, 255, 24);
@@ -253,23 +253,25 @@ button.danger:hover {
 /* 3D Orbital Globe Inspector Sidebar */
 #globe-panel {
     position: absolute;
-    right: 16dp;
-    top: 72dp;
-    width: 288dp;
+    right: 14dp;
+    top: 66dp;
+    bottom: 48dp;
+    width: 294dp;
     display: flex;
     flex-direction: column;
-    gap: 10dp;
+    gap: 8dp;
+    overflow-y: auto;
     pointer-events: auto;
 }
 
 .globe-card {
-    background-color: rgba(10, 15, 24, 212);
+    background-color: rgba(10, 15, 24, 214);
     border: 1dp rgba(255, 255, 255, 38);
-    border-radius: 11dp;
-    padding: 11dp 13dp;
+    border-radius: 10dp;
+    padding: 9dp 11dp;
     display: flex;
     flex-direction: column;
-    gap: 8dp;
+    gap: 6dp;
     pointer-events: auto;
 }
 
@@ -369,3 +371,159 @@ button.chip.active {
     font-size: 11dp;
     color: rgba(245, 242, 232, 240);
 }
+
+/* Inspector Lens Color Legend */
+.globe-legend-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 3dp;
+}
+
+#globe-legend-bar {
+    display: flex;
+    height: 7dp;
+    border-radius: 4dp;
+    overflow: hidden;
+    border: 1dp rgba(255, 255, 255, 36);
+}
+
+.globe-leg-seg {
+    flex: 1;
+    height: 100%;
+}
+
+.globe-legend-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10dp;
+    color: #93a7be;
+}
+
+/* Global Weather Overview & Interactive Storm Tracker */
+.wx-filter-row {
+    display: flex;
+    gap: 4dp;
+}
+
+button.wx-tab {
+    padding: 2dp 6dp;
+    font-size: 10dp;
+    border-radius: 5dp;
+    background-color: rgba(22, 32, 48, 200);
+    border: 1dp rgba(140, 185, 235, 50);
+    color: #9cb6d4;
+}
+
+button.wx-tab.active {
+    background-color: rgba(44, 114, 206, 225);
+    border-color: rgba(155, 212, 255, 205);
+    color: #ffffff;
+}
+
+.wx-summary {
+    font-size: 10.5dp;
+    line-height: 1.42;
+    color: #c5dbf2;
+    background-color: rgba(16, 24, 38, 170);
+    border: 1dp rgba(255, 255, 255, 24);
+    border-radius: 6dp;
+    padding: 5dp 7dp;
+}
+
+.wx-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4dp;
+}
+
+.wx-row {
+    display: flex;
+    gap: 4dp;
+    align-items: center;
+}
+
+button.wx-focus {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 6dp;
+    padding: 4dp 6dp;
+    font-size: 10.5dp;
+    border-radius: 6dp;
+    background-color: rgba(20, 30, 46, 205);
+    border: 1dp rgba(140, 185, 235, 48);
+    text-align: left;
+}
+
+button.wx-focus:hover {
+    background-color: rgba(38, 58, 90, 235);
+    border-color: rgba(165, 210, 255, 145);
+}
+
+button.wx-go {
+    padding: 4dp 7dp;
+    font-size: 10dp;
+    font-weight: 600;
+    border-radius: 6dp;
+    background-color: rgba(34, 86, 152, 210);
+    border: 1dp rgba(130, 195, 255, 105);
+    color: #e6f3ff;
+}
+
+button.wx-go:hover {
+    background-color: rgba(52, 122, 210, 245);
+    border-color: rgba(180, 225, 255, 190);
+}
+
+.wx-badge {
+    padding: 1dp 5dp;
+    border-radius: 4dp;
+    font-size: 9.5dp;
+    font-weight: 700;
+    letter-spacing: 0.4dp;
+}
+
+.wx-text {
+    font-size: 10.5dp;
+    color: #dceafa;
+}
+
+.wx-b-tornado   { background-color: rgba(235, 42, 118, 225); color: #ffffff; }
+.wx-b-hurr      { background-color: rgba(232, 92, 34, 225);  color: #ffffff; }
+.wx-b-supercell { background-color: rgba(226, 156, 28, 225); color: #121720; }
+.wx-b-tstorm    { background-color: rgba(168, 86, 240, 225); color: #ffffff; }
+.wx-b-cyclone   { background-color: rgba(74, 128, 238, 225); color: #ffffff; }
+.wx-b-rain      { background-color: rgba(32, 186, 168, 225); color: #0c171c; }
+.wx-b-snow      { background-color: rgba(145, 206, 248, 225); color: #0d1a26; }
+
+/* Projected 3D Globe Weather Pins (click-through so clicking a pin teleports straight into the storm) */
+#globe-pins {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+}
+
+.globe-pin {
+    position: absolute;
+    padding: 2dp 7dp;
+    border-radius: 10dp;
+    font-family: JetBrainsMono;
+    font-size: 10dp;
+    font-weight: 600;
+    background-color: rgba(9, 14, 22, 204);
+    border: 1.5dp rgba(140, 210, 255, 180);
+    color: #f4f8ff;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.pin-tornado   { border-color: rgba(255, 62, 134, 245); background-color: rgba(46, 10, 26, 224); color: #ffd4e5; }
+.pin-hurr      { border-color: rgba(255, 112, 52, 245); background-color: rgba(44, 18, 10, 220); color: #ffe0cf; }
+.pin-supercell { border-color: rgba(255, 188, 56, 235); background-color: rgba(40, 28, 8, 214);  color: #fff0c7; }
+.pin-tstorm    { border-color: rgba(196, 118, 255, 235); background-color: rgba(28, 14, 46, 214); color: #eedcff; }
+.pin-cyclone   { border-color: rgba(112, 164, 255, 225); background-color: rgba(12, 22, 46, 212); color: #dceaff; }
+.pin-rain      { border-color: rgba(54, 218, 198, 220);  background-color: rgba(10, 32, 34, 206); color: #d4fff9; }
+.pin-snow      { border-color: rgba(168, 220, 255, 225); background-color: rgba(14, 28, 42, 210); color: #e8f6ff; }

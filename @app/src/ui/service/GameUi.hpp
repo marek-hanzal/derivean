@@ -4,11 +4,13 @@
 #include "input/type/InputState.hpp"
 #include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
+#include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
 
 #include <RmlUi/Core.h>
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -30,10 +32,13 @@ struct UiCallbacks {
     std::function<void()> onQuit;
     std::function<void(int)> onSetGlobeLens;
     std::function<void()> onToggleGlobePlates;
+    std::function<void()> onToggleGlobePins;
     std::function<void()> onToggleGlobeScale;
     std::function<void()> onToggleGlobeGrid;
     std::function<void()> onToggleGlobeUnlit;
     std::function<void()> onGlobeCentre;
+    std::function<void(derivean::sim::Vec3)> onFocusGlobeTarget;
+    std::function<void(derivean::sim::Vec3)> onTeleportGlobeTarget;
 };
 
 // Manages the embedded RmlUi HUD, loading overlay, F3 diagnostics, and Pause/World/Clock menu.
@@ -64,6 +69,9 @@ private:
     void bindClick(const char* id, std::function<void()> fn);
     void setText(const char* id, const std::string& text);
     void setVisible(const char* id, bool visible);
+    void setClassAttr(const char* id, const std::string& cls);
+
+    struct PinPos { float x{-1e6f}; float y{-1e6f}; float halfW{-1.0f}; };
 
     RmlSdlSystem sys_;
     RmlEmbeddedFiles files_;
@@ -73,8 +81,17 @@ private:
     bool rmlInitialised_{false};
     std::vector<std::unique_ptr<ClickListener>> listeners_;
     std::unordered_map<std::string, std::string> textCache_;
+    std::unordered_map<std::string, std::string> classCache_;
     std::unordered_map<std::string, bool> visCache_;
+    std::array<PinPos, 16> pinPosCache_{};
     std::optional<derivean::GlobalWeatherMap> cachedWeather_;
+    GlobalWeatherDigest weatherDigest_{};
+    bool weatherDigestDirty_{true};
+    double lastDigestSec_{-1e9};
+    int wxFilter_{0}; // 0=All, 1=Severe, 2=Precip
+    int lastLegendLens_{-1};
+    std::array<derivean::sim::Vec3, 6> trackerTargets_{};
+    std::array<bool, 6> trackerHasTarget_{};
     UiCallbacks callbacks_{};
 
     uint32_t lastW_{};
