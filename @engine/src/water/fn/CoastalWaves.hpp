@@ -5,6 +5,11 @@
 
 #include <vector>
 
+namespace derivean::sim {
+struct SpherePlanet;
+struct TangentAnchor;
+}
+
 namespace derivean {
 
 // Injects a radial wave impulse (splash, landslide, earthquake, volcanic eruption) into the active
@@ -25,6 +30,9 @@ void stepCoastalWaves(
     const VoxelWorld& world,
     const sim::WaveField& field,
     Position eye,
-    uint64_t& cursor);
+    uint64_t& cursor,
+    const sim::SpherePlanet* planet = nullptr,
+    const sim::TangentAnchor* anchor = nullptr,
+    const sim::WaterFlowGrid* flow = nullptr);
 
 } // namespace derivean

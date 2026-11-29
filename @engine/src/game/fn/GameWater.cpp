@@ -1,0 +1,151 @@
+#include "game/fn/GameWater.hpp"
+
+#include "astronomy/fn/Tide.hpp"
+#include "game/type/Game.hpp"
+#include "water/fn/WaterFlow.hpp"
+#include "water/fn/Waves.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace derivean {
+namespace {
+
+constexpr double FlowRefreshMeters = 28.0;
+constexpr double FlowRefreshSeconds = 1.5;
+// Rebuild sooner when the waterline moves by one tenth of a water voxel, or when M2 advances
+// by a minute of local tidal time. This bounds the difference between cached depth and current tide.
+constexpr double FlowTideTolerance = double(VoxelSize) / 10.0;
+constexpr double FlowTideRefreshSeconds = 60.0;
+
+Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye) {
+    double nearest = 64.0 * 64.0;
+    Position point = eye;
+    for (int z = 0; z < grid.size; ++z) {
+        for (int x = 0; x < grid.size; ++x) {
+            const size_t i = size_t(z) * size_t(grid.size) + size_t(x);
+            if (grid.medium[i] != sim::WaterMedium::Marine || grid.waterDepth[i] <= 0.15f) continue;
+            const double wx = grid.originX + (double(x) + 0.5) * grid.cell;
+            const double wz = grid.originZ + (double(z) + 0.5) * grid.cell;
+            const double d = (eye[0] - wx) * (eye[0] - wx) + (eye[2] - wz) * (eye[2] - wz);
+            if (d >= nearest) continue;
+            nearest = d;
+            point = {wx, eye[1], wz};
+        }
+    }
+    return point;
+}
+
+} // namespace
+
+void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& column) {
+    const sim::SphereWorld& sw = game.nature.sphere;
+    const Position eye = game.physics.eye();
+    const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, eye[0], column.ground, eye[2]);
+    const sim::SphereSample sample = sim::sampleSphere(sw, ecefGround, &game.terrainCellHint, &column);
+    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
+    const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
+    const double liquidRainMmH = game.mesoValid ? game.mesoRain
+        : sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
+    const double tempC = sample.temperature - 273.15;
+    const Material bedMat = sample.surface;
+    const double sedTurb =
+        (bedMat == Material::Clay || bedMat == Material::Silt || bedMat == Material::Mudstone) ? 0.72
+        : (bedMat == Material::Soil || bedMat == Material::Shale || bedMat == Material::Till) ? 0.42
+        : (bedMat == Material::Sand) ? 0.08
+        : 0.02;
+    const double carb =
+        (bedMat == Material::Chalk || bedMat == Material::Limestone || bedMat == Material::Travertine || bedMat == Material::Marble)
+            ? 0.85
+            : (bedMat == Material::Sand ? 0.25 : 0.0);
+    const double ironMin =
+        std::clamp(sample.geotherm * 6.0 + sample.magmaShare * 0.9
+            + ((bedMat == Material::IronFormation || bedMat == Material::Sinter || bedMat == Material::Hyaloclastite) ? 0.55 : 0.0),
+            0.0, 1.0);
+    const sim::WaterChemistry chem{
+        tempC,
+        sample.salinity > 0.0 ? sample.salinity : game.nature.sphere.planet.salinity,
+        sedTurb,
+        carb,
+        ironMin,
+        game.nature.sphere.planet.time * 1e-9,
+        sample.waterDepth,
+    };
+    sim::pruneWaveImpulses(game.waveImpulses, game.clock);
+    const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
+    const double seaScale = hasOcean ? 1.0 : 0.0;
+    const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefGround, seaScale, sample.seaLevelPressure, tideMean);
+    const double calendarTime = sw.instant.seconds;
+    const double moved = std::hypot(eye[0] - game.waterFlowOrigin[0], eye[2] - game.waterFlowOrigin[2]);
+    const bool changedAnchor = game.waterFlowEpoch != game.anchorEpoch;
+    const bool movedOrigin = moved >= FlowRefreshMeters || changedAnchor;
+    const bool tideHeightChanged = hasOcean && std::abs(tide.tideHeight - game.waterFlowTide) > FlowTideTolerance;
+    const bool tidePhaseChanged = hasOcean && std::abs(calendarTime - game.waterFlowCalendar) >= FlowTideRefreshSeconds;
+    const bool timeRefresh = game.clock - game.lastFlowTimeSec >= FlowRefreshSeconds;
+    if (movedOrigin || timeRefresh || tideHeightChanged || tidePhaseChanged || frame.timeJumped) {
+        if (changedAnchor) game.waterFlowTerrain = {};
+        if (movedOrigin) game.waterFlowOrigin = eye;
+        game.waterFlow = sim::buildWaterFlowGrid(
+            sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
+            tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain);
+        game.waterFlowEpoch = game.anchorEpoch;
+        game.waterFlowCalendar = calendarTime;
+        game.waterFlowTide = tide.tideHeight;
+        game.lastFlowTimeSec = game.clock;
+        frame.waterFlow = WaterFlowProjection{++game.waterFlowVersion, game.waterFlow};
+    }
+
+    const bool forcingDue = movedOrigin || frame.timeJumped || game.clock - game.waveForcingTime >= FlowRefreshSeconds
+        || (hasOcean && std::abs(tide.tideHeight - game.waveForcingTide) > FlowTideTolerance);
+    if (forcingDue) {
+        // The local field can be viewed from dry shore. Trace the wind fetch from a nearby mapped
+        // marine cell, while keeping the wave reference independent of the observer's depth.
+        const Position point = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight
+            ? eye : marineForcingPoint(game.waterFlow, eye);
+        game.waveForcing = sim::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
+            sample.seaLevel, tide.tideHeight);
+        game.waveForcingTime = game.clock;
+        game.waveForcingTide = tide.tideHeight;
+    }
+
+    auto next = sim::computeWaveField(sw.sky, ecefGround, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
+        seaScale, sample.seaLevelPressure, liquidRainMmH, chem, tideMean, game.waveForcing);
+    if (game.waveAnchor && sim::dot(game.waveAnchor->up, game.anchor.up) > 0.99985) {
+        const sim::Vec3 prev = sim::ecefToLocal(*game.waveAnchor, ecefGround);
+        sim::rebaseWaveField(next, game.waves, prev.x, prev.z, eye[0], eye[2]);
+    }
+    game.waveAnchor = game.anchor;
+    next.impulses = game.waveImpulses;
+    next.vortices = game.waterFlow.vortices;
+    game.waves = std::move(next);
+    game.waterEnv = {
+        true,
+        tempC,
+        sample.humidity,
+        std::hypot(windLocal.x, windLocal.z),
+        sample.solarIrradiance,
+    };
+}
+
+void projectWaterState(const Game& game, Frame& frame) {
+    frame.waves = {
+        game.waves.tideHeight,
+        game.waves.barometricSurge,
+        game.waves.rainIntensity,
+        game.waves.springNeap,
+        game.waves.windSpeed,
+        game.waves.waveEnergy,
+        game.waves.significantHeight,
+        game.waves.fetchMeters,
+        game.waves.dominantPeriod,
+        game.waves.time,
+        game.waves.seaLevel,
+        game.waves.absorption,
+        game.waves.scatter,
+        game.waves.components,
+        game.waves.impulses,
+        game.waves.vortices,
+    };
+}
+
+} // namespace derivean

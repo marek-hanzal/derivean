@@ -10,6 +10,8 @@ namespace derivean::sim {
 
 inline constexpr std::size_t WaveComponentCount = 6;
 inline constexpr std::size_t MaxWaveImpulses = 8;
+inline constexpr std::size_t MaxWaterVortices = 8;
+inline constexpr int WaterFlowGridSize = 64;
 
 enum class WaveImpulseKind : uint8_t {
     Splash = 0,     // Falling boulder, collapsed structure, heavy splash
@@ -18,7 +20,13 @@ enum class WaveImpulseKind : uint8_t {
     Volcano = 3,    // Subsea eruption, caldera collapse, or pyroclastic impact
 };
 
-// One coherent directional Gerstner gravity-wave train obeying c = sqrt(g * lambda / (2 * pi)).
+enum class WaterVortexKind : uint8_t {
+    RiverEddy = 0,     // Coherent eddy shed at river bend, confluence, or estuarine shear front
+    HeadlandWake = 1,  // Topographic Rossby / Karman wake eddy behind coastal cape or shoal
+    Maelstrom = 2,     // High-circulation tidal-strait / opposing-current funnel maelstrom
+};
+
+// One coherent directional Gerstner gravity-wave train obeying finite-depth dispersion + wave-current Doppler.
 struct WaveComponent {
     double dirX{1.0};
     double dirZ{0.0};
@@ -26,7 +34,10 @@ struct WaveComponent {
     double wavelength{12.0}; // m
     double speed{4.3};       // m/s phase speed
     double steepness{0.35};  // Gerstner Q in [0..1]
-    double phase{0.0};       // rad
+    double phase{0.0};       // additive carrier phase in rad at the current ENU origin
+    double groupOffsetX{};   // additive offsets in the procedural envelope's noise coordinates
+    double groupOffsetZ{};
+    double intrinsicOmega{}; // rad/s in moving water (0 for unlabeled manual carriers)
 };
 
 // Radial dispersive wave packet emitted by discrete geophysical or gameplay events (splashes,
@@ -41,6 +52,32 @@ struct WaveImpulse {
     WaveImpulseKind kind{WaveImpulseKind::Splash};
 };
 
+enum class WaterMedium : uint8_t { Any, Marine, Fresh };
+
+// Smooth circular vortex extracted from Okubo-Weiss shear and tidal vorticity.
+struct WaterVortex {
+    double x{};               // local ENU east m
+    double z{};               // local ENU south m
+    double coreRadius{6.0};   // m regularization radius r_c
+    double circulation{};     // m^2/s signed circulation Gamma (+CW, -CCW viewed from above in +X=East/+Z=South ENU)
+    double depression{};      // m maximum cyclostrophic core funnel drop (> 0)
+    double suction{};         // m/s inward radial & downward entrainment speed at core edge
+    WaterVortexKind kind{WaterVortexKind::RiverEddy};
+    uint16_t waterBody{};     // local component that owns this vortex, 0 for standalone analytic inputs
+};
+
+// Non-local ocean/atmospheric forcing inputs for JONSWAP fetch-limited spectrum, swell, and wave-current interaction.
+struct WaveForcing {
+    double fetchMeters{180000.0}; // m upwind open-water distance F (Hasselmann et al. 1973 JONSWAP)
+    double swellHeight{0.65};     // m significant height of an externally supplied incoming swell
+    double swellPeriod{11.0};     // s dominant swell period Tp (8..16 s)
+    double swellDirX{0.82};       // unit swell propagation direction east
+    double swellDirZ{0.57};       // unit swell propagation direction south
+    double currentX{0.0};         // m/s ambient ocean/tidal/river current east (Longuet-Higgins & Stewart 1961)
+    double currentZ{0.0};         // m/s ambient ocean/tidal/river current south
+    double localBedDepth{40.0};   // m local seabed depth for Fenton & McKee (1990) finite-depth dispersion
+};
+
 // Local biogeochemical & geological inputs governing real optical absorption and scatter of water.
 struct WaterChemistry {
     double temperatureC{18.0};    // deg C (tropical oligotrophic clear vs cold chlorophyll-rich)
@@ -52,7 +89,55 @@ struct WaterChemistry {
     double waterDepth{30.0};      // m local seabed depth (shallow shelf stirring vs deep pelagic)
 };
 
-// Complete authoritative sea/lake wave & astronomical tide field at one instant around the player.
+// Authoritative local 64x64 coastal bathymetry, Ekman/tidal/Manning flow, estuarine plume, and Okubo-Weiss vortices.
+struct WaterFlowGrid {
+    int size{0};
+    double cell{8.0};             // m per grid cell (64 * 8 = 512 m span)
+    double originX{0.0};          // local ENU west edge (m)
+    double originZ{0.0};          // local ENU north edge (m)
+    std::vector<float> bedDepth;       // m below mean sea+tide, signed coastal depth for shading
+    std::vector<float> waterDepth;     // m of actual marine or fresh water in this cell
+    std::vector<WaterMedium> medium;   // Any denotes a cell without surface water
+    std::vector<uint16_t> waterBody;   // 4-neighbor hydraulic components, 0 denotes a dry cell
+    std::vector<uint8_t> openFaces;    // bit order west, east, north, south, all within the grid
+    std::vector<float> slopeX;         // smooth uphill gradient dh/dx (pointing perpendicular into land)
+    std::vector<float> slopeZ;         // smooth uphill gradient dh/dz
+    std::vector<float> plumeTurbidity; // 0..1 estuarine freshwater/sediment mixing plume share
+    std::vector<float> velX;           // m/s total surface water current east
+    std::vector<float> velZ;           // m/s total surface water current south
+    std::vector<float> vorticity;      // 1/s discrete curl zeta = dUz/dx - dUx/dz
+    std::vector<float> rapids;         // 0..1 Froude supercritical rapids & shear turbulence
+    std::vector<WaterVortex> vortices; // emergent coherent eddies & maelstroms (Okubo-Weiss W < 0)
+};
+
+// Point query of local shore bathymetry, currents, estuarine plume, and vortex swirl/depression.
+struct WaterFlowSample {
+    double bedDepth{40.0};
+    double waterDepth{};
+    WaterMedium medium{WaterMedium::Any};
+    uint16_t waterBody{};
+    double slopeX{0.0};
+    double slopeZ{0.0};
+    double plumeTurbidity{0.0};
+    double velX{0.0};             // m/s total horizontal current (ambient + vortex swirl)
+    double velZ{0.0};
+    double downPull{0.0};         // m/s downward suction inside vortex funnel core
+    double funnelDrop{0.0};       // m free-surface depression (> 0) from Burgers-Rankine vortices
+    double vorticity{0.0};
+    double rapids{0.0};
+    bool valid{false};
+};
+
+struct WaterVortexSample {
+    double funnelDrop{};
+    double velX{};
+    double velZ{};
+    double slopeX{};
+    double slopeZ{};
+    double downPull{};
+};
+
+// Complete authoritative sea/lake wave, tide, current & vortex field at one instant around the player.
 struct WaveField {
     double tideHeight{};          // m total ocean sea-level shift (astronomical tide + inverse barometer surge)
     double barometricSurge{};     // m inverse barometer sea-level rise from low atmospheric pressure (~1 cm/hPa)
@@ -61,26 +146,30 @@ struct WaveField {
     double windSpeed{};           // m/s local 10m wind speed
     double windDirX{1.0};         // unit wind direction east
     double windDirZ{0.0};         // unit wind direction south
-    double waveEnergy{};          // J/m^2 = (1/8) * rho * g * Hs^2
-    double significantHeight{};   // m significant wave height Hs
+    double fetchMeters{180000.0}; // m upwind open-water fetch F
+    double dominantPeriod{8.0};   // s peak JONSWAP/swell wave period Tp
+    double waveEnergy{};          // J/m^2 = rho * g * Hs^2 / 16
+    double significantHeight{};   // m significant spectral wave height Hs before pointwise breaking/shoaling
     double time{};                // s continuous wave clock
     double seaLevel{};            // m mean sea level
     std::array<double, 3> absorption{0.36, 0.055, 0.018}; // 1/m Beer-Lambert spectral k(R,G,B) (Pope & Fry + chem)
     std::array<double, 3> scatter{0.0016, 0.014, 0.032};  // dark volume backscatter albedo (R,G,B)
     std::array<WaveComponent, WaveComponentCount> components{};
     std::vector<WaveImpulse> impulses;
+    std::vector<WaterVortex> vortices;
+    bool phasesInitialized{};
 };
 
 // Point evaluation of the authoritative wave surface at (x, z) over local water depth `bedDepth`.
 struct WaveSample {
-    double height{};     // m surface elevation relative to base water level (includes tide for oceans)
+    double height{};     // m surface elevation relative to base water level (includes tide & vortex funnel)
     double dispX{};      // m Gerstner horizontal crest displacement east
     double dispZ{};      // m Gerstner horizontal crest displacement south
     double normalX{};    // unit surface normal
     double normalY{1.0};
     double normalZ{};
-    double vx{};         // m/s orbital/swash horizontal surface velocity east
-    double vz{};         // m/s orbital/swash horizontal surface velocity south
+    double vx{};         // m/s orbital/swash/vortex horizontal surface velocity east
+    double vz{};         // m/s orbital/swash/vortex horizontal surface velocity south
     double steepness{};  // dimensionless local slope / crest sharpness
     double breaking{};   // 0..1 wave breaking intensity (shore shoaling + wind whitecap)
 };

@@ -54,6 +54,14 @@ The [game](../@engine/src/game/type/Game.hpp) owns the world clock: the planet's
 
 The simulation owns the weather; the engine only [keeps its state](../@engine/src/nature/type/Weather.hpp) and has it stepped on a pool of its own, an hour of calendar at a time. The game thread reads a finished copy and never waits for a step. A calendar that outruns the stepping shows as lag in the frame, and the weather catches up in the background. The state depends on the start date and the calendar alone, not on frame rate or on how the calendar got there. The frame carries the sun's direction and the weather at the player, and about once a second the clouds and the snowpack of the whole planet on the weather grid. The renderer draws from that and adds detail below a cell; it never makes weather up. Snow on the ground is the atmosphere's: it keeps snow per weather cell at a ladder of elevations, the frame passes the ladder and each cell's snow line on unchanged, and the renderer reads them at the height of the ground it draws. The engine invents none and bakes none into the far terrain, because snow moves with the calendar; glacier ice is ground.
 
+## Water at play time
+
+[Game water](../@engine/src/game/fn/GameWater.cpp) prepares tide, the local currents and the wave carriers before the fixed-step engine uses them. The astronomical tide and its current use calendar seconds. Carrier phase and splash age use the continuously running physics clock. The frame's waterline is sampled from the same field at the end of the last step, and the voxel water depths at the feet and the eye are separate observations.
+
+[The current grid](../@simulation/src/water/fn/WaterFlow.cpp) has local wet-component identifiers. Interpolation and vortex transport respect wet connections and water medium. Fine voxel barriers also gate [coastal swash](../@engine/src/water/fn/CoastalWaves.cpp). Swash enters voxel accounting as an ocean boundary inflow only after an open path reaches an ocean column outside the loaded terrain. A traversable path that cannot be confirmed within the search bounds is deferred.
+
+Terrain samples are cached over short moves. Tide and the derived local grid refresh immediately after anchor changes, explicit calendar jumps and material changes in tidal height. The six shared wave carriers use an offshore reference. Depth-limited wave breaking and the local current and vortex query use the depth and wet body at the sample point. A spatial wave phase or a resolved swell transport model would need its own state.
+
 ## Far terrain
 
 The far terrain is cubes.

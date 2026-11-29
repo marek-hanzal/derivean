@@ -1,3 +1,4 @@
+// Cohesive voxel-world, contact, sediment and water regression scenes (about 260 lines).
 #include "granular/type/Sand.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "physics/service/JoltRuntime.hpp"
@@ -188,6 +189,49 @@ void coastalSwashAndSleepingPools() {
     for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(swashWater, sealed, calm, {0, 1.4, 0}, cursor);
     expect(swashWater.budget.bulk == 0 && swashWater.budget.oceanInflow == 0,
            "Sealed granite pits must receive zero swash water");
+
+    // A deep depression inside a wider enclosure is not proof of an ocean connection.
+    VoxelWorld basin;
+    for (int z = -32; z <= 32; ++z)
+        for (int x = -32; x <= 32; ++x) {
+            setVoxel(basin, {x, -4, z}, Material::Granite);
+            if (std::abs(x) == 32 || std::abs(z) == 32)
+                for (int y = -3; y <= 23; ++y) setVoxel(basin, {x, y, z}, Material::Granite);
+        }
+    setVoxel(basin, {0, -1, 0}, Material::Granite);
+    for (int y = -3; y <= 23; ++y) {
+        setVoxel(basin, {-1, y, 0}, Material::Granite);
+        setVoxel(basin, {0, y, -1}, Material::Granite);
+    }
+    WaterState basinWater;
+    uint64_t basinCursor = 0;
+    for (int tick = 0; tick < 3000; ++tick) stepCoastalWaves(basinWater, basin, calm, {0, 1.4, 0}, basinCursor);
+    expect(basinWater.budget.oceanInflow == 0, "A deeper interior depression cannot source ocean swash");
+    for (int y = -3; y <= 23; ++y) removeVoxel(basin, {32, y, 0});
+    basinCursor = 0;
+    for (int tick = 0; tick < 3000; ++tick) stepCoastalWaves(basinWater, basin, calm, {0, 1.4, 0}, basinCursor);
+    expect(waterAt(basinWater, {0, 0, 0}) > 0 && basinWater.budget.oceanInflow == basinWater.budget.bulk,
+           "Opening a path to the ocean admits swash with exact budget accounting");
+
+    VoxelWorld ledge;
+    for (int z = -8; z <= 8; ++z)
+        for (int x = -8; x <= 8; ++x) setVoxel(ledge, {x, -13, z}, Material::Granite);
+    setVoxel(ledge, {0, 0, 0}, Material::Granite);
+    for (int y = -12; y <= 16; ++y) {
+        setVoxel(ledge, {-1, y, 0}, Material::Granite);
+        setVoxel(ledge, {0, y, -1}, Material::Granite);
+    }
+    sim::WaveField surge{};
+    sim::WaveImpulse crest{};
+    crest.origin = {0.0625, 0.0, 0.0625};
+    crest.amplitude = 0.5;
+    surge.impulses.push_back(crest);
+    WaterState overtopped;
+    uint64_t waveCursor = 0;
+    for (int tick = 0; tick < 4000; ++tick)
+        stepCoastalWaves(overtopped, ledge, surge, {0.0625, 1.4, 0.0625}, waveCursor);
+    expect(waterAt(overtopped, {0, 1, 0}) > 0 && overtopped.budget.oceanInflow == overtopped.budget.bulk,
+           "A verified wet crest can overtop a dry receiver above the mean waterline");
 
     // DREV-018 part B: sleeping pools on Sand (256) and Granite (256 full cell) keep losing water without manual wake.
     for (Material floor : {Material::Sand, Material::Granite}) {

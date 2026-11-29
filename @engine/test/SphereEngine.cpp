@@ -1,4 +1,5 @@
 #include "game/type/Game.hpp"
+#include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "Expect.hpp"
@@ -91,6 +92,31 @@ void testSphereBootAndStreaming() {
     const double sunMove = std::hypot(later.sun[0] - sunBefore[0], later.sun[1] - sunBefore[1], later.sun[2] - sunBefore[2]);
     expect(sunMove > 0.3, "6-hour time jump must move S2 Sun across the sky");
 
+    const auto& planet = game.nature.sphere.planet;
+    sim::Vec3 offshore{};
+    for (const sim::Vec3 u : planet.grid->centre) {
+        const auto candidate = sim::sampleSphereTerrain(planet, u);
+        if (candidate.oceanConnected && candidate.ground < planet.seaLevel - 100.0) {
+            offshore = u;
+            break;
+        }
+    }
+    expect(sim::length(offshore) > 0.0, "Water publication fixture requires an open-ocean column");
+    Command toSea{};
+    toSea.teleportSphere = offshore;
+    advance(game, toSea);
+    const double playbackTime = game.clock;
+    Command tideJump{};
+    tideJump.timeJump = 22357.0;
+    const Frame tideFrame = advance(game, tideJump);
+    const auto water = footingAt(game, tideFrame.eye);
+    expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),
+           "Calendar jump must refresh water without advancing wave playback time");
+    expect(tideFrame.overOcean && tideFrame.waterLevel && water.water
+               && std::abs(*tideFrame.waterLevel - *water.water) < 1e-8,
+           "Frame water level and engine footing must use the same tide and wave state");
+
+
     Command halfYear = idleCommand();
     halfYear.timeJump = 182.62 * 86400.0;
     advance(game, halfYear);
@@ -169,10 +195,12 @@ void testPolarTransportAndEditPersistence() {
     opts.cubeReach = 64;
     Game game(opts);
     const sim::Vec3 originUp = game.anchor.up;
-    const auto streamUntilReady = [&]() {
+    const auto streamUntilReady = [&](bool active = true) {
         Frame f{};
+        Command idle = idleCommand();
+        idle.active = active;
         for (int s = 0; s < 120; ++s) {
-            f = advance(game, idleCommand());
+            f = advance(game, idle);
             if (f.streamingReady && game.world.chunks.size() > 0 && f.pendingChunks == 0) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
@@ -223,6 +251,7 @@ void testPolarTransportAndEditPersistence() {
 
     // 2. Teleport back to originUp, stream chunks back in, and verify dug Air, placed Basalt, water & debris position!
     Command backHome = idleCommand();
+    backHome.active = false;
     backHome.teleportSphere = originUp;
     advance(game, backHome);
     expect(game.bodies.size() == 1, "Stashed debris must restore upon returning to original anchor");
@@ -236,7 +265,8 @@ void testPolarTransportAndEditPersistence() {
     forEachWater(game.water, [&](Cell, int amt) { homeBricks += uint64_t(amt); });
     expect(homeBricks == game.water.budget.bulk && game.water.budget.bulk == uint64_t(WaterUnits) && game.water.budget.stashed == 0,
            "Returning home restores exact water bulk == bricks and drains stashed to 0");
-    streamUntilReady();
+    // This fixture tests restoration. Its floating water is deliberately free to fall once play resumes.
+    streamUntilReady(false);
     expect(materialAt(game.world, solidCell) == Material::Air, "Dug voxel must remain Air after teleport away and back");
     expect(materialAt(game.world, airCell) == Material::Basalt, "Placed voxel must remain Basalt after teleport away and back");
     expect(waterAt(game.water, waterCell) == WaterUnits, "Stashed water voxel must restore after teleport away and back");

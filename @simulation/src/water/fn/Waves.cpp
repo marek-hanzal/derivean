@@ -1,9 +1,11 @@
-// Cohesive S2 ocean & lake wave spectrum solver (~320 lines): computes 6 wind-driven Gerstner wave trains
-// (Pierson-Moskowitz / WMO Sea State 3-7), astronomical Moon+Sun equilibrium tide, inverse-barometer storm
-// surge, liquid rain intensity, and radial seismic/volcanic/splash wave impulses from one authoritative contract.
+// Cohesive S2 ocean/lake spectrum and surface evaluator (~550 lines): 2 distant-storm open-ocean swell
+// trains + 4 fetch-limited JONSWAP (Hasselmann et al. 1973; Kahma & Calkoen 1992) wind-sea Gerstner trains
+// with wave-current dispersion (Chawla & Kirby 2002), Moon+Sun equilibrium tide, inverse-barometer
+// surge, radial impulses and vortices.
 #include "water/fn/Waves.hpp"
 
 #include "astronomy/fn/Tide.hpp"
+#include "water/fn/WaterFlow.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +18,69 @@ constexpr double Gravity = 9.80665;        // m/s^2
 constexpr double SeaDensity = 1025.0;      // kg/m^3
 constexpr double LoveFactor = 0.69;        // 1 + k2 - h2 (IERS Conventions)
 constexpr double ShelfAmplification = 2.2; // realistic open-coast tidal amplification (~+-1.1 m spring)
+constexpr std::size_t SwellBands = 2;
+constexpr double CrestMean = 0.46575960759364043; // exp(-1) I0(1)
+constexpr double CrestScale = 1.45;
+constexpr double WaveHeightPerAmplitude = 1.6281958654822106;
+constexpr double EnvelopePeak = 1.50;
+constexpr double CrestPeak = (1.0 - CrestMean) * CrestScale;
+
+double intrinsicFrequency(double k, double depth) {
+    return std::sqrt(Gravity * k * std::tanh(k * depth));
+}
+
+double intrinsicGroupSpeed(double k, double depth) {
+    const double kd = k * depth;
+    const double t = std::tanh(kd);
+    return Gravity * (t + kd * (1.0 - t * t)) / (2.0 * std::sqrt(Gravity * k * t));
+}
+
+// Conserved absolute frequency ω = k U + sqrt(g k tanh(k d)). Only the smaller root on
+// the positive absolute group-speed branch carries incoming energy past an opposing current.
+// At the blocking point that root disappears (Chawla & Kirby 2002).
+double propagatingWavenumber(double deepK, double omega, double depth, double current) {
+    if (current <= -std::sqrt(Gravity * depth)) return 0.0;
+    const auto frequency = [&](double k) { return k * current + intrinsicFrequency(k, depth); };
+    double hi = deepK;
+    while (frequency(hi) < omega) {
+        if (intrinsicGroupSpeed(hi, depth) + current <= 0.0) {
+            double lo = 0.0;
+            for (int i = 0; i < 40; ++i) {
+                const double mid = 0.5 * (lo + hi);
+                if (intrinsicGroupSpeed(mid, depth) + current > 0.0) lo = mid;
+                else hi = mid;
+            }
+            if (frequency(hi) <= omega) return 0.0;
+            break;
+        }
+        hi *= 2.0;
+    }
+    double lo = 0.0;
+    for (int i = 0; i < 40; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        if (frequency(mid) < omega) lo = mid;
+        else hi = mid;
+    }
+    return 0.5 * (lo + hi);
+}
+
+struct WaveCoordinates {
+    double carrier;
+    double groupX;
+    double groupZ;
+};
+
+WaveCoordinates waveCoordinates(const WaveComponent& wave, double x, double z, double time) {
+    const double k = TwoPi / wave.wavelength;
+    const double along = k * (wave.dirX * x + wave.dirZ * z);
+    const double across = k * (-wave.dirZ * x + wave.dirX * z);
+    const double elapsedPhase = k * wave.speed * time;
+    return {
+        along - elapsedPhase,
+        along * 0.16 - elapsedPhase * 0.08,
+        across * 0.34,
+    };
+}
 
 double waveFract(double x) {
     return x - std::floor(x);
@@ -46,25 +111,64 @@ double waveNoise(double px, double pz) {
     return lo + (hi - lo) * uz;
 }
 
-// Six octave-spaced directional wave bands (wavelength ratio, amplitude share, angle offset rad, phase seed).
+struct BandSample {
+    double k;
+    double theta;
+    double amplitude;
+};
+
+BandSample sampleBand(const WaveComponent& wave, std::size_t band, double x, double z,
+                      double time, double amplitudeScale) {
+    const WaveCoordinates at = waveCoordinates(wave, x, z, time);
+    const double cellX = at.groupX + wave.groupOffsetX + double(band) * 3.7;
+    const double cellZ = at.groupZ + wave.groupOffsetZ + double(band) * 5.3;
+    const double bend = (waveNoise(cellX * 1.15, cellZ * 1.15) - 0.5) * 3.4
+                      + (waveNoise(cellX * 0.52 + 9.1, cellZ * 0.52 + 4.3) - 0.5) * 2.2;
+    const double envelope = 0.28 + 1.22 * waveNoise(cellX, cellZ);
+    return {
+        TwoPi / wave.wavelength,
+        std::remainder(at.carrier + wave.phase, TwoPi) + bend,
+        wave.amplitude * amplitudeScale * envelope,
+    };
+}
+
+// Six directional Gerstner band phase seeds & base steepness values (2 swell + 4 JONSWAP wind-sea).
 struct BandSpec {
-    double wavelength;
-    double ampWeight;
-    double angleOffset;
     double phaseSeed;
     double steepness;
 };
 
 constexpr std::array<BandSpec, WaveComponentCount> Bands{{
-    {52.0, 0.34, -0.22, 0.41, 0.62},
-    {33.0, 0.25,  0.31, 1.93, 0.66},
-    {20.5, 0.17, -0.39, 3.17, 0.70},
-    {13.0, 0.12,  0.52, 4.62, 0.74},
-    { 8.0, 0.07, -0.61, 0.88, 0.76},
-    { 4.6, 0.05,  0.17, 2.54, 0.78},
+    {0.41, 0.62},
+    {1.93, 0.66},
+    {3.17, 0.70},
+    {4.62, 0.74},
+    {0.88, 0.76},
+    {2.54, 0.78},
 }};
 
 } // namespace
+
+TideEstimate computeTideEstimate(
+    const Sky& sky,
+    Vec3 ecefObserver,
+    double seaScale,
+    double pressurePa,
+    double eqTideMean) {
+    TideEstimate est{};
+    constexpr double StandardPressurePa = 101325.0;
+    const double eqTide = equilibriumTide(sky, ecefObserver) - eqTideMean;
+    const double astroTide = std::clamp(eqTide * LoveFactor * ShelfAmplification * seaScale, -2.2, 2.2);
+    est.barometricSurge = std::clamp(((StandardPressurePa - pressurePa) / (SeaDensity * Gravity)) * seaScale, -0.6, 1.4);
+    est.tideHeight = astroTide + est.barometricSurge;
+    const double sunLen = length(sky.sun);
+    const double moonLen = length(sky.moon);
+    if (sunLen > 1.0 && moonLen > 1.0) {
+        const double align = dot(sky.sun, sky.moon) / (sunLen * moonLen);
+        est.springNeap = std::clamp(align * align, 0.0, 1.0);
+    }
+    return est;
+}
 
 WaveField computeWaveField(
     const Sky& sky,
@@ -77,10 +181,12 @@ WaveField computeWaveField(
     double pressurePa,
     double rainMmH,
     const WaterChemistry& chemistry,
-    double eqTideMean) {
+    double eqTideMean,
+    const WaveForcing& forcing) {
     WaveField out;
     out.seaLevel = seaLevel;
     out.time = waveTime;
+    out.phasesInitialized = true;
 
     // 0. Physical water optics from local chemistry, temperature, salinity, sediment, and planetary epoch
     //    (Pope & Fry 1997 pure-water baseline + phytoplankton chlorophyll + CDOM + suspended fines + Fe2+/silica).
@@ -108,69 +214,129 @@ WaveField computeWaveField(
     };
 
     // 1. Volume-conserving astronomical tide (wet-mask mean removed; DREV-041) + inverse barometer storm surge.
-    constexpr double StandardPressurePa = 101325.0;
-    const double eqTide = equilibriumTide(sky, ecefObserver) - eqTideMean;
-    const double astroTide = std::clamp(eqTide * LoveFactor * ShelfAmplification * seaScale, -2.2, 2.2);
-    out.barometricSurge = std::clamp(((StandardPressurePa - pressurePa) / (SeaDensity * Gravity)) * seaScale, -0.6, 1.4);
-    out.tideHeight = astroTide + out.barometricSurge;
+    const TideEstimate tide = computeTideEstimate(sky, ecefObserver, seaScale, pressurePa, eqTideMean);
+    out.barometricSurge = tide.barometricSurge;
+    out.tideHeight = tide.tideHeight;
+    out.springNeap = tide.springNeap;
     out.rainIntensity = std::clamp(rainMmH / 10.0, 0.0, 1.0);
 
-    const double sunLen = length(sky.sun);
-    const double moonLen = length(sky.moon);
-    if (sunLen > 1.0 && moonLen > 1.0) {
-        const double align = dot(sky.sun, sky.moon) / (sunLen * moonLen);
-        out.springNeap = std::clamp(align * align, 0.0, 1.0);
-    }
-
-    // 2. Wind velocity & Beaufort / Pierson-Moskowitz sea state energy.
+    // 2. Wind velocity & JONSWAP fetch-limited sea state (Hasselmann et al. 1973; Kahma & Calkoen 1992)
+    //    partitioned into distant-storm open-ocean swell + local wind-sea.
     const double speed = std::hypot(windX, windZ);
     out.windSpeed = speed;
     if (speed > 0.15) {
         out.windDirX = windX / speed;
         out.windDirZ = windZ / speed;
     } else {
-        // Gentle prevailing swell direction when local wind is calm.
         out.windDirX = 0.82;
         out.windDirZ = 0.57;
     }
 
-    // Significant wave height Hs (WMO Sea State 3..7):
-    // Real open oceans always carry long-traveling distant-storm swell (Hs ~ 1.35 m even in a gentle local
-    // breeze), building powerfully with local wind to 3..4.5 m rolling swells at 12 m/s and 6.5..8.0 m storm
-    // seas in gales, with +20% coastal energy boost during New/Full Moon spring-tide syzygy.
-    const double windTerm = 0.085 * std::pow(std::min(speed, 32.0), 1.38);
-    const double lunarBoost = 1.0 + 0.20 * out.springNeap;
-    const double hs = std::clamp((1.35 + windTerm) * lunarBoost * seaScale, 0.0, 8.2);
-    out.significantHeight = hs;
-    out.waveEnergy = 0.125 * SeaDensity * Gravity * hs * hs;
-
-    // 3. Build 6 coherent Gerstner wave trains aligned around the wind direction.
-    const double baseAngle = std::atan2(out.windDirZ, out.windDirX);
-    const double windStretch = 0.88 + 0.38 * std::clamp(speed / 16.0, 0.0, 1.5);
-    // Peak-to-trough wave envelope calibrated so real 1.5..6 m rolling ocean swells visibly heave in 3D.
-    const double ampBudget = hs * 0.72;
-    const double chopScale = std::clamp(0.78 + speed / 15.0 + 0.18 * out.springNeap, 0.78, 1.32);
-
-    for (std::size_t i = 0; i < WaveComponentCount; ++i) {
-        const auto& b = Bands[i];
-        const double ang = baseAngle + b.angleOffset;
-        const double wavelength = b.wavelength * windStretch;
-        const double k = TwoPi / wavelength;
-        const double speedPhase = std::sqrt(Gravity / k);
-        // Cap individual steepness so sum(k * A * Q) remains safely below breaking self-intersection.
-        const double amp = std::min(ampBudget * b.ampWeight, 0.125 * wavelength);
-        const double q = std::clamp(b.steepness * chopScale, 0.38, 0.88);
-        out.components[i] = {
-            std::cos(ang),
-            std::sin(ang),
-            amp,
-            wavelength,
-            speedPhase,
-            q,
-            b.phaseSeed,
-        };
+    const double fetch = std::max(forcing.fetchMeters, 0.0);
+    out.fetchMeters = fetch;
+    const double u10 = std::min(speed, 36.0);
+    double hsWind = 0.0;
+    double tpWind = 4.2;
+    if (u10 > 0.25) {
+        // Dimensionless fetch X~ = g * F / U10^2; JONSWAP growth capped at Pierson-Moskowitz fully-developed sea.
+        const double xTilde = (Gravity * fetch) / (u10 * u10);
+        const double hsPm = 0.24 * (u10 * u10) / Gravity;
+        const double hsJonswap = 0.0016 * (u10 * u10 / Gravity) * std::sqrt(xTilde);
+        hsWind = std::min(hsJonswap, hsPm);
+        const double tpPm = 8.13 * (u10 / Gravity);
+        const double tpJonswap = 0.286 * (u10 / Gravity) * std::pow(xTilde, 0.33);
+        tpWind = std::clamp(std::min(tpJonswap, tpPm), 2.2, 16.0);
     }
+
+    const double hsSwell = std::clamp(forcing.swellHeight, 0.0, 4.8) * seaScale;
+    const double hsWindScaled = hsWind * seaScale;
+
+    // 3. Build 6 directional Gerstner trains:
+    //    - Bands 0..1: long-period propagating distant-storm ocean swell (narrow directional spread).
+    //    - Bands 2..5: local JONSWAP fetch-limited wind-sea (Mitsuyasu cos^(2s) directional spreading).
+    //    Square-root weights preserve variance in each spectrum partition. WaveHeightPerAmplitude
+    //    is 4 times the RMS of the zero-mean crest profile and the procedural group envelope
+    //    under uniform phase and value-noise corners. Energy density is ρ g Hs² / 16 (EPRI 2011).
+    const double windAngle = std::atan2(out.windDirZ, out.windDirX);
+    const double swellLen = std::hypot(forcing.swellDirX, forcing.swellDirZ);
+    const double swellAngle = (swellLen > 0.1)
+        ? std::atan2(forcing.swellDirZ / swellLen, forcing.swellDirX / swellLen)
+        : windAngle;
+    const double localDepth = std::max(0.5, forcing.localBedDepth);
+    const double chopScale = std::clamp(0.76 + speed / 15.0, 0.76, 1.32);
+
+    // Wavelength scale from peak period Tp via deep-water L_p = g * Tp^2 / (2*pi).
+    const double lpSwell = std::clamp((Gravity * forcing.swellPeriod * forcing.swellPeriod) / TwoPi, 32.0, 220.0);
+    const double lpWind = std::clamp((Gravity * tpWind * tpWind) / TwoPi, 6.0, 140.0);
+    constexpr std::array<double, 2> kSwellLenMul = {0.62, 0.40};
+    constexpr std::array<double, 2> kSwellWeight = {0.62, 0.38};
+    constexpr std::array<double, 2> kSwellSpread = {-0.14, 0.19};
+    constexpr std::array<double, 4> kWindLenMul  = {0.72, 0.46, 0.28, 0.16};
+    constexpr std::array<double, 4> kWindWeight  = {0.38, 0.28, 0.20, 0.14};
+    constexpr std::array<double, 4> kWindSpread  = {-0.34, 0.44, -0.58, 0.22};
+
+    double swellVariance = 0.0, windVariance = 0.0;
+    for (std::size_t i = 0; i < WaveComponentCount; ++i) {
+        const bool isSwell = i < SwellBands;
+        const double ang = isSwell ? swellAngle + kSwellSpread[i] : windAngle + kWindSpread[i - SwellBands];
+        const double dirX = std::cos(ang), dirZ = std::sin(ang);
+        const double deepWavelength = isSwell
+            ? std::clamp(lpSwell * kSwellLenMul[i], 22.0, 140.0)
+            : std::clamp(lpWind * kWindLenMul[i - SwellBands], 3.8, 72.0);
+        const double baseAmp = (isSwell ? hsSwell * std::sqrt(kSwellWeight[i])
+            : hsWindScaled * std::sqrt(kWindWeight[i - SwellBands])) / WaveHeightPerAmplitude;
+
+        const double k0 = TwoPi / deepWavelength;
+        const double omega = std::sqrt(Gravity * k0);
+        const double uAlong = forcing.currentX * dirX + forcing.currentZ * dirZ;
+        const double propagatingK = propagatingWavenumber(k0, omega, localDepth, uAlong);
+        // A blocked band carries no energy. Keep its clock running at the incoming frequency to
+        // retain phase when a later forcing update lets it through again.
+        const double k = propagatingK > 0.0 ? propagatingK : k0;
+        const double wavelength = TwoPi / k;
+        const double sigma = intrinsicFrequency(k, localDepth);
+        const double cIntrinsic = sigma / k;
+        const double ratio = std::clamp(uAlong / std::max(cIntrinsic, 1.0), -0.35, 0.45);
+        const double currentAmpGain = 1.0 / std::sqrt(std::max(0.45, 1.0 + 1.6 * ratio));
+        const double amp = propagatingK > 0.0 ? std::min(baseAmp * currentAmpGain, 0.125 * wavelength) : 0.0;
+        const double q = std::clamp(Bands[i].steepness * chopScale * currentAmpGain, 0.35, 0.88);
+        out.components[i] = {
+            .dirX = dirX,
+            .dirZ = dirZ,
+            .amplitude = amp,
+            .wavelength = wavelength,
+            .speed = omega / k,
+            .steepness = q,
+            .phase = Bands[i].phaseSeed,
+            .intrinsicOmega = sigma,
+        };
+        (isSwell ? swellVariance : windVariance) += amp * amp;
+    }
+
+    const double significantHeight = WaveHeightPerAmplitude * std::sqrt(swellVariance + windVariance);
+    constexpr double maxHeight = 9.5;
+    if (significantHeight > maxHeight) {
+        for (auto& band : out.components) band.amplitude *= maxHeight / significantHeight;
+    }
+    out.significantHeight = std::min(significantHeight, maxHeight);
+    out.dominantPeriod = (swellVariance >= windVariance && swellVariance > 0.0)
+        ? std::clamp(forcing.swellPeriod, 6.0, 18.0) : tpWind;
+    out.waveEnergy = SeaDensity * Gravity * out.significantHeight * out.significantHeight / 16.0;
     return out;
+}
+
+void rebaseWaveField(WaveField& next, const WaveField& previous,
+                     double previousX, double previousZ, double nextX, double nextZ) {
+    if (!previous.phasesInitialized) return;
+    for (std::size_t i = 0; i < next.components.size(); ++i) {
+        auto& band = next.components[i];
+        const auto& old = previous.components[i];
+        const WaveCoordinates from = waveCoordinates(old, previousX, previousZ, next.time);
+        const WaveCoordinates to = waveCoordinates(band, nextX, nextZ, next.time);
+        band.phase = std::remainder(old.phase + (from.carrier - to.carrier), TwoPi);
+        band.groupOffsetX = old.groupOffsetX + (from.groupX - to.groupX);
+        band.groupOffsetZ = old.groupOffsetZ + (from.groupZ - to.groupZ);
+    }
 }
 
 WaveImpulse makeWaveImpulse(Vec3 origin, double startTime, double energyJoules, WaveImpulseKind kind) {
@@ -227,87 +393,35 @@ WaveSample sampleWaveField(
     double z,
     double bedDepth,
     bool isOcean,
-    double lakeFetch) {
+    double lakeFetch,
+    const WaterFlowGrid* localFlow) {
     WaveSample s{};
-    const double fetch = isOcean ? 1.0 : std::clamp(lakeFetch, 0.15, 0.75);
-    const double d = std::max(0.02, bedDepth);
-    // Depth-limited breaking amplitude cap (Battjes & Janssen 1978, gamma ~ 0.88 -> maxAmp = 0.44 * d)
-    // shared identically by C++ sampleWaveField, TS WaveField.surfaceHeightAt, and GPU waveSurface.ts (DREV-019).
-    const double s1 = std::clamp((bedDepth + 0.75) / 6.25, 0.0, 1.0);
-    const double s2 = std::clamp((bedDepth + 0.85) / 1.20, 0.0, 1.0);
-    const double depthDamp = (s1 * s1 * (3.0 - 2.0 * s1)) * 0.88 + (s2 * s2 * (3.0 - 2.0 * s2)) * 0.12;
-    const double maxAmp = 0.44 * std::max(0.20, d);
-
-    // 1-step inverse Gerstner XZ correction matching GPU `evalOceanSurfaceY` and CPU `WaveField.surfaceHeightAt`.
-    double invX = 0.0, invZ = 0.0;
-    for (size_t i = 0; i < field.components.size(); ++i) {
-        const auto& c = field.components[i];
-        if (c.amplitude <= 1e-5 || c.wavelength <= 1e-3) continue;
-        const double k = TwoPi / c.wavelength;
-        const double perpX = -c.dirZ, perpZ = c.dirX;
-        const double along = c.dirX * x + c.dirZ * z;
-        const double across = perpX * x + perpZ * z;
-        const double cellX = along * k * 0.16 - field.time * c.speed * k * 0.08 + double(i) * 3.7;
-        const double cellY = across * k * 0.34 + double(i) * 5.3;
-        const double localBend = (waveNoise(cellX * 1.15, cellY * 1.15) - 0.5) * 3.4
-                               + (waveNoise(cellX * 0.52 + 9.1, cellY * 0.52 + 4.3) - 0.5) * 2.2;
-        const double groupEnv = 0.28 + 1.22 * waveNoise(cellX, cellY);
-        const double a = std::min(c.amplitude * fetch * depthDamp * groupEnv, maxAmp);
-        const double q = c.steepness / std::max(1.0, k * a * 6.0);
-        const double theta = k * (along - c.speed * field.time) + c.phase + localBend;
-        const double shift = q * a * std::cos(theta);
-        invX += c.dirX * shift;
-        invZ += c.dirZ * shift;
+    WaterVortexSample vortex{};
+    if (localFlow) {
+        vortex = sampleWaterVortices(*localFlow, x, z, isOcean ? WaterMedium::Marine : WaterMedium::Fresh);
+    } else if (!field.vortices.empty()) {
+        Vec2 slope{};
+        evalVorticesAt(field.vortices, x, z, vortex.funnelDrop, vortex.velX, vortex.velZ, vortex.downPull, &slope, 0);
+        vortex.slopeX = slope.x;
+        vortex.slopeZ = slope.z;
     }
-    const double p0x = x - invX;
-    const double p0z = z - invZ;
 
-    double h = isOcean ? field.tideHeight : 0.0;
-    double dispX = 0.0, dispZ = 0.0;
+    const double drop = std::clamp(vortex.funnelDrop, 0.0, std::max(0.0, bedDepth));
+    const double depth = std::max(0.0, bedDepth - drop);
+    const double fetch = isOcean ? 1.0 : std::clamp(lakeFetch, 0.15, 0.75);
+    const std::size_t firstBand = isOcean ? 0 : SwellBands;
+    const double s1 = std::clamp((depth + 0.75) / 6.25, 0.0, 1.0);
+    const double s2 = std::clamp((depth + 0.85) / 1.20, 0.0, 1.0);
+    const double depthDamp = (s1 * s1 * (3.0 - 2.0 * s1)) * 0.88 + (s2 * s2 * (3.0 - 2.0 * s2)) * 0.12;
+
+    double oscillation = 0.0;
     double dhdx = 0.0, dhdz = 0.0;
     double vx = 0.0, vz = 0.0;
     double crestEnergy = 0.0;
+    double envelopeBound = 0.0;
 
-    for (size_t i = 0; i < field.components.size(); ++i) {
-        const auto& c = field.components[i];
-        if (c.amplitude <= 1e-5 || c.wavelength <= 1e-3) continue;
-        const double k = TwoPi / c.wavelength;
-        const double perpX = -c.dirZ;
-        const double perpZ = c.dirX;
-        const double along = c.dirX * p0x + c.dirZ * p0z;
-        const double across = perpX * p0x + perpZ * p0z;
-        const double cellX = along * k * 0.16 - field.time * c.speed * k * 0.08 + double(i) * 3.7;
-        const double cellY = across * k * 0.34 + double(i) * 5.3;
-        const double localBend = (waveNoise(cellX * 1.15, cellY * 1.15) - 0.5) * 3.4
-                               + (waveNoise(cellX * 0.52 + 9.1, cellY * 0.52 + 4.3) - 0.5) * 2.2;
-        const double groupEnv = 0.28 + 1.22 * waveNoise(cellX, cellY);
-        const double amp = c.amplitude * fetch * depthDamp * groupEnv;
-        const double a = std::min(amp, maxAmp);
-        const double theta = k * (along - c.speed * field.time) + c.phase + localBend;
-        const double sinT = std::sin(theta);
-        const double cosT = std::cos(theta);
-        const double w = std::exp(sinT - 1.0);
-        const double peaked = (w - 0.48) * 1.45;
-
-        h += a * peaked;
-        const double q = c.steepness / std::max(1.0, k * a * 6.0);
-        dispX += q * a * c.dirX * cosT;
-        dispZ += q * a * c.dirZ * cosT;
-
-        const double slope = k * a * cosT * w * 1.45;
-        dhdx += c.dirX * slope;
-        dhdz += c.dirZ * slope;
-
-        // Orbital horizontal velocity at the surface: positive shoreward on crests, seaward in troughs.
-        const double orb = c.speed * k * a * peaked;
-        vx += c.dirX * orb;
-        vz += c.dirZ * orb;
-
-        // Positive crest contribution weighted by wave steepness for whitecap detection.
-        crestEnergy += std::max(0.0, peaked) * k * a;
-    }
-
-    // Radial dispersive impulse packets (splashes, landslides, earthquakes, volcanoes) — affect BOTH seas and lakes!
+    // Radial packets are local to the disturbance. Both seas and lakes retain them.
+    const double impShoal = 1.0 + 0.45 * std::exp(-depth * 0.35);
     for (const auto& imp : field.impulses) {
         const double age = field.time - imp.startTime;
         if (age < 0.0) continue;
@@ -320,31 +434,93 @@ WaveSample sampleWaveField(
         if (std::abs(delta) > 3.5 * sigma) continue;
 
         const double refRadius = std::max(3.0, imp.wavelength * 0.5);
-        // Shoaling amplifies tsunamis as they enter shallow coastal shelves (Green's law)!
-        const double impShoal = 1.0 + 0.45 * std::exp(-d * 0.35);
         const double env = imp.amplitude * impShoal * std::exp(-imp.damping * r)
                          / std::sqrt(1.0 + r / refRadius)
                          * std::exp(-(delta * delta) / (2.0 * sigma * sigma));
+        envelopeBound += std::abs(env);
         const double k = TwoPi / std::max(1.0, imp.wavelength);
         const double arg = k * delta;
-        const double cosA = std::cos(arg);
-        const double sinA = std::sin(arg);
-        const double eta = env * cosA;
-        h += eta;
+        const double eta = env * std::cos(arg);
+        oscillation += eta;
 
-        const double dEnvDr = env * (-delta / (sigma * sigma));
-        const double dEtaDr = dEnvDr * cosA - env * k * sinA;
         if (r > 1e-3) {
+            const double dEtaDr = eta * (-delta / (sigma * sigma) - imp.damping - 0.5 / (refRadius + r))
+                                - env * k * std::sin(arg);
             const double ux = dx / r;
             const double uz = dz / r;
             dhdx += dEtaDr * ux;
             dhdz += dEtaDr * uz;
-            const double impVel = imp.speed * std::clamp(eta / std::max(0.6, d), -1.5, 1.5);
+            const double impVel = imp.speed * std::clamp(eta / std::max(0.6, depth), -1.5, 1.5);
             vx += ux * impVel;
             vz += uz * impVel;
         }
         crestEnergy += std::max(0.0, eta) * k * 1.4;
     }
+
+    // One depth budget for the whole wave field, covering crests and troughs regardless of
+    // phase alignment. Battjes & Janssen's H/d≈0.88 gives the half-height cap 0.44*d.
+    const double baseScale = fetch * depthDamp;
+    for (std::size_t i = firstBand; i < field.components.size(); ++i) {
+        const auto& band = field.components[i];
+        if (band.amplitude <= 1e-5 || band.wavelength <= 1e-3) continue;
+        envelopeBound += band.amplitude * baseScale * EnvelopePeak * CrestPeak;
+    }
+    const double depthScale = envelopeBound > 0.0 ? std::min(1.0, 0.44 * depth / envelopeBound) : 1.0;
+    oscillation *= depthScale;
+    dhdx *= depthScale;
+    dhdz *= depthScale;
+    vx *= depthScale;
+    vz *= depthScale;
+    crestEnergy *= depthScale;
+
+    // Invert the horizontal Gerstner displacement with the same amplitude used for the height.
+    const double bandScale = baseScale * depthScale;
+    double invX = 0.0, invZ = 0.0;
+    for (std::size_t i = firstBand; i < field.components.size(); ++i) {
+        const auto& band = field.components[i];
+        if (band.amplitude <= 1e-5 || band.wavelength <= 1e-3) continue;
+        const BandSample at = sampleBand(band, i, x, z, field.time, bandScale);
+        const double q = band.steepness / std::max(1.0, at.k * at.amplitude * 6.0);
+        const double shift = q * at.amplitude * std::cos(at.theta);
+        invX += band.dirX * shift;
+        invZ += band.dirZ * shift;
+    }
+    const double p0x = x - invX;
+    const double p0z = z - invZ;
+
+    double dispX = 0.0, dispZ = 0.0;
+    for (std::size_t i = firstBand; i < field.components.size(); ++i) {
+        const auto& band = field.components[i];
+        if (band.amplitude <= 1e-5 || band.wavelength <= 1e-3) continue;
+        const BandSample at = sampleBand(band, i, p0x, p0z, field.time, bandScale);
+        const double cosT = std::cos(at.theta);
+        const double w = std::exp(std::sin(at.theta) - 1.0);
+        const double peaked = (w - CrestMean) * CrestScale;
+
+        oscillation += at.amplitude * peaked;
+        const double q = band.steepness / std::max(1.0, at.k * at.amplitude * 6.0);
+        dispX += q * at.amplitude * band.dirX * cosT;
+        dispZ += q * at.amplitude * band.dirZ * cosT;
+
+        const double slope = at.k * at.amplitude * cosT * w * CrestScale;
+        dhdx += band.dirX * slope;
+        dhdz += band.dirZ * slope;
+
+        const double sigma = band.intrinsicOmega > 0.0 ? band.intrinsicOmega : band.speed * at.k;
+        const double orbital = sigma * at.amplitude * peaked;
+        vx += band.dirX * orbital;
+        vz += band.dirZ * orbital;
+        crestEnergy += std::max(0.0, peaked) * at.k * at.amplitude;
+    }
+
+    const double tide = isOcean ? field.tideHeight : 0.0;
+    const double h = tide - drop + oscillation;
+    if (drop == vortex.funnelDrop) {
+        dhdx += vortex.slopeX;
+        dhdz += vortex.slopeZ;
+    }
+    vx += vortex.velX;
+    vz += vortex.velZ;
 
     const double invN = 1.0 / std::sqrt(1.0 + dhdx * dhdx + dhdz * dhdz);
     s.height = h;
@@ -360,8 +536,8 @@ WaveSample sampleWaveField(
     // Breaking intensity combines:
     // 1) Shoreline depth-limited surf breaking (McCowan H/d -> 0.78 as water shallows onto beach)
     // 2) Open-water wind whitecaps when wave steepness + wind energy exceeds critical slope.
-    const double shoreBreak = std::clamp((1.45 - d) / 1.35, 0.0, 1.0)
-                            * std::clamp((crestEnergy * 3.2 + std::max(0.0, h - (isOcean ? field.tideHeight : 0.0)) * 1.4), 0.0, 1.0);
+    const double shoreBreak = std::clamp((1.45 - depth) / 1.35, 0.0, 1.0)
+                            * std::clamp((crestEnergy * 3.2 + std::max(0.0, oscillation) * 1.4), 0.0, 1.0);
     const double windWhitecap = std::clamp((crestEnergy - 0.16) * 4.5, 0.0, 1.0)
                               * std::clamp((field.windSpeed - 3.5) / 10.0, 0.0, 1.0);
     s.breaking = std::clamp(std::max(shoreBreak, windWhitecap), 0.0, 1.0);

@@ -6,6 +6,7 @@
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
 #include "terrain/type/TerrainStream.hpp"
+#include "water/fn/WaterFlow.hpp"
 
 #include <string>
 #include <variant>
@@ -148,7 +149,19 @@ struct Game {
     // Authoritative ocean/lake wave field, extensible impulse sources (splashes, landslides, earthquakes, volcanoes),
     // and coastal weather environment for porous infiltration and evaporation.
     sim::WaveField waves;
+    std::optional<sim::TangentAnchor> waveAnchor;
     std::vector<sim::WaveImpulse> waveImpulses;
+    sim::WaterFlowGrid waterFlow;
+    sim::WaterFlowTerrain waterFlowTerrain;
+    Position waterFlowOrigin{1e12, 0.0, 1e12};
+    uint64_t waterFlowEpoch{};
+    uint64_t waterFlowVersion{};
+    double lastFlowTimeSec{-1e9};
+    double waterFlowCalendar{};
+    double waterFlowTide{};
+    sim::WaveForcing waveForcing;
+    double waveForcingTime{-1e9};
+    double waveForcingTide{};
     WaterEnvironment waterEnv;
     uint64_t coastalCursor{};
     uint64_t lastCoastalTick{};

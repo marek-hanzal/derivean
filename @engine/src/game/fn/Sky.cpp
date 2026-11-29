@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave, severe-storm & acoustic geometry projection (~630 lines):
+// Cohesive per-frame planetary sky, weather, celestial, wave, severe-storm & acoustic geometry projection (~664 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -6,11 +6,9 @@
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/NightSky.hpp"
 #include "astronomy/fn/Place.hpp"
-#include "astronomy/fn/Tide.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
-#include "water/fn/Waves.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,33 +37,7 @@ void applyCloudProjection(Game& game, Frame& frame, CloudProjection proj, Positi
 
 } // namespace
 
-void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
-                const sim::SphereTerrainColumn* groundColumn) {
-    const sim::Calendar& calendar = game.calendar;
-    frame.calendar = calendar;
-    frame.dayOfYear = sim::dayOfYear(calendar);
-    frame.hour = sim::hourOfDay(calendar);
-    const sim::SphereWorld& sw = game.nature.sphere;
-    frame.calendarEpoch = sw.instant.epoch;
-    frame.utcHour = sim::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
-    frame.equationOfTime = sim::equationOfTime(sw.sky);
-    frame.solarDay = sim::solarDay(sw.sky.deep.siderealDay);
-
-    const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
-    const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
-    const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
-    const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
-
-    // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
-    const sim::Vec3 eyeSunDir = sim::normalized(sw.sky.sun - ecefEye);
-    const sim::Vec3 eyeMoonDir = sim::moonDirection(sw.sky, ecefEye);
-    const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
-    const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
-    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
-
-    frame.sun = toPos(sunLocal);
-    frame.moon = toPos(moonLocal);
-
+void prepareClouds(Game& game, Frame& frame, bool recentered) {
     // Collect any completed off-thread 32x32 cloud projection before deciding whether a new one is due.
     if (game.cloudJobs.finished) {
         auto done = game.cloudJobs.finished->collect();
@@ -125,6 +97,34 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
                 feet, game.calendar.seconds);
         }
     }
+}
+
+void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
+                const sim::SphereTerrainColumn* groundColumn) {
+    const sim::Calendar& calendar = game.calendar;
+    frame.calendar = calendar;
+    frame.dayOfYear = sim::dayOfYear(calendar);
+    frame.hour = sim::hourOfDay(calendar);
+    const sim::SphereWorld& sw = game.nature.sphere;
+    frame.calendarEpoch = sw.instant.epoch;
+    frame.utcHour = sim::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
+    frame.equationOfTime = sim::equationOfTime(sw.sky);
+    frame.solarDay = sim::solarDay(sw.sky.deep.siderealDay);
+
+    const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
+    const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
+    const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
+    const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
+
+    // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
+    const sim::Vec3 eyeSunDir = sim::normalized(sw.sky.sun - ecefEye);
+    const sim::Vec3 eyeMoonDir = sim::moonDirection(sw.sky, ecefEye);
+    const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
+    const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
+    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
+
+    frame.sun = toPos(sunLocal);
+    frame.moon = toPos(moonLocal);
 
     // Repack and transmit the 65 KB global weather atlas when T42 stepped, throttled to <= 4 Hz during fast timelapse (DREV-022).
     const double airTime = game.nature.sphere.air.timeSeconds;
@@ -250,46 +250,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         ns.aurora.localIntensity,
     };
 
-    // Authoritative sea/lake wave spectrum, astronomical Moon+Sun tide, inverse barometer storm surge,
-    // liquid raindrop ripple intensity, local biogeochemical water optics, and active radial impulses.
-    const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
-    const double liquidRainMmH = localRainMmH;
+    const bool hasOcean = sw.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
     const Material bedMat = sample.surface;
-    const double sedTurb =
-        (bedMat == Material::Clay || bedMat == Material::Silt || bedMat == Material::Mudstone) ? 0.72
-        : (bedMat == Material::Soil || bedMat == Material::Shale || bedMat == Material::Till) ? 0.42
-        : (bedMat == Material::Sand) ? 0.08
-        : 0.02;
-    const double carb =
-        (bedMat == Material::Chalk || bedMat == Material::Limestone || bedMat == Material::Travertine || bedMat == Material::Marble)
-            ? 0.85
-            : (bedMat == Material::Sand ? 0.25 : 0.0);
-    const double ironMin =
-        std::clamp(sample.geotherm * 6.0 + sample.magmaShare * 0.9
-            + ((bedMat == Material::IronFormation || bedMat == Material::Sinter || bedMat == Material::Hyaloclastite) ? 0.55 : 0.0),
-            0.0, 1.0);
-    const sim::WaterChemistry chem{
-        tempC,
-        sample.salinity > 0.0 ? sample.salinity : game.nature.sphere.planet.salinity,
-        sedTurb,
-        carb,
-        ironMin,
-        game.nature.sphere.planet.time * 1e-9,
-        sample.waterDepth,
-    };
-    sim::pruneWaveImpulses(game.waveImpulses, game.clock);
-    const double tideMean = hasOcean ? sim::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
-    game.waves = sim::computeWaveField(
-        sw.sky, ecefGround, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
-        hasOcean ? 1.0 : 0.0, sample.seaLevelPressure, liquidRainMmH, chem, tideMean);
-    game.waves.impulses = game.waveImpulses;
-    game.waterEnv = {
-        true,
-        tempC,
-        sample.humidity,
-        std::hypot(windLocal.x, windLocal.z),
-        sample.solarIrradiance,
-    };
     // Continuous local acoustic geometry (cached per 1.5 m step or recenter):
     // 1. Horizontal distance & ENU direction to nearest ocean shoreline (smooth beach/cliff surf transitions).
     // 2. Canyon/valley wall enclosure angle (0 = flat open plain, 1 = steep rocky canyon/gorge).
@@ -469,21 +431,6 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     }
     game.cachedAcoustics.overheadShelter = double(blockedRays) / 5.0;
 
-    frame.waves = {
-        game.waves.tideHeight,
-        game.waves.barometricSurge,
-        game.waves.rainIntensity,
-        game.waves.springNeap,
-        game.waves.windSpeed,
-        game.waves.waveEnergy,
-        game.waves.significantHeight,
-        game.waves.time,
-        game.waves.seaLevel,
-        game.waves.absorption,
-        game.waves.scatter,
-        game.waves.components,
-        game.waves.impulses,
-    };
     frame.acoustics = game.cachedAcoustics;
 
     // Authoritative local severe-weather telemetry: nearest live Hurricane / Cyclone / Supercell vortex,

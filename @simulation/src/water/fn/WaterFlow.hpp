@@ -1,0 +1,79 @@
+#pragma once
+
+#include "core/type/Vec.hpp"
+#include "sphere/fn/TangentAnchor.hpp"
+#include "sphere/type/SphereWorld.hpp"
+#include "water/type/WaveState.hpp"
+
+#include <optional>
+
+#include <limits>
+#include <optional>
+
+namespace derivean::sim {
+
+// Raw terrain samples reused across tides/weather. Owners invalidate after in-place geometry edits.
+struct WaterFlowTerrain {
+    struct Column {
+        double ground;
+        double freshwaterLevel;
+        double riverDischarge;
+        bool oceanConnected;
+    };
+
+    const SpherePlanet* planet{};
+    double planetTime{};
+    TangentAnchor anchor;
+    double originX{}, originZ{};
+    std::vector<Column> centers;
+    std::vector<std::optional<Column>> midpoints;
+};
+
+// Traces connected upwind marine terrain with a bounded, distance-dependent resolution.
+WaveForcing computeWaveForcing(
+    const SphereWorld& world,
+    const TangentAnchor& anchor,
+    double eyeX,
+    double eyeZ,
+    double windX,
+    double windZ,
+    double seaLevel,
+    double tideHeight,
+    double localCurrentX = 0.0,
+    double localCurrentZ = 0.0,
+    double localBedDepth = 40.0);
+
+// Builds a local 64x64 bathymetry and connected current map at the world calendar time.
+WaterFlowGrid buildWaterFlowGrid(
+    const SphereWorld& world,
+    const TangentAnchor& anchor,
+    double centerX,
+    double centerZ,
+    double seaLevel,
+    double tideHeight,
+    double springNeap,
+    double windX,
+    double windZ,
+    double calendarSeconds,
+    WaterFlowTerrain* terrain = nullptr);
+
+// Evaluates an analytic vortex field in unrestricted water. Use sampleWaterFlow for terrain-aware queries.
+void evalVorticesAt(
+    const std::vector<WaterVortex>& vortices,
+    double x,
+    double z,
+    double& outFunnelDrop,
+    double& outVx,
+    double& outVz,
+    double& outDownPull,
+    Vec2* outSlope = nullptr,
+    uint16_t expectedBody = std::numeric_limits<uint16_t>::max());
+
+WaterVortexSample sampleWaterVortices(const WaterFlowGrid& grid, double x, double z,
+                                     WaterMedium expected = WaterMedium::Any);
+
+// Velocity, wet depth and funnel are restricted to the queried cell's water body and medium.
+WaterFlowSample sampleWaterFlow(const WaterFlowGrid& grid, double x, double z,
+                                WaterMedium expected = WaterMedium::Any);
+
+} // namespace derivean::sim

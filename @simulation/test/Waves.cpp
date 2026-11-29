@@ -1,9 +1,15 @@
+// Cohesive wave spectrum, surface sampling and flow integration cases (~290 lines).
 #include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/TangentAnchor.hpp"
+#include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 
 using namespace derivean::sim;
 
@@ -77,6 +83,207 @@ void testWaves() {
     pruneWaveImpulses(list, 200.0);
     require(list.empty(), "expired splash impulses prune cleanly");
 
+    // 5. JONSWAP fetch-limited wind-sea growth (Hasselmann et al. 1973; Kahma & Calkoen 1992).
+    WaveForcing bayForcing{};
+    bayForcing.fetchMeters = 350.0;
+    bayForcing.swellHeight = 0.0;
+    bayForcing.localBedDepth = 60.0;
+    WaveForcing oceanForcing{};
+    oceanForcing.fetchMeters = 380000.0;
+    oceanForcing.swellHeight = 0.0;
+    oceanForcing.localBedDepth = 60.0;
+    const WaveField bayWaves = computeWaveField(
+        springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, bayForcing);
+    const WaveField oceanWaves = computeWaveField(
+        springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, oceanForcing);
+    require(oceanWaves.significantHeight > bayWaves.significantHeight * 2.5,
+            "open-ocean fetch builds much larger JONSWAP waves than a sheltered 350 m bay at the same 14 m/s wind");
+    require(oceanWaves.dominantPeriod > bayWaves.dominantPeriod * 1.5,
+            "open-ocean JONSWAP peak period is significantly longer than short-fetch bay chop");
+
+    WaveForcing shortFetch = bayForcing;
+    shortFetch.fetchMeters = 40.0;
+    const auto narrow = computeWaveField(springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, shortFetch);
+    require(narrow.fetchMeters == 40.0 && narrow.significantHeight > 0.0
+                && std::abs(narrow.significantHeight / bayWaves.significantHeight - std::sqrt(40.0 / 350.0)) < 1e-8,
+            "wind-sea growth uses the actual measured short fetch");
+    shortFetch.fetchMeters = 0.0;
+    const auto blockedFetch = computeWaveField(springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, shortFetch);
+    require(blockedFetch.fetchMeters == 0.0 && blockedFetch.significantHeight == 0.0 && blockedFetch.waveEnergy == 0.0,
+            "zero fetch generates no wind sea even in strong winds");
+    const auto neapWind = computeWaveField(neapSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, oceanForcing);
+    require(neapWind.tideHeight != oceanWaves.tideHeight && neapWind.significantHeight == oceanWaves.significantHeight
+                && neapWind.components[2].steepness == oceanWaves.components[2].steepness,
+            "changing the Moon changes the tide without directly changing wind-wave energy or roughness");
+
+    // 6. Propagating and blocked branches of finite-depth wave-current dispersion.
+    WaveForcing opposingCur = oceanForcing;
+    opposingCur.currentX = -0.65;
+    WaveForcing followingCur = oceanForcing;
+    followingCur.currentX = +0.65;
+    const WaveField oppWaves = computeWaveField(
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, opposingCur);
+    const WaveField folWaves = computeWaveField(
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, followingCur);
+    // Components 2..5 are the wind-sea trains.
+    require(oppWaves.components[2].amplitude / oppWaves.components[2].wavelength
+                > folWaves.components[2].amplitude / folWaves.components[2].wavelength,
+            "opposing ocean/tidal current steepens an unblocked wind wave");
+    require(oppWaves.components[2].wavelength < folWaves.components[2].wavelength,
+            "opposing current shortens wind-sea wavelength relative to following current");
+
+    const auto verifyDispersion = [](const WaveComponent& wave, double depth, double current) {
+        constexpr double gravity = 9.80665;
+        const double k = 2.0 * std::numbers::pi / wave.wavelength;
+        const double ku = k * current * wave.dirX;
+        const double intrinsic = std::sqrt(gravity * k * std::tanh(k * depth));
+        require(wave.amplitude > 0.0 && std::abs(wave.speed * k - ku - intrinsic) < 1e-8,
+                "emitted k and phase speed satisfy finite-depth dispersion with current");
+        const double kd = k * depth;
+        const double t = std::tanh(kd);
+        const double group = current * wave.dirX + gravity * (t + kd * (1.0 - t * t)) / (2.0 * intrinsic);
+        require(group > 0.0, "incident energy selects the positive absolute group velocity branch");
+        return wave.speed * k;
+    };
+    const double opposingOmega = verifyDispersion(oppWaves.components[2], 60.0, opposingCur.currentX);
+    const double followingOmega = verifyDispersion(folWaves.components[2], 60.0, followingCur.currentX);
+    require(std::abs(opposingOmega - followingOmega) < 1e-8, "steady current preserves the incident absolute frequency");
+
+    WaveForcing shallowForcing = oceanForcing;
+    shallowForcing.localBedDepth = 2.0;
+    const WaveField shallowDisp = computeWaveField(
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, shallowForcing);
+    require(shallowDisp.components[2].speed < oceanWaves.components[2].speed * 0.85,
+            "finite-depth dispersion slows waves on a 2 m shallow shelf");
+
+    verifyDispersion(shallowDisp.components[2], 2.0, 0.0);
+    WaveForcing blockedForcing = oceanForcing;
+    blockedForcing.currentX = -10.0;
+    const WaveField blocked = computeWaveField(
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, blockedForcing);
+    require(blocked.significantHeight == 0.0 && blocked.waveEnergy == 0.0
+                && std::all_of(blocked.components.begin(), blocked.components.end(),
+                               [](const WaveComponent& wave) { return wave.amplitude == 0.0; }),
+            "supercritical opposing flow blocks the incoming wind spectrum without ghost wave energy");
+
+    // 6b. Closed-form random-sea energy and measured height variance in deep water.
+    const double expectedEnergy = 1025.0 * 9.80665 * storm.significantHeight * storm.significantHeight / 16.0;
+    require(std::abs(storm.waveEnergy - expectedEnergy) < 1e-9, "wave energy uses spectral Hs");
+    double sum = 0.0, sumSquared = 0.0;
+    constexpr int samplesPerAxis = 80;
+    for (int z = 0; z < samplesPerAxis; ++z) {
+        for (int x = 0; x < samplesPerAxis; ++x) {
+            const double h = sampleWaveField(storm, x * 43.13, z * 57.67, 80.0).height - storm.tideHeight;
+            sum += h;
+            sumSquared += h * h;
+        }
+    }
+    const double count = samplesPerAxis * samplesPerAxis;
+    const double sampledHs = 4.0 * std::sqrt(sumSquared / count - (sum / count) * (sum / count));
+    require(std::abs(sampledHs / storm.significantHeight - 1.0) < 0.15,
+            "emitted amplitudes reproduce significant wave height over a representative deep-water patch");
+
+    // 6c. Advance the previous spectrum to the new clock before changing its parameters.
+    WaveForcing phaseForcing = bayForcing;
+    phaseForcing.fetchMeters = 42000.0;
+    const WaveField phaseBefore = computeWaveField(
+        neapSky, observer, 0.0, 12.0, 0.0, 3600.0, 1.0, 101325.0, 0.0, {}, 0.0, phaseForcing);
+    phaseForcing.currentX = 0.02;
+    WaveField phaseAfter = computeWaveField(
+        neapSky, observer, 0.0, 12.01, 0.0, 3600.0, 1.0, 101325.0, 0.0, {}, 0.0, phaseForcing);
+    constexpr double anchorX = 85054.23, anchorZ = 20.31;
+    rebaseWaveField(phaseAfter, phaseBefore, anchorX, anchorZ, 0.0, 0.0);
+    const double hBefore = sampleWaveField(phaseBefore, anchorX, anchorZ, 40.0).height;
+    const double hAfter = sampleWaveField(phaseAfter, 0.0, 0.0, 40.0).height;
+    require(std::abs(hAfter - hBefore) < 0.025,
+            "rebase keeps local carrier and packet phase stable across wind, current and ENU origin changes");
+
+    // 6d. Inland wave sampling and the shared depth budget.
+    WaveForcing swellOnly = oceanForcing;
+    swellOnly.swellHeight = 4.6;
+    const auto oceanSwell = computeWaveField(neapSky, observer, 0.0, 0.0, 0.0, 7.0, 1.0, 101325.0, 0.0, {}, 0.0, swellOnly);
+    require(oceanSwell.components[0].amplitude > 0.0 && sampleWaveField(oceanSwell, 56.0, 21.0, 9.0, false).height == 0.0,
+            "landlocked lake has no wind waves or ocean swell when local wind is zero");
+
+    WaveField crowded = storm;
+    crowded.impulses = {makeWaveImpulse({0.0, 0.0, 0.0}, crowded.time, 1e14, WaveImpulseKind::Earthquake),
+                        makeWaveImpulse({0.0, 0.0, 0.0}, crowded.time, 1e14, WaveImpulseKind::Earthquake)};
+    constexpr double shallowDepth = 0.24;
+    double crest = 0.0, trough = 0.0;
+    for (int x = 0; x < 180; ++x) {
+        const auto sample = sampleWaveField(crowded, double(x), 0.0, shallowDepth);
+        const double oscillation = sample.height - crowded.tideHeight;
+        crest = std::max(crest, oscillation);
+        trough = std::min(trough, oscillation);
+        require(std::abs(oscillation) <= 0.44 * shallowDepth + 1e-9,
+                "combined waves and impulses fit both sides of the available depth budget");
+    }
+    require(crest > 0.05 && trough < -0.05, "depth cap preserves both crests and troughs of the packet");
+
+    // 7. Vortex funnel depression, cyclostrophic swirl and wave integration.
+    std::vector<WaterVortex> vortices;
+    WaterVortex maelstrom{};
+    maelstrom.x = 50.0;
+    maelstrom.z = 20.0;
+    maelstrom.coreRadius = 10.0;
+    maelstrom.circulation = 95.0; // +CW viewed from above in ENU
+    maelstrom.depression = 1.8;
+    maelstrom.suction = 0.75;
+    maelstrom.kind = WaterVortexKind::Maelstrom;
+    vortices.push_back(maelstrom);
+
+    double dropCenter = 0.0, vxC = 0.0, vzC = 0.0, pullC = 0.0;
+    double dropWall = 0.0, vxW = 0.0, vzW = 0.0, pullW = 0.0;
+    double dropFar = 0.0, vxF = 0.0, vzF = 0.0, pullF = 0.0;
+    evalVorticesAt(vortices, 50.0, 20.0, dropCenter, vxC, vzC, pullC);
+    evalVorticesAt(vortices, 59.33, 20.0, dropWall, vxW, vzW, pullW); // peak swirl at r = r_c / sqrt(1.15)
+    evalVorticesAt(vortices, 130.0, 20.0, dropFar, vxF, vzF, pullF);
+    require(dropCenter > 1.7 && dropCenter > dropWall && dropWall > dropFar,
+            "Burgers-Rankine vortex depression peaks at center and decays monotonically outward");
+    require(std::hypot(vxW, vzW) > std::hypot(vxC, vzC) + 0.5 && std::hypot(vxW, vzW) > std::hypot(vxF, vzF) * 3.0,
+            "tangential swirl peaks near r = r_c / sqrt(1.15) and decays in core and far field");
+    require(vxW < 0.0 && vzW > 0.0,
+            "vortex radial suction pulls inward (-X at +X offset) while positive circulation swirls (+Z)");
+    require(pullC > pullF + 0.3, "downward suction peaks inside the vortex core");
+
+    WaveField withVortex = oceanWaves;
+    withVortex.vortices = vortices;
+    const WaveSample noV = sampleWaveField(oceanWaves, 50.0, 20.0, 25.0, true);
+    const WaveSample hasV = sampleWaveField(withVortex, 50.0, 20.0, 25.0, true);
+    require(hasV.height < noV.height - 1.5, "sampleWaveField subtracts Burgers-Rankine funnel depression");
+    WaveField vortexOnly{};
+    vortexOnly.vortices = vortices;
+    const auto centerSide = sampleWaveField(vortexOnly, 59.33, 20.0, 25.0);
+    constexpr double slopeStep = 1e-3;
+    const double left = sampleWaveField(vortexOnly, 59.33 - slopeStep, 20.0, 25.0).height;
+    const double right = sampleWaveField(vortexOnly, 59.33 + slopeStep, 20.0, 25.0).height;
+    require(centerSide.normalX < 0.0
+                && std::abs(-centerSide.normalX / centerSide.normalY - (right - left) / (2.0 * slopeStep)) < 1e-6,
+            "the funnel surface rises outward and its normal tilts inward");
+
+    // 8. End-to-end SphereWorld WaterFlowGrid & WaveForcing build + bilinear sampling.
+    const SphereWorld world = makeSphereWorld(42, 4.54e9, 4, 21);
+    const Vec3 uProbe = normalized(Vec3{1.0, 0.25, 0.4});
+    const TangentAnchor anchor = anchorAt(uProbe);
+    const WaterFlowGrid grid = buildWaterFlowGrid(
+        world, anchor, 0.0, 0.0, world.planet.seaLevel, 0.2, 0.7, 9.0, 3.0, 12.0);
+    require(grid.size == WaterFlowGridSize && grid.bedDepth.size() == size_t(WaterFlowGridSize * WaterFlowGridSize),
+            "buildWaterFlowGrid populates a complete 64x64 coastal bathymetry & current grid");
+    const WaterFlowSample fs = sampleWaterFlow(grid, 12.0, -8.0);
+    require(fs.valid && std::isfinite(fs.bedDepth) && std::isfinite(fs.velX) && std::isfinite(fs.velZ)
+                && fs.plumeTurbidity >= 0.0 && fs.plumeTurbidity <= 1.0,
+            "sampleWaterFlow returns finite bathymetry, currents, and bounded estuarine plume");
+    const WaveForcing forcing = computeWaveForcing(
+        world, anchor, 0.0, 0.0, 9.0, 3.0, world.planet.seaLevel, 0.2, fs.velX, fs.velZ, std::max(0.5, fs.bedDepth));
+    require(forcing.fetchMeters >= 0.0 && forcing.fetchMeters <= 420000.0 && forcing.swellHeight == 0.0,
+            "local wind forcing reports bounded fetch and does not synthesize incoming remote swell");
+    const auto land = sampleSphereTerrain(world.planet, anchor.up);
+    const double drySea = std::min(world.planet.seaLevel, land.ground - 1.0);
+    const WaveForcing dryForcing = computeWaveForcing(world, anchor, 0.0, 0.0, 9.0, 3.0, drySea, 0.0, 0.0, 0.0, 40.0);
+    require(dryForcing.fetchMeters == 0.0 && dryForcing.swellHeight == 0.0,
+            "the dry query cannot acquire open-water fetch or swell");
+
     std::cout << "PASS [Waves] springTide=" << springCalm.tideHeight << "m stormHs=" << storm.significantHeight
-              << "m quakeFront=" << atFrontLake.height << "m\n";
+              << "m bayHs=" << bayWaves.significantHeight << "m oceanHs=" << oceanWaves.significantHeight
+              << "m vortexDrop=" << dropCenter << "m gridVortices=" << grid.vortices.size() << "\n";
 }

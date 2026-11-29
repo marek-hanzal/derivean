@@ -19,8 +19,37 @@ Coastal Engineering Research Center (1984). *Shore Protection Manual*, 4th ed., 
 
 ### Fenton and McKee 1990: wavelength in any depth
 Fenton, J. D., McKee, W. D. (1990). On calculating the lengths of water waves. *Coastal Engineering* 14(6), 499–513. doi:10.1016/0378-3839(90)90032-R
-- **Model:** explicit kh from the deep-water k₀h, so energy travels at n·c.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:30`.
+- **Model:** explicit kh from the deep-water k₀h, so energy travels at n·c. The live wave field solves the finite-depth relation numerically.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:30`, `@simulation/src/water/fn/Waves.cpp`.
+- **Checked by:** `@simulation/test/Waves.cpp`.
+
+### Hasselmann et al. 1973; Kahma and Calkoen 1992; Mitsuyasu et al. 1975: JONSWAP fetch-limited wind-sea spectrum
+Hasselmann, K., Barnett, T. P., Bouws, E., Carlson, H., Cartwright, D. E., Enke, K., Ewing, J. A., Gienapp, H., Hasselmann, D. E., Kruseman, P., Meerburg, A., Müller, P., Olbers, D. J., Richter, K., Sell, W., Walden, H. (1973). Measurements of wind-wave growth and swell decay during the Joint North Sea Wave Project (JONSWAP). *Ergänzungsheft zur Deutschen Hydrographischen Zeitschrift*, Reihe A (8°), Nr. 12, 1–95.
+
+Kahma, K. K., Calkoen, C. J. (1992). Reconciling discrepancies in the observed growth of wind-generated waves. *Journal of Physical Oceanography* 22(12), 1389–1405. doi:10.1175/1520-0485(1992)022<1389:RDITOG>2.0.CO;2
+
+Mitsuyasu, H., Tasai, F., Suhara, T., Mizuno, S., Ohkusu, M., Honda, T., Rikiishi, K. (1975). Observations of the directional spectrum of ocean waves using a cloverleaf buoy. *Journal of Physical Oceanography* 5(4), 750–760. doi:10.1175/1520-0485(1975)005<0750:OOTDSO>2.0.CO;2
+- **Model:** dimensionless fetch `x̃ = g·F/U₁₀²` driving wind-sea `H_s` and peak period `T_p` (capped at Pierson-Moskowitz fully developed sea) and fixed directional bands for the local wind sea. Swell is an independent boundary input.
+- **Used in:** `@simulation/src/water/fn/WaterForcing.cpp`, `@simulation/src/water/fn/Waves.cpp`.
+- **Checked by:** `@simulation/test/Waves.cpp`.
+
+### Longuet-Higgins and Stewart 1961: wave-current interaction
+Longuet-Higgins, M. S., Stewart, R. W. (1961). The changes in amplitude of short gravity waves on steady non-uniform currents. *Journal of Fluid Mechanics* 10(4), 529–549. doi:10.1017/S0022112061000342
+- **Model:** Doppler frequency shift `ω_abs = ω_rel + k·U` and wave-action conservation steepening waves against opposing tidal/ocean currents and lengthening them on following currents.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`.
+- **Checked by:** `@simulation/test/Waves.cpp`.
+
+### Chawla and Kirby 2002: blocking on opposing currents
+
+Chawla, A., Kirby, J. T. (2002). Monochromatic and random wave breaking at blocking points. *Journal of Geophysical Research: Oceans* 107(C7). doi:10.1029/2001JC001042
+- **Model:** finite-depth Doppler dispersion at a fixed absolute frequency. The downstream branch ends where current cancels intrinsic group speed.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`.
+
+### Electric Power Research Institute 2011: spectral wave height and energy
+
+Electric Power Research Institute (2011). *Mapping and Assessment of the United States Ocean Wave Energy Resource*. Report 1024638, Appendix D. https://www1.eere.energy.gov/water/pdfs/mappingandassessment.pdf
+- **Model:** spectral significant wave height `H_m0 = 4√m_0` and irregular-wave energy density `ρg m_0`.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`.
 
 ### Sallenger 2000: overwash
 Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal of Coastal Research* 16(3), 890–895. https://pubs.usgs.gov/publication/70022487
@@ -29,8 +58,8 @@ Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal o
 
 ### Battjes and Janssen 1978: depth-limited wave breaking
 Battjes, J. A., Janssen, J. P. F. M. (1978). Energy loss and set-up due to breaking of random waves. *Proceedings of the 16th International Conference on Coastal Engineering*, ASCE, 569–587. https://repository.tudelft.nl/record/uuid%3A2fba43fe-f8bd-42ac-85ee-848312d2e27e
-- **Model:** depth-limited coastal breaking wave amplitude cap (`maxAmp = 0.44 * max(0.20, d)`) shared across physics, CPU height sampling, and GPU surface displacement.
-- **Used in:** `@simulation/src/water/fn/Waves.cpp:238`, `@game/src/water/service/WaveField.ts:171`, `@game/src/water/fn/waveSurface.ts:59,276` (DREV-019).
+- **Model:** engineering cap on the combined live wave height in shallow water, based on the breaker index `H_max = γd`. The numerical sampler uses this depth-limited approximation to breaking.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp` (DREV-019).
 
 ## Cliffs, beaches and banks
 
@@ -127,5 +156,44 @@ Engelund, F., Hansen, E. (1967). *A Monograph on Sediment Transport in Alluvial 
 Engelund, F. (1966). Hydraulic resistance of alluvial streams. *Journal of the Hydraulics Division, ASCE* 92(HY2), 315–326. doi:10.1061/JYCEAJ.0001417
 - **Model:** total load of a sand bed under the dune-bed shear; total shear from grain shear θ′ = 0.06 + 0.4·θ².
 - **Used in:** `Mouth.cpp:45`, `:47`, `:59` (held); `docs/handoff/coast.md:27`, `:68`.
+
+## Currents, estuaries, and emergent water vortices
+
+### Parker 2007: principal lunar tidal constituent
+
+Parker, B. B. (2007). *Tidal Analysis and Prediction*. NOAA Special Publication NOS CO-OPS 3. https://tidesandcurrents.noaa.gov/publications/Tidal_Analysis_and_Predictions.pdf
+- **Model:** M2 period of about 12.42 hours. A local idealized tidal-current constituent uses the astronomical calendar.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@engine/src/game/fn/GameWater.cpp`.
+
+### Ekman 1905: wind-driven surface drift
+Ekman, V. W. (1905). On the influence of the Earth's rotation on ocean-currents. *Arkiv för Matematik, Astronomi och Fysik* 2(11), 1–52.
+- **Model:** idealized wind-driven surface current with opposite deflection in the two hemispheres. The model fades out the deflection close to the equator and respects impermeable coastal faces.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+
+### Manning 1890; Chow 1959: open-channel river flow
+Manning, R. (1890). On the flow of water in open channels and pipes. *Transactions of the Institution of Civil Engineers of Ireland* 20, 161–207.
+
+Chow, V. T. (1959). *Open-Channel Hydraulics*. McGraw-Hill, New York. ISBN 978-0-07-010776-2.
+- **Model:** uniform open-channel river velocity `v = (1/n)·R_h^(2/3)·S^(1/2)` (natural gravel/cobble bed roughness `n ≈ 0.035`) using the free-surface gradient and the wet depth as hydraulic radius in the wide-channel approximation. Resolved discharge caps the flux. Froude number compares speed with the shallow-water gravity wave speed.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@engine/src/game/fn/Player.cpp`.
+
+### Geyer and MacCready 2014: estuarine circulation and river plumes
+Geyer, W. R., MacCready, P. (2014). The estuarine circulation. *Annual Review of Fluid Mechanics* 46, 175–197. doi:10.1146/annurev-fluid-010313-141302
+- **Model:** multi-pass freshwater and suspended-sediment plume mixing across connected river mouths. The local grid supplies plume turbidity.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+
+### Okubo 1970; Weiss 1991: coherent eddy identification
+Okubo, A. (1970). Horizontal dispersion of floatable particles in the vicinity of velocity singularities such as convergences. *Deep-Sea Research* 17(3), 445–454. doi:10.1016/0011-7471(70)90059-8
+
+Weiss, J. (1991). The dynamics of enstrophy transfer in two-dimensional hydrodynamics. *Physica D: Nonlinear Phenomena* 48(2–3), 273–294. doi:10.1016/0167-2789(91)90088-Q
+- **Model:** Okubo-Weiss parameter `W = s_n² + s_s² − ζ² < 0` detecting rotation-dominated coherent eddies (`RiverEddy`, `HeadlandWake`, `Maelstrom`) from discrete current vorticity `ζ = ∂U_z/∂x − ∂U_x/∂z`.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+
+### Vatistas, Kozel and Mih 1991: smooth algebraic vortex core
+
+Vatistas, G. H., Kozel, V., Mih, W. C. (1991). A simpler model for concentrated vortices. *Experiments in Fluids* 11, 73–76. doi:10.1007/BF00198434
+- **Model:** Rational vortex core at `n=1`. The water model derives a free-surface depression and normal consistent with radial balance in the core and tapers a finite region of influence.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+- **Checked by:** `@simulation/test/Waves.cpp`.
 
 The critical Shields stress the mouth uses is credited under [landscape](landscape.md).

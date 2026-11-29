@@ -135,12 +135,20 @@ struct WaveFrame {
     double windSpeed{};
     double waveEnergy{};
     double significantHeight{};
+    double fetchMeters{180000.0};
+    double dominantPeriod{8.0};
     double time{};
     double seaLevel{};
     std::array<double, 3> absorption{0.36, 0.055, 0.018};
     std::array<double, 3> scatter{0.0016, 0.014, 0.032};
     std::array<sim::WaveComponent, sim::WaveComponentCount> components{};
     std::vector<sim::WaveImpulse> impulses;
+    std::vector<sim::WaterVortex> vortices;
+};
+
+struct WaterFlowProjection {
+    uint64_t version{};
+    sim::WaterFlowGrid grid;
 };
 
 // Local terrain-derived acoustic geometry around the player (cached per 1.5 m movement).
@@ -232,6 +240,7 @@ struct Frame {
     Position particleOrigin{};
     WaterBudget water;
     std::optional<float> waterDepth;
+    std::optional<float> eyeWaterDepth;  // depth in voxel water at the camera, independently of the feet
     size_t editedTiles{}, visibleChunks{}, bodies{};
     uint64_t sandAirborne{}, sandDeposited{}, sandEscaped{};
     double debrisEscapedKg{}, excavatedKg{}, nativeMs{};
@@ -245,6 +254,7 @@ struct Frame {
     std::optional<VoxelBox> voxelBox;
     std::optional<double> ground;
     std::optional<double> waterLevel;
+    bool overOcean{};
     bool siteReady{true}, localReady{true}, regionReady{true};
     bool farReady{true};
     std::array<uint32_t, FarDataLevels> tilesWanted{}, tilesFinished{};
@@ -267,6 +277,7 @@ struct Frame {
     SphereFrame sphere;
     CelestialFrame celestial;
     WaveFrame waves;
+    std::optional<WaterFlowProjection> waterFlow;
     StormFrame storm;
     AcousticEnvironment acoustics;
     std::vector<LightningBolt> lightningBolts;

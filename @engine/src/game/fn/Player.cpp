@@ -1,5 +1,7 @@
+// Cohesive player locomotion, swimming, water-current/vortex drift, wind/storm drag, and collision recovery (~260 lines).
 #include "game/type/Player.hpp"
 #include "sphere/fn/StormSystems.hpp"
+#include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
 
 #include <algorithm>
@@ -67,21 +69,32 @@ bool clearOfGround(const Game& game, Position feet) {
 
 } // namespace
 
-Footing footingAt(Game& game, Position point) {
-    Footing footing;
+sim::SphereTerrainColumn footingColumnAt(Game& game, Position point) {
     const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * point[0] + game.anchor.south * point[2]);
-    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u, &game.terrainCellHint);
+    return sim::sampleSphereTerrain(game.nature.sphere.planet, u, &game.terrainCellHint);
+}
+
+Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* cached) {
+    Footing footing;
+    footing.column = cached ? *cached : footingColumnAt(game, point);
+    const sim::SphereTerrainColumn& col = footing.column;
     footing.ground = col.ground;
-    footing.column = col;
-    footing.hasColumn = true;
     if (col.oceanConnected && col.seaLevel > -50000.0) {
-        const double bedDepth = std::max(0.05, col.seaLevel + game.waves.tideHeight - col.ground);
-        const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true);
+        const double bedDepth = std::max(0.0, col.seaLevel + game.waves.tideHeight - col.ground);
+        const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true, 0.34, &game.waterFlow);
         const double surfaceY = col.seaLevel + ws.height;
-        if (surfaceY > col.ground) footing.water = surfaceY;
+        if (surfaceY > col.ground) {
+            footing.water = surfaceY;
+            footing.overOcean = true;
+        }
     }
     if (col.freshwaterLevel > col.ground + 0.05) {
-        footing.water = footing.water ? std::max(*footing.water, col.freshwaterLevel) : col.freshwaterLevel;
+        const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, point[0], point[2], sim::WaterMedium::Fresh);
+        const double riverSurf = std::max(col.ground, col.freshwaterLevel - flow.funnelDrop);
+        if (!footing.water || riverSurf > *footing.water) {
+            footing.water = riverSurf;
+            footing.overOcean = false;
+        }
     }
     return footing;
 }
@@ -112,12 +125,13 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     if (game.held) move.mode = PlayerMove::Mode::Hold;
     const Position wading{feet[0], feet[1] + 0.035, feet[2]};
     double depth = waterDepth(game.water, wading).value_or(0);
-    if (footing.water) {
+    double naturalDepth = 0.0;
+    if (footing.water && footing.ground) {
         const bool aboveBed = feet[1] > *footing.ground - BedDepth;
         const bool openToSea = materialAt(game.world, cellAt({feet[0], feet[1] + PlayerHeight + 0.25, feet[2]})) == Material::Air;
         if (aboveBed || openToSea) {
-            const double natural = std::max(0.0, *footing.water - feet[1]);
-            depth = std::max(depth, natural);
+            naturalDepth = std::max(0.0, *footing.water - feet[1]);
+            depth = std::max(depth, naturalDepth);
         }
     }
     if (depth > 0.0) {
@@ -149,9 +163,22 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     }
     move.velocity = {float(command.x / scale) * drag * speed, vy, float(command.z / scale) * drag * speed};
 
+    // Physical water current (Gauckler-Manning rivers, tidal races, Ekman drift) and Burgers-Rankine
+    // eddy/maelstrom tangential swirl + gentle core suction when wading or swimming in open surface water.
+    const bool aboveGround = !footing.ground || feet[1] > *footing.ground - 3.0;
+    if (aboveGround && naturalDepth > 0.15 && !game.held) {
+        const auto medium = footing.overOcean ? sim::WaterMedium::Marine : sim::WaterMedium::Fresh;
+        const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, feet[0], feet[2], medium);
+        const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);
+        move.velocity[0] += float(std::clamp(flow.velX * submerge, -4.5, 4.5));
+        move.velocity[2] += float(std::clamp(flow.velZ * submerge, -4.5, 4.5));
+        if (flow.downPull > 0.05 && move.lift > 0.05f) {
+            move.velocity[1] -= float(std::clamp(flow.downPull * 0.45 * submerge, 0.0, 1.4));
+        }
+    }
+
     // Physical wind, hurricane & tornado vortex forces when NOT flying (flight returns early above, exempting you!).
     // Sheltered underground caves or deep underwater diving shield the player from surface winds.
-    const bool aboveGround = !footing.ground || feet[1] > *footing.ground - 3.0;
     const bool exposedAir = aboveGround && depth < 0.85;
     if (exposedAir && !game.held) {
         const StormFrame& st = game.lastStorm;

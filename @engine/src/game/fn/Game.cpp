@@ -1,4 +1,5 @@
 // Cohesive real-time game loop & floating-origin ENU world session coordinator (~520 lines).
+#include "game/fn/GameWater.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/Player.hpp"
@@ -118,7 +119,8 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     advanceWater(game.water, game.world, FixedStep, &game.physics, lowestMoving, game.waterEnv);
     if (hasOcean && game.water.ticks != game.lastCoastalTick) {
         game.lastCoastalTick = game.water.ticks;
-        stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor);
+        stepCoastalWaves(game.water, game.world, game.waves, game.physics.eye(), game.coastalCursor,
+                         &game.nature.sphere.planet, &game.anchor, &game.waterFlow);
     }
     stepSand(game.sand, game.world, game.water, FixedStep, game.landed, &game.physics, lowestMoving);
     if (!game.landed.empty()) {
@@ -127,6 +129,7 @@ void move(Game& game, const Command& command, double scale, const Footing& footi
     }
     game.accumulator -= FixedStep;
     game.clock += FixedStep;
+    game.waves.time = game.clock;
 }
 
 // Rebuilds transient anchor-local chunk/collider/mesh caches after an ENU anchor shift while preserving all
@@ -311,10 +314,10 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
     frame.streamingMs += millisecondsSince(start);
 }
 
-void projectNature(Game& game, Frame& frame, bool recentered, const Footing* cachedFooting) {
+void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereTerrainColumn* cachedColumn) {
     const auto start = Clock::now();
     projectScene(game, frame);
-    const Footing footing = cachedFooting ? *cachedFooting : footingAt(game, frame.eye);
+    const Footing footing = footingAt(game, frame.eye, cachedColumn);
     const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
     const Position velocity = game.physics.velocity();
     advanceCubes(game.cubes, game.nature, game.anchor, game.anchorEpoch, frame.eye, clearance,
@@ -333,7 +336,7 @@ void projectNature(Game& game, Frame& frame, bool recentered, const Footing* cac
     const Material voxelUnder = known(game.world, chunkOf(underFeet)) ? materialAt(game.world, underFeet) : Material::Air;
     frame.groundMaterial = (voxelUnder != Material::Air)
         ? voxelUnder
-        : (footing.hasColumn ? footing.column.surface : Material::Basalt);
+        : footing.column.surface;
     frame.onGround = !game.flying && !game.held && game.physics.onGround();
     if (!recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2) {
         const float landEnergy = static_cast<float>(std::clamp((-game.lastVelY - 2.0) / 10.0, 0.25, 1.0));
@@ -345,13 +348,15 @@ void projectNature(Game& game, Frame& frame, bool recentered, const Footing* cac
     const bool inRoofedCave = footing.ground && feetNow[1] <= *footing.ground - 1.0
         && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
     frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
+    frame.overOcean = !inRoofedCave && footing.overOcean;
     frame.siteReady = frame.localReady = frame.regionReady = true;
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();
     frame.pendingCubes = game.cubes.missing;
     frame.farReady = game.cubes.whole;
     frame.farData = game.cubes.shownByData;
     frame.streamingReady = !game.held;
-    projectSky(game, frame, footing.ground, recentered, footing.hasColumn ? &footing.column : nullptr);
+    projectWaterState(game, frame);
+    projectSky(game, frame, footing.ground, recentered, &footing.column);
 }
 
 void turnCalendar(Game& game, const Command& command) {
@@ -458,19 +463,28 @@ Frame advance(Game& game, const Command& command) {
     streamTerrain(game, frame, teleported || recentered);
     streamColliders(game);
     game.held = awaitsGround(game);
-    std::optional<Footing> tickFooting;
-    Position footingAtPos{};
+    if (command.active && (command.dig || command.place)) {
+        if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
+        streamColliders(game);
+    }
+    prepareClouds(game, frame, recentered || teleported);
+    const Position footingAtPos = game.physics.feet();
+    const sim::SphereTerrainColumn column = footingColumnAt(game, footingAtPos);
+    prepareWater(game, frame, column);
     if (command.active) {
-        if (command.dig || command.place) {
-            if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
-            streamColliders(game);
-        }
         game.jumpQueued |= command.jump;
         game.accumulator += std::clamp(command.elapsed, 0.0, 0.1);
         const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
-        footingAtPos = game.physics.feet();
-        tickFooting = footingAt(game, footingAtPos);
-        while (game.accumulator + 1e-9 >= FixedStep) move(game, command, scale, *tickFooting);
+        Position cachedPoint = footingAtPos;
+        sim::SphereTerrainColumn cachedColumn = column;
+        while (game.accumulator + 1e-9 >= FixedStep) {
+            const Position feet = game.physics.feet();
+            if (std::hypot(feet[0] - cachedPoint[0], feet[2] - cachedPoint[2]) >= 1e-4) {
+                cachedColumn = footingColumnAt(game, feet);
+                cachedPoint = feet;
+            }
+            move(game, command, scale, footingAt(game, feet, &cachedColumn));
+        }
         recoverPlayer(game);
         retireDebris(game, frame);
         streamColliders(game);
@@ -482,9 +496,8 @@ Frame advance(Game& game, const Command& command) {
     }
 
     frame.eye = game.physics.eye();
-    const bool reuseFooting = tickFooting.has_value()
-        && std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
-    projectNature(game, frame, recentered, reuseFooting ? &*tickFooting : nullptr);
+    const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
+    projectNature(game, frame, recentered, reuseColumn ? &column : nullptr);
     const Bounds view = particleView(frame.eye);
     const Cell pAnchor = chunkBounds(chunkOf(cellAt(frame.eye))).min;
     frame.particleOrigin = {pAnchor.x * double(VoxelSize), pAnchor.y * double(VoxelSize), pAnchor.z * double(VoxelSize)};
@@ -492,6 +505,7 @@ Frame advance(Game& game, const Command& command) {
     projectSand(frame.particles, game.sand, view, frame.particleOrigin);
     frame.water = game.water.budget;
     frame.waterDepth = waterDepth(game.water, {frame.eye[0], frame.eye[1] - (PlayerEyeHeight - 0.035), frame.eye[2]});
+    frame.eyeWaterDepth = waterDepth(game.water, frame.eye);
     for (const auto& body : game.bodies)
         frame.debris.push_back({body.id.GetIndexAndSequenceNumber(), game.physics.pose(body.id)});
     frame.flying = game.flying;
@@ -510,6 +524,7 @@ Frame advance(Game& game, const Command& command) {
 
 void emitWaveImpulse(Game& game, Position origin, double energyJoules, sim::WaveImpulseKind kind) {
     pushWaveImpulse(game.waveImpulses, origin, game.clock, energyJoules, kind);
+    game.waves.impulses = game.waveImpulses;
 }
 
 std::vector<Edit> takeEdits(Game& game) { return takeEdits(game.edits); }
