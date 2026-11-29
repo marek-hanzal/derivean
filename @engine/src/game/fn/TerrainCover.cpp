@@ -62,20 +62,22 @@ int apply(Game& game, CoverDeposit deposit, Material material, DepositChanges& c
     if (deposit.sixteenths <= 0 || !known(game.world, chunkOf(surface)) ||
         !supportsCover(materialAt(game.world, surface))) return 0;
     const SurfaceCover previous = coverAt(game.world.cover, surface);
-    if (previous.steps && previous.material != material) return 0;
+    if (previous.steps && !coverSupportedBy(materialAt(game.world, surface), material)) return 0;
     int accepted = 0;
-    int resident = previous.steps;
+    SurfaceCover resident = previous;
     std::optional<sim::Vec3> origin;
-    const auto setLayer = [&](int steps) {
-        const SurfaceCover layer{material, uint8_t(steps)};
+    const auto setLayer = [&](SurfaceCover layer) {
+        layer = normalizeCover(layer);
         setCover(game.world.cover, surface, layer);
         if (origin) game.coverProjection.projected[surface].push_back({*origin, layer});
         dirtyCover(changes.dirty, surface);
     };
     while (accepted < deposit.sixteenths && openForCover(game, surface + Up)) {
-        const int add = std::min(deposit.sixteenths - accepted, CoverSteps - resident);
-        if (resident + add < CoverSteps) {
-            setLayer(resident + add);
+        const int add = std::min(deposit.sixteenths - accepted, CoverSteps - int(resident.steps));
+        const SurfaceCover combined = mergeSurfaceCover(resident, material, add);
+        if (int(combined.steps) < CoverSteps) {
+            setLayer(combined);
+            resident = combined;
             accepted += add;
             break;
         }
@@ -83,21 +85,22 @@ int apply(Game& game, CoverDeposit deposit, Material material, DepositChanges& c
             // Moving bodies can delay promotion. Keep the part that still fits in this layer.
             const int partial = add - 1;
             if (partial > 0) {
-                setLayer(resident + partial);
+                resident = mergeSurfaceCover(resident, material, partial);
+                setLayer(resident);
                 accepted += partial;
             }
             break;
         }
-        if (!origin && resident) origin = consumeProjection(game.coverProjection, surface, material);
+        if (!origin && resident.steps) origin = consumeProjection(game.coverProjection, surface, resident.material);
         surface = surface + Up;
-        setVoxel(game.world, surface, material);
+        setVoxel(game.world, surface, combined.material);
         changes.solids.push_back(surface);
         if (origin) {
             *origin = *origin + sim::normalized(*origin) * double(VoxelSize);
             changes.origins.insert_or_assign(surface, *origin);
         }
         accepted += add;
-        resident = 0;
+        resident = SurfaceCover{};
     }
     return accepted;
 }

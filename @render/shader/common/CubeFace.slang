@@ -117,21 +117,33 @@ public bool faceMolten(uint2 zw) { return (zw.x & (1u << 23u)) != 0u; }
 public uint faceOcclusion(uint2 zw) { return (zw.x >> 24u) & 255u; }
 public uint faceLevel(uint2 zw) { return (zw.y >> 3u) & 15u; }
 
-// Bit 16 is set only on the connected marine sheet (PackFaces.cpp).
+// Bit 16: connected marine sheet on water, OR cold moisture+mixture surfaceState flag on terrain (PackFaces.cpp).
 public bool faceOpenOcean(uint2 faceZW) { return (faceZW.y & (1u << 16u)) != 0u; }
+public bool faceHasSurfaceState(uint2 faceZW) { return (faceZW.y & (1u << 16u)) != 0u; }
 
 // Detached marine pools use seawater optics without open-ocean dynamics.
 public bool faceSalineWater(uint2 faceZW) { return (faceZW.y & (1u << 17u)) != 0u; }
 
-// Bits 26..31 carry per-voxel quantized physical temperature (0 = unencoded, 1..63 = 500..1802 K)
-// on terrain faces, or local bathymetry (0 = unencoded, 1 = 0 m dry apron, 2..63 = 1..62 m) on water sheets.
-public uint faceThermal(uint2 faceZW) { return (faceZW.y >> 26u) & 63u; }
+// Raw 6-bit auxiliary field in bits 26..31.
+public uint faceAux6(uint2 faceZW) { return (faceZW.y >> 26u) & 63u; }
+
+// On terrain: bits 26..31 carry quantized temperature [500..1802 K] when bit 16 == 0,
+// OR 3-bit pore moisture [0..7] + 3-bit secondary mix class [0..7] when bit 16 == 1.
+public uint faceThermal(uint2 faceZW) { return faceHasSurfaceState(faceZW) ? 0u : faceAux6(faceZW); }
+public float faceSurfaceMoisture(uint2 faceZW) {
+    return faceHasSurfaceState(faceZW) ? (float(faceAux6(faceZW) & 7u) / 7.0) : 0.0;
+}
+public uint faceSurfaceMixClass(uint2 faceZW) {
+    return faceHasSurfaceState(faceZW) ? ((faceAux6(faceZW) >> 3u) & 7u) : 0u;
+}
+
+// On water sheets (levels 1..14), bits 26..31 carry local bathymetry (0 = unencoded, 1 = 0 m dry apron, 2..63 = 1..62 m).
 public float faceWaterBedDepth(uint2 faceZW) {
-    uint code = faceThermal(faceZW);
+    uint code = faceAux6(faceZW);
     return code == 0u ? -1.0 : float(code - 1u);
 }
 // On level-0 1/16 voxel-wave faces, bits 26..31 carry advected surface foam aeration [0..1].
 public float faceWaterFoam(uint2 faceZW) {
-    uint code = faceThermal(faceZW);
+    uint code = faceAux6(faceZW);
     return code == 0u ? 0.0 : saturate(float(code - 1u) / 62.0);
 }

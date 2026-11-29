@@ -1,4 +1,4 @@
-// Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, 80 kg Jolt physics, and voxel-wave SWE (393 lines).
+// Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, moisture/mixing, 80 kg Jolt physics, and voxel-wave SWE (523 lines).
 #include "game/type/Game.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "terrain/type/CoverMesh.hpp"
@@ -244,14 +244,16 @@ void lightSixteenthGrainSettling() {
                && !sand.dirtyCoverChunks.empty(),
            "A 3/16 snow grain settles into 3/16 SurfaceCover without popping a full 12.5 cm voxel");
 
-    // Mixed-material 1/16 grain landing on existing 3/16 Snow conserves volume (5/16 total, no 16x amplification).
-    launchSandGrain(sand, cellCenter(floor + Cell{0, 1, 0}), {0.0, -0.5, 0.0}, Material::Sand, 2);
+    // Mixed-material 1/16 grain landing on existing 3/16 Snow conserves BOTH constituents & total volume (3/16 Snow + 2/16 Sand)!
+    launchSandGrain(sand, cellCenter(floor + Cell{0, 1, 0}), {0.0, -0.5, 0.0}, Material::Sand, 2, 128);
     for (int i = 0; i < 30 && !sand.grains.empty(); ++i) {
         stepSand(sand, world, water, 1.0 / 60.0, landed);
     }
+    const SurfaceCover mixed = coverAt(world.cover, floor);
     expect(sand.grains.empty() && materialAt(world, floor + Cell{0, 1, 0}) == Material::Air
-               && coverAt(world.cover, floor).steps == 5 && coverAt(world.cover, floor).material == Material::Sand,
-           "A 2/16 sand grain landing on 3/16 snow conserves mass into 5/16 cover without spawning a full voxel");
+               && mixed.steps == 5 && mixed.material == Material::Snow
+               && mixed.secondary == Material::Sand && mixed.secondarySteps == 2 && mixed.moisture > 30,
+           "A damp 2/16 sand grain landing on 3/16 snow preserves both snow & sand constituents and weighted moisture");
 
     // First-class 1/16 Jolt collider height + 80 kg player snow footprint displacement & rim conservation.
     Game game;
@@ -382,6 +384,132 @@ void voxelWavePropagationAndMeshing() {
            "Dry interior cells never conjure phantom water when bedRow refreshes");
 }
 
+void coverMoistureAndMixingPhysics() {
+    // 1. Non-destructive mixing, proportional stripping, effective wet density, and GPU bit encoding.
+    const SurfaceCover base{Material::Snow, 4, 0, Material::Air, 0, 0};
+    const SurfaceCover dirty = mergeSurfaceCover(base, Material::Soil, 2, 0, 120);
+    expect(dirty.steps == 6 && dirty.material == Material::Snow && dirty.secondary == Material::Soil
+               && dirty.secondarySteps == 2 && dirty.moisture == 40,
+           "Merging 2/16 wet Soil onto 4/16 dry Snow preserves both constituents and volume-weighted moisture");
+    expect(coverEffectiveDensity(dirty) > materialInfo(Material::Snow).density,
+           "Mixed Snow + Soil with pore moisture increases effective bulk density");
+
+    SurfaceCover taken{};
+    const SurfaceCover left = stripSurfaceCover(dirty, 3, taken);
+    expect(left.steps == 3 && taken.steps == 3
+               && left.secondarySteps + taken.secondarySteps == dirty.secondarySteps
+               && left.moisture == dirty.moisture && taken.moisture == dirty.moisture,
+           "Stripping mixed cover strictly conserves constituent counts and pore moisture across both halves");
+
+    const uint16_t coldWord = uint16_t(packCoverMaterialWord(dirty));
+    expect(((coldWord >> 14) & 1u) == 1u && (((coldWord >> 8) & 7u) == (dirty.moisture >> 5))
+               && (((coldWord >> 11) & 7u) == coverMixClass(Material::Soil)),
+           "Cold mixed/wet cover packs surfaceState flag (bit 14), 3-bit moisture, and 3-bit mix class");
+    const SurfaceCover hotLava = mergeSurfaceCover(dirty, sim::moltenMaterial(Material::Basalt), 3, 45, 200);
+    expect(hotLava.moisture == 0 && hotLava.thermal == 45,
+           "Hot molten rock boils off pore moisture on contact while preserving thermal code");
+
+    // 2. Thawing Snow + Soil mixture turns snow directly into pore water -> wet mud without losing Soil!
+    Game game;
+    const Cell pCell = cellAt(game.physics.feet()) + Cell{0, -1, 0};
+    const Cell ck = chunkOf(pCell);
+    loadChunk(game.world, ChunkVoxels{ck, {}, 0, 0});
+    const Cell nbCell = pCell + Cell{1, 0, 0};
+    if (chunkOf(nbCell) != ck) loadChunk(game.world, ChunkVoxels{chunkOf(nbCell), {}, 0, 0});
+    setVoxel(game.world, pCell, Material::Granite);
+    setVoxel(game.world, nbCell, Material::Granite);
+    setCover(game.world.cover, pCell, {Material::Snow, 5, 0, Material::Soil, 2, 0});
+    setCover(game.world.cover, nbCell, {Material::Sand, 4, 0, Material::Air, 0, 0});
+    // Step warm sunny spring weather until snow melts out of the Snow+Soil mixture.
+    for (int s = 0; s < 40; ++s) {
+        stepCoverMoistureAndPhase(game, game.physics.feet(), 22.0, {1.0, 0.0, 0.0}, 0.85, 0.25);
+    }
+    const SurfaceCover thawed = coverAt(game.world.cover, pCell);
+    expect(thawed.steps >= 2 && (thawed.material == Material::Soil || thawed.secondary == Material::Soil)
+               && thawed.steps < 5 && thawed.moisture > 0,
+           "Warm sunlight melts snow out of a Snow+Soil mixture while retaining Soil as wet mud");
+
+    // 3. Step-weighted conservative capillary wicking transfers pore moisture without creating net water mass.
+    setCover(game.world.cover, pCell, {Material::Sand, 6, 0, Material::Air, 0, 240});
+    setCover(game.world.cover, nbCell, {Material::Sand, 6, 0, Material::Air, 0, 0});
+    const int waterMassBefore = 6 * 240;
+    for (int s = 0; s < 12; ++s) {
+        stepCoverMoistureAndPhase(game, game.physics.feet(), 10.0, {0.0, 0.0, 0.0}, 0.0, 0.25);
+    }
+    const SurfaceCover pAfter = coverAt(game.world.cover, pCell);
+    const SurfaceCover nbAfter = coverAt(game.world.cover, nbCell);
+    const int waterMassAfter = int(pAfter.steps) * int(pAfter.moisture) + int(nbAfter.steps) * int(nbAfter.moisture);
+    expect(nbAfter.moisture > 0 && waterMassAfter <= waterMassBefore,
+           "Capillary wicking transfers pore moisture into a dry neighbor without creating net water mass");
+
+    // 4. Multi-chunk fairness: a densely populated corner chunk must never starve playerChunk!
+    const Cell cornerCk = ck + Cell{-2, 0, -2};
+    loadChunk(game.world, ChunkVoxels{cornerCk, {}, 0, 0});
+    for (int z = 0; z < 16; ++z) {
+        for (int x = 0; x < 16; ++x) {
+            const Cell c = cornerCk * ChunkSide + Cell{x, 1, z};
+            setVoxel(game.world, c, Material::Granite);
+            setCover(game.world.cover, c, {Material::Sand, 4, 0, Material::Air, 0, 120});
+        }
+    }
+    setCover(game.world.cover, pCell, {Material::Snow, 5, 0, Material::Soil, 2, 0});
+    for (int s = 0; s < 25; ++s) {
+        stepCoverMoistureAndPhase(game, game.physics.feet(), 24.0, {1.0, 0.0, 0.0}, 0.9, 0.25);
+    }
+    expect(coverAt(game.world.cover, pCell).steps < 5,
+           "Multi-chunk populated corner never starves moisture/thawing updates in playerChunk");
+
+    // 5. Exact per-constituent (Snow & Soil) conservation on 80 kg footprint across center + rims + grains.
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const Cell c = pCell + Cell{dx, 0, dz};
+            if (chunkOf(c) != ck) loadChunk(game.world, ChunkVoxels{chunkOf(c), {}, 0, 0});
+            if (chunkOf(c + Cell{0, 1, 0}) != ck) loadChunk(game.world, ChunkVoxels{chunkOf(c + Cell{0, 1, 0}), {}, 0, 0});
+            setVoxel(game.world, c, Material::Granite);
+            setVoxel(game.world, c + Cell{0, 1, 0}, Material::Air);
+            setCover(game.world.cover, c, {});
+        }
+    }
+    game.sand.grains.clear();
+    setCover(game.world.cover, pCell, {Material::Snow, 8, 0, Material::Soil, 3, 96});
+    Position feetPos = cellCenter(pCell);
+    feetPos[1] += VoxelSize * 0.5 + 8.0 * CoverStepHeight;
+    game.looseCover.stepDistance = 1.0;
+    disturbLooseCoverByPlayer(game, feetPos, {2.5, 0.0, 0.0}, {0.0, 0.0, 0.0}, true, false, 0.0, 9.81, 0.02, 12.0);
+    int snowTotal = 0, soilTotal = 0;
+    const auto tally = [&](SurfaceCover sc) {
+        if (sc.steps == 0) return;
+        const int pri = coverPrimarySteps(sc);
+        if (sc.material == Material::Snow) snowTotal += pri;
+        if (sc.material == Material::Soil) soilTotal += pri;
+        if (sc.secondary == Material::Snow) snowTotal += int(sc.secondarySteps);
+        if (sc.secondary == Material::Soil) soilTotal += int(sc.secondarySteps);
+    };
+    tally(coverAt(game.world.cover, pCell));
+    for (Cell side : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) {
+        tally(coverAt(game.world.cover, pCell + side));
+    }
+    for (const SandGrain& g : game.sand.grains) {
+        tally({g.material, g.sixteenths, g.thermal, g.secondary, g.secondarySteps, g.moisture});
+    }
+    expect(snowTotal == 5 && soilTotal == 3,
+           "80 kg footprint on mixed Snow+Soil strictly conserves both Snow (5) and Soil (3) across center, rims & grains");
+
+    // 6. Reanchor stash + restore preserves mixture constituents and pore moisture.
+    setCover(game.world.cover, pCell, {Material::Snow, 7, 0, Material::Soil, 3, 180});
+    const Cell pCol{ck.x, 0, ck.z};
+    game.world.streamed->sky[pCol] = ck.y + 1;
+    game.stream.columns[pCol] = StreamColumn{.resolved = true, .low = ck.y, .high = ck.y, .levels = {ck.y}};
+    const auto anchor = game.anchor;
+    reanchorTerrainCover(game, anchor);
+    game.stream.loaded.push_back({ck, 0x3f, true, false, {}});
+    restoreTerrainCover(game);
+    const SurfaceCover restored = coverAt(game.world.cover, pCell);
+    expect(restored.steps == 7 && restored.material == Material::Snow
+               && restored.secondary == Material::Soil && restored.secondarySteps == 3 && restored.moisture == 180,
+           "Reanchor stash/restore preserves mixed cover secondary constituent and pore moisture");
+}
+
 } // namespace
 
 void testCover() {
@@ -391,4 +519,5 @@ void testCover() {
     thermalCoverAndViscousLava();
     lightSixteenthGrainSettling();
     voxelWavePropagationAndMeshing();
+    coverMoistureAndMixingPhysics();
 }

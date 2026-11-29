@@ -29,6 +29,24 @@ constexpr int16_t packMaterialThermal(Material material, uint8_t thermal = 0) {
     return int16_t(uint16_t(uint8_t(material)) | (uint16_t(thermal & 63u) << 8));
 }
 
+// Packs cold terrain surface state into the mesh's material word (bit 14 = surfaceState flag,
+// bits 8..10 = 3-bit pore moisture [0..7], bits 11..13 = 3-bit secondary mix class [0..7]).
+constexpr int16_t packMaterialSurface(Material material, uint8_t moisture3, uint8_t mixClass3) {
+    const uint16_t aux6 = uint16_t((moisture3 & 7u) | ((mixClass3 & 7u) << 3));
+    return int16_t(uint16_t(uint8_t(material)) | (aux6 << 8) | (1u << 14));
+}
+
+// Selects thermal vs cold moisture+mixture packing for a 1/16 SurfaceCover layer.
+constexpr int16_t packCoverMaterialWord(SurfaceCover deposit) {
+    if (deposit.thermal > 0 || sim::voxelIsMolten(deposit.material)) {
+        return packMaterialThermal(deposit.material, deposit.thermal);
+    }
+    const uint8_t m3 = uint8_t(deposit.moisture >> 5);
+    const uint8_t mix3 = (deposit.secondarySteps > 0) ? coverMixClass(deposit.secondary) : 0u;
+    if (m3 > 0 || mix3 > 0) return packMaterialSurface(deposit.material, m3, mix3);
+    return packMaterialThermal(deposit.material, 0);
+}
+
 constexpr Material unpackFaceMaterial(int16_t packed) {
     return Material(uint8_t(uint16_t(packed) & 0xffu));
 }

@@ -83,8 +83,13 @@ void scatterSand(SandState& sand, std::span<const Cell> cells, Material material
     for (Cell point : cells) sand.grains.push_back({cellCenter(point), {}, material});
 }
 
-void launchSandGrain(SandState& sand, Position position, Position velocity, Material material, uint8_t sixteenths) {
-    sand.grains.push_back({position, velocity, material, std::clamp<uint8_t>(sixteenths, 1, CoverSteps)});
+void launchSandGrain(SandState& sand, Position position, Position velocity, Material material, uint8_t sixteenths,
+                     uint8_t moisture, Material secondary, uint8_t secondarySteps, uint8_t thermal) {
+    const uint8_t s = std::clamp<uint8_t>(sixteenths, 1, CoverSteps);
+    const uint8_t sec = (secondary != Material::Air && secondary != material)
+        ? uint8_t(std::min<int>(secondarySteps, int(s) - 1)) : 0;
+    const uint8_t moist = (thermal > 0 || sim::voxelIsMolten(material)) ? 0 : moisture;
+    sand.grains.push_back({position, velocity, material, s, moist, sec > 0 ? secondary : Material::Air, sec, thermal});
 }
 
 size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt, std::vector<Cell>& landed,
@@ -144,23 +149,25 @@ size_t stepSand(SandState& sand, VoxelWorld& world, WaterState& water, double dt
                             return false;
                         }
                         const SurfaceCover prev = coverAt(world.cover, support);
-                        const int total = int(prev.steps) + int(grain.sixteenths);
-                        if (total >= CoverSteps) {
-                            const Material promotedMat = (!prev.steps || int(grain.sixteenths) >= int(prev.steps))
-                                ? grain.material : prev.material;
+                        const SurfaceCover merged = mergeSurfaceCover(
+                            prev, grain.material, int(grain.sixteenths), grain.thermal, grain.moisture,
+                            grain.secondary, int(grain.secondarySteps));
+                        if (int(merged.steps) >= CoverSteps) {
+                            SurfaceCover promoted{};
+                            const SurfaceCover remCover = stripSurfaceCover(merged, CoverSteps, promoted);
                             setCover(world.cover, support, {});
-                            setVoxel(world, site, promotedMat);
-                            const int rem = total - CoverSteps;
+                            setVoxel(world, site, promoted.material);
                             const Cell aboveSite = site + Up;
-                            if (rem > 0 && known(world, chunkOf(aboveSite))
+                            if (remCover.steps > 0 && coverSupportedBy(promoted.material, remCover.material)
+                                && known(world, chunkOf(aboveSite))
                                 && materialAt(world, aboveSite) == Material::Air && waterAt(water, aboveSite) == 0) {
-                                setCover(world.cover, site, {grain.material, uint8_t(rem), 0});
+                                setCover(world.cover, site, remCover);
                             }
                             landed.push_back(site);
                             dirtyCoverWithBorder(sand.dirtyCoverChunks, support);
                             dirtyCoverWithBorder(sand.dirtyCoverChunks, site);
                         } else {
-                            setCover(world.cover, support, {grain.material, uint8_t(total), 0});
+                            setCover(world.cover, support, merged);
                             dirtyCoverWithBorder(sand.dirtyCoverChunks, support);
                         }
                         ++sand.deposited;

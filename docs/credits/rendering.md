@@ -152,3 +152,8 @@ Hillaire, S. (2016). *Physically Based Sky, Atmosphere and Cloud Rendering in Fr
 Möller, T., Trumbore, B. (1997). Fast, minimum storage ray-triangle intersection. *Journal of Graphics Tools* 2(1), 21–28. doi:10.1080/10867651.1997.10487468
 - **Model:** direct barycentric ray-triangle intersection against the displaced 3D globe icosahedral relief mesh for exact picking and screen-to-globe cursor/teleport alignment.
 - **Used in:** `@game/src/map/fn/globeLookup.ts` (DREV-033).
+
+### Lekner and Dorf 1988: darkening of wet porous surfaces
+Lekner, J., Dorf, M. C. (1988). Why some things are darker when wet. *Applied Optics* 27(7), 1278–1280. doi:10.1364/AO.27.001278
+- **Model:** internal total reflection inside thin liquid pore films increases optical path absorption and darkens wet granular sand, soil, and mud albedos proportionally to porosity and pore moisture saturation, paired with water-film Fresnel specular sheen.
+- **Used in:** `@render/shader/terrain/Cube.frag.slang`.

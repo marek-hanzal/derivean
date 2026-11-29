@@ -52,6 +52,7 @@ SurfaceCover coverAt(const TerrainCover& cover, Cell surface) {
 }
 
 void setCover(TerrainCover& cover, Cell surface, SurfaceCover deposit) {
+    deposit = normalizeCover(deposit);
     const Cell key = chunkOf(surface);
     const uint16_t index = coverIndex(surface - key * ChunkSide);
     if (deposit.steps) {
@@ -60,6 +61,109 @@ void setCover(TerrainCover& cover, Cell surface, SurfaceCover deposit) {
         chunk->second.erase(index);
         if (chunk->second.empty()) cover.erase(chunk);
     }
+}
+
+SurfaceCover mergeSurfaceCover(SurfaceCover prev, Material addMat, int addSteps, uint8_t addThermal,
+                               uint8_t addMoisture, Material addSecondary, int addSecondarySteps) {
+    if (addSteps <= 0 || addMat == Material::Air) return normalizeCover(prev);
+    prev = normalizeCover(prev);
+    const int addSec = (addSecondary != Material::Air && addSecondary != addMat && addSecondarySteps > 0)
+        ? std::min(addSecondarySteps, addSteps - 1) : 0;
+    const int addPri = addSteps - addSec;
+    if (prev.steps == 0) {
+        SurfaceCover out{};
+        out.material = addMat;
+        out.steps = uint8_t(std::min(addSteps, 255));
+        out.thermal = addThermal;
+        out.secondary = addSec > 0 ? addSecondary : Material::Air;
+        out.secondarySteps = uint8_t(addSec);
+        out.moisture = (addThermal > 0 || sim::voxelIsMolten(addMat)) ? 0 : addMoisture;
+        return normalizeCover(out);
+    }
+
+    // Accumulate up to 4 constituent weights and keep the top two by volume so snow+soil, sand+ash,
+    // etc. never lose their minority constituent when mixed.
+    std::array<std::pair<Material, int>, 4> comps{};
+    int count = 0;
+    const auto addComp = [&](Material m, int w) {
+        if (m == Material::Air || w <= 0) return;
+        for (int i = 0; i < count; ++i) {
+            if (comps[size_t(i)].first == m) {
+                comps[size_t(i)].second += w;
+                return;
+            }
+        }
+        if (count < 4) comps[size_t(count++)] = {m, w};
+    };
+    addComp(prev.material, coverPrimarySteps(prev));
+    if (prev.secondarySteps > 0) addComp(prev.secondary, int(prev.secondarySteps));
+    addComp(addMat, addPri);
+    if (addSec > 0) addComp(addSecondary, addSec);
+
+    std::sort(comps.begin(), comps.begin() + count, [](const auto& a, const auto& b) {
+        return a.second > b.second;
+    });
+    const int rawTotal = int(prev.steps) + addSteps;
+    const int totalSteps = std::min(255, rawTotal);
+    const int secW = count > 1 ? comps[1].second : 0;
+
+    const bool anyMolten = sim::voxelIsMolten(prev.material) || sim::voxelIsMolten(prev.secondary)
+                        || sim::voxelIsMolten(addMat) || sim::voxelIsMolten(addSecondary);
+    const bool hot = (prev.thermal > 0) || (addThermal > 0) || anyMolten;
+    const uint8_t thermal = hot ? uint8_t(std::max(prev.thermal, addThermal)) : 0;
+    const int moistNum = int(prev.moisture) * int(prev.steps) + int(addMoisture) * addSteps;
+    const uint8_t moisture = hot ? 0 : uint8_t(std::clamp((moistNum + rawTotal / 2) / std::max(rawTotal, 1), 0, 255));
+
+    SurfaceCover out{};
+    out.material = comps[0].first;
+    out.steps = uint8_t(totalSteps);
+    out.thermal = thermal;
+    out.secondary = (count > 1 && secW > 0) ? comps[1].first : Material::Air;
+    out.secondarySteps = uint8_t(std::min(secW, totalSteps - 1));
+    out.moisture = moisture;
+    return normalizeCover(out);
+}
+
+SurfaceCover stripSurfaceCover(SurfaceCover cur, int takeSteps, SurfaceCover& outTaken) {
+    outTaken = SurfaceCover{};
+    cur = normalizeCover(cur);
+    if (takeSteps <= 0 || cur.steps == 0) return cur;
+    const int take = std::min<int>(takeSteps, cur.steps);
+    const int rem = int(cur.steps) - take;
+    int takeSec = 0;
+    if (cur.secondarySteps > 0 && cur.steps > 0) {
+        takeSec = (int(cur.secondarySteps) * take + int(cur.steps) / 2) / int(cur.steps);
+        takeSec = std::clamp(takeSec, 0, std::min<int>(cur.secondarySteps, take));
+    }
+    const int remSec = int(cur.secondarySteps) - takeSec;
+
+    outTaken.material = cur.material;
+    outTaken.steps = uint8_t(take);
+    outTaken.thermal = cur.thermal;
+    outTaken.secondary = takeSec > 0 ? cur.secondary : Material::Air;
+    outTaken.secondarySteps = uint8_t(takeSec);
+    outTaken.moisture = cur.moisture;
+    outTaken = normalizeCover(outTaken);
+
+    if (rem <= 0) return SurfaceCover{};
+    SurfaceCover left{};
+    left.material = cur.material;
+    left.steps = uint8_t(rem);
+    left.thermal = cur.thermal;
+    left.secondary = remSec > 0 ? cur.secondary : Material::Air;
+    left.secondarySteps = uint8_t(std::min(remSec, rem));
+    left.moisture = cur.moisture;
+    return normalizeCover(left);
+}
+
+double coverEffectiveDensity(SurfaceCover c) {
+    c = normalizeCover(c);
+    if (c.steps == 0) return 0.0;
+    const double fracSec = double(c.secondarySteps) / double(c.steps);
+    const double dry = materialInfo(c.material).density * (1.0 - fracSec)
+                     + (c.secondarySteps > 0 ? materialInfo(c.secondary).density * fracSec : 0.0);
+    // Typical loose-soil pore space (~35% porosity) fills with 1000 kg/m³ liquid water as moisture rises.
+    return dry + 0.35 * double(coverMoistureFrac(c)) * 1000.0;
 }
 
 uint8_t thermalAt(const TerrainThermal& thermal, Cell cell) {

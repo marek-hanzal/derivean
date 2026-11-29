@@ -1,4 +1,4 @@
-// Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (336 lines).
+// Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (344 lines).
 #include "game/type/Player.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -186,16 +186,24 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
         const SurfaceCover cov = coverAt(game.world.cover, footCell);
         const Material footMat = cov.steps ? cov.material : materialAt(game.world, footCell);
         const float frac = cov.steps ? (float(cov.steps) / float(CoverSteps)) : 1.0f;
+        const float poreWet = cov.steps ? coverMoistureFrac(cov)
+            : ((waterAt(game.water, footCell) > 0 || game.waterEnv.rainRateMs > 1e-7) ? 0.55f : 0.0f);
+        const bool frozenGround = footing.column.temperatureK < 272.15;
         if (sim::voxelIsMolten(footMat)) {
             drag = std::min(drag, 0.38f);
             move.lift = std::max(move.lift, 0.85f);
         } else if (footMat == Material::Snow || footMat == Material::VolcanicAsh) {
-            drag *= (1.0f - 0.24f * frac);
+            const float slushDrag = frozenGround ? 0.0f : (0.10f * poreWet);
+            drag *= (1.0f - (0.24f + slushDrag) * frac);
         } else if (footMat == Material::Sand || footMat == Material::Silt) {
-            drag *= (1.0f - 0.14f * frac);
-        } else if ((footMat == Material::Soil || footMat == Material::Clay)
-                   && (waterAt(game.water, footCell) > 0 || game.waterEnv.rainRateMs > 1e-7)) {
-            drag *= (1.0f - 0.18f * frac);
+            // Damp sand is firmer (capillary cohesion); saturated wet sand & silt drag more heavily;
+            // pore ice below freezing hardens wet sand while dry sand stays loose.
+            const float sandFactor = (frozenGround && poreWet > 0.15f) ? 0.06f
+                : (poreWet <= 0.45f ? (0.14f - 0.05f * (poreWet / 0.45f))
+                                    : (0.09f + 0.17f * ((poreWet - 0.45f) / 0.55f)));
+            drag *= (1.0f - sandFactor * frac);
+        } else if ((footMat == Material::Soil || footMat == Material::Clay || footMat == Material::Moss) && poreWet > 0.15f && !frozenGround) {
+            drag *= (1.0f - (0.26f * poreWet) * frac);
         }
     }
     const float speed = (command.sprint ? SprintSpeed : WalkSpeed) * (command.boost ? BoostOnFoot : 1.0f);

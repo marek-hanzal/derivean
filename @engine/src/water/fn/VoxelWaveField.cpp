@@ -2,7 +2,7 @@
 // shallow-water equations (Saint-Venant 1871; Audusse et al. 2004 hydrostatic reconstruction;
 // Kurganov & Petrova 2007), 3D overhanging breaking "surfer" wave barrels (McCowan 1894),
 // 1/16 foam micro-cubes, river-to-sea currents, 80 kg player & debris wakes, Shields (1936)
-// 1/16 bed erosion & sediment deposition, and multi-bucket greedy 1/16 meshing (~853 lines).
+// 1/16 bed erosion & sediment deposition, and multi-bucket greedy 1/16 meshing (866 lines).
 #include "water/type/VoxelWaveField.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
@@ -616,13 +616,23 @@ void stepVoxelWaveField(Game& game, double dt, double calendarSeconds) {
             if (!known(game.world, chunkOf(bedCell))) continue;
         }
         if (!known(game.world, chunkOf(bedCell + Cell{0, 1, 0}))) continue;
-        const SurfaceCover cov = coverAt(game.world.cover, bedCell);
+        SurfaceCover cov = coverAt(game.world.cover, bedCell);
+        // Physical wave wetting: water in contact with 1/16 porous cover saturates its pores directly.
+        if (cov.steps > 0 && cov.thermal == 0 && !sim::voxelIsMolten(cov.material) && cov.moisture < 245) {
+            const uint8_t prevBucket = uint8_t(cov.moisture >> 5);
+            cov.moisture = 248;
+            setCover(game.world.cover, bedCell, cov);
+            if (uint8_t(cov.moisture >> 5) != prevBucket) {
+                dirtyCoverChunkAndBorders(game, dirtyCover, bedCell);
+            }
+        }
         const Material bedMat = cov.steps ? cov.material : materialAt(game.world, bedCell);
         const double uCrit = shieldsCriticalSpeedMs(bedMat);
         if (spd > float(uCrit) && c.sediment < 3.5f) {
             if (cov.steps > 0) {
-                const int rem = int(cov.steps) - 1;
-                setCover(game.world.cover, bedCell, rem > 0 ? SurfaceCover{cov.material, uint8_t(rem), cov.thermal} : SurfaceCover{});
+                SurfaceCover taken{};
+                const SurfaceCover rem = stripSurfaceCover(cov, 1, taken);
+                setCover(game.world.cover, bedCell, rem);
                 game.coverProjection.projected.erase(bedCell);
                 c.sediment += 1.0f;
                 c.bedY -= float(CoverStepHeight);
@@ -631,16 +641,16 @@ void stepVoxelWaveField(Game& game, double dt, double calendarSeconds) {
             }
         } else if (c.sediment >= 1.0f && spd < 0.48f && coverSupportedBy(materialAt(game.world, bedCell), Material::Sand)
                    && materialAt(game.world, bedCell + Cell{0, 1, 0}) == Material::Air) {
-            if (!cov.steps || cov.material == Material::Sand || cov.material == Material::Silt) {
-                if (cov.steps + 1 < CoverSteps) {
-                    const Material depMat = cov.steps ? cov.material : Material::Sand;
-                    setCover(game.world.cover, bedCell, {depMat, uint8_t(cov.steps + 1), 0});
-                    game.coverProjection.projected.erase(bedCell);
-                    c.sediment -= 1.0f;
-                    c.bedY += float(CoverStepHeight);
-                    dirtyCoverChunkAndBorders(game, dirtyCover, bedCell);
-                    --erosionBudget;
-                }
+            if (int(cov.steps) + 1 < CoverSteps) {
+                const Material depMat = (cov.steps && (cov.material == Material::Silt || cov.secondary == Material::Silt))
+                    ? Material::Silt : Material::Sand;
+                const SurfaceCover next = mergeSurfaceCover(cov, depMat, 1, 0, 248);
+                setCover(game.world.cover, bedCell, next);
+                game.coverProjection.projected.erase(bedCell);
+                c.sediment -= 1.0f;
+                c.bedY += float(CoverStepHeight);
+                dirtyCoverChunkAndBorders(game, dirtyCover, bedCell);
+                --erosionBudget;
             }
         }
     }

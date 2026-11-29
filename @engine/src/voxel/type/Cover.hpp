@@ -29,10 +29,84 @@ constexpr double decodeThermal(uint8_t code) {
 }
 
 struct SurfaceCover {
-    Material material{Material::Air};
-    uint8_t steps{};
-    uint8_t thermal{}; // 0 = ambient, 1..63 = quantized surface temperature [500..1802 K]
+    Material material{Material::Air};   // primary (dominant) granular/molten constituent
+    uint8_t steps{};                    // total 1/16 thickness (1..15, each step = 7.8125 mm)
+    uint8_t thermal{};                  // 0 = ambient, 1..63 = quantized surface temperature [500..1802 K]
+    Material secondary{Material::Air};  // secondary constituent preserved during mixing (e.g. Snow + Soil)
+    uint8_t secondarySteps{};           // sixteenths belonging to `secondary` (always <= steps / 2)
+    uint8_t moisture{};                 // pore water saturation [0..255]: 0=dry, ~64=cohesive damp, ~160=mud, 255=saturated
 };
+
+constexpr int coverPrimarySteps(SurfaceCover c) {
+    return std::max(0, int(c.steps) - int(c.secondarySteps));
+}
+
+constexpr float coverMoistureFrac(SurfaceCover c) {
+    return float(c.moisture) / 255.0f;
+}
+
+constexpr float coverMixFrac(SurfaceCover c) {
+    return c.steps > 0 ? (float(c.secondarySteps) / float(c.steps)) : 0.0f;
+}
+
+constexpr int coverSnowSteps(SurfaceCover c) {
+    int total = 0;
+    if (c.material == Material::Snow) total += coverPrimarySteps(c);
+    if (c.secondary == Material::Snow) total += int(c.secondarySteps);
+    return total;
+}
+
+// 3-bit visual mixture class packed into GPU terrain faces for cold mixed 1/16 cover (0 = pure).
+constexpr uint8_t coverMixClass(Material m) {
+    switch (m) {
+        case Material::Snow:        return 1u;
+        case Material::Soil:
+        case Material::Till:
+        case Material::Regolith:    return 2u;
+        case Material::Sand:        return 3u;
+        case Material::VolcanicAsh: return 4u;
+        case Material::Clay:
+        case Material::Silt:        return 5u;
+        case Material::Moss:        return 6u;
+        case Material::Gravel:      return 7u;
+        default:                    return 0u;
+    }
+}
+
+// Normalizes a SurfaceCover invariant: dominant component stays in `material`, hot cover (>= 500 K)
+// boils off pore water, and zero-step cover clears all fields.
+constexpr SurfaceCover normalizeCover(SurfaceCover c) {
+    if (c.steps == 0 || c.material == Material::Air) return SurfaceCover{};
+    if (c.secondary == Material::Air || c.secondary == c.material || c.secondarySteps == 0) {
+        c.secondary = Material::Air;
+        c.secondarySteps = 0;
+    } else if (c.secondarySteps >= c.steps) {
+        c.material = c.secondary;
+        c.secondary = Material::Air;
+        c.secondarySteps = 0;
+    } else if (int(c.secondarySteps) * 2 > int(c.steps)) {
+        const Material oldPrimary = c.material;
+        const uint8_t oldPrimarySteps = uint8_t(int(c.steps) - int(c.secondarySteps));
+        c.material = c.secondary;
+        c.secondary = oldPrimary;
+        c.secondarySteps = oldPrimarySteps;
+    }
+    if (c.thermal > 0 || sim::voxelIsMolten(c.material)) c.moisture = 0;
+    return c;
+}
+
+// Conserves mass, both constituents, temperature, and volume-weighted pore moisture when adding
+// a 1/16 parcel onto existing cover. Returns the merged cover (steps may exceed CoverSteps-1 so the
+// caller can promote a full voxel and retain the remainder with intact mixture & moisture).
+SurfaceCover mergeSurfaceCover(SurfaceCover prev, Material addMat, int addSteps, uint8_t addThermal = 0,
+                               uint8_t addMoisture = 0, Material addSecondary = Material::Air, int addSecondarySteps = 0);
+
+// Strips `takeSteps` sixteenths proportionally from `cur`, preserving constituent ratio & moisture
+// in both the removed parcel (`outTaken`) and the remaining cover (returned).
+SurfaceCover stripSurfaceCover(SurfaceCover cur, int takeSteps, SurfaceCover& outTaken);
+
+// Effective bulk density (kg/m³) combining both solid constituents plus pore water mass.
+double coverEffectiveDensity(SurfaceCover c);
 
 // Only partly filled voxels are stored here, by the solid/molten cell supporting each cover.
 using ChunkCover = std::unordered_map<uint16_t, SurfaceCover>;

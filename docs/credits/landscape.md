@@ -68,3 +68,14 @@ Mirtich, B. (1996). Fast and accurate computation of polyhedral mass properties.
 Rouwe, J., et al. (2026). *Jolt Physics 5.7.0*, `OffsetCenterOfMassShape` and `EOverrideMassProperties`. [Jolt documentation](https://jrouwe.github.io/JoltPhysicsDocs/5.7.0/)
 
 - **Model:** `@engine/src/physics/fn/DebrisMass.cpp` integrates the rigid-body mass moments directly over constant-density cubes. `@engine/src/physics/service/JoltRuntime.cpp` supplies those moments and offsets the shape's center of mass while retaining the geometry origin.
+
+### Fredlund and Rahardjo 1993; Mitarai and Nori 2006; Warren and Wiscombe 1980: unsaturated granular moisture, capillary cohesion, and impure snow melt
+
+Fredlund, D. G., Rahardjo, H. (1993). *Soil Mechanics for Unsaturated Soils*. John Wiley & Sons, New York. doi:10.1002/9780470172759
+
+Mitarai, N., Nori, F. (2006). Wet granular materials. *Advances in Physics* 55(1–2), 1–45. doi:10.1080/00018730600626065
+
+Warren, S. G., Wiscombe, W. J. (1980). A model for the spectral albedo of snow. II: Snow containing atmospheric aerosols. *Journal of the Atmospheric Sciences* 37(12), 2734–2745. doi:10.1175/1520-0469(1980)037<2734:AMFTSA>2.0.CO;2
+
+- **Model:** unsaturated capillary liquid bridges strengthen damp sand against wind entrainment and raise its angle of repose while oversaturation softens soil/mud toward liquefaction; pore ice binds wet ground below freezing; dark soil/ash mixed into snow lowers albedo and accelerates solar thawing into wet mud.
+- **Used in:** `@engine/src/granular/fn/LooseCover.cpp`, `@engine/src/voxel/fn/Cover.cpp`, `@engine/src/game/fn/Player.cpp`.

@@ -1,5 +1,5 @@
 // Cohesive real-time SDL3 lock-free audio engine, triple-buffered snapshot exchange, and physical
-// storm/thunder/splash/foley scheduler (726 lines). Kept in one owner so main-thread event scheduling
+// storm/thunder/splash/foley scheduler (740 lines). Kept in one owner so main-thread event scheduling
 // and real-time audio-thread DSP callback invariants stay auditable side-by-side.
 #include "service/AudioEngine.hpp"
 
@@ -355,6 +355,20 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
                     const float depthScale = frame->groundCoverSteps > 0
                         ? (0.55f + 0.45f * float(frame->groundCoverSteps) / 16.0f) : 1.0f;
                     triggerFoley(listener.eye, stepMat, FoleyAction::Step, speedNorm * depthScale, az);
+                    // Audible squelch layer on physically wet/saturated 1/16 mud, wet sand, or slush.
+                    if (frame->groundMoisture > 0.35f && frame->weather.temperature > -1.0) {
+                        OneShotCommand squelch{};
+                        squelch.sound = SoundId::SplashSmall;
+                        squelch.gain = speedNorm * (frame->groundMoisture - 0.35f) * 0.24f;
+                        squelch.azimuthRad = az;
+                        squelch.pitchRatio = 0.78f + 0.16f * nextRand01(rngState_);
+                        squelch.cutoffHz = 4200.0f;
+                        squelch.speedOfSoundMs = snap.speedOfSoundMs;
+                        squelch.attackSec = 0.006f;
+                        squelch.splashBurst = true;
+                        squelch.bigSplash = false;
+                        pushOneShot(squelch);
+                    }
                 }
             }
         } else {

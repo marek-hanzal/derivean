@@ -193,7 +193,7 @@ FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover, const
                         if ((up >> bit) & 1) {
                             Material material = point[-stepAt];
                             int32_t fraction = 0;
-                            uint8_t therm = 0;
+                            uint8_t aux7 = 0; // bits 0..5 = thermal or surfaceState6, bit 6 = surfaceState flag
                             Cell local{};
                             if constexpr (HasCover || HasThermal) {
                                 local[axis] = plane - 1;
@@ -201,7 +201,7 @@ FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover, const
                                 local[v] = j;
                             }
                             if constexpr (HasThermal) {
-                                therm = thermalAt(*thermal, local);
+                                aux7 = thermalAt(*thermal, local) & 63u;
                             }
                             if constexpr (HasCover) {
                                 if (axis == 1 && material != Material::Water) {
@@ -209,14 +209,13 @@ FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover, const
                                     if (deposit.steps && coverSupportedBy(material, deposit.material)) {
                                         material = deposit.material;
                                         fraction = int32_t(coverFace(0, deposit.steps)) << 8;
-                                        // Cover owns its own surface thermal code (cold snow/sand does not
-                                        // inherit the underlying warm voxel's blackbody glow).
-                                        therm = deposit.thermal;
+                                        // Cover owns its own surface thermal or cold moisture+mixture state.
+                                        aux7 = uint8_t((uint16_t(packCoverMaterialWord(deposit)) >> 8) & 0x7fu);
                                     }
                                 }
                             }
                             entry = int32_t(material) + (occlusion(rows, plane + 1, j + 1, i + 1) << 8)
-                                  + fraction + (int32_t(therm & 63u) << 24);
+                                  + fraction + (int32_t(aux7) << 24);
                         } else {
                             uint8_t therm = 0;
                             if constexpr (HasThermal) {
@@ -236,10 +235,10 @@ FaceMesh mesh(const Voxels& voxels, Bounds inner, const ChunkCover* cover, const
             }
             if (!any) continue;
             mergeMask(mask, width, height, evenAlongU, evenAlongV, [&](int i, int j, int w, int h, int32_t entry) {
-                const int32_t face = std::abs(entry);
-                const int16_t matWord = int16_t((face & 0xff) | (((face >> 24) & 0x3f) << 8));
+                const uint32_t face = uint32_t(std::abs(entry));
+                const int16_t matWord = int16_t((face & 0xffu) | (((face >> 24u) & 0x7fu) << 8u));
                 result.insert(result.end(), {int16_t(axis), int16_t(entry > 0 ? 1 : -1), int16_t(plane), int16_t(i), int16_t(j),
-                                             int16_t(w), int16_t(h), matWord, int16_t((face >> 8) & 0xffff)});
+                                             int16_t(w), int16_t(h), matWord, int16_t((face >> 8u) & 0xffffu)});
             });
         }
     }

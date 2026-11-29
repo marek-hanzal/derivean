@@ -21,9 +21,9 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
                 const Voxels& voxels, Bounds area) {
     // Fallout maps commonly fill a whole chunk at the same dose. Join those edge faces into strips.
     const SurfaceCover first = chunk.begin()->second;
+    const int16_t firstWord = packCoverMaterialWord(first);
     const bool uniform = chunk.size() >= ChunkSide && std::all_of(chunk.begin(), chunk.end(), [&](const auto& entry) {
-        return entry.second.steps == first.steps && entry.second.material == first.material
-            && entry.second.thermal == first.thermal;
+        return entry.second.steps == first.steps && packCoverMaterialWord(entry.second) == firstWord;
     });
     for (const auto& [index, deposit] : chunk) {
         const Cell local = coverOffset(index);
@@ -32,7 +32,7 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
         const Material support = voxels[surface];
         if (!coverSupportedBy(support, deposit.material) || voxels[above] != Material::Air)
             continue;
-        const uint8_t therm = deposit.thermal;
+        const int16_t matWord = packCoverMaterialWord(deposit);
         for (const Cell side : Sides) {
             const uint8_t bottom = lipBase(cover, chunk, voxels, area, surface, side);
             if (deposit.steps <= bottom) continue;
@@ -45,7 +45,7 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
                     if (!area.contains(next)) return false;
                     const Cell nextLocal = next - area.min;
                     const SurfaceCover nextCover = coverAt(chunk, nextLocal);
-                    return nextCover.steps && nextCover.thermal == therm &&
+                    return nextCover.steps && packCoverMaterialWord(nextCover) == matWord &&
                            coverSupportedBy(voxels[next], nextCover.material) &&
                            voxels[next + Up] == Material::Air && lipBase(cover, chunk, voxels, area, next, side) == bottom;
                 };
@@ -58,7 +58,7 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
             faces.insert(faces.end(), {int16_t(axis), int16_t(sign), int16_t(air[axis] + (sign > 0)),
                                       int16_t(air[(axis + 1) % 3]), int16_t(air[(axis + 2) % 3]),
                                       int16_t(axis == 0 ? 1 : length), int16_t(axis == 0 ? length : 1),
-                                      packMaterialThermal(deposit.material, therm),
+                                      matWord,
                                       int16_t(coverFace(bottom, deposit.steps) | lipOcc)});
         }
     }

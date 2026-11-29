@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (861 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (868 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -167,7 +167,7 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
                     under = under - Cell{0, 1, 0};
                 }
                 if (known(game.world, chunkOf(under)) && materialAt(game.world, under) != Material::Air) {
-                    disturbCoverByDebris(game, base, double(body.mass), fallSpeed);
+                    disturbCoverByDebris(game, base, double(body.mass), fallSpeed, game.lastAirTempC);
                 }
             }
         }
@@ -519,6 +519,9 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
     const auto surfaceCover = coverAt(game.world.cover, underFeet);
     frame.groundSubstrate = voxelUnder != Material::Air ? voxelUnder : footing.column.surface;
     frame.groundCoverSteps = onFrozenLake ? 0 : surfaceCover.steps;
+    frame.groundSecondary = onFrozenLake ? Material::Air : surfaceCover.secondary;
+    frame.groundSecondarySteps = onFrozenLake ? 0 : surfaceCover.secondarySteps;
+    frame.groundMoisture = onFrozenLake ? 0.0f : coverMoistureFrac(surfaceCover);
     frame.groundMaterial = onFrozenLake ? Material::Ice
         : surfaceCover.steps ? surfaceCover.material
         : frame.groundSubstrate;
@@ -532,15 +535,19 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
     game.lastOnGround = frame.onGround;
     game.lastVelY = velocity[1];
 
-    // Step cellular 1/16 viscous lava thermal physics and active 1/16 deformable cover (80 kg load + wind)
+    // Step cellular 1/16 viscous lava thermal physics and active 1/16 deformable cover (80 kg load, wind, moisture/thaw)
     // BEFORE the single scene projection pass so dirtyTerrain, dirtyColliders, and view.queue flush together.
     if (elapsed > 0.0) {
         const double airK = footing.column.temperatureK;
+        const double airTempC = airK - 273.15;
+        game.lastAirTempC = airTempC;
         const Position wind{game.windX, 0.0, game.windZ};
+        const double sunElev = std::clamp(frame.sun[1], -1.0, 1.0);
         stepViscousLava(game, elapsed, airK);
         disturbLooseCoverByPlayer(game, feetNow, velocity, wind, frame.onGround, landedHard,
-                                  impactVelY, double(Gravity), elapsed);
-        stepWindLooseCover(game, feetNow, wind, elapsed);
+                                  impactVelY, double(Gravity), elapsed, airTempC);
+        stepWindLooseCover(game, feetNow, wind, elapsed, airTempC);
+        stepCoverMoistureAndPhase(game, feetNow, airTempC, wind, sunElev, elapsed);
         if (!game.dirtyColliders.empty()) streamColliders(game);
     }
 

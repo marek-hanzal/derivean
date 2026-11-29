@@ -12,6 +12,15 @@ DeRivean compiles into a single self-contained native binary (`DeRivean.app` on 
 
 A [game](../@engine/src/game/type/Game.hpp) is constructed asynchronously on a background thread while the native window immediately presents its embedded `RmlUi` loading card; after that `advance` runs directly in-process in fixed 120 Hz steps with zero IPC or serialization overhead, handing `Frame` directly by reference to [`WorldRenderer`](../@render/src/service/WorldRenderer.hpp).
 
+## Material-first simulation principle
+
+DeRivean models the world as stateful matter governed by physics, chemistry, and environmental exchange across both deep geological time (`@simulation`) and real-time player interaction (`@engine`):
+
+- **Single physical truth:** Authoritative state owns where matter is, what it is made of, its phase/temperature, and its pore moisture. Rendering visualizes that state (and coarser LOD levels aggregate it) rather than faking matter with shader-only displacements or painted wetness.
+- **Conservation under mixing and phase change:** Granular deposition, wetting, thawing, and erosion conserve mass and constituent properties — mixing snow with soil or wetting sand into mud retains each component's physical behavior (melt point, pore water, cohesion, albedo, acoustic response) instead of destructively overwriting an enum.
+- **Simulation over noise:** Seeded RNG establishes initial physical and chemical heterogeneity; subsequent planetary evolution and local surface dynamics run from coupled physical laws, progressively replacing legacy procedural approximations.
+- **Threaded & budgeted execution:** Real-time field solvers, streaming, meshing, and collider builds use worker pools and explicit per-step/spatial budgets so rich material physics scales smoothly on desktop hardware.
+
 ## World and support
 
 The [voxel world](../@engine/src/world/type/VoxelWorld.hpp) uses sparse 4 m cubic chunks in all three axes. Only a chunk that holds matter is stored, with its 4 × 4 × 4 tiles of 1 m in one block, so loading or dropping a chunk is one entry. Each tile spans 8 × 8 × 8 voxels. A uniform tile stores its material once and expands to a 512-entry array when it contains mixed materials. Lookups remember the chunks they found and the ones they did not, in a small [cell cache](../@engine/src/voxel/type/CellCache.hpp) that every insert and erase updates. Even a const lookup writes that cache, so the voxel world and the water are read on the game thread only; workers get samples. Terrain masks, meshes, and colliders use local dense samples. Everything in it is ordinary material that can be excavated at any altitude.

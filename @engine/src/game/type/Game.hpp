@@ -1,4 +1,4 @@
-// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (291 lines).
+// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (292 lines).
 #pragma once
 
 #include "game/type/AshFall.hpp"
@@ -275,6 +275,7 @@ struct Game {
     std::unordered_set<uint64_t> excavatedImpactStrikes;
     bool lastOnGround{true};
     double lastVelY{0.0};
+    double lastAirTempC{15.0};
 };
 
 Frame advance(Game& game, const Command& command);

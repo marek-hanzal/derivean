@@ -1,4 +1,4 @@
-// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (370 lines).
+// Cohesive authoritative per-frame snapshot projected from @engine to @render, @audio, and @app (373 lines).
 #pragma once
 
 #include "astronomy/constant/Sky.hpp"
@@ -363,7 +363,10 @@ struct Frame {
     Position playerVelocity{};
     Material groundMaterial{Material::Air};
     Material groundSubstrate{Material::Air};
+    Material groundSecondary{Material::Air};
     uint8_t groundCoverSteps{};
+    uint8_t groundSecondarySteps{};
+    float groundMoisture{};             // [0..1] authoritative pore moisture directly beneath feet
     bool onGround{false};
 };
 

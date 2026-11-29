@@ -76,7 +76,7 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
         : carve(game.world, center, radius, shape, &game.excavatedKg);
     if (changed.empty() && centerCover.steps > 0) {
         // Peel 1/16 SurfaceCover off bedrock or belowDigFloor where the substrate itself cannot be dug.
-        game.excavatedKg += materialInfo(centerCover.material).density * double(VoxelVolume) * centerCover.steps / CoverSteps;
+        game.excavatedKg += coverEffectiveDensity(centerCover) * double(VoxelVolume) * centerCover.steps / CoverSteps;
         setCover(game.world.cover, center, {});
         game.coverProjection.projected.erase(center);
         const Cell ck = chunkOf(center);
@@ -110,7 +110,8 @@ void place(Game& game, Frame& frame, Cell point) {
     // Conserve any 1/16 SurfaceCover sitting on `point - Up` by launching it aside before placement.
     const Cell support = point - Cell{0, 1, 0};
     if (const SurfaceCover prev = coverAt(game.world.cover, support); prev.steps > 0) {
-        launchSandGrain(game.sand, cellCenter(point + Cell{0, 1, 0}), {0.6, 1.1, 0.4}, prev.material, prev.steps);
+        launchSandGrain(game.sand, cellCenter(point + Cell{0, 1, 0}), {0.6, 1.1, 0.4},
+                        prev.material, prev.steps, prev.moisture, prev.secondary, prev.secondarySteps, prev.thermal);
         game.coverProjection.projected.erase(support);
     }
     setVoxel(game.world, point, Material::Basalt);

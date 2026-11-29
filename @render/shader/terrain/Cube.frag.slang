@@ -1,4 +1,4 @@
-// Cohesive voxel & far-cube terrain fragment shader (4-cascade PCF shadows, 2-cascade cloud shadows, 12-rung altitude snowline, wet shoreline swash, procedural grain, blackbody thermal lava, 456 lines).
+// Cohesive voxel & far-cube terrain fragment shader (4-cascade PCF shadows, 2-cascade cloud shadows, 12-rung altitude snowline, wet pore moisture & mixtures, procedural grain, blackbody thermal lava, 479 lines).
 import Common;
 import Atmosphere;
 import CubeFace;
@@ -333,11 +333,29 @@ float4 fsMain(FSIn i) : SV_Target0 {
 
     float3 bare = evalGroundTone(pal.rgb, (cube + 0.5) * edgeVec + (uCube.grainAnchor.xyz - nearAnchor), loose) * tone;
 
+    // Authoritative 1/16 granular mixture blending (e.g. Snow + Soil, Sand + VolcanicAsh):
+    // preserves minority constituent color with sub-voxel granular mottling.
+    uint ashId = uint(uCube.scaleAndClip.w);
+    uint surfMixClass = faceSurfaceMixClass(i.faceZW);
+    if (surfMixClass > 0u) {
+        float3 secCol = uPalette.colors[ashId].rgb;
+        if (surfMixClass == 1u) secCol = float3(0.84, 0.88, 0.93);      // Snow
+        else if (surfMixClass == 2u) secCol = float3(0.24, 0.18, 0.12); // Soil / mud
+        else if (surfMixClass == 3u) secCol = float3(0.68, 0.58, 0.40); // Sand
+        else if (surfMixClass == 5u) secCol = float3(0.35, 0.28, 0.21); // Clay / silt
+        else if (surfMixClass == 6u) secCol = float3(0.18, 0.30, 0.12); // Moss
+        else if (surfMixClass == 7u) secCol = float3(0.42, 0.40, 0.37); // Gravel
+        float3 mc4 = floor(cell * 4.0);
+        float mNoise = groundHash(mc4 - repeat * 4.0 * floor(mc4 / (repeat * 4.0)) + float3(19.0, 3.0, 11.0));
+        float detailFade = 1.0 - smoothstep(0.06, 0.25, pixel);
+        float mixWeight = saturate(0.34 + ((own - 0.5) * 0.22 + (mNoise - 0.5) * 0.24) * detailFade);
+        bare = lerp(bare, secCol * (tone * 0.55 + 0.45), mixWeight);
+    }
+
     // Per-cell altitude-gated alpine snowpack (1:1 with SnowLadder + snowLine).
-    float snowShare = matId == uint(uCube.scaleAndClip.w) ? 0.0 : evalSnowShare(i.worldPos, normal.y);
+    float snowShare = matId == ashId ? 0.0 : evalSnowShare(i.worldPos, normal.y);
     float3 snowCol = float3(0.84, 0.88, 0.93) * (tone * 0.25 + 0.75);
     float3 ground = lerp(bare, snowCol, snowShare);
-    uint ashId = uint(uCube.scaleAndClip.w);
     if (lvl > 0u && matId != ashId) {
         ground = lerp(ground, uPalette.colors[ashId].rgb * tone, ashCoverAt(i.worldPos, normal.y));
     }
@@ -361,9 +379,11 @@ float4 fsMain(FSIn i) : SV_Target0 {
                  + evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w)
                  + (volcanicIrradiance(uSky.volcano, i.worldPos, normal) + lavaIrradiance(uSky, i.worldPos, normal)) * open;
 
-    // Physical wet-sand & wet-rock coastal swash zone (Twomey et al. 1986 porosity darkening + Stockdon et al. 2006 run-up):
-    // Early-outs in 1 comparison for inland/high-altitude terrain so 99% of mountain pixels pay 0 extra cost.
-    float3 wetSpec = float3(0.0);
+    // Physical pore moisture (authoritative per-cell SurfaceCover moisture + far coastal swash):
+    // Lekner & Dorf (1988) / Twomey et al. (1986) porosity darkening + water-film Fresnel sheen.
+    float surfMoisture = faceSurfaceMoisture(i.faceZW);
+    float totalWetDamp = surfMoisture;
+    float totalWetGloss = smoothstep(0.36, 0.92, surfMoisture) * smoothstep(0.10, 0.45, normal.y);
     if (uShadow.shoreGrid.w > 0.5 && uSky.sunDiscAndPlain.w < 0.5) {
         float hAboveSea = i.worldPos.y - uShadow.shoreWave.x;
         if (hAboveSea > -3.5 && hAboveSea < 4.5) {
@@ -388,28 +408,31 @@ float4 fsMain(FSIn i) : SV_Target0 {
                 float swashPulse = 0.14 * saturate(Hs * 0.85) * sin(uShadow.shoreWave.z * 0.85 + dot(swashXZ, float2(0.11, 0.07)));
                 float dampBand = runup + 0.35 + swashPulse;
                 float glossBand = runup * 0.62 + swashPulse;
-                // Smooth lower fade across [-3.5, -1.2] m eliminates any hard seabed brightness contour in clear tropical water.
                 float lowerFade = smoothstep(-3.5, -1.2, hAboveSea);
                 float wetDamp = (1.0 - smoothstep(-0.10, dampBand, hAboveSea)) * lowerFade * nearCoast * (1.0 - snowShare);
                 float wetGloss = (1.0 - smoothstep(-0.08, max(0.18, glossBand), hAboveSea))
                                * smoothstep(-0.25, 0.02, hAboveSea) * smoothstep(0.10, 0.45, normal.y)
                                * nearCoast * (1.0 - snowShare);
-                // Twomey (1986) internal total-reflection darkening: stronger in porous granular sand/soil than dense rock.
-                float darkFactor = lerp(0.66, 0.48, loose);
-                albedo *= lerp(1.0, darkFactor, wetDamp);
-                // Wet water-film Schlick Fresnel sky + Sun specular sheen on freshly wave-washed beaches & rocks.
-                if (wetGloss > 0.01 && range < 260.0) {
-                    float3 toEyeW = -fromEye / max(range, 1e-4);
-                    float ndv = saturate(dot(normal, toEyeW));
-                    float fresnelW = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
-                    float3 reflDir = reflect(-toEyeW, normal);
-                    float3 skyRefl = evalSkyRadiance(uSky, normalize(float3(reflDir.x, max(reflDir.y, 0.02), reflDir.z)));
-                    float sunSpec = pow(max(dot(reflDir, uSky.sunDirAndEclipse.xyz), 0.0), lerp(56.0, 32.0, loose)) * lit;
-                    float distFadeW = 1.0 - smoothstep(110.0, 260.0, range);
-                    wetSpec = (skyRefl * fresnelW * 0.72 + uSky.sunLightAndExp.rgb * (sunSpec * (0.18 + 0.82 * fresnelW) * 0.48))
-                            * wetGloss * distFadeW * open;
-                }
+                totalWetDamp = max(totalWetDamp, wetDamp);
+                totalWetGloss = max(totalWetGloss, wetGloss);
             }
+        }
+    }
+    float3 wetSpec = float3(0.0);
+    if (totalWetDamp > 0.005 && uSky.sunDiscAndPlain.w < 0.5) {
+        // Lekner & Dorf (1988) / Twomey (1986) internal total-reflection darkening in wet pores.
+        float darkFactor = lerp(0.66, 0.44, loose);
+        albedo *= lerp(1.0, darkFactor, totalWetDamp);
+        if (totalWetGloss > 0.01 && range < 260.0) {
+            float3 toEyeW = -fromEye / max(range, 1e-4);
+            float ndv = saturate(dot(normal, toEyeW));
+            float fresnelW = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+            float3 reflDir = reflect(-toEyeW, normal);
+            float3 skyRefl = evalSkyRadiance(uSky, normalize(float3(reflDir.x, max(reflDir.y, 0.02), reflDir.z)));
+            float sunSpec = pow(max(dot(reflDir, uSky.sunDirAndEclipse.xyz), 0.0), lerp(56.0, 28.0, loose)) * lit;
+            float distFadeW = 1.0 - smoothstep(110.0, 260.0, range);
+            wetSpec = (skyRefl * fresnelW * 0.72 + uSky.sunLightAndExp.rgb * (sunSpec * (0.18 + 0.82 * fresnelW) * 0.48))
+                    * totalWetGloss * distFadeW * open;
         }
     }
 

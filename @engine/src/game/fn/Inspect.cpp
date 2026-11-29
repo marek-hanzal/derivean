@@ -101,9 +101,19 @@ Inspection inspect(Game& game, double x, double z) {
         const uint8_t tc = sc.steps ? sc.thermal : thermalAt(game.world.thermal, localCell);
         record.emplace_back("Local / Voxel", std::string(materialInfo(vm).name));
         if (sc.steps > 0) {
-            record.emplace_back("Local / 1/16 Cover", std::string(materialInfo(sc.material).name));
+            std::string coverDesc(materialInfo(sc.material).name);
+            if (sc.secondarySteps > 0 && sc.secondary != Material::Air) {
+                coverDesc += " + ";
+                coverDesc += materialInfo(sc.secondary).name;
+                coverDesc += " (" + std::to_string(coverPrimarySteps(sc)) + "/16 + "
+                           + std::to_string(int(sc.secondarySteps)) + "/16)";
+            }
+            record.emplace_back("Local / 1/16 Cover", std::move(coverDesc));
             record.emplace_back("Local / Cover sixteenths", double(sc.steps));
             record.emplace_back("Local / Cover mm", double(sc.steps) * CoverStepHeight * 1000.0);
+            if (sc.moisture > 0) {
+                record.emplace_back("Local / Pore Moisture %", double(coverMoistureFrac(sc)) * 100.0);
+            }
         }
         if (tc > 0) {
             record.emplace_back("Local / Thermal K", decodeThermal(tc));
