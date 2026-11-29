@@ -14,7 +14,7 @@ struct UnderwaterUniforms {
     float4 renderOrigin; // xyz = renderOrigin world m, w = unused
     float4 waterMeta;    // x = flatVoxelWaterY (-1e9), y = eyeDepthCenter m, z = waveTime s, w = waterMode (0/1/2)
     float4 blurMeta;     // x = diveBlur, y = emergeBlur, z = aspect, w = rayGain
-    float4 shoreInfo;    // x = bedDepth m, yz = shoreSlope, w = hasShore [0/1]
+    float4 shoreInfo;    // x = bedDepth m, y = saline, w = hasShore [0/1]
     float4 auroraUnder;  // rgb = aurora tint, w = strength
 };
 
@@ -273,8 +273,8 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float3 sunDir = uSky.sunDirAndEclipse.xyz;
     float3 sunColor = uSky.sunLightAndExp.rgb;
     float3 skyLight = uSky.skyAmbientAndSea.rgb;
-    float3 waterAbsorb = uWave.absorption.rgb;
-    float3 waterScatter = uWave.scatter.rgb;
+    float3 waterAbsorb = uUw.shoreInfo.y > 0.5 ? uWave.absorption.rgb : uWave.freshAbsorption.rgb;
+    float3 waterScatter = uUw.shoreInfo.y > 0.5 ? uWave.scatter.rgb : uWave.freshScatter.rgb;
 
     // True Snell's Law sunlight refraction entering water (eta = 0.75 -> 48.6° critical cone).
     float sunElev = max(sunDir.y, 0.0);

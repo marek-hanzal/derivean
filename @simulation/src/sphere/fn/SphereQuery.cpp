@@ -1,4 +1,4 @@
-// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (~560 lines).
+// Cohesive ECEF spherical world queries, terrain voxel sampling and their world lifecycle (572 lines).
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -220,9 +220,27 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         const double moltenThreshold = 0.25 + 0.55 * std::clamp((magma - 0.35) / 0.65, 0.0, 1.0);
         surf = (fissure < 0.24 * moltenThreshold || lake < (moltenThreshold * 1.15 - 0.55)) ? Material::Magma : Material::Basalt;
     } else if (oceanConnected && relSea <= 0.0) {
-        surf = (relief.slope > 0.65)
-            ? stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 1.0, ground, planet.seaLevel, planet.seaLevel, false, false, meanPrec)
-            : (relSea > -18.0 ? Material::Sand : Material::Silt);
+        const double depth = -relSea;
+        const double shelfPatchShare = std::clamp((36.0 - depth) / 16.0, 0.0, 1.0);
+        double patch = 0.0;
+        if (shelfPatchShare > 0.0) {
+            // Patchy sediment veneer around reef outcrops (Cochrane & Greene 2009, credits/coasts.md).
+            // Fixed world scales keep the same deposits when mesh detail or camera position changes.
+            const Vec3 pockets = u * (PlanetRadius / 3.2);
+            const Vec3 patches = u * (PlanetRadius / 13.0);
+            patch = std::clamp(1.65 * (
+                0.62 * gradientNoise3(planet.seed ^ 0x56454e454552ULL, pockets.x, pockets.y, pockets.z)
+                + 0.38 * gradientNoise3(planet.seed ^ 0x4445504f534954ULL, patches.x, patches.y, patches.z)), -1.0, 1.0);
+        }
+        const double exposureSlope = 0.65 + 0.28 * shelfPatchShare * patch;
+        if (relief.slope > exposureSlope) {
+            surf = stratifiedRock(planet, base, orogenWeight, arcWeight, cratonWeight, warp, u, 1.0,
+                                  ground, planet.seaLevel, planet.seaLevel, false, false, meanPrec);
+            cover *= 1.0 - shelfPatchShare;
+        } else {
+            surf = depth < 18.0 + 5.0 * patch ? Material::Sand : Material::Silt;
+            cover = std::max(cover, 0.25);
+        }
     } else if (snowW > 0.45) {
         surf = (relSea > 2650.0 && relief.slope < 0.55) ? Material::Ice : Material::Snow;
     } else if (bareRock || coastalCliff) {

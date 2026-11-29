@@ -231,7 +231,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
         }
     }
     if (anyWet && !result.chunks.empty()) {
-        WaterSheet sheet{sea, {}, true};
+        WaterSheet sheet{sea, {}, true, true};
         if (key.level <= 3) {
             const int step = key.level <= 1 ? 1 : (key.level == 2 ? 2 : 4);
             for (int u = 0; u < CubeSide; u += step) {
@@ -256,20 +256,21 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
 
     // Inland freshwater lake & river WaterSheets from persisted Priority-Flood drainage (DREV-014).
     if (!result.chunks.empty()) {
-        std::map<int, std::vector<int32_t>> freshMasks;
+        std::map<std::pair<int, bool>, std::vector<int32_t>> freshMasks;
         for (int j = 0; j < CubeSide; ++j) {
             for (int i = 0; i < CubeSide; ++i) {
                 const CubeColumnSample& cell = at(i, j);
                 if (cell.wet || cell.col.freshwaterLevel <= cell.col.ground + WetDepth) continue;
                 const int bin = int(std::lround(cell.col.freshwaterLevel * 2.0));
-                auto& fm = freshMasks[bin];
+                auto& fm = freshMasks[{bin, cell.col.marinePool}];
                 if (fm.empty()) fm.assign(size_t(CubeSide) * CubeSide, 0);
                 fm[size_t(i) * CubeSide + size_t(j)] = 1;
             }
         }
         const auto always = [](int32_t) { return true; };
-        for (auto& [bin, fm] : freshMasks) {
-            WaterSheet freshSheet{double(bin) * 0.5, {}};
+        for (auto& [stage, fm] : freshMasks) {
+            const auto [bin, saline] = stage;
+            WaterSheet freshSheet{double(bin) * 0.5, {}, false, saline};
             mergeMask(fm, CubeSide, CubeSide, always, always, [&](int u, int v, int width, int height, int32_t) {
                 freshSheet.faces.insert(freshSheet.faces.end(),
                     {1, 1, 0, int16_t(u), int16_t(v), int16_t(width), int16_t(height), int16_t(Material::Water), 0});

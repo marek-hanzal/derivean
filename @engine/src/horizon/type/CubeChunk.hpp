@@ -29,6 +29,7 @@ struct WaterSheet {
     double level{};   // m
     FaceMesh faces;
     bool openOcean{}; // participates in tides and open-water swell
+    bool saline{};   // marine optical medium, including detached marine pools
 };
 
 struct CubeChunk {

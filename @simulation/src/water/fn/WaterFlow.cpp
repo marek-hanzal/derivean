@@ -1,5 +1,5 @@
 // Cohesive local water projection: wet geometry and connectivity, tidal/Ekman/river currents,
-// estuarine plumes, and their terrain-aware point queries (~560 lines).
+// estuarine plumes, and their terrain-aware point queries (635 lines).
 // Building and sampling share wet faces for current and plume transport.
 #include "water/fn/WaterFlow.hpp"
 #include "core/fn/Exact.hpp"
@@ -100,7 +100,24 @@ Surface wetSurface(const WaterFlowTerrain::Column& col, bool hasOcean, double se
 WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const TangentAnchor& anchor,
                                    double x, double z, int32_t& hint, double footprint) {
     const auto col = sampleSphereTerrain(planet, localUnitDir(anchor, x, z), &hint, footprint);
-    return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected};
+    return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface};
+}
+
+// Manning bed stress and a Shields onset (credits/coasts.md). A small,
+// bounded optical share represents fine material stirred off loose beds.
+double bedSediment(Material material, double depth, double speed) {
+    double diameter, share;
+    switch (material) {
+    case Material::Silt: diameter = 0.055e-3; share = 0.28; break;
+    case Material::Soil: diameter = 0.075e-3; share = 0.20; break;
+    case Material::Sand: diameter = 0.25e-3; share = 0.08; break;
+    default: return 0.0;
+    }
+    const double n = kManningN;
+    const double stress = 1000.0 * kGravity * n * n * speed * speed / exact::cbrt(std::max(depth, 0.10));
+    const double threshold = 0.045 * 1650.0 * kGravity * diameter;
+    return share * smoothstepD(2.0 * threshold, 6.0 * threshold, stress)
+        * (1.0 - smoothstepD(3.0, 15.0, depth));
 }
 
 bool sameAnchor(const TangentAnchor& a, const TangentAnchor& b) {
@@ -149,6 +166,39 @@ void limitNormalFlow(const WaterFlowGrid& grid, FlowCell cell, double& vx, doubl
         || (vx > 0.0 && cell.x + 1 < grid.size && !allows(grid, cell, East))) vx = 0.0;
     if ((vz < 0.0 && cell.z > 0 && !allows(grid, cell, North))
         || (vz > 0.0 && cell.z + 1 < grid.size && !allows(grid, cell, South))) vz = 0.0;
+}
+
+// Limited local fetch along connected cardinal chords. Interpolate the inverse
+// reach by the wind direction so a wind turn does not switch fetch abruptly.
+void estimateInlandWindFetch(WaterFlowGrid& grid, double windX, double windZ) {
+    const double directionSum = std::abs(windX) + std::abs(windZ);
+    const double wx = directionSum > 1e-5 ? std::abs(windX) / directionSum : 0.5;
+    const double wz = 1.0 - wx;
+    const int sx = windX >= 0.0 ? 1 : -1;
+    const int sz = windZ >= 0.0 ? 1 : -1;
+    const Face xUpwind = sx > 0 ? West : East;
+    const Face zUpwind = sz > 0 ? North : South;
+    const int n = grid.size;
+    constexpr float maxFetch = 192.0f;
+    const float cell = float(grid.cell);
+    std::vector<float> reachX(size_t(n) * size_t(n));
+    std::vector<float> reachZ(size_t(n) * size_t(n));
+    for (int j = 0; j < n; ++j) {
+        const int z = sz > 0 ? j : n - 1 - j;
+        for (int i = 0; i < n; ++i) {
+            const int x = sx > 0 ? i : n - 1 - i;
+            const FlowCell at{x, z};
+            const size_t idx = indexOf(grid, at);
+            if (grid.medium[idx] != WaterMedium::Fresh) continue;
+            const float fromX = allows(grid, at, xUpwind) ? reachX[indexOf(grid, {x - sx, z})] : 0.0f;
+            const float fromZ = allows(grid, at, zUpwind) ? reachZ[indexOf(grid, {x, z - sz})] : 0.0f;
+            // A wet connection plus the half-cell to the local center. The half-cell
+            // also keeps the wind-fetch estimate strictly positive at a bank.
+            reachX[idx] = std::min(maxFetch, (fromX > 0.0f ? fromX + cell : 0.5f * cell));
+            reachZ[idx] = std::min(maxFetch, (fromZ > 0.0f ? fromZ + cell : 0.5f * cell));
+            grid.windFetch[idx] = float(1.0 / (wx / reachX[idx] + wz / reachZ[idx]));
+        }
+    }
 }
 
 void limitPointFlow(const WaterFlowGrid& grid, FlowCell cell, double x, double z, double& vx, double& vz) {
@@ -232,6 +282,8 @@ WaterFlowGrid buildWaterFlowGrid(
     g.velZ.assign(cells, 0.0f);
     g.vorticity.assign(cells, 0.0f);
     g.rapids.assign(cells, 0.0f);
+    g.bankFoam.assign(cells, 0.0f);
+    g.windFetch.assign(cells, 0.0f);
 
     const double baseSea = seaLevel + tideHeight;
     const Vec3 centerDir = localUnitDir(anchor, centerX, centerZ);
@@ -326,6 +378,10 @@ WaterFlowGrid buildWaterFlowGrid(
         }
     }
 
+    if (std::find(g.medium.begin(), g.medium.end(), WaterMedium::Fresh) != g.medium.end()) {
+        estimateInlandWindFetch(g, windX, windZ);
+    }
+
     // 2. Compute smooth C^1 uphill terrain gradients (Snell refraction normal & Manning slope) + local flow velocities.
     const double inv2Cell = 1.0 / (2.0 * g.cell);
     for (int z = 0; z < n; ++z) {
@@ -385,16 +441,27 @@ WaterFlowGrid buildWaterFlowGrid(
                     plume = clamp01(exact::log10(1.0 + qM3s * 0.25) * 0.42);
                 }
             }
+            const double incomingX = vx, incomingZ = vz;
             limitNormalFlow(g, {x, z}, vx, vz);
 
             g.velX[idx] = float(std::clamp(vx, -7.0, 7.0));
             g.velZ[idx] = float(std::clamp(vz, -7.0, 7.0));
+            const double speed = exact::hypot(g.velX[idx], g.velZ[idx]);
             if (medium == WaterMedium::Fresh) {
-                const double speed = exact::hypot(g.velX[idx], g.velZ[idx]);
-                const double froude = speed / std::sqrt(kGravity * g.waterDepth[idx]);
+                const double gravitySpeed = std::sqrt(kGravity * g.waterDepth[idx]);
+                const double froude = speed / gravitySpeed;
                 g.rapids[idx] = float(smoothstepD(0.8, 1.35, froude));
+                // Air entrainment proxy from impinging flow at resolved dry/blocked
+                // faces (Chanson 2009, credits/coasts.md). Use the blocked normal
+                // component, before projection removes it from actual transport.
+                const double impact = exact::hypot(incomingX - vx, incomingZ - vz);
+                g.bankFoam[idx] = float(smoothstepD(0.35, 1.5, impact)
+                    * smoothstepD(0.25, 0.95, impact / gravitySpeed));
             }
-            g.plumeTurbidity[idx] = float(plume);
+            if (medium != WaterMedium::Any) {
+                const double sediment = bedSediment(cached.centers[idx].material, g.waterDepth[idx], speed);
+                g.plumeTurbidity[idx] = float(1.0 - (1.0 - plume) * (1.0 - sediment));
+            }
         }
     }
 

@@ -19,6 +19,7 @@ struct WaterFlowTerrain {
         double freshwaterLevel;
         double riverDischarge;
         bool oceanConnected;
+        Material material{Material::Bedrock};
     };
 
     uint64_t planetSeed{};
@@ -30,7 +31,7 @@ struct WaterFlowTerrain {
     std::vector<std::optional<Column>> midpoints;
 };
 
-// Traces connected upwind marine terrain with a bounded, distance-dependent resolution.
+// Traces local wind fetch and basin exposure for the incoming swell boundary.
 WaveForcing computeWaveForcing(
     const SpherePlanet& planet,
     const TangentAnchor& anchor,

@@ -513,6 +513,7 @@ void projectNature(Game& game, Frame& frame, bool recentered, const sim::SphereT
         && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
     frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
     frame.overOcean = !inRoofedCave && footing.overOcean;
+    frame.overMarinePool = frame.waterLevel.has_value() && !frame.overOcean && footing.column.marinePool;
     frame.siteReady = frame.localReady = frame.regionReady = true;
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();
     frame.pendingCubes = game.cubes.missing;

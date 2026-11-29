@@ -34,7 +34,7 @@ struct CubeCut {
 
 // Packs one `@engine` FaceMesh (9 int16_t words per quad) into 4-word GPU faces relative to `homeCubes`.
 void packEngineFaces(const derivean::FaceMesh& src, int level, std::array<int32_t, 3> homeCubes,
-                     uint8_t rise, std::vector<PackedFace>& out, bool openOcean = false);
+                     uint8_t rise, std::vector<PackedFace>& out, bool openOcean = false, bool saline = false);
 
 // Shifts all live packed faces in a batch when the batch's integer cube anchor recenters.
 void shiftPackedFaces(std::vector<PackedFace>& faces, std::array<int32_t, 3> deltaCubes);

@@ -144,6 +144,8 @@ struct WaveFrame {
     std::array<sim::WaveComponent, sim::WaveComponentCount> components{};
     std::vector<sim::WaveImpulse> impulses;
     std::vector<sim::WaterVortex> vortices;
+    std::array<double, 3> freshAbsorption{0.37, 0.09, 0.09};
+    std::array<double, 3> freshScatter{0.006, 0.017, 0.027};
 };
 
 struct WaterFlowProjection {
@@ -255,6 +257,7 @@ struct Frame {
     std::optional<double> ground;
     std::optional<double> waterLevel;
     bool overOcean{};
+    bool overMarinePool{};
     bool siteReady{true}, localReady{true}, regionReady{true};
     bool farReady{true};
     std::array<uint32_t, FarDataLevels> tilesWanted{}, tilesFinished{};

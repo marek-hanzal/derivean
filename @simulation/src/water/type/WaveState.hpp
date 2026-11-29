@@ -86,6 +86,11 @@ struct WaterChemistry {
     double waterDepth{30.0};      // m local seabed depth (shallow shelf stirring vs deep pelagic)
 };
 
+struct WaterOptics {
+    std::array<double, 3> absorption; // 1/m, RGB
+    std::array<double, 3> scatter;    // RGB backscatter albedo
+};
+
 // Authoritative local 64x64 coastal bathymetry, Ekman/tidal/Manning flow, estuarine plume, and diagnostic curl.
 struct WaterFlowGrid {
     int size{0};
@@ -103,7 +108,9 @@ struct WaterFlowGrid {
     std::vector<float> velX;           // m/s total surface water current east
     std::vector<float> velZ;           // m/s total surface water current south
     std::vector<float> vorticity;      // 1/s discrete curl zeta = dUz/dx - dUx/dz
-    std::vector<float> rapids;         // 0..1 Froude supercritical rapids & shear turbulence
+    std::vector<float> rapids;         // 0..1 Froude-based river rapids
+    std::vector<float> bankFoam;       // 0..1 resolved freshwater bank-impact aeration
+    std::vector<float> windFetch;      // m effective upwind reach in inland water
     std::vector<WaterVortex> vortices; // explicit vortices supplied separately from the resolved current
 };
 

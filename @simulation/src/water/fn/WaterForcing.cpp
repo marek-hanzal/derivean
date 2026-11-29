@@ -1,6 +1,7 @@
 #include "water/fn/WaterFlow.hpp"
 #include "core/fn/Exact.hpp"
 
+#include "geometry/fn/Frame.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 
 #include <algorithm>
@@ -26,21 +27,80 @@ WaveForcing computeWaveForcing(
     f.currentZ = localCurrentZ;
     f.localBedDepth = std::max(0.25, localBedDepth);
     f.fetchMeters = 0.0;
-    // Distant wind is not an incoming wave boundary condition. No swell is sourced without a travel history.
     f.swellHeight = 0.0;
+    if (planet.surfaceWater <= 0.0 || seaLevel < -50000.0) return f;
 
-    const double speed = exact::hypot(windX, windZ);
-    if (planet.surfaceWater <= 0.0 || seaLevel < -50000.0 || speed <= 0.15) return f;
-    f.swellDirX = windX / speed;
-    f.swellDirZ = windZ / speed;
     const double sea = seaLevel + tideHeight;
     int32_t hint = -1;
-    const auto openAt = [&](double distance, double footprint) {
-        const double x = eyeX - f.swellDirX * distance;
-        const double z = eyeZ - f.swellDirZ * distance;
-        const Vec3 dir = normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
-        const auto column = sampleSphereTerrain(planet, dir, &hint, footprint);
+    const auto openAt = [&](double dx, double dz, double footprint) {
+        const Vec3 direction = normalized(anchor.up * anchor.radius
+            + anchor.east * (eyeX + dx) + anchor.south * (eyeZ + dz));
+        const auto column = sampleSphereTerrain(planet, direction, &hint, footprint);
         return column.oceanConnected && column.ground < sea - 0.15;
+    };
+    if (!openAt(0.0, 0.0, 0.0)) return f;
+
+    // Prescribed fair-weather incoming swell (Ardhuin et al. 2009, credits/coasts.md).
+    // Exposure to basin-scale water gates the boundary. Geographic directions carry
+    // a broad eastward bias and stay coherent through changes of local wind or anchor.
+    const Vec3 u = normalized(localToEcef(anchor, eyeX, 0.0, eyeZ));
+    const SurfaceFrame geographic = geographicFrame(u);
+    constexpr std::array<double, 6> distances{512.0, 2000.0, 8000.0, 32000.0, 128000.0, 256000.0};
+    constexpr double shelterProbe = 256.0;
+    constexpr double shelfStep = 8.0;
+    Vec3 incoming{};
+    double energy = 0.0, total = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        const double angle = double(i) * 0.7853981633974483;
+        double sine, cosine;
+        exact::sincos(angle, sine, cosine);
+        const Vec3 direction = geographic.first * cosine + geographic.second * sine;
+        const double x = dot(direction, anchor.east), z = dot(direction, anchor.south);
+        const double weight = 1.0 + 0.62 * exact::cos(angle - 0.38);
+        total += weight;
+        double reach = 0.0;
+        for (double near = shelfStep; near <= shelterProbe; near += shelfStep) {
+            if (!openAt(-x * near, -z * near, shelfStep * 0.25)) break;
+            reach = near;
+        }
+        if (reach < shelterProbe) continue;
+        for (const double distance : distances) {
+            const bool open = openAt(-x * distance, -z * distance, std::min(distance * 0.10, 2000.0));
+            if (!open) {
+                // A fractional reach keeps the change between exposure bands continuous.
+                double lo = reach, hi = distance;
+                for (int j = 0; j < 6; ++j) {
+                    const double mid = 0.5 * (lo + hi);
+                    if (openAt(-x * mid, -z * mid, std::min(mid * 0.10, 2000.0))) lo = mid;
+                    else hi = mid;
+                }
+                reach = lo;
+                break;
+            }
+            reach = distance;
+        }
+        const double exposure = std::clamp((reach - 2000.0) / 126000.0, 0.0, 1.0);
+        const double share = weight * exposure * exposure;
+        energy += share;
+        incoming = incoming + direction * share;
+    }
+    if (energy > 0.0) {
+        const double exposure = std::sqrt(energy / total);
+        const double resultant = length(incoming);
+        // A single incoming direction cannot represent equally opposed sectors.
+        // Fade that coherent carrier through cancellation before its heading reverses.
+        const double coherence = std::clamp((resultant / energy - 0.06) / 0.14, 0.0, 1.0);
+        f.swellHeight = 1.45 * exposure * coherence * coherence * (3.0 - 2.0 * coherence);
+        f.swellPeriod = 7.5 + 1.7 * exposure;
+        const Vec3 axis = resultant > 1e-8 ? incoming * (1.0 / resultant) : geographic.first;
+        f.swellDirX = dot(axis, anchor.east);
+        f.swellDirZ = dot(axis, anchor.south);
+    }
+
+    const double speed = exact::hypot(windX, windZ);
+    if (speed <= 0.15) return f;
+    const auto upwind = [&](double distance, double footprint) {
+        return openAt(-distance * windX / speed, -distance * windZ / speed, footprint);
     };
 
     // Protect near barriers at 8 m and progressively coarsen offshore; the resolution is finite.
@@ -48,18 +108,17 @@ WaveForcing computeWaveForcing(
     constexpr std::array<Segment, 5> segments{{
         {512.0, 8.0}, {4096.0, 32.0}, {32768.0, 256.0}, {131072.0, 1024.0}, {420000.0, 2048.0},
     }};
-    if (!openAt(0.0, 0.0)) return f;
     for (const auto [end, step] : segments) {
         while (f.fetchMeters < end) {
             const double distance = std::min(end, f.fetchMeters + step);
-            if (openAt(distance, step * 0.25)) {
+            if (upwind(distance, step * 0.25)) {
                 f.fetchMeters = distance;
                 continue;
             }
             double low = f.fetchMeters, high = distance;
             for (int split = 0; split < 6; ++split) {
                 const double middle = 0.5 * (low + high);
-                if (openAt(middle, 0.0)) low = middle;
+                if (upwind(middle, 0.0)) low = middle;
                 else high = middle;
             }
             f.fetchMeters = low;
