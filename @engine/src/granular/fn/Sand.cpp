@@ -194,8 +194,14 @@ void projectSand(ParticleProjection& output, const SandState& sand, Bounds visib
         const float size = grain.sixteenths < CoverSteps
             ? GrainSize * (0.28f + 0.45f * float(grain.sixteenths) / float(CoverSteps))
             : GrainSize;
+        ParticleKind kind = ParticleKind::Sand;
+        if (grain.material == Material::Snow) kind = ParticleKind::Snow;
+        else if (grain.material == Material::VolcanicAsh) kind = ParticleKind::Ash;
+        else if (sim::voxelIsMolten(grain.material)) kind = ParticleKind::Lava;
+        else if (grain.material == Material::Soil || grain.material == Material::Clay
+                 || grain.material == Material::Silt || grain.material == Material::Moss) kind = ParticleKind::Soil;
         appendParticle(output, float(grain.position[0] - origin[0]), float(grain.position[1] - origin[1]),
-                       float(grain.position[2] - origin[2]), size, ParticleKind::Sand);
+                       float(grain.position[2] - origin[2]), size, kind);
     }
 }
 

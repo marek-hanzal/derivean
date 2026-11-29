@@ -14,7 +14,7 @@ constexpr Cell Up{0, 1, 0};
 
 bool supportsCover(Material material) {
     const Matter phase = materialInfo(material).matter;
-    return phase == Matter::Solid || phase == Matter::Granular;
+    return phase == Matter::Solid || phase == Matter::Granular || sim::voxelIsMolten(material);
 }
 
 bool openForCover(const Game& game, Cell p) {
@@ -199,8 +199,21 @@ void restoreTerrainCover(Game& game) {
         if (!checked.insert(key).second) continue;
         std::erase_if(found->second, [&](const StashedTerrainCover& entry) {
             const Cell local = projectedCell(game.anchor, entry.ecef);
-            const auto surface = coverSurface(game, local.x, local.z);
-            if (!surface || std::abs(surface->y - local.y) > 1) return false;
+            // Support caves/overhangs & molten substrates by checking local.y +/- 1 before column top.
+            std::optional<Cell> surface;
+            for (int dy : {0, -1, 1}) {
+                const Cell cand{local.x, local.y + dy, local.z};
+                if (!known(game.world, chunkOf(cand)) || !known(game.world, chunkOf(cand + Up))) continue;
+                if (coverSupportedBy(materialAt(game.world, cand), entry.layer.material) && openForCover(game, cand + Up)) {
+                    surface = cand;
+                    break;
+                }
+            }
+            if (!surface) {
+                surface = coverSurface(game, local.x, local.z);
+                if (!surface || std::abs(surface->y - local.y) > 1
+                    || !coverSupportedBy(materialAt(game.world, *surface), entry.layer.material)) return false;
+            }
             // An aliased layer buried by a promoted edit stays at its original position. It
             // can become visible when another anchor separates the columns.
             if (surface->y > local.y && materialAt(game.world, *surface) == entry.layer.material &&
@@ -210,6 +223,10 @@ void restoreTerrainCover(Game& game) {
             if (entry.layer.steps > current.steps) {
                 setCover(game.world.cover, *surface, entry.layer);
                 dirtyCover(dirty, *surface);
+                if (materialInfo(entry.layer.material).matter != Matter::Liquid)
+                    game.dirtyColliders.insert(chunkOf(*surface));
+                if (sim::voxelIsMolten(entry.layer.material) || entry.layer.thermal > 0)
+                    wakeLavaCell(game.viscousLava, *surface);
             }
             projection.projected[*surface].push_back(entry);
             return true;

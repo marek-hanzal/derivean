@@ -17,13 +17,16 @@ struct LooseCoverState {
     uint64_t windCursor{};
 };
 
-// True for dry light loose materials that displace in 1/16 height steps under footsteps and wind.
+// True for deformable loose/soft materials that respond in 1/16 height steps under 80 kg load & wind.
 bool isLooseCoverMaterial(Material material);
 
-// Displaces 1/16 layers under the player's feet when walking, sprinting, or landing on snow,
-// sand, silt, ash, or gravel — leaving real depressions and kicking airborne 1/16 grains into wind.
+// Physical 80 kg player weight & impact interaction with 1/16 loose/soft/wet/molten cover:
+// standing sinkage, stride footprints with lateral rim displacement, landing craters & kicked grains.
 void disturbLooseCoverByPlayer(Game& game, Position feet, Position velocity, Position wind,
-                               bool onGround, bool landedHard, double dt);
+                               bool onGround, bool landedHard, double landingSpeed, double gravityMs2, double dt);
+
+// Falling Jolt debris boulder impact indentation & radial 1/16 displacement on loose/molten ground.
+void disturbCoverByDebris(Game& game, Position impactCenter, double massKg, double speedMs);
 
 // Entrains 1/16 windward dust/snow/sand/ash grains when wind exceeds threshold speed and relaxes
 // overly steep 1/16 loose-cover steps downslope (water remains untouched).

@@ -296,7 +296,9 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
         pushOneShot(boom);
     }
 
-    const bool openAirSnow = (frame->weather.snowpack > 5.0) && (frame->acoustics.overheadShelter < 0.75);
+    // Prefer real level-0 voxel & 1/16 SurfaceCover material; only fall back to macro snowpack when ungrounded/unknown.
+    const bool openAirSnow = (frame->weather.snowpack > 5.0) && (frame->acoustics.overheadShelter < 0.75)
+        && (frame->groundMaterial == Material::Air);
     const bool wading = (frame->waterDepth.has_value() && *frame->waterDepth > 0.06f)
         || (frame->waterLevel.has_value() && (*frame->waterLevel > (listener.eye[1] - 1.56)));
 
@@ -349,7 +351,10 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
                     const Material stepMat = openAirSnow
                         ? Material::Snow
                         : (frame->groundMaterial != Material::Air ? frame->groundMaterial : Material::Soil);
-                    triggerFoley(listener.eye, stepMat, FoleyAction::Step, speedNorm, az);
+                    // Thin 1/16 cover softly layers over substrate instead of sounding like full deep pack.
+                    const float depthScale = frame->groundCoverSteps > 0
+                        ? (0.55f + 0.45f * float(frame->groundCoverSteps) / 16.0f) : 1.0f;
+                    triggerFoley(listener.eye, stepMat, FoleyAction::Step, speedNorm * depthScale, az);
                 }
             }
         } else {

@@ -4,7 +4,7 @@
 
 namespace derivean {
 
-enum class ParticleKind { Water, Sand, Foam };
+enum class ParticleKind { Water, Sand, Foam, Snow, Ash, Soil, Lava };
 
 // x, y, z in metres from the projection's origin, cube size, material kind. The origin travels
 // beside it in double precision: single precision cannot hold a position measured from the world's origin.

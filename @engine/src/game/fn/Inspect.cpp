@@ -89,6 +89,26 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Impacts / Inside crater", s.impacts.insideCrater ? 1.0 : 0.0);
     record.emplace_back("Solar irradiance W/m²", s.solarIrradiance);
     record.emplace_back("Gravity m/s²", sim::length(s.gravity));
+    // Local 12.5 cm voxel, 1/16 SurfaceCover & quantized per-voxel temperature directly under player.
+    const Position feet = game.physics.feet();
+    Cell localCell = cellAt({feet[0], feet[1] - 0.05, feet[2]});
+    if (known(game.world, chunkOf(localCell)) && materialAt(game.world, localCell) == Material::Air) {
+        localCell = localCell - Cell{0, 1, 0};
+    }
+    if (known(game.world, chunkOf(localCell))) {
+        const Material vm = materialAt(game.world, localCell);
+        const SurfaceCover sc = coverAt(game.world.cover, localCell);
+        const uint8_t tc = sc.steps ? sc.thermal : thermalAt(game.world.thermal, localCell);
+        record.emplace_back("Local / Voxel", std::string(materialInfo(vm).name));
+        if (sc.steps > 0) {
+            record.emplace_back("Local / 1/16 Cover", std::string(materialInfo(sc.material).name));
+            record.emplace_back("Local / Cover sixteenths", double(sc.steps));
+            record.emplace_back("Local / Cover mm", double(sc.steps) * CoverStepHeight * 1000.0);
+        }
+        if (tc > 0) {
+            record.emplace_back("Local / Thermal K", decodeThermal(tc));
+        }
+    }
     return record;
 }
 

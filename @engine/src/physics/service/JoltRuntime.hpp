@@ -18,6 +18,8 @@ namespace derivean {
 inline constexpr float PlayerEyeHeight = 1.62f;
 inline constexpr float PlayerRadius = 0.31f;
 inline constexpr float PlayerHeight = 1.72f;
+inline constexpr float PlayerMass = 80.0f;       // kg adult body mass for bearing pressure & impulses
+inline constexpr float PlayerFootArea = 0.036f;  // m² (~two boots) for static foot contact stress
 
 using Rotation = std::array<float, 4>;
 using TerrainShape = JPH::RefConst<JPH::Shape>;
@@ -45,9 +47,9 @@ struct PlayerMove {
     float iceFloorY{-1e9f};               // m local ENU Y of solid walkable freshwater ice crust (-1e9 = none)
 };
 
-// Collider of a block of voxels, relative to its minimum corner. Safe on any thread once a
-// JoltRuntime exists.
-TerrainShape terrainShape(const Voxels& voxels);
+// Collider of a block of voxels (plus optional 1/16 SurfaceCover extrusions), relative to its
+// minimum corner. Safe on any thread once a JoltRuntime exists.
+TerrainShape terrainShape(const Voxels& voxels, const ChunkCover* cover = nullptr);
 
 class JoltRuntime {
 public:
@@ -59,7 +61,7 @@ public:
     // Binds Jolt physics jobs to the shared engine worker pool (pass nullptr before destroying the pool).
     void bindWorkers(sim::Workers* workers);
 
-    JPH::BodyID addTerrain(const Voxels& voxels);
+    JPH::BodyID addTerrain(const Voxels& voxels, const ChunkCover* cover = nullptr);
     JPH::BodyID addTerrain(const TerrainShape& shape, Cell origin);
     JPH::BodyID addDebris(const VoxelPiece& piece);
     JPH::BodyID addDebris(const VoxelPiece& piece, Pose pose, Position linearVel, Position angularVel);

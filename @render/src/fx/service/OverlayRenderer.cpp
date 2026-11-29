@@ -218,21 +218,33 @@ void OverlayRenderer::prepareFrame(const derivean::Frame& frame, const CameraMat
         }
     }
 
-    // 3. Emit opaque sand particles in the solid pass, then translucent water/foam particles in the blended pass.
+    // 3. Emit opaque granular/1/16 particles in the solid pass (material-accurate colors),
+    //    then translucent water/foam particles in the blended pass.
     const size_t nParts = std::min<size_t>(frame.particles.size() / 5u, 2048u);
     const glm::vec3 pBase(
         float(frame.particleOrigin[0] - cam.renderOrigin[0]),
         float(frame.particleOrigin[1] - cam.renderOrigin[1]),
         float(frame.particleOrigin[2] - cam.renderOrigin[2]));
+    const auto isOpaqueKind = [](int kind) {
+        return kind == int(derivean::ParticleKind::Sand)
+            || kind == int(derivean::ParticleKind::Snow)
+            || kind == int(derivean::ParticleKind::Ash)
+            || kind == int(derivean::ParticleKind::Soil)
+            || kind == int(derivean::ParticleKind::Lava);
+    };
     for (size_t i = 0; i < nParts; ++i) {
         const int kind = int(std::lround(frame.particles[i * 5 + 4]));
-        if (kind != int(derivean::ParticleKind::Sand)) continue;
+        if (!isOpaqueKind(kind)) continue;
         const float px = pBase.x + frame.particles[i * 5 + 0];
         const float py = pBase.y + frame.particles[i * 5 + 1];
         const float pz = pBase.z + frame.particles[i * 5 + 2];
         const float half = std::max(frame.particles[i * 5 + 3] * 0.5f, 0.025f);
-        pushBox(verts, {px - half, py - half, pz - half}, {px + half, py + half, pz + half},
-                glm::vec4(0.62f, 0.52f, 0.34f, 1.0f));
+        glm::vec4 col(0.62f, 0.52f, 0.34f, 1.0f);
+        if (kind == int(derivean::ParticleKind::Snow)) col = glm::vec4(0.88f, 0.91f, 0.95f, 1.0f);
+        else if (kind == int(derivean::ParticleKind::Ash)) col = glm::vec4(0.14f, 0.14f, 0.15f, 1.0f);
+        else if (kind == int(derivean::ParticleKind::Soil)) col = glm::vec4(0.24f, 0.17f, 0.11f, 1.0f);
+        else if (kind == int(derivean::ParticleKind::Lava)) col = glm::vec4(1.00f, 0.38f, 0.06f, 1.0f);
+        pushBox(verts, {px - half, py - half, pz - half}, {px + half, py + half, pz + half}, col);
     }
     solidVertCount_ = uint32_t(verts.size());
 
@@ -240,7 +252,7 @@ void OverlayRenderer::prepareFrame(const derivean::Frame& frame, const CameraMat
     blendVertOffset_ = solidVertCount_;
     for (size_t i = 0; i < nParts; ++i) {
         const int kind = int(std::lround(frame.particles[i * 5 + 4]));
-        if (kind == int(derivean::ParticleKind::Sand)) continue;
+        if (isOpaqueKind(kind)) continue;
         const float px = pBase.x + frame.particles[i * 5 + 0];
         const float py = pBase.y + frame.particles[i * 5 + 1];
         const float pz = pBase.z + frame.particles[i * 5 + 2];
@@ -252,11 +264,12 @@ void OverlayRenderer::prepareFrame(const derivean::Frame& frame, const CameraMat
     }
     if (frame.target) {
         const double vs = derivean::VoxelSize;
+        const float coverRise = float(frame.target->coverSteps) * float(derivean::CoverStepHeight);
         const glm::vec3 mn(
             float(double(frame.target->voxel.x) * vs - cam.renderOrigin[0]) - 0.004f,
             float(double(frame.target->voxel.y) * vs - cam.renderOrigin[1]) - 0.004f,
             float(double(frame.target->voxel.z) * vs - cam.renderOrigin[2]) - 0.004f);
-        const glm::vec3 mx = mn + glm::vec3(float(vs) + 0.008f);
+        const glm::vec3 mx = mn + glm::vec3(float(vs) + 0.008f, float(vs) + coverRise + 0.008f, float(vs) + 0.008f);
         // Negative alpha signals unlit emissive wireframe highlight in Overlay.frag.slang.
         pushWireBox(verts, mn, mx, 0.009f, glm::vec4(0.95f, 0.98f, 1.0f, -0.78f));
     }

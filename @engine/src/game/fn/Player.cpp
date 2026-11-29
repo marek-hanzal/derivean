@@ -171,7 +171,28 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     if (depth > 0.0) {
         move.lift = float(std::clamp((depth - FloatDepth) / FloatRange, 0.0, double(MaxLift)));
     }
-    const float drag = std::max(0.45f, 1 - 0.45f * float(std::min(depth, 1.4)));
+    float drag = std::max(0.45f, 1 - 0.45f * float(std::min(depth, 1.4)));
+    // Couple 1/16 loose/soft cover & viscous molten rock into foot locomotion resistance and magma buoyancy.
+    Cell footCell = cellAt({feet[0], feet[1] - 0.05, feet[2]});
+    if (known(game.world, chunkOf(footCell)) && materialAt(game.world, footCell) == Material::Air) {
+        footCell = footCell - Cell{0, 1, 0};
+    }
+    if (known(game.world, chunkOf(footCell))) {
+        const SurfaceCover cov = coverAt(game.world.cover, footCell);
+        const Material footMat = cov.steps ? cov.material : materialAt(game.world, footCell);
+        const float frac = cov.steps ? (float(cov.steps) / float(CoverSteps)) : 1.0f;
+        if (sim::voxelIsMolten(footMat)) {
+            drag = std::min(drag, 0.38f);
+            move.lift = std::max(move.lift, 0.85f);
+        } else if (footMat == Material::Snow || footMat == Material::VolcanicAsh) {
+            drag *= (1.0f - 0.24f * frac);
+        } else if (footMat == Material::Sand || footMat == Material::Silt) {
+            drag *= (1.0f - 0.14f * frac);
+        } else if ((footMat == Material::Soil || footMat == Material::Clay)
+                   && (waterAt(game.water, footCell) > 0 || game.waterEnv.rainRateMs > 1e-7)) {
+            drag *= (1.0f - 0.18f * frac);
+        }
+    }
     const float speed = (command.sprint ? SprintSpeed : WalkSpeed) * (command.boost ? BoostOnFoot : 1.0f);
     float vy = 0.0f;
     // Full 3D swimming & diving once chest-deep: look down + W or hold C to dive underwater,

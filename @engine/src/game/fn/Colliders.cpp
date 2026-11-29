@@ -32,8 +32,11 @@ void requestShape(Game& game, Cell key) {
     ColliderQueue& queue = game.colliders;
     const uint64_t ticket = ++queue.tickets;
     queue.pending[key] = ticket;
-    game.nature.crew->submit([box = queue.finished, key, ticket, voxels = sampleWorld(game.world, chunkBounds(key))] {
-        box->post({key, ticket, terrainShape(voxels)});
+    ChunkCover coverCopy;
+    if (const auto cit = game.world.cover.find(key); cit != game.world.cover.end()) coverCopy = cit->second;
+    game.nature.crew->submit([box = queue.finished, key, ticket, voxels = sampleWorld(game.world, chunkBounds(key)),
+                              cover = std::move(coverCopy)] {
+        box->post({key, ticket, terrainShape(voxels, cover.empty() ? nullptr : &cover)});
     }, 1);
 }
 
@@ -76,7 +79,9 @@ void streamColliders(Game& game) {
                     // built off the game thread. An edit or a body in motion needs the collider now.
                     const bool background = !game.dirtyColliders.contains(key) && !within(debris, key, DebrisUrgency);
                     if (!background) {
-                        const JPH::BodyID body = game.physics.addTerrain(sampleWorld(game.world, chunkBounds(key)));
+                        const auto cit = game.world.cover.find(key);
+                        const ChunkCover* cover = (cit != game.world.cover.end() && !cit->second.empty()) ? &cit->second : nullptr;
+                        const JPH::BodyID body = game.physics.addTerrain(sampleWorld(game.world, chunkBounds(key)), cover);
                         game.terrain.emplace(key, body);
                     } else if (!game.colliders.pending.contains(key)) requestShape(game, key);
                 }

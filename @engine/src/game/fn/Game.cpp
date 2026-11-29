@@ -8,6 +8,7 @@
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "game/type/GroundFlows.hpp"
+#include "physics/constant/Gravity.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -156,6 +157,16 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
         std::optional<DebrisSplash> hit;
         if (!body.suspended && !game.splashedBodies.contains(bodyKey))
             hit = findDebrisSplash(game, body, bodyPose, lo, hi, FixedStep);
+        if (!body.suspended && body.prevLo[1] > lo[1] + 0.015) {
+            const double fallSpeed = (body.prevLo[1] - lo[1]) / FixedStep;
+            if (fallSpeed > 2.2) {
+                const Position base{(lo[0] + hi[0]) * 0.5, lo[1], (lo[2] + hi[2]) * 0.5};
+                const Cell under = cellAt({base[0], base[1] - 0.05, base[2]});
+                if (known(game.world, chunkOf(under)) && materialAt(game.world, under) != Material::Air) {
+                    disturbCoverByDebris(game, base, double(body.mass), fallSpeed);
+                }
+            }
+        }
         body.prevPose = bodyPose;
         body.prevLo = lo;
         body.prevHi = hi;
@@ -485,7 +496,10 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
     const Position feetNow = game.physics.feet();
     const bool inRoofedCave = footing.ground && feetNow[1] <= *footing.ground - 1.0
         && materialAt(game.world, cellAt({feetNow[0], feetNow[1] + PlayerHeight + 0.25, feetNow[2]})) != Material::Air;
-    const Cell underFeet = cellAt({feetNow[0], feetNow[1] - 0.18, feetNow[2]});
+    Cell underFeet = cellAt({feetNow[0], feetNow[1] - 0.05, feetNow[2]});
+    if (known(game.world, chunkOf(underFeet)) && materialAt(game.world, underFeet) == Material::Air) {
+        underFeet = underFeet - Cell{0, 1, 0};
+    }
     const Material voxelUnder = known(game.world, chunkOf(underFeet)) ? materialAt(game.world, underFeet) : Material::Air;
     const bool physicsGrounded = game.physics.onGround();
     const bool onFrozenLake = !inRoofedCave && !physicsGrounded && voxelUnder == Material::Air
@@ -494,25 +508,29 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
         && feetNow[1] <= *footing.water + 0.06
         && feetNow[1] >= *footing.water - 0.15;
     const auto surfaceCover = coverAt(game.world.cover, underFeet);
+    frame.groundSubstrate = voxelUnder != Material::Air ? voxelUnder : footing.column.surface;
+    frame.groundCoverSteps = onFrozenLake ? 0 : surfaceCover.steps;
     frame.groundMaterial = onFrozenLake ? Material::Ice
         : surfaceCover.steps ? surfaceCover.material
-        : voxelUnder != Material::Air ? voxelUnder : footing.column.surface;
+        : frame.groundSubstrate;
     frame.onGround = !game.flying && !game.held && (physicsGrounded || onFrozenLake);
-    const bool landedHard = !recentered && frame.onGround && !game.lastOnGround && game.lastVelY < -2.2;
+    const double impactVelY = game.lastVelY;
+    const bool landedHard = !recentered && frame.onGround && !game.lastOnGround && impactVelY < -2.2;
     if (landedHard) {
-        const float landEnergy = static_cast<float>(std::clamp((-game.lastVelY - 2.0) / 10.0, 0.25, 1.0));
+        const float landEnergy = static_cast<float>(std::clamp((-impactVelY - 2.0) / 10.0, 0.25, 1.0));
         frame.impacts.push_back({feetNow, frame.groundMaterial, landEnergy, ImpactKind::Land});
     }
     game.lastOnGround = frame.onGround;
     game.lastVelY = velocity[1];
 
-    // Step cellular 1/16 viscous lava thermal physics and active 1/16 light granular cover BEFORE the
-    // single scene projection pass so dirtyTerrain, dirtyColliders, and view.queue flush together.
+    // Step cellular 1/16 viscous lava thermal physics and active 1/16 deformable cover (80 kg load + wind)
+    // BEFORE the single scene projection pass so dirtyTerrain, dirtyColliders, and view.queue flush together.
     if (elapsed > 0.0) {
         const double airK = footing.column.temperatureK;
         const Position wind{game.windX, 0.0, game.windZ};
         stepViscousLava(game, elapsed, airK);
-        disturbLooseCoverByPlayer(game, feetNow, velocity, wind, frame.onGround, landedHard, elapsed);
+        disturbLooseCoverByPlayer(game, feetNow, velocity, wind, frame.onGround, landedHard,
+                                  impactVelY, double(Gravity), elapsed);
         stepWindLooseCover(game, feetNow, wind, elapsed);
         if (!game.dirtyColliders.empty()) streamColliders(game);
     }
@@ -751,8 +769,11 @@ Frame advance(Game& game, const Command& command) {
         recoverPlayer(game);
         retireDebris(game, frame);
         streamColliders(game);
-        if (const auto hit = game.physics.aim(command.direction); hit && hit->terrain)
-            frame.target = Target{hit->voxel, materialAt(game.world, hit->voxel)};
+        if (const auto hit = game.physics.aim(command.direction); hit && hit->terrain) {
+            const SurfaceCover tcov = coverAt(game.world.cover, hit->voxel);
+            const uint8_t ttherm = tcov.steps ? tcov.thermal : thermalAt(game.world.thermal, hit->voxel);
+            frame.target = Target{hit->voxel, materialAt(game.world, hit->voxel), tcov.material, tcov.steps, ttherm};
+        }
     } else {
         game.jumpQueued = false;
         game.accumulator = 0;

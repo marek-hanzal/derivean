@@ -78,6 +78,8 @@ struct JoltRuntime::Resources {
         settings.mInnerBodyLayer = MovingLayer;
         settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), -0.32f);
         settings.mCharacterPadding = 0.015f;
+        settings.mMass = PlayerMass;
+        settings.mMaxStrength = 160.0f;
         walker = new JPH::CharacterVirtual(&settings, JPH::RVec3::sZero(), JPH::Quat::sIdentity(), 0, &system);
     }
 

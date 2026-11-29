@@ -36,18 +36,76 @@ private:
 
 } // namespace
 
-TerrainShape terrainShape(const Voxels& voxels) {
+TerrainShape terrainShape(const Voxels& voxels, const ChunkCover* cover) {
     const std::vector<Bounds> boxes = mergeSolids(voxels);
-    if (boxes.empty()) return {};
+    const bool hasCover = cover && !cover->empty();
+    if (boxes.empty() && !hasCover) return {};
     const Cell origin = voxels.bounds.min;
+    const Cell size = voxels.bounds.size();
     JPH::StaticCompoundShapeSettings settings;
+    int shapeCount = 0;
     for (const Bounds box : boxes) {
         const Cell extent = box.size();
         const Cell minimum = box.min - origin;
         const JPH::Vec3 half = JPH::Vec3(float(extent.x), float(extent.y), float(extent.z)) * (0.5f * VoxelSize);
         const JPH::Vec3 position(float(minimum.x) * VoxelSize, float(minimum.y) * VoxelSize, float(minimum.z) * VoxelSize);
         settings.AddShape(position + half, JPH::Quat::sIdentity(), new JPH::BoxShape(half, 0.006f));
+        ++shapeCount;
     }
+    // Extrude solid/granular 1/16 SurfaceCover layers upward from their supporting voxel floor so
+    // half.y >= (0.5 + 1/32)*VoxelSize (~66.4 mm > 6 mm Jolt convex radius) with zero 12.5 cm pop!
+    if (hasCover && size.x == ChunkSide && size.y == ChunkSide && size.z == ChunkSide) {
+        std::array<uint8_t, ChunkSide * ChunkSide> slice{};
+        std::array<uint8_t, ChunkSide> yHasCover{};
+        for (const auto& [idx, sc] : *cover) {
+            if (sc.steps == 0 || materialInfo(sc.material).matter == Matter::Liquid) continue;
+            const Cell local = coverOffset(idx);
+            if (local.y < 0 || local.y >= ChunkSide) continue;
+            const Material support = voxels[origin + local];
+            if (!coverSupportedBy(support, sc.material)) continue;
+            if (local.y + 1 < ChunkSide && voxels[origin + local + Cell{0, 1, 0}] != Material::Air) continue;
+            yHasCover[size_t(local.y)] = 1;
+        }
+        for (int y = 0; y < ChunkSide; ++y) {
+            if (!yHasCover[size_t(y)]) continue;
+            slice.fill(0);
+            for (const auto& [idx, sc] : *cover) {
+                if (sc.steps == 0 || materialInfo(sc.material).matter == Matter::Liquid) continue;
+                const Cell local = coverOffset(idx);
+                if (local.y != y) continue;
+                const Material support = voxels[origin + local];
+                if (!coverSupportedBy(support, sc.material)) continue;
+                if (local.y + 1 < ChunkSide && voxels[origin + local + Cell{0, 1, 0}] != Material::Air) continue;
+                slice[size_t(local.z * ChunkSide + local.x)] = sc.steps;
+            }
+            for (int z = 0; z < ChunkSide; ++z) {
+                for (int x = 0; x < ChunkSide; ++x) {
+                    const uint8_t steps = slice[size_t(z * ChunkSide + x)];
+                    if (steps == 0) continue;
+                    int w = 1;
+                    while (x + w < ChunkSide && slice[size_t(z * ChunkSide + x + w)] == steps) ++w;
+                    int d = 1;
+                    while (z + d < ChunkSide) {
+                        bool ok = true;
+                        for (int dx = 0; dx < w; ++dx) {
+                            if (slice[size_t((z + d) * ChunkSide + x + dx)] != steps) { ok = false; break; }
+                        }
+                        if (!ok) break;
+                        ++d;
+                    }
+                    for (int dz = 0; dz < d; ++dz)
+                        for (int dx = 0; dx < w; ++dx)
+                            slice[size_t((z + dz) * ChunkSide + x + dx)] = 0;
+                    const float totalH = (1.0f + float(steps) / float(CoverSteps)) * VoxelSize;
+                    const JPH::Vec3 half(float(w) * 0.5f * VoxelSize, totalH * 0.5f, float(d) * 0.5f * VoxelSize);
+                    const JPH::Vec3 pos(float(x) * VoxelSize, float(y) * VoxelSize, float(z) * VoxelSize);
+                    settings.AddShape(pos + half, JPH::Quat::sIdentity(), new JPH::BoxShape(half, 0.006f));
+                    ++shapeCount;
+                }
+            }
+        }
+    }
+    if (shapeCount == 0) return {};
     const auto shape = settings.Create();
     if (shape.HasError()) throw std::runtime_error(shape.GetError().c_str());
     return shape.Get();
@@ -67,8 +125,8 @@ void JoltRuntime::bindWorkers(sim::Workers* workers) {
     if (resources_) resources_->jobs.bind(workers);
 }
 
-JPH::BodyID JoltRuntime::addTerrain(const Voxels& voxels) {
-    return addTerrain(terrainShape(voxels), voxels.bounds.min);
+JPH::BodyID JoltRuntime::addTerrain(const Voxels& voxels, const ChunkCover* cover) {
+    return addTerrain(terrainShape(voxels, cover), voxels.bounds.min);
 }
 
 JPH::BodyID JoltRuntime::addTerrain(const TerrainShape& shape, Cell origin) {

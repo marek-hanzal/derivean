@@ -53,10 +53,13 @@ void appendLips(FaceMesh& faces, const TerrainCover& cover, const ChunkCover& ch
                 while (continues(surface + along * length)) ++length;
             }
             const Cell air = local + Up;
+            // Subtle bottom-crease AO on cover side lips where the step meets the supporting floor.
+            const uint8_t lipOcc = (axis == 0) ? 0x11 : 0x05;
             faces.insert(faces.end(), {int16_t(axis), int16_t(sign), int16_t(air[axis] + (sign > 0)),
                                       int16_t(air[(axis + 1) % 3]), int16_t(air[(axis + 2) % 3]),
                                       int16_t(axis == 0 ? 1 : length), int16_t(axis == 0 ? length : 1),
-                                      packMaterialThermal(deposit.material, therm), int16_t(coverFace(bottom, deposit.steps))});
+                                      packMaterialThermal(deposit.material, therm),
+                                      int16_t(coverFace(bottom, deposit.steps) | lipOcc)});
         }
     }
 }

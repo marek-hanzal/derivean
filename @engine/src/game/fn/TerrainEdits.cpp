@@ -69,10 +69,22 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
     const sim::SphereTerrainColumn ccol = sim::sampleSphereTerrain(game.nature.sphere.planet, cu);
     const double margin = double(radius) * double(VoxelSize) + 16.0;
     const bool nearFloor = (ccol.ground - cy) + margin >= ccol.digFloor;
-    const Material dugMat = materialAt(game.world, center);
+    const SurfaceCover centerCover = coverAt(game.world.cover, center);
+    const Material dugMat = centerCover.steps ? centerCover.material : materialAt(game.world, center);
     auto changed = nearFloor
         ? carve(game.world, center, radius, shape, &game.excavatedKg, [&](Cell p) { return !belowDigFloor(game, p); })
         : carve(game.world, center, radius, shape, &game.excavatedKg);
+    if (changed.empty() && centerCover.steps > 0) {
+        // Peel 1/16 SurfaceCover off bedrock or belowDigFloor where the substrate itself cannot be dug.
+        game.excavatedKg += materialInfo(centerCover.material).density * double(VoxelVolume) * centerCover.steps / CoverSteps;
+        setCover(game.world.cover, center, {});
+        game.coverProjection.projected.erase(center);
+        const Cell ck = chunkOf(center);
+        game.dirtyColliders.insert(ck);
+        if (!game.dirtyTerrain.contains(ck) && game.world.chunks.contains(ck)) game.view.queue.push_back(ck);
+        frame.impacts.push_back({{cx, cy, cz}, centerCover.material, 0.35f, ImpactKind::Dig});
+        return;
+    }
     if (changed.empty()) return;
     frame.impacts.push_back({
         {cx, cy, cz},
@@ -87,6 +99,12 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
 void place(Game& game, Frame& frame, Cell point) {
     if (!game.buildStock || materialAt(game.world, point) != Material::Air ||
         game.physics.overlapsMovingVoxel(point) || !displaceWater(game.water, game.world, point)) return;
+    // Conserve any 1/16 SurfaceCover sitting on `point - Up` by launching it aside before placement.
+    const Cell support = point - Cell{0, 1, 0};
+    if (const SurfaceCover prev = coverAt(game.world.cover, support); prev.steps > 0) {
+        launchSandGrain(game.sand, cellCenter(point + Cell{0, 1, 0}), {0.6, 1.1, 0.4}, prev.material, prev.steps);
+        game.coverProjection.projected.erase(support);
+    }
     setVoxel(game.world, point, Material::Basalt);
     --game.buildStock;
     markTerrainChanged(game, std::span<const Cell>(&point, 1));

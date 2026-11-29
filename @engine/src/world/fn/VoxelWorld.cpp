@@ -243,6 +243,17 @@ bool replaceChunk(VoxelWorld& world, ChunkVoxels&& chunk) {
     world.thermal.erase(key);
     if (old != world.chunks.end()) erase(world, key);
     loadChunk(world, std::move(chunk));
+    // Reconcile any persisted SurfaceCover in `key` against the refreshed voxel geometry.
+    if (const auto cit = world.cover.find(key); cit != world.cover.end()) {
+        std::erase_if(cit->second, [&](const auto& entry) {
+            const Cell p = key * ChunkSide + coverOffset(entry.first);
+            const Material support = storedAt(world, p);
+            const Cell above = p + Cell{0, 1, 0};
+            const bool openAbove = !known(world, chunkOf(above)) || storedAt(world, above) == Material::Air;
+            return !coverSupportedBy(support, entry.second.material) || !openAbove;
+        });
+        if (cit->second.empty()) world.cover.erase(cit);
+    }
     return true;
 }
 

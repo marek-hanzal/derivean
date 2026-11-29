@@ -38,6 +38,9 @@ struct DebrisPose {
 struct Target {
     Cell voxel;
     Material material;
+    Material coverMaterial{Material::Air};
+    uint8_t coverSteps{};
+    uint8_t thermal{};
 };
 
 struct VoxelBox {
@@ -357,6 +360,8 @@ struct Frame {
     std::vector<MaterialImpact> impacts;
     Position playerVelocity{};
     Material groundMaterial{Material::Air};
+    Material groundSubstrate{Material::Air};
+    uint8_t groundCoverSteps{};
     bool onGround{false};
 };
 

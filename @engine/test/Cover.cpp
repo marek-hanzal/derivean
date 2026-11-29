@@ -251,6 +251,43 @@ void lightSixteenthGrainSettling() {
     expect(sand.grains.empty() && materialAt(world, floor + Cell{0, 1, 0}) == Material::Air
                && coverAt(world.cover, floor).steps == 5 && coverAt(world.cover, floor).material == Material::Sand,
            "A 2/16 sand grain landing on 3/16 snow conserves mass into 5/16 cover without spawning a full voxel");
+
+    // First-class 1/16 Jolt collider height + 80 kg player snow footprint displacement & rim conservation.
+    Game game;
+    const Cell pCell = cellAt(game.physics.feet()) + Cell{0, -1, 0};
+    const Cell ck = chunkOf(pCell);
+    loadChunk(game.world, ChunkVoxels{ck, {}, 0, 0});
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const Cell c = pCell + Cell{dx, 0, dz};
+            if (chunkOf(c) != ck) loadChunk(game.world, ChunkVoxels{chunkOf(c), {}, 0, 0});
+            if (chunkOf(c + Cell{0, 1, 0}) != ck) loadChunk(game.world, ChunkVoxels{chunkOf(c + Cell{0, 1, 0}), {}, 0, 0});
+            setVoxel(game.world, c, Material::Granite);
+            setVoxel(game.world, c + Cell{0, 1, 0}, Material::Air);
+        }
+    }
+    setCover(game.world.cover, pCell, {Material::Snow, 8, 0});
+    const auto cit = game.world.cover.find(ck);
+    const Voxels sampled = sampleWorld(game.world, chunkBounds(ck));
+    const TerrainShape bareShape = terrainShape(sampled, nullptr);
+    const TerrainShape coverShape = terrainShape(sampled, &cit->second);
+    expect(bareShape != nullptr && coverShape != nullptr
+               && coverShape->GetLocalBounds().GetSize().GetY() > bareShape->GetLocalBounds().GetSize().GetY() + 0.05f,
+           "1/16 SurfaceCover generates an extruded Jolt terrain collider above the supporting voxel");
+
+    Position feetPos = cellCenter(pCell);
+    feetPos[1] += VoxelSize * 0.5 + 8.0 * CoverStepHeight;
+    game.looseCover.stepDistance = 1.0;
+    disturbLooseCoverByPlayer(game, feetPos, {2.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, true, false, 0.0, 9.81, 0.02);
+    int totalSnowSixteenths = int(coverAt(game.world.cover, pCell).steps);
+    for (Cell side : std::array<Cell, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}}}) {
+        totalSnowSixteenths += int(coverAt(game.world.cover, pCell + side).steps);
+    }
+    for (const SandGrain& g : game.sand.grains) {
+        if (g.material == Material::Snow) totalSnowSixteenths += int(g.sixteenths);
+    }
+    expect(coverAt(game.world.cover, pCell).steps < 8 && totalSnowSixteenths == 8,
+           "80 kg player stepping on 8/16 fresh snow indents footprint and strictly conserves volume into rims & grains");
 }
 
 } // namespace
