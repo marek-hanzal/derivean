@@ -28,6 +28,7 @@ void sky(Napi::Env env, const Frame& frame, Napi::Object output) {
     calendar["utcHour"] = frame.utcHour;
     calendar["equationOfTime"] = frame.equationOfTime;
     calendar["solarDay"] = frame.solarDay;
+    calendar["jumped"] = frame.timeJumped;
     output["calendar"] = calendar;
     output["sun"] = numbers(env, frame.sun);
     output["moon"] = numbers(env, frame.moon);

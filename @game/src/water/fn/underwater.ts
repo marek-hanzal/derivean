@@ -1,4 +1,4 @@
-// Cohesive physically-based underwater, waterline, volumetric flashlight & transition-blur WGSL node (~530 lines):
+// Cohesive physically-based underwater, waterline, volumetric flashlight & transition-blur WGSL node (~573 lines):
 // - Per-pixel 3D near-plane waterline using the exact same `evalOceanSurfaceY(..., shoreInfo)` as the
 //   3D ocean mesh (eliminating any two-layer split / "seeing under the skirt" on beaches and open sea!).
 // - Smart bidirectional partial-screen transition blur (8-tap IGN Vogel-disk): blurs the rising submerged
@@ -281,12 +281,14 @@ fn underwater(
   let nearWorld = eyeWorld + rayStep * (near * 1.06);
 
   // Per-pixel 3D surface elevation using the EXACT same shoreInfo + wave formula as sheetSurface.
-  // Fast path: when deeply submerged (> 65 cm below surface, well past the 3.3 cm near plane), every
-  // screen pixel is guaranteed underwater -> skip 36 waveNoise/pixel evalOceanSurfaceY completely!
+  // Fast paths: deeply submerged (> 65 cm) or safely above maximum possible wave crest skip 36 waveNoise/pixel! (DREV-022)
   var localWaterY = waterMeta.x;
   if (waterMode < 1.5) {
+    let maxWaveCrest = waveMeta.w + waveMeta.y + max(0.45, waveStats.x * 1.15) + 0.25;
     if (waterMeta.y > 0.65) {
       localWaterY = max(eyeWorld.y + waterMeta.y, waterMeta.x);
+    } else if (waveStats.w < 0.5 && nearWorld.y > maxWaveCrest && nearWorld.y > waterMeta.x + 0.05) {
+      localWaterY = min(maxWaveCrest, nearWorld.y - 0.1);
     } else {
       let oceanY = evalOceanSurfaceY(nearWorld.xz, waveTex, waveMeta, waveStats, shoreInfo);
       localWaterY = max(oceanY, waterMeta.x);

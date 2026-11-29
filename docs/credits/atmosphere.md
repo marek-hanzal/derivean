@@ -295,4 +295,9 @@ Rasch, P. J., Williamson, D. L. (1990). Computational aspects of moisture transp
 - **Model:** multiplicative global mass fixer restoring exact column-integrated water vapour mass after non-conservative semi-Lagrangian advection.
 - **Used in:** `@simulation/src/sphere/fn/SpectralAir.cpp` (DREV-014).
 
+### Met Office: atmospheric rainbow formation conditions
+Met Office. *Rainbows*. https://weather.metoffice.gov/learn-about/weather/optical-effects/rainbows
+- **Model:** atmospheric rainbows require unobstructed direct sunlight shining from behind the observer onto falling rain droplets ahead at the antisolar angle, so solid overcast blocking the sun behind the observer suppresses the bow and distant rain curtains start at the curtain distance.
+- **Used in:** `@game/src/sky/fn/rainbowOptics.ts`, `@game/src/sky/fn/rainbow.ts`, `@game/src/scene/service/CubeStage.ts` (DREV-027).
+
 Firn densification (Herron and Langway 1980) is under [ice](ice.md).

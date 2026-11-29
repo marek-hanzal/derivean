@@ -338,14 +338,16 @@ export function createCloudPass(
           funnelMeta: torMeta,
           spinMeta: torSpin,
           lifeMeta: torLife,
+          tornadoVortex: torVortex,
           sunDir: sky.sunDirection,
           sunLight: sky.sunLight,
           skyLight: sky.skyLight,
           skySide: sky.skySideLight,
           groundLight: sky.groundLight,
           airVeil: sky.airVeil,
-          shapes: clouds.shapes,
-          repeatSamp: sampler(clouds.shapes),
+          sphereRadius: sky.sphereRadius,
+          hasClouds: float(withClouds ? 1 : 0),
+          ...cloudArgs(clouds),
         }) as Node<"vec3">)
       : sceneWithClouds;
 

@@ -390,6 +390,8 @@ export interface Frame {
     utcHour?: number;
     equationOfTime?: number;
     solarDay?: number;
+    // True only on explicit discrete calendar skips (> 60 s), never during continuous timelapse (DREV-021).
+    jumped?: boolean;
   };
   // Unit vector towards the sun at the player; y is negative at night.
   sun: Point;

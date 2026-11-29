@@ -222,6 +222,7 @@ struct Frame {
 
     sim::Calendar calendar;
     double dayOfYear{}, hour{};
+    bool timeJumped{};                  // true only on explicit discrete calendar jumps (> 60 s), never continuous timelapse (DREV-021)
     double calendarEpoch{sim::J2000};   // Julian Date (TT) of instant.epoch (2451545.0 = 2000-01-01 12:00 TT)
     double utcHour{};                   // [0, 24) true mean solar UTC at 0° Prime Meridian
     double equationOfTime{};            // s, apparent − mean solar time (−14.2 min Feb .. +16.4 min Nov)

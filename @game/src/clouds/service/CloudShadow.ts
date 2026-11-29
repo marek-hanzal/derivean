@@ -11,10 +11,10 @@ import type { CloudShade } from "../type/CloudShade";
 
 const literal = (value: number) => value.toFixed(4);
 
-// Each texel looks up the sun's ray through the three bands of the same density field the clouds are drawn from,
-// and lets through what sunThrough says.
+// Each texel looks up the sun's ray through the three bands of the same density field the clouds are drawn from
+// (including supercell wall-cloud deformation via deformWallCloud; DREV-027), and lets through what sunThrough says.
 const throughNode = wgslFn(`
-fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, ${CloudParams}) -> f32 {
+fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, tornadoVortex: vec4f, ${CloudParams}) -> f32 {
   let c = ${CloudSkyOf};
   let foot = vec3f(place.x + (at.x - 0.5) * place.z, place.w, place.y + (at.y - 0.5) * place.z);
   let slant = 1.0 / max(sun.y, 0.12);
@@ -23,7 +23,8 @@ fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, ${CloudParams}) -> f32 {
     let range = cloudRange(c, band);
     if (range.z <= 0.0) { continue; }
     // The layer's own base and top where the ray crosses the middle of the band.
-    let middle = foot + sun * ((0.5 * (range.x + range.y) - c.datum - foot.y) * slant);
+    let middleRaw = foot + sun * ((0.5 * (range.x + range.y) - c.datum - foot.y) * slant);
+    let middle = deformWallCloud(middleRaw, tornadoVortex, band).xyz;
     let shape = sampleBands(bands, cloudCell(c, middle), band * 2);
     if (shape.x < 0.01) { continue; }
     let isFarMap = select(0.0, 1.0, place.z > 40000.0);
@@ -32,7 +33,8 @@ fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, ${CloudParams}) -> f32 {
     let bandDrift = cloudDrift(c, band);
     for (var i = 0; i < 5; i++) {
       let height = mix(shape.y, shape.z, (f32(i) + 0.5) / 5.0) - c.datum;
-      let p = foot + sun * ((height - foot.y) * slant);
+      let pRaw = foot + sun * ((height - foot.y) * slant);
+      let p = deformWallCloud(pRaw, tornadoVortex, band).xyz;
       depth += max(bandCloudOf(c, ${CloudTextures}, band, range, bandSize, bandWind, bandDrift, p, cloudCell(c, p), 0.0, 0.0, isFarMap).x, 0.0) * (shape.z - shape.y) / 5.0 * slant;
     }
   }
@@ -44,15 +46,16 @@ fn cloudThrough(at: vec2f, place: vec4f, sun: vec3f, ${CloudParams}) -> f32 {
 // The shadows the clouds cast, as maps of sunlight reaching a level plane around the eye, one near and one far
 // (ShadowSpans), so the shadows are the clouds' own and move with them. Each map is anchored to the world on whole
 // texels of its own and redrawn a few times a second.
-export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">) {
+export function createCloudShadow(clouds: CloudNodes, sun: Node<"vec3">, tornadoVortex?: Node<"vec4">) {
   const args = cloudArgs(clouds);
+  const vortex = tornadoVortex ?? uniform(new Vector4(0, 0, 0, 0));
   const maps = ShadowSpans.map((span) => {
     // One byte a texel: the share let through is all a map holds (r8unorm).
     const target = new RenderTarget(ShadowSize, ShadowSize, { format: RedFormat, type: UnsignedByteType, depthBuffer: false });
     target.texture.minFilter = target.texture.magFilter = LinearFilter;
     const drawn = uniform(new Vector4());
     const material = new NodeMaterial();
-    material.fragmentNode = vec4(throughNode({ at: uv(), place: drawn, sun, ...args }) as Node<"float">, 0, 0, 1);
+    material.fragmentNode = vec4(throughNode({ at: uv(), place: drawn, sun, tornadoVortex: vortex, ...args }) as Node<"float">, 0, 0, 1);
     return {
       span, texel: span / ShadowSize, target, drawn, material, quad: new QuadMesh(material), place: uniform(new Vector4()), centre: new Vector3(),
       last: -Infinity, lastSun: new Vector3(0, 1, 0),

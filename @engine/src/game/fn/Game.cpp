@@ -289,6 +289,7 @@ Frame advance(Game& game, const Command& command) {
             }
         }
     }
+    frame.timeJumped = command.timeJump > 60.0;
     turnCalendar(game, command);
     const bool geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
     if (geologyChanged) {

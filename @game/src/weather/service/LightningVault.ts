@@ -1,4 +1,4 @@
-// Cohesive procedural 3D branching Lichtenberg lightning vault (~262 lines):
+// Cohesive procedural 3D branching Lichtenberg lightning vault (~285 lines):
 // Generates fractal cloud-to-ground bolts + intra-cloud sheet flashes from live C++ storm electrical activity,
 // renders glowing HDR plasma trunks & forked branches via instanced camera-aligned segments, and returns
 // physical transient sky-light & cloud/fog flash pulses so every strike genuinely lights the world & shadows.
@@ -13,6 +13,7 @@ import {
 import type { StormFrame } from "../../../contract/GameBridge";
 import type { TransientSkyLight } from "../../sky/service/Daylight";
 import type { SkyNodes } from "../../sky/type/SkyNodes";
+import { stormLightningPlacement } from "../fn/weatherHeight";
 
 const MaxSegments = 320;
 const MaxBolts = 1;
@@ -156,7 +157,6 @@ export function createLightningVault(parent: Object3D, sky: SkyNodes) {
   parent.add(mesh);
 
   const bolts: ActiveBolt[] = [];
-  const tmpSky = new Vector3();
   const rng = { s: 0x51a7c3d1 };
   let cooldown = 4.5;
   const inv2R = sky.sphereRadius.value > 1000 ? 0.5 / sky.sphereRadius.value : 0;
@@ -184,23 +184,22 @@ export function createLightningVault(parent: Object3D, sky: SkyNodes) {
           const maxGap = 12.0 + (1 - rate) * 14.0;
           cooldown = minGap + nextRand(rng) * (maxGap - minGap);
           const sheetOnly = nextRand(rng) < 0.45;
-          const dist = 420 + nextRand(rng) * 3400;
-          const az = nextRand(rng) * Math.PI * 2;
-          const dx = Math.cos(az) * dist;
-          const dz = Math.sin(az) * dist;
-          const baseGround = groundY ?? eye.y;
-          const drop = dist * dist * inv2R;
-          const bx = eye.x + dx;
-          const bz = eye.z + dz;
-          const botY = baseGround - drop - 15;
-          const topY = botY + 950 + nextRand(rng) * 950;
-          const topX = bx + (nextRand(rng) - 0.5) * 380;
-          const topZ = bz + (nextRand(rng) - 0.5) * 380;
-          tmpSky.set(dx, Math.max(420, (topY + botY) * 0.5 - eye.y), dz).normalize();
+          // Observer-independent world storm-space placement with true geometric skyDir (DREV-021).
+          const placed = stormLightningPlacement(
+            [eye.x, eye.y, eye.z],
+            groundY,
+            storm,
+            inv2R,
+            nextRand(rng),
+            nextRand(rng),
+            nextRand(rng),
+            nextRand(rng),
+            nextRand(rng),
+          );
           bolts.push({
-            segments: sheetOnly ? [] : buildFractalBolt([topX, topY, topZ], [bx, botY, bz], rng),
-            skyDir: [tmpSky.x, tmpSky.y, tmpSky.z],
-            midWorld: [(bx + topX) * 0.5, topY - 120, (bz + topZ) * 0.5],
+            segments: sheetOnly ? [] : buildFractalBolt(placed.top, placed.bot, rng),
+            skyDir: placed.skyDir,
+            midWorld: placed.midWorld,
             age: 0,
             duration: 0.34 + nextRand(rng) * 0.18,
             strokes: nextRand(rng) < 0.45 ? 2 : 1,

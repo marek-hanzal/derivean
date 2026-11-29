@@ -15,7 +15,7 @@ fn atmosphericRainbow(
   sceneDist: f32,
   rainbowParams: vec4f
 ) -> vec3f {
-  // rainbowParams: x = intensity (0..1), y = supernumeraryStrength (0..1), z = alexanderDark (0..1), w = unused
+  // rainbowParams: x = intensity (0..1), y = supernumeraryStrength (0..1), z = alexanderDark (0..1), w = rainStartDistM
   let strength = rainbowParams.x;
   if (strength <= 0.002 || sunDir.y <= 0.005) { return baseColor; }
 
@@ -25,8 +25,10 @@ fn atmosphericRainbow(
   if (cosAnti < 0.54 || cosAnti > 0.83) { return baseColor; }
 
   let deg = degrees(acos(cosAnti));
-  // Depth gate: foreground rocks/cliffs occlude the rainbow; distant valleys & sky display it cleanly.
-  let depthVis = smoothstep(22.0, 260.0, sceneDist);
+  // Depth gate anchored to actual nearest rain curtain distance so distant showers never paint foreground hills (DREV-027).
+  let rStart = max(rainbowParams.w, 22.0);
+  let rFade = max(238.0, rStart * 0.25);
+  let depthVis = smoothstep(rStart, rStart + rFade, sceneDist);
   if (depthVis <= 0.001) { return baseColor; }
 
   // Smooth Gaussian spectral dispersion matching water refractive index n(lambda) = 1.331..1.344.

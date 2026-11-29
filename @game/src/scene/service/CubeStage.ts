@@ -1,4 +1,4 @@
-// Cohesive 3D world stage coordinator (~385 lines): binds scene lighting, Sky-View LUT, celestial/aurora/lightning/
+// Cohesive 3D world stage coordinator (~458 lines): binds scene lighting, Sky-View LUT, celestial/aurora/lightning/
 // tornado vaults, wave/underwater uniforms, weather precipitation, rainbows, and post-processing into one per-frame sync.
 import { Color, DirectionalLight, Group, HemisphereLight, type PerspectiveCamera, type Scene, Vector2, Vector3, type WebGPURenderer } from "three/webgpu";
 import { uniform } from "three/tsl";
@@ -18,6 +18,7 @@ import { createSunShadow, type ShadowView } from "../../shadow/service/SunShadow
 import { FlashlightPresets } from "../../sky/fn/flashlight";
 import { computeFogState } from "../../sky/fn/fogModel";
 import { skyBackground } from "../../sky/fn/radiance";
+import { computeRainbowParams } from "../../sky/fn/rainbowOptics";
 import { getMilkyWayTexture } from "../../sky/fn/skyAssets";
 import { createAuroraVault } from "../../sky/service/AuroraVault";
 import { createCelestialVault } from "../../sky/service/CelestialVault";
@@ -85,13 +86,14 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   const levels = createLevelTable();
   const palette = groundPalette(world);
   const clouds = createClouds();
-  // Drive cloud shadows from active primary directional light (`sunDirection`: Sun by day, Moon by night!).
-  const cloudShadow = createCloudShadow(clouds.nodes, sky.sunDirection);
+  const tornadoVault = createTornadoVault(scene, sky);
+  // Drive cloud shadows from active primary directional light (`sunDirection`: Sun by day, Moon by night)
+  // with identical supercell wall-cloud deformation (`tornadoVault.nodes.cloudVortex`; DREV-027).
+  const cloudShadow = createCloudShadow(clouds.nodes, sky.sunDirection, tornadoVault.nodes.cloudVortex);
   const shadow = createSunShadow(world, levels, cloudShadow.shade);
   const snow = createSnowField(world);
   const heights = createLevelHeights(world);
   const waves = createWaveField();
-  const tornadoVault = createTornadoVault(scene, sky);
   const cloudPass = createCloudPass(clouds.nodes, sky, waves.nodes, shadow.nodes, levels, heights.nodes, viewDistance, tornadoVault.nodes);
   const magmaId = world.materials.findIndex(({ name }) => name === "Magma");
   const surface = cubeSurface({ sky, levels, palette, anchor, shadow: shadow.nodes, snow: snow.nodes, land: heights.nodes, magmaId, clip: true });
@@ -119,7 +121,6 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
   const viewportSize = new Vector2(1440, 900);
   const camForward = new Vector3();
   let recentered = false;
-  let lastCalendarSec: number | undefined;
   let cutExposure = false;
   let ground: number | null = null;
   let waterLevel: number | null = null;
@@ -178,15 +179,15 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       water.apply(frame);
       particles.apply(frame.particles, frame.particleOrigin);
       eyeTarget.set(...frame.eye);
-      if (lastCalendarSec !== undefined && Math.abs(frame.calendar.seconds - lastCalendarSec) > 600) {
-        // Large calendar skip (+1 day / +1 season): drop stale temporal clouds, cloud shadows, lightning & rain memory.
+      if (frame.calendar.jumped) {
+        // Explicit discrete calendar skip (+1 h / +1 day / +1 season): drop stale temporal clouds, cloud shadows,
+        // lightning & rain memory. Continuous high-rate timelapse (e.g. x86400) never sets `jumped` (DREV-021).
         cloudPass.forget();
         cloudShadow.invalidate();
         lightningVault.forget();
         recentRain = 0;
         cutExposure = true;
       }
-      lastCalendarSec = frame.calendar.seconds;
       daylight.turnMoon(frame.moon);
       daylight.turn(frame.sun, frame.ground === null ? null : frame.ground - airSeaLevel);
       if (frame.celestial) lastCelestial = frame.celestial;
@@ -291,17 +292,7 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       cometVault.update(lastCelestial?.comets);
       auroraVault.update(camera, lastSphere, lastCelestial, now / 1000);
 
-      // With the clouds hidden the light is the clear sky's.
-      cloudShadow.update(renderer, origin, eye, ground ?? eye.y, shown, now, overhead, sky.sunDirection.value);
-      daylight.cover(overhead[0], overhead[1], dt);
-      daylight.haze(clouds.field.air(eye.x, eye.z), dt);
-      // Sync Three.js built-in lights (particles & brush) AFTER daylight/cloudShadow finish updating so they are never 1 frame stale.
-      ambient.color.copy(sky.skyLight.value);
-      ambient.groundColor.copy(sky.groundLight.value);
-      sun.color.copy(sky.sunLight.value).multiplyScalar(cloudShadow.shade.beyond.value);
-      sun.position.copy(sky.sunDirection.value);
-      skyLut.update(renderer);
-      // Only evaluate full 6-component CPU wave surface height when within wave/dive reach of sea level.
+      // Update tornado vault before cloudShadow so wall-cloud deformation uniform is fresh on this frame (DREV-027).
       const oceanSurfaceY = waterLevel !== null && eye.y < waterLevel + 14
         ? waves.surfaceHeightAt(lastWaves, eye.x, eye.z, ground)
         : waterLevel;
@@ -309,8 +300,8 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       const waterSurfaceY = oceanSurfaceY !== null && voxelSurfaceY !== null
         ? Math.max(oceanSurfaceY, voxelSurfaceY)
         : (oceanSurfaceY ?? voxelSurfaceY);
-      // Enable per-pixel near-plane waterline evaluation whenever the camera is within wave reach of the surface!
-      const nearOcean = oceanSurfaceY !== null && eye.y < oceanSurfaceY + 2.2;
+      // Enable per-pixel near-plane waterline evaluation only within immediate wave-straddle reach (DREV-022).
+      const nearOcean = oceanSurfaceY !== null && eye.y < oceanSurfaceY + 0.55;
       const nearVoxel = voxelSurfaceY !== null && eye.y < voxelSurfaceY + 0.5;
       const waterMode = nearOcean ? 1 : (nearVoxel ? 2 : 0);
       const flatWaterY = voxelSurfaceY ?? -1e9;
@@ -318,8 +309,10 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       waves.setEyeDepth(eyeDepthCenter);
       const isSubmerged = waterSurfaceY !== null && eye.y < waterSurfaceY - 0.01;
       const fxShown = !plain && cloudy && !isSubmerged;
-      precipitation.update(eye, now / 1000, fxShown, lightning.fogFlash);
+      const cloudBaseY = shown ? clouds.field.precipBase(eye.x, eye.z) : null;
+      precipitation.update(eye, now / 1000, fxShown, lightning.fogFlash, cloudBaseY);
       tornadoVault.update(lastStorm, eye, origin, now / 1000, fxShown, lightning.fogFlash);
+
       const au = lastCelestial?.aurora;
       const darkSky = Math.max(0, Math.min(1, (0.26 - sky.skyBrightness.value * sky.atmosphereScale.value) / 0.24));
       const cloudAuroraPass = shown ? Math.max(0.02, 1 - overhead[0] * (1 - Math.exp(-overhead[1] * 0.35))) : 1;
@@ -335,6 +328,19 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
           ]
         : [0, 0, 0, 0];
 
+      // Skip 512² cloud shadow map redraws on dark moonless nights without aurora-over-water reflection (DREV-022).
+      daylight.cover(overhead[0], overhead[1], dt);
+      daylight.haze(clouds.field.air(eye.x, eye.z), dt);
+      const activeLightLum = 0.2126 * sky.sunLight.value.r + 0.7152 * sky.sunLight.value.g + 0.0722 * sky.sunLight.value.b;
+      const cloudShadowLit = shown && (activeLightLum > 1e-4 || (auStrength > 0.01 && waterLevel !== null));
+      cloudShadow.update(renderer, origin, eye, ground ?? eye.y, cloudShadowLit, now, overhead, sky.sunDirection.value);
+      // Sync Three.js built-in lights (particles & brush) AFTER daylight/cloudShadow finish updating so they are never 1 frame stale.
+      ambient.color.copy(sky.skyLight.value);
+      ambient.groundColor.copy(sky.groundLight.value);
+      sun.color.copy(sky.sunLight.value).multiplyScalar(cloudShadow.shade.beyond.value);
+      sun.position.copy(sky.sunDirection.value);
+      skyLut.update(renderer);
+
       view.ground = ground;
       view.squares = squares;
       shadow.cast(renderer, view);
@@ -349,41 +355,10 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
       const hurricaneWind = lastStorm?.hurricaneWind ?? 0;
       recentRain = Math.max(rainNow, recentRain * Math.exp(-dt * 0.035));
 
-      // Physical atmospheric rainbow optics (primary + secondary + up to 3 stacked Airy supernumerary arcs):
-      // Triggered by local rain, post-shower humid mist, OR a distant sunlit rain curtain in the antisolar direction!
+      // Physical atmospheric rainbow optics (DREV-027; Met Office rainbow physics):
+      // Strictly requires direct collimated sunlight piercing behind the observer + distance-gated rain curtain.
       const sunY = sky.skySun.value.y;
-      const sunRise = Math.max(0, Math.min(1, (sunY - 0.01) / 0.07));
-      const sunCap = Math.max(0, Math.min(1, (0.80 - sunY) / 0.24));
-      let distantRainMmH = 0;
-      if (field && sunRise > 0.01 && sunCap > 0.01) {
-        const horiz = Math.hypot(sky.skySun.value.x, sky.skySun.value.z);
-        if (horiz > 0.05) {
-          const ax = -sky.skySun.value.x / horiz;
-          const az = -sky.skySun.value.z / horiz;
-          const span = field.cell * field.cells;
-          for (const distM of [2000, 5500, 11000, 18000]) {
-            const wx = eye.x + ax * distM;
-            const wz = eye.z + az * distM;
-            const fx = (((wx - field.origin[0]) % span) + span) % span;
-            const fz = (((wz - field.origin[1]) % span) + span) % span;
-            const ix = Math.min(field.cells - 1, Math.floor(fx / field.cell));
-            const iz = Math.min(field.cells - 1, Math.floor(fz / field.cell));
-            const mmh = field.rain[iz * field.cells + ix] * 3600;
-            if (mmh > distantRainMmH) distantRainMmH = mmh;
-          }
-        }
-      }
-      const effectiveRain = Math.max(rainNow, recentRain, distantRainMmH * 0.9);
-      const warmLiquid = Math.max(0, Math.min(1, ((w?.temperature ?? 15) - 0.5) / 2.5));
-      const tropospheric = Math.max(0, Math.min(1, (8500 - eyeAlt) / 2500));
       const outdoors = ground === null || eye.y > ground - Shelter;
-      const rainCurtain = Math.min(
-        1,
-        Math.sqrt(effectiveRain / 3.8)
-          + Math.max(0, (w?.humidity ?? 0) - 0.84) * 0.85 * Math.min(1, overhead[0] * 1.8) * (effectiveRain > 0.05 ? 1 : 0.35),
-      );
-      // Direct collimated sunlight MUST actually pierce the cloud deck behind the player (toward +skySun)
-      // to form a rainbow: solid overcast / hurricane eyewall cloud deck blocks direct rays -> ZERO rainbow!
       const sunHoriz = Math.hypot(sky.skySun.value.x, sky.skySun.value.z);
       const pierceDist = Math.min(22000, 1800 / Math.max(sunY, 0.08));
       const sunBehind = shown && sunHoriz > 0.02
@@ -392,17 +367,25 @@ export function createCubeStage(scene: Scene, camera: PerspectiveCamera, world: 
             eye.z + (sky.skySun.value.z / sunHoriz) * pierceDist,
           )
         : overhead;
-      const directTrans = (o: readonly [number, number]) => Math.max(0, 1 - o[0] * (1 - Math.exp(-o[1] * 0.35)));
-      // Average sun transmittance behind the player and locally so sun-breaks & sunlit hurricane eyes shine cleanly.
-      const sunPass = Math.max(directTrans(sunBehind), directTrans(overhead) * 0.75);
-      const sunDirect = Math.max(0, Math.min(1, (sunPass - 0.16) / 0.52));
-      const rainbowStrength = fxShown && outdoors
-        ? sunRise * sunCap * (1 - sky.solarEclipse.value) * rainCurtain * sunDirect * warmLiquid * tropospheric * (1 - dustStorm)
-        : 0;
-      const supernumerary = Math.max(0, Math.min(1, (12 - effectiveRain) / 11.5)) * (0.45 + 0.55 * (1 - hurricaneWind));
-      const rainbow: readonly [number, number, number, number] = [rainbowStrength, supernumerary, 1, 0];
+      const rainbow = computeRainbowParams({
+        fxShown,
+        outdoors,
+        sunDir: [sky.skySun.value.x, sky.skySun.value.y, sky.skySun.value.z],
+        solarEclipse: sky.solarEclipse.value,
+        rainNow,
+        recentRain,
+        temperatureC: w?.temperature ?? 15,
+        humidity: w?.humidity ?? 0,
+        eyeX: eye.x,
+        eyeZ: eye.z,
+        eyeAlt,
+        dustStorm,
+        hurricaneWind,
+        overhead,
+        sunBehind,
+        field,
+      });
 
-      const activeLightLum = 0.2126 * sky.sunLight.value.r + 0.7152 * sky.sunLight.value.g + 0.0722 * sky.sunLight.value.b;
       const fogState = computeFogState({
         temperatureC: w?.temperature ?? 15,
         humidity: w?.humidity ?? 0.55,

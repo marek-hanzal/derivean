@@ -262,4 +262,24 @@ fn cloudShade(c: CloudSky, bands: texture_2d_array<f32>, shapes: texture_3d<f32>
     + max(bandCloudOf(c, bands, shapes, details, repeat, levels, 1, c.range1, ${literal(SmallRepeats[1])}, c.wind01.zw, c.drift1, p, cell, 0.0, 0.0, 0.0).x, 0.0)
     + max(bandCloudOf(c, bands, shapes, details, repeat, levels, 2, c.range2, ${literal(SmallRepeats[2])}, c.wind2, c.drift2, p, cell, 0.0, 0.0, 0.0).x, 0.0);
 }
+
+// Shared supercell mesocyclone swirl & lowered wall-cloud deformation applied identically by both
+// volumetric cloud raymarching and ground cloud-shadow projection (DREV-027).
+// Returns vec4f(deformedPos.xyz, mesoDark).
+fn deformWallCloud(pSph: vec3f, tornadoVortex: vec4f, band: i32) -> vec4f {
+  let torMag = abs(tornadoVortex.w);
+  if (band >= 2 || torMag <= 0.02) { return vec4f(pSph, 0.0); }
+  let toTor = pSph.xz - tornadoVortex.xz;
+  let dTor = length(toTor);
+  if (dTor >= 6800.0) { return vec4f(pSph, 0.0); }
+  let swirlFalloff = exp(-dTor / 2400.0) * torMag;
+  let torSign = select(-1.0, 1.0, tornadoVortex.w >= 0.0);
+  let swirlAng = torSign * swirlFalloff * (2.15 + 0.55 * sin(tornadoVortex.y * 0.25));
+  let cs = cos(swirlAng);
+  let sn = sin(swirlAng);
+  let rot = vec2f(toTor.x * cs - toTor.y * sn, toTor.x * sn + toTor.y * cs);
+  let wallPull = exp(-dTor / 1500.0) * torMag * select(120.0, 340.0, band == 0);
+  let mesoDark = exp(-dTor / 2200.0) * torMag * select(0.22, 0.48, band == 0);
+  return vec4f(tornadoVortex.x + rot.x, pSph.y + wallPull, tornadoVortex.z + rot.y, mesoDark);
+}
 `;

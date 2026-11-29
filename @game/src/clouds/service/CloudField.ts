@@ -10,8 +10,8 @@ import { weatherHaze } from "../fn/weatherHaze";
 
 // Cells around the eye whose clouds bound what a ray can meet before the haze takes it (8 * 12 km = 96 km radius).
 const Reach = 8;
-// Milliseconds between blends drawn (frame-rate smooth so evolving cloud shadows never step at 10 Hz).
-const BlendMs = 16;
+// Milliseconds between blends drawn (~30 Hz keeps 6-layer float32 blend overhead low without visible stepping; DREV-022).
+const BlendMs = 33;
 
 export interface CloudRange { low: number; high: number; active: boolean; maxPrecip: number }
 
@@ -106,15 +106,16 @@ export function createCloudField() {
   return {
     get latest() { return latest; },
     get texture() { return shown; },
-    // `now` is real milliseconds.
-    ingest(field: CloudField, now: number) {
+    // `now` is real milliseconds. Pass `snap = true` on explicit calendar jumps / teleports so the new
+    // snapshot binds synchronously in 1 frame with zero multi-second cross-fade lag (DREV-021).
+    ingest(field: CloudField, now: number, snap = false) {
       const layers = encodeClouds(field);
       // If the cloud grid's world origin shifted (player crossed a 12 km cell or teleported), snap directly
       // to the new aligned grid instead of blending old cells with spatially shifted new cells!
       const originChanged = !latest
         || Math.abs(field.origin[0] - latest.origin[0]) > 1
         || Math.abs(field.origin[1] - latest.origin[1]) > 1;
-      if (!shown || field.cells !== cells || originChanged) {
+      if (!shown || field.cells !== cells || originChanged || snap) {
         if (field.cells !== cells) resize(field.cells);
         uploads[0].image.data = layers;
         uploads[0].needsUpdate = true;
@@ -143,11 +144,21 @@ export function createCloudField() {
     },
     // Draws the blend into a target of its own, so it is called outside any render.
     update(renderer: WebGPURenderer, now: number) {
-      if (share >= 1 || now - blended < BlendMs) return;
+      if (share >= 1 || start === end || now - blended < BlendMs) return;
       blended = now;
       share = Math.min(1, (now - arrived) / span);
       if (share >= 1) shown = end;
       else draw(renderer);
+    },
+    // Band 0 precipitating cloud base altitude (m) over (x, z), or null when no low cloud covers that column (DREV-021).
+    precipBase(x: number, z: number): number | null {
+      if (!latest) return null;
+      const { cells, cell, origin } = latest;
+      const cx = Math.max(0, Math.min(cells - 1, Math.floor((x - origin[0]) / cell)));
+      const cz = Math.max(0, Math.min(cells - 1, Math.floor((z - origin[1]) / cell)));
+      const idx = cz * cells + cx;
+      const low = latest.bands[0];
+      return low.cover[idx] > 0.01 ? low.base[idx] : null;
     },
     // Heights between which each band holds cloud near a world position, from what was shown when the snapshot
     // arrived and the snapshot. They change only with the cell the position is in and the snapshot, so they are

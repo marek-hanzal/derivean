@@ -68,7 +68,8 @@ export function createClouds() {
     field,
     // `now` is real milliseconds.
     apply(frame: Frame, now: number) {
-      if (frame.clouds) field.ingest(frame.clouds, now);
+      const snap = Boolean(frame.calendar.jumped || frame.sphere?.recentered);
+      if (frame.clouds) field.ingest(frame.clouds, now, snap);
       moved += calendar === undefined ? 0 : Math.max(-LongestGust, Math.min(LongestGust, frame.calendar.seconds - calendar));
       calendar = frame.calendar.seconds;
     },

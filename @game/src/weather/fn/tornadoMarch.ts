@@ -2,7 +2,9 @@
 // Runs in CloudPass right after clouds with exact `sceneDist` occlusion so foreground hills cleanly occlude
 // the funnel, distant horizon clouds NEVER bleed across the foreground trunk, and ground touchdown blends
 // softly into the terrain with a boiling debris wedge, helical suction vortices, and internal lightning.
-import { wgslFn } from "three/tsl";
+import { wgsl, wgslFn } from "three/tsl";
+import { DensityWgsl } from "../../clouds/constant/density";
+import { CloudParams, CloudSkyOf, CloudTextures } from "../../clouds/fn/cloudArgs";
 
 export const tornadoMarchNode = wgslFn(`
 fn volumetricTornado(
@@ -14,14 +16,16 @@ fn volumetricTornado(
   funnelMeta: vec4f,
   spinMeta: vec4f,
   lifeMeta: vec4f,
+  tornadoVortex: vec4f,
   sunDir: vec3f,
   sunLight: vec3f,
   skyLight: vec3f,
   skySide: vec3f,
   groundLight: vec3f,
   airVeil: vec4f,
-  shapes: texture_3d<f32>,
-  repeatSamp: sampler
+  sphereRadius: f32,
+  hasClouds: f32,
+  ${CloudParams}
 ) -> vec3f {
   // funnelMeta: x = boundR (m), y = height (m), z = tipRadiusNorm, w = strength (0..1)
   // spinMeta:   x = timeSec, y = spinSign (+1/-1), z = lightningFlash, w = dustShare (0..1)
@@ -120,8 +124,8 @@ fn volumetricTornado(
       // Dual-octave 3D turbulence + 3-armed helical suction-vortex ribs carve menacing swirling bands!
       let nCoord1 = vec3f(rotXZ * (2.2 / max(outerR, 0.10)), h * 4.2 - timeSec * 0.68);
       let nCoord2 = vec3f(rotXZ * (5.4 / max(outerR, 0.10)) + vec2f(0.37, 0.61), h * 9.0 - timeSec * 1.35);
-      let n1 = textureSampleLevel(shapes, repeatSamp, nCoord1, 0.0).rg;
-      let n2 = textureSampleLevel(shapes, repeatSamp, nCoord2, 0.0).rg;
+      let n1 = textureSampleLevel(shapes, repeat, nCoord1, 0.0).rg;
+      let n2 = textureSampleLevel(shapes, repeat, nCoord2, 0.0).rg;
       let helixRib = 0.5 + 0.5 * sin(phi * 3.0 + spinSign * (h * 19.0 + timeSec * 5.2) + n1.r * 3.2);
       let ribWeight = (1.0 - smoothstep(0.58, 0.88, h)) * 0.45 + 0.25;
       let turbR = outerR * (0.76 + 0.46 * n1.r + 0.22 * (n2.g - 0.5) + 0.16 * (helixRib - 0.5) * ribWeight);
@@ -171,6 +175,32 @@ fn volumetricTornado(
   let farHaze = 1.0 - exp(-t0 * 0.000045);
   let hazeCol = mix(skySide * 0.31831, airVeil.xyz, airVeil.w * 0.85);
   let hazed = mix(scattered, hazeCol * (1.0 - trans), farHaze * 0.65);
-  return baseColor * trans + hazed;
+
+  // Foreground cloud occlusion: attenuate the tornado by low/mid cloud optical depth along [0, t0] so a
+  // foreground cloud between camera and funnel cleanly hides a distant tornado behind it (DREV-027).
+  var frontCloudTrans = 1.0;
+  if (hasClouds > 0.5 && t0 > 120.0 && trans < 0.995) {
+    let cs = ${CloudSkyOf};
+    let inv2R = select(0.0, 0.5 / sphereRadius, sphereRadius > 1000.0);
+    let fSteps = 8;
+    let fDt = t0 / f32(fSteps);
+    var frontTau = 0.0;
+    for (var fi = 0; fi < 8; fi++) {
+      let ft = (f32(fi) + 0.5) * fDt;
+      let fp = camWorld + direction * ft;
+      let fdxz = fp.xz - camWorld.xz;
+      let fpSph = vec3f(fp.x, fp.y + dot(fdxz, fdxz) * inv2R, fp.z);
+      for (var fb = 0; fb < 2; fb++) {
+        let fRange = cloudRange(cs, fb);
+        if (fRange.z <= 0.0) { continue; }
+        let fpDef = deformWallCloud(fpSph, tornadoVortex, fb).xyz;
+        let fDens = max(bandCloudOf(cs, ${CloudTextures}, fb, fRange, smallRepeat(fb), cloudWind(cs, fb), cloudDrift(cs, fb), fpDef, cloudCell(cs, fpDef), 0.0, 0.0, 1.0).x, 0.0);
+        frontTau += fDens * fDt;
+      }
+      if (frontTau > 6.0) { break; }
+    }
+    frontCloudTrans = exp(-frontTau);
+  }
+  return mix(baseColor, baseColor * trans + hazed, frontCloudTrans);
 }
-`);
+`, [wgsl(DensityWgsl)]);

@@ -1,4 +1,4 @@
-// Cohesive physically-based volumetric cloud raymarcher (~458 lines):
+// Cohesive physically-based volumetric cloud raymarcher (~441 lines):
 // - Spherical Earth-curved cloud shells with precision-safe Citardauq ray-sphere intersection
 // - Altitude-aware solar Earth-shadow & twilight Rayleigh/Ozone/Mie afterglow (high cirrus blazes after sunset!)
 // - 4-octave Wrenninge/Oz multi-scattering + Schneider Beer-Powder dark-edge sculpting + dual-lobe Mie silver linings
@@ -296,27 +296,10 @@ fn cloudMarch(
       let dxz = p.xz - eye.xz;
       let drop = dot(dxz, dxz) * inv2R;
       let pSph = vec3f(p.x, p.y + drop, p.z);
-      // Supercell mesocyclone swirl: physically twists overhead Band 0 & 1 volumetric clouds within 6.5 km
-      // cyclonically around the active tornado and pulls the storm base down into a dark brooding wall cloud!
-      var pSample = pSph;
-      var mesoDark = 0.0;
-      let torMag = abs(tornadoVortex.w);
-      if (band < 2 && torMag > 0.02) {
-        let toTor = pSph.xz - tornadoVortex.xz;
-        let dTor = length(toTor);
-        if (dTor < 6800.0) {
-          let swirlFalloff = exp(-dTor / 2400.0) * torMag;
-          let torSign = select(-1.0, 1.0, tornadoVortex.w >= 0.0);
-          let swirlAng = torSign * swirlFalloff * (2.15 + 0.55 * sin(tornadoVortex.y * 0.25));
-          let cs = cos(swirlAng);
-          let sn = sin(swirlAng);
-          let rot = vec2f(toTor.x * cs - toTor.y * sn, toTor.x * sn + toTor.y * cs);
-          // Pull cloud base subtly lower right around the mesocyclone wall cloud (dTor < 2.2 km).
-          let wallPull = exp(-dTor / 1500.0) * torMag * select(120.0, 340.0, band == 0);
-          pSample = vec3f(tornadoVortex.x + rot.x, pSph.y + wallPull, tornadoVortex.z + rot.y);
-          mesoDark = exp(-dTor / 2200.0) * torMag * select(0.22, 0.48, band == 0);
-        }
-      }
+      // Shared supercell mesocyclone swirl & lowered wall-cloud deformation (matched 1:1 in CloudShadow; DREV-027).
+      let wallDef = deformWallCloud(pSph, tornadoVortex, band);
+      let pSample = wallDef.xyz;
+      let mesoDark = wallDef.w;
       let altM = pSample.y + c.datum;
       // Smooth Nyquist-safe LOD fades across all three frequency bands:
       // - microFade (2.8-6.0 km): 2nd-octave 3D Worley pores (~30-50 m)

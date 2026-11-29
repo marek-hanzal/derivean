@@ -1,4 +1,4 @@
-// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~405 lines):
+// Cohesive per-frame planetary sky, weather, celestial, wave & local severe-storm projection (~408 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, and supercell tornado telemetry into Frame.
 #include "game/type/WorldProjection.hpp"
@@ -82,12 +82,12 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         }
     }
 
-    // Boot, recenter/teleport, or large calendar skip (+1 h / +1 day) runs synchronously so the first/skipped
-    // frame has immediate clouds; periodic 3 s refreshes run asynchronously on Nature's worker pool (zero CPU hitch!).
+    // Boot, recenter/teleport, or explicit discrete calendar jump runs synchronously so the skipped frame has
+    // immediate clouds; continuous timelapse & periodic 3 s refreshes run asynchronously (DREV-021).
     const bool cloudsSyncDue = !game.mesoValid
         || recentered
         || game.cloudsEpoch != game.anchorEpoch
-        || std::abs(game.calendar.seconds - game.cloudsCalendar) >= 60.0;
+        || frame.timeJumped;
     const bool cloudsAsyncDue = !cloudsSyncDue && (game.clock - game.cloudsClock) >= 3.0;
     if (cloudsSyncDue) {
         const Position feet = game.physics.feet();
@@ -126,9 +126,11 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         }
     }
 
-    // Only repack and transmit the 65 KB global weather atlas + active storm pins when the T42 atmosphere stepped.
+    // Repack and transmit the 65 KB global weather atlas when T42 stepped, throttled to <= 4 Hz during fast timelapse (DREV-022).
     const double airTime = game.nature.sphere.air.timeSeconds;
-    if (airTime != game.weatherMapAirTime) {
+    const bool weatherMapDue = airTime != game.weatherMapAirTime
+        && (game.weatherMapClock < -1e8 || frame.timeJumped || (game.clock - game.weatherMapClock) >= 0.25);
+    if (weatherMapDue) {
         GlobalWeatherMap gw{
             sim::GlobalWeatherWidth,
             sim::GlobalWeatherHeight,
@@ -151,6 +153,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         }
         frame.globalWeather = std::move(gw);
         game.weatherMapAirTime = airTime;
+        game.weatherMapClock = game.clock;
     }
 
     const double localRainMmH = game.mesoValid ? game.mesoRain : (sample.precipitation * 3.6e6 * (1.0 - sample.snowShare));

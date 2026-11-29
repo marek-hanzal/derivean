@@ -3,6 +3,7 @@ import type { Frame } from "../../../contract/GameBridge";
 import type { SkyNodes } from "../../sky/type/SkyNodes";
 import { DustStorm, Rain, Shelter, Snow, type Fall } from "../constant/fall";
 import { fallMaterial } from "../fn/fallMaterial";
+import { precipAltitudeScale } from "../fn/weatherHeight";
 
 const fract = (value: number) => value - Math.floor(value);
 
@@ -34,8 +35,10 @@ export function createPrecipitation(scene: Scene, camera: Camera, sky: SkyNodes)
   let dustRate = 0;
   let hurricaneWind = 0;
   let wind: [number, number] = [0, 0];
+  let groundY: number | null = null;
   let sheltered = false;
   let last: number | undefined;
+  const kinds = ["rain", "snow", "dust"] as const;
 
   return {
     apply(frame: Frame) {
@@ -44,9 +47,10 @@ export function createPrecipitation(scene: Scene, camera: Camera, sky: SkyNodes)
       wind = frame.weather.wind;
       dustRate = frame.storm?.dustStorm ?? 0;
       hurricaneWind = frame.storm?.hurricaneWind ?? 0;
+      groundY = frame.ground;
       sheltered = frame.ground !== null && frame.eye[1] < frame.ground - Shelter;
     },
-    update(eye: Vector3, seconds: number, shown: boolean, lightningFlash = 0) {
+    update(eye: Vector3, seconds: number, shown: boolean, lightningFlash = 0, cloudBaseY: number | null = null) {
       const dt = last === undefined ? 0 : Math.min(0.1, Math.max(0, seconds - last));
       last = seconds;
       const rates = [rainRate, snowRate, dustRate];
@@ -54,7 +58,8 @@ export function createPrecipitation(scene: Scene, camera: Camera, sky: SkyNodes)
       for (let i = 0; i < layers.length; i++) {
         const { fall, mesh, geometry, look, travelled } = layers[i];
         const raw = rates[i];
-        const norm = Math.min(1, Math.sqrt(Math.max(0, raw) / fall.heaviest));
+        const altScale = precipAltitudeScale(eye.y, groundY, cloudBaseY, kinds[i]);
+        const norm = Math.min(1, Math.sqrt(Math.max(0, raw) / fall.heaviest)) * altScale;
         const active = shown && !sheltered;
         const count = active && norm > 0.02 ? Math.round(fall.drops * norm) : 0;
         mesh.visible = count > 0;
