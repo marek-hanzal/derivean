@@ -59,7 +59,8 @@ CloudProjection projectSphereClouds(
     const sim::TangentAnchor& anchor,
     double centerX,
     double centerZ,
-    double calendarSeconds) {
+    double calendarSeconds,
+    sim::Workers* pool) {
     CloudProjection proj;
     // Snap projection center to the player's current 12 km cell so the 384 km domain stays centered without jitter.
     const double snapX = std::floor(centerX / CellMetres) * CellMetres;
@@ -101,25 +102,32 @@ CloudProjection projectSphereClouds(
     field.ashAloft.assign(total, 0.0f);
     field.ashLevel.assign(total, 0.0f);
 
-    // Pass 1: Sample terrain height, climate anchor, and T42 global air across all 32x32 cells.
+    // Pass 1: Sample terrain height, climate anchor, and T42 global air across all 32x32 cells (parallel across rows when `pool` is provided).
     std::vector<CellSample> cells(total);
-    int32_t terrainHint = -1;
-    for (int z = 0; z < GridCells; ++z) {
-        const double lz = proj.origin[1] + (double(z) + 0.5) * CellMetres;
-        for (int x = 0; x < GridCells; ++x) {
-            const double lx = proj.origin[0] + (double(x) + 0.5) * CellMetres;
-            const size_t idx = size_t(z) * GridCells + size_t(x);
-            const sim::Vec3 ecef = sim::localToEcef(anchor, lx, sea, lz);
-            const sim::Vec3 uDir = sim::normalized(ecef);
-            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &terrainHint, CellMetres);
-            const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
-            const sim::AirSample air = sim::sampleSpectralAir(airState, uDir, localGround - sea);
-            const sim::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
-            const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, uDir, terrainHint);
-            const double macroElev = sim::sampleField(planet.elevation, tri);
-            const double climateT = sim::sampleField(planet.temperature, tri) - LapseRate * (localGround - macroElev);
-            cells[idx] = {uDir, air, wind, localGround, macroElev, climateT};
+    const auto runPass1Rows = [&](int zBegin, int zEnd) {
+        int32_t rowHint = -1;
+        for (int z = zBegin; z < zEnd; ++z) {
+            const double lz = proj.origin[1] + (double(z) + 0.5) * CellMetres;
+            for (int x = 0; x < GridCells; ++x) {
+                const double lx = proj.origin[0] + (double(x) + 0.5) * CellMetres;
+                const size_t idx = size_t(z) * GridCells + size_t(x);
+                const sim::Vec3 ecef = sim::localToEcef(anchor, lx, sea, lz);
+                const sim::Vec3 uDir = sim::normalized(ecef);
+                const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &rowHint, CellMetres);
+                const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
+                const sim::AirSample air = sim::sampleSpectralAir(airState, uDir, localGround - sea);
+                const sim::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
+                const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, uDir, rowHint);
+                const double macroElev = sim::sampleField(planet.elevation, tri);
+                const double climateT = sim::sampleField(planet.temperature, tri) - LapseRate * (localGround - macroElev);
+                cells[idx] = {uDir, air, wind, localGround, macroElev, climateT};
+            }
         }
+    };
+    if (pool && pool->threads() > 1) {
+        pool->parallelFor(GridCells, runPass1Rows, 2);
+    } else {
+        runPass1Rows(0, GridCells);
     }
 
     // C-infinity continuous planetary wave drift (rigid rotation around S² polar axis at ~8.5 m/s synoptic speed)
@@ -131,10 +139,11 @@ CloudProjection projectSphereClouds(
     const double cellLifecycle = calendarSeconds / 14400.0; // ~4 h smooth convective cell birth/decay evolution
     const uint64_t seed = planet.seed;
 
-    std::vector<AnvilSeed> anvils;
-    anvils.reserve(24);
+    std::array<std::vector<AnvilSeed>, GridCells> rowAnvils;
     // Pass 2: Local orographic forcing (wind · ∇h), mesoscale fronts & convective cells, and separated WMO regimes.
-    for (int z = 0; z < GridCells; ++z) {
+    const auto runPass2Rows = [&](int zBegin, int zEnd) {
+        for (int z = zBegin; z < zEnd; ++z) {
+        auto& anvils = rowAnvils[size_t(z)];
         const int zm = std::max(0, z - 1);
         const int zp = std::min(GridCells - 1, z + 1);
         const double invDz = 1.0 / (double(zp - zm) * CellMetres);
@@ -385,9 +394,16 @@ CloudProjection projectSphereClouds(
             field.ashAloft[idx] = 0.0f;
             field.ashLevel[idx] = 0.0f;
         }
+        }
+    };
+    if (pool && pool->threads() > 1) {
+        pool->parallelFor(GridCells, runPass2Rows, 2);
+    } else {
+        runPass2Rows(0, GridCells);
     }
 
     // Pass 3: Project wind-sheared Cumulonimbus ice anvils (incus) 1..4 cells (12..48 km) downwind along upper wind!
+    for (const auto& anvils : rowAnvils)
     for (const AnvilSeed& a : anvils) {
         const double perpX = -a.dirZ;
         const double perpZ = a.dirX;
@@ -426,8 +442,9 @@ CloudProjection projectSphereClouds(
     const sim::TangentAnchor& anchor,
     double centerX,
     double centerZ,
-    double calendarSeconds) {
-    return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds);
+    double calendarSeconds,
+    sim::Workers* pool) {
+    return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds, pool);
 }
 
 } // namespace derivean

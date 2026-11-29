@@ -123,9 +123,10 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         game.waterFlowJobs.inFlight = false;
         if (changedAnchor) game.waterFlowTerrain = {};
         if (movedOrigin) game.waterFlowOrigin = eye;
+        sim::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
         game.waterFlow = sim::buildWaterFlowGrid(
             sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
-            tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain);
+            tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain, fastPool);
         game.waterFlowEpoch = game.anchorEpoch;
         game.waterFlowCalendar = calendarTime;
         game.waterFlowTide = tide.tideHeight;

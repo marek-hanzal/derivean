@@ -235,6 +235,7 @@ struct Game {
     StormFrame lastStorm{};
     Position acousticsProbePos{1e30, 1e30, 1e30};
     uint64_t acousticsProbeEpoch{0};
+    double acousticsProbeClock{-1e9};
     AcousticEnvironment cachedAcoustics{};
     double lightningClock{-1.0};
     double lightningCooldown{2.0};

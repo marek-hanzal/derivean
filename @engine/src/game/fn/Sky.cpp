@@ -89,19 +89,21 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
         ++game.cloudJobs.tickets;
         game.cloudJobs.inFlight = false;
         game.cloudsClock = game.clock;
+        sim::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
         applyCloudProjection(
             game, frame,
-            projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds),
+            projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds, fastPool),
             feetNow, game.calendar.seconds, game.nature.sphere.air.timeSeconds);
     } else if (cloudsAsyncDue && !game.cloudJobs.inFlight) {
         game.cloudsClock = game.clock;
-        if (auto* pool = game.nature.bgCrew(); pool && game.nature.planetSnapshot && game.cloudJobs.finished) {
+        if (auto* pool = game.nature.bgCrew(); pool && game.nature.planetSnapshot && game.nature.airSnapshot && game.cloudJobs.finished) {
             const uint64_t ticket = ++game.cloudJobs.tickets;
             const uint64_t epoch = game.anchorEpoch;
             const double calSec = game.calendar.seconds;
             const sim::TangentAnchor anchor = game.anchor;
             auto planetSnap = game.nature.planetSnapshot;
-            auto airSnap = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
+            // Zero-copy immutable air snapshot (avoids copying 2.1 MB SpectralAir + Legendre tables on SimThread).
+            auto airSnap = game.nature.airSnapshot;
             const double airTime = airSnap->timeSeconds;
             auto mailbox = game.cloudJobs.finished;
             game.cloudJobs.inFlight = true;
@@ -115,9 +117,10 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             if (game.cloudsEpoch == game.anchorEpoch) sampleMesoCloudsAt(game, feetNow);
         } else {
             ++game.cloudJobs.tickets;
+            sim::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
             applyCloudProjection(
                 game, frame,
-                projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds),
+                projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds, fastPool),
                 feetNow, game.calendar.seconds, game.nature.sphere.air.timeSeconds);
         }
     } else if (game.cloudsEpoch == game.anchorEpoch) {
@@ -297,23 +300,25 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         (frame.eye[0] - game.acousticsProbePos[0]) * (frame.eye[0] - game.acousticsProbePos[0]) +
         (frame.eye[1] - game.acousticsProbePos[1]) * (frame.eye[1] - game.acousticsProbePos[1]) +
         (frame.eye[2] - game.acousticsProbePos[2]) * (frame.eye[2] - game.acousticsProbePos[2]));
-    if (moved3 >= 1.5 || game.acousticsProbeEpoch != game.anchorEpoch) {
+    const bool probeDue = (game.acousticsProbeEpoch != game.anchorEpoch)
+        || (moved3 >= 1.5 && ((game.clock - game.acousticsProbeClock) >= 0.15 || moved3 >= 8.0));
+    if (probeDue) {
         game.acousticsProbePos = frame.eye;
         game.acousticsProbeEpoch = game.anchorEpoch;
+        game.acousticsProbeClock = game.clock;
         AcousticEnvironment env{};
 
+        int32_t probeHint = game.terrainCellHint;
         const auto sampleColAt = [&](double dx, double dz) {
             const sim::Vec3 pEcef = sim::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
-            return sim::sampleSphereTerrain(game.nature.sphere.planet, sim::normalized(pEcef));
+            return sim::sampleSphereTerrain(game.nature.sphere.planet, sim::normalized(pEcef), &probeHint);
         };
         const auto isOceanCol = [&](const sim::SphereTerrainColumn& col) {
             return hasOcean && col.oceanConnected && col.ground < col.seaLevel + game.waves.tideHeight + 0.15;
         };
 
-        // Canyon / gorge topographic enclosure & physical distance to nearest reflective walls (m):
-        // Checks 8 horizontal directions for nearby solid voxel walls (<= 24 m, e.g. caves/pits/narrow gorges)
-        // and steep macro terrain cliffs (12..200 m where rise/run > 0.42, i.e. > 23 deg rock walls).
-        // Uses solid terrain `col.ground` (never the flat ocean surface overhead when diving underwater).
+        // Skip 32-call macro cliff scan during high-altitude flight (> 220 m AGL) where valley wall reflections vanish.
+        const bool scanMacroWalls = !groundColumn || (eyeAlt - groundColumn->ground) < 220.0;
         constexpr double kTopoRings[4] = {14.0, 36.0, 85.0, 175.0};
         double sumElevRad = 0.0;
         double invWallSum = 0.0;
@@ -340,13 +345,15 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
             }
 
             // 2. Macro terrain horizon angles & steep cliff wall distance (only walls steeper than ~23 deg).
-            for (double r : kTopoRings) {
-                const auto col = sampleColAt(cx * r, sz * r);
-                const double dh = col.ground - eyeAlt;
-                if (dh > 0.0) {
-                    maxAngle = std::max(maxAngle, std::atan2(dh, r));
-                    if (dh > r * 0.42 && r < nearestWall) {
-                        nearestWall = r;
+            if (scanMacroWalls) {
+                for (double r : kTopoRings) {
+                    const auto col = sampleColAt(cx * r, sz * r);
+                    const double dh = col.ground - eyeAlt;
+                    if (dh > 0.0) {
+                        maxAngle = std::max(maxAngle, std::atan2(dh, r));
+                        if (dh > r * 0.42 && r < nearestWall) {
+                            nearestWall = r;
+                        }
                     }
                 }
             }
@@ -442,6 +449,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         else if (bedMat == Material::Ice) baseAbs = 0.04;
         env.groundAbsorption = baseAbs;
         game.cachedAcoustics = env;
+        game.terrainCellHint = probeHint;
     }
 
     // Overhead voxel shelter refreshed every frame (5 short cached-chunk checks): guards `known(world, chunk)`

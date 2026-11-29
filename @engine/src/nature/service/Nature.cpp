@@ -14,10 +14,15 @@ Nature::Nature(NatureOptions options) {
     }
     sphere = sim::makeSphereWorld(options.seed, options.age, options.icoLevel, options.spectralT, &*crew);
     publishPlanetSnapshot();
+    publishAirSnapshot();
 }
 
 void Nature::publishPlanetSnapshot() {
     planetSnapshot = std::make_shared<const sim::SpherePlanet>(sphere.planet);
+}
+
+void Nature::publishAirSnapshot() {
+    airSnapshot = std::make_shared<const sim::SpectralAir>(sphere.air);
 }
 
 Nature::~Nature() {

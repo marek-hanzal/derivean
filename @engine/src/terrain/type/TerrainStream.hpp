@@ -31,12 +31,17 @@ struct LoadedChunk {
     FaceMesh faces;
 };
 
+struct BacklogColumn {
+    Cell column;
+    float ground{};
+};
+
 // Keeps the voxel world materialised around the player from the 3D sphere in the active ENU frame.
 struct TerrainStream {
     std::unordered_map<Cell, StreamColumn, CellHash> columns;
     std::shared_ptr<Mailbox<ColumnResult>> finished;
     std::deque<ColumnResult> arrived;
-    std::vector<Cell> backlog;
+    std::vector<BacklogColumn> backlog;
     std::vector<LoadedChunk> loaded;
     std::vector<Cell> dropped;
     Cell center{};

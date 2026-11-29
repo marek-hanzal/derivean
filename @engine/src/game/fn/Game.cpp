@@ -625,6 +625,7 @@ Frame advance(Game& game, const Command& command) {
         }
         if (latest) {
             game.nature.sphere.air = std::move(latest->air);
+            game.nature.publishAirSnapshot();
             game.pendingGlobalWeatherAirTime = game.nature.sphere.air.timeSeconds;
             game.pendingGlobalWeather = std::move(latest->globalWeather);
         }
@@ -637,7 +638,9 @@ Frame advance(Game& game, const Command& command) {
         ++game.airJobs.tickets;
         game.airJobs.inFlight = false;
         game.pendingGlobalWeather.reset();
+        const double prevAirT = game.nature.sphere.air.timeSeconds;
         geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+        if (geologyChanged || game.nature.sphere.air.timeSeconds != prevAirT) game.nature.publishAirSnapshot();
     } else {
         geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds, 0);
         if (geologyChanged) {
@@ -645,6 +648,7 @@ Frame advance(Game& game, const Command& command) {
             game.airJobs.inFlight = false;
             game.pendingGlobalWeather.reset();
             sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+            game.nature.publishAirSnapshot();
         } else if (!game.airJobs.inFlight
                    && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= sim::WeatherStepSeconds) {
             const uint64_t ticket = ++game.airJobs.tickets;
@@ -702,7 +706,8 @@ Frame advance(Game& game, const Command& command) {
         sim::SphereTerrainColumn cachedColumn = column;
         while (game.accumulator + 1e-9 >= FixedStep) {
             const Position feet = game.physics.feet();
-            if (std::hypot(feet[0] - cachedPoint[0], feet[2] - cachedPoint[2]) >= 1e-4) {
+            const double movedH = std::hypot(feet[0] - cachedPoint[0], feet[2] - cachedPoint[2]);
+            if (movedH >= (feet[1] - cachedColumn.ground > 16.0 ? 2.0 : 0.20)) {
                 cachedColumn = footingColumnAt(game, feet);
                 cachedPoint = feet;
             }

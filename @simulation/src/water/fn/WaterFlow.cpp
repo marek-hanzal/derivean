@@ -176,7 +176,8 @@ WaterFlowGrid buildWaterFlowGrid(
     double windX,
     double windZ,
     double calendarSeconds,
-    WaterFlowTerrain* terrain) {
+    WaterFlowTerrain* terrain,
+    Workers* pool) {
     WaterFlowGrid g{};
     const bool hasOcean = planet.surfaceWater > 0.0 && seaLevel > -50000.0;
     if (!hasOcean && std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
@@ -200,15 +201,22 @@ WaterFlowGrid buildWaterFlowGrid(
         cached.anchor = anchor;
         cached.originX = g.originX;
         cached.originZ = g.originZ;
-        cached.centers.clear();
-        cached.centers.reserve(cells);
+        cached.centers.resize(cells);
         cached.midpoints.assign(2 * cells, std::nullopt);
-        for (int z = 0; z < n; ++z) {
-            const double wz = g.originZ + (z + 0.5) * g.cell;
-            for (int x = 0; x < n; ++x) {
-                const double wx = g.originX + (x + 0.5) * g.cell;
-                cached.centers.push_back(terrainAt(planet, anchor, wx, wz, hint, g.cell * 0.65));
+        const auto sampleRows = [&](int zBegin, int zEnd) {
+            int32_t rowHint = -1;
+            for (int z = zBegin; z < zEnd; ++z) {
+                const double wz = g.originZ + (z + 0.5) * g.cell;
+                for (int x = 0; x < n; ++x) {
+                    const double wx = g.originX + (x + 0.5) * g.cell;
+                    cached.centers[size_t(z) * size_t(n) + size_t(x)] = terrainAt(planet, anchor, wx, wz, rowHint, g.cell * 0.65);
+                }
             }
+        };
+        if (pool && pool->threads() > 1) {
+            pool->parallelFor(n, sampleRows, 4);
+        } else {
+            sampleRows(0, n);
         }
     }
 
@@ -450,10 +458,11 @@ WaterFlowGrid buildWaterFlowGrid(
     double windX,
     double windZ,
     double calendarSeconds,
-    WaterFlowTerrain* terrain) {
+    WaterFlowTerrain* terrain,
+    Workers* pool) {
     return buildWaterFlowGrid(
         world.planet, world.sky.moon, anchor, centerX, centerZ, seaLevel, tideHeight,
-        springNeap, windX, windZ, calendarSeconds, terrain);
+        springNeap, windX, windZ, calendarSeconds, terrain, pool);
 }
 
 namespace {

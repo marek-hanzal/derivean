@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/service/Workers.hpp"
 #include "game/type/Frame.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
 #include "sphere/type/SphereWorld.hpp"
@@ -16,13 +17,15 @@ CloudProjection projectSphereClouds(
     const sim::TangentAnchor& anchor,
     double centerX,
     double centerZ,
-    double calendarSeconds);
+    double calendarSeconds,
+    sim::Workers* pool = nullptr);
 
 CloudProjection projectSphereClouds(
     const sim::SphereWorld& sphere,
     const sim::TangentAnchor& anchor,
     double centerX,
     double centerZ,
-    double calendarSeconds);
+    double calendarSeconds,
+    sim::Workers* pool = nullptr);
 
 } // namespace derivean

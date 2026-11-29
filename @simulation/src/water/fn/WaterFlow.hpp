@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/service/Workers.hpp"
 #include "core/type/Vec.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
 #include "sphere/type/SphereWorld.hpp"
@@ -69,7 +70,8 @@ WaterFlowGrid buildWaterFlowGrid(
     double windX,
     double windZ,
     double calendarSeconds,
-    WaterFlowTerrain* terrain = nullptr);
+    WaterFlowTerrain* terrain = nullptr,
+    Workers* pool = nullptr);
 
 WaterFlowGrid buildWaterFlowGrid(
     const SphereWorld& world,
@@ -82,7 +84,8 @@ WaterFlowGrid buildWaterFlowGrid(
     double windX,
     double windZ,
     double calendarSeconds,
-    WaterFlowTerrain* terrain = nullptr);
+    WaterFlowTerrain* terrain = nullptr,
+    Workers* pool = nullptr);
 
 // Evaluates an analytic vortex field in unrestricted water. Use sampleWaterFlow for terrain-aware queries.
 void evalVorticesAt(

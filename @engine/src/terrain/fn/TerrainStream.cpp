@@ -110,15 +110,15 @@ size_t capacity(const Nature& nature) { return 2 * size_t(nature.crew->threads()
 
 void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits,
            Cell here, int floorLevel) {
-    int32_t hint = -1;
     while (!stream.backlog.empty() && stream.flying < capacity(nature)) {
-        const Cell column = stream.backlog.back();
+        const BacklogColumn item = stream.backlog.back();
         stream.backlog.pop_back();
-        if (stream.columns.contains(column)) continue;
-        StreamColumn& state = stream.columns[column];
-        state.ground = float(groundAtColumn(nature.sphere.planet, anchor, column, hint));
-        const bool reach = chebyshev(column, here) <= ReachRadius;
-        submit(stream, nature, anchor, edits, column, state, true, reach ? here.y - ReachRadius : 0, reach ? here.y + ReachRadius : -1, floorLevel);
+        if (stream.columns.contains(item.column)) continue;
+        StreamColumn& state = stream.columns[item.column];
+        // Reuse ground already computed in plan() instead of re-sampling terrain a second time.
+        state.ground = item.ground;
+        const bool reach = chebyshev(item.column, here) <= ReachRadius;
+        submit(stream, nature, anchor, edits, item.column, state, true, reach ? here.y - ReachRadius : 0, reach ? here.y + ReachRadius : -1, floorLevel);
     }
 }
 
@@ -139,7 +139,11 @@ void plan(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& ancho
     }
     stream.planned = drops < MaxDrops;
 
-    std::vector<std::pair<int, Cell>> wanted;
+    struct WantedCol {
+        int dist2;
+        BacklogColumn item;
+    };
+    std::vector<WantedCol> wanted;
     stream.missing = 0;
     int32_t hint = -1;
     for (int dz = -LoadRadius; dz <= LoadRadius; ++dz)
@@ -156,12 +160,12 @@ void plan(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& ancho
             const double ground = groundAtColumn(nature.sphere.planet, anchor, column, hint);
             if (feet[1] - ground > LoadHeight) continue;
             ++stream.missing;
-            if (found == stream.columns.end()) wanted.emplace_back(dx * dx + dz * dz, column);
+            if (found == stream.columns.end()) wanted.push_back({dx * dx + dz * dz, {column, float(ground)}});
         }
     stream.backlog.clear();
     if (speed > StreamSpeed) return;
-    std::sort(wanted.begin(), wanted.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (const auto& [distance, column] : wanted) stream.backlog.push_back(column);
+    std::sort(wanted.begin(), wanted.end(), [](const auto& a, const auto& b) { return a.dist2 > b.dist2; });
+    for (const auto& w : wanted) stream.backlog.push_back(w.item);
 }
 
 } // namespace
