@@ -35,11 +35,19 @@ public:
                      SDL_GPUTexture* bandsTex, SDL_GPUTexture* shapesTex,
                      SDL_GPUTexture* detailsTex, SDL_GPUTexture* levelsTex) const;
 
+    // Marches the 3D volumetric Plinian volcanic eruption column into half-res gpu.fogColor(); returns true if rendered.
+    bool drawVolcanoPlume(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                          const derivean::Frame& frame, const CameraMatrices& cam,
+                          const SkyUniforms& sky, float elapsedSec, bool blendOver,
+                          SDL_GPUTexture* shapesTex, SDL_GPUTexture* detailsTex) const;
+
     [[nodiscard]] const LightningFrameOutput& lightningOutput() const noexcept { return lastOut_; }
 
 private:
     SDL_GPUGraphicsPipeline* lightningPipeline_{};
     SDL_GPUGraphicsPipeline* tornadoPipeline_{};
+    SDL_GPUGraphicsPipeline* volcanoPipeline_{};
+    SDL_GPUGraphicsPipeline* volcanoBlendPipeline_{};
     LightningFieldState state_{};
     LightningFrameOutput lastOut_{};
 };

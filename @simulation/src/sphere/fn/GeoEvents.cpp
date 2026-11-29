@@ -1,5 +1,5 @@
-// Cohesive spherical seismic & volcanic geodynamics (~278 lines): site extraction, Gutenberg-Richter/Kanamori/VEI
-// event scheduling, Joyner-Boore (1981) GMPE ground motion attenuation, and Gauss-Legendre volcanic ash injection.
+// Cohesive spherical seismic & volcanic geodynamics (~295 lines): site extraction, Gutenberg-Richter/Kanamori/VEI
+// event scheduling, Joyner-Boore (1981) GMPE ground motion, Mastin (2009) Plinian column scaling & ash injection.
 #include "sphere/fn/GeoEvents.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -271,6 +271,19 @@ SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, Vec3 unitDi
         out = SeismicShaking{};
     }
     return out;
+}
+
+PlinianColumn plinianColumnOf(const GeoEvent& eruption) {
+    if (eruption.kind != GeoEventKind::Eruption || !std::isfinite(eruption.magnitude)) return {};
+    // Mastin et al. (2009): H(km) = 2.0 * V_DRE^(0.241) where dense-rock volume rate V_DRE (m³/s) scales
+    // ~10^(1.00 * VEI - 0.10) across VEI 2 (~5.8 km), VEI 3 (~10 km), VEI 4 (~17.5 km), VEI 5 (~30 km), VEI 6 (~42 km).
+    const double vei = std::clamp(eruption.magnitude, 1.0, 7.0);
+    const double vDreM3S = exact::pow(10.0, 1.00 * vei - 0.10);
+    const double heightKm = std::clamp(2.0 * exact::pow(vDreM3S, 0.241), 3.0, 42.0);
+    const double heightM = heightKm * 1000.0;
+    const double umbrellaR = std::clamp(heightM * (0.38 + 0.08 * std::max(0.0, vei - 2.0)), 1400.0, 32000.0);
+    const double ventR = std::clamp(heightM * 0.045, 160.0, 1800.0);
+    return {heightM, umbrellaR, ventR};
 }
 
 } // namespace derivean::sim

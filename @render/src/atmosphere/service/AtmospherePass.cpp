@@ -579,20 +579,23 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         cloudFrames_ = 0;
     }
 
-    // 2. Optional 3D Volumetric Supercell Tornado funnel into half-res gpu.fogColor() (0 ms cost when inactive).
+    // 2. Optional 3D Volumetric Supercell Tornado & Plinian Volcanic Eruption Column into half-res gpu.fogColor() (0 ms when inactive).
     const bool drewTornado = stormFx.drawTornado(
         cmd, gpu, frame, cam, sky, currentSky_, cloudsActive_, elapsedSec,
         field_.bandsTexture(), noise_.shapes, noise_.details, noise_.levels);
+    const bool drewVolcano = stormFx.drawVolcanoPlume(
+        cmd, gpu, frame, cam, sky, elapsedSec, drewTornado, noise_.shapes, noise_.details);
+    const bool hasVolumetricFx = drewTornado || drewVolcano;
 
-    // 3. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass (layered over tornado when active).
+    // 3. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass (layered over tornado/volcano when active).
     {
         SDL_GPUColorTargetInfo target{};
         target.texture = gpu.fogColor();
-        target.load_op = drewTornado ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
+        target.load_op = hasVolumetricFx ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
         target.store_op = SDL_GPU_STOREOP_STORE;
 
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(pass, drewTornado ? fogBlendPipeline_ : fogPipeline_);
+        SDL_BindGPUGraphicsPipeline(pass, hasVolumetricFx ? fogBlendPipeline_ : fogPipeline_);
 
         CloudVertUniforms fv{cam.invViewProjRotOnly};
         const float hum = float(std::clamp(frame.weather.humidity, 0.0, 1.0));

@@ -49,7 +49,7 @@ void testEmbeddedResources() {
         "shader/post/Fog.vert", "shader/post/Fog.frag",
         "shader/fx/WeatherFx.vert", "shader/fx/WeatherFx.frag",
         "shader/fx/Lightning.vert", "shader/fx/Lightning.frag",
-        "shader/fx/Tornado.frag",
+        "shader/fx/Tornado.frag", "shader/fx/VolcanoPlume.frag",
         "shader/map/Globe.vert", "shader/map/Globe.frag",
         "shader/post/Compose.vert", "shader/post/Compose.frag",
         "shader/ui/RmlUi.vert", "shader/ui/RmlUi.frag",

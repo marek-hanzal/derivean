@@ -178,6 +178,24 @@ void testSphereBootAndStreaming() {
         triggerSeismicRockfall(game, shakeFrame, shakeFrame.geodynamics.seismicPgaG);
         expect(!shakeFrame.impacts.empty() && shakeFrame.impacts.back().kind == ImpactKind::Collapse,
                "strong seismic shaking emits physical collapse/rumble impact");
+
+        // Nearby active VEI 4.5 eruption projects visible Plinian column geometry and dirty-thunderstorm lightning rate.
+        sim::GeoEvent erupt{};
+        erupt.id = 0x564f4c4301ULL;
+        erupt.kind = sim::GeoEventKind::Eruption;
+        erupt.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (18000.0 / sim::PlanetRadius));
+        erupt.startSeconds = game.nature.sphere.instant.seconds - 600.0;
+        erupt.durationSec = 18000.0;
+        erupt.magnitude = 4.5;
+        game.nature.sphere.activeEvents = {erupt};
+        Frame volcFrame{};
+        volcFrame.eye = game.physics.eye();
+        projectSky(game, volcFrame, std::nullopt, false, nullptr);
+        expect(volcFrame.geodynamics.eruptionVisible
+               && volcFrame.geodynamics.eruptionHeightM > 15000.0
+               && volcFrame.geodynamics.eruptionRadiusM > 6000.0
+               && volcFrame.storm.lightningRate >= 0.25,
+               "nearby VEI 4.5 eruption projects Mastin Plinian column and boosts volcanic lightning rate");
         game.nature.sphere.activeEvents.clear();
     }
     expect(game.clock == playbackTime && tideFrame.waves.time == playbackTime && tideFrame.waterFlow.has_value(),

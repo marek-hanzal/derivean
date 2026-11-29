@@ -52,4 +52,11 @@ struct SeismicShaking {
     uint64_t eventId{};     // dominant felt earthquake ID (0 when calm)
 };
 
+// Mastin et al. (2009) Plinian volcanic eruption column dimensions derived from VEI.
+struct PlinianColumn {
+    double heightM{};         // column top height above vent (m)
+    double umbrellaRadiusM{}; // spreading umbrella anvil radius (m)
+    double ventRadiusM{};     // gas-thrust stem radius at vent base (m)
+};
+
 } // namespace derivean::sim
