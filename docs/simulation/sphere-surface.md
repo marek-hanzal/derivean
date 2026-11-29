@@ -4,7 +4,7 @@ The native game starts at `makeSphereWorld`. Planetary surface and water are sam
 
 ## Geological time
 
-Cold-start tectonic integration uses 50 Myr steps on a timeline starting at formation, with a fractional final step and a final rasterization for the requested age. The coarse tectonic phase leaves erosion to an end-of-startup relaxation. It runs for one tenth of the time since rain began, up to 450 Myr, in passes of at most 45 Myr. The cap keeps startup bounded and preserves the mature-world scale of denudation. Live geology uses its own 100 kyr integration and integrates erosion for the time actually advanced. Starting at an age and reaching that age during play can produce different geology. Adjacent startup ages share the integration prefix.
+Cold-start tectonic integration uses 50 Myr steps on a timeline starting at formation, with a fractional final step and a final rasterization for the requested age. The explicit mantle integration uses start-age coefficients. Derived mantle velocities and divergence use the age of the resulting state. The coarse tectonic phase leaves erosion to an end-of-startup relaxation. It runs for one tenth of the time since rain began, up to 450 Myr, in passes of at most 45 Myr. The cap keeps startup bounded and preserves the mature-world scale of denudation. Live geology uses its own 100 kyr integration and integrates erosion for the time actually advanced. Starting at an age and reaching that age during play can produce different geology. Adjacent startup ages share the integration prefix.
 
 ## Water storage and routing
 
