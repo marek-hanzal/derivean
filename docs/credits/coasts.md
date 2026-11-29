@@ -20,7 +20,7 @@ Coastal Engineering Research Center (1984). *Shore Protection Manual*, 4th ed., 
 ### Fenton and McKee 1990: wavelength in any depth
 Fenton, J. D., McKee, W. D. (1990). On calculating the lengths of water waves. *Coastal Engineering* 14(6), 499–513. doi:10.1016/0378-3839(90)90032-R
 - **Model:** explicit kh from the deep-water k₀h, so energy travels at n·c. The live wave field solves the finite-depth relation numerically.
-- **Used in:** `@simulation/src/coast/fn/Waves.cpp:30`, `@simulation/src/water/fn/Waves.cpp`.
+- **Used in:** `@simulation/src/coast/fn/Waves.cpp:30`, `@simulation/src/water/fn/Waves.cpp`, `@render/shader/common/WaterWaves.slang`.
 - **Checked by:** `@simulation/test/Waves.cpp`.
 
 ### Hasselmann et al. 1973; Kahma and Calkoen 1992; Mitsuyasu et al. 1975: JONSWAP fetch-limited wind-sea spectrum
@@ -51,6 +51,13 @@ Electric Power Research Institute (2011). *Mapping and Assessment of the United 
 - **Model:** spectral significant wave height `H_m0 = 4√m_0` and irregular-wave energy density `ρg m_0`.
 - **Used in:** `@simulation/src/water/fn/Waves.cpp`.
 
+### Battjes 1974; Holthuijsen 2007: Iribarren surf-similarity parameter
+Battjes, J. A. (1974). Surf similarity. *Proceedings of the 14th International Conference on Coastal Engineering*, ASCE, 466–480. doi:10.9753/icce.v14.26
+
+Holthuijsen, L. H. (2007). *Waves in Oceanic and Coastal Waters*. Cambridge University Press, Cambridge. ISBN 978-0-521-86028-4.
+- **Model:** surf-similarity number `ξ₀ = tanβ / √(H₀/L₀)` separating gentle multi-bar spilling beaches (`ξ₀ < 0.5`) from steep plunging/surging cliff shorelines (`ξ₀ ≥ 0.5`), combined with Snell's Law shoreward wave refraction.
+- **Used in:** `@render/shader/common/WaterWaves.slang`.
+
 ### Sallenger 2000: overwash
 Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal of Coastal Research* 16(3), 890–895. https://pubs.usgs.gov/publication/70022487
 - **Model:** a barrier is overwashed where run-up exceeds its crest.
@@ -59,7 +66,7 @@ Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal o
 ### Battjes and Janssen 1978: depth-limited wave breaking
 Battjes, J. A., Janssen, J. P. F. M. (1978). Energy loss and set-up due to breaking of random waves. *Proceedings of the 16th International Conference on Coastal Engineering*, ASCE, 569–587. https://repository.tudelft.nl/record/uuid%3A2fba43fe-f8bd-42ac-85ee-848312d2e27e
 - **Model:** engineering cap on the combined live wave height in shallow water, based on the breaker index `H_max = γd`. The numerical sampler uses this depth-limited approximation to breaking.
-- **Used in:** `@simulation/src/water/fn/Waves.cpp` (DREV-019).
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@render/src/water/fn/WaveHeight.cpp`, `@render/shader/common/WaterWaves.slang` (DREV-019).
 
 ## Cliffs, beaches and banks
 
@@ -86,9 +93,14 @@ Ferguson, R. I., Church, M. (2004). A simple universal equation for grain settli
 
 ### Stockdon et al. 2006: wave run-up
 Stockdon, H. F., Holman, R. A., Howd, P. A., Sallenger, A. H. (2006). Empirical parameterization of setup, swash, and runup. *Coastal Engineering* 53(7), 573–588. doi:10.1016/j.coastaleng.2005.12.005
-- **Model:** the 2 % run-up R = 1.1·(0.35·β·√(H·L₀) + ½·√(H·L₀·(0.563·β² + 0.004))), setting the berm.
-- **Used in:** `@simulation/src/coast/fn/Beach.cpp:68`; `docs/simulation.md:101`.
+- **Model:** the 2 % run-up R = 1.1·(0.35·β·√(H·L₀) + ½·√(H·L₀·(0.563·β² + 0.004))), setting the berm and shoreline swash wet-band height.
+- **Used in:** `@simulation/src/coast/fn/Beach.cpp:68`, `@render/shader/terrain/Cube.frag.slang`; `docs/simulation.md:101`.
 - **Checked by:** `@simulation/test/CoastLake.cpp:55`, `:60`.
+
+### Twomey, Bohren and Mergenthaler 1986: wet-surface darkening
+Twomey, S. A., Bohren, C. F., Mergenthaler, J. L. (1986). Reflectance and albedo differences between wet and dry surfaces. *Applied Optics* 25(3), 431–437. doi:10.1364/AO.25.000431
+- **Model:** internal total reflection inside interstitial water films darkens porous granular beaches (sand/gravel/soil) more strongly than solid rock, paired with a Fresnel water-film specular sheen.
+- **Used in:** `@render/shader/terrain/Cube.frag.slang`.
 
 ### Larson, Erikson and Hanson 2004: banks cut by wave impact
 Larson, M., Erikson, L., Hanson, H. (2004). An analytical model to predict dune erosion due to wave impact. *Coastal Engineering* 51(8–9), 675–696. doi:10.1016/j.coastaleng.2004.07.003
@@ -175,12 +187,12 @@ Manning, R. (1890). On the flow of water in open channels and pipes. *Transactio
 
 Chow, V. T. (1959). *Open-Channel Hydraulics*. McGraw-Hill, New York. ISBN 978-0-07-010776-2.
 - **Model:** uniform open-channel river velocity `v = (1/n)·R_h^(2/3)·S^(1/2)` (natural gravel/cobble bed roughness `n ≈ 0.035`) using the free-surface gradient and the wet depth as hydraulic radius in the wide-channel approximation. Resolved discharge caps the flux. Froude number compares speed with the shallow-water gravity wave speed.
-- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@engine/src/game/fn/Player.cpp`.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@engine/src/game/fn/Player.cpp`, `@render/shader/common/WaterWaves.slang`.
 
 ### Geyer and MacCready 2014: estuarine circulation and river plumes
 Geyer, W. R., MacCready, P. (2014). The estuarine circulation. *Annual Review of Fluid Mechanics* 46, 175–197. doi:10.1146/annurev-fluid-010313-141302
-- **Model:** multi-pass freshwater and suspended-sediment plume mixing across connected river mouths. The local grid supplies plume turbidity.
-- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+- **Model:** multi-pass advective freshwater & suspended-sediment plume mixing across river mouths, shifting per-pixel Beer-Lambert absorption and scatter from clear ocean to mineral-rich outflow.
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@render/shader/water/Water.frag.slang`.
 
 ### Okubo 1970; Weiss 1991: coherent eddy identification
 Okubo, A. (1970). Horizontal dispersion of floatable particles in the vicinity of velocity singularities such as convergences. *Deep-Sea Research* 17(3), 445–454. doi:10.1016/0011-7471(70)90059-8
@@ -188,6 +200,17 @@ Okubo, A. (1970). Horizontal dispersion of floatable particles in the vicinity o
 Weiss, J. (1991). The dynamics of enstrophy transfer in two-dimensional hydrodynamics. *Physica D: Nonlinear Phenomena* 48(2–3), 273–294. doi:10.1016/0167-2789(91)90088-Q
 - **Model:** Okubo-Weiss parameter `W = s_n² + s_s² − ζ² < 0` detecting rotation-dominated coherent eddies (`RiverEddy`, `HeadlandWake`, `Maelstrom`) from discrete current vorticity `ζ = ∂U_z/∂x − ∂U_x/∂z`.
 - **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+
+### Rankine 1858; Oseen 1912; Lamb 1932; Burgers 1948: legacy shader vortex profile
+Rankine, W. J. M. (1858). *A Manual of Applied Mechanics*. Richard Griffin and Co., London.
+
+Oseen, C. W. (1912). Über die Wirbelbewegung in einer reibenden Flüssigkeit. *Arkiv för Matematik, Astronomi och Fysik* 7(14), 1–13.
+
+Lamb, H. (1932). *Hydrodynamics*, 6th ed. Cambridge University Press, Cambridge.
+
+Burgers, J. M. (1948). A mathematical model illustrating the theory of turbulence. *Advances in Applied Mechanics* 1, 171–199. doi:10.1016/S0065-2156(08)70100-5
+- **Model:** legacy spiral flow and funnel terms used in the water shader.
+- **Used in:** `@render/shader/common/WaterWaves.slang`.
 
 ### Vatistas, Kozel and Mih 1991: smooth algebraic vortex core
 

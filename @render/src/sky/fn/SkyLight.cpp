@@ -207,7 +207,8 @@ SkyLightResult buildSkyUniforms(const derivean::Frame& frame, const CameraMatric
     const float moonPhase = std::pow(float(std::clamp(frame.celestial.moonIllumination, 0.0, 1.0)), 1.35f)
                           * (1.0f - float(frame.celestial.lunarEclipseUmbra) * 0.92f);
     const float moonElev = float(smooth(0.0, 0.25, moonDir.y));
-    const float moonBoost = moonPhase * moonElev * float(smooth(0.02, -0.08, sunY));
+    const float moonClear = 1.0f - float(cloudCover) * 0.80f;
+    const float moonBoost = moonPhase * moonElev * float(smooth(0.02, -0.08, sunY)) * moonClear;
     skyAmb += glm::vec3(0.028f, 0.038f, 0.060f) * moonBoost;
 
     // Ground bounce irradiance (~18% albedo bounce of sky + sun).

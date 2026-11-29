@@ -1,4 +1,5 @@
 // Cohesive 1:1 physically-based 3D volumetric cloud raymarcher (port of marchNode.ts, ~265 lines).
+// Cohesive 1:1 3D volumetric cloud raymarcher (64-step spherical shell march, 4-octave Wrenninge/Oz multi-scattering, Beer-Powder, cervanky, 401 lines).
 import Common;
 import Atmosphere;
 import CloudDensity;

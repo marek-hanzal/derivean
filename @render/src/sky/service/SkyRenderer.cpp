@@ -170,8 +170,9 @@ void SkyRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const
     SDL_BindGPUFragmentSamplers(pass, 0, tex, 2);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 
-    // 2. 9,096 BSC5 Stars (skipped in plain mode or very bright daylight sky)
-    if (starBuffer_ && starCount_ > 0 && sky.sunDiscAndPlain.w < 0.5f && sky.skyAntiAndBright.w < 0.35f) {
+    // 2. 9,096 BSC5 Stars + 7 Standish Planets (skipped in plain mode or bright sea-level daylight sky)
+    if (starBuffer_ && starCount_ > 0 && sky.sunDiscAndPlain.w < 0.5f &&
+        (sky.skyAntiAndBright.w * sky.skyZenithAndScale.w) < 0.35f) {
         SDL_BindGPUGraphicsPipeline(pass, starPipeline_);
         StarVertUniforms stv{};
         stv.viewProj = cam.viewProjRotOnly;
@@ -179,10 +180,21 @@ void SkyRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const
         stv.j2000X = sky.j2000X;
         stv.j2000Y = sky.j2000Y;
         stv.j2000Z = sky.j2000Z;
+        for (size_t p = 0; p < 7; ++p) {
+            const auto& pl = frame.celestial.planets[p];
+            const float len = float(std::sqrt(pl.dir[0] * pl.dir[0] + pl.dir[1] * pl.dir[1] + pl.dir[2] * pl.dir[2]));
+            if (len > 1e-4f) {
+                stv.planetDirMag[p] = glm::vec4(float(pl.dir[0]) / len, float(pl.dir[1]) / len, float(pl.dir[2]) / len, float(pl.magnitude));
+                stv.planetColor[p] = glm::vec4(bvToLinearRgb(float(pl.bv)), float(starCount_));
+            } else {
+                stv.planetDirMag[p] = glm::vec4(0.0f, -1.0f, 0.0f, 99.0f);
+                stv.planetColor[p] = glm::vec4(1.0f, 1.0f, 1.0f, float(starCount_));
+            }
+        }
         SDL_PushGPUVertexUniformData(cmd, 0, &stv, sizeof(stv));
         SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
         SDL_BindGPUVertexStorageBuffers(pass, 0, &starBuffer_, 1);
-        SDL_DrawGPUPrimitives(pass, starCount_ * 6u, 1, 0, 0);
+        SDL_DrawGPUPrimitives(pass, (starCount_ + 7u) * 6u, 1, 0, 0);
     }
 
     // 3. 3D Volumetric OVATION Prime Aurora (1:1 port of AuroraVault.ts: dipole L-shell curtains 92..340 km).

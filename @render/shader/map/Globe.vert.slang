@@ -2,12 +2,14 @@ import Common;
 
 struct VSOut {
     float4 pos : SV_Position;
-    float2 uv  : TEXCOORD0;
+    float2 ndc : TEXCOORD0;
 };
 
 [shader("vertex")]
 VSOut vsMain(uint vid : SV_VertexID) {
     VSOut o;
-    fullscreenTriangle(vid, o.pos, o.uv);
+    float2 uv;
+    fullscreenTriangle(vid, o.pos, uv);
+    o.ndc = o.pos.xy;
     return o;
 }

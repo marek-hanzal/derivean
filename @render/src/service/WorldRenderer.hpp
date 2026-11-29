@@ -3,6 +3,7 @@
 #include "atmosphere/service/AtmospherePass.hpp"
 #include "camera/type/Camera.hpp"
 #include "cubes/service/TerrainRenderer.hpp"
+#include "fx/service/OverlayRenderer.hpp"
 #include "game/type/Frame.hpp"
 #include "gpu/type/GpuContext.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -10,6 +11,8 @@
 #include "post/type/OcularState.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/service/SkyRenderer.hpp"
+#include "water/fn/WaveHeight.hpp"
+#include "water/service/WaterFlowGpu.hpp"
 
 #include <functional>
 
@@ -39,7 +42,7 @@ public:
     using UiDrawCallback = std::function<void(SDL_GPUCommandBuffer*, SDL_GPUTexture*, uint32_t, uint32_t)>;
 
     bool init(SDL_Window* window);
-    void setPlanet(const derivean::sim::SpherePlanet& planet);
+    void setPlanet(const derivean::sim::SphereWorld& world);
     void resetWorld();
     void destroy();
 
@@ -65,12 +68,15 @@ private:
     GpuContext gpu_;
     SkyRenderer sky_;
     TerrainRenderer terrain_;
+    OverlayRenderer overlay_;
     AtmospherePass atmosphere_;
     GlobeRenderer globe_;
     ComposePass compose_;
+    WaterFlowGpu waterFlow_;
 
     std::array<double, 3> renderOrigin_{0.0, 0.0, 0.0};
     OcularState ocular_{};
+    UnderwaterState underwater_{};
     RenderDiagnostics diag_{};
 };
 

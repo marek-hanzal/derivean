@@ -1,3 +1,4 @@
+// Cohesive voxel & far-cube terrain fragment shader (4-cascade PCF shadows, 2-cascade cloud shadows, 12-rung altitude snowline, wet shoreline swash, procedural grain, ~322 lines).
 import Common;
 import Atmosphere;
 import CubeFace;
@@ -5,10 +6,14 @@ import CubeFace;
 struct ShadowUniforms {
     float4x4 lightViewProj[4];
     float4 cascadeSplits;   // far range of cascades 0..3 (m)
-    float4 shadowParams;    // x = texelSize0, y = bias, z = active [0/1], w = snowCover [0..1]
+    float4 shadowParams;    // x = texelSize0, y = bias, z = active [0/1], w = fallback snowCover [0..1]
     float4 cloudPlace0;     // xy = near cloud shadow centreXZ, z = span m, w = plane Y
     float4 cloudPlace1;     // xy = far cloud shadow centreXZ, z = span m, w = plane Y
     float4 cloudBeyond;     // x = fallback cloud transmittance beyond far map
+    float4 snowPlace;       // xy = fract offset on snow grid, zw = wrapped floor cell (cx0, cz0)
+    float4 snowGrid;        // x = 1/cell, y = cells, z = active [0/1], w = seaLevel in render space
+    float4 shoreGrid;       // xy = flow originXZ in render space, z = 1/span (1/m), w = active [0/1]
+    float4 shoreWave;       // x = instantaneous seaWaterY in render space (m), y = Hs m, z = time s, w = windSpeed m/s
 };
 
 struct PaletteUniforms {
@@ -20,12 +25,14 @@ struct PaletteUniforms {
 [[vk::binding(2, 3)]] ConstantBuffer<ShadowUniforms> uShadow : register(b2, space3);
 [[vk::binding(3, 3)]] ConstantBuffer<PaletteUniforms> uPalette : register(b3, space3);
 
-[[vk::binding(0, 2)]] Sampler2D shadowMap0 : register(t0, space2) : register(s0, space2);
-[[vk::binding(1, 2)]] Sampler2D shadowMap1 : register(t1, space2) : register(s1, space2);
-[[vk::binding(2, 2)]] Sampler2D shadowMap2 : register(t2, space2) : register(s2, space2);
-[[vk::binding(3, 2)]] Sampler2D shadowMap3 : register(t3, space2) : register(s3, space2);
-[[vk::binding(4, 2)]] Sampler2D cloudShadow0 : register(t4, space2) : register(s4, space2);
-[[vk::binding(5, 2)]] Sampler2D cloudShadow1 : register(t5, space2) : register(s5, space2);
+[[vk::binding(0, 2)]] Sampler2D shadowMap0        : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D shadowMap1        : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler2D shadowMap2        : register(t2, space2) : register(s2, space2);
+[[vk::binding(3, 2)]] Sampler2D shadowMap3        : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler2D cloudShadow0      : register(t4, space2) : register(s4, space2);
+[[vk::binding(5, 2)]] Sampler2D cloudShadow1      : register(t5, space2) : register(s5, space2);
+[[vk::binding(6, 2)]] Sampler2DArray snowField    : register(t6, space2) : register(s6, space2);
+[[vk::binding(7, 2)]] Sampler2DArray waterFlowTex : register(t7, space2) : register(s7, space2);
 
 struct FSIn {
     float3 worldPos  : TEXCOORD0;
@@ -55,7 +62,7 @@ float sampleCascade(Sampler2D smap, float4 lightClip, float texelSize) {
 }
 
 float evalSunShadow(float3 worldPos, float3 normal, float range) {
-    if (uShadow.shadowParams.z < 0.5) return 1.0;
+    if (uShadow.shadowParams.z < 0.5 || uSky.sunDirAndEclipse.y <= 0.005) return 1.0;
     float3 p = worldPos + normal * clamp(0.04 + range * 0.0012, 0.04, 1.5);
     // Match curved shadow caster coordinates (DREV-045).
     float drop = horizonDropFrom(p.xz, uCube.eyeAndRadius.xz, uCube.eyeAndRadius.w);
@@ -83,7 +90,7 @@ float sampleCloudShadow4(Sampler2D cmap, float2 at) {
 // 1:1 port of @game/src/clouds/fn/cloudShadow.ts: projects ground point along sun rays onto near/far cloud shadow maps.
 float evalCloudShadow(float3 worldPos) {
     float3 sun = uSky.sunDirAndEclipse.xyz;
-    if (sun.y <= 0.0 || uShadow.cloudPlace1.z <= 0.0) return 1.0;
+    if (sun.y <= 0.005 || uShadow.cloudPlace1.z <= 0.0) return uShadow.cloudBeyond.x;
     float invY = max(sun.y, 0.12);
 
     float4 p0 = uShadow.cloudPlace0;
@@ -105,6 +112,66 @@ float evalCloudShadow(float3 worldPos) {
         }
     }
     return lerp(farMix, nearLit, nearHeld);
+}
+
+// 1:1 port of @game/src/snow/fn/snowMass.ts against SnowLadder (12 rungs) + per-cell snowLine.
+static const float kSnowHeights[12] = {
+    0.0, 400.0, 800.0, 1200.0, 1600.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0, 6500.0, 9000.0
+};
+
+float readSnowRung(float2 uv, int rung) {
+    float4 v = snowField.SampleLevel(float3(uv, float(rung >> 2)), 0.0);
+    int c = rung & 3;
+    return (c == 0) ? v.x : ((c == 1) ? v.y : ((c == 2) ? v.z : v.w));
+}
+
+float evalSnowCell(int cx, int cz, float cellsF, float above, int upper, float low, float high) {
+    int cellsI = max(int(cellsF), 1);
+    int wx = clamp(cx, 0, cellsI - 1);
+    int wz = clamp(cz, 0, cellsI - 1);
+    float2 uv = (float2(float(wx), float(wz)) + 0.5) / cellsF;
+    float line = snowField.SampleLevel(float3(uv, 3.0), 0.0).x;
+    bool bare = (above < line) || (line >= 9000.0);
+    if (bare && above < 9000.0) return 0.0;
+    float upperPack = readSnowRung(uv, upper);
+    if (bare) return upperPack;
+    if (line > low) {
+        return (high > line) ? (upperPack * (above - line) / max(high - line, 1e-3)) : upperPack;
+    }
+    return lerp(readSnowRung(uv, upper - 1), upperPack, (above - low) / max(high - low, 1e-3));
+}
+
+float evalSnowShare(float3 worldPos, float normalY) {
+    float slopeMask = smoothstep(0.4, 0.9, normalY);
+    if (uShadow.snowGrid.z < 0.5) {
+        return saturate(uShadow.shadowParams.w) * slopeMask;
+    }
+    float sea = uShadow.snowGrid.w;
+    if (worldPos.y < sea) return 0.0;
+    float above = clamp(worldPos.y - sea, 0.0, 9000.0);
+    int upper = 1;
+    [unroll]
+    for (int r = 1; r < 11; ++r) {
+        if (kSnowHeights[r] < above) upper++;
+    }
+    float low = kSnowHeights[upper - 1];
+    float high = kSnowHeights[upper];
+    float x = uShadow.snowPlace.x + worldPos.x * uShadow.snowGrid.x;
+    float z = uShadow.snowPlace.y + worldPos.z * uShadow.snowGrid.x;
+    float fx = floor(x);
+    float fz = floor(z);
+    int bx = int(fx) + int(uShadow.snowPlace.z);
+    int bz = int(fz) + int(uShadow.snowPlace.w);
+    float cellsF = uShadow.snowGrid.y;
+    float ax = x - fx;
+    float az = z - fz;
+    float m00 = evalSnowCell(bx,     bz,     cellsF, above, upper, low, high);
+    float m10 = evalSnowCell(bx + 1, bz,     cellsF, above, upper, low, high);
+    float m01 = evalSnowCell(bx,     bz + 1, cellsF, above, upper, low, high);
+    float m11 = evalSnowCell(bx + 1, bz + 1, cellsF, above, upper, low, high);
+    float mass = lerp(lerp(m00, m10, ax), lerp(m01, m11, ax), az);
+    // CoverMass = 20 kg/m^2 hides bare ground completely (matching @game/src/snow/constant/cover.ts).
+    return saturate(mass / 20.0) * slopeMask;
 }
 
 // Broad multi-octave world-anchored terrain variation matching groundTone.ts.
@@ -172,8 +239,8 @@ float4 fsMain(FSIn i) : SV_Target0 {
 
     float3 bare = evalGroundTone(pal.rgb, (cube + 0.5) * edgeVec + (uCube.grainAnchor.xyz - nearAnchor), loose) * tone;
 
-    // Optional local snow dusting on upward faces when snowpack is present.
-    float snowShare = clamp(uShadow.shadowParams.w, 0.0, 1.0) * smoothstep(0.4, 0.9, normal.y);
+    // Per-cell altitude-gated alpine snowpack (1:1 with SnowLadder + snowLine).
+    float snowShare = evalSnowShare(i.worldPos, normal.y);
     float3 snowCol = float3(0.84, 0.88, 0.93) * (tone * 0.25 + 0.75);
     float3 ground = lerp(bare, snowCol, snowShare);
     float3 albedo = lerp(ground, float3(0.6), uSky.sunDiscAndPlain.w);
@@ -194,10 +261,62 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float3 light = evalFaceLight(uSky, normal, open, lit)
                  + evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w);
 
+    // Physical wet-sand & wet-rock coastal swash zone (Twomey et al. 1986 porosity darkening + Stockdon et al. 2006 run-up):
+    // Early-outs in 1 comparison for inland/high-altitude terrain so 99% of mountain pixels pay 0 extra cost.
+    float3 wetSpec = float3(0.0);
+    if (uShadow.shoreGrid.w > 0.5 && uSky.sunDiscAndPlain.w < 0.5) {
+        float hAboveSea = i.worldPos.y - uShadow.shoreWave.x;
+        if (hAboveSea > -3.5 && hAboveSea < 4.5) {
+            float2 suv = (i.worldPos.xz - uShadow.shoreGrid.xy) * uShadow.shoreGrid.z;
+            float sEdge = min(min(suv.x, 1.0 - suv.x), min(suv.y, 1.0 - suv.y));
+            if (sEdge > 0.0) {
+                // Sample coastal slope & bathymetry from layer 0 of the 64x64x2 waterFlowTex (nearestClamp manual bilinear).
+                float2 gc = clamp(suv * 64.0 - 0.5, float2(0.0), float2(62.999));
+                float2 i0 = floor(gc);
+                float2 f = gc - i0;
+                float4 s00 = waterFlowTex.SampleLevel(float3((i0 + 0.5) / 64.0, 0.0), 0.0);
+                float4 s10 = waterFlowTex.SampleLevel(float3((min(i0 + float2(1.0, 0.0), float2(63.0)) + 0.5) / 64.0, 0.0), 0.0);
+                float4 s01 = waterFlowTex.SampleLevel(float3((min(i0 + float2(0.0, 1.0), float2(63.0)) + 0.5) / 64.0, 0.0), 0.0);
+                float4 s11 = waterFlowTex.SampleLevel(float3((min(i0 + float2(1.0, 1.0), float2(63.0)) + 0.5) / 64.0, 0.0), 0.0);
+                float4 sInfo = lerp(lerp(s00, s10, f.x), lerp(s01, s11, f.x), f.y);
+                float slopeMag = length(sInfo.yz);
+                float nearCoast = smoothstep(-2.8, 0.25, sInfo.x) * smoothstep(0.0, 0.06, sEdge);
+                float Hs = max(uShadow.shoreWave.y, 0.12);
+                // Stockdon et al. (2006) 2% wave run-up + capillary fringe, gently modulated by receding swash oscillation.
+                float runup = clamp(0.32 + Hs * (0.48 + 0.42 * min(slopeMag, 0.65)), 0.38, 2.35);
+                float2 swashXZ = i.worldPos.xz + uCube.grainAnchor.xz;
+                float swashPulse = 0.14 * saturate(Hs * 0.85) * sin(uShadow.shoreWave.z * 0.85 + dot(swashXZ, float2(0.11, 0.07)));
+                float dampBand = runup + 0.35 + swashPulse;
+                float glossBand = runup * 0.62 + swashPulse;
+                // Smooth lower fade across [-3.5, -1.2] m eliminates any hard seabed brightness contour in clear tropical water.
+                float lowerFade = smoothstep(-3.5, -1.2, hAboveSea);
+                float wetDamp = (1.0 - smoothstep(-0.10, dampBand, hAboveSea)) * lowerFade * nearCoast * (1.0 - snowShare);
+                float wetGloss = (1.0 - smoothstep(-0.08, max(0.18, glossBand), hAboveSea))
+                               * smoothstep(-0.25, 0.02, hAboveSea) * smoothstep(0.10, 0.45, normal.y)
+                               * nearCoast * (1.0 - snowShare);
+                // Twomey (1986) internal total-reflection darkening: stronger in porous granular sand/soil than dense rock.
+                float darkFactor = lerp(0.66, 0.48, loose);
+                albedo *= lerp(1.0, darkFactor, wetDamp);
+                // Wet water-film Schlick Fresnel sky + Sun specular sheen on freshly wave-washed beaches & rocks.
+                if (wetGloss > 0.01 && range < 260.0) {
+                    float3 toEyeW = -fromEye / max(range, 1e-4);
+                    float ndv = saturate(dot(normal, toEyeW));
+                    float fresnelW = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+                    float3 reflDir = reflect(-toEyeW, normal);
+                    float3 skyRefl = evalSkyRadiance(uSky, normalize(float3(reflDir.x, max(reflDir.y, 0.02), reflDir.z)));
+                    float sunSpec = pow(max(dot(reflDir, uSky.sunDirAndEclipse.xyz), 0.0), lerp(56.0, 32.0, loose)) * lit;
+                    float distFadeW = 1.0 - smoothstep(110.0, 260.0, range);
+                    wetSpec = (skyRefl * fresnelW * 0.72 + uSky.sunLightAndExp.rgb * (sunSpec * (0.18 + 0.82 * fresnelW) * 0.48))
+                            * wetGloss * distFadeW * open;
+                }
+            }
+        }
+    }
+
     bool isMagma = (uCube.grainAnchor.w >= 0.0) && (matId == uint(uCube.grainAnchor.w));
     float heat = clamp(own * 0.75 + 0.25, 0.25, 1.0);
     float3 magmaGlow = lerp(float3(1.15, 0.16, 0.02), float3(3.2, 1.05, 0.16), heat);
-    float3 radiance = isMagma ? magmaGlow : (albedo * light * INV_PI);
+    float3 radiance = isMagma ? magmaGlow : (albedo * light * INV_PI + wetSpec);
 
     return float4(airFade(uSky, radiance, fromEye / max(range, 1e-4), range), 1.0);
 }

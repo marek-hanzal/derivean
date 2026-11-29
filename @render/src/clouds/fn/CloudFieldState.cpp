@@ -1,4 +1,4 @@
-// Cohesive 6-layer WMO cloud weather encoder, smooth snapshot blender & wind-drift state (~245 lines).
+// Cohesive 6-layer WMO cloud weather + 12-rung altitude snowline encoder, smooth snapshot blender & wind-drift state (341 lines).
 #include "clouds/fn/CloudFieldState.hpp"
 #include "gpu/type/GpuContext.hpp"
 
@@ -12,6 +12,8 @@ namespace {
 constexpr int kBands = 3;
 constexpr int kBandLayers = 2;
 constexpr int kTotalLayers = kBands * kBandLayers;
+constexpr int kSnowLayers = 4; // 3 layers x 4 = 12 SnowLadder rungs + layer 3.x = snowLine
+constexpr int kSnowRungs = 12;
 constexpr int kReach = 8;
 constexpr double kBlendUploadMs = 33.0;
 constexpr double kLongestGust = 600.0;
@@ -92,17 +94,20 @@ void encodeCloudLayers(const derivean::sim::CloudField& cf, std::vector<float>& 
 
 bool CloudFieldState::init(SDL_GPUDevice* device) {
     const std::array<float, 4 * kTotalLayers> zeros{};
-    return uploadBands(device, zeros.data(), 1);
+    const std::array<float, 4 * kSnowLayers> snowZeros{};
+    return uploadBands(device, zeros.data(), 1) && uploadSnow(device, snowZeros.data(), 1);
 }
 
 void CloudFieldState::reset() {
     hasField_ = false;
+    hasSnow_ = false;
     hasCalendar_ = false;
     movedSec_ = 0.0;
     drifts_ = {};
     headings_ = {0.0, 0.0, 0.0};
     share_ = 1.0f;
     dirtyUpload_ = false;
+    dirtySnowUpload_ = false;
 }
 
 void CloudFieldState::destroy(SDL_GPUDevice* device) {
@@ -110,7 +115,12 @@ void CloudFieldState::destroy(SDL_GPUDevice* device) {
         SDL_ReleaseGPUTexture(device, bandsTex_);
         bandsTex_ = nullptr;
     }
+    if (device && snowTex_) {
+        SDL_ReleaseGPUTexture(device, snowTex_);
+        snowTex_ = nullptr;
+    }
     texSize_ = 0;
+    snowTexSize_ = 0;
     reset();
 }
 
@@ -123,6 +133,69 @@ bool CloudFieldState::uploadBands(SDL_GPUDevice* device, const float* rgba32f, i
         return bandsTex_ != nullptr;
     }
     return updateTexture2dArrayRgba32f(device, bandsTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kTotalLayers));
+}
+
+bool CloudFieldState::uploadSnow(SDL_GPUDevice* device, const float* rgba32f, int size) {
+    if (!device || !rgba32f || size <= 0) return false;
+    if (!snowTex_ || snowTexSize_ != size) {
+        if (snowTex_) SDL_ReleaseGPUTexture(device, snowTex_);
+        snowTex_ = createTexture2dArrayRgba32f(device, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kSnowLayers));
+        snowTexSize_ = snowTex_ ? size : 0;
+        return snowTex_ != nullptr;
+    }
+    return updateTexture2dArrayRgba32f(device, snowTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kSnowLayers));
+}
+
+void CloudFieldState::fillSnowUniforms(const std::array<double, 3>& renderOrigin, double seaLevel,
+                                       glm::vec4& outPlace, glm::vec4& outGrid) const noexcept {
+    if (!hasSnow_ || size_ <= 0 || cell_ <= 0.0) {
+        outPlace = glm::vec4(0.0f);
+        outGrid = glm::vec4(0.0f);
+        return;
+    }
+    const double gx = (renderOrigin[0] - origin_[0]) / cell_ - 0.5;
+    const double gz = (renderOrigin[2] - origin_[1]) / cell_ - 0.5;
+    const int fx = int(std::floor(gx));
+    const int fz = int(std::floor(gz));
+    outPlace = glm::vec4(float(gx - double(fx)), float(gz - double(fz)), float(fx), float(fz));
+    outGrid = glm::vec4(float(1.0 / cell_), float(size_), 1.0f, float(seaLevel - renderOrigin[1]));
+}
+
+float CloudFieldState::slantTransmittance(const std::array<double, 3>& worldEye,
+                                          const glm::vec3& dir, float fallbackCover) const noexcept {
+    if (dir.y <= -0.02f) return 0.0f;
+    const float slant = std::min(1.0f / std::max(dir.y, 0.12f), 5.0f);
+    if (!hasField_ || size_ <= 0 || cell_ <= 0.0 || shownLayers_.empty()) {
+        const float cov = std::clamp(fallbackCover, 0.0f, 1.0f);
+        return std::clamp(1.0f - cov * (1.0f - std::exp(-1.4f * slant)), 0.0f, 1.0f);
+    }
+    const size_t cells = size_t(size_) * size_t(size_);
+    float trans = 1.0f;
+    for (int b = 0; b < kBands; ++b) {
+        const size_t shapeOff = size_t(b * kBandLayers) * cells * 4u;
+        if (shapeOff + cells * 4u > shownLayers_.size()) continue;
+        // Sample band altitude at observer first, then project along `dir` to the cloud deck midpoint.
+        const int cx0 = std::clamp(int(std::floor((worldEye[0] - origin_[0]) / cell_)), 0, size_ - 1);
+        const int cz0 = std::clamp(int(std::floor((worldEye[2] - origin_[1]) / cell_)), 0, size_ - 1);
+        const size_t idx0 = size_t(cz0) * size_t(size_) + size_t(cx0);
+        const float baseY = shownLayers_[shapeOff + idx0 * 4u + 1u];
+        const float topY = shownLayers_[shapeOff + idx0 * 4u + 2u];
+        if (double(topY) <= worldEye[1]) continue; // observer is flying above this cloud band
+        const double midY = 0.5 * (std::max(double(baseY), worldEye[1]) + double(topY));
+        const double distH = std::max(0.0, midY - worldEye[1]) * double(slant);
+        const double px = worldEye[0] + double(dir.x) * distH;
+        const double pz = worldEye[2] + double(dir.z) * distH;
+        const int cx = std::clamp(int(std::floor((px - origin_[0]) / cell_)), 0, size_ - 1);
+        const int cz = std::clamp(int(std::floor((pz - origin_[1]) / cell_)), 0, size_ - 1);
+        const size_t idx = size_t(cz) * size_t(size_) + size_t(cx);
+        const float cov = std::clamp(shownLayers_[shapeOff + idx * 4u + 0u], 0.0f, 1.0f);
+        const float tau = std::max(shownLayers_[shapeOff + idx * 4u + 3u], 0.0f);
+        if (cov > 0.005f) {
+            const float effTau = std::max(tau, cov * 1.2f) * slant * 0.85f;
+            trans *= (1.0f - cov * (1.0f - std::exp(-effTau)));
+        }
+    }
+    return std::clamp(trans, 0.0f, 1.0f);
 }
 
 void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
@@ -182,6 +255,25 @@ void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
         latestDepth_[i] = float(depth);
     }
 
+    // Encode 12-rung altitude snowLadder + snowLine per weather cell into 4 RGBA32F array layers.
+    if (cf.snowLine.size() >= cells && cf.snowLadder.size() >= cells * size_t(kSnowRungs)) {
+        snowLayers_.assign(cells * 4u * size_t(kSnowLayers), 0.0f);
+        for (size_t i = 0; i < cells; ++i) {
+            const float* rungs = cf.snowLadder.data() + i * size_t(kSnowRungs);
+            for (int l = 0; l < 3; ++l) {
+                const size_t off = size_t(l) * cells * 4u + i * 4u;
+                snowLayers_[off + 0] = rungs[l * 4 + 0];
+                snowLayers_[off + 1] = rungs[l * 4 + 1];
+                snowLayers_[off + 2] = rungs[l * 4 + 2];
+                snowLayers_[off + 3] = rungs[l * 4 + 3];
+            }
+            const size_t l3 = 3u * cells * 4u + i * 4u;
+            snowLayers_[l3 + 0] = cf.snowLine[i];
+        }
+        hasSnow_ = true;
+        dirtySnowUpload_ = true;
+    }
+
     hasField_ = true;
     dirtyUpload_ = true;
 }
@@ -190,6 +282,11 @@ bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>&
                              const std::array<double, 3>& worldEye, double nowMs,
                              CloudSkyGpu& outSky, CloudOverhead& outOverhead) {
     if (!hasField_ || size_ <= 0) return false;
+
+    if (dirtySnowUpload_ && !snowLayers_.empty()) {
+        uploadSnow(device, snowLayers_.data(), size_);
+        dirtySnowUpload_ = false;
+    }
 
     if (share_ < 1.0f && (nowMs - lastUploadMs_ >= kBlendUploadMs || dirtyUpload_)) {
         share_ = float(std::clamp((nowMs - arrivedMs_) / std::max(blendDurationMs_, 1.0), 0.0, 1.0));

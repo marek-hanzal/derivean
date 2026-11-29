@@ -1,0 +1,411 @@
+// Cohesive 1:1 3D orbital globe surface fragment shader (409 lines): all 7 analytical lenses (Natural, Sub-Sea/Elev,
+// Slope/Mtns, Holes/Ridges TPI, Climate Belts, Crust/Plates, Weather/Radar + 11-tap LIC wind streaks & Doppler),
+// exact 2-half stacked GlobalWeatherMap decoding, 3-tier contours, graticule, tectonic plates & OVATION aurora.
+import Common;
+
+struct GlobeUniforms {
+    float4x4 viewProj;
+    float4 eye;
+    float4 sun;
+    float4 right;
+    float4 up;
+    float4 forward;
+    float4 j2000X;
+    float4 j2000Y;
+    float4 j2000Z;
+    float4 auroraDipole;
+    float4 auroraParams;
+    float4 inspectParams;
+    float4 playerEcef;
+};
+
+[[vk::binding(0, 3)]] ConstantBuffer<GlobeUniforms> u : register(b0, space3);
+[[vk::binding(0, 2)]] Sampler2D weatherTex : register(t0, space2) : register(s0, space2);
+
+struct FSIn {
+    float3 worldPos : TEXCOORD0;
+    float3 unitDir  : TEXCOORD1;
+    float3 smoothN  : TEXCOORD2;
+    float4 colCrust : TEXCOORD3;
+    float4 diag     : TEXCOORD4;
+    float4 plateEO  : TEXCOORD5; // x = plateDist, y = plateKind, z = elev, w = ocean
+};
+
+float3 srgbToLin(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
+
+float contourLine(float value, float stepSize, float widthPx) {
+    float fw = max(fwidth(value), stepSize * 0.004);
+    float dist = abs(frac(value / stepSize + 0.5) - 0.5) * stepSize;
+    return 1.0 - smoothstep(0.0, fw * widthPx, dist);
+}
+
+float pcg3(int3 v) {
+    uint x = asuint(v.x) * 1664525u + 1013904223u;
+    uint y = asuint(v.y) * 1664525u + 1013904223u;
+    uint z = asuint(v.z) * 1664525u + 1013904223u;
+    x += y * z; y += z * x; z += x * y;
+    x ^= x >> 16u; y ^= y >> 16u; z ^= z >> 16u;
+    x += y * z;
+    return float(x & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+float noise3(float3 p) {
+    int3 i = int3(floor(p));
+    float3 f = frac(p);
+    float3 s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float n00 = lerp(pcg3(i + int3(0, 0, 0)), pcg3(i + int3(1, 0, 0)), s.x);
+    float n10 = lerp(pcg3(i + int3(0, 1, 0)), pcg3(i + int3(1, 1, 0)), s.x);
+    float n01 = lerp(pcg3(i + int3(0, 0, 1)), pcg3(i + int3(1, 0, 1)), s.x);
+    float n11 = lerp(pcg3(i + int3(0, 1, 1)), pcg3(i + int3(1, 1, 1)), s.x);
+    return lerp(lerp(n00, n10, s.y), lerp(n01, n11, s.y), s.z);
+}
+
+float3 rotOctave(float3 p) {
+    return float3(
+        0.856 * p.x - 0.480 * p.y - 0.192 * p.z,
+        0.192 * p.x + 0.640 * p.y - 0.744 * p.z,
+        0.480 * p.x + 0.600 * p.y + 0.640 * p.z);
+}
+
+[shader("fragment")]
+float4 fsMain(FSIn input) : SV_Target0 {
+    bool isHadean = u.up.w > 0.5;
+    int lens = int(round(u.inspectParams.x));
+    bool showGrid = u.inspectParams.y > 0.5;
+    bool flatLit = u.inspectParams.z > 0.5;
+    bool hasWeather = u.inspectParams.w > 0.5;
+
+    float elev = input.plateEO.z;
+    float ocean = input.plateEO.w;
+    float crust = input.colCrust.w;
+    float3 inColor = input.colCrust.rgb;
+
+    float aboveSea = elev - u.sun.w;
+    float oceanMask = isHadean ? 0.0 : smoothstep(0.15, 0.85, ocean);
+    float isWater = isHadean ? 0.0 : (oceanMask * (1.0 - smoothstep(-35.0, 25.0, aboveSea)));
+    float isDrySub0 = isHadean ? 0.0 : ((1.0 - oceanMask) * smoothstep(2.0, -35.0, aboveSea));
+    float slopeDeg = degrees(atan(max(input.diag.x, 0.0)));
+    float tpi = input.diag.y;
+    float tempC = input.diag.z;
+    float precip = input.diag.w;
+
+    float fwTemp = max(fwidth(tempC) * 1.5, 0.45);
+    float fwSlope = max(fwidth(slopeDeg) * 1.35, 0.9);
+    float fwCrust = max(fwidth(crust) * 1.5, 900.0);
+
+    float3 sphereN = normalize(input.unitDir);
+    float3 surfN = normalize(input.smoothN);
+    float3 normal = normalize(lerp(sphereN, surfN, lerp(0.92, (lens > 0) ? 0.42 : 0.04, isWater)));
+
+    // Exact 2-half stacked GlobalWeatherMap decoding (top half: cloud/precip/pres/rh, bottom half: u/v/T/vort).
+    float wLon = atan2(sphereN.y, sphereN.x);
+    float wLat = asin(clamp(sphereN.z, -1.0, 1.0));
+    float absLatDeg = abs(degrees(wLat));
+    float fwLat = max(fwidth(absLatDeg) * 1.4, 0.14);
+    float wU = frac((wLon + PI) / TWO_PI);
+    float wV = clamp((PI * 0.5 - wLat) / PI, 0.008, 0.992);
+    float4 wTop = hasWeather ? weatherTex.SampleLevel(float2(wU, wV * 0.5), 0.0) : float4(0.0, 0.0, 0.7, 0.4);
+    float4 wBot = hasWeather ? weatherTex.SampleLevel(float2(wU, 0.5 + wV * 0.5), 0.0) : float4(0.5, 0.5, 0.6, 0.5);
+    float presHpa = 930.0 + wTop.b * 120.0;
+    float isobarLine = contourLine(presHpa, 4.0, 1.05);
+
+    float3 toEye = normalize(u.eye.xyz - input.worldPos);
+    float sunSphere = dot(sphereN, u.sun.xyz);
+    float sunSlope = max(dot(normal, u.sun.xyz), 0.0);
+    float3 keyDir = normalize(-u.forward.xyz * 0.72 + u.up.xyz * 0.52 - u.right.xyz * 0.45);
+    float reliefHill = max(dot(normal, keyDir), 0.0);
+
+    float dayMask = flatLit ? 1.0 : smoothstep(-0.16, 0.18, sunSphere);
+    float twilightBelt = flatLit ? 0.0 : exp(-pow((sunSphere + 0.01) / 0.095, 2.0));
+    float diagAmbient = (lens > 0) ? 0.16 : 0.0;
+    float dayLight = flatLit
+        ? (0.72 + 0.34 * reliefHill)
+        : ((0.16 + diagAmbient * 0.4 + 0.92 * lerp(sunSlope, reliefHill, 0.30)) * dayMask);
+    float nightLight = flatLit ? 0.0 : ((0.014 + diagAmbient + 0.010 * reliefHill) * (1.0 - dayMask));
+    float3 sunTint = (flatLit || lens > 0) ? float3(1.0) : lerp(float3(0.32, 0.48, 0.92), float3(1.0, 0.97, 0.90), dayMask);
+    float3 twilightGlow = (lens > 0) ? float3(0.0) : (float3(0.75, 0.16, 0.03) * twilightBelt * 0.18 * (isHadean ? 0.4 : 1.0));
+
+    float depth = max(0.0, -aboveSea);
+    float shelf = exp(-depth / 340.0);
+    float ridge = exp(-depth / 2200.0);
+    float trench = smoothstep(3800.0, 6200.0, depth);
+    float3 waterColor = lerp(float3(0.0025, 0.016, 0.062), float3(0.010, 0.072, 0.185), ridge);
+    waterColor = lerp(waterColor, float3(0.022, 0.165, 0.265), shelf * 0.80);
+    waterColor = lerp(waterColor, float3(0.0005, 0.003, 0.016), trench * 0.85);
+
+    float subContinent = smoothstep(5000.0, 18000.0, crust) * isWater * (isHadean ? 0.0 : 1.0);
+    float marginDist = abs(crust - 10000.0);
+    float marginLine = (1.0 - smoothstep(0.0, fwCrust, marginDist)) * isWater * (isHadean ? 0.0 : 1.0);
+    waterColor = lerp(waterColor, float3(0.032, 0.105, 0.118), subContinent * 0.38);
+    waterColor = lerp(waterColor, float3(0.24, 0.48, 0.52), marginLine * 0.32);
+
+    float microTex = noise3(sphereN * 64.0) * 0.65 + noise3(rotOctave(sphereN) * 176.0) * 0.35 - 0.5;
+    float rockMix = isHadean ? 0.0 : (smoothstep(1850.0, 3200.0, aboveSea) * 0.36);
+    float3 colLin = pow(max(inColor, float3(0.0)), float3(2.05));
+    float3 landBase = lerp(colLin, float3(0.20, 0.17, 0.14), rockMix * (1.0 - smoothstep(0.75, 0.90, inColor.b)));
+    float3 landColor = landBase * (1.0 + microTex * 0.16 * (isHadean ? 0.3 : 1.0));
+    float3 baseAlbedo = lerp(landColor, waterColor, isWater);
+    float3 diagEmissive = float3(0.0);
+
+    // Subtle specular glint on oceans in Natural lens.
+    if (lens == 0 && !isHadean && !flatLit && isWater > 0.1) {
+        float3 H = normalize(toEye + u.sun.xyz);
+        float spec = pow(max(dot(normal, H), 0.0), 64.0) * 0.24 * isWater * dayMask;
+        diagEmissive += float3(0.95, 0.92, 0.84) * spec;
+    }
+
+    if (lens == 1) {
+        float3 seaCol0 = srgbToLin(float3(0.294, 0.082, 0.471));
+        float3 seaCol1 = srgbToLin(float3(0.106, 0.212, 0.533));
+        float3 seaCol2 = srgbToLin(float3(0.141, 0.659, 0.769));
+        float3 basinMag = srgbToLin(float3(0.875, 0.220, 0.659));
+        float3 trenchVio = srgbToLin(float3(0.565, 0.220, 1.000));
+        float3 seaHypso = lerp(seaCol2, seaCol1, smoothstep(0.0, 2600.0, depth));
+        seaHypso = lerp(seaHypso, seaCol0, smoothstep(2600.0, 5600.0, depth));
+        float subBasinW = smoothstep(7500.0, 16500.0, crust) * smoothstep(5.0, 75.0, depth);
+        float subCanyonW = smoothstep(-35.0, -240.0, tpi) * smoothstep(25.0, 200.0, depth);
+        seaHypso = lerp(seaHypso, basinMag, clamp(subBasinW * 0.82 + subCanyonW * 0.45, 0.0, 0.95));
+        seaHypso = lerp(seaHypso, trenchVio, smoothstep(4200.0, 6200.0, depth) * 0.75);
+
+        float landH = max(0.0, isHadean ? (elev + 4000.0) : aboveSea);
+        float3 landHypso = lerp(srgbToLin(float3(0.239, 0.549, 0.275)), srgbToLin(float3(0.478, 0.651, 0.267)), smoothstep(0.0, 650.0, landH));
+        landHypso = lerp(landHypso, srgbToLin(float3(0.847, 0.608, 0.220)), smoothstep(650.0, 2100.0, landH));
+        landHypso = lerp(landHypso, srgbToLin(float3(0.780, 0.345, 0.196)), smoothstep(2100.0, 4200.0, landH));
+        landHypso = lerp(landHypso, srgbToLin(float3(0.957, 0.945, 0.918)), smoothstep(4200.0, 6200.0, landH));
+        float3 drySubCol = srgbToLin(float3(1.000, 0.302, 0.141));
+        baseAlbedo = lerp(lerp(landHypso, drySubCol, isDrySub0 * 0.90), seaHypso, isWater);
+
+        float zeroRing = isHadean ? 0.0 : (exp(-abs(aboveSea) / 26.0) * smoothstep(0.05, 0.45, oceanMask));
+        diagEmissive += float3(0.20, 0.92, 0.96) * zeroRing * 0.42 * (0.45 + 0.55 * dayMask);
+        diagEmissive += float3(1.00, 0.34, 0.12) * isDrySub0 * 0.28 * (0.45 + 0.55 * dayMask);
+    } else if (lens == 2) {
+        float3 col = lerp(srgbToLin(float3(0.106, 0.141, 0.204)), srgbToLin(float3(0.141, 0.471, 0.447)), smoothstep(0.0, 10.0, slopeDeg));
+        col = lerp(col, srgbToLin(float3(0.878, 0.647, 0.157)), smoothstep(10.0, 21.0, slopeDeg));
+        col = lerp(col, srgbToLin(float3(0.910, 0.196, 0.196)), smoothstep(21.0, 34.0, slopeDeg));
+        col = lerp(col, srgbToLin(float3(1.000, 0.329, 0.784)), smoothstep(34.0, 52.0, slopeDeg));
+        col = lerp(col, col * float3(0.32, 0.46, 0.65), isWater * (1.0 - smoothstep(6.0, 18.0, slopeDeg)));
+        baseAlbedo = col;
+        float mtnLine = 1.0 - smoothstep(0.0, fwSlope, abs(slopeDeg - 18.0));
+        float cliffLine = 1.0 - smoothstep(0.0, fwSlope, abs(slopeDeg - 35.0));
+        diagEmissive += (float3(0.95, 0.72, 0.18) * mtnLine * 0.18 + float3(1.0, 0.35, 0.85) * cliffLine * 0.30) * (0.4 + 0.6 * dayMask);
+    } else if (lens == 3) {
+        float3 holeDeep = srgbToLin(float3(0.608, 0.173, 1.000));
+        float3 holeMid = srgbToLin(float3(0.094, 0.722, 1.000));
+        float3 drySub0 = srgbToLin(float3(1.000, 0.260, 0.120));
+        float3 sub0Wet = srgbToLin(float3(0.860, 0.180, 0.580));
+        float3 ridgeMid = srgbToLin(float3(0.941, 0.612, 0.141));
+        float3 peakHigh = srgbToLin(float3(1.000, 0.949, 0.690));
+        float3 tpiLand = lerp(srgbToLin(float3(0.245, 0.255, 0.205)), landColor * 0.62, 0.45);
+        float3 tpiSea = lerp(srgbToLin(float3(0.048, 0.088, 0.155)), srgbToLin(float3(0.082, 0.148, 0.220)), shelf * 0.65);
+        float3 col = lerp(tpiLand, tpiSea, isWater);
+        float negT = saturate(-tpi / 460.0);
+        float posT = saturate(tpi / 460.0);
+        float relGain = lerp(1.0, 0.48, isWater * smoothstep(200.0, 2000.0, depth));
+        col = lerp(col, holeMid, smoothstep(0.05, 0.40, negT) * relGain);
+        col = lerp(col, holeDeep, smoothstep(0.40, 0.92, negT) * relGain);
+        col = lerp(col, ridgeMid, smoothstep(0.06, 0.46, posT) * relGain);
+        col = lerp(col, peakHigh, smoothstep(0.46, 0.95, posT) * relGain);
+        float wetShelfCut = isWater * smoothstep(-40.0, -240.0, tpi) * smoothstep(2.0, 120.0, depth) * (1.0 - smoothstep(1200.0, 2800.0, depth));
+        col = lerp(col, sub0Wet, wetShelfCut * 0.62);
+        col = lerp(col, drySub0, isDrySub0 * 0.90);
+        baseAlbedo = col;
+        float coastLine = isHadean ? 0.0 : (exp(-abs(aboveSea) / 26.0) * smoothstep(0.05, 0.45, oceanMask));
+        diagEmissive += float3(0.84, 0.94, 0.88) * coastLine * 0.44 * (0.45 + 0.55 * dayMask);
+        diagEmissive += float3(0.24, 0.64, 1.00) * smoothstep(0.42, 0.92, negT) * (1.0 - isWater * 0.72) * 0.26 * (0.4 + 0.6 * dayMask);
+        diagEmissive += float3(1.00, 0.30, 0.12) * isDrySub0 * 0.42 * (0.45 + 0.55 * dayMask);
+    } else if (lens == 4) {
+        float3 afCol = srgbToLin(float3(0.039, 0.431, 0.220));
+        float3 awCol = srgbToLin(float3(0.235, 0.706, 0.294));
+        float3 bwHot = srgbToLin(float3(0.878, 0.353, 0.169));
+        float3 bwCld = srgbToLin(float3(0.831, 0.635, 0.416));
+        float3 bsCol = srgbToLin(float3(0.910, 0.722, 0.294));
+        float3 csCol = srgbToLin(float3(0.761, 0.839, 0.251));
+        float3 cfCol = srgbToLin(float3(0.353, 0.722, 0.329));
+        float3 dfCol = srgbToLin(float3(0.102, 0.533, 0.588));
+        float3 etCol = srgbToLin(float3(0.541, 0.620, 0.769));
+        float3 efCol = srgbToLin(float3(0.863, 0.933, 1.000));
+        float3 tropCol = lerp(awCol, afCol, smoothstep(1.35, 1.85, precip));
+        float subMask = smoothstep(11.5, 13.5, tempC) * (1.0 - smoothstep(17.0, 19.0, tempC)) * (1.0 - smoothstep(0.80, 1.15, precip));
+        float3 humid = lerp(efCol, etCol, smoothstep(-9.5, -6.5, tempC));
+        humid = lerp(humid, dfCol, smoothstep(-2.0, 0.5, tempC));
+        humid = lerp(humid, cfCol, smoothstep(5.0, 7.2, tempC));
+        humid = lerp(humid, csCol, subMask);
+        humid = lerp(humid, tropCol, smoothstep(17.0, 19.2, tempC));
+        float aridThr = max(0.14, 0.22 + tempC * 0.016);
+        float nonPolar = smoothstep(-2.5, 0.5, tempC);
+        float3 bwCol = lerp(bwCld, bwHot, smoothstep(13.0, 18.0, tempC));
+        float steppeW = (1.0 - smoothstep(aridThr * 0.82, aridThr * 1.12, precip)) * nonPolar;
+        float desertW = (1.0 - smoothstep(aridThr * 0.42, aridThr * 0.62, precip)) * nonPolar;
+        float3 landBelt = lerp(lerp(humid, bsCol, steppeW), bwCol, desertW);
+        float3 seaBelt = lerp(lerp(srgbToLin(float3(0.10, 0.17, 0.30)), srgbToLin(float3(0.06, 0.20, 0.34)), smoothstep(0.0, 10.0, tempC)),
+                              srgbToLin(float3(0.08, 0.30, 0.40)), smoothstep(14.0, 23.0, tempC));
+        baseAlbedo = lerp(landBelt, seaBelt, isWater);
+        float tropicLine = 1.0 - smoothstep(0.0, fwLat, abs(absLatDeg - 23.44));
+        float polarLine = 1.0 - smoothstep(0.0, fwLat, abs(absLatDeg - 66.56));
+        float freezeLine = 1.0 - smoothstep(0.0, fwTemp, abs(tempC));
+        diagEmissive += float3(0.95, 0.98, 1.0) * freezeLine * 0.62 * (0.45 + 0.55 * dayMask);
+        diagEmissive += float3(1.0, 0.84, 0.35) * tropicLine * 0.30 * (0.45 + 0.55 * dayMask);
+        diagEmissive += float3(0.62, 0.88, 1.0) * polarLine * 0.32 * (0.45 + 0.55 * dayMask);
+    } else if (lens == 5) {
+        float crustKm = crust * 0.001;
+        float3 col = lerp(srgbToLin(float3(0.051, 0.110, 0.220)), srgbToLin(float3(0.133, 0.596, 0.659)), smoothstep(0.0, 9.0, crustKm));
+        col = lerp(col, srgbToLin(float3(0.247, 0.486, 0.345)), smoothstep(9.0, 22.0, crustKm));
+        col = lerp(col, srgbToLin(float3(0.878, 0.588, 0.165)), smoothstep(22.0, 42.0, crustKm));
+        col = lerp(col, srgbToLin(float3(0.949, 0.220, 0.157)), smoothstep(42.0, 62.0, crustKm));
+        baseAlbedo = col;
+        float shelfEdge = 1.0 - smoothstep(0.0, fwCrust, marginDist);
+        diagEmissive += float3(0.45, 0.92, 0.95) * shelfEdge * 0.32 * (0.45 + 0.55 * dayMask);
+    } else if (lens == 6) {
+        float wCloud = wTop.r;
+        float wPrecip = wTop.g;
+        float wWindE = (wBot.r - 0.5) * 130.0;
+        float wWindN = (wBot.g - 0.5) * 130.0;
+        float wSpd = length(float2(wWindE, wWindN));
+        float3 col = lerp(baseAlbedo * 0.72, srgbToLin(float3(0.08, 0.11, 0.17)), 0.35);
+
+        float lowW = smoothstep(1010.0, 986.0, presHpa);
+        float hurrW = smoothstep(984.0, 950.0, presHpa);
+        float highW = smoothstep(1015.0, 1028.0, presHpa);
+        col = lerp(col, srgbToLin(float3(0.26, 0.14, 0.52)), lowW * 0.45);
+        col = lerp(col, srgbToLin(float3(0.62, 0.10, 0.45)), hurrW * 0.55);
+        col = lerp(col, srgbToLin(float3(0.90, 0.72, 0.36)), highW * 0.28);
+
+        float3 rawEast = float3(-sphereN.y, sphereN.x, 0.0);
+        float eastLen = length(rawEast);
+        float3 eastDir = (eastLen > 1e-4) ? (rawEast / eastLen) : float3(1.0, 0.0, 0.0);
+        float3 northDir = normalize(cross(sphereN, eastDir));
+        float3 windUnit = (eastDir * wWindE + northDir * wWindN) / max(wSpd, 0.5);
+
+        float cloudCycle = u.auroraParams.w * 0.08;
+        float cp0 = frac(cloudCycle);
+        float cp1 = frac(cloudCycle + 0.5);
+        float cw0 = 1.0 - abs(2.0 * cp0 - 1.0);
+        float cw1 = 1.0 - cw0;
+        float3 cShift0 = normalize(sphereN - windUnit * (cp0 * 0.045));
+        float3 cShift1 = normalize(sphereN - windUnit * (cp1 * 0.045));
+        float cN0 = (noise3(cShift0 * 18.0) - 0.5) * 0.24 + (noise3(rotOctave(cShift0) * 44.0) - 0.5) * 0.13;
+        float cN1 = (noise3(cShift1 * 18.0 + float3(5.3, 11.7, 3.1)) - 0.5) * 0.24
+                  + (noise3(rotOctave(cShift1) * 44.0 + float3(9.1, 4.7, 13.3)) - 0.5) * 0.13;
+        float cloudMask = smoothstep(0.08, 0.88, wCloud + (cN0 * cw0 + cN1 * cw1) * smoothstep(0.04, 0.25, wCloud));
+        col = lerp(col, srgbToLin(float3(0.92, 0.95, 0.99)), cloudMask * 0.84);
+
+        float wRh = wTop.a;
+        float wTempC = wBot.b * 90.0 - 45.0;
+        float dustRadar = (1.0 - isWater) * smoothstep(0.52, 0.28, wRh) * smoothstep(3.4, 9.5, wSpd) * smoothstep(2.0, 12.0, wTempC) * (1.0 - smoothstep(0.05, 0.25, wPrecip));
+        col = lerp(col, srgbToLin(float3(0.86, 0.50, 0.18)), dustRadar * 0.65);
+
+        float rainCore = smoothstep(0.08, 0.82, wPrecip);
+        float3 radarCol = lerp(srgbToLin(float3(0.14, 0.84, 1.00)), srgbToLin(float3(0.24, 0.92, 0.42)), smoothstep(0.10, 0.32, wPrecip));
+        radarCol = lerp(radarCol, srgbToLin(float3(1.00, 0.78, 0.14)), smoothstep(0.32, 0.58, wPrecip));
+        radarCol = lerp(radarCol, srgbToLin(float3(1.00, 0.20, 0.68)), smoothstep(0.58, 0.88, wPrecip));
+        col = lerp(col, radarCol, rainCore * 0.88);
+
+        float stormCore = smoothstep(0.40, 0.78, wPrecip) * smoothstep(4.0, 16.0, wTempC);
+        float boltSpark = pow(max(noise3(sphereN * 36.0 + float3(floor(u.auroraParams.w * 4.0) * 1.37)), 0.0), 6.0) * stormCore;
+
+        // 11-tap dual-phase spherical LIC wind filaments.
+        float flowCycle = u.auroraParams.w * 0.28;
+        float p0 = frac(flowCycle), p1 = frac(flowCycle + 0.5);
+        float w0 = 1.0 - abs(2.0 * p0 - 1.0), w1 = 1.0 - w0;
+        float advGain = clamp(wSpd * 0.0026, 0.010, 0.052);
+        float lic0 = 0.0, lic1 = 0.0;
+        for (int s = -5; s <= 5; ++s) {
+            float3 baseP = normalize(sphereN + windUnit * (float(s) * 0.0036));
+            lic0 += noise3(normalize(baseP - windUnit * (p0 * advGain)) * 128.0);
+            lic1 += noise3(normalize(baseP - windUnit * (p1 * advGain)) * 128.0 + float3(7.3, 13.1, 5.7));
+        }
+        float windStreak = (smoothstep(0.555, 0.665, lic0 / 11.0) * w0 + smoothstep(0.555, 0.665, lic1 / 11.0) * w1) * smoothstep(2.5, 16.0, wSpd);
+        baseAlbedo = col;
+        float3 isoCol = lerp(float3(0.42, 0.72, 1.0), float3(1.0, 0.80, 0.42), highW);
+        diagEmissive += isoCol * isobarLine * 0.22 * (0.45 + 0.55 * dayMask);
+        diagEmissive += float3(0.55, 0.92, 1.0) * (windStreak * 0.42) * (0.45 + 0.55 * dayMask);
+        diagEmissive += radarCol * rainCore * 0.36 * (0.45 + 0.55 * dayMask);
+        diagEmissive += float3(0.95, 0.62, 0.22) * dustRadar * 0.24 * (0.45 + 0.55 * dayMask);
+        diagEmissive += float3(0.85, 0.92, 1.0) * boltSpark * 1.4;
+    }
+
+    float magmaHeat = clamp((inColor.r - max(inColor.g * 1.45, inColor.b * 2.2)) * 2.4, 0.0, 1.0) * (1.0 - isWater);
+    float3 magmaGlow = float3(1.65, 0.22, 0.015) * magmaHeat * (0.75 + 0.55 * inColor.r) * ((lens == 0 || isHadean) ? 1.0 : 0.0);
+
+    float fresnel = pow(saturate(1.0 - dot(sphereN, toEye)), 3.2);
+    float3 earthRim = lerp(float3(0.012, 0.038, 0.14), float3(0.06, 0.28, 0.95), dayMask) + float3(0.75, 0.16, 0.03) * twilightBelt * 0.40;
+    float3 rim = lerp(earthRim, float3(0.92, 0.16, 0.02), u.up.w) * fresnel * (0.14 + 0.72 * dayMask + 0.28 * twilightBelt) * ((lens == 0 && !flatLit) ? 1.0 : 0.32);
+
+    float camAlt = max(length(u.eye.xyz) - 1.0, 0.01);
+    float fineZoom = 1.0 - smoothstep(0.14, 0.48, camAlt);
+    float midZoom = 1.0 - smoothstep(0.55, 1.40, camAlt);
+    float landMask = 1.0 - isWater;
+    float gridMult = showGrid ? 1.0 : 0.0;
+    float landFine = contourLine(aboveSea, 100.0, 0.85) * landMask * fineZoom * (isHadean ? 0.4 : 1.0) * gridMult;
+    float landMid = contourLine(aboveSea, 250.0, 0.95) * landMask * midZoom * (isHadean ? 0.5 : 1.0) * gridMult;
+    float landMajor = contourLine(aboveSea, 1000.0, 1.25) * landMask * gridMult;
+    float seaFine = contourLine(depth, 500.0, 0.85) * isWater * fineZoom * (isHadean ? 0.0 : 1.0) * gridMult;
+    float seaIsobath = contourLine(depth, 1500.0, 1.0) * isWater * (isHadean ? 0.0 : 1.0) * gridMult;
+
+    float showPlates = u.j2000Z.w * (isHadean ? 0.0 : 1.0);
+    float pDist = input.plateEO.x;
+    float pKind = input.plateEO.y;
+    float pCore = lerp(0.0042, 0.0085, saturate(camAlt * 0.45));
+    float pFw = max(fwidth(pDist) * 1.5, pCore * 0.85);
+    float plateLine = (1.0 - smoothstep(pCore, pCore + pFw, pDist)) * showPlates;
+    float3 plateCol = lerp(lerp(float3(0.16, 0.68, 0.92), float3(0.92, 0.56, 0.05), smoothstep(0.15, 0.45, pKind)),
+                           float3(0.88, 0.07, 0.04), smoothstep(-0.15, -0.45, pKind));
+
+    float latDeg = degrees(wLat);
+    float lonDeg = degrees(wLon);
+    float lonShift = degrees(atan2(-sphereN.y, -sphereN.x));
+    float latStep = abs(frac(latDeg / 15.0 + 0.5) - 0.5) * 15.0;
+    float lonStep = abs(frac(lonDeg / 15.0 + 0.5) - 0.5) * 15.0;
+    float latFw = max(0.08, fwidth(latDeg) * 1.2);
+    float lonFw = max(0.08, min(fwidth(lonDeg), fwidth(lonShift)) * 1.2);
+    float latLine = 1.0 - smoothstep(0.0, latFw, latStep);
+    float lonLine = 1.0 - smoothstep(0.0, lonFw, lonStep);
+    float majorEq = 1.0 - smoothstep(0.0, max(0.12, fwidth(latDeg) * 1.6), abs(latDeg));
+    float primeMeridian = (1.0 - smoothstep(0.0, max(0.14, lonFw * 1.35), abs(lonDeg))) * gridMult;
+    float dateLine = (1.0 - smoothstep(0.0, max(0.14, lonFw * 1.35), abs(lonShift))) * gridMult;
+    float gridAlpha = max(max(latLine, lonLine) * 0.10, majorEq * 0.18) * gridMult;
+    float shore = isHadean ? 0.0 : (exp(-abs(aboveSea) / 40.0) * smoothstep(0.05, 0.45, oceanMask) * ((lens == 0) ? 0.22 : 0.26));
+
+    // OVATION Prime auroral ovals on the night hemisphere (Natural lit mode).
+    float3 magDipole = u.auroraDipole.xyz;
+    float magLat = abs(asin(clamp(dot(sphereN, magDipole), -1.0, 1.0)));
+    float3 rawNoon = u.sun.xyz - magDipole * dot(u.sun.xyz, magDipole);
+    float3 noonDir = rawNoon / max(length(rawNoon), 1e-4);
+    float3 magHoriz = sphereN - magDipole * dot(sphereN, magDipole);
+    float3 magUnit = magHoriz / max(length(magHoriz), 1e-4);
+    float midnight = -dot(magUnit, noonDir);
+    float targetLat = u.auroraDipole.w - 0.061 * midnight;
+    float dLat = (magLat - targetLat) / max(u.auroraParams.x, 0.025);
+    float magLon = atan2(dot(magUnit, cross(magDipole, noonDir)), dot(magUnit, noonDir));
+    float shimmer = 0.65 + 0.35 * sin(magLon * 11.0 + u.auroraParams.w * 0.55 + sin(magLon * 5.0 - u.auroraParams.w * 0.3) * 1.6);
+    float mltGain = 0.38 + 0.92 * saturate(midnight * 0.5 + 0.5);
+    float ovalMask = exp(-dLat * dLat) * (1.0 - smoothstep(-0.18, 0.06, sunSphere)) * mltGain * shimmer;
+    float3 auroraCol = lerp(float3(0.08, 0.18, 0.95), float3(0.03, 0.88, 0.20), u.auroraParams.z)
+                     + float3(0.55, 0.02, 0.05) * smoothstep(0.6, 1.6, abs(dLat)) * 0.35;
+    float3 auroraGlow = auroraCol * ovalMask * saturate(u.auroraParams.y * 0.38) * ((lens == 0 && !flatLit) ? 1.0 : 0.0);
+
+    float3 rgb = baseAlbedo * ((dayLight + nightLight) * sunTint + twilightGlow) + magmaGlow + auroraGlow + diagEmissive + rim;
+    float dayVis = 0.35 + 0.65 * dayMask;
+    rgb = lerp(rgb, float3(0.012, 0.010, 0.008), landFine * 0.22 * dayVis);
+    rgb = lerp(rgb, float3(0.008, 0.007, 0.006), landMid * 0.32 * dayVis);
+    rgb = lerp(rgb, float3(0.003, 0.003, 0.003), landMajor * 0.52 * dayVis);
+    rgb = lerp(rgb, float3(0.06, 0.20, 0.42), max(seaFine * 0.14, seaIsobath * 0.22) * dayVis);
+    rgb = lerp(rgb, float3(0.68, 0.64, 0.48), shore * (0.28 + 0.72 * dayMask));
+    rgb = lerp(rgb, plateCol, plateLine * ((lens == 5) ? 0.94 : 0.82) * (0.48 + 0.52 * dayMask));
+    rgb = lerp(rgb, float3(0.58, 0.68, 0.86), gridAlpha * (0.42 + 0.58 * dayMask));
+    rgb = lerp(rgb, float3(0.95, 0.80, 0.42), primeMeridian * 0.34 * (0.45 + 0.55 * dayMask));
+    rgb = lerp(rgb, float3(0.92, 0.52, 0.58), dateLine * 0.30 * (0.45 + 0.55 * dayMask));
+
+    // Crisp player location beacon on the globe surface.
+    if (u.playerEcef.w > 0.5) {
+        float ang = acos(clamp(dot(sphereN, u.playerEcef.xyz), -1.0, 1.0));
+        float pinScale = clamp(camAlt * 0.012, 0.004, 0.022);
+        float ring = exp(-pow((ang - pinScale * 1.45) / (pinScale * 0.35), 2.0));
+        float dotCore = 1.0 - smoothstep(pinScale * 0.45, pinScale * 0.82, ang);
+        rgb = lerp(rgb, float3(0.08, 0.12, 0.18), smoothstep(pinScale * 2.1, pinScale * 1.5, ang) * 0.55);
+        rgb = lerp(rgb, float3(0.32, 0.88, 1.00), saturate(ring + dotCore));
+    }
+
+    rgb = rgb / (float3(1.0) + rgb * 0.28);
+    return float4(pow(max(rgb, float3(0.0)), float3(1.0 / 2.2)), 1.0);
+}

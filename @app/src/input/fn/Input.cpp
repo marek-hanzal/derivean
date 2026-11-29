@@ -1,5 +1,5 @@
-// Exact 1:1 port of DeRivean WorldControls (Ctrl = turbo boost, Shift = sprint/descend, Space x2 or F = flight,
-// wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence, M = 3D globe orbit & teleport).
+// Cohesive DeRivean WorldControls (Ctrl = turbo boost, Shift = sprint/descend, F = flight, Z = hold zoom,
+// wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence, M = 3D globe orbit & teleport; 298 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -10,7 +10,6 @@ namespace {
 
 constexpr float kMaxPitch = 1.54f;
 constexpr float kMouseSensitivity = 0.0024f;
-constexpr double kDoubleTapSec = 0.300;
 constexpr double kCutIntervalSec = 0.180;
 
 double nowSec() {
@@ -63,21 +62,29 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
             in.showPerf = !in.showPerf;
             return;
         }
-        if (in.menuOpen || in.globeOpen) return;
+        if (in.menuOpen) return;
+        if (in.globeOpen) {
+            switch (key) {
+                case SDLK_1: in.globeView.lens = 0; break;
+                case SDLK_2: in.globeView.lens = 1; break;
+                case SDLK_3: in.globeView.lens = 2; break;
+                case SDLK_4: in.globeView.lens = 3; break;
+                case SDLK_5: in.globeView.lens = 4; break;
+                case SDLK_6: in.globeView.lens = 5; break;
+                case SDLK_7: in.globeView.lens = 6; break;
+                case SDLK_T: in.globeView.showPlates = !in.globeView.showPlates; break;
+                case SDLK_G: in.globeView.showGrid = !in.globeView.showGrid; break;
+                case SDLK_F: in.globeView.unlit = !in.globeView.unlit; break;
+                case SDLK_C: in.globeCentreRequested = true; break;
+                default: break;
+            }
+            return;
+        }
 
         switch (key) {
-            case SDLK_SPACE: {
+            case SDLK_SPACE:
                 in.queuedJump = true;
-                const double t = nowSec();
-                const bool second = (t - in.lastSpaceDownSec) <= kDoubleTapSec;
-                if (second) {
-                    in.queuedFlyToggle = true;
-                    in.lastSpaceDownSec = -1e9;
-                } else {
-                    in.lastSpaceDownSec = t;
-                }
                 break;
-            }
             case SDLK_F:
                 in.queuedFlyToggle = true;
                 break;
@@ -94,9 +101,6 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
             }
             case SDLK_P:
                 in.plainShading = !in.plainShading;
-                break;
-            case SDLK_V:
-                in.zoomToggle = !in.zoomToggle;
                 break;
             case SDLK_Z:
                 in.zoomHold = true;
@@ -127,21 +131,34 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
     if (in.menuOpen) return;
 
     if (in.globeOpen) {
-        if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) {
+        int lw = 1440, lh = 900;
+        SDL_GetWindowSize(window, &lw, &lh);
+        const bool overInspector = (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP)
+            ? (ev.button.x > float(lw) - 316.0f)
+            : (ev.type == SDL_EVENT_MOUSE_MOTION && ev.motion.x > float(lw) - 316.0f);
+
+        if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+            if (overInspector && !in.globeDragging) {
+                in.globeMouseX = -1.0f;
+                in.globeMouseY = -1.0f;
+            } else {
+                in.globeMouseX = ev.motion.x / float(std::max(lw, 1));
+                in.globeMouseY = ev.motion.y / float(std::max(lh, 1));
+            }
+            if (in.globeDragging) {
+                if (std::hypot(ev.motion.x - in.globeDragStartX, ev.motion.y - in.globeDragStartY) > 4.0f) {
+                    in.globeDragged = true;
+                }
+                in.globeView.yaw -= ev.motion.xrel * 0.0055f;
+                in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * 0.0055f, -1.48f, 1.48f);
+            }
+        } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && !overInspector) {
             in.globeDragging = true;
             in.globeDragged = false;
             in.globeDragStartX = ev.button.x;
             in.globeDragStartY = ev.button.y;
-        } else if (ev.type == SDL_EVENT_MOUSE_MOTION && in.globeDragging) {
-            if (std::hypot(ev.motion.x - in.globeDragStartX, ev.motion.y - in.globeDragStartY) > 4.0f) {
-                in.globeDragged = true;
-            }
-            in.globeView.yaw -= ev.motion.xrel * 0.0055f;
-            in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * 0.0055f, -1.48f, 1.48f);
         } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) {
-            if (in.globeDragging && !in.globeDragged) {
-                int lw = 1440, lh = 900;
-                SDL_GetWindowSize(window, &lw, &lh);
+            if (in.globeDragging && !in.globeDragged && !overInspector) {
                 const float nx = ev.button.x / float(std::max(lw, 1));
                 const float ny = ev.button.y / float(std::max(lh, 1));
                 const float aspect = float(std::max(lw, 1)) / float(std::max(lh, 1));
@@ -152,15 +169,15 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 }
             }
             in.globeDragging = false;
-        } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
-            in.globeView.distance = std::clamp(in.globeView.distance * std::pow(0.90f, ev.wheel.y), 1.35f, 5.2f);
+        } else if (ev.type == SDL_EVENT_MOUSE_WHEEL && !overInspector) {
+            in.globeView.distance = std::clamp(in.globeView.distance * std::pow(0.90f, ev.wheel.y), 1.18f, 5.2f);
         }
         return;
     }
 
     if (ev.type == SDL_EVENT_MOUSE_MOTION) {
         if (SDL_GetWindowRelativeMouseMode(window)) {
-            const float zoomScale = (in.zoomHold || in.zoomToggle) ? 0.30f : 1.0f;
+            const float zoomScale = in.zoomHold ? 0.30f : 1.0f;
             in.yaw -= ev.motion.xrel * kMouseSensitivity * zoomScale;
             in.pitch = std::clamp(in.pitch - ev.motion.yrel * kMouseSensitivity * zoomScale, -kMaxPitch, kMaxPitch);
         }
@@ -274,7 +291,7 @@ void syncInputBasis(InputState& in, const derivean::SphereFrame& sphere) {
 }
 
 float targetFovDeg(const InputState& in) {
-    return (in.zoomHold || in.zoomToggle) ? 16.0f : 62.0f;
+    return in.zoomHold ? 16.0f : 62.0f;
 }
 
 } // namespace derivean::app

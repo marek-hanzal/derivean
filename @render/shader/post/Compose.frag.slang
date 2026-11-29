@@ -1,12 +1,13 @@
+// Final post-processing compositor (GTAO+SSGI, cloud/fog bilateral upsample, solar glare & eyelids, underwater, AgX).
 import Common;
 
 struct ComposeUniforms {
     float4 sunScreen;      // xy = sun UV [0..1], z = cos(angle to camForward), w = glareStrength
-    float4 ocularState;    // x = squint [0..1], y = maxBleach [0..1], z = exposure, w = aspect
+    float4 ocularState;    // x = squint [0..1], y = unused, z = exposure, w = aspect
     float4 sunColorAndSize;// rgb = direct sun color, w = underwaterDepth m
     float4 screenSize;     // xy = fullSize px, z = underwater [0..1], w = elapsedSec
     float4 depthParams;    // x = nearPlane, y = halfW, z = halfH, w = cloudsActive [0/1]
-    float4 bleach[6];      // xy = retinal UV, z = strength [0..1], w = age s
+    float4 giParams;       // x = refLum, y = plain [0/1], z = aoActive [0/1], w = unused
 };
 
 [[vk::binding(0, 3)]] ConstantBuffer<ComposeUniforms> uComp : register(b0, space3);
@@ -15,6 +16,7 @@ struct ComposeUniforms {
 [[vk::binding(2, 2)]] Sampler2D cloudTex : register(t2, space2) : register(s2, space2);
 [[vk::binding(3, 2)]] Sampler2D fogTex : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] Sampler2D halfDepthTex : register(t4, space2) : register(s4, space2);
+[[vk::binding(5, 2)]] Sampler2D aoBlurTex : register(t5, space2) : register(s5, space2);
 
 struct FSIn {
     float2 uv : TEXCOORD0;
@@ -22,15 +24,14 @@ struct FSIn {
 
 float3 evalSolarGlare(float3 baseColor, float2 at) {
     float strength = uComp.sunScreen.w;
-    bool hasBleach = uComp.ocularState.y > 0.002;
     bool hasSquint = uComp.ocularState.x > 0.002;
     bool wantGlare = (strength > 0.001) && (uComp.sunScreen.z > 0.25);
-    if (!wantGlare && !hasBleach && !hasSquint) return baseColor;
+    if (!wantGlare && !hasSquint) return baseColor;
 
     float aspect = max(uComp.ocularState.w, 0.5);
     float3 color = baseColor;
     float squintVis = 0.0;
-    float sunVis = 0.0;
+    float terrainVis = 0.0;
     float glareScale = 0.0;
     bool probedSun = false;
     float rSun = 9.0;
@@ -53,20 +54,22 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
                 float3(-0.380, -0.540, 0.75),
                 float3( 0.520, -0.380, 0.75)
             };
-            float openW = 0.0;
+            float terrainOpenW = 0.0;
+            float cloudOpenW = 0.0;
             for (int k = 0; k < 5; ++k) {
                 float2 sUv = clamp(probeCenter + taps[k].xy * discStep, float2(0.001), float2(0.999));
                 float d = sceneDepth.SampleLevel(sUv, 0.0).r;
                 if (d <= 1e-9) {
-                    float cTrans = saturate(cloudTex.SampleLevel(sUv, 0.0).a);
-                    openW += taps[k].z * cTrans;
+                    terrainOpenW += taps[k].z;
+                    float cTrans = (uComp.depthParams.w > 0.5) ? saturate(cloudTex.SampleLevel(sUv, 0.0).a) : 1.0;
+                    cloudOpenW += taps[k].z * cTrans;
                 }
             }
+            terrainVis = smoothstep(0.0, 1.0, terrainOpenW * 0.25);
             float fogTrans = saturate(fogTex.SampleLevel(probeCenter, 0.0).a);
-            float rawVis = (openW * 0.25) * fogTrans;
+            float rawVis = (cloudOpenW * 0.25) * fogTrans;
             if (rawVis > 0.001) {
                 float vis = smoothstep(0.0, 1.0, rawVis) * edgeFade;
-                sunVis = smoothstep(0.0, 1.0, rawVis);
                 squintVis = uComp.ocularState.x * vis;
 
                 float3 sunColor = uComp.sunColorAndSize.rgb;
@@ -107,8 +110,10 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
     }
 
     if (hasSquint) {
+        // Gate muscular eyelid closure only by steady terrain occlusion + CPU-smoothed cloud transmittance
+        // (never instantaneous cloudTex.a), preventing rapid blinking when clouds or time-lapse cross the Sun.
         float facingGate = probedSun ? smoothstep(0.84, 0.92, uComp.sunScreen.z) : 0.0;
-        float lidSquint = uComp.ocularState.x * lerp(1.0, sunVis, facingGate);
+        float lidSquint = uComp.ocularState.x * lerp(1.0, terrainVis, facingGate);
         if (lidSquint > 0.002) {
             float dyEdge = abs(at.y - 0.5) * 2.0;
             float arch = dyEdge + 0.18 * pow((at.x - 0.5) * 2.0, 2.0);
@@ -122,86 +127,90 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
         }
     }
 
-    if (hasBleach) {
-        float totalAtten = 1.0;
-        float3 totalTint = float3(1.0);
-        float3 eigenGlow = float3(0.0);
-        float sunMask = smoothstep(0.025, 0.11, rSun);
-        for (int k = 0; k < 6; ++k) {
-            float4 sp = uComp.bleach[k];
-            if (sp.z <= 0.003) continue;
-            float rRet = length(float2((at.x - sp.x) * aspect, at.y - sp.y));
-            if (rRet >= 0.13) continue;
-            float spotVis = sp.z * (1.0 - 0.65 * squintVis) * sunMask;
-            if (spotVis <= 0.002) continue;
-            float agePhase = saturate(sp.w / 4.5);
-            float coreBleach = exp(-pow(rRet / 0.024, 2.0));
-            float ringBleach = exp(-pow((rRet - 0.036) / 0.014, 2.0));
-            float3 coreHue = lerp(float3(0.76, 0.56, 1.18), float3(0.62, 0.96, 0.90), agePhase);
-            float3 ringHue = lerp(float3(0.68, 1.14, 1.12), float3(0.78, 1.08, 0.82), agePhase);
-            float3 eigenCore = lerp(float3(0.024, 0.008, 0.040), float3(0.006, 0.022, 0.018), agePhase);
-            float3 eigenRing = lerp(float3(0.006, 0.026, 0.024), float3(0.005, 0.016, 0.010), agePhase);
-            totalAtten *= 1.0 - coreBleach * spotVis * 0.72;
-            totalTint *= lerp(float3(1.0), coreHue, coreBleach * spotVis * 0.78)
-                       * lerp(float3(1.0), ringHue, ringBleach * spotVis * 0.45);
-            eigenGlow += eigenCore * (coreBleach * spotVis) + eigenRing * (ringBleach * spotVis);
-        }
-        color = color * max(totalAtten, 0.18) * totalTint + eigenGlow;
-    }
     return color;
 }
 
-// Depth-aware 4-tap bilateral upsample of half-res clouds so ridges/horizons stay razor-sharp (DREV-042).
-float4 sampleCloudsBilateral(float2 uv) {
+// Combined GTAO+SSGI (Jimenez 2016 multi-bounce AO) + silhouette-safe volumetric cloud & valley fog bilateral upsample (DREV-042).
+float3 applyGtaoCloudsAndFog(float3 color, float2 uv) {
     float rawD = sceneDepth.SampleLevel(uv, 0.0).r;
-    float fullZ = (rawD > 1e-9) ? (uComp.depthParams.x / rawD) : 1e6;
-    float logFull = log2(max(fullZ, 0.1));
+    bool isSky = rawD <= 1e-9;
+    float fullZ = isSky ? 1e6 : (uComp.depthParams.x / rawD);
+    float zC = log2(max(fullZ, 0.01));
+    bool wantAo = !isSky && (fullZ <= 850.0) && (uComp.giParams.z > 0.5);
+    bool wantClouds = uComp.depthParams.w > 0.5;
 
     float2 halfSize = max(uComp.depthParams.yz, float2(1.0));
-    float2 fullPix = uv * uComp.screenSize.xy;
-    float2 halfCoord = (fullPix - 0.5) * 0.5;
-    float2 base = floor(halfCoord);
-    float2 f = saturate(halfCoord - base);
+    float2 place = (uv * uComp.screenSize.xy - 0.5) * 0.5;
+    float2 corner = floor(place);
+    float2 part = saturate(place - corner);
 
-    float4 accum = float4(0.0);
-    float wSum = 0.0;
+    float4 aoAcc = float4(0.0);
+    float aoTot = 0.0;
+    float4 clAcc = float4(0.0);
+    float clTot = 0.0;
+    float4 fogAcc = float4(0.0);
+    float fogTot = 0.0;
     for (int dy = 0; dy <= 1; ++dy) {
         for (int dx = 0; dx <= 1; ++dx) {
-            float2 hUv = clamp((base + float2(float(dx), float(dy)) + 0.5) / halfSize, float2(0.0005), float2(0.9995));
-            float hz = halfDepthTex.SampleLevel(hUv, 0.0).r;
-            float dLog = abs(log2(max(hz, 0.1)) - logFull);
-            float bw = ((dx == 0) ? (1.0 - f.x) : f.x) * ((dy == 0) ? (1.0 - f.y) : f.y);
-            float dw = exp(-dLog * dLog * 18.0);
-            float w = bw * (dw + 1e-4);
-            accum += cloudTex.SampleLevel(hUv, 0.0) * w;
-            wSum += w;
+            float2 hUv = clamp((corner + float2(float(dx), float(dy)) + 0.5) / halfSize, float2(0.0005), float2(0.9995));
+            float zSLin = halfDepthTex.SampleLevel(hUv, 0.0).r;
+            bool isSkyS = zSLin >= 990000.0;
+            float zS = log2(max(zSLin, 0.01));
+            float wBase = ((dx == 0) ? (1.0 - part.x) : part.x) * ((dy == 0) ? (1.0 - part.y) : part.y);
+            if (wantAo) {
+                float zSAo = isSkyS ? (zC + 10.0) : zS;
+                float wAo = wBase / (abs(zSAo - zC) * 18.0 + 0.002);
+                aoAcc += aoBlurTex.SampleLevel(hUv, 0.0) * wAo;
+                aoTot += wAo;
+            }
+            if (wantClouds) {
+                bool behindFg = !isSky && (zSLin > fullZ * 1.25);
+                float wCl = behindFg ? 0.0 : (wBase / (abs(zS - zC) * 14.0 + 0.0005));
+                clAcc += cloudTex.SampleLevel(hUv, 0.0) * wCl;
+                clTot += wCl;
+            }
+            float wFog = wBase / (abs(zS - zC) * 14.0 + 0.002);
+            fogAcc += fogTex.SampleLevel(hUv, 0.0) * wFog;
+            fogTot += wFog;
         }
     }
-    return (wSum > 1e-5) ? (accum / wSum) : cloudTex.SampleLevel(uv, 0.0);
+
+    float3 shaded = color;
+    if (wantAo && aoTot > 1e-5) {
+        float4 res = aoAcc / aoTot;
+        float ao = clamp(res.a, 0.24, 1.0);
+        float3 gi = res.rgb;
+        float lum = max(dot(color, float3(0.2126, 0.7152, 0.0722)), 1e-5);
+        float refSafe = max(uComp.giParams.x, 0.004);
+        float3 albedoProxy = clamp(color / max(refSafe, lum * 1.05), float3(0.08), float3(0.88));
+        float3 a = 2.0404 * albedoProxy - 0.3324;
+        float3 b = -4.7951 * albedoProxy + 0.6417;
+        float3 c = 2.7552 * albedoProxy + 0.6903;
+        float3 mbAO = max(float3(ao), ((ao * a + b) * ao + c) * ao);
+        float directShare = smoothstep(refSafe * 0.45, refSafe * 1.35, lum) * 0.48;
+        float3 aoFactor = lerp(mbAO, float3(1.0), directShare);
+        float giStrength = ((uComp.giParams.y > 0.5) ? 0.08 : 0.28) * (1.0 - ao * 0.45);
+        shaded = color * aoFactor + gi * albedoProxy * giStrength;
+    }
+
+    if (wantClouds) {
+        float4 over = (clTot > 1e-5) ? (clAcc / clTot) : float4(0.0, 0.0, 0.0, 1.0);
+        shaded = shaded * over.a + over.rgb;
+    }
+
+    if (uComp.screenSize.z < 0.5) {
+        float4 fog = (fogTot > 1e-5) ? (fogAcc / fogTot) : fogTex.SampleLevel(uv, 0.0);
+        shaded = shaded * fog.a + fog.rgb;
+    }
+    return shaded;
 }
 
 [shader("fragment")]
 float4 fsMain(FSIn i) : SV_Target0 {
     float3 hdr = sceneHdr.SampleLevel(i.uv, 0.0).rgb;
 
-    // 1. Composite 3D volumetric clouds with depth-aware bilateral upsample (premultiplied radiance + transmittance).
-    if (uComp.depthParams.w > 0.5) {
-        float4 cloud = sampleCloudsBilateral(i.uv);
-        hdr = hdr * cloud.a + cloud.rgb;
-    }
-
-    // 2. Composite heterogeneous wispy volumetric valley fog & rainbows.
-    float4 fog = fogTex.SampleLevel(i.uv, 0.0);
-    hdr = hdr * fog.a + fog.rgb;
-
-    // 3. Underwater Beer-Lambert depth absorption + subtle caustic sun-shaft shimmer.
-    if (uComp.screenSize.z > 0.5) {
-        float depthM = max(uComp.sunColorAndSize.w, 0.0);
-        float3 absorb = exp(-float3(0.36, 0.055, 0.018) * (1.2 + depthM * 0.65));
-        float shaft = 0.5 + 0.5 * sin(i.uv.x * 28.0 + uComp.screenSize.w * 1.4 + sin(i.uv.y * 8.0));
-        float3 scatter = float3(0.006, 0.032, 0.048) * (0.75 + 0.35 * shaft * (1.0 - i.uv.y));
-        hdr = hdr * absorb + scatter * (1.0 - absorb * 0.5);
-    }
+    // 1. Apply half-res GTAO + 1-bounce SSGI & composite 3D clouds + valley fog with shared-depth bilateral upsample.
+    hdr = applyGtaoCloudsAndFog(hdr, i.uv);
 
     hdr = evalSolarGlare(hdr, i.uv);
     float3 mapped = agxToneMap(hdr, uComp.ocularState.z);

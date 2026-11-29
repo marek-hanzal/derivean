@@ -1,4 +1,4 @@
-// Public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture).
+// Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, 317 lines).
 #include "service/WorldRenderer.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -12,7 +12,8 @@ namespace derivean::render {
 
 bool WorldRenderer::init(SDL_Window* window) {
     if (!gpu_.init(window) || !sky_.init(gpu_) || !terrain_.init(gpu_) ||
-        !atmosphere_.init(gpu_) || !globe_.init(gpu_) || !compose_.init(gpu_)) {
+        !overlay_.init(gpu_) || !atmosphere_.init(gpu_) || !globe_.init(gpu_) ||
+        !compose_.init(gpu_) || !waterFlow_.init(gpu_)) {
         destroy();
         return false;
     }
@@ -20,25 +21,30 @@ bool WorldRenderer::init(SDL_Window* window) {
     return true;
 }
 
-void WorldRenderer::setPlanet(const derivean::sim::SpherePlanet& planet) {
-    globe_.bakePlanet(gpu_.device(), planet);
+void WorldRenderer::setPlanet(const derivean::sim::SphereWorld& world) {
+    globe_.bakePlanet(gpu_.device(), world);
 }
 
 void WorldRenderer::resetWorld() {
-    terrain_.resetWorld();
+    terrain_.resetWorld(gpu_.device());
+    overlay_.resetWorld();
     atmosphere_.reset();
     globe_.reset();
+    waterFlow_.reset(gpu_.device());
     renderOrigin_ = {0.0, 0.0, 0.0};
     ocular_ = {};
+    underwater_ = {};
 }
 
 void WorldRenderer::destroy() {
     SDL_GPUDevice* dev = gpu_.device();
     if (dev) {
         SDL_WaitForGPUIdle(dev);
+        waterFlow_.destroy(dev);
         compose_.destroy(dev);
         globe_.destroy(dev);
         atmosphere_.destroy(dev);
+        overlay_.destroy(dev);
         terrain_.destroy(dev);
         sky_.destroy(dev);
     }
@@ -76,6 +82,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
+    overlay_.prepareFrame(*frame, cam, dev, copy, frameStaging);
     SDL_EndGPUCopyPass(copy);
 
     SkyBuildOptions skyOpts{opts.plain, opts.flashlight, opts.elapsedSec, 260000.0f};
@@ -85,6 +92,37 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
     atmosphere_.updateCloudShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec, shadowUniforms);
 
+    waterFlow_.sync(dev, *frame);
+
+    WaveUniforms waveUniforms{};
+    UnderwaterUniforms uwUniforms{};
+    updateWaterAndUnderwater(underwater_, *frame, waterFlow_.active() ? &waterFlow_.grid() : nullptr,
+                             cam, skyRes.uniforms, dt, w, h, waveUniforms, uwUniforms);
+    // Gate underwater aurora rays & caustics by actual overhead cloud transmittance (hidden behind overcast clouds!).
+    uwUniforms.auroraUnder.w *= std::clamp(shadowUniforms.cloudBeyond.z, 0.0f, 1.0f);
+
+    // Populate coastal wet-sand / wet-rock shoreline uniforms for Cube.frag (in render space).
+    const bool hasOceanShore = frame->waves.seaLevel > -50000.0;
+    if (hasOceanShore && waterFlow_.active()) {
+        const auto& fg = waterFlow_.grid();
+        const float span = float(fg.cell * double(fg.size));
+        shadowUniforms.shoreGrid = glm::vec4(
+            float(fg.originX - cam.renderOrigin[0]),
+            float(fg.originZ - cam.renderOrigin[2]),
+            1.0f / std::max(span, 1.0f),
+            1.0f);
+        // `waves.tideHeight` already includes `barometricSurge`.
+        shadowUniforms.shoreWave = glm::vec4(
+            float(frame->waves.seaLevel + frame->waves.tideHeight - cam.renderOrigin[1]),
+            float(frame->waves.significantHeight),
+            float(frame->waves.time),
+            float(frame->waves.windSpeed));
+    } else {
+        shadowUniforms.shoreGrid = glm::vec4(0.0f);
+        shadowUniforms.shoreWave = glm::vec4(0.0f);
+    }
+
+    // Main Pass 1: Opaque terrain, debris/particles/brush highlight, and sky dome.
     SDL_GPUColorTargetInfo colorTarget{};
     colorTarget.texture = gpu_.hdrColor();
     colorTarget.clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -98,21 +136,62 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     depthTarget.store_op = SDL_GPU_STOREOP_STORE;
 
     SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
-    terrain_.drawTerrain(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+    terrain_.drawTerrain(cmd, mainPass, gpu_, atmosphere_.snowTexture(), waterFlow_.texture(),
+                         *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+    overlay_.draw(cmd, mainPass, cam, skyRes.uniforms);
     sky_.draw(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, opts.pixelScale, opts.elapsedSec);
-    terrain_.drawWater(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
-    atmosphere_.drawPrecipitation(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
     SDL_EndGPURenderPass(mainPass);
 
-    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+    // Snapshot seabed color & reversed-Z depth so water refracts real seabed and computes exact Beer-Lambert depth.
+    {
+        SDL_GPUCopyPass* bedCopy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureLocation cSrc{gpu_.hdrColor(), 0, 0, 0, 0, 0};
+        SDL_GPUTextureLocation cDst{gpu_.bedColor(), 0, 0, 0, 0, 0};
+        SDL_CopyGPUTextureToTexture(bedCopy, &cSrc, &cDst, w, h, 1, false);
+        SDL_GPUTextureLocation dSrc{gpu_.sceneDepth(), 0, 0, 0, 0, 0};
+        SDL_GPUTextureLocation dDst{gpu_.bedDepth(), 0, 0, 0, 0, 0};
+        SDL_CopyGPUTextureToTexture(bedCopy, &dSrc, &dDst, w, h, 1, false);
+        SDL_EndGPUCopyPass(bedCopy);
+    }
 
-    const bool underwater = frame->waterDepth.has_value() && (*frame->waterDepth > 0.02f);
+    // Main Pass 2: 3D Ocean/Lake/Voxel water (depth-write ON + Snell's Window) & above-water precipitation.
+    colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
+    depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
+    SDL_GPURenderPass* waterPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
+    terrain_.drawWater(cmd, waterPass, gpu_, waterFlow_.texture(),
+                       *frame, cam, skyRes.uniforms, waveUniforms, shadowUniforms, opts.elapsedSec);
+    if (underwater_.eyeDepth <= 0.08f) {
+        atmosphere_.drawPrecipitation(cmd, waterPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+    }
+    SDL_EndGPURenderPass(waterPass);
+
+    atmosphere_.drawHalfResAtmosphere(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+
+    // Physical underwater optics pass (3D curved waterline, dive/emerge blur, caustics, god-rays, Beer-Lambert).
+    if (underwater_.waterMode > 0 || underwater_.emergeBlur > 0.005f) {
+        SDL_GPUCopyPass* uwCopy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureLocation uSrc{gpu_.hdrColor(), 0, 0, 0, 0, 0};
+        SDL_GPUTextureLocation uDst{gpu_.bedColor(), 0, 0, 0, 0, 0};
+        SDL_CopyGPUTextureToTexture(uwCopy, &uSrc, &uDst, w, h, 1, false);
+        SDL_EndGPUCopyPass(uwCopy);
+        compose_.drawUnderwater(cmd, gpu_, uwUniforms, skyRes.uniforms, waveUniforms, shadowUniforms);
+    }
+
+    const bool deepUnderwater = underwater_.eyeDepth > 0.08f;
     ComposeUniforms compUniforms{};
-    updateOcularState(ocular_, cam, skyRes, dt, underwater, compUniforms, w, h);
-    compUniforms.sunColorAndSize.w = frame->waterDepth.value_or(0.0f);
+    updateOcularState(ocular_, cam, skyRes, dt, deepUnderwater, atmosphere_.overheadSunTrans(), compUniforms, w, h);
+    compUniforms.sunColorAndSize.w = std::max(underwater_.eyeDepth, 0.0f);
     compUniforms.screenSize.w = opts.elapsedSec;
     compUniforms.depthParams = glm::vec4(cam.nearPlane, float(gpu_.halfWidth()), float(gpu_.halfHeight()),
-                                         (atmosphere_.cloudsActive() && !underwater) ? 1.0f : 0.0f);
+                                         (atmosphere_.cloudsActive() && !deepUnderwater) ? 1.0f : 0.0f);
+    const float refLum = std::max(0.2126f * skyRes.uniforms.skyAmbientAndSea.x
+                                + 0.7152f * skyRes.uniforms.skyAmbientAndSea.y
+                                + 0.0722f * skyRes.uniforms.skyAmbientAndSea.z
+                                + (0.2126f * skyRes.uniforms.sunLightAndExp.x
+                                 + 0.7152f * skyRes.uniforms.sunLightAndExp.y
+                                 + 0.0722f * skyRes.uniforms.sunLightAndExp.z)
+                                  * std::max(skyRes.uniforms.sunDirAndEclipse.y, 0.0f) * 0.4f, 0.012f);
+    compUniforms.giParams = glm::vec4(refLum, opts.plain ? 1.0f : 0.0f, deepUnderwater ? 0.0f : 1.0f, 0.0f);
     compose_.draw(cmd, outTarget, gpu_, atmosphere_.resolvedCloudsTexture(gpu_), compUniforms);
 
     const auto st = terrain_.stats();

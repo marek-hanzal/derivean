@@ -29,7 +29,7 @@ float4 fsMain(VSOut i) : SV_Target {
     if (vis < 0.005) discard;
 
     float3 trans = skyTransmittance(uSky, dir);
-    float twinkle = 0.84 + 0.16 * sin(uSky.skySideAndTime.w * 5.2 + i.color.a * 62.83 + dir.x * 13.0);
+    float twinkle = (i.color.a < 0.0) ? 1.0 : (0.84 + 0.16 * sin(uSky.skySideAndTime.w * 5.2 + i.color.a * 62.83 + dir.x * 13.0));
     float airScint = lerp(1.0, twinkle, smoothstep(0.45, 0.02, dir.y) * uSky.skyZenithAndScale.w);
     float psf = exp(-r2 * 4.5);
     float3 col = i.color.rgb * trans * (psf * vis * airScint * 0.85);

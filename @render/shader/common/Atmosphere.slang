@@ -86,18 +86,19 @@ public float3 evalSkyRadiance(SkyUniforms sky, float3 dir) {
         + sky.skyGlowAndRadius.rgb * (horizonBand * 0.58)
         + sky.skyGlowAndRadius.rgb * (hg * 0.45 * smoothstep(-0.08, 0.05, sun.y));
 
-    // Moonlit Rayleigh + Mie night dome.
+    // Moonlit Rayleigh + Mie night dome (suppressed under overcast cloud decks).
     float moonIllum = sky.moonDirAndIllum.w;
     float moonUmbra = sky.moonSunwardAndUmbra.w;
     float moonPhase = pow(max(moonIllum, 0.0), 1.35) * (1.0 - moonUmbra * 0.92);
     float moonElev = smoothstep(0.0, 0.22, sky.moonDirAndIllum.y);
     float nightGate = smoothstep(0.02, -0.09, sun.y);
+    float moonSkyClear = saturate(1.0 - sky.groundLightAndVeil.w * 1.45);
     float toMoon = dot(dir, sky.moonDirAndIllum.xyz);
     float moonRayPhase = 0.75 * (1.0 + toMoon * toMoon);
     float moonMieWide = exp(-max(0.0, 1.0 - toMoon) * 9.0) * 0.45 + exp(-max(0.0, 1.0 - toMoon) * 2.2) * 0.18;
     float moonHazeGain = 1.0 + hazeLoad * hazeScale * 2.4;
     float3 moonDomeColor = lerp(float3(0.015, 0.026, 0.048), float3(0.0045, 0.0095, 0.023), rayleighMix);
-    float3 moonDome = moonDomeColor * (moonRayPhase * 0.65 + moonMieWide * moonHazeGain) * (moonPhase * moonElev * nightGate);
+    float3 moonDome = moonDomeColor * (moonRayPhase * 0.65 + moonMieWide * moonHazeGain) * (moonPhase * moonElev * nightGate * moonSkyClear);
 
     // Mesospheric 90 km airglow (van Rhijn horizon band).
     float vanRhijn = exp(-up * 7.5) * 0.75 + 0.25;

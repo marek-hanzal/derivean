@@ -23,7 +23,7 @@ struct TerrainStats {
 class TerrainRenderer {
 public:
     bool init(GpuContext& gpu);
-    void resetWorld();
+    void resetWorld(SDL_GPUDevice* device);
     void destroy(SDL_GPUDevice* device);
 
     // Consumes incremental chunk/far-cube deltas from `@engine::Frame` and uploads dirty GPU spans.
@@ -38,14 +38,17 @@ public:
 
     // Draws opaque voxel & far-cube terrain into the active HDR+Depth render pass.
     void drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
+                     SDL_GPUTexture* snowTex, SDL_GPUTexture* waterFlowTex,
                      const derivean::Frame& frame, const CameraMatrices& cam,
                      const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms,
                      float elapsedSec);
 
-    // Draws alpha-blended standing ocean/lake water & voxel water into the active HDR+Depth render pass.
+    // Draws standing ocean/lake water & voxel water with depth-write & bed refraction into the active HDR+Depth pass.
     void drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
+                   SDL_GPUTexture* waterFlowTex,
                    const derivean::Frame& frame, const CameraMatrices& cam,
-                   const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms, float elapsedSec);
+                   const SkyUniforms& sky, const WaveUniforms& waveUniforms,
+                   const ShadowFragUniforms& shadowUniforms, float elapsedSec);
 
     [[nodiscard]] TerrainStats stats() const noexcept { return stats_; }
 
