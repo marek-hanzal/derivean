@@ -164,6 +164,20 @@ void weakBearingFails() {
     const auto bigDrop = collapse(streamed, bigCut);
     expect(bigDrop.pieces.size() == 1 && materialAt(streamed, {16, 26, 16}) == Material::Air,
            "Detached 32768-voxel (64 m³) granite slab in streamed world must collapse into debris");
+
+    // DREV-037: streamed collapse must crush Material::Leaf beneath falling granite (not fuse leaves into rock debris).
+    fillBox(streamed, {{2, 12, 2}, {4, 14, 4}}, Material::Granite);
+    fillBox(streamed, {{2, 10, 2}, {4, 12, 4}}, Material::Leaf);
+    setVoxel(streamed, {2, 9, 2}, Material::Granite);
+    removeVoxel(streamed, {2, 9, 2});
+    std::vector<Cell> leafCut{{2, 9, 2}};
+    const auto leafDrop = collapse(streamed, leafCut);
+    bool anyLeafInDebris = false;
+    for (const auto& piece : leafDrop.pieces) {
+        for (Material m : piece.voxels.cells) if (m == Material::Leaf) anyLeafInDebris = true;
+    }
+    expect(leafDrop.pieces.size() == 1 && !anyLeafInDebris && materialAt(streamed, {2, 10, 2}) == Material::Air,
+           "Streamed collapse must crush leaves beneath falling granite rather than fusing them into debris");
 }
 
 void contactsAndSediment() {

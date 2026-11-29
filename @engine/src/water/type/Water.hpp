@@ -50,11 +50,19 @@ struct WaterBrick {
     bool listed{};      // its key is in WaterState::rousing
 };
 
+struct WaterOrigin {
+    std::array<double, 3> ecef;
+    int amount{};
+};
+
 struct WaterState {
     std::unordered_map<Cell, WaterBrick, CellHash> bricks;   // by tile
     std::unordered_map<Cell, size_t, CellHash> chunks;       // chunk: its bricks that hold water
     std::vector<Cell> rousing;                               // bricks woken since the last tick, each key once
     std::unordered_set<Cell, CellHash> meshDirty;
+    // Per-cell original ECEF sub-records retained across silent reanchors until `addWater` actually mutates
+    // that cell (preserving coalesced 80+100 cells while invalidating 180->0->180 drain/refill; DREV-012).
+    std::unordered_map<Cell, std::vector<WaterOrigin>, CellHash> origins;
     // What brick lookups found; addWater and dropBrick forget the keys they change. Even a const lookup
     // writes it, so the water is read on the game thread only.
     mutable CellCache<WaterBrick> found;

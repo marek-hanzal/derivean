@@ -1,4 +1,4 @@
-// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~434 lines).
+// Cohesive 3D ECEF spherical world query, continuous stepper and terrain voxel sampler (~441 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "astronomy/fn/Place.hpp"
@@ -211,8 +211,9 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         if (fwW > 0.5) {
             const double cand = fwSum / fwW;
             // A basin lake cannot cantilever in mid-air past a lower dry rim vertex; only rising dry shores bound it.
+            // No artificial 85 m depth cap so deep tectonic/volcanic lakes & sill-overflow basins remain visible (DREV-074).
             hasLowerDry = (fwW < 0.999 && minDryElev < cand - 0.5);
-            const bool isLake = !hasLowerDry && cand > macroElev + 0.5 && cand < ground + 85.0;
+            const bool isLake = !hasLowerDry && cand > macroElev + 0.5;
             const bool isRiver = !hasLowerDry && riverDischarge > 5e9 && relief.valley > 0.45 && cand < ground + 12.0;
             if ((isLake || isRiver) && cand > ground + 0.10 && (!oceanConnected || cand > planet.seaLevel + 0.5)) {
                 freshwaterLevel = cand;

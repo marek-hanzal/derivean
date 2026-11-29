@@ -1,4 +1,4 @@
-// Cohesive voxel structural island discovery, leaf load-path evaluation & collapse splitting (~330 lines).
+// Cohesive voxel structural island discovery, leaf load-path evaluation & collapse splitting (~348 lines).
 #include "structure/type/Collapse.hpp"
 
 #include <algorithm>
@@ -296,6 +296,20 @@ CollapseResult collapse(VoxelWorld& world, std::vector<Cell>& changed) {
     std::vector<Island> islands;
     if (world.streamed) {
         discoverGrounded(world, anchorY, islands, seeds);
+        // Crush leaf columns beneath falling rock just like closed worlds so leaves never fuse into rock debris (DREV-037).
+        for (const Island& island : islands) {
+            if (island.stable || island.cells.empty()) continue;
+            for (Cell point : island.cells) {
+                const Material m = materialAt(world, point);
+                if (!isStructural(m) || m == Material::Leaf) continue;
+                Cell below = point + Cell{0, -1, 0};
+                while (materialAt(world, below) == Material::Leaf) {
+                    removeVoxel(world, below);
+                    changed.push_back(below);
+                    --below.y;
+                }
+            }
+        }
         CollapseResult detached;
         for (const Island& island : islands) {
             if (island.stable || island.cells.empty()) continue;

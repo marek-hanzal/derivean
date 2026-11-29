@@ -143,9 +143,6 @@ struct Game {
     // Active anchor-local cell -> ECEF edit keys projected onto that cell so re-editing a shifted voxel
     // supersedes its prior ECEF key instead of leaving a ghost neighbor entry (DREV-012).
     std::unordered_map<Cell, std::vector<EcefVoxelKey>, CellHash> localEditKeys;
-    // Exact original ECEF sub-records for restored water cells until a cell's live amount actually changes,
-    // preserving coalesced 80+100 cells and zero drift across non-mutating water ticks (DREV-012).
-    std::unordered_map<Cell, std::vector<StashedWaterCell>, CellHash> waterOrigEcef;
     uint64_t worldEditSeq{};
     std::vector<StashedWaterCell> stashedWater;
     std::vector<StashedWaterParcel> stashedParcels;

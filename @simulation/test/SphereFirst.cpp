@@ -508,7 +508,7 @@ void checkSphereWorld() {
                "sill overflow fills nearer basin up to -2 m before crossing lower secondary sill at -1 m",
                sillPlanet.freshwaterLevel[size_t(subBasin)], sillPlanet.freshwaterLevel[size_t(inner)]);
 
-        // DREV-015 preexisting lower fluvial lake (-4.5 m) must be restored (not wiped to -1e5) on re-solve.
+        // DREV-015 preexisting lower fluvial lake (-4.5 m & -2.5 m) must receive FULL +1a overflow AND restore on re-solve.
         sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
         sillPlanet.elevation[size_t(ocean)] = -10.0f;
         sillPlanet.elevation[size_t(saddle)] = 0.0f;
@@ -518,11 +518,61 @@ void checkSphereWorld() {
         sillPlanet.freshwaterLevel[size_t(subBasin)] = -4.5f;
         sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
         solveSphereSeaLevel(sillPlanet);
+        const double expectedRise45 = -4.5 + g1.area[size_t(ocean)] / g1.area[size_t(subBasin)];
+        expect(std::abs(double(sillPlanet.freshwaterLevel[size_t(subBasin)]) - expectedRise45) < 1e-3,
+               "overflow adds full +1a volume on top of preexisting -4.5 m lake",
+               sillPlanet.freshwaterLevel[size_t(subBasin)], expectedRise45);
         sillPlanet.surfaceWater = 8.0 * g1.area[size_t(ocean)];
         solveSphereSeaLevel(sillPlanet);
         expect(std::abs(sillPlanet.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
                "re-solve restores preexisting lower fluvial lake (-4.5 m) instead of wiping it",
                sillPlanet.freshwaterLevel[size_t(subBasin)]);
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = -2.5f;
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        const double expectedRise25 = -2.5 + g1.area[size_t(ocean)] / g1.area[size_t(subBasin)];
+        expect(std::abs(double(sillPlanet.freshwaterLevel[size_t(subBasin)]) - expectedRise25) < 1e-3,
+               "overflow adds full +1a volume on top of preexisting -2.5 m lake",
+               sillPlanet.freshwaterLevel[size_t(subBasin)], expectedRise25);
+
+        // DREV-015 already-full first basin (0.0 m lake) must pass +1a overflow through sill2 into second basin!
+        sillPlanet.elevation.assign(size_t(g1.cells), 100.0f);
+        sillPlanet.elevation[size_t(ocean)] = -10.0f;
+        sillPlanet.elevation[size_t(saddle)] = 0.0f;
+        sillPlanet.elevation[size_t(subBasin)] = -5.0f;
+        sillPlanet.elevation[size_t(sill2)] = 0.0f;
+        sillPlanet.elevation[size_t(inner)] = -5.0f;
+        sillPlanet.freshwaterLevel.assign(size_t(g1.cells), -1e5f);
+        sillPlanet.seaOverflowMask.assign(size_t(g1.cells), 0);
+        sillPlanet.freshwaterLevel[size_t(subBasin)] = 0.0f;
+        sillPlanet.surfaceWater = 11.0 * g1.area[size_t(ocean)];
+        solveSphereSeaLevel(sillPlanet);
+        const double expectedInner = -5.0 + g1.area[size_t(ocean)] / g1.area[size_t(inner)];
+        expect(std::abs(double(sillPlanet.freshwaterLevel[size_t(inner)]) - expectedInner) < 1e-3,
+               "already-full preexisting first basin passes +1a overflow into second basin",
+               sillPlanet.freshwaterLevel[size_t(inner)], expectedInner);
+
+        // DREV-074: deep authoritative enclosed lake (-420 m over -534 m bed, > 85 m deep) stays visible in sampleSphereTerrain!
+        {
+            SpherePlanet deepP = world.planet;
+            const IcoGrid& dg = *deepP.grid;
+            const int32_t ctr = 0;
+            deepP.elevation.assign(size_t(dg.cells), 100.0f);
+            deepP.elevation[size_t(ctr)] = -534.0f;
+            deepP.oceanWet.assign(size_t(dg.cells), 0);
+            deepP.oceanMask.assign(size_t(dg.cells), 0.0f);
+            deepP.freshwaterLevel.assign(size_t(dg.cells), -1e5f);
+            deepP.freshwaterLevel[size_t(ctr)] = -420.0f;
+            for (uint8_t k = 0; k < dg.degree[size_t(ctr)]; ++k) {
+                const int32_t nb = dg.neighbors[size_t(ctr)][k];
+                deepP.elevation[size_t(nb)] = -534.0f;
+                deepP.freshwaterLevel[size_t(nb)] = -420.0f;
+            }
+            const SphereTerrainColumn dcol = sampleSphereTerrain(deepP, dg.centre[size_t(ctr)]);
+            expect(std::abs(dcol.freshwaterLevel - (-420.0)) < 1.0,
+                   "deep enclosed lake (> 85 m deep) must remain visible in sampleSphereTerrain",
+                   dcol.freshwaterLevel);
+        }
 
         // DREV-015 nested chain & Y-fork at secondary sills (-1 m) on L2 grid: zero floating sills, 100% mass closure.
         {
@@ -602,9 +652,33 @@ void checkSphereWorld() {
             }
             expect(std::abs(vol - l2.surfaceWater) / l2.surfaceWater < 1e-6
                        && l2.freshwaterLevel[size_t(S2)] < -1e4f && l2.freshwaterLevel[size_t(S2b)] < -1e4f
-                       && l2.freshwaterLevel[size_t(B)] > -1.5f && l2.freshwaterLevel[size_t(D)] > -3.5f,
-                   "secondary-sill Y-fork conserves 100% of water across both sibling branches",
+                       && l2.freshwaterLevel[size_t(B)] > -2.5f && l2.freshwaterLevel[size_t(D)] > -2.5f
+                       && std::abs(l2.freshwaterLevel[size_t(B)] - l2.freshwaterLevel[size_t(D)]) < 1e-3f,
+                   "secondary-sill Y-fork conserves 100% of water symmetrically across both sibling branches",
                    vol / l2.surfaceWater, l2.freshwaterLevel[size_t(D)]);
+
+            // Symmetric Y-fork: B(-4) & D(-4) behind equal sills S2(-1) & S2b(-1) split partial overflow evenly
+            // AND produce identical levels after cyclically rotating A's neighbor list (DREV-015).
+            l2.elevation[size_t(D)] = -4.0f;
+            l2.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)] + 1.0 * g2.area[size_t(B)];
+            solveSphereSeaLevel(l2);
+            const float levelB = l2.freshwaterLevel[size_t(B)];
+            const float levelD = l2.freshwaterLevel[size_t(D)];
+            expect(std::abs(levelB - levelD) < 1e-3f && levelB > -3.8f,
+                   "symmetric Y-fork behind equal sills fills both branches equally (order-invariant)",
+                   levelB, levelD);
+            IcoGrid rotatedGrid = g2;
+            const uint8_t degA = rotatedGrid.degree[size_t(A)];
+            std::rotate(rotatedGrid.neighbors[size_t(A)].begin(),
+                        rotatedGrid.neighbors[size_t(A)].begin() + 1,
+                        rotatedGrid.neighbors[size_t(A)].begin() + degA);
+            SpherePlanet l2Rot = l2;
+            l2Rot.grid = std::make_shared<const IcoGrid>(std::move(rotatedGrid));
+            solveSphereSeaLevel(l2Rot);
+            expect(std::abs(l2Rot.freshwaterLevel[size_t(B)] - levelB) < 1e-5f
+                       && std::abs(l2Rot.freshwaterLevel[size_t(D)] - levelD) < 1e-5f,
+                   "symmetric Y-fork is invariant to cyclic permutation of neighbor order",
+                   l2Rot.freshwaterLevel[size_t(B)], l2Rot.freshwaterLevel[size_t(D)]);
         }
     }
 

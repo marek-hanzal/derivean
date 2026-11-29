@@ -1,6 +1,7 @@
 #include "game/type/Game.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "water/type/WaterTransfer.hpp"
 #include "Expect.hpp"
 
 #include <chrono>
@@ -319,15 +320,15 @@ void testPolarTransportAndEditPersistence() {
                     setVoxel(game.world, rotPool + Cell{dx, 1, dz}, Material::Air);
                 }
             }
-        // Water at (0,0,0), thin 8x1x1 bar rotated 45 deg around Y placed so its empty AABB corner overlaps (0,0,0)
-        // while all 8 real voxels miss (0,0,0) by > 0.35 m.
+        // Water at (0,0,0) inside 3x3 basin (X,Z in [-1, 2]), thin 8x1x1 bar rotated +45 deg around Y at (0, 14, 6):
+        // empty AABB corner [0..2, 0.34..2] overlaps the wet pool while ALL 8 real voxels keep X + Z >= 6.0 (strictly outside pool & walls).
         seedWater(game.water, game.world, {rotPool, rotPool + Cell{1, 2, 1}}, WaterUnits);
-        const Cell thinMin = rotPool + Cell{0, 14, 4};
+        const Cell thinMin = rotPool + Cell{0, 14, 6};
         VoxelPiece thinBar{Voxels({thinMin, thinMin + Cell{8, 1, 1}}), 30.0f, 0.7f};
         for (int x = thinMin.x; x < thinMin.x + 8; ++x) thinBar.voxels[{x, thinMin.y, thinMin.z}] = Material::Basalt;
         const Pose rotPose{
             {double(thinMin.x) * VoxelSize, double(thinMin.y) * VoxelSize, double(thinMin.z) * VoxelSize},
-            {0.0f, 0.38268343f, 0.0f, 0.92387953f}, // +45 deg around Y: bar extends toward (+X, -Z), missing (0,0,0)
+            {0.0f, 0.38268343f, 0.0f, 0.92387953f}, // +45 deg around Y: bar extends toward (+X, -Z), X + Z >= 6
         };
         Frame rsf{};
         spawnDebrisPiece(game, rsf, thinBar, rotPose, {}, {});
@@ -335,6 +336,59 @@ void testPolarTransportAndEditPersistence() {
         for (int s = 0; s < 16; ++s) advance(game, fallCmd);
         expect(game.waveImpulses.size() == impulsesBeforeRot,
                "Rotated thin slab must not emit a false Splash from an empty AABB corner");
+
+        // DREV-051: partial horizontal overlap (3.75 cm) must STILL emit Splash via exact OBB-vs-AABB intersection!
+        const Cell partialPool = cellAt({feet[0] - 12.0, *ready.ground + 3.0, feet[2] - 8.0});
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx) {
+                setVoxel(game.world, partialPool + Cell{dx, -1, dz}, Material::Granite);
+                setVoxel(game.world, partialPool + Cell{dx, 0, dz}, Material::Air);
+                setVoxel(game.world, partialPool + Cell{dx, 1, dz}, Material::Air);
+            }
+        // Single wet cell at partialPool (surfaceY = (partialPool.y + 1) * VoxelSize); 1x1x1 cube overlaps X by only 3.75 cm!
+        seedWater(game.water, game.world, {partialPool, partialPool + Cell{1, 1, 1}}, WaterUnits);
+        const Cell partialMin = partialPool + Cell{0, 1, 0};
+        VoxelPiece partialCube{Voxels({partialMin, partialMin + Cell{1, 1, 1}}), 20.0f, 0.7f};
+        partialCube.voxels[partialMin] = Material::Basalt;
+        const Pose partialPose{
+            {(double(partialPool.x) + 0.70) * double(VoxelSize), (double(partialPool.y) + 1.05) * double(VoxelSize), double(partialPool.z) * double(VoxelSize)},
+            {0.0f, 0.0f, 0.0f, 1.0f},
+        };
+        Frame psf{};
+        spawnDebrisPiece(game, psf, partialCube, partialPose, {0.0, -2.5, 0.0}, {});
+        const size_t impulsesBeforePartial = game.waveImpulses.size();
+        Command shortCmd = idleCommand(1.0 / 60.0);
+        advance(game, shortCmd);
+        expect(game.waveImpulses.size() > impulsesBeforePartial,
+               "3.75 cm partial horizontal overlap of a falling voxel with wet cell must emit Splash");
+
+        // DREV-051: 45-deg tilted voxel whose rotated bottom corner (2.59 cm deeper) crosses a wet surface must emit Splash!
+        const Cell tiltPool = cellAt({feet[0] - 14.0, *ready.ground + 3.0, feet[2] - 8.0});
+        for (int dz = -2; dz <= 2; ++dz)
+            for (int dx = -2; dx <= 2; ++dx) {
+                setVoxel(game.world, tiltPool + Cell{dx, -1, dz}, Material::Granite);
+                setVoxel(game.world, tiltPool + Cell{dx, 0, dz}, Material::Air);
+                setVoxel(game.world, tiltPool + Cell{dx, 1, dz}, Material::Air);
+            }
+        seedWater(game.water, game.world, {tiltPool, tiltPool + Cell{1, 1, 1}}, WaterUnits);
+        const Cell tiltMin = tiltPool + Cell{0, 2, 0};
+        VoxelPiece tiltCube{Voxels({tiltMin, tiltMin + Cell{1, 1, 1}}), 20.0f, 0.7f};
+        tiltCube.voxels[tiltMin] = Material::Basalt;
+        // For +45 deg around X, local center (0.5, 0.5, 0.5)*VoxelSize maps to (0.5, 0, 0.7071)*VoxelSize and
+        // halfWorldY = 0.7071*VoxelSize (~0.0884 m vs unrotated 0.0625 m -> 2.59 cm deeper!).
+        // Start vBottom at surfY + 0.005 m so a 1.7 cm drop crosses surfY with the rotated corner while
+        // the old unrotated bottom (vCenter.y - 0.5*VoxelSize) would still be +1.4 cm above surfY!
+        const double surfY = double(tiltPool.y + 1) * double(VoxelSize);
+        const Pose tiltPose{
+            {double(tiltPool.x) * double(VoxelSize), surfY + 0.0934, (double(tiltPool.z) + 0.5 - 0.7071) * double(VoxelSize)},
+            {0.38268343f, 0.0f, 0.0f, 0.92387953f}, // +45 deg around X
+        };
+        Frame tsf{};
+        spawnDebrisPiece(game, tsf, tiltCube, tiltPose, {0.0, -2.0, 0.0}, {});
+        const size_t impulsesBeforeTilt = game.waveImpulses.size();
+        advance(game, shortCmd);
+        expect(game.waveImpulses.size() > impulsesBeforeTilt,
+               "45-degree tilted falling voxel crossing wet surface with its bottom corner must emit Splash");
     }
 
     // 2d. DREV-012 sub-voxel anchor shift + dig & silent reanchor water loop (0 -> 0.05 -> 0.08 -> 0 m).
@@ -386,6 +440,13 @@ void testPolarTransportAndEditPersistence() {
         Command loopC = idleCommand(); loopC.teleportSphere = baseUp; advance(game, loopC);
         expect(waterAt(game.water, waterLoopCell) == 100 && waterAt(game.water, editCell) == 0,
                "Closed wet anchor loop with non-mutating water ticks must return 100 water units to exact original cell");
+
+        // DREV-012: draining and refilling a cell via addWater (100 -> 0 -> 100) must invalidate its retained ECEF origin.
+        expect(!game.water.origins.empty(), "Silent reanchor retained water origin before drain/refill");
+        addWater(game.water, waterLoopCell, -100);
+        expect(!game.water.origins.contains(waterLoopCell), "Draining via addWater must invalidate cell origin");
+        addWater(game.water, waterLoopCell, 100);
+        expect(!game.water.origins.contains(waterLoopCell), "Refilling via addWater must not revive stale cell origin");
     }
 
     // 2c. DREV-050: moving across a cloud cell within < 3 s updates mesoRain immediately from cached latestClouds.

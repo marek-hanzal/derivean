@@ -16,7 +16,8 @@ void spawnDebris(Game& game, Frame& frame, const VoxelPiece& piece,
     const auto body = explicitPose
         ? game.physics.addDebris(piece, *explicitPose, linearVel, angularVel)
         : game.physics.addDebris(piece);
-    game.bodies.push_back({body, piece.mass, false, 1e30, false, piece});
+    const double initialBottom = game.physics.verticalExtent(body).first;
+    game.bodies.push_back({body, piece.mass, false, initialBottom, true, piece});
     frame.spawned.push_back({body.GetIndexAndSequenceNumber(), meshFaces(halo, bounds)});
 }
 

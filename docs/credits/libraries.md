@@ -49,3 +49,4 @@ No code from these projects is in the repository, so none of their licences bind
 - **Yale Bright Star Catalogue (BSC5)** (`@render/assets/bsc5.bin`, 9,096 J2000 stars), **NASA/GSFC SVS #4851 / ESA Gaia DR2** Milky Way panorama (`@render/assets/milkyway.webp`), and **NASA LRO/CGI Moon** albedo (`@render/assets/moon.jpg`) are embedded directly into the native binary at build time.
 - **AgX Tone Mapping** (Troy Sobotka / Blender 4.x, 16.5 EV inset/outset polynomial fit): `@render/shader/common/Common.slang:37`.
 - **Proleptic Gregorian `civil_from_days`** (Howard Hinnant, 2013, `howardhinnant.github.io/date_algorithms.html`): `@app/src/calendar/fn/CalendarFormat.cpp:16`.
+- **15-Axis OBB-vs-AABB Separating Axis Test** (Christer Ericson, 2004, *Real-Time Collision Detection*, Morgan Kaufmann, §4.4.1, ISBN 978-1-55860-732-3): `@engine/src/game/fn/Game.cpp:72` (`obbIntersectsAabb` for exact rotated-voxel water-splash intersection).
