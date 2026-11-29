@@ -14,9 +14,43 @@ struct WaveUniforms {
     WaveCompGpu comps[6];
 };
 
+struct ShadowUniforms {
+    float4x4 lightViewProj[4];
+    float4 cascadeSplits;
+    float4 shadowParams;
+    float4 cloudPlace0;
+    float4 cloudPlace1;
+    float4 cloudBeyond;
+};
+
 [[vk::binding(0, 3)]] ConstantBuffer<CubeUniforms> uCube : register(b0, space3);
 [[vk::binding(1, 3)]] ConstantBuffer<SkyUniforms> uSky : register(b1, space3);
 [[vk::binding(2, 3)]] ConstantBuffer<WaveUniforms> uWave : register(b2, space3);
+[[vk::binding(3, 3)]] ConstantBuffer<ShadowUniforms> uShadow : register(b3, space3);
+[[vk::binding(0, 2)]] Sampler2D cloudShadow0 : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D cloudShadow1 : register(t1, space2) : register(s1, space2);
+
+float evalWaterCloudShadow(float3 worldPos) {
+    float3 sun = uSky.sunDirAndEclipse.xyz;
+    if (sun.y <= 0.0 || uShadow.cloudPlace1.z <= 0.0) return 1.0;
+    float invY = max(sun.y, 0.12);
+    float4 p0 = uShadow.cloudPlace0;
+    float2 foot0 = worldPos.xz - sun.xz * ((worldPos.y - p0.w) / invY);
+    float2 at0 = (foot0 - p0.xy) / max(p0.z, 1.0) + 0.5;
+    float2 edge0 = min(at0, 1.0 - at0);
+    float nearHeld = smoothstep(0.0, 0.06, min(edge0.x, edge0.y)) * ((p0.z > 0.0) ? 1.0 : 0.0);
+    float nearLit = (nearHeld > 0.001) ? cloudShadow0.SampleLevel(at0, 0.0).r : 1.0;
+    float farMix = uShadow.cloudBeyond.x;
+    if (nearHeld < 0.999) {
+        float4 p1 = uShadow.cloudPlace1;
+        float2 foot1 = worldPos.xz - sun.xz * ((worldPos.y - p1.w) / invY);
+        float2 at1 = (foot1 - p1.xy) / max(p1.z, 1.0) + 0.5;
+        float2 edge1 = min(at1, 1.0 - at1);
+        float farHeld = smoothstep(0.0, 0.06, min(edge1.x, edge1.y)) * ((p1.z > 0.0) ? 1.0 : 0.0);
+        if (farHeld > 0.001) farMix = lerp(uShadow.cloudBeyond.x, cloudShadow1.SampleLevel(at1, 0.0).r, farHeld);
+    }
+    return lerp(farMix, nearLit, nearHeld);
+}
 
 struct FSIn {
     float3 worldPos : TEXCOORD0;
@@ -61,15 +95,17 @@ float4 fsMain(FSIn i) : SV_Target0 {
     R.y = max(R.y, 0.01);
     float3 skyRefl = evalSkyRadiance(uSky, normalize(R));
 
+    float cloudLit = evalWaterCloudShadow(i.worldPos);
+
     // Pope & Fry water chemistry backscatter & absorption tint illuminated by hemisphere + Sun.
     float3 waterTint = uWave.scatter.rgb * 4.5 + exp(-uWave.absorption.rgb * 8.0) * float3(0.014, 0.052, 0.088);
-    float3 deepScatter = waterTint * (uSky.skyAmbientAndSea.rgb * 0.65 + uSky.sunLightAndExp.rgb * max(uSky.sunDirAndEclipse.y, 0.0) * 0.35);
+    float3 deepScatter = waterTint * (uSky.skyAmbientAndSea.rgb * 0.65 + uSky.sunLightAndExp.rgb * max(uSky.sunDirAndEclipse.y, 0.0) * (0.35 * cloudLit));
 
     // Crisp solar & lunar specular glint on wavelets.
     float3 H = normalize(V + uSky.sunDirAndEclipse.xyz);
     float ndh = saturate(dot(N, H));
     float specSun = pow(ndh, 320.0) * 1.9 + pow(ndh, 36.0) * 0.09;
-    float3 sunGlint = uSky.sunLightAndExp.rgb * (specSun * smoothstep(-0.02, 0.08, uSky.sunDirAndEclipse.y));
+    float3 sunGlint = uSky.sunLightAndExp.rgb * (specSun * cloudLit * smoothstep(-0.02, 0.08, uSky.sunDirAndEclipse.y));
 
     float3 Hm = normalize(V + uSky.moonDirAndIllum.xyz);
     float specMoon = pow(saturate(dot(N, Hm)), 180.0) * 0.16 * uSky.moonDirAndIllum.w * smoothstep(0.0, 0.15, uSky.moonDirAndIllum.y);

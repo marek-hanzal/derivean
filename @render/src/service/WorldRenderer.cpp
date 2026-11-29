@@ -74,7 +74,6 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
     renderOrigin_ = cam.renderOrigin;
 
-    atmosphere_.syncCloudField(dev, *frame);
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
     SDL_EndGPUCopyPass(copy);
@@ -84,6 +83,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
 
     ShadowFragUniforms shadowUniforms{};
     terrain_.drawShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms);
+    atmosphere_.updateCloudShadows(cmd, gpu_, *frame, cam, skyRes.uniforms, opts.elapsedSec, shadowUniforms);
 
     SDL_GPUColorTargetInfo colorTarget{};
     colorTarget.texture = gpu_.hdrColor();
@@ -99,8 +99,8 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
 
     SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
     terrain_.drawTerrain(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
-    sky_.draw(cmd, mainPass, gpu_, cam, skyRes.uniforms, opts.pixelScale);
-    terrain_.drawWater(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
+    sky_.draw(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, opts.pixelScale, opts.elapsedSec);
+    terrain_.drawWater(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
     atmosphere_.drawPrecipitation(cmd, mainPass, *frame, cam, skyRes.uniforms, opts.elapsedSec);
     SDL_EndGPURenderPass(mainPass);
 
@@ -111,7 +111,9 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     updateOcularState(ocular_, cam, skyRes, dt, underwater, compUniforms, w, h);
     compUniforms.sunColorAndSize.w = frame->waterDepth.value_or(0.0f);
     compUniforms.screenSize.w = opts.elapsedSec;
-    compose_.draw(cmd, outTarget, gpu_, compUniforms);
+    compUniforms.depthParams = glm::vec4(cam.nearPlane, float(gpu_.halfWidth()), float(gpu_.halfHeight()),
+                                         (atmosphere_.cloudsActive() && !underwater) ? 1.0f : 0.0f);
+    compose_.draw(cmd, outTarget, gpu_, atmosphere_.resolvedCloudsTexture(gpu_), compUniforms);
 
     const auto st = terrain_.stats();
     diag_.terrainFaces = st.terrainFaces;

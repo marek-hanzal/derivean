@@ -7,7 +7,7 @@ namespace derivean::render {
 bool ComposePass::init(GpuContext& gpu) {
     SDL_GPUDevice* dev = gpu.device();
     SDL_GPUShader* vs = loadEmbeddedShader(dev, {"shader/post/Compose.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0});
-    SDL_GPUShader* fs = loadEmbeddedShader(dev, {"shader/post/Compose.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 0, 1});
+    SDL_GPUShader* fs = loadEmbeddedShader(dev, {"shader/post/Compose.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0, 0, 1});
     if (!vs || !fs) {
         if (vs) SDL_ReleaseGPUShader(dev, vs);
         if (fs) SDL_ReleaseGPUShader(dev, fs);
@@ -43,7 +43,7 @@ void ComposePass::destroy(SDL_GPUDevice* device) {
 }
 
 void ComposePass::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
-                       const ComposeUniforms& uniforms) {
+                       SDL_GPUTexture* resolvedClouds, const ComposeUniforms& uniforms) {
     SDL_GPUColorTargetInfo target{};
     target.texture = swapchain;
     target.load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -53,13 +53,14 @@ void ComposePass::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, con
     SDL_BindGPUGraphicsPipeline(pass, pipeline_);
     SDL_PushGPUFragmentUniformData(cmd, 0, &uniforms, sizeof(uniforms));
 
-    SDL_GPUTextureSamplerBinding tex[4] = {
+    SDL_GPUTextureSamplerBinding tex[5] = {
         {gpu.hdrColor(), gpu.linearClamp()},
         {gpu.sceneDepth(), gpu.nearestClamp()},
-        {gpu.cloudColor(), gpu.linearClamp()},
+        {resolvedClouds ? resolvedClouds : gpu.cloudColor(), gpu.linearClamp()},
         {gpu.fogColor(), gpu.linearClamp()},
+        {gpu.depthHalf(), gpu.nearestClamp()},
     };
-    SDL_BindGPUFragmentSamplers(pass, 0, tex, 4);
+    SDL_BindGPUFragmentSamplers(pass, 0, tex, 5);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
 }

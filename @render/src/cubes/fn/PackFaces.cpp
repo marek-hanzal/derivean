@@ -75,6 +75,9 @@ void CubeLevelBatch::clear() {
     liveFaces_ = 0;
     dirty_ = false;
     fullUpload_ = true;
+    seamsDirty_ = true;
+    lastInnerCut_.reset();
+    lastOwnSquare_.reset();
     dirtyMin_ = UINT32_MAX;
     dirtyMax_ = 0;
 }
@@ -125,20 +128,24 @@ void CubeLevelBatch::setChunk(uint64_t key, const derivean::FaceMesh& faces,
     };
     std::vector<PackedFace> packed;
     packEngineFaces(faces, level_, relHome, rise, packed);
-    setPackedChunk(key, packed);
+    setPackedChunk(key, packed, worldHomeCubes, false);
 }
 
-void CubeLevelBatch::setPackedChunk(uint64_t key, const std::vector<PackedFace>& packed) {
+void CubeLevelBatch::setPackedChunk(uint64_t key, const std::vector<PackedFace>& packed,
+                                    std::array<int32_t, 3> worldHomeCubes, bool isSeam) {
     if (auto it = spans_.find(key); it != spans_.end()) {
         liveFaces_ -= it->second.count;
         freeSpan(it->second);
         spans_.erase(it);
     }
+    if (!isSeam) seamsDirty_ = true;
     if (packed.empty()) {
         compactIfFragmented();
         return;
     }
-    const FaceSpan span = allocateSpan(uint32_t(packed.size()));
+    FaceSpan span = allocateSpan(uint32_t(packed.size()));
+    span.worldHome = worldHomeCubes;
+    span.isSeam = isSeam;
     std::memcpy(cpu_.data() + span.offset, packed.data(), packed.size() * sizeof(PackedFace));
     spans_[key] = span;
     liveFaces_ += span.count;
@@ -151,10 +158,100 @@ void CubeLevelBatch::setPackedChunk(uint64_t key, const std::vector<PackedFace>&
 void CubeLevelBatch::removeChunk(uint64_t key) {
     auto it = spans_.find(key);
     if (it == spans_.end()) return;
+    if (!it->second.isSeam) seamsDirty_ = true;
     liveFaces_ -= it->second.count;
     freeSpan(it->second);
     spans_.erase(it);
     compactIfFragmented();
+}
+
+void CubeLevelBatch::updateLodSeams(const std::optional<CubeCut>& worldInnerCut,
+                                    const std::optional<CubeCut>& worldOwnSquare, int chunkSide) {
+    if (!seamsDirty_ && worldInnerCut == lastInnerCut_ && worldOwnSquare == lastOwnSquare_) return;
+    seamsDirty_ = false;
+    lastInnerCut_ = worldInnerCut;
+    lastOwnSquare_ = worldOwnSquare;
+
+    constexpr uint64_t kCapKey = UINT64_MAX - 1ULL;
+    constexpr uint64_t kSkirtKey = UINT64_MAX - 2ULL;
+
+    const int32_t depth = std::max<int32_t>(8, int32_t(std::ceil(8.0 * edge_ / std::max(yEdge_, 0.01))));
+
+    auto buildSeams = [&](const std::optional<CubeCut>& worldRect, bool outwardSkirt) -> std::vector<PackedFace> {
+        std::vector<PackedFace> out;
+        if (!worldRect) return out;
+        const CubeCut cut{
+            worldRect->x0 - anchor_[0],
+            worldRect->x1 - anchor_[0],
+            worldRect->z0 - anchor_[2],
+            worldRect->z1 - anchor_[2],
+        };
+        if (cut.x0 >= cut.x1 || cut.z0 >= cut.z1) return out;
+
+        for (const auto& [key, span] : spans_) {
+            if (span.isSeam || span.count == 0) continue;
+            const int32_t cx = span.worldHome[0] - anchor_[0];
+            const int32_t cz = span.worldHome[2] - anchor_[2];
+            if (outwardSkirt) {
+                const bool insideX = cx < cut.x1 && cx + chunkSide > cut.x0;
+                const bool insideZ = cz < cut.z1 && cz + chunkSide > cut.z0;
+                if (!insideX || !insideZ) continue;
+                const bool touchX = (cx <= cut.x0 && cx + chunkSide > cut.x0) || (cx < cut.x1 && cx + chunkSide >= cut.x1);
+                const bool touchZ = (cz <= cut.z0 && cz + chunkSide > cut.z0) || (cz < cut.z1 && cz + chunkSide >= cut.z1);
+                if (!touchX && !touchZ) continue;
+            } else {
+                const bool besideX = (cx < cut.x0 && cx + chunkSide >= cut.x0) || (cx <= cut.x1 && cx + chunkSide > cut.x1);
+                const bool besideZ = (cz < cut.z0 && cz + chunkSide >= cut.z0) || (cz <= cut.z1 && cz + chunkSide > cut.z1);
+                if (!(besideX && cz < cut.z1 && cz + chunkSide > cut.z0) &&
+                    !(besideZ && cx < cut.x1 && cx + chunkSide > cut.x0)) continue;
+            }
+
+            for (uint32_t i = 0; i < span.count; ++i) {
+                const auto& f = cpu_[span.offset + i];
+                const uint32_t axis = f.w3 & 3u;
+                const bool neg = ((f.w3 >> 2) & 1u) != 0;
+                if (axis != 1u || neg) continue;
+                const int32_t top = signExt16(f.w0 & 0xFFFFu);
+                const int32_t z0 = signExt16((f.w0 >> 16) & 0xFFFFu);
+                const int32_t x0 = signExt16(f.w1 & 0xFFFFu);
+                const int32_t sizeU = int32_t((f.w1 >> 16) & 0xFFFFu);
+                const int32_t sizeV = int32_t(f.w2 & 0xFFFFu);
+                const uint32_t mat = (f.w2 >> 16) & 255u;
+                if (sizeU <= 0 || sizeV <= 0) continue;
+                const int32_t z1 = z0 + sizeU;
+                const int32_t x1 = x0 + sizeV;
+
+                const int32_t zLo = std::max(z0, cut.z0);
+                const int32_t zHi = std::min(z1, cut.z1);
+                if (zHi > zLo) {
+                    if (outwardSkirt) {
+                        if (x0 <= cut.x0 && x1 > cut.x0) out.push_back(makeFace(0, true, cut.x0, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
+                        if (x0 < cut.x1 && x1 >= cut.x1) out.push_back(makeFace(0, false, cut.x1, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
+                    } else {
+                        if (x0 < cut.x0 && x1 >= cut.x0) out.push_back(makeFace(0, false, cut.x0, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
+                        if (x0 <= cut.x1 && x1 > cut.x1) out.push_back(makeFace(0, true, cut.x1, top - depth, zLo, uint32_t(depth), uint32_t(zHi - zLo), mat, 0, level_, 0, true));
+                    }
+                }
+                const int32_t xLo = std::max(x0, cut.x0);
+                const int32_t xHi = std::min(x1, cut.x1);
+                if (xHi > xLo) {
+                    if (outwardSkirt) {
+                        if (z0 <= cut.z0 && z1 > cut.z0) out.push_back(makeFace(2, true, cut.z0, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
+                        if (z0 < cut.z1 && z1 >= cut.z1) out.push_back(makeFace(2, false, cut.z1, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
+                    } else {
+                        if (z0 < cut.z0 && z1 >= cut.z0) out.push_back(makeFace(2, false, cut.z0, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
+                        if (z0 <= cut.z1 && z1 > cut.z1) out.push_back(makeFace(2, true, cut.z1, xLo, top - depth, uint32_t(xHi - xLo), uint32_t(depth), mat, 0, level_, 0, true));
+                    }
+                }
+            }
+        }
+        return out;
+    };
+
+    const auto caps = buildSeams(worldInnerCut, false);
+    const auto skirts = buildSeams(worldOwnSquare, true);
+    setPackedChunk(kCapKey, caps, {0, 0, 0}, true);
+    setPackedChunk(kSkirtKey, skirts, {0, 0, 0}, true);
 }
 
 void CubeLevelBatch::compactIfFragmented() {
@@ -187,6 +284,7 @@ void CubeLevelBatch::ensureAnchorNear(std::array<double, 3> worldEye) {
         shiftPackedFaces(cpu_, shift);
         dirty_ = true;
         fullUpload_ = true;
+        seamsDirty_ = true;
     }
 }
 

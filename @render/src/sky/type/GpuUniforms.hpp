@@ -82,6 +82,9 @@ struct alignas(16) ShadowFragUniforms {
     std::array<glm::mat4, 4> lightViewProj{};
     glm::vec4 cascadeSplits{48.0f, 220.0f, 1200.0f, 6500.0f};
     glm::vec4 shadowParams{1.0f / 2048.0f, 0.0018f, 1.0f, 0.0f};
+    glm::vec4 cloudPlace0{}; // xy = centreXZ (render space), z = span m (0 = inactive), w = plane Y (render space)
+    glm::vec4 cloudPlace1{};
+    glm::vec4 cloudBeyond{1.0f, 0.0f, 0.0f, 0.0f}; // x = fallback transmittance beyond far map
 };
 
 struct alignas(16) PaletteUniforms {
@@ -105,6 +108,7 @@ struct alignas(16) ComposeUniforms {
     glm::vec4 ocularState{};
     glm::vec4 sunColorAndSize{};
     glm::vec4 screenSize{};
+    glm::vec4 depthParams{}; // x = nearPlane, y = halfW, z = halfH, w = cloudsActive [0/1]
     std::array<glm::vec4, 6> bleach{};
 };
 

@@ -12,7 +12,7 @@ public:
     void destroy(SDL_GPUDevice* device);
 
     void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
-              const ComposeUniforms& uniforms);
+              SDL_GPUTexture* resolvedClouds, const ComposeUniforms& uniforms);
 
 private:
     SDL_GPUGraphicsPipeline* pipeline_{};

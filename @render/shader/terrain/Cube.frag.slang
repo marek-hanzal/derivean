@@ -6,6 +6,9 @@ struct ShadowUniforms {
     float4x4 lightViewProj[4];
     float4 cascadeSplits;   // far range of cascades 0..3 (m)
     float4 shadowParams;    // x = texelSize0, y = bias, z = active [0/1], w = snowCover [0..1]
+    float4 cloudPlace0;     // xy = near cloud shadow centreXZ, z = span m, w = plane Y
+    float4 cloudPlace1;     // xy = far cloud shadow centreXZ, z = span m, w = plane Y
+    float4 cloudBeyond;     // x = fallback cloud transmittance beyond far map
 };
 
 struct PaletteUniforms {
@@ -21,6 +24,8 @@ struct PaletteUniforms {
 [[vk::binding(1, 2)]] Sampler2D shadowMap1 : register(t1, space2) : register(s1, space2);
 [[vk::binding(2, 2)]] Sampler2D shadowMap2 : register(t2, space2) : register(s2, space2);
 [[vk::binding(3, 2)]] Sampler2D shadowMap3 : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler2D cloudShadow0 : register(t4, space2) : register(s4, space2);
+[[vk::binding(5, 2)]] Sampler2D cloudShadow1 : register(t5, space2) : register(s5, space2);
 
 struct FSIn {
     float3 worldPos  : TEXCOORD0;
@@ -65,6 +70,41 @@ float evalSunShadow(float3 worldPos, float3 normal, float range) {
         return sampleCascade(shadowMap3, mul(uShadow.lightViewProj[3], p4), uShadow.shadowParams.x * 1.5);
     }
     return 1.0;
+}
+
+float sampleCloudShadow4(Sampler2D cmap, float2 at) {
+    static const float kTap = 0.75 / 512.0;
+    return (cmap.SampleLevel(at + float2( kTap,  kTap), 0.0).r
+          + cmap.SampleLevel(at + float2(-kTap,  kTap), 0.0).r
+          + cmap.SampleLevel(at + float2( kTap, -kTap), 0.0).r
+          + cmap.SampleLevel(at + float2(-kTap, -kTap), 0.0).r) * 0.25;
+}
+
+// 1:1 port of @game/src/clouds/fn/cloudShadow.ts: projects ground point along sun rays onto near/far cloud shadow maps.
+float evalCloudShadow(float3 worldPos) {
+    float3 sun = uSky.sunDirAndEclipse.xyz;
+    if (sun.y <= 0.0 || uShadow.cloudPlace1.z <= 0.0) return 1.0;
+    float invY = max(sun.y, 0.12);
+
+    float4 p0 = uShadow.cloudPlace0;
+    float2 foot0 = worldPos.xz - sun.xz * ((worldPos.y - p0.w) / invY);
+    float2 at0 = (foot0 - p0.xy) / max(p0.z, 1.0) + 0.5;
+    float2 edge0 = min(at0, 1.0 - at0);
+    float nearHeld = smoothstep(0.0, 0.06, min(edge0.x, edge0.y)) * ((p0.z > 0.0) ? 1.0 : 0.0);
+
+    float nearLit = (nearHeld > 0.001) ? sampleCloudShadow4(cloudShadow0, at0) : 1.0;
+    float farMix = uShadow.cloudBeyond.x;
+    if (nearHeld < 0.999) {
+        float4 p1 = uShadow.cloudPlace1;
+        float2 foot1 = worldPos.xz - sun.xz * ((worldPos.y - p1.w) / invY);
+        float2 at1 = (foot1 - p1.xy) / max(p1.z, 1.0) + 0.5;
+        float2 edge1 = min(at1, 1.0 - at1);
+        float farHeld = smoothstep(0.0, 0.06, min(edge1.x, edge1.y)) * ((p1.z > 0.0) ? 1.0 : 0.0);
+        if (farHeld > 0.001) {
+            farMix = lerp(uShadow.cloudBeyond.x, sampleCloudShadow4(cloudShadow1, at1), farHeld);
+        }
+    }
+    return lerp(farMix, nearLit, nearHeld);
 }
 
 // Broad multi-octave world-anchored terrain variation matching groundTone.ts.
@@ -149,7 +189,7 @@ float4 fsMain(FSIn i) : SV_Target0 {
     float open = pow(0.82, occVal);
 
     float ndl = dot(normal, uSky.sunDirAndEclipse.xyz);
-    float lit = (ndl > 0.0) ? evalSunShadow(i.worldPos, normal, range) : 0.0;
+    float lit = (ndl > 0.0) ? (evalSunShadow(i.worldPos, normal, range) * evalCloudShadow(i.worldPos)) : 0.0;
 
     float3 light = evalFaceLight(uSky, normal, open, lit)
                  + evalFlashlight(uSky, i.worldPos, normal) * (1.0 - uSky.sunDiscAndPlain.w);

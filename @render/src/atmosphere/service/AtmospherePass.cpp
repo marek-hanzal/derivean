@@ -1,10 +1,9 @@
-// Cohesive half-res 3D volumetric cloud raymarch, heterogeneous valley fog & rainbow, and 3D rain/snow pass (~265 lines).
+// Cohesive 1:1 volumetric cloud raymarch, temporal resolve, 2-cascade cloud shadows, half-res depth, valley fog & precipitation (~375 lines).
 #include "atmosphere/service/AtmospherePass.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <vector>
 
 namespace derivean::render {
 namespace {
@@ -13,15 +12,39 @@ struct alignas(16) CloudVertUniforms {
     glm::mat4 invViewProj{1.0f};
 };
 
-struct alignas(16) CloudFragUniforms {
-    glm::vec4 eyeWorldAndTime{};
-    glm::vec4 fieldOriginAndSpan{};
-    glm::vec4 bandLow{};
-    glm::vec4 bandMid{};
-    glm::vec4 bandHigh{};
-    glm::vec4 cameraParams{};
-    glm::vec4 camForward{};
-    glm::mat4 invViewProj{1.0f};
+struct alignas(16) HalfDepthUniforms {
+    glm::vec4 params{};
+};
+
+struct alignas(16) CloudMarchUniforms {
+    CloudSkyGpu sky{};
+    glm::vec4 eyeRenderAndHaze{};
+    glm::vec4 camForwardAndNear{};
+    glm::vec4 screenAndFrame{};
+    glm::vec4 auroraUnder{};
+    glm::vec4 cloudFlashPos{};
+    glm::vec4 tornadoVortex{};
+    glm::vec4 skySide{};
+    glm::vec4 skyAnti{};
+    glm::vec4 groundAmbient{};
+};
+
+struct alignas(16) CloudResolveUniforms {
+    glm::mat4 pastClip{1.0f};
+    glm::vec4 pastMoved{};
+    glm::vec4 eyeAndDatum{};
+    glm::vec4 range0{};
+    glm::vec4 range1{};
+    glm::vec4 range2{};
+    glm::vec4 sizesAndPersist{};
+    glm::vec4 texelAndPersist{};
+};
+
+struct alignas(16) CloudShadowGenUniforms {
+    CloudSkyGpu sky{};
+    glm::vec4 place{};
+    glm::vec4 sunDir{};
+    glm::vec4 tornadoVortex{};
 };
 
 struct alignas(16) FogFragUniforms {
@@ -38,8 +61,48 @@ struct alignas(16) PrecipUniforms {
     glm::vec4 windAndRates{};
 };
 
-uint8_t toU8(float v) {
-    return uint8_t(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0L, 255L));
+constexpr float kPersistence = 0.93f;
+constexpr float kHazeDepth = 1.65f;
+
+float sunThrough(float depth) {
+    const float tau = depth * 1.35f;
+    return 0.03f + 0.97f * (std::exp(-tau) * 0.86f + std::exp(-tau * 0.42f) * 0.14f);
+}
+
+glm::vec4 makeTornadoVortex(const derivean::Frame& frame, const CameraMatrices& cam, float elapsedSec) {
+    const double s = frame.storm.tornadoStrength;
+    if (s <= 0.01) return glm::vec4(0.0f);
+    const float sign = (frame.storm.vorticity < 0.0) ? -1.0f : 1.0f;
+    return glm::vec4(
+        float(frame.storm.tornadoPos[0] - cam.renderOrigin[0]),
+        elapsedSec,
+        float(frame.storm.tornadoPos[2] - cam.renderOrigin[2]),
+        float(s) * sign);
+}
+
+SDL_GPUGraphicsPipeline* buildFullscreenPipeline(SDL_GPUDevice* dev, const ShaderMeta& vsMeta,
+                                                 const ShaderMeta& fsMeta, SDL_GPUTextureFormat fmt) {
+    SDL_GPUShader* vs = loadEmbeddedShader(dev, vsMeta);
+    SDL_GPUShader* fs = loadEmbeddedShader(dev, fsMeta);
+    if (!vs || !fs) {
+        if (vs) SDL_ReleaseGPUShader(dev, vs);
+        if (fs) SDL_ReleaseGPUShader(dev, fs);
+        return nullptr;
+    }
+    SDL_GPUColorTargetDescription target{};
+    target.format = fmt;
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = vs;
+    info.fragment_shader = fs;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.target_info.color_target_descriptions = &target;
+    info.target_info.num_color_targets = 1;
+    SDL_GPUGraphicsPipeline* pipe = SDL_CreateGPUGraphicsPipeline(dev, &info);
+    SDL_ReleaseGPUShader(dev, vs);
+    SDL_ReleaseGPUShader(dev, fs);
+    return pipe;
 }
 
 } // namespace
@@ -47,50 +110,43 @@ uint8_t toU8(float v) {
 bool AtmospherePass::init(GpuContext& gpu) {
     SDL_GPUDevice* dev = gpu.device();
 
-    const uint8_t fallback[4] = {90, 60, 70, 40};
-    cloudFieldTex_ = createTextureRgba8(dev, fallback, 1, 1, false);
+    noise_ = createCloudNoiseVolumes(dev);
+    if (!noise_.shapes || !noise_.details || !noise_.levels) return false;
+    if (!field_.init(dev)) return false;
 
-    SDL_GPUColorTargetDescription hdrTarget{};
-    hdrTarget.format = gpu.hdrFormat();
+    shadowCascades_[0] = {14000.0f, 14.0, -1e9, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)};
+    shadowCascades_[1] = {96000.0f, 80.0, -1e9, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f)};
 
-    // 1. Volumetric Clouds pipeline (half-res RGBA16F).
-    SDL_GPUShader* cVs = loadEmbeddedShader(dev, {"shader/clouds/Clouds.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
-    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/clouds/Clouds.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 0, 2});
-    if (!cVs || !cFs) {
-        if (cVs) SDL_ReleaseGPUShader(dev, cVs);
-        if (cFs) SDL_ReleaseGPUShader(dev, cFs);
+    halfDepthPipeline_ = buildFullscreenPipeline(
+        dev,
+        {"shader/post/Compose.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0},
+        {"shader/post/HalfDepth.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 1},
+        SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
+    cloudPipeline_ = buildFullscreenPipeline(
+        dev,
+        {"shader/clouds/Clouds.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1},
+        {"shader/clouds/Clouds.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 0, 0, 2},
+        gpu.hdrFormat());
+    cloudResolvePipeline_ = buildFullscreenPipeline(
+        dev,
+        {"shader/clouds/Clouds.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1},
+        {"shader/clouds/Resolve.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0, 0, 1},
+        gpu.hdrFormat());
+    cloudShadowPipeline_ = buildFullscreenPipeline(
+        dev,
+        {"shader/post/Compose.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0},
+        {"shader/clouds/CloudShadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 0, 1},
+        SDL_GPU_TEXTUREFORMAT_R8_UNORM);
+    fogPipeline_ = buildFullscreenPipeline(
+        dev,
+        {"shader/post/Fog.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1},
+        {"shader/post/Fog.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 2},
+        gpu.hdrFormat());
+    if (!halfDepthPipeline_ || !cloudPipeline_ || !cloudResolvePipeline_ || !cloudShadowPipeline_ || !fogPipeline_) {
         return false;
     }
-    SDL_GPUGraphicsPipelineCreateInfo cp{};
-    cp.vertex_shader = cVs;
-    cp.fragment_shader = cFs;
-    cp.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    cp.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    cp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    cp.target_info.color_target_descriptions = &hdrTarget;
-    cp.target_info.num_color_targets = 1;
-    cloudPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &cp);
-    SDL_ReleaseGPUShader(dev, cVs);
-    SDL_ReleaseGPUShader(dev, cFs);
-    if (!cloudPipeline_) return false;
 
-    // 2. Volumetric Valley Fog & Rainbow pipeline (half-res RGBA16F).
-    SDL_GPUShader* fVs = loadEmbeddedShader(dev, {"shader/post/Fog.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
-    SDL_GPUShader* fFs = loadEmbeddedShader(dev, {"shader/post/Fog.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 2});
-    if (!fVs || !fFs) {
-        if (fVs) SDL_ReleaseGPUShader(dev, fVs);
-        if (fFs) SDL_ReleaseGPUShader(dev, fFs);
-        return false;
-    }
-    SDL_GPUGraphicsPipelineCreateInfo fp = cp;
-    fp.vertex_shader = fVs;
-    fp.fragment_shader = fFs;
-    fogPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &fp);
-    SDL_ReleaseGPUShader(dev, fVs);
-    SDL_ReleaseGPUShader(dev, fFs);
-    if (!fogPipeline_) return false;
-
-    // 3. Rain & Snow streaks pipeline (alpha-blended in main HDR+Depth pass).
+    // Rain & Snow streaks pipeline (alpha-blended in main HDR+Depth pass).
     SDL_GPUShader* pVs = loadEmbeddedShader(dev, {"shader/fx/WeatherFx.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
     SDL_GPUShader* pFs = loadEmbeddedShader(dev, {"shader/fx/WeatherFx.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 1});
     if (!pVs || !pFs) {
@@ -129,45 +185,101 @@ bool AtmospherePass::init(GpuContext& gpu) {
 }
 
 void AtmospherePass::reset() {
-    hasCloudField_ = false;
+    field_.reset();
+    for (auto& c : shadowCascades_) c.lastMs = -1e9;
+    cloudFrames_ = 0;
+    cloudsActive_ = false;
 }
 
 void AtmospherePass::destroy(SDL_GPUDevice* device) {
     if (!device) return;
-    if (cloudPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, cloudPipeline_); cloudPipeline_ = nullptr; }
-    if (fogPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, fogPipeline_); fogPipeline_ = nullptr; }
-    if (precipPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, precipPipeline_); precipPipeline_ = nullptr; }
-    if (cloudFieldTex_) { SDL_ReleaseGPUTexture(device, cloudFieldTex_); cloudFieldTex_ = nullptr; }
+    auto rel = [&](SDL_GPUGraphicsPipeline*& p) {
+        if (p) { SDL_ReleaseGPUGraphicsPipeline(device, p); p = nullptr; }
+    };
+    rel(halfDepthPipeline_);
+    rel(cloudPipeline_);
+    rel(cloudResolvePipeline_);
+    rel(cloudShadowPipeline_);
+    rel(fogPipeline_);
+    rel(precipPipeline_);
+    field_.destroy(device);
+    destroyCloudNoiseVolumes(device, noise_);
 }
 
-void AtmospherePass::syncCloudField(SDL_GPUDevice* device, const derivean::Frame& frame) {
-    if (!frame.clouds) return;
-    const auto& cf = frame.clouds->field;
-    const int n = cf.size;
-    if (n <= 0) return;
+void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuContext& gpu,
+                                        const derivean::Frame& frame, const CameraMatrices& cam,
+                                        const SkyUniforms& sky, float elapsedSec,
+                                        ShadowFragUniforms& ioShadow) {
+    const double nowMs = double(elapsedSec) * 1000.0;
+    field_.apply(frame, nowMs);
+    cloudsActive_ = field_.update(gpu.device(), cam.renderOrigin, frame.eye, nowMs, currentSky_, overhead_);
 
-    const size_t total = size_t(n) * size_t(n);
-    std::vector<uint8_t> rgba(total * 4u, 0);
-    const auto& b0 = cf.band[0].cover;
-    const auto& b1 = cf.band[1].cover;
-    const auto& b2 = cf.band[2].cover;
-    const auto& heap = cf.heaping;
-
-    for (size_t i = 0; i < total; ++i) {
-        rgba[i * 4 + 0] = (i < b0.size()) ? toU8(b0[i]) : 0;
-        rgba[i * 4 + 1] = (i < b1.size()) ? toU8(b1[i]) : 0;
-        rgba[i * 4 + 2] = (i < b2.size()) ? toU8(b2[i]) : 0;
-        rgba[i * 4 + 3] = (i < heap.size()) ? toU8(heap[i]) : 0;
+    if (frame.sphere.recentered || frame.timeJumped) {
+        cloudFrames_ = 0;
+        for (auto& c : shadowCascades_) c.lastMs = -1e9;
     }
 
-    SDL_GPUTexture* next = createTextureRgba8(device, rgba.data(), uint32_t(n), uint32_t(n), false);
-    if (next) {
-        if (cloudFieldTex_) SDL_ReleaseGPUTexture(device, cloudFieldTex_);
-        cloudFieldTex_ = next;
-        hasCloudField_ = true;
-        fieldOriginX_ = float(frame.clouds->origin[0]);
-        fieldOriginZ_ = float(frame.clouds->origin[1]);
-        fieldSpan_ = float(std::max(cf.span, 1000.0));
+    const glm::vec3 sunDir(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
+    const bool lit = cloudsActive_ && (sunDir.y > 0.015f) && (sky.sunDirAndEclipse.w < 0.98f) && (sky.sunDiscAndPlain.w < 0.5f);
+    if (!lit) {
+        ioShadow.cloudPlace0 = glm::vec4(0.0f);
+        ioShadow.cloudPlace1 = glm::vec4(0.0f);
+        ioShadow.cloudBeyond = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        for (auto& c : shadowCascades_) c.lastMs = -1e9;
+        return;
+    }
+
+    ioShadow.cloudBeyond = glm::vec4(1.0f - overhead_.cover * (1.0f - sunThrough(overhead_.opticalDepth)), 0.0f, 0.0f, 0.0f);
+    const float groundY = float(frame.ground.value_or(frame.sphere.seaLevel));
+    const glm::vec4 vortex = makeTornadoVortex(frame, cam, elapsedSec);
+
+    SDL_GPUTextureSamplerBinding tex[4] = {
+        {field_.bandsTexture(), gpu.nearestClamp()},
+        {noise_.shapes, gpu.linearWrap()},
+        {noise_.details, gpu.linearWrap()},
+        {noise_.levels, gpu.linearClamp()},
+    };
+
+    for (int i = 0; i < CloudShadowCascadeCount; ++i) {
+        auto& cas = shadowCascades_[size_t(i)];
+        const float cosAng = std::clamp(glm::dot(glm::normalize(cas.lastSun), glm::normalize(sunDir)), -1.0f, 1.0f);
+        const bool sunMoved = (cas.lastMs > -1e8) && (std::acos(cosAng) > 0.08f);
+        if (cas.lastMs < -1e8 || sunMoved || (nowMs - cas.lastMs >= cas.refreshMs)) {
+            cas.lastMs = nowMs;
+            cas.lastSun = sunDir;
+            const double texel = double(cas.span) / double(CloudShadowSize);
+            cas.centre = glm::vec3(
+                float(std::round(frame.eye[0] / texel) * texel),
+                float(std::round(double(groundY) / 50.0) * 50.0),
+                float(std::round(frame.eye[2] / texel) * texel));
+
+            const glm::vec4 place(
+                float(double(cas.centre.x) - cam.renderOrigin[0]),
+                float(double(cas.centre.z) - cam.renderOrigin[2]),
+                cas.span,
+                float(double(cas.centre.y) - cam.renderOrigin[1]));
+
+            SDL_GPUColorTargetInfo target{};
+            target.texture = gpu.cloudShadowMap(i);
+            target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            target.store_op = SDL_GPU_STOREOP_STORE;
+
+            SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(pass, cloudShadowPipeline_);
+            CloudShadowGenUniforms gu{currentSky_, place, glm::vec4(sunDir, 0.0f), vortex};
+            SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
+            SDL_BindGPUFragmentSamplers(pass, 0, tex, 4);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+        }
+
+        const glm::vec4 placed(
+            float(double(cas.centre.x) - cam.renderOrigin[0]),
+            float(double(cas.centre.z) - cam.renderOrigin[2]),
+            cas.span,
+            float(double(cas.centre.y) - cam.renderOrigin[1]));
+        if (i == 0) ioShadow.cloudPlace0 = placed;
+        else ioShadow.cloudPlace1 = placed;
     }
 }
 
@@ -175,42 +287,130 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
                                            const derivean::Frame& frame, const CameraMatrices& cam,
                                            const SkyUniforms& sky, float elapsedSec) {
     ++frameIdx_;
-    const float cover = float(std::clamp(frame.weather.cloudCover, 0.0, 1.0));
-    const float windX = float(frame.weather.windX);
-    const float windZ = float(frame.weather.windZ);
+    const uint32_t hw = gpu.halfWidth();
+    const uint32_t hh = gpu.halfHeight();
+    if (hw != lastHalfW_ || hh != lastHalfH_) {
+        lastHalfW_ = hw;
+        lastHalfH_ = hh;
+        cloudFrames_ = 0;
+    }
 
-    // 1. Half-res 3D Volumetric Clouds pass.
+    // 0. Extract shared half-res linear depth (R32F) from reversed-Z sceneDepth.
     {
         SDL_GPUColorTargetInfo target{};
-        target.texture = gpu.cloudColor();
+        target.texture = gpu.depthHalf();
         target.load_op = SDL_GPU_LOADOP_DONT_CARE;
         target.store_op = SDL_GPU_STOREOP_STORE;
-
         SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-        SDL_BindGPUGraphicsPipeline(pass, cloudPipeline_);
-
-        CloudVertUniforms cv{cam.invViewProjRotOnly};
-        CloudFragUniforms cf{};
-        cf.eyeWorldAndTime = glm::vec4(float(frame.eye[0]), float(frame.eye[1]), float(frame.eye[2]), elapsedSec);
-        cf.fieldOriginAndSpan = glm::vec4(fieldOriginX_, fieldOriginZ_, fieldSpan_, hasCloudField_ ? 1.0f : 0.0f);
-        cf.bandLow = glm::vec4(1250.0f, 2550.0f, std::clamp(cover * 0.92f, 0.08f, 0.95f), windX);
-        cf.bandMid = glm::vec4(3800.0f, 5100.0f, std::clamp(cover * 0.65f, 0.04f, 0.85f), windZ);
-        cf.bandHigh = glm::vec4(8600.0f, 9900.0f, std::clamp(0.22f + cover * 0.55f, 0.12f, 0.85f), 0.45f);
-        cf.cameraParams = glm::vec4(cam.nearPlane, cam.tanHalfFovY, cam.aspect, float(frameIdx_));
-        cf.camForward = glm::vec4(cam.forward, 0.0f);
-        cf.invViewProj = cam.invViewProjRotOnly;
-
-        SDL_PushGPUVertexUniformData(cmd, 0, &cv, sizeof(cv));
-        SDL_PushGPUFragmentUniformData(cmd, 0, &cf, sizeof(cf));
-        SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
-
-        SDL_GPUTextureSamplerBinding tex[2] = {
-            {cloudFieldTex_, gpu.linearWrap()},
-            {gpu.sceneDepth(), gpu.nearestClamp()},
-        };
-        SDL_BindGPUFragmentSamplers(pass, 0, tex, 2);
+        SDL_BindGPUGraphicsPipeline(pass, halfDepthPipeline_);
+        HalfDepthUniforms hu{glm::vec4(float(gpu.width()), float(gpu.height()), cam.nearPlane, 0.0f)};
+        SDL_PushGPUFragmentUniformData(cmd, 0, &hu, sizeof(hu));
+        SDL_GPUTextureSamplerBinding dep{gpu.sceneDepth(), gpu.nearestClamp()};
+        SDL_BindGPUFragmentSamplers(pass, 0, &dep, 1);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         SDL_EndGPURenderPass(pass);
+    }
+
+    // 1. Half-res 1:1 3D Volumetric Cloud Raymarch + Temporal Reprojection Resolve.
+    if (cloudsActive_) {
+        const float sunElev = sky.sunDirAndEclipse.y;
+        const float nightMix = std::clamp((0.04f - sunElev) / 0.14f, 0.0f, 1.0f);
+        const float auStr = sky.auroraParams.w * nightMix;
+        const glm::vec4 auroraUnder(0.10f, 0.72f, 0.42f, auStr * 0.45f);
+        const glm::vec4 vortex = makeTornadoVortex(frame, cam, elapsedSec);
+
+        // 1a. March into gpu.cloudColor().
+        {
+            SDL_GPUColorTargetInfo target{};
+            target.texture = gpu.cloudColor();
+            target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            target.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(pass, cloudPipeline_);
+
+            CloudVertUniforms cv{cam.invViewProjRotOnly};
+            CloudMarchUniforms cm{};
+            cm.sky = currentSky_;
+            const float hazeExt = kHazeDepth / std::max(sky.airHaze.w, 15000.0f);
+            cm.eyeRenderAndHaze = glm::vec4(cam.eyeRender, hazeExt);
+            cm.camForwardAndNear = glm::vec4(cam.forward, cam.nearPlane);
+            cm.screenAndFrame = glm::vec4(float(hw), float(hh), float(frameIdx_ & 0xFFFFu), float(frame.sphere.seaLevel));
+            cm.auroraUnder = auroraUnder;
+            cm.cloudFlashPos = glm::vec4(0.0f);
+            cm.tornadoVortex = vortex;
+            cm.skySide = glm::vec4(glm::vec3(sky.skySideAndTime), 0.0f);
+            cm.skyAnti = glm::vec4(glm::vec3(sky.skyAntiAndBright), 0.0f);
+            cm.groundAmbient = glm::vec4(glm::vec3(sky.groundLightAndVeil), 0.0f);
+
+            SDL_PushGPUVertexUniformData(cmd, 0, &cv, sizeof(cv));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &cm, sizeof(cm));
+            SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
+
+            SDL_GPUTextureSamplerBinding tex[5] = {
+                {field_.bandsTexture(), gpu.nearestClamp()},
+                {noise_.shapes, gpu.linearWrap()},
+                {noise_.details, gpu.linearWrap()},
+                {noise_.levels, gpu.linearClamp()},
+                {gpu.depthHalf(), gpu.nearestClamp()},
+            };
+            SDL_BindGPUFragmentSamplers(pass, 0, tex, 5);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+        }
+
+        // 1b. Temporal reprojection resolve into ping-pong cloudHistory[nextIdx].
+        {
+            const glm::mat4 rotView(glm::mat3(cam.view));
+            const glm::mat4 lensNow = cam.proj * rotView;
+            const glm::mat4 usePast = (cloudFrames_ == 0) ? lensNow : pastClip_;
+            const glm::vec4 dEye(
+                float(frame.eye[0] - lastEyeWorld_[0]),
+                float(frame.eye[1] - lastEyeWorld_[1]),
+                float(frame.eye[2] - lastEyeWorld_[2]),
+                0.0f);
+            const glm::vec4 pastMoved = usePast * dEye;
+            const float persist = (cloudFrames_ == 0) ? 0.0f : kPersistence;
+
+            const int prevIdx = historyIdx_;
+            const int nextIdx = 1 - historyIdx_;
+
+            SDL_GPUColorTargetInfo target{};
+            target.texture = gpu.cloudHistory(nextIdx);
+            target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+            target.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+            SDL_BindGPUGraphicsPipeline(pass, cloudResolvePipeline_);
+
+            CloudVertUniforms cv{cam.invViewProjRotOnly};
+            CloudResolveUniforms ru{};
+            ru.pastClip = usePast;
+            ru.pastMoved = pastMoved;
+            ru.eyeAndDatum = glm::vec4(cam.eyeRender, currentSky_.steerDatum.z);
+            ru.range0 = currentSky_.range[0];
+            ru.range1 = currentSky_.range[1];
+            ru.range2 = currentSky_.range[2];
+            ru.sizesAndPersist = glm::vec4(float(hw), float(hh), float(gpu.width()), float(gpu.height()));
+            ru.texelAndPersist = glm::vec4(1.0f / float(hw), 1.0f / float(hh), persist, 0.0f);
+
+            SDL_PushGPUVertexUniformData(cmd, 0, &cv, sizeof(cv));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &ru, sizeof(ru));
+
+            SDL_GPUTextureSamplerBinding tex[3] = {
+                {gpu.cloudColor(), gpu.linearClamp()},
+                {gpu.cloudHistory(prevIdx), gpu.linearClamp()},
+                {gpu.depthHalf(), gpu.nearestClamp()},
+            };
+            SDL_BindGPUFragmentSamplers(pass, 0, tex, 3);
+            SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+            SDL_EndGPURenderPass(pass);
+
+            historyIdx_ = nextIdx;
+            pastClip_ = lensNow;
+            lastEyeWorld_ = frame.eye;
+            ++cloudFrames_;
+        }
+    } else {
+        cloudFrames_ = 0;
     }
 
     // 2. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass.
@@ -233,7 +433,7 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         FogFragUniforms ff{};
         ff.eyeWorldAndTime = glm::vec4(float(frame.eye[0]), float(frame.eye[1]), float(frame.eye[2]), elapsedSec);
         ff.fogParams = glm::vec4(fogDensity, 55.0f + rainNorm * 65.0f, baseH, cam.nearPlane);
-        ff.weatherParams = glm::vec4(rainNorm, hum, windX, windZ);
+        ff.weatherParams = glm::vec4(rainNorm, hum, float(frame.weather.windX), float(frame.weather.windZ));
         ff.camForward = glm::vec4(cam.forward, 0.0f);
 
         SDL_PushGPUVertexUniformData(cmd, 0, &fv, sizeof(fv));

@@ -43,22 +43,30 @@ public:
                      float elapsedSec);
 
     // Draws alpha-blended standing ocean/lake water & voxel water into the active HDR+Depth render pass.
-    void drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
+    void drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
                    const derivean::Frame& frame, const CameraMatrices& cam,
-                   const SkyUniforms& sky, float elapsedSec);
+                   const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms, float elapsedSec);
 
     [[nodiscard]] TerrainStats stats() const noexcept { return stats_; }
 
 private:
     void buildLevelRows(const derivean::Frame& frame, const CameraMatrices& cam,
-                        std::array<LevelRowGpu, MaxCubeLevels>& outRows) const;
+                        std::array<LevelRowGpu, MaxCubeLevels>& outRows, bool isWater = false) const;
 
     SDL_GPUGraphicsPipeline* cubePipeline_{};
     SDL_GPUGraphicsPipeline* shadowPipeline_{};
     SDL_GPUGraphicsPipeline* waterPipeline_{};
 
+    struct VoxelWaterChunk {
+        std::array<double, 3> origin{};
+        SDL_GPUBuffer* buf{};
+        uint32_t capacityFaces{};
+        uint32_t faceCount{};
+    };
+
     std::array<CubeLevelBatch, MaxCubeLevels> terrainBatches_{};
     std::array<CubeLevelBatch, MaxCubeLevels> waterBatches_{};
+    std::unordered_map<uint64_t, VoxelWaterChunk> voxelWater_;
     std::unordered_map<uint32_t, int> farChunkLevel_;
 
     PaletteUniforms palette_{};

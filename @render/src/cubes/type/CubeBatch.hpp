@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -22,6 +23,13 @@ static_assert(sizeof(PackedFace) == 16);
 struct FaceSpan {
     uint32_t offset{};
     uint32_t count{};
+    std::array<int32_t, 3> worldHome{}; // world cube origin of chunk (for fast capFaces / skirtFaces culling)
+    bool isSeam{};
+};
+
+struct CubeCut {
+    int32_t x0{}, x1{}, z0{}, z1{}; // cube coordinates relative to batch anchor
+    bool operator==(const CubeCut&) const = default;
 };
 
 // Packs one `@engine` FaceMesh (9 int16_t words per quad) into 4-word GPU faces relative to `homeCubes`.
@@ -44,8 +52,13 @@ public:
     // Replaces or inserts a keyed chunk's faces.
     void setChunk(uint64_t key, const derivean::FaceMesh& faces, std::array<int32_t, 3> worldHomeCubes, uint8_t rise = 0);
     // Replaces or inserts a keyed chunk from multiple water sheets or combined faces.
-    void setPackedChunk(uint64_t key, const std::vector<PackedFace>& packed);
+    void setPackedChunk(uint64_t key, const std::vector<PackedFace>& packed,
+                        std::array<int32_t, 3> worldHomeCubes = {0, 0, 0}, bool isSeam = false);
     void removeChunk(uint64_t key);
+
+    // Rebuilds watertight LOD inner capFaces (where finer level cuts this level) & outer skirtFaces (DREV-044).
+    void updateLodSeams(const std::optional<CubeCut>& worldInnerCut, const std::optional<CubeCut>& worldOwnSquare,
+                        int chunkSide);
 
     // Recenters integer cube anchor if eye is > 8192 cubes away (prevents int16 overflow).
     void ensureAnchorNear(std::array<double, 3> worldEye);
@@ -81,8 +94,11 @@ private:
     uint32_t liveFaces_{};
     bool dirty_{};
     bool fullUpload_{};
+    bool seamsDirty_{true};
     uint32_t dirtyMin_{UINT32_MAX};
     uint32_t dirtyMax_{0};
+    std::optional<CubeCut> lastInnerCut_{};
+    std::optional<CubeCut> lastOwnSquare_{};
 };
 
 } // namespace derivean::render

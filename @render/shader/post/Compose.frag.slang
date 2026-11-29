@@ -5,6 +5,7 @@ struct ComposeUniforms {
     float4 ocularState;    // x = squint [0..1], y = maxBleach [0..1], z = exposure, w = aspect
     float4 sunColorAndSize;// rgb = direct sun color, w = underwaterDepth m
     float4 screenSize;     // xy = fullSize px, z = underwater [0..1], w = elapsedSec
+    float4 depthParams;    // x = nearPlane, y = halfW, z = halfH, w = cloudsActive [0/1]
     float4 bleach[6];      // xy = retinal UV, z = strength [0..1], w = age s
 };
 
@@ -13,6 +14,7 @@ struct ComposeUniforms {
 [[vk::binding(1, 2)]] Sampler2D sceneDepth : register(t1, space2) : register(s1, space2);
 [[vk::binding(2, 2)]] Sampler2D cloudTex : register(t2, space2) : register(s2, space2);
 [[vk::binding(3, 2)]] Sampler2D fogTex : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler2D halfDepthTex : register(t4, space2) : register(s4, space2);
 
 struct FSIn {
     float2 uv : TEXCOORD0;
@@ -149,13 +151,44 @@ float3 evalSolarGlare(float3 baseColor, float2 at) {
     return color;
 }
 
+// Depth-aware 4-tap bilateral upsample of half-res clouds so ridges/horizons stay razor-sharp (DREV-042).
+float4 sampleCloudsBilateral(float2 uv) {
+    float rawD = sceneDepth.SampleLevel(uv, 0.0).r;
+    float fullZ = (rawD > 1e-9) ? (uComp.depthParams.x / rawD) : 1e6;
+    float logFull = log2(max(fullZ, 0.1));
+
+    float2 halfSize = max(uComp.depthParams.yz, float2(1.0));
+    float2 fullPix = uv * uComp.screenSize.xy;
+    float2 halfCoord = (fullPix - 0.5) * 0.5;
+    float2 base = floor(halfCoord);
+    float2 f = saturate(halfCoord - base);
+
+    float4 accum = float4(0.0);
+    float wSum = 0.0;
+    for (int dy = 0; dy <= 1; ++dy) {
+        for (int dx = 0; dx <= 1; ++dx) {
+            float2 hUv = clamp((base + float2(float(dx), float(dy)) + 0.5) / halfSize, float2(0.0005), float2(0.9995));
+            float hz = halfDepthTex.SampleLevel(hUv, 0.0).r;
+            float dLog = abs(log2(max(hz, 0.1)) - logFull);
+            float bw = ((dx == 0) ? (1.0 - f.x) : f.x) * ((dy == 0) ? (1.0 - f.y) : f.y);
+            float dw = exp(-dLog * dLog * 18.0);
+            float w = bw * (dw + 1e-4);
+            accum += cloudTex.SampleLevel(hUv, 0.0) * w;
+            wSum += w;
+        }
+    }
+    return (wSum > 1e-5) ? (accum / wSum) : cloudTex.SampleLevel(uv, 0.0);
+}
+
 [shader("fragment")]
 float4 fsMain(FSIn i) : SV_Target0 {
     float3 hdr = sceneHdr.SampleLevel(i.uv, 0.0).rgb;
 
-    // 1. Composite 3D volumetric clouds (premultiplied radiance + transmittance).
-    float4 cloud = cloudTex.SampleLevel(i.uv, 0.0);
-    hdr = hdr * cloud.a + cloud.rgb;
+    // 1. Composite 3D volumetric clouds with depth-aware bilateral upsample (premultiplied radiance + transmittance).
+    if (uComp.depthParams.w > 0.5) {
+        float4 cloud = sampleCloudsBilateral(i.uv);
+        hdr = hdr * cloud.a + cloud.rgb;
+    }
 
     // 2. Composite heterogeneous wispy volumetric valley fog & rainbows.
     float4 fog = fogTex.SampleLevel(i.uv, 0.0);

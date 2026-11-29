@@ -49,18 +49,20 @@ VSOut vsMain(uint vid : SV_VertexID) {
         return o;
     }
 
-    uint lvl = min(f.level, MAX_CUBE_LEVELS - 1u);
-    LevelRow row = uCube.levels[lvl];
     float3 scale = float3(uCube.scaleAndClip.x, uCube.scaleAndClip.y, uCube.scaleAndClip.x);
-    float3 midWorld = uCube.anchorAndTime.xyz + f.middle * scale;
-    float3 pad = scale * (f.halfSpan + 0.55);
-    float3 past = max(row.ownMinAndEdge.xyz - midWorld, midWorld - row.ownMaxAndPad.xyz) - pad;
-    bool outsideOwn = max(max(past.x, past.y), past.z) > row.ownMaxAndPad.w;
-    float3 within = min(midWorld - row.innerMinAndZero.xyz, row.innerMaxAndYEdge.xyz - midWorld) - pad;
-    bool insideFiner = min(min(within.x, within.y), within.z) > 0.0;
-    if (outsideOwn || insideFiner) {
-        o.pos = float4(2.0, 2.0, 0.0, 1.0);
-        return o;
+    if (uCube.scaleAndClip.z > 0.5) {
+        uint lvl = min(f.level, MAX_CUBE_LEVELS - 1u);
+        LevelRow row = uCube.levels[lvl];
+        float3 midWorld = uCube.anchorAndTime.xyz + f.middle * scale;
+        float3 pad = scale * (f.halfSpan + 0.55);
+        float3 past = max(row.ownMinAndEdge.xyz - midWorld, midWorld - row.ownMaxAndPad.xyz) - pad;
+        bool outsideOwn = max(max(past.x, past.y), past.z) > row.ownMaxAndPad.w;
+        float3 within = min(midWorld - row.innerMinAndZero.xyz, row.innerMaxAndYEdge.xyz - midWorld) - pad;
+        bool insideFiner = min(min(within.x, within.y), within.z) > 0.0;
+        if (outsideOwn || insideFiner) {
+            o.pos = float4(2.0, 2.0, 0.0, 1.0);
+            return o;
+        }
     }
 
     float3 world = uCube.anchorAndTime.xyz + f.corner * scale;

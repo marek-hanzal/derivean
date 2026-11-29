@@ -196,18 +196,24 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     if (planet.surfaceWater > 0.0 && planet.freshwaterLevel.size() == size_t(grid.cells)) {
         riverDischarge = planet.riverDischarge.size() == size_t(grid.cells) ? sampleField(planet.riverDischarge, tri) : 0.0;
         double fwSum = 0.0, fwW = 0.0;
+        bool hasLowerDry = false;
+        double minDryElev = 1e9;
         for (int k = 0; k < 3; ++k) {
-            const double lv = double(planet.freshwaterLevel[size_t(tri.v[k])]);
+            const size_t vi = size_t(tri.v[k]);
+            const double lv = double(planet.freshwaterLevel[vi]);
             if (lv > -5e4) {
                 fwSum += lv * tri.w[k];
                 fwW += tri.w[k];
+            } else {
+                minDryElev = std::min(minDryElev, double(planet.elevation[vi]));
             }
         }
-        if (fwW > 0.35) {
+        if (fwW > 0.5) {
             const double cand = fwSum / fwW;
-            // Priority-Flood lakes fill natural basins below spill level; river channels stay in carved valleys (DREV-014).
-            const bool isLake = cand > macroElev + 0.5;
-            const bool isRiver = riverDischarge > 5e9 && relief.valley > 0.45;
+            // A basin lake cannot cantilever in mid-air past a lower dry rim vertex; only rising dry shores bound it.
+            hasLowerDry = (fwW < 0.999 && minDryElev < cand - 0.5);
+            const bool isLake = !hasLowerDry && cand > macroElev + 0.5 && cand < ground + 85.0;
+            const bool isRiver = !hasLowerDry && riverDischarge > 5e9 && relief.valley > 0.45 && cand < ground + 12.0;
             if ((isLake || isRiver) && cand > ground + 0.10 && (!oceanConnected || cand > planet.seaLevel + 0.5)) {
                 freshwaterLevel = cand;
             }

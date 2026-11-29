@@ -72,10 +72,27 @@ bool GpuContext::init(SDL_Window* window) {
         }
     }
 
+    for (int i = 0; i < CloudShadowCascadeCount; ++i) {
+        SDL_GPUTextureCreateInfo csinfo{};
+        csinfo.type = SDL_GPU_TEXTURETYPE_2D;
+        csinfo.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+        csinfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        csinfo.width = CloudShadowSize;
+        csinfo.height = CloudShadowSize;
+        csinfo.layer_count_or_depth = 1;
+        csinfo.num_levels = 1;
+        csinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        cloudShadowMaps_[i] = SDL_CreateGPUTexture(device_, &csinfo);
+        if (!cloudShadowMaps_[i]) {
+            destroy();
+            return false;
+        }
+    }
+
     int pw = 1280, ph = 720;
     SDL_GetWindowSizeInPixels(window_, &pw, &ph);
     ensureTargets(uint32_t(pw > 0 ? pw : 1280), uint32_t(ph > 0 ? ph : 720));
-    if (!hdrColor_ || !sceneDepth_ || !cloudColor_ || !fogColor_) {
+    if (!hdrColor_ || !sceneDepth_ || !depthHalf_ || !cloudColor_ || !cloudHistory_[0] || !cloudHistory_[1] || !fogColor_) {
         destroy();
         return false;
     }
@@ -86,13 +103,18 @@ void GpuContext::releaseTargets() {
     if (!device_) return;
     if (hdrColor_) { SDL_ReleaseGPUTexture(device_, hdrColor_); hdrColor_ = nullptr; }
     if (sceneDepth_) { SDL_ReleaseGPUTexture(device_, sceneDepth_); sceneDepth_ = nullptr; }
+    if (depthHalf_) { SDL_ReleaseGPUTexture(device_, depthHalf_); depthHalf_ = nullptr; }
     if (cloudColor_) { SDL_ReleaseGPUTexture(device_, cloudColor_); cloudColor_ = nullptr; }
+    for (auto*& ch : cloudHistory_) {
+        if (ch) { SDL_ReleaseGPUTexture(device_, ch); ch = nullptr; }
+    }
     if (fogColor_) { SDL_ReleaseGPUTexture(device_, fogColor_); fogColor_ = nullptr; }
 }
 
 void GpuContext::ensureTargets(uint32_t width, uint32_t height) {
     if (!device_ || width == 0 || height == 0) return;
-    if (width == width_ && height == height_ && hdrColor_ && sceneDepth_ && cloudColor_ && fogColor_) return;
+    if (width == width_ && height == height_ && hdrColor_ && sceneDepth_ && depthHalf_ &&
+        cloudColor_ && cloudHistory_[0] && cloudHistory_[1] && fogColor_) return;
 
     releaseTargets();
     width_ = width;
@@ -113,7 +135,13 @@ void GpuContext::ensureTargets(uint32_t width, uint32_t height) {
     halfInfo.width = std::max(width / 2u, 1u);
     halfInfo.height = std::max(height / 2u, 1u);
     cloudColor_ = SDL_CreateGPUTexture(device_, &halfInfo);
+    cloudHistory_[0] = SDL_CreateGPUTexture(device_, &halfInfo);
+    cloudHistory_[1] = SDL_CreateGPUTexture(device_, &halfInfo);
     fogColor_ = SDL_CreateGPUTexture(device_, &halfInfo);
+
+    SDL_GPUTextureCreateInfo halfDepthInfo = halfInfo;
+    halfDepthInfo.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+    depthHalf_ = SDL_CreateGPUTexture(device_, &halfDepthInfo);
 
     SDL_GPUTextureCreateInfo dinfo{};
     dinfo.type = SDL_GPU_TEXTURETYPE_2D;
@@ -133,6 +161,9 @@ void GpuContext::destroy() {
     releaseTargets();
     for (auto*& s : shadowMaps_) {
         if (s) { SDL_ReleaseGPUTexture(device_, s); s = nullptr; }
+    }
+    for (auto*& cs : cloudShadowMaps_) {
+        if (cs) { SDL_ReleaseGPUTexture(device_, cs); cs = nullptr; }
     }
     if (linearClamp_) { SDL_ReleaseGPUSampler(device_, linearClamp_); linearClamp_ = nullptr; }
     if (linearWrap_) { SDL_ReleaseGPUSampler(device_, linearWrap_); linearWrap_ = nullptr; }
@@ -235,6 +266,123 @@ SDL_GPUTexture* createTextureRgba8(SDL_GPUDevice* device, const uint8_t* rgba, u
     SDL_EndGPUCopyPass(copy);
     SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(device, staging);
+    return tex;
+}
+
+SDL_GPUTexture* createTexture3dRgba8(SDL_GPUDevice* device, const uint8_t* rgba, uint32_t w, uint32_t h, uint32_t d) {
+    if (!device || !rgba || w == 0 || h == 0 || d == 0) return nullptr;
+    SDL_GPUTextureCreateInfo tinfo{};
+    tinfo.type = SDL_GPU_TEXTURETYPE_3D;
+    tinfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tinfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tinfo.width = w;
+    tinfo.height = h;
+    tinfo.layer_count_or_depth = d;
+    tinfo.num_levels = 1;
+    tinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device, &tinfo);
+    if (!tex) return nullptr;
+
+    const uint32_t byteSize = w * h * d * 4u;
+    SDL_GPUTransferBufferCreateInfo tbinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, byteSize, 0};
+    SDL_GPUTransferBuffer* staging = SDL_CreateGPUTransferBuffer(device, &tbinfo);
+    if (!staging) { SDL_ReleaseGPUTexture(device, tex); return nullptr; }
+
+    void* dst = SDL_MapGPUTransferBuffer(device, staging, false);
+    if (!dst) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_ReleaseGPUTexture(device, tex);
+        return nullptr;
+    }
+    std::memcpy(dst, rgba, byteSize);
+    SDL_UnmapGPUTransferBuffer(device, staging);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    if (!cmd) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        SDL_ReleaseGPUTexture(device, tex);
+        return nullptr;
+    }
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureTransferInfo src{};
+    src.transfer_buffer = staging;
+    src.pixels_per_row = w;
+    src.rows_per_layer = h;
+    SDL_GPUTextureRegion region{};
+    region.texture = tex;
+    region.w = w;
+    region.h = h;
+    region.d = d;
+    SDL_UploadToGPUTexture(copy, &src, &region, false);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(device, staging);
+    return tex;
+}
+
+bool updateTexture2dArrayRgba32f(SDL_GPUDevice* device, SDL_GPUTexture* tex, const float* rgba32f,
+                                 uint32_t w, uint32_t h, uint32_t layers) {
+    if (!device || !tex || !rgba32f || w == 0 || h == 0 || layers == 0) return false;
+    const uint32_t layerBytes = w * h * 4u * uint32_t(sizeof(float));
+    const uint32_t totalBytes = layerBytes * layers;
+    SDL_GPUTransferBufferCreateInfo tbinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, totalBytes, 0};
+    SDL_GPUTransferBuffer* staging = SDL_CreateGPUTransferBuffer(device, &tbinfo);
+    if (!staging) return false;
+
+    void* dst = SDL_MapGPUTransferBuffer(device, staging, false);
+    if (!dst) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        return false;
+    }
+    std::memcpy(dst, rgba32f, totalBytes);
+    SDL_UnmapGPUTransferBuffer(device, staging);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+    if (!cmd) {
+        SDL_ReleaseGPUTransferBuffer(device, staging);
+        return false;
+    }
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    for (uint32_t layer = 0; layer < layers; ++layer) {
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer = staging;
+        src.offset = layer * layerBytes;
+        src.pixels_per_row = w;
+        src.rows_per_layer = h;
+        SDL_GPUTextureRegion region{};
+        region.texture = tex;
+        region.layer = layer;
+        region.w = w;
+        region.h = h;
+        region.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &region, false);
+    }
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(device, staging);
+    return true;
+}
+
+SDL_GPUTexture* createTexture2dArrayRgba32f(SDL_GPUDevice* device, const float* rgba32f,
+                                            uint32_t w, uint32_t h, uint32_t layers) {
+    if (!device || !rgba32f || w == 0 || h == 0 || layers == 0) return nullptr;
+    SDL_GPUTextureCreateInfo tinfo{};
+    tinfo.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+    tinfo.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
+    tinfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tinfo.width = w;
+    tinfo.height = h;
+    tinfo.layer_count_or_depth = layers;
+    tinfo.num_levels = 1;
+    tinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device, &tinfo);
+    if (!tex) return nullptr;
+    if (!updateTexture2dArrayRgba32f(device, tex, rgba32f, w, h, layers)) {
+        SDL_ReleaseGPUTexture(device, tex);
+        return nullptr;
+    }
     return tex;
 }
 

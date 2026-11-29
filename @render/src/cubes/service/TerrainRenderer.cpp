@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace derivean::render {
 namespace {
@@ -69,7 +70,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
 
     // 1. Opaque terrain pipeline (reversed-Z GREATER, back-face culled).
     SDL_GPUShader* cVs = loadEmbeddedShader(dev, {"shader/terrain/Cube.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 1});
-    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 0, 0, 4});
+    SDL_GPUShader* cFs = loadEmbeddedShader(dev, {"shader/terrain/Cube.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 6, 0, 0, 4});
     if (!cVs || !cFs) {
         if (cVs) SDL_ReleaseGPUShader(dev, cVs);
         if (cFs) SDL_ReleaseGPUShader(dev, cFs);
@@ -137,7 +138,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
 
     // 3. Water pipeline (alpha-blended over HDR color, reversed-Z GREATER, depth write OFF).
     SDL_GPUShader* wVs = loadEmbeddedShader(dev, {"shader/water/Water.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 1, 2});
-    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 3});
+    SDL_GPUShader* wFs = loadEmbeddedShader(dev, {"shader/water/Water.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0, 0, 4});
     if (!wVs || !wFs) {
         if (wVs) SDL_ReleaseGPUShader(dev, wVs);
         if (wFs) SDL_ReleaseGPUShader(dev, wFs);
@@ -174,6 +175,7 @@ bool TerrainRenderer::init(GpuContext& gpu) {
 void TerrainRenderer::resetWorld() {
     for (auto& b : terrainBatches_) b.clear();
     for (auto& b : waterBatches_) b.clear();
+    for (auto& [k, vw] : voxelWater_) vw.faceCount = 0;
     farChunkLevel_.clear();
 }
 
@@ -181,13 +183,17 @@ void TerrainRenderer::destroy(SDL_GPUDevice* device) {
     if (!device) return;
     for (auto& b : terrainBatches_) b.destroy(device);
     for (auto& b : waterBatches_) b.destroy(device);
+    for (auto& [k, vw] : voxelWater_) {
+        if (vw.buf) SDL_ReleaseGPUBuffer(device, vw.buf);
+    }
+    voxelWater_.clear();
     farChunkLevel_.clear();
     if (cubePipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, cubePipeline_); cubePipeline_ = nullptr; }
     if (shadowPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, shadowPipeline_); shadowPipeline_ = nullptr; }
     if (waterPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, waterPipeline_); waterPipeline_ = nullptr; }
 }
 
-void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatrices&,
+void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatrices& cam,
                                   SDL_GPUDevice* device, SDL_GPUCopyPass* copyPass,
                                   std::vector<SDL_GPUTransferBuffer*>& frameStaging) {
     if (frame.sphere.recentered) {
@@ -199,11 +205,14 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         waterBatches_[lvl].ensureAnchorNear(frame.eye);
     }
 
-    // 1. Level 0 voxel chunks (unloaded + updated solid & water meshes).
+    // 1. Level 0 voxel chunks (unloaded + updated solid & sub-voxel water meshes).
     for (const auto& cell : frame.unloaded) {
         const uint64_t k = packCellKey(cell);
         terrainBatches_[0].removeChunk(k);
-        waterBatches_[0].removeChunk(k);
+        if (auto it = voxelWater_.find(k); it != voxelWater_.end()) {
+            if (it->second.buf) SDL_ReleaseGPUBuffer(device, it->second.buf);
+            voxelWater_.erase(it);
+        }
     }
     for (const auto& chunk : frame.chunks) {
         const std::array<int32_t, 3> home = {
@@ -214,12 +223,43 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         terrainBatches_[0].setChunk(packCellKey(chunk.key), chunk.faces, home);
     }
     for (const auto& wchunk : frame.waterMeshes) {
-        const std::array<int32_t, 3> home = {
-            wchunk.key.x * derivean::ChunkSide,
-            wchunk.key.y * derivean::ChunkSide,
-            wchunk.key.z * derivean::ChunkSide,
-        };
-        waterBatches_[0].setChunk(packCellKey(wchunk.key), wchunk.faces, home);
+        const uint64_t k = packCellKey(wchunk.key);
+        if (wchunk.faces.empty()) {
+            if (auto it = voxelWater_.find(k); it != voxelWater_.end()) {
+                if (it->second.buf) SDL_ReleaseGPUBuffer(device, it->second.buf);
+                voxelWater_.erase(it);
+            }
+            continue;
+        }
+        std::vector<PackedFace> packed;
+        packEngineFaces(wchunk.faces, 0, {0, 0, 0}, 0, packed);
+        auto& vw = voxelWater_[k];
+        vw.origin = wchunk.origin;
+        vw.faceCount = uint32_t(packed.size());
+        if (!vw.buf || vw.faceCount > vw.capacityFaces) {
+            if (vw.buf) SDL_ReleaseGPUBuffer(device, vw.buf);
+            vw.capacityFaces = std::max(vw.faceCount + (vw.faceCount >> 1), 64u);
+            SDL_GPUBufferCreateInfo binfo{};
+            binfo.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+            binfo.size = vw.capacityFaces * uint32_t(sizeof(PackedFace));
+            vw.buf = SDL_CreateGPUBuffer(device, &binfo);
+        }
+        if (vw.buf && !packed.empty()) {
+            const uint32_t byteLen = vw.faceCount * uint32_t(sizeof(PackedFace));
+            SDL_GPUTransferBufferCreateInfo tinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, byteLen, 0};
+            if (SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(device, &tinfo)) {
+                if (void* dst = SDL_MapGPUTransferBuffer(device, tb, false)) {
+                    std::memcpy(dst, packed.data(), byteLen);
+                    SDL_UnmapGPUTransferBuffer(device, tb);
+                    SDL_GPUTransferBufferLocation src{tb, 0};
+                    SDL_GPUBufferRegion region{vw.buf, 0, byteLen};
+                    SDL_UploadToGPUBuffer(copyPass, &src, &region, false);
+                    frameStaging.push_back(tb);
+                } else {
+                    SDL_ReleaseGPUTransferBuffer(device, tb);
+                }
+            }
+        }
     }
 
     // 2. Far-cube LOD chunks (levels 1..14) + ocean/lake standing water sheets.
@@ -263,19 +303,47 @@ void TerrainRenderer::ingestFrame(const derivean::Frame& frame, const CameraMatr
         }
     }
 
+    // 2b. Seal watertight LOD inner capFaces & outer skirtFaces (DREV-044 — eliminates all white skyline hairline cracks!).
+    std::array<LevelRowGpu, MaxCubeLevels> rows{};
+    buildLevelRows(frame, cam, rows);
+    for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
+        const double edge = terrainBatches_[lvl].edge();
+        const auto& row = rows[lvl];
+        std::optional<CubeCut> ownCut, innerCut;
+        if (row.ownMinAndEdge.x < row.ownMaxAndPad.x && row.ownMinAndEdge.z < row.ownMaxAndPad.z) {
+            ownCut = CubeCut{
+                int32_t(std::llround((double(row.ownMinAndEdge.x) + cam.renderOrigin[0]) / edge)),
+                int32_t(std::llround((double(row.ownMaxAndPad.x) + cam.renderOrigin[0]) / edge)),
+                int32_t(std::llround((double(row.ownMinAndEdge.z) + cam.renderOrigin[2]) / edge)),
+                int32_t(std::llround((double(row.ownMaxAndPad.z) + cam.renderOrigin[2]) / edge)),
+            };
+        }
+        if (row.innerMinAndZero.x < row.innerMaxAndYEdge.x && row.innerMinAndZero.z < row.innerMaxAndYEdge.z) {
+            innerCut = CubeCut{
+                int32_t(std::llround((double(row.innerMinAndZero.x) + cam.renderOrigin[0]) / edge)),
+                int32_t(std::llround((double(row.innerMaxAndYEdge.x) + cam.renderOrigin[0]) / edge)),
+                int32_t(std::llround((double(row.innerMinAndZero.z) + cam.renderOrigin[2]) / edge)),
+                int32_t(std::llround((double(row.innerMaxAndYEdge.z) + cam.renderOrigin[2]) / edge)),
+            };
+        }
+        const int side = (lvl == 0) ? derivean::ChunkSide : derivean::CubeSide;
+        terrainBatches_[lvl].updateLodSeams(innerCut, ownCut, side);
+    }
+
     // 3. Upload all dirty spans to GPU.
     stats_.terrainFaces = 0;
     stats_.waterFaces = 0;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
         terrainBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
-        waterBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
+        if (lvl >= 1) waterBatches_[lvl].syncToGpu(device, copyPass, frameStaging);
         stats_.terrainFaces += terrainBatches_[lvl].liveFaceCount();
-        stats_.waterFaces += waterBatches_[lvl].liveFaceCount();
+        if (lvl >= 1) stats_.waterFaces += waterBatches_[lvl].liveFaceCount();
     }
+    for (const auto& [k, vw] : voxelWater_) stats_.waterFaces += vw.faceCount;
 }
 
 void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraMatrices& cam,
-                                     std::array<LevelRowGpu, MaxCubeLevels>& outRows) const {
+                                     std::array<LevelRowGpu, MaxCubeLevels>& outRows, bool isWater) const {
     constexpr double kHuge = 1e9;
     struct Box2 {
         double minX{kHuge}, maxX{-kHuge}, minZ{kHuge}, maxZ{-kHuge};
@@ -368,7 +436,10 @@ void TerrainRenderer::buildLevelRows(const derivean::Frame& frame, const CameraM
             row.innerMaxAndYEdge.y = iMax.y;
             row.innerMaxAndYEdge.z = iMax.z;
         }
-        prev = d.own;
+        // Standing ocean/lake WaterSheets begin at level 1, so level 0 voxelBox must not punch a dry hole in them.
+        if (!isWater || d.level > 0) {
+            prev = d.own;
+        }
     }
 }
 
@@ -447,13 +518,15 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
     SDL_PushGPUFragmentUniformData(cmd, 2, &sh, sizeof(sh));
     SDL_PushGPUFragmentUniformData(cmd, 3, &palette_, sizeof(palette_));
 
-    SDL_GPUTextureSamplerBinding sMaps[4] = {
+    SDL_GPUTextureSamplerBinding sMaps[6] = {
         {gpu.shadowMap(0), gpu.nearestClamp()},
         {gpu.shadowMap(1), gpu.nearestClamp()},
         {gpu.shadowMap(2), gpu.nearestClamp()},
         {gpu.shadowMap(3), gpu.nearestClamp()},
+        {gpu.cloudShadowMap(0), gpu.linearClamp()},
+        {gpu.cloudShadowMap(1), gpu.linearClamp()},
     };
-    SDL_BindGPUFragmentSamplers(pass, 0, sMaps, 4);
+    SDL_BindGPUFragmentSamplers(pass, 0, sMaps, 6);
 
     stats_.drawCalls = 0;
     for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
@@ -476,9 +549,9 @@ void TerrainRenderer::drawTerrain(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* 
     }
 }
 
-void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass,
+void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
                                 const derivean::Frame& frame, const CameraMatrices& cam,
-                                const SkyUniforms& sky, float elapsedSec) {
+                                const SkyUniforms& sky, const ShadowFragUniforms& shadowUniforms, float elapsedSec) {
     CubeUniforms cu{};
     cu.viewProj = cam.viewProj;
     cu.view = cam.view;
@@ -488,7 +561,7 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
         float(std::fmod(cam.renderOrigin[1], 4096.0)),
         float(std::fmod(cam.renderOrigin[2], 4096.0)),
         -1.0f);
-    buildLevelRows(frame, cam, cu.levels);
+    buildLevelRows(frame, cam, cu.levels, true);
 
     WaveUniforms wu{};
     wu.meta = glm::vec4(float(frame.waves.time), float(frame.waves.tideHeight),
@@ -507,8 +580,33 @@ void TerrainRenderer::drawWater(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pa
     SDL_PushGPUVertexUniformData(cmd, 1, &wu, sizeof(wu));
     SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
     SDL_PushGPUFragmentUniformData(cmd, 2, &wu, sizeof(wu));
+    SDL_PushGPUFragmentUniformData(cmd, 3, &shadowUniforms, sizeof(shadowUniforms));
+    SDL_GPUTextureSamplerBinding wCloudMaps[2] = {
+        {gpu.cloudShadowMap(0), gpu.linearClamp()},
+        {gpu.cloudShadowMap(1), gpu.linearClamp()},
+    };
+    SDL_BindGPUFragmentSamplers(pass, 0, wCloudMaps, 2);
 
-    for (int lvl = 0; lvl < int(MaxCubeLevels); ++lvl) {
+    // 1. Per-chunk sub-voxel flowing water meshes (edge = VoxelSize / WaterUnits = 1/2048 m, no LOD clip).
+    constexpr float kWaterUnitEdge = float(derivean::VoxelSize) / float(derivean::WaterUnits);
+    for (const auto& [k, vw] : voxelWater_) {
+        if (!vw.buf || vw.faceCount == 0) continue;
+        cu.anchorAndTime = glm::vec4(
+            float(vw.origin[0] - cam.renderOrigin[0]),
+            float(vw.origin[1] - cam.renderOrigin[1]),
+            float(vw.origin[2] - cam.renderOrigin[2]),
+            elapsedSec);
+        cu.scaleAndClip = glm::vec4(kWaterUnitEdge, kWaterUnitEdge, 0.0f, 0.0f);
+        SDL_PushGPUVertexUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &cu, sizeof(cu));
+        SDL_GPUBuffer* buf = vw.buf;
+        SDL_BindGPUVertexStorageBuffers(pass, 0, &buf, 1);
+        SDL_DrawGPUPrimitives(pass, vw.faceCount * 6u, 1, 0, 0);
+        ++stats_.drawCalls;
+    }
+
+    // 2. Far-cube ocean & inland lake WaterSheets (levels 1..14).
+    for (int lvl = 1; lvl < int(MaxCubeLevels); ++lvl) {
         const auto& batch = waterBatches_[lvl];
         if (!batch.buffer() || batch.activeFaceLimit() == 0) continue;
         const auto anc = batch.anchorCubes();

@@ -2,6 +2,7 @@
 #include "resource/fn/Resources.hpp"
 #include "sky/fn/SkyLight.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -93,6 +94,25 @@ bool SkyRenderer::init(GpuContext& gpu) {
         return false;
     }
 
+    // 2b. 3D Volumetric OVATION Prime Aurora pipeline (additive on infinite far plane depth == 0.0).
+    SDL_GPUShader* auVs = loadEmbeddedShader(dev, {"shader/sky/Aurora.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 0});
+    SDL_GPUShader* auFs = loadEmbeddedShader(dev, {"shader/sky/Aurora.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0, 0, 2});
+    if (!auVs || !auFs) {
+        if (auVs) SDL_ReleaseGPUShader(dev, auVs);
+        if (auFs) SDL_ReleaseGPUShader(dev, auFs);
+        return false;
+    }
+    SDL_GPUGraphicsPipelineCreateInfo aup = stp;
+    aup.vertex_shader = auVs;
+    aup.fragment_shader = auFs;
+    auroraPipeline_ = SDL_CreateGPUGraphicsPipeline(dev, &aup);
+    SDL_ReleaseGPUShader(dev, auVs);
+    SDL_ReleaseGPUShader(dev, auFs);
+    if (!auroraPipeline_) {
+        std::fprintf(stderr, "[sky] Failed to create auroraPipeline: %s\n", SDL_GetError());
+        return false;
+    }
+
     // 3. Load embedded 8K Milky Way (WebP) & Moon (JPG) directly from binary memory.
     milkyWayTex_ = loadEmbeddedTexture(dev, "assets/milkyway.webp", true);
     if (!milkyWayTex_) milkyWayTex_ = makeFallbackTexture(dev);
@@ -129,14 +149,16 @@ void SkyRenderer::destroy(SDL_GPUDevice* device) {
     if (!device) return;
     if (skyPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, skyPipeline_); skyPipeline_ = nullptr; }
     if (starPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, starPipeline_); starPipeline_ = nullptr; }
+    if (auroraPipeline_) { SDL_ReleaseGPUGraphicsPipeline(device, auroraPipeline_); auroraPipeline_ = nullptr; }
     if (milkyWayTex_) { SDL_ReleaseGPUTexture(device, milkyWayTex_); milkyWayTex_ = nullptr; }
     if (moonTex_) { SDL_ReleaseGPUTexture(device, moonTex_); moonTex_ = nullptr; }
     if (starBuffer_) { SDL_ReleaseGPUBuffer(device, starBuffer_); starBuffer_ = nullptr; }
 }
 
 void SkyRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const GpuContext& gpu,
-                       const CameraMatrices& cam, const SkyUniforms& sky, float pixelScale) {
-    // 1. Sky dome + Sun + Moon + Milky Way + Aurora
+                       const derivean::Frame& frame, const CameraMatrices& cam,
+                       const SkyUniforms& sky, float pixelScale, float elapsedSec) {
+    // 1. Sky dome + Sun + Moon + Milky Way
     SDL_BindGPUGraphicsPipeline(pass, skyPipeline_);
     SkyVertUniforms sv{cam.invViewProjRotOnly};
     SDL_PushGPUVertexUniformData(cmd, 0, &sv, sizeof(sv));
@@ -161,6 +183,52 @@ void SkyRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const
         SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
         SDL_BindGPUVertexStorageBuffers(pass, 0, &starBuffer_, 1);
         SDL_DrawGPUPrimitives(pass, starCount_ * 6u, 1, 0, 0);
+    }
+
+    // 3. 3D Volumetric OVATION Prime Aurora (1:1 port of AuroraVault.ts: dipole L-shell curtains 92..340 km).
+    const auto& au = frame.celestial.aurora;
+    const float skyBright = sky.skyAntiAndBright.w * sky.skyZenithAndScale.w;
+    const float darkMask = std::clamp((0.30f - skyBright) / 0.27f, 0.0f, 1.0f);
+    if (auroraPipeline_ && sky.sunDiscAndPlain.w < 0.5f && au.intensity > 0.01 && darkMask > 0.002f) {
+        struct alignas(16) AuroraUniforms {
+            glm::vec4 camRightAndLensX{};
+            glm::vec4 camUpAndLensY{};
+            glm::vec4 camForward{};
+            glm::vec4 ecefEast{};
+            glm::vec4 ecefUp{};
+            glm::vec4 ecefSouth{};
+            glm::vec4 eyeEcefNorm{};
+            glm::vec4 dipoleNorth{};
+            glm::vec4 sunEcef{};
+            glm::vec4 ovalParams{};
+            glm::vec4 chemTime{};
+        } uAu{};
+
+        uAu.camRightAndLensX = glm::vec4(cam.right, cam.tanHalfFovY * cam.aspect);
+        uAu.camUpAndLensY = glm::vec4(cam.up, cam.tanHalfFovY);
+        uAu.camForward = glm::vec4(cam.forward, 0.0f);
+        const glm::vec3 eE(float(frame.sphere.east[0]), float(frame.sphere.east[1]), float(frame.sphere.east[2]));
+        const glm::vec3 eU(float(frame.sphere.up[0]), float(frame.sphere.up[1]), float(frame.sphere.up[2]));
+        const glm::vec3 eS(float(frame.sphere.south[0]), float(frame.sphere.south[1]), float(frame.sphere.south[2]));
+        uAu.ecefEast = glm::vec4(eE, 0.0f);
+        uAu.ecefUp = glm::vec4(eU, 0.0f);
+        uAu.ecefSouth = glm::vec4(eS, 0.0f);
+        const double invR = 1.0 / std::max(frame.sphere.radius, 1.0);
+        uAu.eyeEcefNorm = glm::vec4(
+            float(frame.sphere.ecefEye[0] * invR),
+            float(frame.sphere.ecefEye[1] * invR),
+            float(frame.sphere.ecefEye[2] * invR), 0.0f);
+        uAu.dipoleNorth = glm::vec4(glm::normalize(glm::vec3(
+            float(au.dipoleNorthEcef[0]), float(au.dipoleNorthEcef[1]), float(au.dipoleNorthEcef[2]))), 0.0f);
+        const glm::vec3 sEnu(sky.sunDirAndEclipse.x, sky.sunDirAndEclipse.y, sky.sunDirAndEclipse.z);
+        uAu.sunEcef = glm::vec4(glm::normalize(eE * sEnu.x + eU * sEnu.y + eS * sEnu.z), 0.0f);
+        uAu.ovalParams = glm::vec4(float(au.ovalLatRad), float(au.ovalWidthRad), float(au.intensity), float(au.electronEnergyKeV));
+        uAu.chemTime = glm::vec4(float(au.oxygenShare), float(au.nitrogenShare), elapsedSec, darkMask);
+
+        SDL_BindGPUGraphicsPipeline(pass, auroraPipeline_);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &uAu, sizeof(uAu));
+        SDL_PushGPUFragmentUniformData(cmd, 1, &sky, sizeof(sky));
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     }
 }
 

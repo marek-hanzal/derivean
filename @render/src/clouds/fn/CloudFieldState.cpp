@@ -1,0 +1,281 @@
+// Cohesive 6-layer WMO cloud weather encoder, smooth snapshot blender & wind-drift state (~245 lines).
+#include "clouds/fn/CloudFieldState.hpp"
+#include "gpu/type/GpuContext.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace derivean::render {
+namespace {
+
+constexpr int kBands = 3;
+constexpr int kBandLayers = 2;
+constexpr int kTotalLayers = kBands * kBandLayers;
+constexpr int kReach = 8;
+constexpr double kBlendUploadMs = 33.0;
+constexpr double kLongestGust = 600.0;
+constexpr double kVeer = 0.2;
+constexpr double kBroadRepeat = 120000.0;
+constexpr std::array<double, 3> kSmallRepeats = {7200.0, 5400.0, 3600.0};
+constexpr double kStreakStretch = 2.3;
+constexpr float kFillShare = 0.45f;
+constexpr float kDensestCloud = 0.03f;
+constexpr float kThinnestCover = 0.08f;
+
+struct CloudFormSpec {
+    float billow;
+    float breadth;
+    float streak;
+};
+
+// Matches CloudForms in @game/src/clouds/constant/forms.ts in derivean::sim::Genus order.
+constexpr std::array<CloudFormSpec, 10> kCloudForms = {{
+    {1.00f, 0.00f, 0.00f}, // Cumulus
+    {1.00f, 1.00f, 0.00f}, // Cumulonimbus
+    {0.00f, 1.00f, 0.00f}, // Stratus
+    {0.55f, 0.30f, 0.00f}, // Stratocumulus
+    {0.00f, 1.00f, 0.00f}, // Nimbostratus
+    {0.60f, 0.00f, 0.00f}, // Altocumulus
+    {0.00f, 1.00f, 0.00f}, // Altostratus
+    {0.15f, 0.60f, 1.00f}, // Cirrus
+    {0.60f, 0.00f, 0.00f}, // Cirrocumulus
+    {0.00f, 1.00f, 0.35f}, // Cirrostratus
+}};
+
+double fract(double v) { return v - std::floor(v); }
+
+void encodeCloudLayers(const derivean::sim::CloudField& cf, std::vector<float>& out) {
+    const int n = cf.size;
+    const size_t cells = size_t(n) * size_t(n);
+    out.assign(cells * 4u * size_t(kTotalLayers), 0.0f);
+
+    for (int band = 0; band < kBands; ++band) {
+        const auto& src = cf.band[size_t(band)];
+        const size_t shapeOff = size_t(band * kBandLayers) * cells * 4u;
+        const size_t formOff = shapeOff + cells * 4u;
+        for (size_t i = 0; i < cells; ++i) {
+            const float cover = (i < src.cover.size()) ? std::clamp(src.cover[i], 0.0f, 1.0f) : 0.0f;
+            const float base = (i < src.base.size()) ? src.base[i] : 1200.0f;
+            const float top = (i < src.top.size()) ? src.top[i] : (base + 500.0f);
+            const float thickness = std::max(top - base, 30.0f);
+            const float optDepth = (i < src.opticalDepth.size()) ? src.opticalDepth[i] : 0.0f;
+            const float within = optDepth / std::max(cover, kThinnestCover);
+            const float ice = (i < src.iceShare.size()) ? std::clamp(src.iceShare[i], 0.0f, 1.0f) : 0.0f;
+            const uint8_t genus = (i < src.genus.size()) ? src.genus[i] : 0u;
+            const CloudFormSpec spec = kCloudForms[genus < kCloudForms.size() ? genus : 0u];
+            const float heaping = (i < cf.heaping.size()) ? std::clamp(cf.heaping[i], 0.0f, 1.0f) : 0.0f;
+
+            out[shapeOff + i * 4 + 0] = cover;
+            out[shapeOff + i * 4 + 1] = base;
+            out[shapeOff + i * 4 + 2] = base + thickness;
+            out[shapeOff + i * 4 + 3] = std::min(kDensestCloud, within / thickness / kFillShare);
+
+            const float billow = (band == 0 && spec.billow >= 0.5f)
+                ? std::max(0.5f, spec.billow * (0.55f + 0.45f * heaping))
+                : spec.billow;
+            const float rain = (i < cf.rain.size()) ? cf.rain[i] : 0.0f;
+            const float snow = (i < cf.snow.size()) ? cf.snow[i] : 0.0f;
+            const float precipMmH = (rain + snow) * 3600.0f;
+
+            out[formOff + i * 4 + 0] = ice;
+            out[formOff + i * 4 + 1] = billow;
+            out[formOff + i * 4 + 2] = spec.breadth;
+            out[formOff + i * 4 + 3] = (band == 0)
+                ? std::min(1.0f, std::sqrt(std::max(0.0f, precipMmH) / 14.0f))
+                : spec.streak * ice;
+        }
+    }
+}
+
+} // namespace
+
+bool CloudFieldState::init(SDL_GPUDevice* device) {
+    const std::array<float, 4 * kTotalLayers> zeros{};
+    return uploadBands(device, zeros.data(), 1);
+}
+
+void CloudFieldState::reset() {
+    hasField_ = false;
+    hasCalendar_ = false;
+    movedSec_ = 0.0;
+    drifts_ = {};
+    headings_ = {0.0, 0.0, 0.0};
+    share_ = 1.0f;
+    dirtyUpload_ = false;
+}
+
+void CloudFieldState::destroy(SDL_GPUDevice* device) {
+    if (device && bandsTex_) {
+        SDL_ReleaseGPUTexture(device, bandsTex_);
+        bandsTex_ = nullptr;
+    }
+    texSize_ = 0;
+    reset();
+}
+
+bool CloudFieldState::uploadBands(SDL_GPUDevice* device, const float* rgba32f, int size) {
+    if (!device || !rgba32f || size <= 0) return false;
+    if (!bandsTex_ || texSize_ != size) {
+        if (bandsTex_) SDL_ReleaseGPUTexture(device, bandsTex_);
+        bandsTex_ = createTexture2dArrayRgba32f(device, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kTotalLayers));
+        texSize_ = bandsTex_ ? size : 0;
+        return bandsTex_ != nullptr;
+    }
+    return updateTexture2dArrayRgba32f(device, bandsTex_, rgba32f, uint32_t(size), uint32_t(size), uint32_t(kTotalLayers));
+}
+
+void CloudFieldState::apply(const derivean::Frame& frame, double nowMs) {
+    const bool snap = frame.timeJumped || frame.sphere.recentered;
+    if (hasCalendar_) {
+        const double dSec = frame.calendar.seconds - lastCalendarSec_;
+        movedSec_ += std::clamp(dSec, -kLongestGust, kLongestGust);
+    }
+    lastCalendarSec_ = frame.calendar.seconds;
+    hasCalendar_ = true;
+
+    if (!frame.clouds) return;
+    const auto& cf = frame.clouds->field;
+    if (cf.size <= 0) return;
+
+    const bool resized = (!hasField_ || size_ != cf.size);
+    size_ = cf.size;
+    cell_ = std::max(cf.cell, 100.0);
+    span_ = std::max(cf.span, cell_ * double(size_));
+    origin_ = frame.clouds->origin;
+
+    std::vector<float> encoded;
+    encodeCloudLayers(cf, encoded);
+
+    if (resized || snap) {
+        fromLayers_ = encoded;
+        toLayers_ = encoded;
+        shownLayers_ = encoded;
+        share_ = 1.0f;
+        arrivedMs_ = nowMs;
+        blendDurationMs_ = 1000.0;
+    } else {
+        fromLayers_ = shownLayers_;
+        toLayers_ = std::move(encoded);
+        blendDurationMs_ = std::clamp(nowMs - arrivedMs_, 400.0, 4000.0);
+        arrivedMs_ = nowMs;
+        share_ = 0.0f;
+    }
+
+    const size_t cells = size_t(size_) * size_t(size_);
+    for (int b = 0; b < kBands; ++b) {
+        windX_[size_t(b)] = cf.band[size_t(b)].windX;
+        windZ_[size_t(b)] = cf.band[size_t(b)].windZ;
+    }
+    latestCover_.assign(cells, 0.0f);
+    latestDepth_.assign(cells, 0.0f);
+    for (size_t i = 0; i < cells; ++i) {
+        double clear = 1.0;
+        double depth = 0.0;
+        for (int b = 0; b < kBands; ++b) {
+            const float c = (i < cf.band[size_t(b)].cover.size()) ? std::clamp(cf.band[size_t(b)].cover[i], 0.0f, 1.0f) : 0.0f;
+            const float d = (i < cf.band[size_t(b)].opticalDepth.size()) ? cf.band[size_t(b)].opticalDepth[i] : 0.0f;
+            clear *= (1.0 - double(c));
+            depth += double(d);
+        }
+        latestCover_[i] = float(1.0 - clear);
+        latestDepth_[i] = float(depth);
+    }
+
+    hasField_ = true;
+    dirtyUpload_ = true;
+}
+
+bool CloudFieldState::update(SDL_GPUDevice* device, const std::array<double, 3>& renderOrigin,
+                             const std::array<double, 3>& worldEye, double nowMs,
+                             CloudSkyGpu& outSky, CloudOverhead& outOverhead) {
+    if (!hasField_ || size_ <= 0) return false;
+
+    if (share_ < 1.0f && (nowMs - lastUploadMs_ >= kBlendUploadMs || dirtyUpload_)) {
+        share_ = float(std::clamp((nowMs - arrivedMs_) / std::max(blendDurationMs_, 1.0), 0.0, 1.0));
+        const size_t n = toLayers_.size();
+        shownLayers_.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            shownLayers_[i] = fromLayers_[i] + (toLayers_[i] - fromLayers_[i]) * share_;
+        }
+        uploadBands(device, shownLayers_.data(), size_);
+        lastUploadMs_ = nowMs;
+        dirtyUpload_ = false;
+    } else if (dirtyUpload_) {
+        uploadBands(device, shownLayers_.data(), size_);
+        lastUploadMs_ = nowMs;
+        dirtyUpload_ = false;
+    }
+
+    const double span = cell_ * double(size_);
+    outSky.grid = glm::vec4(
+        float((renderOrigin[0] - origin_[0]) / span),
+        float((renderOrigin[2] - origin_[1]) / span),
+        float(1.0 / span),
+        float(size_));
+    outSky.steerDatum.z = float(renderOrigin[1]);
+
+    const int cx = std::clamp(int(std::floor((worldEye[0] - origin_[0]) / cell_)), 0, size_ - 1);
+    const int cz = std::clamp(int(std::floor((worldEye[2] - origin_[1]) / cell_)), 0, size_ - 1);
+    const size_t eyeIdx = size_t(cz) * size_t(size_) + size_t(cx);
+    outOverhead.cover = (eyeIdx < latestCover_.size()) ? latestCover_[eyeIdx] : 0.0f;
+    outOverhead.opticalDepth = (eyeIdx < latestDepth_.size()) ? latestDepth_[eyeIdx] : 0.0f;
+
+    const size_t cells = size_t(size_) * size_t(size_);
+    bool anyActive = false;
+    for (int b = 0; b < kBands; ++b) {
+        float low = 1e9f;
+        float high = -1e9f;
+        float maxPrecip = 0.0f;
+        bool active = false;
+        const size_t shapeOff = size_t(b * kBandLayers) * cells * 4u;
+        const size_t formOff = shapeOff + cells * 4u;
+        const int x0 = std::max(0, cx - kReach), x1 = std::min(size_ - 1, cx + kReach);
+        const int z0 = std::max(0, cz - kReach), z1 = std::min(size_ - 1, cz + kReach);
+        for (int z = z0; z <= z1; ++z) {
+            for (int x = x0; x <= x1; ++x) {
+                const size_t idx = size_t(z) * size_t(size_) + size_t(x);
+                const float cov = shownLayers_[shapeOff + idx * 4u + 0u];
+                if (cov >= 0.01f) {
+                    active = true;
+                    low = std::min(low, shownLayers_[shapeOff + idx * 4u + 1u]);
+                    high = std::max(high, shownLayers_[shapeOff + idx * 4u + 2u]);
+                }
+                if (b == 0) {
+                    maxPrecip = std::max(maxPrecip, shownLayers_[formOff + idx * 4u + 3u]);
+                }
+            }
+        }
+        outSky.range[b] = active ? glm::vec4(low, high, 1.0f, (b == 0) ? maxPrecip : 0.0f) : glm::vec4(0.0f);
+        anyActive = anyActive || active;
+
+        const float wx = (eyeIdx < windX_[size_t(b)].size()) ? windX_[size_t(b)][eyeIdx] : 2.0f;
+        const float wz = (eyeIdx < windZ_[size_t(b)].size()) ? windZ_[size_t(b)][eyeIdx] : 0.0f;
+        drifts_[size_t(b)][0] += double(wx) * movedSec_;
+        drifts_[size_t(b)][1] += double(wz) * movedSec_;
+
+        const double hdg = std::atan2(double(wz), double(wx));
+        const double diff = std::atan2(std::sin(hdg - headings_[size_t(b)]), std::cos(hdg - headings_[size_t(b)]));
+        if (std::abs(diff) > kVeer) headings_[size_t(b)] = hdg;
+        const double ax = std::cos(headings_[size_t(b)]);
+        const double az = std::sin(headings_[size_t(b)]);
+        if (b == 0) { outSky.wind01.x = float(ax); outSky.wind01.y = float(az); }
+        else if (b == 1) { outSky.wind01.z = float(ax); outSky.wind01.w = float(az); }
+        else { outSky.wind2Pad.x = float(ax); outSky.wind2Pad.y = float(az); }
+
+        const double rep = kSmallRepeats[size_t(b)];
+        const double dx = (renderOrigin[0] - drifts_[size_t(b)][0]) / rep;
+        const double dz = (renderOrigin[2] - drifts_[size_t(b)][1]) / rep;
+        outSky.drift[b] = glm::vec4(
+            float(fract(dx)),
+            float(fract(dz)),
+            float(fract((dx * ax + dz * az) / kStreakStretch)),
+            float(fract(-dx * az + dz * ax)));
+    }
+    movedSec_ = 0.0;
+    outSky.steerDatum.x = float(fract((renderOrigin[0] - drifts_[0][0]) / kBroadRepeat));
+    outSky.steerDatum.y = float(fract((renderOrigin[2] - drifts_[0][1]) / kBroadRepeat));
+    return anyActive;
+}
+
+} // namespace derivean::render

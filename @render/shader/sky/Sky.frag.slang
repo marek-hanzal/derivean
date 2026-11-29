@@ -93,17 +93,5 @@ float4 fsMain(VSOut i) : SV_Target {
         col += mwScotopic * trans * (0.095 * skyFade * aboveEarth);
     }
 
-    // 4. Polar Aurora ribbons (green OI 557.7 nm + crimson/violet N2 upper fringe).
-    float auInt = uSky.auroraParams.w;
-    if (auInt > 0.02 && dir.y > 0.02 && skyFade > 0.02) {
-        float2 az = dir.xz / (dir.y + 0.25);
-        float t = uSky.skySideAndTime.w * 0.18;
-        float wave = sin(az.x * 2.4 + t + sin(az.y * 1.9 - t * 0.7) * 1.6);
-        float curtain = exp(-pow(wave, 2.0) * 6.0) * smoothstep(0.02, 0.22, dir.y) * smoothstep(0.92, 0.28, dir.y);
-        float shimmer = 0.65 + 0.35 * sin(az.x * 9.0 - t * 2.4 + az.y * 4.0);
-        float3 auCol = lerp(float3(0.08, 0.92, 0.44), float3(0.55, 0.18, 0.85), smoothstep(0.22, 0.65, dir.y));
-        col += auCol * (curtain * shimmer * auInt * 0.14 * skyFade);
-    }
-
     return float4(col, 1.0);
 }
