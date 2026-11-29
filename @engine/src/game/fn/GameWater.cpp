@@ -4,6 +4,7 @@
 #include "astronomy/fn/Tide.hpp"
 #include "game/type/Game.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
@@ -22,9 +23,10 @@ constexpr double FlowRefreshSeconds = 1.5;
 constexpr double FlowTideTolerance = double(VoxelSize) / 10.0;
 constexpr double FlowTideRefreshSeconds = 60.0;
 
-Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye) {
+Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye, bool* foundMarine = nullptr) {
     double nearest = std::numeric_limits<double>::infinity();
     Position point = eye;
+    bool found = false;
     for (int z = 0; z < grid.size; ++z) {
         for (int x = 0; x < grid.size; ++x) {
             const size_t i = size_t(z) * size_t(grid.size) + size_t(x);
@@ -35,8 +37,10 @@ Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye) {
             if (d >= nearest) continue;
             nearest = d;
             point = {wx, eye[1], wz};
+            found = true;
         }
     }
+    if (foundMarine) *foundMarine = found;
     return point;
 }
 
@@ -98,6 +102,24 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
 
     auto next = sim::computeWaveField(sw.sky, ecefSea, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
         seaScale, sample.seaLevelPressure, liquidRainMmH, chem, tideMean, game.waveForcing);
+    // Pack ice damps wind-sea and ocean swell (Squire et al. 1995) while floating freely on astronomical tides.
+    // On dry polar shore, sample nearby marine sea ice so wave attenuation transitions smoothly across the waterline.
+    double waveSeaIce = sample.seaIce;
+    if (waveSeaIce <= 1e-4 && hasOcean && sw.planet.grid && sw.planet.seaIce.size() == size_t(sw.planet.grid->cells)) {
+        bool hasNearbyMarine = false;
+        const Position mPt = marineForcingPoint(game.waterFlow, eye, &hasNearbyMarine);
+        if (hasNearbyMarine) {
+            const sim::Vec3 mDir = sim::normalized(sim::localToEcef(game.anchor, mPt[0], sample.seaLevel, mPt[2]));
+            const sim::TriangleSample mTri = sim::locateTriangle(*sw.planet.grid, mDir, game.terrainCellHint);
+            waveSeaIce = std::clamp(sim::sampleField(sw.planet.seaIce, mTri), 0.0, 1.0);
+        }
+    }
+    if (waveSeaIce > 1e-4) {
+        const double iceAtten = 1.0 - 0.85 * std::clamp(waveSeaIce, 0.0, 1.0);
+        for (auto& band : next.components) band.amplitude *= iceAtten;
+        next.significantHeight *= iceAtten;
+        next.waveEnergy *= iceAtten * iceAtten;
+    }
     if (game.waveAnchor && sim::dot(game.waveAnchor->up, game.anchor.up) > 0.99985) {
         const sim::Vec3 prev = sim::ecefToLocal(*game.waveAnchor, ecefGround);
         sim::rebaseWaveField(next, game.waves, prev.x, prev.z, eye[0], eye[2]);

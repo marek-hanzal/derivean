@@ -469,6 +469,7 @@ void testInspectorAndEpochs() {
     rec.emplace_back("Ocean / Sea surface temp °C", 19.3);
     rec.emplace_back("Ocean / Upwelling m/day", 0.45);
     rec.emplace_back("Ocean / Salinity kg/m³", 35.4);
+    rec.emplace_back("Ocean / Sea ice fraction", 0.42);
     rec.emplace_back("Solar irradiance W/m²", 640.0);
     rec.emplace_back("Gravity m/s²", 9.81);
 
@@ -478,9 +479,10 @@ void testInspectorAndEpochs() {
            && rml.find("Sand &amp; &lt;Gravel&gt;") != std::string::npos
            && rml.find("0.62 m/s") != std::string::npos
            && rml.find("19.3°C") != std::string::npos
+           && rml.find("Ice: 42%") != std::string::npos
            && rml.find("35.4 kg/m³") != std::string::npos
            && rml.find("5.0 m/s") != std::string::npos,
-           "formatInspectionRml escapes values and includes geology, ocean circulation, and atmosphere metrics");
+           "formatInspectionRml escapes values and includes geology, ocean circulation, sea ice, and atmosphere metrics");
 
     // Verify SDLK_I toggles showInspect only during live play (ignored when menu or globe is open).
     InputState in{};
@@ -498,6 +500,9 @@ void testInspectorAndEpochs() {
     in.globeOpen = true;
     handleInputEvent(in, ev, nullptr);
     expect(!in.showInspect, "pressing I while globe is open does not toggle Field Inspector");
+    ev.key.key = SDLK_8;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.globeView.lens == 7, "pressing 8 on globe selects Ocean / Ice lens #8 (index 7)");
 }
 
 void testDoubleSpaceFlight() {

@@ -15,8 +15,10 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
     const auto& grid = *planet.grid;
     const bool hasWater = planet.surfaceWater > 0.0;
     const bool hasSst = hasWater && planet.seaSurfaceTemp.size() == size_t(grid.cells);
+    const bool hasSeaIce = hasWater && planet.seaIce.size() == size_t(grid.cells);
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
     if (air.seaSurfaceTemp.size() != total) air.seaSurfaceTemp.assign(total, 271.35);
+    if (air.seaIce.size() != total) air.seaIce.assign(total, 0.0);
     const double datum = weatherDatum(planet);
     int32_t hint = 0;
     for (int j = 0; j < b.nLat; ++j) {
@@ -47,6 +49,7 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
             air.landMask[idx] = 1.0 - std::clamp(ocean, 0.0, 1.0);
             air.magma[idx] = std::clamp(sampleField(planet.magmaShare, tri), 0.0, 1.0);
             if (hasSst) air.seaSurfaceTemp[idx] = sampleField(planet.seaSurfaceTemp, tri);
+            air.seaIce[idx] = hasSeaIce ? std::clamp(sampleField(planet.seaIce, tri), 0.0, 1.0) : 0.0;
         }
     }
 }

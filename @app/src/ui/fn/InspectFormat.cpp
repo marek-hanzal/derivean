@@ -101,6 +101,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     const double ocSst = findNum(record, "Ocean / Sea surface temp °C").value_or(0.0);
     const double ocUpw = findNum(record, "Ocean / Upwelling m/day").value_or(0.0);
     const double ocSal = findNum(record, "Ocean / Salinity kg/m³").value_or(0.0);
+    const double ocIce = findNum(record, "Ocean / Sea ice fraction").value_or(0.0) * 100.0;
 
     const double solar = findNum(record, "Solar irradiance W/m²").value_or(0.0);
     const double grav = findNum(record, "Gravity m/s²").value_or(9.81);
@@ -121,7 +122,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   "Mantle dT: %+.0f K · Magma: %.0f%%<br/>"
                   "Day: %.2f h · Gravity: %.2f m/s²<br/>"
                   "<span class=\"insp-sec\">OCEAN CIRCULATION</span><br/>"
-                  "Current: %.2f m/s · SST: %.1f°C<br/>"
+                  "Current: %.2f m/s · SST: %.1f°C · Ice: %.0f%%<br/>"
                   "Upwelling: %+.2f m/d · Salt: %.1f kg/m³<br/>"
                   "<span class=\"insp-sec\">ATMOSPHERE &amp; SKY</span><br/>"
                   "Air: %.1f°C · %.0f hPa · RH %.0f%%<br/>"
@@ -135,7 +136,7 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
                   regime.c_str(), plateSpd,
                   mantleK, magma * 100.0,
                   dayH, grav,
-                  ocCur, ocSst,
+                  ocCur, ocSst, ocIce,
                   ocUpw, ocSal,
                   airC, pressHpa, rhPct,
                   std::hypot(wE, wS), cloudPct,

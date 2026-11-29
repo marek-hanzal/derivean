@@ -1,4 +1,4 @@
-// Cohesive 1:1 3D orbital globe renderer (space backdrop + subdivided icosahedral relief mesh + 7 lenses + weather sync, ~333 lines).
+// Cohesive 1:1 3D orbital globe renderer (space backdrop + subdivided icosahedral relief mesh + 8 lenses + weather sync, ~336 lines).
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 
@@ -18,10 +18,11 @@ struct alignas(16) GlobeVertexGpu {
     glm::vec4 posElev{};   // xyz = unitPos, w = elev (m)
     glm::vec4 normOcean{}; // xyz = smoothN, w = ocean [0/1]
     glm::vec4 colCrust{};  // rgb = linear biome albedo, w = crust (m)
-    glm::vec4 diag{};      // x = slope, y = tpi, z = tempC, w = precip
+    glm::vec4 diag{};      // x = slope, y = tpi, z = tempC (SST on ocean), w = precip
     glm::vec4 plate{};     // x = plateDist, y = plateKind, zw = unused
+    glm::vec4 oceanFlow{}; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
 };
-static_assert(sizeof(GlobeVertexGpu) == 80);
+static_assert(sizeof(GlobeVertexGpu) == 96);
 
 struct alignas(16) GlobeUniforms {
     glm::mat4 viewProj{1.0f};
@@ -119,8 +120,8 @@ bool GlobeRenderer::init(GpuContext& gpu) {
     vbufDesc.pitch = sizeof(GlobeVertexGpu);
     vbufDesc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-    SDL_GPUVertexAttribute vattrs[5]{};
-    for (uint32_t i = 0; i < 5; ++i) {
+    SDL_GPUVertexAttribute vattrs[6]{};
+    for (uint32_t i = 0; i < 6; ++i) {
         vattrs[i].location = i;
         vattrs[i].buffer_slot = 0;
         vattrs[i].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
@@ -133,7 +134,7 @@ bool GlobeRenderer::init(GpuContext& gpu) {
     mp.vertex_input_state.vertex_buffer_descriptions = &vbufDesc;
     mp.vertex_input_state.num_vertex_buffers = 1;
     mp.vertex_input_state.vertex_attributes = vattrs;
-    mp.vertex_input_state.num_vertex_attributes = 5;
+    mp.vertex_input_state.num_vertex_attributes = 6;
     mp.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     mp.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     mp.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
@@ -183,6 +184,9 @@ void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::sim::Spher
         v.colCrust = glm::vec4(mesh.colors[i * 3 + 0], mesh.colors[i * 3 + 1], mesh.colors[i * 3 + 2], mesh.crust[i]);
         v.diag = glm::vec4(mesh.diagnostics[i * 4 + 0], mesh.diagnostics[i * 4 + 1], mesh.diagnostics[i * 4 + 2], mesh.diagnostics[i * 4 + 3]);
         v.plate = glm::vec4(mesh.tectonics[i * 2 + 0], mesh.tectonics[i * 2 + 1], 0.0f, 0.0f);
+        if (mesh.oceanFlow.size() >= (i + 1) * 4) {
+            v.oceanFlow = glm::vec4(mesh.oceanFlow[i * 4 + 0], mesh.oceanFlow[i * 4 + 1], mesh.oceanFlow[i * 4 + 2], mesh.oceanFlow[i * 4 + 3]);
+        }
     }
 
     SDL_GPUBuffer* vb = createBufferWithData(device, SDL_GPU_BUFFERUSAGE_VERTEX, verts.data(),
@@ -290,7 +294,7 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     gu.j2000Z = glm::vec4(float(frame.celestial.j2000EcefZ[0]), float(frame.celestial.j2000EcefZ[1]), float(frame.celestial.j2000EcefZ[2]), view.showPlates ? 1.0f : 0.0f);
     gu.auroraDipole = glm::vec4(dipole, float(au.ovalLatRad));
     gu.auroraParams = glm::vec4(float(au.ovalWidthRad), float(au.intensity), float(au.oxygenShare), elapsedSec);
-    gu.inspectParams = glm::vec4(float(std::clamp(view.lens, 0, 6)), view.showGrid ? 1.0f : 0.0f,
+    gu.inspectParams = glm::vec4(float(std::clamp(view.lens, 0, 7)), view.showGrid ? 1.0f : 0.0f,
                                  view.unlit ? 1.0f : 0.0f, hasWeather_ ? 1.0f : 0.0f);
     gu.playerEcef = glm::vec4(playerEcef, 1.0f);
 
@@ -314,7 +318,7 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     SDL_BindGPUFragmentSamplers(pass, 0, &mwBind, 1);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 
-    // 2. Relief-displaced subdivided icosahedral planet mesh with all 7 analytical lenses.
+    // 2. Relief-displaced subdivided icosahedral planet mesh with all 8 analytical lenses.
     if (vertexBuf_ && indexBuf_ && indexCount_ > 0) {
         SDL_BindGPUGraphicsPipeline(pass, meshPipeline_);
         SDL_PushGPUVertexUniformData(cmd, 0, &gu, sizeof(gu));

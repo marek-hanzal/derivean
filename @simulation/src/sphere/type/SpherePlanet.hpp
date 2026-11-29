@@ -88,6 +88,7 @@ struct SpherePlanet {
     std::vector<float> seaSurfaceTemp;// K coupled sea surface temperature
     std::vector<float> oceanSalinity; // kg/m³ surface salinity
     std::vector<float> oceanUpwelling;// m/s Ekman vertical upwelling (>0 cold deep water rising)
+    std::vector<float> seaIce;        // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
 };
 
 } // namespace derivean::sim

@@ -1,5 +1,5 @@
-// Cohesive 1:1 3D orbital globe surface fragment shader (409 lines): all 7 analytical lenses (Natural, Sub-Sea/Elev,
-// Slope/Mtns, Holes/Ridges TPI, Climate Belts, Crust/Plates, Weather/Radar + 11-tap LIC wind streaks & Doppler),
+// Cohesive 1:1 3D orbital globe surface fragment shader (~475 lines): all 8 analytical lenses (Natural, Sub-Sea/Elev,
+// Slope/Mtns, Holes/Ridges TPI, Climate Belts, Crust/Plates, Weather/Radar LIC, Ocean Currents / SST / Sea Ice LIC),
 // exact 2-half stacked GlobalWeatherMap decoding, 3-tier contours, graticule, tectonic plates & OVATION aurora.
 import Common;
 
@@ -29,6 +29,7 @@ struct FSIn {
     float4 colCrust : TEXCOORD3;
     float4 diag     : TEXCOORD4;
     float4 plateEO  : TEXCOORD5; // x = plateDist, y = plateKind, z = elev, w = ocean
+    float4 oceanFlow: TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
 };
 
 float3 srgbToLin(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
@@ -140,6 +141,12 @@ float4 fsMain(FSIn input) : SV_Target0 {
     waterColor = lerp(waterColor, float3(0.24, 0.48, 0.52), marginLine * 0.32);
 
     float microTex = noise3(sphereN * 64.0) * 0.65 + noise3(rotOctave(sphereN) * 176.0) * 0.35 - 0.5;
+    float seaIce = isHadean ? 0.0 : (saturate(input.oceanFlow.z) * isWater);
+    float floeTex = noise3(sphereN * 96.0) * 0.6 + noise3(rotOctave(sphereN) * 240.0) * 0.4;
+    float packIce = smoothstep(0.16, 0.86, seaIce + (floeTex - 0.5) * 0.24 * smoothstep(0.05, 0.45, seaIce)) * isWater;
+    float3 packIceCol = lerp(float3(0.46, 0.62, 0.72), float3(0.84, 0.90, 0.96), smoothstep(0.25, 0.90, seaIce));
+    waterColor = lerp(waterColor, packIceCol, packIce);
+
     float rockMix = isHadean ? 0.0 : (smoothstep(1850.0, 3200.0, aboveSea) * 0.36);
     float3 colLin = pow(max(inColor, float3(0.0)), float3(2.05));
     float3 landBase = lerp(colLin, float3(0.20, 0.17, 0.14), rockMix * (1.0 - smoothstep(0.75, 0.90, inColor.b)));
@@ -147,10 +154,10 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float3 baseAlbedo = lerp(landColor, waterColor, isWater);
     float3 diagEmissive = float3(0.0);
 
-    // Subtle specular glint on oceans in Natural lens.
+    // Subtle specular glint on open oceans in Natural lens (damped by sea-ice cover).
     if (lens == 0 && !isHadean && !flatLit && isWater > 0.1) {
         float3 H = normalize(toEye + u.sun.xyz);
-        float spec = pow(max(dot(normal, H), 0.0), 64.0) * 0.24 * isWater * dayMask;
+        float spec = pow(max(dot(normal, H), 0.0), 64.0) * 0.24 * isWater * (1.0 - packIce) * dayMask;
         diagEmissive += float3(0.95, 0.92, 0.84) * spec;
     }
 
@@ -239,6 +246,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
         float3 landBelt = lerp(lerp(humid, bsCol, steppeW), bwCol, desertW);
         float3 seaBelt = lerp(lerp(srgbToLin(float3(0.10, 0.17, 0.30)), srgbToLin(float3(0.06, 0.20, 0.34)), smoothstep(0.0, 10.0, tempC)),
                               srgbToLin(float3(0.08, 0.30, 0.40)), smoothstep(14.0, 23.0, tempC));
+        seaBelt = lerp(seaBelt, srgbToLin(float3(0.84, 0.92, 0.98)), packIce * 0.88);
         baseAlbedo = lerp(landBelt, seaBelt, isWater);
         float tropicLine = 1.0 - smoothstep(0.0, fwLat, abs(absLatDeg - 23.44));
         float polarLine = 1.0 - smoothstep(0.0, fwLat, abs(absLatDeg - 66.56));
@@ -326,6 +334,54 @@ float4 fsMain(FSIn input) : SV_Target0 {
         diagEmissive += radarCol * rainCore * 0.56 * (0.72 + 0.28 * dayMask);
         diagEmissive += float3(0.95, 0.62, 0.22) * dustRadar * 0.28 * (0.55 + 0.45 * dayMask);
         diagEmissive += float3(0.88, 0.94, 1.0) * boltSpark * 1.65;
+    } else if (lens == 7) {
+        // Ocean Currents, Sea Surface Temperature, Coastal Upwelling & Polar Sea Ice lens.
+        float curE = input.oceanFlow.x;
+        float curN = input.oceanFlow.y;
+        float upwMDay = input.oceanFlow.w;
+        float curSpd = length(float2(curE, curN));
+
+        // Coupled SST thermal palette (-2°C indigo -> 5°C blue -> 13°C teal -> 21°C gold -> 29°C coral).
+        float3 sstCol = lerp(srgbToLin(float3(0.11, 0.13, 0.42)), srgbToLin(float3(0.08, 0.36, 0.78)), smoothstep(-2.0, 5.0, tempC));
+        sstCol = lerp(sstCol, srgbToLin(float3(0.06, 0.68, 0.64)), smoothstep(5.0, 13.0, tempC));
+        sstCol = lerp(sstCol, srgbToLin(float3(0.92, 0.78, 0.20)), smoothstep(13.0, 21.0, tempC));
+        sstCol = lerp(sstCol, srgbToLin(float3(0.96, 0.34, 0.18)), smoothstep(21.0, 29.0, tempC));
+
+        // Nutrient-rich Ekman upwelling blooms along eastern margins & equator.
+        float upwMask = smoothstep(0.06, 0.55, upwMDay) * isWater * (1.0 - packIce);
+        sstCol = lerp(sstCol, srgbToLin(float3(0.14, 0.96, 0.88)), upwMask * 0.55);
+
+        // Crisp sea-ice pack overlay and ice-edge contour.
+        sstCol = lerp(sstCol, srgbToLin(float3(0.86, 0.93, 0.99)), packIce * 0.92);
+        float fwIce = max(fwidth(seaIce) * 1.5, 0.06);
+        float iceEdge = (1.0 - smoothstep(0.0, fwIce, abs(seaIce - 0.18))) * isWater;
+
+        float3 darkLand = lerp(srgbToLin(float3(0.08, 0.09, 0.11)), landColor * 0.42, 0.42);
+        baseAlbedo = lerp(darkLand, sstCol, isWater);
+
+        // 11-tap dual-phase spherical LIC ocean-current filaments (western boundary jets & subtropical gyres).
+        float3 rawEast = float3(-sphereN.y, sphereN.x, 0.0);
+        float eastLen = length(rawEast);
+        float3 eastDir = (eastLen > 1e-4) ? (rawEast / eastLen) : float3(1.0, 0.0, 0.0);
+        float3 northDir = normalize(cross(sphereN, eastDir));
+        float3 curUnit = (eastDir * curE + northDir * curN) / max(curSpd, 0.02);
+
+        float curCycle = u.auroraParams.w * 0.18;
+        float cp0 = frac(curCycle), cp1 = frac(curCycle + 0.5);
+        float cw0 = 1.0 - abs(2.0 * cp0 - 1.0), cw1 = 1.0 - cw0;
+        float advGain = clamp(curSpd * 0.042, 0.008, 0.046);
+        float lic0 = 0.0, lic1 = 0.0;
+        for (int s = -5; s <= 5; ++s) {
+            float3 baseP = normalize(sphereN + curUnit * (float(s) * 0.0032));
+            lic0 += noise3(normalize(baseP - curUnit * (cp0 * advGain)) * 136.0);
+            lic1 += noise3(normalize(baseP - curUnit * (cp1 * advGain)) * 136.0 + float3(5.9, 11.3, 4.1));
+        }
+        float curStreak = (smoothstep(0.550, 0.660, lic0 / 11.0) * cw0 + smoothstep(0.550, 0.660, lic1 / 11.0) * cw1)
+                        * smoothstep(0.04, 0.42, curSpd) * isWater * (1.0 - packIce * 0.78);
+        float3 curTint = lerp(float3(0.58, 0.94, 1.0), float3(1.0, 0.96, 0.78), smoothstep(0.25, 0.95, curSpd));
+        diagEmissive += curTint * curStreak * 0.52 * (0.55 + 0.45 * dayMask);
+        diagEmissive += float3(0.18, 0.96, 0.88) * upwMask * 0.24 * (0.55 + 0.45 * dayMask);
+        diagEmissive += float3(0.76, 0.94, 1.0) * iceEdge * 0.45 * (0.55 + 0.45 * dayMask);
     }
 
     float magmaHeat = clamp((inColor.r - max(inColor.g * 1.45, inColor.b * 2.2)) * 2.4, 0.0, 1.0) * (1.0 - isWater);

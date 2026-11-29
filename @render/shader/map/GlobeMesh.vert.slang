@@ -21,8 +21,9 @@ struct VSIn {
     float4 posElev  : TEXCOORD0; // xyz = unitPos, w = elev (m)
     float4 normOcean: TEXCOORD1; // xyz = smoothN, w = ocean [0/1]
     float4 colCrust : TEXCOORD2; // rgb = linear biome albedo, w = crust (m)
-    float4 diag     : TEXCOORD3; // x = slope, y = tpi, z = tempC, w = precip
+    float4 diag     : TEXCOORD3; // x = slope, y = tpi, z = tempC (SST on ocean), w = precip
     float4 plate    : TEXCOORD4; // x = plateDist, y = plateKind, zw = unused
+    float4 oceanFlow: TEXCOORD5; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
 };
 
 struct VSOut {
@@ -33,6 +34,7 @@ struct VSOut {
     float4 colCrust : TEXCOORD3;
     float4 diag     : TEXCOORD4;
     float4 plateEO  : TEXCOORD5; // x = plateDist, y = plateKind, z = elev, w = ocean
+    float4 oceanFlow: TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
 };
 
 [shader("vertex")]
@@ -51,5 +53,6 @@ VSOut vsMain(VSIn v) {
     o.colCrust = v.colCrust;
     o.diag = v.diag;
     o.plateEO = float4(v.plate.x, v.plate.y, v.posElev.w, v.normOcean.w);
+    o.oceanFlow = v.oceanFlow;
     return o;
 }

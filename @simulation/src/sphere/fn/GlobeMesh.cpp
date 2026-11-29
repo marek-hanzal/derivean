@@ -1,7 +1,9 @@
+// Cohesive 3D orbital globe vertex/normal/diagnostic/ocean-flow mesh builder on subdivided IcoGrid (~260 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "core/fn/Noise.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpherePlates.hpp"
 
@@ -68,6 +70,7 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
     mesh.crust.resize(n);
     mesh.tectonics.resize(n * 2);
     mesh.diagnostics.resize(n * 4);
+    mesh.oceanFlow.assign(n * 4, 0.0f);
     mesh.colors.resize(n * 3);
     mesh.indices.reserve(tris.size() * 3);
 
@@ -94,7 +97,8 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
         mesh.positions[i * 3 + 1] = float(u.y);
         mesh.positions[i * 3 + 2] = float(u.z);
         mesh.elevations[i] = float(elev);
-        mesh.ocean[i] = (hasOcean && col.oceanConnected && elev <= planet.seaLevel + 0.5) ? 1.0f : 0.0f;
+        const bool isSeaVertex = hasOcean && col.oceanConnected && elev <= planet.seaLevel + 0.5;
+        mesh.ocean[i] = isSeaVertex ? 1.0f : 0.0f;
         const double hf = tri.w[0] * (planet.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
                         + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
                         + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
@@ -105,8 +109,11 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
         mesh.tectonics[i * 2 + 1] = float(pb.kind);
 
         const double above = hasOcean ? (elev - planet.seaLevel) : (elev + 4000.0);
-        // Exact signed lapse-rated air temperature & shared `sphereSnowCover` matching 3D terrain 1:1.
-        const double temp = sampleField(planet.temperature, tri) - 0.0065 * (elev - macroElev);
+        // On open ocean use coupled SST; on land use signed lapse-rated air temperature matching 3D terrain 1:1.
+        const bool hasSst = isSeaVertex && planet.seaSurfaceTemp.size() == size_t(grid.cells);
+        const double temp = hasSst
+            ? sampleField(planet.seaSurfaceTemp, tri)
+            : (sampleField(planet.temperature, tri) - 0.0065 * (elev - macroElev));
         const double precVar = 0.11 * gradientNoise3(planet.seed ^ 0x50524543ULL, u.x * 26.0, u.y * 26.0, u.z * 26.0)
                              + 0.05 * gradientNoise3(planet.seed ^ 0x50524544ULL, u.x * 68.0, u.y * 68.0, u.z * 68.0);
         const double prec = std::clamp(sampleField(planet.precipitation, tri) + precVar, 0.03, 3.0);
@@ -154,6 +161,22 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world) {
         mesh.diagnostics[i * 4 + 0] = float(std::max(col.slope, diagCol.slope));
         mesh.diagnostics[i * 4 + 2] = float(temp - 273.15);
         mesh.diagnostics[i * 4 + 3] = float(prec);
+        if (isSeaVertex) {
+            const SurfaceFrame frame = geographicFrame(u);
+            const Vec3 cur = (planet.oceanCurrent.size() == size_t(grid.cells))
+                ? (planet.oceanCurrent[size_t(tri.v[0])] * tri.w[0]
+                 + planet.oceanCurrent[size_t(tri.v[1])] * tri.w[1]
+                 + planet.oceanCurrent[size_t(tri.v[2])] * tri.w[2])
+                : Vec3{};
+            const double ice = (planet.seaIce.size() == size_t(grid.cells))
+                ? std::clamp(sampleField(planet.seaIce, tri), 0.0, 1.0) : 0.0;
+            const double upw = (planet.oceanUpwelling.size() == size_t(grid.cells))
+                ? sampleField(planet.oceanUpwelling, tri) * 86400.0 : 0.0;
+            mesh.oceanFlow[i * 4 + 0] = float(dot(cur, frame.first));
+            mesh.oceanFlow[i * 4 + 1] = float(dot(cur, frame.second));
+            mesh.oceanFlow[i * 4 + 2] = float(ice);
+            mesh.oceanFlow[i * 4 + 3] = float(upw);
+        }
         fineValley[i] = float(std::max(col.valley, diagCol.valley));
         fineRidge[i] = float(std::max(col.ridge, diagCol.ridge));
     }

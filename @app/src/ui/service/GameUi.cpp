@@ -12,25 +12,26 @@
 namespace derivean::app {
 namespace {
 
-constexpr const char* kLensNames[7] = {
+constexpr const char* kLensNames[8] = {
     "Natural", "Sub-Sea / Elev", "Slope / Mtns", "Holes / Ridges",
-    "Climate Belts", "Crust / Plates", "Weather / Radar"
+    "Climate Belts", "Crust / Plates", "Weather / Radar", "Ocean / Ice"
 };
-constexpr const char* kLensHints[7] = {
-    "Biomes, snowline &amp; ocean bathymetry",
+constexpr const char* kLensHints[8] = {
+    "Biomes, snowline, pack ice &amp; ocean bathymetry",
     "Hypsometry: orange = dry sub-0 · magenta = shelf · green/gold = land",
     "Steep mountain walls vs flat plains (18° hill / 35°+ cliff)",
     "Regional TPI: cyan/violet = canyon · orange = dry sub-0 · gold = ridge",
-    "Climate belts + 0°C isotherm + ±23.5°/±66.5° circles",
+    "Climate belts + 0°C isotherm + sea ice + ±23.5°/±66.5° circles",
     "Felsic crust thickness (0-64 km) + red/gold/cyan plate seams",
-    "Live Doppler rain/snow radar, lightning, storms, isobars &amp; LIC wind"
+    "Live Doppler rain/snow radar, lightning, storms, isobars &amp; LIC wind",
+    "Coupled SST (-2..29°C), LIC gyre currents, upwelling &amp; polar sea ice"
 };
 
 struct LensLegend {
     const char* colors[6];
     const char* ticks[3];
 };
-constexpr LensLegend kLensLegends[7] = {
+constexpr LensLegend kLensLegends[8] = {
     {{"#0b2244", "#1b5978", "#2d6e43", "#8c7a4b", "#998f84", "#eef5ff"}, {"Abyss", "Coast", "Peaks"}},
     {{"#0d1e42", "#226596", "#c24ba8", "#348a46", "#d9a938", "#f0ece6"}, {"-6 km", "0 m", "+6 km"}},
     {{"#18324c", "#2d7558", "#7da842", "#d9a234", "#d94f2b", "#f7f3eb"}, {"Flat", "18° Hill", "35°+ Cliff"}},
@@ -38,6 +39,7 @@ constexpr LensLegend kLensLegends[7] = {
     {{"#dbeeff", "#1b8896", "#5ab854", "#e8b84b", "#e05a2b", "#0a6e38"}, {"Polar", "Temperate", "Tropical"}},
     {{"#0d1c38", "#2298a8", "#3f7c58", "#e0962a", "#f23828", "#ff9e80"}, {"0 km", "25 km", "64 km"}},
     {{"#24d6ff", "#3deb6b", "#ffc724", "#ff2eae", "#bfe4ff", "#db802e"}, {"Rain", "T-Storm", "Snow / Dust"}},
+    {{"#dbeeff", "#1c216b", "#145cc7", "#0fadad", "#ebc733", "#f5572e"}, {"Ice / -2°C", "Upwell", "29°C SST"}},
 };
 
 const char* flashlightLabel(derivean::render::FlashlightMode m) {
@@ -134,7 +136,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-toggle-perf", [this] { if (callbacks_.onTogglePerf) callbacks_.onTogglePerf(); });
     bindClick("btn-quit", [this] { if (callbacks_.onQuit) callbacks_.onQuit(); });
 
-    for (int l = 0; l < 7; ++l) {
+    for (int l = 0; l < 8; ++l) {
         char id[24];
         std::snprintf(id, sizeof(id), "btn-lens-%d", l);
         bindClick(id, [this, l] { if (callbacks_.onSetGlobeLens) callbacks_.onSetGlobeLens(l); });
@@ -286,7 +288,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
     }
     if (ready) {
         setText("hint-bar", input.globeOpen
-            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-7 Lenses · T Plates · W Pins · R Scale · G Grid · F Unlit · C Centre"
+            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1-8 Lenses · T Plates · W Pins · R Scale · G Grid · F Unlit · C Centre"
             : "WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu");
     }
 
@@ -351,10 +353,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SphereWor
         setText("btn-toggle-inspect", input.showInspect ? "Inspector: On (I)" : "Field Inspector (I)");
 
         if (input.globeOpen) {
-            const int lens = std::clamp(input.globeView.lens, 0, 6);
+            const int lens = std::clamp(input.globeView.lens, 0, 7);
             setText("globe-lens-name", kLensNames[lens]);
             setText("globe-lens-hint", kLensHints[lens]);
-            for (int l = 0; l < 7; ++l) {
+            for (int l = 0; l < 8; ++l) {
                 char lid[24];
                 std::snprintf(lid, sizeof(lid), "btn-lens-%d", l);
                 if (auto* el = doc_->GetElementById(lid)) el->SetClass("active", l == lens);

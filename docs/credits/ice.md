@@ -57,3 +57,27 @@ Walker, M., Johnsen, S., Rasmussen, S. O., Popp, T., Steffensen, J.-P., Gibbard,
 Herron, M. M., Langway, C. C. (1980). Firn densification: an empirical model. *Journal of Glaciology* 25(93), 373–385. doi:10.3189/S0022143000015239
 - **Model:** densification of seasonal snow to firn (from about 550 kg/m³) and to glacier ice, from temperature and accumulation.
 - **Used in:** planned, `docs/handoff/engine.md:154`.
+
+## Sea ice and ice–albedo feedback
+
+### Millero 1978: freezing point of seawater
+Millero, F. J. (1978). Freezing point of seawater. Annex 6 in *Eighth Report of the Joint Panel on Oceanographic Tables and Standards*, UNESCO Technical Papers in Marine Science 28, 29–35.
+- **Model:** salinity-dependent seawater freezing-point depression $T_f(S) \approx 273.15 - 0.054\,S$ K for ocean salinity $S$ in g/kg.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`.
+
+### Budyko 1969; Sellers 1969: ice–albedo climate feedback
+Budyko, M. I. (1969). The effect of solar radiation variations on the climate of the Earth. *Tellus* 21(5), 611–619. doi:10.3402/tellusa.v21i5.10109
+
+Sellers, W. D. (1969). A global climatic model based on the energy balance of the earth-atmosphere system. *Journal of Applied Meteorology* 8(3), 392–400. doi:10.1175/1520-0450(1969)008<0392:AGCMBO>2.0.CO;2
+- **Model:** positive planetary radiative cooling feedback as high-albedo sea ice expands over polar oceans and suppresses air-sea heat exchange and evaporation.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`; `@simulation/src/sphere/fn/SpectralAir.cpp`.
+
+### Perovich et al. 2002: sea-ice broadband shortwave albedo
+Perovich, D. K., Grenfell, T. C., Light, B., Hobbs, P. V. (2002). Seasonal evolution of the albedo of multiyear Arctic sea ice. *Journal of Geophysical Research: Oceans* 107(C10), 8044. doi:10.1029/2000JC000438
+- **Model:** characteristic broadband shortwave albedo ($\alpha_{\mathrm{ice}} \approx 0.62$) of bare/snow-dusted Arctic sea ice compared to open seawater ($\approx 0.07$).
+- **Used in:** `@simulation/src/sphere/fn/SpectralAir.cpp`.
+
+### Squire et al. 1995: ocean wave attenuation in sea ice
+Squire, V. A., Dugan, J. P., Wadhams, P., Rottier, P. J., Liu, A. K. (1995). Of ocean waves and sea ice. *Annual Review of Fluid Mechanics* 27, 115–168. doi:10.1146/annurev.fl.27.010195.000555
+- **Model:** strong attenuation of wind-sea and ocean swell amplitude under pack ice while astronomical tides continue to propagate beneath floating ice.
+- **Used in:** `@engine/src/game/fn/GameWater.cpp`.

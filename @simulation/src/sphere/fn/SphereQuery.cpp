@@ -497,10 +497,12 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         s.oceanCurrent = cur - u * dot(cur, u);
         s.seaSurfaceTemp = sampleField(world.planet.seaSurfaceTemp, tri);
         s.oceanUpwelling = sampleField(world.planet.oceanUpwelling, tri);
+        s.seaIce = world.planet.seaIce.size() == nCells ? std::clamp(sampleField(world.planet.seaIce, tri), 0.0, 1.0) : 0.0;
     } else {
         s.oceanCurrent = {};
         s.seaSurfaceTemp = hasOceanFields ? sampleField(world.planet.seaSurfaceTemp, tri) : air.temperature;
         s.oceanUpwelling = 0.0;
+        s.seaIce = 0.0;
     }
 
     s.gravity = u * (-GravityAccel);

@@ -152,6 +152,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.seaSurfaceTemp.assign(n, 271.35f);
     planet.oceanSalinity.assign(n, 0.0f);
     planet.oceanUpwelling.assign(n, 0.0f);
+    planet.seaIce.assign(n, 0.0f);
 
     planet.ledger.waterInventory = EarthOceanVolume * ranged(hash(stream(seed, 0x57415452), 1), 0.96, 1.04);
     planet.ledger.initialFelsic = TotalFelsicInventory * ranged(hash(stream(seed, 0x46454c53), 1), 0.92, 1.08);
