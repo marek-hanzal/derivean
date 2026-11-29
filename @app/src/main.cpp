@@ -1,4 +1,4 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~400 lines).
+// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and main loop (~430 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "service/AudioEngine.hpp"
@@ -16,10 +16,12 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace {
 
@@ -34,53 +36,69 @@ double sanitizeAge(double ageYears) {
 }
 
 struct AsyncWorldLoader {
+    struct LoadedWorld {
+        std::unique_ptr<derivean::Game> game;
+        uint64_t seed{};
+        double ageYears{};
+    };
+
     std::mutex mu;
-    std::unique_ptr<derivean::Game> built;
-    std::atomic<bool> ready{false};
-    std::atomic<bool> loading{false};
+    std::optional<LoadedWorld> built;
+    std::optional<std::pair<uint64_t, double>> pending;
+    bool loading{false};
     std::thread worker;
 
     ~AsyncWorldLoader() {
         if (worker.joinable()) worker.join();
     }
 
-    bool start(uint64_t seed, double ageYears) {
-        if (loading.load()) return false;
+    void launchLocked(uint64_t seed, double ageYears) {
         if (worker.joinable()) worker.join();
         const uint64_t cleanSeed = sanitizeSeed(seed);
         const double cleanAge = sanitizeAge(ageYears);
-        ready.store(false);
-        loading.store(true);
+        built.reset();
+        loading = true;
         worker = std::thread([this, cleanSeed, cleanAge] {
-            bool ok = false;
+            std::unique_ptr<derivean::Game> g;
             try {
                 derivean::PlanetOptions opts{};
                 opts.seed = cleanSeed;
                 opts.age = cleanAge;
-                auto g = std::make_unique<derivean::Game>(opts);
-                {
-                    std::lock_guard<std::mutex> lock(mu);
-                    built = std::move(g);
-                }
-                ok = true;
+                g = std::make_unique<derivean::Game>(opts);
             } catch (const std::exception& e) {
                 std::fprintf(stderr, "[loader] Planet build failed: %s\n", e.what());
             } catch (...) {
                 std::fprintf(stderr, "[loader] Planet build failed with unknown exception\n");
             }
-            // Clear `loading` BEFORE publishing `ready` so the main thread can never observe `ready == true`
-            // and immediately reject a subsequent `start()` call with `loading == true`.
-            loading.store(false);
-            if (ok) ready.store(true);
+            std::lock_guard<std::mutex> lock(mu);
+            if (g) built = LoadedWorld{std::move(g), cleanSeed, cleanAge};
+            loading = false;
         });
-        return true;
     }
 
-    std::unique_ptr<derivean::Game> takeIfReady() {
-        if (!ready.load()) return nullptr;
+    void start(uint64_t seed, double ageYears) {
         std::lock_guard<std::mutex> lock(mu);
-        ready.store(false);
-        return std::move(built);
+        if (loading) {
+            pending = {seed, ageYears};
+            return;
+        }
+        pending.reset();
+        launchLocked(seed, ageYears);
+    }
+
+    std::optional<LoadedWorld> takeIfReady() {
+        std::lock_guard<std::mutex> lock(mu);
+        if (loading) return std::nullopt;
+        if (pending) {
+            const auto [nextSeed, nextAge] = *pending;
+            pending.reset();
+            launchLocked(nextSeed, nextAge);
+            return std::nullopt;
+        }
+        if (!built) return std::nullopt;
+        auto out = std::move(built);
+        built.reset();
+        return out;
     }
 };
 
@@ -88,7 +106,7 @@ struct AsyncWorldLoader {
 
 int main(int argc, char** argv) {
     uint64_t worldSeed = 42;
-    double worldAge = 4.6e9;
+    double worldAge = kDefaultAgeYears;
     bool smokeExit = false;
     const char* screenshotPath = nullptr;
     double jumpHours = 0.0;
@@ -113,6 +131,12 @@ int main(int argc, char** argv) {
             char* end = nullptr;
             const double parsed = std::strtod(raw, &end);
             if (end != raw && *end == '\0') worldAge = sanitizeAge(parsed);
+        }
+        else if (arg == "--age-ma" && i + 1 < argc) {
+            const char* raw = argv[++i];
+            char* end = nullptr;
+            const double parsed = std::strtod(raw, &end);
+            if (end != raw && *end == '\0') worldAge = sanitizeAge(parsed * 1e6);
         }
         else if (arg == "--screenshot" && i + 1 < argc) { screenshotPath = argv[++i]; smokeExit = true; }
         else if (arg == "--jump-hours" && i + 1 < argc) jumpHours = std::strtod(argv[++i], nullptr);
@@ -182,6 +206,7 @@ int main(int argc, char** argv) {
     input.globeView.showPlates = startGlobePlates;
     input.globeView.unlit = startGlobeUnlit;
     input.queuedTimeJump = jumpHours * 3600.0;
+    double lastDayOfYear = 172.0;
     std::unique_ptr<derivean::Game> game;
     AsyncWorldLoader loader;
     loader.start(worldSeed, worldAge);
@@ -192,10 +217,8 @@ int main(int argc, char** argv) {
     audio.init(!smokeExit);
 
     auto startPlanetLoad = [&](uint64_t nextSeed, double nextAge) {
-        if (loader.loading.load()) return;
         const uint64_t cleanSeed = sanitizeSeed(nextSeed);
         const double cleanAge = sanitizeAge(nextAge);
-        if (!loader.start(cleanSeed, cleanAge)) return;
         worldSeed = cleanSeed;
         worldAge = cleanAge;
         game.reset();
@@ -203,7 +226,18 @@ int main(int argc, char** argv) {
         audio.resetWorld();
         input.menuOpen = false;
         input.globeOpen = false;
+        input.digHolding = false;
+        input.queuedTimeJump = 0.0;
+        input.queuedTeleportSphere.reset();
+        input.queuedFlyToggle = false;
+        input.queuedJump = false;
+        input.queuedDig = false;
+        input.queuedPlace = false;
+        input.queuedTeleportAim = false;
+        input.lastSpaceDownSec = -1e9;
+        input.hasBasis = false;
         SDL_SetWindowRelativeMouseMode(window, false);
+        loader.start(cleanSeed, cleanAge);
     };
 
     derivean::app::GameUi ui;
@@ -219,6 +253,11 @@ int main(int argc, char** argv) {
     };
     uiCb.onBuildWorld = [&](uint64_t nextSeed, double nextAge) {
         startPlanetLoad(nextSeed == 0 ? 1 : nextSeed, nextAge);
+    };
+    uiCb.onJumpToSeasonDay = [&](double targetDay) {
+        double deltaDays = targetDay - lastDayOfYear;
+        if (deltaDays <= 1.0) deltaDays += 365.2422;
+        input.queuedTimeJump += deltaDays * 86400.0;
     };
     uiCb.onTimeJump = [&](double sec) { input.queuedTimeJump += sec; };
     uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
@@ -280,7 +319,9 @@ int main(int argc, char** argv) {
 
         if (!game) {
             if (auto loaded = loader.takeIfReady()) {
-                game = std::move(loaded);
+                worldSeed = loaded->seed;
+                worldAge = loaded->ageYears;
+                game = std::move(loaded->game);
                 renderer.setPlanet(game->nature.sphere);
                 const auto& u = game->anchor.up;
                 input.globeView.yaw = float(std::atan2(u.y, u.x));
@@ -317,6 +358,7 @@ int main(int argc, char** argv) {
         if (game) {
             const derivean::Command cmd = derivean::app::buildEngineCommand(input, double(dt), game->flying);
             frame = std::make_unique<derivean::Frame>(derivean::advance(*game, cmd));
+            lastDayOfYear = frame->dayOfYear;
             derivean::app::syncInputBasis(input, frame->sphere);
             camIn.worldEye = frame->eye;
             if (startEyeOffsetM != 0.0) {

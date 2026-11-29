@@ -35,6 +35,7 @@ struct InputState {
     derivean::BrushShape brushShape{derivean::BrushShape::Sphere};
     bool digHolding{false};
     double lastCutTimeSec{-1e9};
+    double lastSpaceDownSec{-1e9};
 
     double timeRate{1.0};
     double queuedTimeJump{0.0};

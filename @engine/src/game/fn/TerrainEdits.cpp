@@ -86,8 +86,11 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
         static_cast<float>(std::clamp(0.32 + 0.08 * std::log1p(double(changed.size())), 0.30, 1.0)),
         ImpactKind::Dig,
     });
+    const size_t directCount = changed.size();
     releaseSand(game.sand, game.world, changed);
     resolveTerrainRemovals(game, frame, changed, 0);
+    coupleEditToWater(game.water, game.world, game.nature.sphere.planet, game.anchor, game.waves.tideHeight,
+                      std::span<const Cell>(changed.data(), directCount));
 }
 
 void place(Game& game, Frame& frame, Cell point) {
@@ -128,6 +131,12 @@ void advanceTerrainGrains(Game& game, Frame& frame, double dt, double lowestMovi
     if (firstRemoval < game.landed.size()) resolveTerrainRemovals(game, frame, game.landed, firstRemoval);
     else markTerrainChanged(game, game.landed);
     game.landed.clear();
+}
+
+void advanceHydraulicScour(Game& game, Frame& frame, double dt) {
+    std::vector<Cell> eroded;
+    if (stepHydraulicScour(game.water, game.world, game.sand, game.hydroBreach, dt, eroded) == 0) return;
+    resolveTerrainRemovals(game, frame, eroded, 0);
 }
 
 void editTerrain(Game& game, Frame& frame, const RayHit& hit, const Command& command) {

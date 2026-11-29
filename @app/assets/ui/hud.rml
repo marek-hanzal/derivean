@@ -39,7 +39,15 @@
     </div>
 
     <div id="inspect-panel" class="hidden mono">
-        <div class="perf-title">Field Inspector (I)</div>
+        <div class="insp-head">
+            <span class="perf-title" style="margin-bottom: 0;">Field Inspector (I)</span>
+            <span id="insp-class" class="badge">Rock</span>
+        </div>
+        <div class="insp-mat-row">
+            <span id="insp-material" class="insp-mat">Basalt</span>
+            <span id="insp-source" class="label mono">UNDERFOOT</span>
+        </div>
+        <div id="insp-why" class="insp-why">Scanning planetary geology...</div>
         <div id="inspect-body">Sampling site...</div>
     </div>
 
@@ -129,11 +137,12 @@
 
         <div id="globe-weather-card" class="globe-card">
             <div class="globe-head">
-                <span class="section-label" style="margin-top: 0;">WEATHER OVERVIEW</span>
+                <span id="globe-tracker-title" class="section-label" style="margin-top: 0;">WEATHER</span>
                 <div class="wx-filter-row">
                     <button id="btn-wx-all" class="wx-tab active">All</button>
                     <button id="btn-wx-severe" class="wx-tab">Severe</button>
                     <button id="btn-wx-precip" class="wx-tab">Precip</button>
+                    <button id="btn-wx-geo" class="wx-tab">Geology</button>
                 </div>
             </div>
             <div id="globe-wx-summary" class="wx-summary mono">Scanning global atmosphere...</div>
@@ -167,7 +176,7 @@
     </div>
 
     <div id="hint-bar">
-        WASD Move · F Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu
+        WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu
     </div>
 
     <div id="loading-overlay">
@@ -204,12 +213,16 @@
                 <button id="btn-evolve-world" class="primary">Evolve World</button>
             </div>
 
-            <div class="section-label">Solar Time Jump</div>
+            <div class="section-label">Solar Time &amp; Season Jump</div>
             <div class="btn-row">
-                <button id="btn-jump-1h">+1 Hour</button>
-                <button id="btn-jump-6h">+6 Hours</button>
-                <button id="btn-jump-day">+1 Day</button>
-                <button id="btn-jump-month">+30 Days</button>
+                <button id="btn-jump-1h">+1h</button>
+                <button id="btn-jump-6h">+6h</button>
+                <button id="btn-jump-day">+1d</button>
+                <button id="btn-jump-month">+30d</button>
+                <button id="btn-season-spring" class="chip">Spring</button>
+                <button id="btn-season-summer" class="chip">Summer</button>
+                <button id="btn-season-autumn" class="chip">Autumn</button>
+                <button id="btn-season-winter" class="chip">Winter</button>
             </div>
 
             <div class="section-label">Time Flow Rate</div>
