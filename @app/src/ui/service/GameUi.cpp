@@ -204,6 +204,14 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-evo-stop", [this] { if (callbacks_.onStopEvolution) callbacks_.onStopEvolution(); });
     bindClick("btn-evo-resume", [this] { if (callbacks_.onResumeEvolution) callbacks_.onResumeEvolution(); });
     bindClick("btn-evo-land-auto", [this] { if (callbacks_.onLandAuto) callbacks_.onLandAuto(); });
+    for (int i = 0; i < 10; ++i) {
+        char id[28];
+        std::snprintf(id, sizeof(id), "btn-evo-step-%d", i);
+        bindClick(id, [this, i] {
+            if (evoStepYears_[i] != 0.0 && callbacks_.onStepEvolutionAge)
+                callbacks_.onStepEvolutionAge(evoStepYears_[i]);
+        });
+    }
     for (int i = 0; i < 6; ++i) {
         char fid[28], gid[28], eid[28];
         std::snprintf(fid, sizeof(fid), "globe-wx-focus-%d", i);
@@ -425,6 +433,25 @@ void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t world
     setText("btn-evo-stop", loadProgress->stopRequested ? "Stopping..." : "Stop (Space)");
     setVisible("btn-evo-resume", canContinue);
     setVisible("btn-evo-land-auto", isPaused);
+    setVisible("evo-step-row", isPaused);
+    if (isPaused) {
+        struct EvoStepDef { const char* label; double years; };
+        static constexpr std::array<EvoStepDef, 10> earlySteps{{
+            {"-100k", -1.0e5}, {"-10k", -1.0e4}, {"-1k", -1.0e3}, {"-100y", -100.0}, {"+100y", 100.0},
+            {"+1k", 1.0e3}, {"+10k", 1.0e4}, {"+100k", 1.0e5}, {"+1M", 1.0e6}, {"+5M", 5.0e6},
+        }};
+        static constexpr std::array<EvoStepDef, 10> normalSteps{{
+            {"-50M", -50.0e6}, {"-10M", -10.0e6}, {"-5M", -5.0e6}, {"-3M", -3.0e6}, {"-1M", -1.0e6},
+            {"+1M", 1.0e6}, {"+3M", 3.0e6}, {"+5M", 5.0e6}, {"+10M", 10.0e6}, {"+50M", 50.0e6},
+        }};
+        const auto& defs = (loadProgress->currentYears < 5.0e6) ? earlySteps : normalSteps;
+        for (int i = 0; i < 10; ++i) {
+            char id[28];
+            std::snprintf(id, sizeof(id), "btn-evo-step-%d", i);
+            setText(id, defs[i].label);
+            evoStepYears_[i] = defs[i].years;
+        }
+    }
 
     if (isPaused) {
         setText("evo-hint", "Click anywhere on the globe to land there, or use Land (Auto)");

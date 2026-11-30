@@ -712,8 +712,8 @@ button.wx-go:hover {
 
 .evo-card {
     box-sizing: border-box;
-    width: 560dp;
-    max-width: 44%;
+    width: 640dp;
+    max-width: 60%;
     background-color: rgba(10, 15, 24, 224);
     border: 1dp rgba(140, 195, 255, 65);
     border-radius: 11dp;
@@ -722,6 +722,18 @@ button.wx-go:hover {
     flex-direction: column;
     gap: 7dp;
     pointer-events: auto;
+}
+
+.evo-step-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4dp;
+    align-items: center;
+}
+
+.evo-step-row button.chip {
+    padding: 3dp 6dp;
+    font-size: 10dp;
 }
 
 .evo-head {

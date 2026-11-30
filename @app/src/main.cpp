@@ -238,6 +238,7 @@ int main(int argc, char** argv) {
     };
     uiCb.onStopEvolution = [&] { loader.requestStop(); };
     uiCb.onResumeEvolution = [&] { loader.resumeEvolution(); };
+    uiCb.onStepEvolutionAge = [&](double deltaYears) { loader.stepAge(deltaYears); };
     uiCb.onLandAuto = [&] { loader.landAt(std::nullopt); };
     uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
     uiCb.onToggleMute = [&] { audio.setMuted(!audio.isMuted()); };

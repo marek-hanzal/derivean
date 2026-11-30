@@ -328,14 +328,16 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
             pausedGlobeMesh_ = std::move(finalMesh);
             pausedSeed_ = finalPlanet->seed;
             pausedTargetAge_ = request.ageYears;
+            if (resumeTargetAge_ < request.ageYears) resumeTargetAge_ = request.ageYears;
             phase_ = LoaderPhase::PausedOnGlobe;
             progress_.phase = LoaderPhase::PausedOnGlobe;
             const double effectiveAge = finalPlanet->time + finalPlanet->pendingYears;
-            progress_.fraction = request.ageYears > 0.0
-                ? float(std::clamp(effectiveAge / request.ageYears, 0.0, 1.0))
+            const double displayTarget = std::max(request.ageYears, resumeTargetAge_);
+            progress_.fraction = displayTarget > 0.0
+                ? float(std::clamp(effectiveAge / displayTarget, 0.0, 1.0))
                 : 1.0f;
             progress_.currentYears = effectiveAge;
-            progress_.targetYears = request.ageYears;
+            progress_.targetYears = displayTarget;
             progress_.stage = stopped ? "Paused on globe" : "Ready to land";
             progress_.etaSeconds = 0.0;
             progress_.active = false;
@@ -443,6 +445,7 @@ void WorldLoader::start(uint64_t seed, double ageYears, bool autoLand) {
     std::lock_guard lock(mutex_);
     if (loading_) {
         pending_ = Request{seed, ageYears, autoLand};
+        resumeTargetAge_ = ageYears;
         liveGlobe_.reset();
         built_.reset();
         pausedPlanet_.reset();
@@ -458,6 +461,7 @@ void WorldLoader::start(uint64_t seed, double ageYears, bool autoLand) {
         return;
     }
     pending_.reset();
+    resumeTargetAge_ = ageYears;
     launchEvolutionLocked({seed, ageYears, autoLand}, nullptr);
 }
 
@@ -473,9 +477,20 @@ void WorldLoader::requestStop() {
 void WorldLoader::resumeEvolution() {
     std::lock_guard lock(mutex_);
     if (loading_ || phase_ != LoaderPhase::PausedOnGlobe || !pausedPlanet_) return;
-    if (pausedPlanet_->time + pausedPlanet_->pendingYears + 1.0 >= pausedTargetAge_) return;
+    const double target = std::max(pausedTargetAge_, resumeTargetAge_);
+    if (pausedPlanet_->time + pausedPlanet_->pendingYears + 1.0 >= target) return;
     auto resume = pausedPlanet_;
-    launchEvolutionLocked({pausedSeed_, pausedTargetAge_, /*autoLand=*/false}, std::move(resume));
+    launchEvolutionLocked({pausedSeed_, target, /*autoLand=*/false}, std::move(resume));
+}
+
+void WorldLoader::stepAge(double deltaYears) {
+    std::lock_guard lock(mutex_);
+    if (loading_ || phase_ != LoaderPhase::PausedOnGlobe || !pausedPlanet_) return;
+    const double current = pausedPlanet_->time + pausedPlanet_->pendingYears;
+    const double nextAge = std::clamp(current + deltaYears, 0.0, 12.2e9);
+    if (std::abs(nextAge - current) < 0.5) return;
+    auto resume = nextAge >= current ? pausedPlanet_ : nullptr;
+    launchEvolutionLocked({pausedSeed_, nextAge, /*autoLand=*/false}, std::move(resume));
 }
 
 bool WorldLoader::landAt(std::optional<sim::Vec3> landingDir) {

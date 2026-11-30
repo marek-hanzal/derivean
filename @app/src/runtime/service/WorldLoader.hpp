@@ -74,6 +74,9 @@ public:
     // Resumes geological evolution from `PausedOnGlobe` toward the originally requested target age.
     void resumeEvolution();
 
+    // Steps backward or forward from `PausedOnGlobe` by `deltaYears` and pauses again on the globe.
+    void stepAge(double deltaYears);
+
     // Lands from `PausedOnGlobe` at an explicit unit ECEF direction (or automatic spawn if nullopt).
     bool landAt(std::optional<sim::Vec3> landingDir);
 
@@ -108,6 +111,7 @@ private:
     std::shared_ptr<const sim::SpherePlanet> pausedPlanet_;
     sim::GlobeMeshData pausedGlobeMesh_;
     double pausedTargetAge_{};
+    double resumeTargetAge_{};
     uint64_t pausedSeed_{};
     LoadProgress progress_{};
     std::chrono::steady_clock::time_point lastProgressAt_{};

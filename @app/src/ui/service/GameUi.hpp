@@ -47,6 +47,7 @@ struct UiCallbacks {
     std::function<void(derivean::sim::Vec3)> onTeleportGlobeTarget;
     std::function<void()> onStopEvolution;
     std::function<void()> onResumeEvolution;
+    std::function<void(double)> onStepEvolutionAge;
     std::function<void()> onLandAuto;
 };
 
@@ -130,6 +131,7 @@ private:
     std::array<bool, 6> trackerHasTarget_{};
     std::array<derivean::sim::Vec3, 6> eventTargets_{};
     std::array<bool, 6> eventHasTarget_{};
+    std::array<double, 10> evoStepYears_{};
     std::vector<derivean::sim::VolcanicForecast> volcanoes_;
     std::optional<derivean::sim::Vec3> selectedVent_;
     std::optional<double> selectedEruptionStart_;

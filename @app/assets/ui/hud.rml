@@ -276,6 +276,18 @@
                 <div id="evo-bar-fill" class="progress-fill"></div>
             </div>
             <div id="evo-telemetry" class="evo-telemetry mono">Initializing planetary state...</div>
+            <div id="evo-step-row" class="evo-step-row hidden">
+                <button id="btn-evo-step-0" class="chip mono">-50M</button>
+                <button id="btn-evo-step-1" class="chip mono">-10M</button>
+                <button id="btn-evo-step-2" class="chip mono">-5M</button>
+                <button id="btn-evo-step-3" class="chip mono">-3M</button>
+                <button id="btn-evo-step-4" class="chip mono">-1M</button>
+                <button id="btn-evo-step-5" class="chip mono">+1M</button>
+                <button id="btn-evo-step-6" class="chip mono">+3M</button>
+                <button id="btn-evo-step-7" class="chip mono">+5M</button>
+                <button id="btn-evo-step-8" class="chip mono">+10M</button>
+                <button id="btn-evo-step-9" class="chip mono">+50M</button>
+            </div>
             <div class="evo-actions">
                 <span id="evo-hint" class="label">Drag to orbit · Scroll to zoom · Space to pause</span>
                 <div class="evo-btn-group">
