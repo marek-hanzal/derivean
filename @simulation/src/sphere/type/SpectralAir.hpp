@@ -52,14 +52,15 @@ struct AirSample {
 // Closed water inventory in kg, including the primordial stock still unavailable to the weather.
 struct WaterCycleLedger {
     double initialMassKg{};
-    double uncondensedMassKg{};
+    double interiorMassKg{};     // geologic water bound in melt or cumulates
+    double uncondensedMassKg{};  // background steam available to surface condensation
     double oceanMassKg{};
     double lakeMassKg{};        // inland standing water after local weather transfers
     double vapourMassKg{};
     double snowpackMassKg{};
     double surfaceMassKg{};
     double soilMassKg{};
-    double totalMassKg() const { return uncondensedMassKg + oceanMassKg + lakeMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
+    double totalMassKg() const { return interiorMassKg + uncondensedMassKg + oceanMassKg + lakeMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
 };
 
 // Pure spectral Y_lm + FFT global atmosphere state (no cubed-sphere stencils, no CG, no seams).
@@ -67,6 +68,7 @@ struct SpectralAir {
     SpectralBasis basis;
     double rotation{};     // rad/s planetary spin Ω
     double timeSeconds{};  // calendar seconds elapsed
+    double referencePressurePa{101325.0}; // planetary mean before synoptic perturbations
 
     // Spectral vorticity ζ_lm (real and imaginary parts, size == basis.modes).
     std::vector<double> zetaRe, zetaIm;
@@ -92,7 +94,7 @@ struct SpectralAir {
     VolcanicAir volcanic;
     std::vector<double> lakeCover;     // inland standing water share of each cell
     std::vector<double> lakeWaterKg;   // water in the cell's standing lakes, including weather transfers
-    std::vector<double> lakeTargetKg;  // geological lake mass last projected into each cell
+    std::vector<double> lakeTargetKg;  // portion of the geological lake target credited from the liquid reserve
     WaterCycleLedger waterLedger;
     double condensedReferenceKg{};     // last geological condensation target, before weather transfers
 

@@ -163,9 +163,15 @@ void testDeepTime() {
     expect(!deepTimeAt(PresentAge - 3e9).calibrated && !deepTimeAt(PresentAge + 1e6).calibrated, "the stated range is not flagged");
 
     expect(std::abs(deepTimeAt(PresentAge - SunAgeToday).luminosity / SolarLuminosity - 1 / 1.4) < 1e-12, "the young Sun is not 1/1.4 as bright");
-    // Across the world's ages (0 to 12 Gyr) everything moves one way and stays finite.
+    // Gough (1981) holds through 9.5 Gyr solar age; Schröder & Connon Smith (2008) joins continuously onto the subgiant/RGB track.
+    const double goughAt95 = 1.0 / (1.0 + 0.4 * (1.0 - 9.5e9 / SunAgeToday));
+    expect(std::abs(deepTimeAt(PresentAge + 9.5e9 - SunAgeToday).luminosity / SolarLuminosity - goughAt95) < 1e-12,
+           "main-sequence luminosity matches Gough (1981) at 9.5 Gyr solar age");
+    const double rgbTipRatio = deepTimeAt(PresentAge + 12.17e9 - SunAgeToday).luminosity / SolarLuminosity;
+    expect(std::abs(rgbTipRatio - 2730.0) < 1.0, "RGB tip luminosity matches Schröder & Connon Smith (2008)", rgbTipRatio);
+    // Across the world's ages (0 to 12.2 Gyr) everything moves one way and stays finite.
     DeepTime previous = deepTimeAt(0);
-    for (double age = 1e8; age <= 12e9; age += 1e8) {
+    for (double age = 1e8; age <= 12.2e9; age += 1e8) {
         const DeepTime next = deepTimeAt(age);
         expect(next.moonAxis > previous.moonAxis && next.siderealDay > previous.siderealDay && next.luminosity >= previous.luminosity,
                "deep time does not run one way", age);

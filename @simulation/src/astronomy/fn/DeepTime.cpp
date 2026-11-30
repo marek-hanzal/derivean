@@ -5,6 +5,7 @@
 #include "astronomy/constant/Sky.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -27,6 +28,37 @@ double orbitMomentum(double axis) {
     return reduced * std::sqrt((EarthGM + MoonGM) * axis * (1 - MoonEccentricity * MoonEccentricity));
 }
 
+// Main-sequence brightening uses Gough (1981) through 9.5 Gyr, then joins
+// Schröder & Connon Smith (2008), Table 1 (1 M☉, Z=0.0188, credits/astronomy-geometry.md)
+// smoothly across the subgiant and red giant branches up to the RGB tip (12.17 Gyr).
+double solarLuminosityAt(double sunAge) {
+    const double t = std::max(0.0, sunAge);
+    if (t <= 9.5e9)
+        return SolarLuminosity / (1.0 + GoughSlope * (1.0 - t / SunAgeToday));
+
+    struct Knot {
+        double ageYr;
+        double luminositySolar;
+    };
+    // Knot 0 matches Gough (1981) at 9.50 Gyr (~1.759 L☉) for a continuous join.
+    static constexpr std::array<Knot, 8> rgb{{
+        {9.50e9, 1.0 / (1.0 + GoughSlope * (1.0 - 9.50e9 / SunAgeToday))},
+        {10.00e9, 1.84},
+        {10.90e9, 2.73},
+        {11.50e9, 5.50},
+        {11.90e9, 34.0},
+        {12.05e9, 160.0},
+        {12.13e9, 850.0},
+        {12.17e9, 2730.0},
+    }};
+    if (t >= rgb.back().ageYr) return SolarLuminosity * rgb.back().luminositySolar;
+    const auto hi = std::ranges::upper_bound(rgb, t, {}, &Knot::ageYr);
+    const auto& a = *(hi - 1);
+    const auto& b = *hi;
+    const double u = (t - a.ageYr) / (b.ageYr - a.ageYr);
+    return SolarLuminosity * exact::exp(std::lerp(exact::log(a.luminositySolar), exact::log(b.luminositySolar), u));
+}
+
 } // namespace
 
 DeepTime deepTimeAt(double age) {
@@ -47,8 +79,8 @@ DeepTime deepTimeAt(double age) {
     const double spin = std::max((total - orbitMomentum(state.moonAxis)) / EarthMomentOfInertia, 2 * std::numbers::pi / state.siderealMonth);
     state.siderealDay = 2 * std::numbers::pi / spin;
 
-    const double sunAge = std::clamp(SunAgeToday - before, 0.0, 2 * SunAgeToday);
-    state.luminosity = SolarLuminosity / (1 + GoughSlope * (1 - sunAge / SunAgeToday));
+    const double sunAge = std::max(0.0, SunAgeToday - before);
+    state.luminosity = solarLuminosityAt(sunAge);
     state.calibrated = before >= 0 && before <= OldestRhythmite;
     return state;
 }

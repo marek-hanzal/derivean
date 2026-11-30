@@ -3,9 +3,9 @@
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
-namespace derivean::sim {
+#include <optional>
 
-inline constexpr double WeatherWaterDensity = 1000.0; // kg/m³ liquid water equivalent
+namespace derivean::sim {
 
 void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet);
 
@@ -14,7 +14,13 @@ struct WeatherLakes {
     std::vector<double> targetMassKg;
 };
 
+struct GeologicalWaterTargets {
+    double interiorMassKg;
+    double condensedMassKg;
+};
+
 WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& planet);
-void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes);
+void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes,
+                      std::optional<GeologicalWaterTargets> geology = std::nullopt);
 
 } // namespace derivean::sim

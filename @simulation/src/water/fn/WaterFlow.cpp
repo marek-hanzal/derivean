@@ -1,11 +1,12 @@
 // Cohesive local water projection: wet geometry and connectivity, tidal/Ekman/river currents,
-// estuarine plumes, freshwater ice lid, and terrain-aware point queries (~698 lines).
+// estuarine plumes, freshwater ice lid, and terrain-aware point queries (729 lines).
 // Building and sampling share wet faces for current and plume transport.
 #include "water/fn/WaterFlow.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "geometry/fn/Frame.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 
@@ -234,8 +235,11 @@ WaterFlowGrid buildWaterFlowGrid(
     double refElevM) {
     WaterFlowGrid g{};
     const bool hasOcean = planet.surfaceWater > 0.0 && seaLevel > -50000.0;
-    if (!hasOcean && std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
-                                  [](float height) { return height > -50000.0f; })) return g;
+    const bool hasRetainedSea = !hasOcean && planet.surfaceWater > 0.0 &&
+        std::any_of(planet.marinePoolLevel.begin(), planet.marinePoolLevel.end(),
+                    [](double height) { return height != DryWaterLevel; });
+    if (!hasOcean && !hasRetainedSea && std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
+                                                    [](double height) { return height > -50000.0; })) return g;
     const int n = WaterFlowGridSize;
     const size_t cells = size_t(n) * size_t(n);
     g.size = n;
@@ -352,6 +356,11 @@ WaterFlowGrid buildWaterFlowGrid(
                 if (!inside(g, there)) continue;
                 const size_t next = indexOf(g, there);
                 if (g.medium[next] == WaterMedium::Any) continue;
+                const bool retainedFace = cached.centers[idx].marinePool || cached.centers[next].marinePool;
+                // A retained sea only shares a face at its standing head
+                // with another inland cell. Ordinary estuaries use the wet interval.
+                if (retainedFace &&
+                    (g.medium[idx] != g.medium[next] || surface[idx] != surface[next])) continue;
                 const double top = std::min(surface[idx], surface[next]);
                 const double bottom = std::max(ground[idx], ground[next]);
                 if (top <= bottom) continue;
@@ -400,6 +409,9 @@ WaterFlowGrid buildWaterFlowGrid(
 
     // 2. Compute smooth C^1 uphill terrain gradients (Snell refraction normal & Manning slope) + local flow velocities.
     const double inv2Cell = 1.0 / (2.0 * g.cell);
+    const bool hasMarineCurrent = planet.surfaceWater > 0.0 && planet.grid &&
+        planet.oceanCurrent.size() == size_t(planet.grid->cells);
+    int32_t currentHint = -1;
     for (int z = 0; z < n; ++z) {
         const int zm = std::max(0, z - 1), zp = std::min(n - 1, z + 1);
         for (int x = 0; x < n; ++x) {
@@ -455,6 +467,22 @@ WaterFlowGrid buildWaterFlowGrid(
                     vx = -sx * speed / energySlope;
                     vz = -sz * speed / energySlope;
                     plume = clamp01(exact::log10(1.0 + qM3s * 0.25) * 0.42);
+                }
+            }
+            if (medium == WaterMedium::Fresh && cached.centers[idx].marinePool && hasMarineCurrent) {
+                // A retained sea uses its own circulation and keeps inland
+                // fetch and ice. Only the connected ocean carries the tide.
+                const Vec3 direction = localUnitDir(anchor, g.originX + (x + 0.5) * g.cell,
+                                                   g.originZ + (z + 0.5) * g.cell);
+                auto tri = locateTriangle(*planet.grid, direction, currentHint);
+                currentHint = tri.v[0];
+                if (restrictMarineTriangle(planet, surface[idx], tri)) {
+                    Vec3 current{};
+                    for (size_t k = 0; k < tri.v.size(); ++k)
+                        current = current + planet.oceanCurrent[size_t(tri.v[k])] * tri.w[k];
+                    const Vec3 local = ecefVectorToLocal(anchor, current - direction * dot(current, direction));
+                    vx += local.x;
+                    vz += local.z;
                 }
             }
             const double incomingX = vx, incomingZ = vz;

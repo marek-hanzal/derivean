@@ -49,6 +49,9 @@ void checkChamber() {
            "doubling supply halves recharge to the same failure pressure");
     chamber.magmaSupplyM3S = 0.0;
     expect(eruptions(chamber, 0.0, 100'000.0).empty(), "chamber without a magmatic source does not erupt");
+    chamber.magmaSupplyM3S = 1e-12;
+    expect(!volcanicForecast(chamber, 0.0) && eruptions(chamber, 0.0, 1e15).empty(),
+           "slow recharge may leave a chamber outside the live eruption calendar");
     chamber.silicic = true;
     chamber.chamberM3 *= 20.0;
     chamber.magmaSupplyM3S = 1'000.0;
@@ -167,15 +170,18 @@ void checkTerrainIntercept(const SpherePlanet& planet, const GeoSite& vent) {
     overCrater.storms.clear();
     std::fill(overCrater.eastWind.begin(), overCrater.eastWind.end(), 0.0);
     std::fill(overCrater.northWind.begin(), overCrater.northWind.end(), 0.0);
+    std::fill(overCrater.precipitation.begin(), overCrater.precipitation.end(), 0.0);
     overCrater.volcanic.puffs.push_back({vent.unitDir, vent.ventElevationM + 30.0, 220.0, 2000.0, 1, 0});
     auto flatAir = overCrater;
-    auto noEdifice = planet;
-    noEdifice.volcanicVentByCell.clear();
+    auto lowerRock = planet;
+    for (auto& height : lowerRock.elevation) height -= 1000.0f;
+    lowerRock.surfaceWater = 0.0;
+    solveSphereSeaLevel(lowerRock, false);
     advanceVolcanicForcing(overCrater, planet, {}, 0.0, 10.0);
-    advanceVolcanicForcing(flatAir, noEdifice, {}, 0.0, 10.0);
+    advanceVolcanicForcing(flatAir, lowerRock, {}, 0.0, 10.0);
     expect(overCrater.volcanic.puffs.empty() && overCrater.volcanic.fallenKg == 2000.0
            && flatAir.volcanic.fallenKg == 0.0 && flatAir.volcanic.puffs.size() == 1,
-           "settling particles are intercepted by the actual edifice while they remain airborne without it");
+           "settling particles are intercepted by the actual surface and stay airborne over lower ground");
 }
 
 } // namespace
@@ -192,9 +198,9 @@ void testSphereVolcanic() {
     for (const auto& site : sites) {
         if (site.kind != GeoEventKind::Eruption) continue;
         const auto floor = sampleSphereTerrain(planet, site.unitDir);
-        expect(floor.ground == site.ventElevationM && floor.volcanicRise > 100.0
+        expect(floor.ground == site.ventElevationM
                && (sphereWaterSurface(floor) > floor.ground) == site.submarine,
-               "every atmospheric source starts at its own crater floor with correct water classification", floor.volcanicRise);
+               "every atmospheric source starts at the geological surface with correct water classification", floor.ground);
     }
     checkTerrainIntercept(planet, *vent);
     checkAsh(planet, *vent);

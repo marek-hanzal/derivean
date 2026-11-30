@@ -1,8 +1,9 @@
-// Cohesive native SDL3 + SDL_GPU + SDL_Audio + RmlUi desktop entry point, async planet loader, and pipelined Sim/Render loop (550 lines).
+// Native SDL startup, input dispatch and pipelined simulation/render loop (485 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "runtime/fn/FrameBench.hpp"
 #include "runtime/service/SimThread.hpp"
+#include "runtime/service/WorldLoader.hpp"
 #include "service/AudioEngine.hpp"
 #include "service/WorldRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -13,18 +14,13 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
-#include <memory>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 
 namespace {
@@ -38,88 +34,6 @@ uint64_t sanitizeSeed(uint64_t seed) {
 double sanitizeAge(double ageYears) {
     return std::isfinite(ageYears) ? std::clamp(ageYears, derivean::app::kMinWorldAgeYears, derivean::app::kMaxWorldAgeYears) : kDefaultAgeYears;
 }
-
-struct AsyncWorldLoader {
-    struct LoadedWorld {
-        std::unique_ptr<derivean::Game> game;
-        derivean::sim::GlobeMeshData globeMesh;
-        bool isHadean{};
-        double loadMs{};
-        uint64_t seed{};
-        double ageYears{};
-    };
-
-    std::mutex mu;
-    std::optional<LoadedWorld> built;
-    std::optional<std::pair<uint64_t, double>> pending;
-    bool loading{false};
-    std::thread worker;
-
-    void join() {
-        if (worker.joinable()) worker.join();
-    }
-
-    ~AsyncWorldLoader() {
-        join();
-    }
-
-    void launchLocked(uint64_t seed, double ageYears) {
-        if (worker.joinable()) worker.join();
-        const uint64_t cleanSeed = sanitizeSeed(seed);
-        const double cleanAge = sanitizeAge(ageYears);
-        built.reset();
-        loading = true;
-        worker = std::thread([this, cleanSeed, cleanAge] {
-            derivean::nameCallingThread("derivean-load");
-            const auto t0 = std::chrono::steady_clock::now();
-            std::optional<LoadedWorld> result;
-            try {
-                derivean::PlanetOptions opts{};
-                opts.seed = cleanSeed;
-                opts.age = cleanAge;
-                auto g = std::make_unique<derivean::Game>(opts);
-                // Bake the 3D orbital globe relief mesh in parallel off the main thread so startup has zero stall.
-                derivean::sim::Workers* pool = g->nature.crew ? &*g->nature.crew : nullptr;
-                derivean::sim::GlobeMeshData mesh = derivean::sim::buildGlobeMesh(g->nature.sphere, pool);
-                const bool hadean = (g->nature.sphere.planet.surfaceWater <= 0.0) || (mesh.seaLevel < -50000.0);
-                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                result = LoadedWorld{std::move(g), std::move(mesh), hadean, ms, cleanSeed, cleanAge};
-            } catch (const std::exception& e) {
-                std::fprintf(stderr, "[loader] Planet build failed: %s\n", e.what());
-            } catch (...) {
-                std::fprintf(stderr, "[loader] Planet build failed with unknown exception\n");
-            }
-            std::lock_guard<std::mutex> lock(mu);
-            if (result) built = std::move(result);
-            loading = false;
-        });
-    }
-
-    void start(uint64_t seed, double ageYears) {
-        std::lock_guard<std::mutex> lock(mu);
-        if (loading) {
-            pending = {seed, ageYears};
-            return;
-        }
-        pending.reset();
-        launchLocked(seed, ageYears);
-    }
-
-    std::optional<LoadedWorld> takeIfReady() {
-        std::lock_guard<std::mutex> lock(mu);
-        if (loading) return std::nullopt;
-        if (pending) {
-            const auto [nextSeed, nextAge] = *pending;
-            pending.reset();
-            launchLocked(nextSeed, nextAge);
-            return std::nullopt;
-        }
-        if (!built) return std::nullopt;
-        auto out = std::move(built);
-        built.reset();
-        return out;
-    }
-};
 
 } // namespace
 
@@ -206,12 +120,13 @@ int main(int argc, char** argv) {
 
     // Launch planet evolution immediately on background threads so it overlaps Metal pipeline/texture init,
     // Opus audio decode, and RmlUi initialization on the main thread.
-    AsyncWorldLoader loader;
+    derivean::app::WorldLoader loader;
     loader.start(worldSeed, worldAge);
 
     derivean::render::WorldRenderer renderer;
     if (!renderer.init(window)) {
         std::fprintf(stderr, "WorldRenderer init failed\n");
+        loader.cancel();
         loader.join();
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -251,17 +166,13 @@ int main(int argc, char** argv) {
     derivean::audio::AudioEngine audio;
     audio.init(!smokeExit);
 
-    auto startPlanetLoad = [&](uint64_t nextSeed, double nextAge) {
-        const uint64_t cleanSeed = sanitizeSeed(nextSeed);
-        const double cleanAge = sanitizeAge(nextAge);
-        worldSeed = cleanSeed;
-        worldAge = cleanAge;
+    bool preserveGlobeView = false;
+    auto releaseCurrentWorld = [&] {
         simThread.stop();
         simFlying = false;
         renderer.resetWorld();
         audio.resetWorld();
-        input.menuOpen = false;
-        input.globeOpen = false;
+        input.globeDragging = false;
         input.digHolding = false;
         input.queuedTimeJump = 0.0;
         input.queuedCalendarTarget.reset();
@@ -274,7 +185,18 @@ int main(int argc, char** argv) {
         input.lastSpaceDownSec = -1e9;
         input.hasBasis = false;
         SDL_SetWindowRelativeMouseMode(window, false);
-        loader.start(cleanSeed, cleanAge);
+    };
+
+    auto startPlanetLoad = [&](uint64_t nextSeed, double nextAge) {
+        worldSeed = sanitizeSeed(nextSeed);
+        worldAge = sanitizeAge(nextAge);
+        preserveGlobeView = false;
+        input.geologicalTarget.reset();
+        input.geologicalLoadFailed = false;
+        input.menuOpen = false;
+        input.globeOpen = false;
+        releaseCurrentWorld();
+        loader.start(worldSeed, worldAge);
     };
 
     derivean::app::GameUi ui;
@@ -292,6 +214,21 @@ int main(int argc, char** argv) {
         input.queuedTimeJump += deltaDays * 86400.0;
     };
     uiCb.onTimeJump = [&](double sec) { input.queuedTimeJump += sec; };
+    uiCb.onGeologicalStep = [&](double years) {
+        const double from = input.geologicalTarget.value_or(worldAge);
+        const double target = sanitizeAge(from + years);
+        if (target == from) return;
+        if (target == worldAge) {
+            loader.discard();
+            input.geologicalTarget.reset();
+            return;
+        }
+        input.timeRate = 0.0;
+        input.geologicalTarget = target;
+        input.geologicalLoadFailed = false;
+        preserveGlobeView = true;
+        loader.start(worldSeed, target);
+    };
     uiCb.onSetTimeRate = [&](double rate) { input.timeRate = rate; };
     uiCb.onToggleMute = [&] { audio.setMuted(!audio.isMuted()); };
     uiCb.onQuit = [&] { input.quitRequested = true; };
@@ -321,6 +258,7 @@ int main(int argc, char** argv) {
 
     if (!ui.init(renderer.device(), renderer.swapchainFormat(), uint32_t(pxW), uint32_t(pxH), pixelScale, std::move(uiCb))) {
         std::fprintf(stderr, "GameUi init failed\n");
+        loader.cancel();
         loader.join();
         audio.destroy();
         renderer.destroy();
@@ -344,16 +282,17 @@ int main(int argc, char** argv) {
         const auto frameStart = std::chrono::steady_clock::now();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_EVENT_QUIT) {
+            if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 input.quitRequested = true;
                 continue;
             }
-            if (simThread.active()) {
-                derivean::app::handleInputEvent(input, ev, window);
-            }
-            const bool isKeyOrText = (ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP || ev.type == SDL_EVENT_TEXT_INPUT);
-            if (isKeyOrText ? input.menuOpen : (input.menuOpen || input.globeOpen || !simThread.active())) {
-                ui.handleEvent(ev, pixelScale);
+            const bool isKeyOrText = ev.type == SDL_EVENT_KEY_DOWN || ev.type == SDL_EVENT_KEY_UP || ev.type == SDL_EVENT_TEXT_INPUT;
+            const bool acceptsUi = isKeyOrText ? input.menuOpen : (input.menuOpen || input.globeOpen || !simThread.active());
+            const bool overUi = acceptsUi && ui.handleEvent(ev, pixelScale);
+            if (simThread.active()) derivean::app::handleInputEvent(input, ev, window, overUi);
+            if (input.geologicalTarget && !input.globeOpen) {
+                loader.discard();
+                input.geologicalTarget.reset();
             }
         }
         const bool wantTextInput = input.menuOpen && !smokeExit;
@@ -363,28 +302,36 @@ int main(int argc, char** argv) {
             else SDL_StopTextInput(window);
         }
 
-        if (!simThread.active()) {
-            if (auto loaded = loader.takeIfReady()) {
-                worldSeed = loaded->seed;
-                worldAge = loaded->ageYears;
-                bench.loadMs = loaded->loadMs;
-                renderer.setPlanetMesh(loaded->globeMesh, loaded->isHadean);
-                lastAnchorUp = loaded->game->anchor.up;
-                simFlying = loaded->game->flying;
-                input.globeView.yaw = float(std::atan2(lastAnchorUp.y, lastAnchorUp.x));
-                input.globeView.pitch = std::clamp(float(std::asin(std::clamp(lastAnchorUp.z, -1.0, 1.0))), -1.48f, 1.48f);
-                if (!smokeExit && !input.globeOpen && !input.menuOpen) {
-                    SDL_SetWindowRelativeMouseMode(window, true);
-                }
-                if (bench.enabled() && bench.fly) {
-                    input.queuedFlyToggle = true;
-                }
-                simThread.start(std::move(loaded->game));
-                // Prime the 1-frame Sim/Render pipeline immediately.
-                derivean::Command primeCmd = derivean::app::buildEngineCommand(input, 1.0 / 60.0, simFlying);
-                const bool primeInspect = input.showInspect && !input.globeOpen && !input.menuOpen;
-                simThread.submit(primeCmd, primeInspect);
+        if (auto loaded = loader.takeIfReady()) {
+            if (simThread.active()) releaseCurrentWorld();
+            input.geologicalTarget.reset();
+            input.geologicalLoadFailed = false;
+            worldSeed = loaded->seed;
+            worldAge = loaded->ageYears;
+            bench.loadMs = loaded->loadMs;
+            renderer.setPlanetMesh(loaded->globeMesh);
+            lastAnchorUp = loaded->game->anchor.up;
+            simFlying = loaded->game->flying;
+            if (!preserveGlobeView) {
+                const auto centre = input.globeOpen ? input.queuedTeleportSphere.value_or(lastAnchorUp) : lastAnchorUp;
+                input.globeView.yaw = float(std::atan2(centre.y, centre.x));
+                input.globeView.pitch = std::clamp(float(std::asin(std::clamp(centre.z, -1.0, 1.0))), -1.48f, 1.48f);
             }
+            if (!smokeExit && !input.globeOpen && !input.menuOpen) {
+                SDL_SetWindowRelativeMouseMode(window, true);
+            }
+            if (bench.enabled() && bench.fly) {
+                input.queuedFlyToggle = true;
+            }
+            simThread.start(std::move(loaded->game));
+            // Prime the 1-frame Sim/Render pipeline immediately.
+            derivean::Command primeCmd = derivean::app::buildEngineCommand(input, 1.0 / 60.0, simFlying);
+            const bool primeInspect = input.showInspect && !input.globeOpen && !input.menuOpen;
+            simThread.submit(primeCmd, primeInspect);
+        }
+        if (loader.takeFailure()) {
+            input.geologicalTarget.reset();
+            input.geologicalLoadFailed = true;
         }
         if (simThread.active() && input.globeCentreRequested) {
             input.globeView.yaw = float(std::atan2(lastAnchorUp.y, lastAnchorUp.x));
@@ -470,8 +417,9 @@ int main(int argc, char** argv) {
             framePtr ? framePtr->eye : derivean::Position{}, input.yaw, input.pitch};
         audio.update(framePtr, listener, dt, input.menuOpen || input.globeOpen);
 
+        const derivean::app::LoadProgress loadProg = loader.progress();
         ui.update(framePtr, planetPtr, stormsPtr, eventsPtr, impactsPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
-                  smoothFps, smoothMs, uint32_t(pxW), uint32_t(pxH), pixelScale);
+                  smoothFps, smoothMs, uint32_t(pxW), uint32_t(pxH), pixelScale, &loadProg);
 
         renderer.renderFrame(framePtr, camIn, rOpts, dt,
                              [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* swap, uint32_t sw, uint32_t sh) {
@@ -539,6 +487,10 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Hide the window and cancel background planet evolution immediately so closing
+    // during generation responds right away while workers exit cleanly after the current step.
+    SDL_HideWindow(window);
+    loader.cancel();
     simThread.stop();
     loader.join();
     audio.destroy();

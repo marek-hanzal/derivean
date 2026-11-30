@@ -78,12 +78,12 @@ struct WaveForcing {
 
 // Local biogeochemical & geological inputs governing real optical absorption and scatter of water.
 struct WaterChemistry {
-    double temperatureC{18.0};    // deg C (tropical oligotrophic clear vs cold chlorophyll-rich)
+    double temperatureC{18.0};    // deg C at the water surface, modulates the chlorophyll proxy
     double salinity{35.0};        // kg/m^3 (fresh/brackish humic vs marine 35 g/L vs hypersaline)
     double sedimentTurbidity{0.0};// 0 (rock/clean sand) .. 1 (clay/silt/mud suspended fines)
     double carbonate{0.0};        // 0..1 limestone/chalk bright turquoise reflection
-    double mineralIron{0.0};      // 0..1 volcanic/hydrothermal/Archean dissolved Fe/silica
-    double planetAgeGyr{4.6};     // Gyr (< 2.2 Gyr anoxic Archean Fe2+ green seas)
+    double mineralIron{0.0};      // 0..1 optical contribution from supplied dissolved iron
+    double marineBio{0.0};        // 0..1 resolved marine photosynthetic productivity
     double waterDepth{30.0};      // m local seabed depth (shallow shelf stirring vs deep pelagic)
 };
 

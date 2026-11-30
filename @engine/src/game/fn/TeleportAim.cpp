@@ -34,7 +34,6 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
     // 2. Long-range curved-Earth raymarch matching the renderer's spherical horizon drop up to 60 km.
     const Position eye = game.physics.eye();
     const sim::SpherePlanet& planet = game.nature.sphere.planet;
-    const bool hasOcean = planet.surfaceWater > 0.0;
     const sim::TangentAnchor& anchor = game.anchor;
     int32_t hint = -1;
 
@@ -45,7 +44,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
         const double rayAlt = (eye[1] + dir.y * t) + sim::horizonDrop(horiz, anchor.radius);
         outU = sim::normalized(anchor.up * anchor.radius + anchor.east * px + anchor.south * pz);
         const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, outU, &hint, filterMeters);
-        const double surface = (hasOcean && col.oceanConnected) ? std::max(col.ground, col.seaLevel) : col.ground;
+        const double surface = std::max(col.ground, sim::sphereWaterSurface(col));
         return rayAlt - surface;
     };
 
@@ -78,7 +77,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
     const double hitZ = eye[2] + dir.z * hi;
     hitU = sim::normalized(anchor.up * anchor.radius + anchor.east * hitX + anchor.south * hitZ);
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, hitU, &hint, 0.0);
-    const double surface = (hasOcean && col.oceanConnected) ? std::max(col.ground, col.seaLevel) : col.ground;
+    const double surface = std::max(col.ground, sim::sphereWaterSurface(col));
     const double pad = game.flying ? 6.0 : 1.5;
 
     if (std::hypot(hitX, hitZ) > RecenterDistance) {

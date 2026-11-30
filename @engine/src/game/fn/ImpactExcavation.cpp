@@ -6,7 +6,6 @@
 #include "granular/type/Sand.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "voxel/constant/Materials.hpp"
-#include "water/fn/CoastalWaves.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -248,9 +247,9 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
             }
         }
     }
-    if (!arrestedCore || ev.surfaceVelocityMs >= 4500.0) {
+    if (!arrestedCore || ev.rockVelocityMs >= 4500.0) {
         // Hypervelocity shock-melted floor veneer (hot Magma for fresh high-v strike, Basalt glass otherwise).
-        const Material meltMat = ev.surfaceVelocityMs >= 6000.0 ? Material::Magma : Material::Basalt;
+        const Material meltMat = ev.rockVelocityMs >= 6000.0 ? Material::Magma : Material::Basalt;
         const int meltSpan = std::clamp(int(std::round(0.45 * bM * double(VoxelsPerMeter))), 1, 8);
         for (int dz = -meltSpan; dz <= meltSpan; ++dz) {
             for (int dx = -meltSpan; dx <= meltSpan; ++dx) {
@@ -335,10 +334,6 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
     resolveTerrainRemovals(game, frame, changed, 0);
     const Position impactPos = cellCenter(center);
     frame.impacts.push_back({impactPos, dominantRock, 1.0f, ImpactKind::Collapse});
-    if (game.nature.sphere.planet.surfaceWater > 0.0) {
-        pushWaveImpulse(game.waveImpulses, impactPos, game.clock, std::min(ev.energyJoules, 1.0e14), sim::WaveImpulseKind::Impact);
-        game.waves.impulses = game.waveImpulses;
-    }
     return out;
 }
 

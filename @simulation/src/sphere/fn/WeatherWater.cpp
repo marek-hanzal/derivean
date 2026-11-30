@@ -1,11 +1,14 @@
 #include "sphere/fn/WeatherWater.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace derivean::sim {
@@ -14,6 +17,7 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
     const auto& b = air.basis;
     const auto& grid = *planet.grid;
     const bool hasWater = planet.surfaceWater > 0.0;
+    const bool hasFreshwater = !planet.freshwaterLevel.empty();
     const bool hasSst = hasWater && planet.seaSurfaceTemp.size() == size_t(grid.cells);
     const bool hasSeaIce = hasWater && planet.seaIce.size() == size_t(grid.cells);
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
@@ -27,18 +31,20 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
             const Vec3 u{b.cosLat[j] * exact::cos(lon), b.cosLat[j] * exact::sin(lon), b.mu[j]};
             const auto tri = locateTriangle(grid, u, hint);
             hint = tri.v[0];
-            double ocean = 0.0, surface = 0.0;
+            double marineShare = 0.0, surface = 0.0, marineSst = 0.0, marineIce = 0.0;
             for (int k = 0; k < 3; ++k) {
                 const size_t cell = size_t(tri.v[k]);
                 double height = planet.elevation[cell];
                 if (hasWater) {
-                    const bool sea = planet.oceanWet.empty() ? height <= datum : planet.oceanWet[cell] != 0;
-                    if (sea) {
-                        ocean += tri.w[k];
-                        height = datum;
+                    const double head = marineLevelAt(planet, cell);
+                    const double freshwater = hasFreshwater ? double(planet.freshwaterLevel[cell]) : DryWaterLevel;
+                    if (head != DryWaterLevel && head > freshwater) {
+                        marineShare += tri.w[k];
+                        if (hasSst) marineSst += tri.w[k] * planet.seaSurfaceTemp[cell];
+                        if (hasSeaIce) marineIce += tri.w[k] * planet.seaIce[cell];
+                        height = head;
                     } else {
-                        if (!planet.freshwaterLevel.empty()) height = std::max(height, double(planet.freshwaterLevel[cell]));
-                        if (!planet.marinePoolLevel.empty()) height = std::max(height, planet.marinePoolLevel[cell]);
+                        height = std::max(height, freshwater);
                     }
                 }
                 surface += tri.w[k] * (height - datum);
@@ -46,10 +52,11 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
             const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
             air.temperature[idx] -= WeatherLapseRate * (surface - air.orography[idx]);
             air.orography[idx] = surface;
-            air.landMask[idx] = 1.0 - std::clamp(ocean, 0.0, 1.0);
+            air.landMask[idx] = 1.0 - std::clamp(marineShare, 0.0, 1.0);
             air.magma[idx] = std::clamp(sampleField(planet.magmaShare, tri), 0.0, 1.0);
-            if (hasSst) air.seaSurfaceTemp[idx] = sampleField(planet.seaSurfaceTemp, tri);
-            air.seaIce[idx] = hasSeaIce ? std::clamp(sampleField(planet.seaIce, tri), 0.0, 1.0) : 0.0;
+            if (hasSst) air.seaSurfaceTemp[idx] = marineShare > 0.0
+                ? marineSst / marineShare : sampleField(planet.seaSurfaceTemp, tri);
+            air.seaIce[idx] = hasSeaIce && marineShare > 0.0 ? std::clamp(marineIce / marineShare, 0.0, 1.0) : 0.0;
         }
     }
 }
@@ -64,54 +71,78 @@ WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& pla
     const auto edges = weatherBandEdges(b);
     const double stripArea = 2.0 * std::numbers::pi * PlanetRadius * PlanetRadius / b.nLon;
     const auto& grid = *planet.grid;
+    const bool hasStock = planet.freshwaterCellM3.size() == size_t(grid.cells);
     // Assign each flooded Voronoi cell to one atmospheric band cell by its centre. This keeps
     // the whole lake inventory even when no atmospheric grid node falls inside that lake.
     for (size_t cell = 0; cell < planet.freshwaterLevel.size(); ++cell) {
-        const double depth = double(planet.freshwaterLevel[cell]) - planet.elevation[cell];
-        if (depth <= 0.0) continue;
+        const double head = planet.freshwaterLevel[cell];
+        const double depth = head - planet.elevation[cell];
+        const double volume = hasStock ? planet.freshwaterCellM3[cell] : std::max(0.0, depth) * grid.area[cell];
+        if (volume <= 0.0) continue;
         const Vec3 u = grid.centre[cell];
         const auto edge = std::upper_bound(edges.begin() + 1, edges.end() - 1, u.z, std::greater<double>{});
         const size_t row = size_t(edge - edges.begin() - 1);
         const auto columns = weatherColumns(b, exact::atan2(u.y, u.x));
         const size_t col = columns.eastWeight < 0.5 ? columns.west : columns.east;
         const size_t idx = row * nLon + col;
-        out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);
-        out.targetMassKg[idx] += depth * grid.area[cell] * WeatherWaterDensity;
+        // A salt pool can cover a reserved freshwater layer in this cell.
+        if (depth > 0.0 && head >= marineLevelAt(planet, cell)) out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);
+        out.targetMassKg[idx] += volume * LiquidEquivalentDensity;
     }
     for (double& cover : out.cover) cover = std::min(1.0, cover);
     return out;
 }
 
-void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes) {
+void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes, std::optional<GeologicalWaterTargets> geology) {
     const size_t cells = lakes.cover.size();
     air.lakeWaterKg.resize(cells, 0.0);
     air.lakeTargetKg.resize(cells, 0.0);
-    auto& ledger = air.waterLedger;
+    auto& water = air.waterLedger;
     double supply = 0.0, needed = 0.0;
     for (size_t i = 0; i < cells; ++i) {
         air.landMask[i] = std::max(air.landMask[i], lakes.cover[i]);
         const double delta = lakes.targetMassKg[i] - air.lakeTargetKg[i];
         if (delta > 0.0) needed += delta;
-        const double release = lakes.cover[i] == 0.0 ? air.lakeWaterKg[i]
+        const double release = lakes.targetMassKg[i] <= 0.0 ? air.lakeWaterKg[i]
             : std::min(air.lakeWaterKg[i], std::max(0.0, -delta));
         air.lakeWaterKg[i] -= release;
         supply += release;
     }
+    // A receding lake is part of the liquid supply for the same rock/steam
+    // exchange. The remaining budget can then fill lake targets that grew.
+    water.oceanMassKg += supply;
+    if (geology) {
+        const double interiorChange = std::clamp(geology->interiorMassKg - water.interiorMassKg,
+            -water.interiorMassKg, water.uncondensedMassKg + water.oceanMassKg);
+        const double fromOcean = std::max(0.0, interiorChange - water.uncondensedMassKg);
+        water.interiorMassKg += interiorChange;
+        water.uncondensedMassKg -= interiorChange - fromOcean;
+        water.oceanMassKg -= fromOcean;
+        air.condensedReferenceKg -= fromOcean;
+        const double condensed = std::clamp(geology->condensedMassKg - air.condensedReferenceKg,
+            -water.oceanMassKg, water.uncondensedMassKg);
+        water.uncondensedMassKg -= condensed;
+        water.oceanMassKg += condensed;
+        air.condensedReferenceKg += condensed;
+    }
     // The geological delta draws from the liquid stock. An unchanged target preserves the local
     // rain/evaporation balance, while cells whose lake disappears release their remaining water.
-    const double ocean = ledger.oceanMassKg + supply;
+    const double ocean = water.oceanMassKg;
     const double scale = needed > 0.0 ? std::min(1.0, ocean / needed) : 0.0;
     double added = 0.0, stored = 0.0;
     for (size_t i = 0; i < cells; ++i) {
-        const double fill = scale * std::max(0.0, lakes.targetMassKg[i] - air.lakeTargetKg[i]);
+        const double delta = lakes.targetMassKg[i] - air.lakeTargetKg[i];
+        const double fill = scale * std::max(0.0, delta);
         air.lakeWaterKg[i] += fill;
+        // Active weather can hold part of the supply. Retain the unapplied
+        // adjustment while recording only funded additions to the baseline.
+        air.lakeTargetKg[i] = delta <= 0.0 || scale >= 1.0 ? lakes.targetMassKg[i] : air.lakeTargetKg[i] + fill;
         added += fill;
         stored += air.lakeWaterKg[i];
     }
-    ledger.oceanMassKg = std::max(0.0, ocean - added);
-    ledger.lakeMassKg = stored;
+    water.oceanMassKg = std::max(0.0, ocean - added);
+    water.lakeMassKg = stored;
     air.lakeCover = std::move(lakes.cover);
-    air.lakeTargetKg = std::move(lakes.targetMassKg);
 }
 
 } // namespace derivean::sim

@@ -3,7 +3,6 @@
 namespace derivean::sim {
 namespace {
 
-constexpr float LeastWithstand = 0.03f;   // m; loose and rotten ground, and crushed weak rock, give way to any wave
 // km a block travels to and fro in the surf while the face behind it goes back by its own width:
 // what the rock's abrasion leaves of it by then is the shingle of the shore.
 constexpr float SurfTravel = 60.0f;

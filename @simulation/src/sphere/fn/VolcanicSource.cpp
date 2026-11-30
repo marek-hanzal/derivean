@@ -25,6 +25,7 @@ constexpr double Overpressure = 5e6;      // Pa, as in volcanic/fn/Chamber.cpp (
 constexpr double CompressibilityBasalt = 2e-10;
 constexpr double CompressibilityAndesite = 1e-9;
 constexpr double CurrentLoft = 0.30;
+constexpr double CalendarLimitSeconds = 1e15;
 
 struct ChamberCycle {
     double volume, recharge, duration, first, period;
@@ -35,7 +36,9 @@ std::optional<ChamberCycle> chamberCycle(const GeoSite& site) {
     const double volume = site.chamberM3 * Overpressure * (site.silicic ? CompressibilityAndesite : CompressibilityBasalt);
     const double recharge = volume / site.magmaSupplyM3S;
     const double duration = std::clamp(3600.0 * exact::pow(volume / 1e6, 0.32), 1200.0, 36.0 * 3600.0);
-    return ChamberCycle{volume, recharge, duration, site.chamberBirthSeconds + recharge, recharge + duration};
+    const double first = site.chamberBirthSeconds + recharge;
+    if (!std::isfinite(first)) return {};
+    return ChamberCycle{volume, recharge, duration, first, recharge + duration};
 }
 
 GeoEvent release(const GeoSite& site, double volume, double duration, double start, int64_t sequence) {
@@ -74,7 +77,7 @@ GeoEvent release(const GeoSite& site, double volume, double duration, double sta
 
 std::optional<VolcanicForecast> volcanicForecast(const GeoSite& site, double now) {
     const auto cycle = chamberCycle(site);
-    if (!cycle || !std::isfinite(now) || std::abs(now) > 1e15) return {};
+    if (!cycle || !(std::abs(now) <= CalendarLimitSeconds) || cycle->first > CalendarLimitSeconds) return {};
     int64_t sequence = int64_t(std::max(0.0, std::floor((now - cycle->first) / cycle->period)));
     double start = cycle->first + double(sequence) * cycle->period;
     // Rounded large geological calendar offsets can put the computed phase a few ulp
@@ -84,6 +87,8 @@ std::optional<VolcanicForecast> volcanicForecast(const GeoSite& site, double now
         start = cycle->first + double(++sequence) * cycle->period;
     const bool ongoing = now >= start && now < start + cycle->duration;
     if (!ongoing && now >= start) start = cycle->first + double(++sequence) * cycle->period;
+    // A valid geologic vent can recharge outside the supported live calendar.
+    if (!(std::abs(start) <= CalendarLimitSeconds)) return {};
     const double progress = ongoing ? 1.0 - (now - start) / cycle->duration
                                     : 1.0 - (start - now) / cycle->recharge;
     std::optional<GeoEvent> previous;
@@ -108,7 +113,7 @@ VolcanicFlowStages volcanicFlowStages(const GeoEvent& event) {
 
 void appendEruptions(std::span<const GeoSite> sites, double from, double to, std::vector<GeoEvent>& events) {
     if (!std::isfinite(from) || !std::isfinite(to) || !(from < to)
-        || std::max(std::abs(from), std::abs(to)) > 1e15) return;
+        || std::max(std::abs(from), std::abs(to)) > CalendarLimitSeconds) return;
     for (const GeoSite& site : sites) {
         const auto cycle = chamberCycle(site);
         if (!cycle) continue;

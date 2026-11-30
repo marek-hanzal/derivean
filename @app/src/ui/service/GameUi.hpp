@@ -3,6 +3,7 @@
 #include "game/type/Frame.hpp"
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
+#include "runtime/service/WorldLoader.hpp"
 #include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
@@ -29,6 +30,7 @@ struct UiCallbacks {
     std::function<void(uint64_t, double)> onBuildWorld;
     std::function<void(double)> onJumpToSeasonDay;
     std::function<void(double)> onTimeJump;
+    std::function<void(double)> onGeologicalStep;
     std::function<void(double)> onSetTimeRate;
     std::function<void()> onToggleMute;
     std::function<void()> onQuit;
@@ -52,7 +54,8 @@ public:
               float pixelScale, UiCallbacks callbacks);
     void destroy();
 
-    void handleEvent(const SDL_Event& ev, float pixelScale);
+    // Returns true when the UI owns the pointer event.
+    bool handleEvent(const SDL_Event& ev, float pixelScale);
     void update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
                 const std::vector<derivean::sim::StormCell>* activeStorms,
                 const std::vector<derivean::sim::GeoEvent>* activeEvents,
@@ -62,7 +65,8 @@ public:
                 const derivean::render::RenderDiagnostics& diag,
                 const derivean::audio::AudioStats& audio,
                 uint64_t worldSeed, double worldAge, float fps, float frameMs,
-                uint32_t pxW, uint32_t pxH, float pixelScale);
+                uint32_t pxW, uint32_t pxH, float pixelScale,
+                const LoadProgress* loadProgress = nullptr);
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);
 
 private:

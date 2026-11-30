@@ -17,6 +17,7 @@ struct GlobeUniforms {
     float4 auroraParams;
     float4 inspectParams;
     float4 playerEcef;
+    float4 weatherParams;
 };
 
 [[vk::binding(0, 3)]] ConstantBuffer<GlobeUniforms> u : register(b0, space3);
@@ -28,8 +29,10 @@ struct FSIn {
     float3 smoothN  : TEXCOORD2;
     float4 colCrust : TEXCOORD3;
     float4 diag     : TEXCOORD4;
-    float4 plateEO  : TEXCOORD5; // x = plateDist, y = plateKind, z = elev, w = ocean
-    float4 oceanFlow: TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
+    float3 heightWater : TEXCOORD5; // x = bed elevation, y = water head times wet, z = wet [0/1]
+    float4 oceanFlow   : TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
+    float4 deformation : TEXCOORD7; // compression, extension, dominant shear (% / Myr), melt share
+
 };
 
 float3 srgbToLin(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
@@ -70,21 +73,23 @@ float3 rotOctave(float3 p) {
 
 [shader("fragment")]
 float4 fsMain(FSIn input) : SV_Target0 {
-    bool isHadean = u.up.w > 0.5;
+    bool hasSeaDatum = u.sun.w > -100000.0; // DryWaterLevel
     int lens = int(round(u.inspectParams.x));
     bool showGrid = u.inspectParams.y > 0.5;
     bool flatLit = u.inspectParams.z > 0.5;
     bool hasWeather = u.inspectParams.w > 0.5;
 
-    float elev = input.plateEO.z;
-    float ocean = input.plateEO.w;
+    float elev = input.heightWater.x;
+    float wet = input.heightWater.z;
+    float waterHead = input.heightWater.y / max(wet, 1e-5);
     float crust = input.colCrust.w;
     float3 inColor = input.colCrust.rgb;
 
     float aboveSea = elev - u.sun.w;
-    float oceanMask = isHadean ? 0.0 : smoothstep(0.15, 0.85, ocean);
-    float isWater = isHadean ? 0.0 : (oceanMask * (1.0 - smoothstep(-35.0, 25.0, aboveSea)));
-    float isDrySub0 = isHadean ? 0.0 : ((1.0 - oceanMask) * smoothstep(2.0, -35.0, aboveSea));
+    float aboveWater = elev - waterHead;
+    float waterMask = smoothstep(0.15, 0.85, wet);
+    float isWater = aboveWater < 0.0 ? waterMask : 0.0;
+    float isDrySub0 = hasSeaDatum ? ((1.0 - isWater) * smoothstep(2.0, -35.0, aboveSea)) : 0.0;
     float slopeDeg = degrees(atan(max(input.diag.x, 0.0)));
     float tpi = input.diag.y;
     float tempC = input.diag.z;
@@ -124,9 +129,9 @@ float4 fsMain(FSIn input) : SV_Target0 {
         : ((0.16 + diagAmbient * 0.4 + 0.92 * lerp(sunSlope, reliefHill, 0.30)) * dayMask);
     float nightLight = flatLit ? 0.0 : ((0.014 + diagAmbient + 0.010 * reliefHill) * (1.0 - dayMask));
     float3 sunTint = (flatLit || lens > 0) ? float3(1.0) : lerp(float3(0.32, 0.48, 0.92), float3(1.0, 0.97, 0.90), dayMask);
-    float3 twilightGlow = (lens > 0) ? float3(0.0) : (float3(0.75, 0.16, 0.03) * twilightBelt * 0.18 * (isHadean ? 0.4 : 1.0));
+    float3 twilightGlow = (lens > 0) ? float3(0.0) : (float3(0.75, 0.16, 0.03) * twilightBelt * 0.18 * lerp(1.0, 0.4, u.up.w));
 
-    float depth = max(0.0, -aboveSea);
+    float depth = wet > 0.0 ? max(0.0, -aboveWater) : 0.0;
     float shelf = exp(-depth / 340.0);
     float ridge = exp(-depth / 2200.0);
     float trench = smoothstep(3800.0, 6200.0, depth);
@@ -134,28 +139,24 @@ float4 fsMain(FSIn input) : SV_Target0 {
     waterColor = lerp(waterColor, float3(0.022, 0.165, 0.265), shelf * 0.80);
     waterColor = lerp(waterColor, float3(0.0005, 0.003, 0.016), trench * 0.85);
 
-    float subContinent = smoothstep(5000.0, 18000.0, crust) * isWater * (isHadean ? 0.0 : 1.0);
+    float subContinent = smoothstep(5000.0, 18000.0, crust) * isWater;
     float marginDist = abs(crust - 10000.0);
-    float marginLine = (1.0 - smoothstep(0.0, fwCrust, marginDist)) * isWater * (isHadean ? 0.0 : 1.0);
+    float marginLine = (1.0 - smoothstep(0.0, fwCrust, marginDist)) * isWater;
     waterColor = lerp(waterColor, float3(0.032, 0.105, 0.118), subContinent * 0.38);
     waterColor = lerp(waterColor, float3(0.24, 0.48, 0.52), marginLine * 0.32);
 
-    float microTex = noise3(sphereN * 64.0) * 0.65 + noise3(rotOctave(sphereN) * 176.0) * 0.35 - 0.5;
-    float seaIce = isHadean ? 0.0 : (saturate(input.oceanFlow.z) * isWater);
+    float seaIce = saturate(input.oceanFlow.z) * isWater;
     float floeTex = noise3(sphereN * 96.0) * 0.6 + noise3(rotOctave(sphereN) * 240.0) * 0.4;
     float packIce = smoothstep(0.16, 0.86, seaIce + (floeTex - 0.5) * 0.24 * smoothstep(0.05, 0.45, seaIce)) * isWater;
     float3 packIceCol = lerp(float3(0.46, 0.62, 0.72), float3(0.84, 0.90, 0.96), smoothstep(0.25, 0.90, seaIce));
     waterColor = lerp(waterColor, packIceCol, packIce);
 
-    float rockMix = isHadean ? 0.0 : (smoothstep(1850.0, 3200.0, aboveSea) * 0.36);
-    float3 colLin = pow(max(inColor, float3(0.0)), float3(2.05));
-    float3 landBase = lerp(colLin, float3(0.20, 0.17, 0.14), rockMix * (1.0 - smoothstep(0.75, 0.90, inColor.b)));
-    float3 landColor = landBase * (1.0 + microTex * 0.16 * (isHadean ? 0.3 : 1.0));
+    float3 landColor = srgbToLin(inColor);
     float3 baseAlbedo = lerp(landColor, waterColor, isWater);
     float3 diagEmissive = float3(0.0);
 
-    // Subtle specular glint on open oceans in Natural lens (damped by sea-ice cover).
-    if (lens == 0 && !isHadean && !flatLit && isWater > 0.1) {
+    // Specular glint on standing water in Natural lens, damped by sea ice.
+    if (lens == 0 && !flatLit && isWater > 0.1) {
         float3 H = normalize(toEye + u.sun.xyz);
         float spec = pow(max(dot(normal, H), 0.0), 64.0) * 0.24 * isWater * (1.0 - packIce) * dayMask;
         diagEmissive += float3(0.95, 0.92, 0.84) * spec;
@@ -174,7 +175,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
         seaHypso = lerp(seaHypso, basinMag, clamp(subBasinW * 0.82 + subCanyonW * 0.45, 0.0, 0.95));
         seaHypso = lerp(seaHypso, trenchVio, smoothstep(4200.0, 6200.0, depth) * 0.75);
 
-        float landH = max(0.0, isHadean ? (elev + 4000.0) : aboveSea);
+        float landH = max(0.0, hasSeaDatum ? aboveSea : elev + 4000.0);
         float3 landHypso = lerp(srgbToLin(float3(0.239, 0.549, 0.275)), srgbToLin(float3(0.478, 0.651, 0.267)), smoothstep(0.0, 650.0, landH));
         landHypso = lerp(landHypso, srgbToLin(float3(0.847, 0.608, 0.220)), smoothstep(650.0, 2100.0, landH));
         landHypso = lerp(landHypso, srgbToLin(float3(0.780, 0.345, 0.196)), smoothstep(2100.0, 4200.0, landH));
@@ -182,7 +183,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
         float3 drySubCol = srgbToLin(float3(1.000, 0.302, 0.141));
         baseAlbedo = lerp(lerp(landHypso, drySubCol, isDrySub0 * 0.90), seaHypso, isWater);
 
-        float zeroRing = isHadean ? 0.0 : (exp(-abs(aboveSea) / 26.0) * smoothstep(0.05, 0.45, oceanMask));
+        float zeroRing = exp(-abs(aboveWater) / 26.0) * waterMask;
         diagEmissive += float3(0.20, 0.92, 0.96) * zeroRing * 0.42 * (0.45 + 0.55 * dayMask);
         diagEmissive += float3(1.00, 0.34, 0.12) * isDrySub0 * 0.28 * (0.45 + 0.55 * dayMask);
     } else if (lens == 2) {
@@ -216,7 +217,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
         col = lerp(col, sub0Wet, wetShelfCut * 0.62);
         col = lerp(col, drySub0, isDrySub0 * 0.90);
         baseAlbedo = col;
-        float coastLine = isHadean ? 0.0 : (exp(-abs(aboveSea) / 26.0) * smoothstep(0.05, 0.45, oceanMask));
+        float coastLine = exp(-abs(aboveWater) / 26.0) * waterMask;
         diagEmissive += float3(0.84, 0.94, 0.88) * coastLine * 0.44 * (0.45 + 0.55 * dayMask);
         diagEmissive += float3(0.24, 0.64, 1.00) * smoothstep(0.42, 0.92, negT) * (1.0 - isWater * 0.72) * 0.26 * (0.4 + 0.6 * dayMask);
         diagEmissive += float3(1.00, 0.30, 0.12) * isDrySub0 * 0.42 * (0.45 + 0.55 * dayMask);
@@ -298,7 +299,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
         col = lerp(col, srgbToLin(float3(0.90, 0.94, 0.99)), cloudMask * 0.62);
 
         float wRh = wTop.a;
-        float wTempC = wBot.b * 90.0 - 45.0;
+        float wTempC = (wBot.b * 90.0 - 45.0) * u.weatherParams.x;
         float dustRadar = (1.0 - isWater) * smoothstep(0.52, 0.28, wRh) * smoothstep(3.4, 9.5, wSpd) * smoothstep(2.0, 12.0, wTempC) * (1.0 - smoothstep(0.05, 0.25, wPrecip));
         col = lerp(col, srgbToLin(float3(0.86, 0.50, 0.18)), dustRadar * 0.65);
 
@@ -384,8 +385,8 @@ float4 fsMain(FSIn input) : SV_Target0 {
         diagEmissive += float3(0.76, 0.94, 1.0) * iceEdge * 0.45 * (0.55 + 0.45 * dayMask);
     }
 
-    float magmaHeat = clamp((inColor.r - max(inColor.g * 1.45, inColor.b * 2.2)) * 2.4, 0.0, 1.0) * (1.0 - isWater);
-    float3 magmaGlow = float3(1.65, 0.22, 0.015) * magmaHeat * (0.75 + 0.55 * inColor.r) * ((lens == 0 || isHadean) ? 1.0 : 0.0);
+    float magmaHeat = pow(saturate(input.deformation.w), 1.7) * (1.0 - isWater);
+    float3 magmaGlow = float3(1.65, 0.22, 0.015) * magmaHeat * (0.75 + 0.55 * inColor.r) * ((lens == 0 || !hasSeaDatum) ? 1.0 : 0.0);
 
     float fresnel = pow(saturate(1.0 - dot(sphereN, toEye)), 3.2);
     float3 earthRim = lerp(float3(0.012, 0.038, 0.14), float3(0.06, 0.28, 0.95), dayMask) + float3(0.75, 0.16, 0.03) * twilightBelt * 0.40;
@@ -396,20 +397,17 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float midZoom = 1.0 - smoothstep(0.55, 1.40, camAlt);
     float landMask = 1.0 - isWater;
     float gridMult = showGrid ? 1.0 : 0.0;
-    float landFine = contourLine(aboveSea, 100.0, 0.85) * landMask * fineZoom * (isHadean ? 0.4 : 1.0) * gridMult;
-    float landMid = contourLine(aboveSea, 250.0, 0.95) * landMask * midZoom * (isHadean ? 0.5 : 1.0) * gridMult;
-    float landMajor = contourLine(aboveSea, 1000.0, 1.25) * landMask * gridMult;
-    float seaFine = contourLine(depth, 500.0, 0.85) * isWater * fineZoom * (isHadean ? 0.0 : 1.0) * gridMult;
-    float seaIsobath = contourLine(depth, 1500.0, 1.0) * isWater * (isHadean ? 0.0 : 1.0) * gridMult;
+    float landFine = contourLine(elev, 100.0, 0.85) * landMask * fineZoom * (hasSeaDatum ? 1.0 : 0.4) * gridMult;
+    float landMid = contourLine(elev, 250.0, 0.95) * landMask * midZoom * (hasSeaDatum ? 1.0 : 0.5) * gridMult;
+    float landMajor = contourLine(elev, 1000.0, 1.25) * landMask * gridMult;
+    float seaFine = contourLine(depth, 500.0, 0.85) * isWater * fineZoom * gridMult;
+    float seaIsobath = contourLine(depth, 1500.0, 1.0) * isWater * gridMult;
 
-    float showPlates = u.j2000Z.w * (isHadean ? 0.0 : 1.0);
-    float pDist = input.plateEO.x;
-    float pKind = input.plateEO.y;
-    float pCore = lerp(0.0042, 0.0085, saturate(camAlt * 0.45));
-    float pFw = max(fwidth(pDist) * 1.5, pCore * 0.85);
-    float plateLine = (1.0 - smoothstep(pCore, pCore + pFw, pDist)) * showPlates;
-    float3 plateCol = lerp(lerp(float3(0.16, 0.68, 0.92), float3(0.92, 0.56, 0.05), smoothstep(0.15, 0.45, pKind)),
-                           float3(0.88, 0.07, 0.04), smoothstep(-0.15, -0.45, pKind));
+    float3 rates = max(input.deformation.xyz, float3(0.0));
+    float strength = max(rates.x, max(rates.y, rates.z));
+    float plateLine = smoothstep(0.12, 1.8, strength) * u.j2000Z.w;
+    float3 plateCol = (rates.x * float3(0.88, 0.07, 0.04) + rates.y * float3(0.92, 0.56, 0.05)
+                       + rates.z * float3(0.16, 0.68, 0.92)) / max(rates.x + rates.y + rates.z, 1e-6);
 
     float latDeg = degrees(wLat);
     float lonDeg = degrees(wLon);
@@ -424,7 +422,7 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float primeMeridian = (1.0 - smoothstep(0.0, max(0.14, lonFw * 1.35), abs(lonDeg))) * gridMult;
     float dateLine = (1.0 - smoothstep(0.0, max(0.14, lonFw * 1.35), abs(lonShift))) * gridMult;
     float gridAlpha = max(max(latLine, lonLine) * 0.10, majorEq * 0.18) * gridMult;
-    float shore = isHadean ? 0.0 : (exp(-abs(aboveSea) / 40.0) * smoothstep(0.05, 0.45, oceanMask) * ((lens == 0) ? 0.22 : 0.26));
+    float shore = exp(-abs(aboveWater) / 40.0) * waterMask * ((lens == 0) ? 0.22 : 0.26);
 
     // OVATION Prime auroral ovals on the night hemisphere (Natural lit mode).
     float3 magDipole = u.auroraDipole.xyz;

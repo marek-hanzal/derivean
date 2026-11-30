@@ -1,4 +1,4 @@
-// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (~295 lines): Large & Pond (1981) wind stress, Ekman (1905)
+// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (~375 lines): Large & Pond (1981) wind stress, Ekman (1905)
 // upwelling, Stommel (1948) barotropic gyres, Stommel (1961) thermohaline SST/salinity & Millero (1978) sea-ice feedback.
 #include "sphere/fn/SphereOcean.hpp"
 #include "core/fn/Exact.hpp"
@@ -7,8 +7,10 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -27,29 +29,82 @@ constexpr double BetaS = 7.6e-4;           // m³/kg haline contraction coeffici
 constexpr double ThermalRelaxSec = 110.0 * 86400.0;  // bulk air-sea heat damping (~35 W/m²/K over upper layer)
 constexpr double SalinityRelaxSec = 180.0 * 86400.0; // E-P freshwater restoring timescale
 
-// Analytic 3-cell surface wind (m/s, ECEF tangent) used during deep time before SpectralAir spins up.
-Vec3 prevailingAirWind(Vec3 u, double omegaRatio) {
-    const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
-    const double cosLat = exact::cos(lat);
-    const SurfaceFrame f = geographicFrame(u); // f.first = east, f.second = north
-    const double speedScale = std::clamp(0.75 + 0.25 * omegaRatio, 0.5, 1.6);
-    const double uEast = -9.5 * exact::cos(lat * 4.0) * speedScale;
-    const double vNorth = -2.4 * exact::sin(lat * 6.0) * cosLat * speedScale;
-    return f.first * uEast + f.second * vNorth;
+struct MarineCell {
+    double depth{};
+    int32_t basin{-1};
+    std::array<int32_t, 6> across; // dry face indexes the zero streamfunction sentinel
+    std::array<uint8_t, 6> openFaces;
+    uint8_t openCount{};
+};
+
+struct OceanTopology {
+    std::vector<MarineCell> cells;
+    std::vector<int32_t> wet;
+    int32_t basinCount{};
+};
+
+OceanTopology prepareOcean(const SpherePlanet& planet) {
+    const auto& grid = *planet.grid;
+    const size_t n = size_t(grid.cells);
+    OceanTopology result;
+    result.cells.resize(n);
+    result.wet.reserve(n);
+    std::vector<double> heads(n);
+    const bool hasFresh = planet.freshwaterLevel.size() == n;
+    for (int32_t i = 0; i < grid.cells; ++i) {
+        heads[i] = marineLevelAt(planet, size_t(i));
+        if (heads[i] == DryWaterLevel) continue;
+        const double bed = planet.elevation[i];
+        const double floor = hasFresh ? std::max(bed, double(planet.freshwaterLevel[i])) : bed;
+        if (heads[i] <= floor) {
+            heads[i] = DryWaterLevel;
+            continue;
+        }
+        result.cells[i].depth = heads[i] - floor;
+        result.wet.push_back(i);
+    }
+    for (int32_t i : result.wet) {
+        auto& cell = result.cells[i];
+        for (uint8_t k = 0; k < grid.degree[i]; ++k) {
+            const int32_t j = grid.neighbors[i][k];
+            // Retained overflow can touch its supplier across a sill. Their
+            // differing heads give each side its own coastal boundary.
+            const bool connected = heads[i] == heads[j];
+            cell.across[k] = connected ? j : grid.cells;
+            if (connected) cell.openFaces[cell.openCount++] = k;
+        }
+    }
+    std::vector<int32_t> frontier;
+    for (int32_t start : result.wet) {
+        if (result.cells[start].basin >= 0) continue;
+        const int32_t basin = result.basinCount++;
+        result.cells[start].basin = basin;
+        frontier.clear();
+        frontier.push_back(start);
+        for (size_t i = 0; i < frontier.size(); ++i) {
+            const auto& cell = result.cells[frontier[i]];
+            for (uint8_t f = 0; f < cell.openCount; ++f) {
+                const int32_t j = cell.across[cell.openFaces[f]];
+                if (result.cells[j].basin >= 0) continue;
+                result.cells[j].basin = basin;
+                frontier.push_back(j);
+            }
+        }
+    }
+    return result;
 }
 
 // Reconstructs cell-centered tangent velocity u = r_hat x grad(psi) from streamfunction psi on IcoGrid.
-Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const std::vector<uint8_t>& wet, int32_t c) {
+Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const MarineCell& cell, int32_t c) {
     const size_t i = size_t(c);
     const Vec3 u = grid.centre[i];
     const uint8_t deg = grid.degree[i];
     Vec3 gradPsi{};
     double wSum = 0.0;
     for (uint8_t k = 0; k < deg; ++k) {
-        const int32_t nb = grid.neighbors[i][k];
         const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
         const double sign = (e.left == c) ? 1.0 : -1.0;
-        const double psiNb = wet[size_t(nb)] ? psi[size_t(nb)] : 0.0;
+        const double psiNb = psi[cell.across[k]];
         const double dPsi = (psiNb - psi[i]) / std::max(e.distance, 1.0);
         gradPsi = gradPsi + e.normal * (sign * dPsi * e.length);
         wSum += e.length;
@@ -61,15 +116,33 @@ Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const
 
 } // namespace
 
-double equilibriumOceanSst(double cosLat, double surfaceKelvin, double magma) {
-    // Legendre P2 insolation profile (cos^2 lat): ~28 C tropics, ~5 C at 60 deg, freezing polar oceans today;
-    // shifts smoothly upward with early Hadean greenhouse / cooling excess above 288 K.
-    const double excessK = std::max(0.0, surfaceKelvin - 288.0);
-    const double base = 269.8 + excessK;
-    const double span = std::lerp(32.0, 20.0, std::clamp(excessK / 80.0, 0.0, 1.0));
-    const double c2 = cosLat * cosLat;
-    const double eq = base + span * c2 + magma * 450.0;
-    return std::max(FreezeTemp, eq);
+// Analytic three-cell wind (m/s, ECEF tangent) before the weather model spins up.
+Vec3 prevailingSphereWind(Vec3 u, double angularSpeed) {
+    const double omegaRatio = std::max(1.0e-6, angularSpeed) / 7.292115e-5;
+    const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
+    const double cosLat = exact::cos(lat);
+    const SurfaceFrame f = geographicFrame(u);
+    const double speedScale = std::clamp(0.75 + 0.25 * omegaRatio, 0.5, 1.6);
+    const double uEast = -9.5 * exact::cos(lat * 4.0) * speedScale;
+    const double vNorth = -2.4 * exact::sin(lat * 6.0) * cosLat * speedScale;
+    return f.first * uEast + f.second * vNorth;
+}
+
+double oceanIceCover(double salinity, double surfaceKelvin) {
+    // Millero (1978) seawater freezing point depression T_f(S) ~ 273.15 - 0.054 * S.
+    const double freezing = std::clamp(273.15 - 0.054 * salinity, 270.5, 273.15);
+    return std::clamp((freezing + 2.2 - surfaceKelvin) / 2.4, 0.0, 1.0);
+}
+
+double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin) {
+    // Insolation redistributes the mean temperature without adding heat globally.
+    const double span = std::lerp(32.0, 20.0, std::clamp((surfaceKelvin - 288.0) / 80.0, 0.0, 1.0));
+    const double zonal = span * (cosLat * cosLat - 2.0 / 3.0);
+    return surfaceKelvin + zonal;
+}
+
+double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin) {
+    return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), FreezeTemp, boilingKelvin);
 }
 
 void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* workers) {
@@ -81,7 +154,10 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     planet.oceanUpwelling.assign(n, 0.0f);
     planet.seaIce.assign(n, 0.0f);
 
-    if (planet.surfaceWater <= 0.0 || planet.oceanWet.size() != n) return;
+    if (planet.surfaceWater <= 0.0 || planet.elevation.size() != n ||
+        (!planet.oceanWet.empty() && planet.oceanWet.size() != n) ||
+        (!planet.marinePoolLevel.empty() && planet.marinePoolLevel.size() != n)) return;
+    const auto ocean = prepareOcean(planet);
 
     const double omega = std::max(1.0e-6, planet.mantle.omega);
     const double omegaRatio = omega / 7.292115e-5;
@@ -108,11 +184,11 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             const SurfaceFrame f = geographicFrame(u);
             eastDir[i] = f.first;
             northDir[i] = f.second;
-            if (!planet.oceanWet[i]) continue;
+            if (ocean.cells[i].depth <= 0.0) continue;
 
             // Open-ocean marine 10 m wind retains ~0.65 of geostrophic flow (low sea-surface roughness z0 ~ 2e-4 m),
             // matching SpectralAir's boundary-layer profile at 850 m AGL rather than rough-land damping at 0 m.
-            const Vec3 rawWind = air ? sampleSpectralAir(*air, u, 850.0).wind : prevailingAirWind(u, omegaRatio);
+            const Vec3 rawWind = air ? sampleSpectralAir(*air, u, 850.0).wind : prevailingSphereWind(u, omega);
             const double rawSpd = length(rawWind);
             const Vec3 wind = rawSpd > 35.0 ? rawWind * (35.0 / rawSpd) : rawWind;
             const double spd = std::min(rawSpd, 35.0);
@@ -132,21 +208,21 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const auto evalCurl = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            if (!planet.oceanWet[i]) continue;
+            const auto& cell = ocean.cells[i];
+            if (cell.depth <= 0.0) continue;
             const uint8_t deg = grid.degree[i];
             double curlSum = 0.0;
             double ekDivSum = 0.0;
             for (uint8_t k = 0; k < deg; ++k) {
-                const int32_t nb = grid.neighbors[i][k];
-                const size_t j = size_t(nb);
+                const int32_t j = cell.across[k];
                 const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
                 const double sign = (e.left == c) ? 1.0 : -1.0;
                 const Vec3 nOut = e.normal * sign;
                 const Vec3 tCcw = cross(grid.centre[i], nOut);
                 // Neumann extrapolation tau[i] on dry coastal edges preserves zero curl under uniform wind stress.
-                const Vec3 tauEdge = planet.oceanWet[j] ? (tau[i] + tau[j]) * 0.5 : tau[i];
+                const Vec3 tauEdge = j == grid.cells ? tau[i] : (tau[i] + tau[j]) * 0.5;
                 curlSum += dot(tauEdge, tCcw) * e.length;
-                if (planet.oceanWet[j]) {
+                if (j != grid.cells) {
                     ekDivSum += dot((ekman[i] + ekman[j]) * 0.5, nOut) * e.length;
                 }
             }
@@ -162,52 +238,38 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     //      -r nabla^2(psi) - beta d(psi)/dx = -(nabla x tau)_r / (rho0 * H),   psi = 0 on dry land.
     //    Visiting wet cells from East to West aligns with westward Rossby characteristics so Sverdrup interior
     //    transport integrates across entire ocean basins in a single sweep (resolution-independent convergence).
-    std::vector<int32_t> wetOrder;
-    wetOrder.reserve(n);
+    auto wetOrder = ocean.wet;
     std::vector<double> lonV(n, 0.0);
-    for (int32_t c = 0; c < grid.cells; ++c) {
-        const size_t i = size_t(c);
-        if (!planet.oceanWet[i]) continue;
-        lonV[i] = exact::atan2(grid.centre[i].y, grid.centre[i].x);
-        wetOrder.push_back(c);
-    }
+    for (int32_t c : wetOrder) lonV[c] = exact::atan2(grid.centre[c].y, grid.centre[c].x);
     std::sort(wetOrder.begin(), wetOrder.end(), [&](int32_t a, int32_t b) {
         return lonV[size_t(a)] != lonV[size_t(b)] ? (lonV[size_t(a)] > lonV[size_t(b)]) : (a < b);
     });
 
-    std::vector<double> psi(n, 0.0);
+    std::vector<double> psi(n + 1, 0.0);
+    std::vector<std::array<double, 6>> gyreNeighbor(n);
+    std::vector<double> gyreDiagonal(n);
+    for (int32_t c : wetOrder) {
+        const double beta = 2.0 * omega * cosLatV[c] / PlanetRadius;
+        const double invA = 1.0 / grid.area[c];
+        for (uint8_t k = 0; k < grid.degree[c]; ++k) {
+            const auto& face = grid.edges[grid.cellEdges[c][k]];
+            const double sign = face.left == c ? 1.0 : -1.0;
+            const double diffusion = rStommel * invA * face.weight;
+            const double eastProj = dot(face.normal * sign, eastDir[c]);
+            const double upwind = beta * std::max(0.0, eastProj) * face.length * invA;
+            gyreNeighbor[c][k] = diffusion + upwind;
+            gyreDiagonal[c] += gyreNeighbor[c][k];
+        }
+    }
     constexpr int GyreIters = 48;
     constexpr double OmegaSor = 1.25;
     for (int iter = 0; iter < GyreIters; ++iter) {
         for (int32_t c : wetOrder) {
-            const size_t i = size_t(c);
-            const double beta = 2.0 * omega * cosLatV[i] / PlanetRadius;
-            const double invA = 1.0 / grid.area[i];
-            const uint8_t deg = grid.degree[i];
-            double diag = 0.0;
             double off = 0.0;
-            for (uint8_t k = 0; k < deg; ++k) {
-                const int32_t nb = grid.neighbors[i][k];
-                const size_t j = size_t(nb);
-                const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
-                const double sign = (e.left == c) ? 1.0 : -1.0;
-                const double psiNb = planet.oceanWet[j] ? psi[j] : 0.0;
-
-                // Diffusion term: (r / A_i) * weight * (psi_i - psi_nb)
-                const double diffC = rStommel * invA * e.weight;
-                diag += diffC;
-                off += diffC * psiNb;
-
-                // Exact finite-volume eastern upwind flux: (beta / A_i) * (n_out . e_east) * L_e * (psi_i - psi_nb)
-                const double eastProj = dot(e.normal * sign, eastDir[i]);
-                if (eastProj > 0.0) {
-                    const double betaC = beta * eastProj * e.length * invA;
-                    diag += betaC;
-                    off += betaC * psiNb;
-                }
-            }
-            const double target = diag > 1e-30 ? (off - curlRhs[i]) / diag : 0.0;
-            psi[i] = psi[i] + OmegaSor * (target - psi[i]);
+            for (uint8_t k = 0; k < grid.degree[c]; ++k)
+                off += gyreNeighbor[c][k] * psi[ocean.cells[c].across[k]];
+            const double target = gyreDiagonal[c] > 1e-30 ? (off - curlRhs[c]) / gyreDiagonal[c] : 0.0;
+            psi[c] = psi[c] + OmegaSor * (target - psi[c]);
         }
     }
 
@@ -217,14 +279,13 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const double salScale = std::min(1.5, meanSal / 35.0);
     const double salLo = std::max(0.0, meanSal * 0.70);
     const double salHi = meanSal * 1.26;
-    const double excessK = std::max(0.0, planet.surfaceKelvin - 288.0);
-    const double deepTemp = DeepTemp + 0.85 * excessK;
-    const double maxSst = std::max(340.0, planet.surfaceKelvin + 500.0);
+    const double maxSst = planet.state.boilingKelvin;
+    const double deepTemp = std::clamp(DeepTemp + 0.85 * (planet.surfaceKelvin - 288.0), FreezeTemp, maxSst);
 
     const auto evalCurrents = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            eqSst[i] = equilibriumOceanSst(cosLatV[i], planet.surfaceKelvin, double(planet.magmaShare[i]));
+            eqSst[i] = equilibriumOceanSst(cosLatV[i], planet.surfaceKelvin, maxSst);
             sst[i] = eqSst[i];
             const double absSin = std::abs(sinLatV[i]);
             const double subtropEvap = exact::exp(-exact::pow((absSin - 0.42) / 0.20, 2.0));
@@ -233,9 +294,9 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
                 ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi)
                 : 0.0;
             sal[i] = targetSal[i];
-            if (!planet.oceanWet[i]) continue;
+            if (ocean.cells[i].depth <= 0.0) continue;
 
-            Vec3 vel = streamVelocityAt(grid, psi, planet.oceanWet, int32_t(c));
+            Vec3 vel = streamVelocityAt(grid, psi, ocean.cells[i], int32_t(c));
             const double spd = length(vel);
             if (spd > 2.0) vel = vel * (2.0 / spd);
             planet.oceanCurrent[i] = vel;
@@ -251,45 +312,53 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     constexpr double InvTauS = 1.0 / SalinityRelaxSec;
     std::vector<Vec3> totalVel(n);
     std::vector<double> ice(n, 0.0);
+    const bool hasMagmaShare = planet.magmaShare.size() == n;
 
     auto seaIceAt = [&](size_t i) -> double {
-        if (!planet.oceanWet[i] || planet.magmaShare[i] >= 0.05f) return 0.0;
-        // Millero (1978) seawater freezing point depression T_f(S) ~ 273.15 - 0.054 * S.
-        const double tFreeze = std::clamp(273.15 - 0.054 * sal[i], 270.5, 273.15);
-        return std::clamp((tFreeze + 2.2 - sst[i]) / 2.4, 0.0, 1.0);
+        if (ocean.cells[i].depth <= 0.0 || (hasMagmaShare && planet.magmaShare[i] >= 0.05f)) return 0.0;
+        return oceanIceCover(sal[i], sst[i]);
     };
 
+    struct PolarSinking {
+        double excessDensity{};
+        double area{};
+        double speed{};
+    };
+    std::vector<std::array<PolarSinking, 2>> overturning(ocean.basinCount);
     for (int outer = 0; outer < 3; ++outer) {
-        double nhDense = 0.0, nhArea = 0.0, shDense = 0.0, shArea = 0.0;
-        for (size_t i = 0; i < n; ++i) {
-            if (!planet.oceanWet[i]) continue;
+        std::fill(overturning.begin(), overturning.end(), std::array<PolarSinking, 2>{});
+        for (int32_t i : ocean.wet) {
             ice[i] = seaIceAt(i);
+            if (std::abs(sinLatV[i]) <= 0.70) continue;
             const double rhoAnom = std::max(0.0, -AlphaT * (sst[i] - 285.0) + BetaS * (sal[i] - meanSal));
-            if (sinLatV[i] > 0.70) nhDense += rhoAnom * grid.area[i], nhArea += grid.area[i];
-            else if (sinLatV[i] < -0.70) shDense += rhoAnom * grid.area[i], shArea += grid.area[i];
+            auto& sink = overturning[ocean.cells[i].basin][sinLatV[i] < 0.0];
+            sink.excessDensity += rhoAnom * grid.area[i];
+            sink.area += grid.area[i];
         }
-        const double nhAmoc = nhArea > 0.0 ? std::clamp((nhDense / nhArea) * 28.0, 0.0, 0.14) : 0.0;
-        const double shAmoc = shArea > 0.0 ? std::clamp((shDense / shArea) * 28.0, 0.0, 0.14) : 0.0;
-        for (size_t i = 0; i < n; ++i) {
-            if (!planet.oceanWet[i]) continue;
-            const double hemiAmoc = sinLatV[i] >= 0.0 ? nhAmoc : -shAmoc;
+        // Polar sinking drives only the connected body's return flow.
+        for (auto& basin : overturning)
+            for (auto& sink : basin)
+                if (sink.area > 0.0) sink.speed = std::clamp((sink.excessDensity / sink.area) * 28.0, 0.0, 0.14);
+        for (int32_t i : ocean.wet) {
+            const bool south = sinLatV[i] < 0.0;
+            const double speed = overturning[ocean.cells[i].basin][south].speed;
+            const double hemiAmoc = south ? -speed : speed;
             const double poleMod = exact::sin(std::abs(sinLatV[i]) * std::numbers::pi);
             totalVel[i] = planet.oceanCurrent[i] + northDir[i] * (hemiAmoc * poleMod);
         }
 
         for (int sweep = 0; sweep < 10; ++sweep) {
-            for (int32_t c = 0; c < grid.cells; ++c) {
+            for (int32_t c : ocean.wet) {
                 const size_t i = size_t(c);
-                if (!planet.oceanWet[i]) continue;
+                const auto& cell = ocean.cells[i];
                 const double tFreeze = std::clamp(273.15 - 0.054 * sal[i], 270.5, 273.15);
                 // Budyko (1969) / Sellers (1969) ice-albedo radiative feedback cools ice-covered polar waters toward T_f.
                 const double effEqSst = std::max(tFreeze, eqSst[i] - 3.5 * ice[i]);
-                const uint8_t deg = grid.degree[i];
                 const double invA = 1.0 / grid.area[i];
                 double cSum = 0.0, tRhs = effEqSst * InvTauT, sRhs = targetSal[i] * InvTauS;
-                for (uint8_t k = 0; k < deg; ++k) {
-                    const size_t j = size_t(grid.neighbors[i][k]);
-                    if (!planet.oceanWet[j]) continue;
+                for (uint8_t f = 0; f < cell.openCount; ++f) {
+                    const uint8_t k = cell.openFaces[f];
+                    const int32_t j = cell.across[k];
                     const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
                     const double sign = (e.left == c) ? 1.0 : -1.0;
                     const double flux = dot((totalVel[i] + totalVel[j]) * 0.5, e.normal * sign) * e.length;

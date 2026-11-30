@@ -11,6 +11,9 @@
 #include <vector>
 
 void testSphereFirst();
+void testSphereCoast();
+void testSphereLandform();
+void testGeologicalAgeSeek();
 void testSphereHydrology();
 void testSphereWeather();
 void testSphereVolcanic();
@@ -36,6 +39,9 @@ struct Test {
 
 constexpr Test Tests[] = {
     {"testSphereFirst", testSphereFirst, "sphere"},
+    {"testSphereCoast", testSphereCoast, "sphere"},
+    {"testSphereLandform", testSphereLandform, "sphere"},
+    {"testGeologicalAgeSeek", testGeologicalAgeSeek, "sphere"},
     {"testSphereHydrology", testSphereHydrology, "sphere"},
     {"testSphereWeather", testSphereWeather, "sphere"},
     {"testSphereVolcanic", testSphereVolcanic, "sphere"},

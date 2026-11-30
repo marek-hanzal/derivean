@@ -1,4 +1,4 @@
-// Cohesive local ocean/river water projection, async WaterFlow/WaveForcing bake, sea-ice, freshwater ice & impact waves (390 lines).
+// Cohesive local ocean/river water projection, async WaterFlow/WaveForcing bake, sea-ice, freshwater ice & impact waves (394 lines).
 #include "game/fn/GameWater.hpp"
 
 #include "astronomy/fn/Place.hpp"
@@ -7,6 +7,7 @@
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/Tsunami.hpp"
 #include "water/fn/CoastalWaves.hpp"
@@ -100,7 +101,8 @@ double sampleMarineSeaIce(const sim::SpherePlanet& planet, const sim::TangentAnc
     }
     int32_t hint = -1;
     const sim::Vec3 dir = sim::normalized(sim::localToEcef(anchor, pt[0], seaLevel, pt[2]));
-    const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, dir, hint);
+    sim::TriangleSample tri = sim::locateTriangle(*planet.grid, dir, hint);
+    if (!sim::restrictMarineTriangle(planet, seaLevel, tri)) return 0.0;
     return std::clamp(sim::sampleField(planet.seaIce, tri), 0.0, 1.0);
 }
 
@@ -118,7 +120,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     // altitude. Spatial sediment variation comes from the water grid.
     sim::WaterChemistry chem{};
     chem.salinity = sw.planet.salinity;
-    chem.planetAgeGyr = sw.planet.time * 1e-9;
+    chem.marineBio = sw.planet.state.marineBio;
     sim::pruneWaveImpulses(game.waveImpulses, game.clock);
     if (!game.emittedOceanImpacts.empty()) {
         std::erase_if(game.emittedOceanImpacts, [&](uint64_t id) {
@@ -131,7 +133,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         constexpr double kImpactWaveSpeedMs = 45.0;
         const sim::Vec3 uObs = sim::normalized(ecefGround);
         for (const auto& ev : sw.activeImpacts) {
-            if (!ev.overOcean || ev.airburstAltM > 0.0 || ev.craterDiameterM < 150.0) continue;
+            if (!ev.overOcean || ev.waterCavityM < 150.0) continue;
             if (game.emittedOceanImpacts.contains(ev.id)) continue;
             const double distM = std::acos(std::clamp(sim::dot(uObs, ev.unitDir), -1.0, 1.0)) * sim::PlanetRadius;
             if (distM >= 250000.0) continue;
@@ -144,8 +146,8 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
                 const double dirX = horiz > 1.0 ? ((localHit.x - eye[0]) / horiz) : 1.0;
                 const double dirZ = horiz > 1.0 ? ((localHit.z - eye[2]) / horiz) : 0.0;
                 const Position origin{eye[0] + dirX * clampedDist, sample.seaLevel, eye[2] + dirZ * clampedDist};
-                const double spread = clampedDist / std::max(clampedDist, distM);
-                const double effEnergy = std::max(1.0e12, ev.energyJoules * spread * spread);
+                const double spread = distM <= 280.0 ? 1.0 : 280.0 / distM;
+                const double effEnergy = ev.waterEnergyJoules * spread * spread;
                 pushWaveImpulse(game.waveImpulses, origin, game.clock, effEnergy, sim::WaveImpulseKind::Impact);
                 game.emittedOceanImpacts.insert(ev.id);
             }
@@ -157,7 +159,11 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     const sim::Vec3 ecefSea = hasOcean
         ? sim::normalized(ecefGround) * (sim::PlanetRadius + sample.seaLevel)
         : ecefGround;
-    const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefSea, seaScale, sample.seaLevelPressure, tideMean);
+    const double pressureAnomalyPa = hasOcean && !sw.air.pressure.empty()
+        ? sim::waterSurfacePressureAnomaly(sample.seaLevelPressure, sw.air.referencePressurePa,
+                                           sample.seaLevel - sim::weatherDatum(sw.planet))
+        : 0.0;
+    const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefSea, seaScale, pressureAnomalyPa, tideMean);
     const double calendarTime = sw.instant.seconds;
 
     // Collect any completed background WaterFlow + WaveForcing bake before deciding if a new refresh is due.
@@ -297,10 +303,10 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     }
 
     auto next = sim::computeWaveField(sw.sky, ecefSea, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
-        seaScale, sample.seaLevelPressure, liquidRainMmH, chem, tideMean, game.waveForcing);
+        seaScale, pressureAnomalyPa, liquidRainMmH, chem, tideMean, game.waveForcing);
     // Pack ice damps wind-sea and ocean swell (Squire et al. 1995) while floating freely on astronomical tides.
     // Reuses the cached marine-point sea ice refreshed alongside waveForcing (zero per-frame terrain probes).
-    const double waveSeaIce = std::max(sample.seaIce, game.waveForcingSeaIce);
+    const double waveSeaIce = std::max(column.oceanConnected ? sample.seaIce : 0.0, game.waveForcingSeaIce);
     if (waveSeaIce > 1e-4) {
         const double iceAtten = 1.0 - 0.85 * std::clamp(waveSeaIce, 0.0, 1.0);
         for (auto& band : next.components) band.amplitude *= iceAtten;
@@ -344,10 +350,8 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
 
 void projectWaterState(const Game& game, Frame& frame) {
     const sim::WaterOptics fresh = sim::computeWaterOptics({
-        .temperatureC = 15.0,
         .salinity = 0.0,
         .sedimentTurbidity = 0.06,
-        .planetAgeGyr = game.nature.sphere.planet.time * 1e-9,
     }, 0.0);
     frame.waves = {
         game.waves.tideHeight,

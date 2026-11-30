@@ -1,16 +1,22 @@
-// Cohesive drainage, equilibrium lake storage and sediment sweeps over the same river graph (~253 lines).
-// Cohesive Priority-Flood fluvial drainage, lake equilibrium and lithology-coupled stream-power erosion (~263 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (390 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 
-#include "geometry/constant/Sphere.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/constant/Fluvial.hpp"
+#include "sphere/fn/SphereCrustWater.hpp"
+#include "sphere/fn/SphereLake.hpp"
+#include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereSurfacePhase.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <queue>
+#include <stdexcept>
 
 namespace derivean::sim {
 namespace {
@@ -18,165 +24,252 @@ namespace {
 struct RiverNetwork {
     std::vector<int32_t> downstream, order;
     std::vector<double> discharge;
-    std::vector<uint8_t> lakeOutlet;
 };
 
-struct Lake {
-    std::vector<int32_t> floor;
-    double spill{};
-    double received{};
-};
-
-bool seaCell(const SpherePlanet& planet, size_t i) {
-    return planet.oceanWet.empty() ? planet.elevation[i] < planet.seaLevel : planet.oceanWet[i] != 0;
-}
-
-bool marinePool(const SpherePlanet& planet, size_t i) {
-    return !planet.marinePoolLevel.empty() && planet.marinePoolLevel[i] > planet.elevation[i];
-}
-
-double demand(const SpherePlanet& planet, size_t i) {
-    const float temperature = planet.temperature.empty() ? 15.0f : planet.temperature[i] - 273.15f;
-    return evaporativeDemand(temperature);
-}
-
-// Expose enough flooded area to evaporate the inflow, up to the spill. The cell floors are
-// terraces: reaching the next floor exposes its area without adding depth there. The local
-// runoff already included part of that cell's rain, so only the remainder offsets evaporation.
-double balanceLake(SpherePlanet& planet, Lake& lake, const std::vector<double>& own) {
-    const IcoGrid& grid = *planet.grid;
-    std::sort(lake.floor.begin(), lake.floor.end(), [&](int32_t a, int32_t b) {
-        if (planet.elevation[a] != planet.elevation[b]) return planet.elevation[a] < planet.elevation[b];
-        return a < b;
-    });
-    double available = lake.received;
-    double level = lake.spill;
-    for (int32_t c : lake.floor) {
-        const size_t i = size_t(c);
-        const double loss = std::max(0.0, (demand(planet, i) - planet.precipitation[i]) * grid.area[i] + own[i]);
-        if (available < loss) {
-            level = planet.elevation[i];
-            available = 0.0;
-            break;
-        }
-        available -= loss;
+void exchangeLakeWater(SpherePlanet& planet, std::span<double> evaporation, double netToLand) {
+    auto& marine = planet.marineCellM3;
+    if (netToLand > 0.0) {
+        const double taken = withdrawSphereLiquid(marine, evaporation, netToLand);
+        if (netToLand - taken > 1.0e-12 * planet.surfaceWater)
+            throw std::logic_error("lake growth exceeds available marine evaporation");
+        return;
     }
-    if (lake.received <= 0.0) return 0.0;
+    if (netToLand == 0.0) return;
 
-    // A basin cannot occupy more of the condensed stock than is still available. Use its
-    // hypsometry to lower the head if this limit binds. The upstream-first allocation is fixed.
-    const double budget = std::max(0.0, planet.surfaceWater - planet.freshwaterVolume);
-    double area = 0.0, volume = 0.0, bottom = planet.elevation[lake.floor.front()];
-    for (int32_t c : lake.floor) {
-        const double next = planet.elevation[c];
-        const double top = std::min(next, level);
-        volume += (top - bottom) * area;
-        if (volume > budget) {
-            level = top - (volume - budget) / area;
-            break;
-        }
-        bottom = top;
-        if (next >= level) break;
-        area += grid.area[c];
+    // The annual climatology closes the hydrological cycle over the open
+    // marine surface. In a wholly freshwater world the net loss stays in air.
+    const auto& area = planet.grid->area;
+    double receivingArea = 0.0;
+    size_t last = marine.size();
+    for (size_t i = 0; i < marine.size(); ++i) {
+        if (marine[i] <= 0.0) continue;
+        receivingArea += area[i];
+        last = i;
     }
-    if (volume <= budget && area > 0.0)
-        level = std::min(level, bottom + (budget - volume) / area);
-    if (level < lake.spill) available = 0.0;
-    // Round the common published stage down so the float body never borrows volume.
-    float published = float(level);
-    if (published > level) published = std::nextafter(published, -std::numeric_limits<float>::infinity());
-    for (int32_t c : lake.floor) {
-        if (planet.elevation[c] >= published) break;
-        planet.freshwaterLevel[c] = published;
-        planet.freshwaterVolume += (double(published) - planet.elevation[c]) * grid.area[c];
+    if (last == marine.size()) {
+        planet.surfaceWater += netToLand;
+        return;
     }
-    return available;
+    double remaining = -netToLand;
+    for (size_t i = 0; i < last; ++i) {
+        if (marine[i] <= 0.0) continue;
+        const double received = std::min(remaining, -netToLand * (area[i] / receivingArea));
+        marine[i] += received;
+        remaining -= received;
+    }
+    marine[last] += remaining;
 }
 
-RiverNetwork routeWater(SpherePlanet& planet) {
+RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = false) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     RiverNetwork flow;
     flow.downstream.assign(n, -1);
     flow.order.reserve(n);
     flow.discharge.assign(n, 0.0);
-    flow.lakeOutlet.assign(n, 0);
-    planet.riverDischarge.assign(n, 0.0f);
-    planet.freshwaterLevel.assign(n, float(DryWaterLevel));
-    planet.riverLevel.assign(n, float(DryWaterLevel));
-    planet.freshwaterVolume = 0.0;
-    if (planet.surfaceWater <= 0.0) return flow;
+    if (!settling) {
+        planet.riverDischarge.assign(n, 0.0f);
+        planet.riverLevel.assign(n, float(DryWaterLevel));
+    }
+    if (planet.freshwaterLevel.empty()) planet.freshwaterLevel.assign(n, DryWaterLevel);
+    if (planet.surfaceWater <= 0.0 || n == 0) return flow;
 
+    // Committed stocks move over the new bed. A head alone is accepted for
+    // older worlds and fixtures with no stored freshwater field.
+    std::vector<double> carried = planet.freshwaterCellM3;
+    if (carried.empty()) {
+        carried.resize(n);
+        for (size_t i = 0; i < n; ++i)
+            carried[i] = std::max(0.0, planet.freshwaterLevel[i] - planet.elevation[i]) * grid.area[i];
+    }
+    const double priorFresh = std::accumulate(carried.begin(), carried.end(), 0.0);
     using Entry = std::pair<double, int32_t>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+    std::vector<Entry> heap;
+    heap.reserve(n / 2);
+    const auto heapGreater = [](const Entry& a, const Entry& b) { return a > b; };
     std::vector<uint8_t> visited(n, 0);
-    std::vector<double> filled(n);
+    std::vector<double> filled(n, DryWaterLevel);
     std::vector<double> own(n);
+    const auto temperatureAt = [&](size_t cell) {
+        return planet.temperature.empty() ? 288.15f : planet.temperature[cell];
+    };
+    const bool hasMarineStock = !planet.marineCellM3.empty();
+    std::vector<double> evaporation(hasMarineStock && dtYears > 0.0 ? n : 0);
+    double marineEvaporation = 0.0;
+    double exposedEvaporation = 0.0;
+    bool exposedFreshwater = false;
+    bool hasAnyMarine = false;
+    std::vector<double> marineHead(n, DryWaterLevel);
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
-        if (seaCell(planet, i) || marinePool(planet, i)) {
+        const double head = marineLevelAt(planet, i);
+        const float kelvin = temperatureAt(i);
+        if (head != DryWaterLevel) {
+            hasAnyMarine = true;
             visited[i] = 1;
-            const double stage = seaCell(planet, i) ? planet.seaLevel : planet.marinePoolLevel[i];
-            queue.push({stage, c});
-        } else {
-            const float temp = planet.temperature.empty() ? 15.0f : planet.temperature[i] - 273.15f;
-            own[i] = double(runoffOf(planet.precipitation[i], temp)) * grid.area[i];
+            marineHead[i] = head;
+            filled[i] = head;
+            // Open seawater supplies moisture even if a fresh layer lies below it.
+            if (!settling && head > planet.freshwaterLevel[i] && kelvin > 271.35f) {
+                const double demand = double(evaporativeDemand(kelvin - 273.15f)) * grid.area[i];
+                marineEvaporation += demand;
+                if (!evaporation.empty() && demand > 0.0) {
+                    evaporation[i] = demand;
+                    exposedEvaporation += std::min(planet.marineCellM3[i], demand * dtYears);
+                }
+            }
+        } else if (!settling && kelvin > 273.15f) {
+            own[i] = double(runoffOf(planet.precipitation[i], kelvin - 273.15f)) * grid.area[i];
+            exposedFreshwater = exposedFreshwater || carried[i] > 0.0;
         }
     }
+    if (hasAnyMarine) {
+        for (int32_t c = 0; c < grid.cells; ++c) {
+            const size_t i = size_t(c);
+            if (!visited[i]) continue;
+            bool needSeed = carried[i] > 0.0;
+            if (!needSeed) {
+                const uint8_t deg = grid.degree[i];
+                for (uint8_t k = 0; k < deg; ++k) {
+                    if (!visited[size_t(grid.neighbors[i][k])]) {
+                        needSeed = true;
+                        break;
+                    }
+                }
+            }
+            if (needSeed) heap.push_back({marineHead[i], c});
+        }
+        std::make_heap(heap.begin(), heap.end(), heapGreater);
+    }
+    const bool rains = marineEvaporation > 0.0 || exposedFreshwater;
+    if (!rains) std::fill(own.begin(), own.end(), 0.0);
+    const auto rainRunoff = rains ? std::span<const double>(own) : std::span<const double>{};
+    int32_t dryOutlet = -1;
+    if (!hasAnyMarine) {
+        // Closed freshwater storage can evaporate or drain before the next
+        // marine fill, so its dry receiving basin still anchors the graph.
+        const auto deepest = std::min_element(planet.elevation.begin(), planet.elevation.end());
+        dryOutlet = planet.marineSourceCell >= 0 ? planet.marineSourceCell : int32_t(deepest - planet.elevation.begin());
+        visited[dryOutlet] = 1;
+        // With no receiving sea this is a terminal freshwater basin. The
+        // entire stock concentrated in its source cell bounds its possible
+        // stage. The local saddle solve still governs all actual flooding.
+        double ceiling = planet.elevation[dryOutlet];
+        if (priorFresh > 0.0) {
+            constexpr double outside = std::numeric_limits<double>::infinity();
+            const double depth = std::nextafter(priorFresh / grid.area[dryOutlet], outside);
+            ceiling = std::nextafter(ceiling + depth, outside);
+        }
+        heap.push_back({ceiling, dryOutlet});
+    }
+    const bool storing = settling || dtYears > 0.0;
+    if (storing) {
+        planet.freshwaterLevel.assign(n, DryWaterLevel);
+        planet.freshwaterCellM3.assign(n, 0.0);
+        // Retained marine overflow can cap an existing freshwater layer.
+        if (!hasMarineStock && !planet.marinePoolLevel.empty()) {
+            for (size_t i = 0; i < n; ++i) {
+                if (carried[i] <= 0.0 || planet.marinePoolLevel[i] <= planet.elevation[i]) continue;
+                planet.freshwaterCellM3[i] = carried[i];
+                planet.freshwaterLevel[i] = planet.elevation[i] + carried[i] / grid.area[i];
+                carried[i] = 0.0;
+            }
+        }
+    }
+    // Seawater can cycle through the atmosphere many times. Bound the net
+    // accumulation in lakes by available marine stock and exposed evaporation.
+    const double evaporationSupply = hasMarineStock ? exposedEvaporation : marineEvaporation * std::max(0.0, dtYears);
+    double marineTransferM3 = std::min(std::max(0.0, planet.surfaceWater - priorFresh), evaporationSupply);
 
     // The flood produces a downstream-first DAG, including land below sea level behind divides.
-    while (!queue.empty()) {
-        const auto [height, cell] = queue.top();
-        queue.pop();
+    while (!heap.empty()) {
+        std::pop_heap(heap.begin(), heap.end(), heapGreater);
+        const auto [height, cell] = heap.back();
+        heap.pop_back();
         flow.order.push_back(cell);
         filled[cell] = height;
-        for (int k = 0; k < grid.degree[cell]; ++k) {
-            const int32_t other = grid.neighbors[cell][k];
+        const uint8_t deg = grid.degree[cell];
+        const auto& nbrs = grid.neighbors[cell];
+        for (int k = 0; k < deg; ++k) {
+            const int32_t other = nbrs[k];
             if (visited[other]) continue;
             visited[other] = 1;
             flow.downstream[other] = cell;
-            queue.push({std::max(height, double(planet.elevation[other])), other});
+            heap.push_back({std::max(height, double(planet.elevation[other])), other});
+            std::push_heap(heap.begin(), heap.end(), heapGreater);
         }
     }
 
     std::vector<int32_t> lakeOf(n, -1);
-    std::vector<Lake> lakes;
+    std::vector<LakeBasin> lakes;
+    const auto hasStorage = [&](int32_t cell) {
+        return (flow.downstream[cell] >= 0 || cell == dryOutlet) && filled[cell] > planet.elevation[cell];
+    };
     for (int32_t cell : flow.order) {
-        const int32_t below = flow.downstream[cell];
-        if (below < 0 || filled[cell] - planet.elevation[cell] <= 0.5) continue;
-        int32_t lake = lakeOf[below];
-        if (lake < 0 || filled[below] != filled[cell]) {
-            lake = int32_t(lakes.size());
-            lakes.push_back({{}, filled[cell], 0.0});
-        }
+        if (lakeOf[cell] >= 0 || !hasStorage(cell)) continue;
+        const int32_t lake = int32_t(lakes.size());
+        lakes.push_back({{cell}, filled[cell]});
+        auto& floor = lakes.back().floor;
         lakeOf[cell] = lake;
-        lakes[lake].floor.push_back(cell);
+        // The first member supplies the downstream outlet. Other members can
+        // receive a different flood-tree parent at the same physical sill.
+        for (size_t k = 0; k < floor.size(); ++k) {
+            const int32_t member = floor[k];
+            for (int d = 0; d < grid.degree[member]; ++d) {
+                const int32_t neighbor = grid.neighbors[member][d];
+                if (lakeOf[neighbor] >= 0 || filled[neighbor] != filled[cell] || !hasStorage(neighbor)) continue;
+                lakeOf[neighbor] = lake;
+                floor.push_back(neighbor);
+            }
+        }
     }
 
     flow.discharge = own;
+    std::vector<int32_t> pondOf(n, -1);
+    const LakeWater lakeWater{rainRunoff, flow.discharge, carried, lakeOf, pondOf};
+    double toMarine = 0.0;
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
         const int32_t cell = *it;
         const int32_t below = flow.downstream[cell];
         double& water = flow.discharge[cell];
+        double stock = carried[cell];
         const int32_t lakeIndex = lakeOf[cell];
         if (lakeIndex >= 0) {
-            Lake& lake = lakes[lakeIndex];
-            lake.received += water;
-            if (lake.floor.front() == cell) {
-                flow.lakeOutlet[cell] = 1;
-                water = balanceLake(planet, lake, own);
-            } else {
+            auto& lake = lakes[lakeIndex];
+            lake.inflow += water;
+            lake.retained += stock;
+            if (lake.floor.front() != cell) {
+                // Keep member runoff for the lake balance and settle its load
+                // at this receiving floor. Only the outlet sends overflow.
+                flow.downstream[cell] = -1;
                 continue;
             }
+            const auto release = advanceSphereLake(planet, lake, lakeWater, dtYears, marineTransferM3, settling);
+            // Only this outlet carries the solved outer-basin overflow. Loads
+            // intercepted on other floors stay there at this resolution.
+            water = release.overflow;
+            stock = release.drainage;
         }
-        if (below >= 0) flow.discharge[below] += water;
+        if (below >= 0) {
+            flow.discharge[below] += water;
+            carried[below] += stock;
+        } else if (storing && hasMarineStock && cell != dryOutlet && stock > 0.0) {
+            planet.marineCellM3[cell] += stock;
+            toMarine += stock;
+        }
         // Channel depth is a gameplay-scale rating curve. Standing water has its own level.
-        if (below >= 0 && lakeIndex < 0 && water > 5e9) {
+        if (!settling && below >= 0 && lakeIndex < 0 && water > 5e9) {
             const double stage = std::clamp(0.4 + 1.8 * exact::pow(water / 1e11, 0.35), 0.4, 8.0);
             planet.riverLevel[cell] = float(planet.elevation[cell] + stage);
         }
     }
-    for (size_t i = 0; i < n; ++i) planet.riverDischarge[i] = float(flow.discharge[i]);
+    if (storing) {
+        planet.freshwaterVolume = std::accumulate(planet.freshwaterCellM3.begin(), planet.freshwaterCellM3.end(), 0.0);
+        if (hasMarineStock && dtYears > 0.0)
+            exchangeLakeWater(planet, evaporation, toMarine + (planet.freshwaterVolume - priorFresh));
+    }
+    if (!settling)
+        for (size_t i = 0; i < n; ++i) planet.riverDischarge[i] = float(flow.discharge[i]);
     return flow;
 }
 
@@ -184,81 +277,114 @@ struct Load {
     double felsic{}, basalt{};
 };
 
+constexpr double ReferenceDischarge = 1.0e11; // m³/yr
+constexpr double ReferenceReach = 110000.0;   // m, effective L6 reach length and width
+constexpr double ErosionScale = 11000.0;      // m/Myr per unit slope at reference unit discharge
+
+SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, double reach,
+                          double discharge, double dtMyr, SphereRiverExchange* exchange) {
+    const double area = planet.grid->area[cell];
+    const double cover = sedimentVolume(planet, cell);
+    const double coverSolid = planet.sediment[cell] + planet.basaltSediment[cell];
+    const double coverExpansion = coverSolid > 0.0 ? cover / coverSolid : 1.0;
+    const Basement basement = planet.basement.empty() ? Basement::Oceanic : planet.basement[cell];
+    const double rockK = basement == Basement::Craton ? 0.84
+                       : basement == Basement::Orogen ? 0.90
+                       : basement == Basement::Arc ? 1.04
+                       : 1.0;
+    // SPACE (Shobe et al. 2017, Eqs. 7–8): cover shelters rock and supplies
+    // entrainable solids. Convert solid sediment removal to geometric bed lowering.
+    const double exposure = exact::exp(-cover / (area * FluvialCoverShieldingM));
+    const double rockWeight = rockK * exposure;
+    const double coverWeight = 1.22 * (1.0 - exposure) * coverExpansion;
+    const double weight = rockWeight + coverWeight;
+    // The unresolved fluvial bed occupies the effective L6 footprint. Freeze
+    // the receiver grade and these coefficients over this geological interval.
+    const double unitDischarge = discharge * reach / area;
+    const double power = ErosionScale * exact::pow(unitDischarge / (ReferenceDischarge / ReferenceReach), 0.45);
+    const double removed = area * drop * -exact::expm1(-weight * power * dtMyr / reach);
+    const auto stocks = [&] {
+        return std::array{planet.felsic[cell], planet.basalt[cell], planet.sediment[cell], planet.basaltSediment[cell]};
+    };
+    const auto prior = exchange ? stocks() : std::array<double, 4>{};
+    const auto coverCut = cutSphereCover(planet, cell, removed * (coverWeight / weight));
+    const auto rockCut = cutSphereBedrock(planet, cell, removed * (rockWeight / weight));
+    if (exchange) {
+        const auto after = stocks();
+        for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
+    }
+    return {coverCut.felsic + rockCut.felsic, coverCut.basalt + rockCut.basalt, rockCut.water,
+            coverCut.volume + rockCut.volume};
+}
+
 } // namespace
 
-void erodeSphereSurface(SpherePlanet& planet, double dtYears) {
-    const RiverNetwork flow = routeWater(planet);
-    if (dtYears <= 0.0 || flow.order.empty()) return;
+void settleSphereLakes(SpherePlanet& planet) {
+    if (planet.freshwaterVolume <= 0.0) return;
+    if (planet.marineCellM3.empty()) routeWater(planet, 0.0, true);
+    else settleSphereStandingWater(planet, false);
+}
+
+void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
+    if (dtYears > 0.0 && !exchange.empty() && exchange.size() != n)
+        throw std::invalid_argument("river exchanges must have one entry per cell");
+    const RiverNetwork flow = routeWater(planet, dtYears);
+    if (dtYears <= 0.0 || flow.order.empty()) return;
     std::vector<Load> load(n);
     if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
     const double dtMyr = dtYears / Myr;
+    double releasedWater = 0.0;
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
         const size_t i = size_t(*it);
         const int32_t below = flow.downstream[i];
-        const double area = grid.area[i];
-        Load carried = load[i];
-        double pass = 0.0;
-        if (below >= 0) {
+        auto* transfers = exchange.empty() ? nullptr : &exchange[i];
+        const Load incoming = load[i];
+        SurfaceCut entrained;
+        Load outgoing;
+        if (below >= 0 && flow.discharge[i] > 0.0) {
             const size_t j = size_t(below);
-            const bool submerged = planet.freshwaterLevel[i] > planet.elevation[i];
-            const double base = seaCell(planet, j) ? planet.seaLevel : marinePool(planet, j)
-                ? planet.marinePoolLevel[j] : std::max(double(planet.elevation[j]), double(planet.freshwaterLevel[j]));
+            const bool submerged = std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > planet.elevation[i];
+            const double base = std::max({double(planet.elevation[j]), planet.freshwaterLevel[j], marineLevelAt(planet, j)});
             const double drop = submerged ? 0.0 : std::max(0.0, double(planet.elevation[i]) - base);
-            const double dist = std::max(1e3, length(grid.centre[j] - grid.centre[i]) * PlanetRadius);
-            const double slope = drop / dist;
-            const double qNorm = exact::pow(flow.discharge[i] / 1e11, 0.45);
-            const double cover = sedimentVolume(planet, i);
-            const double hAvail = (planet.felsic[i] + planet.basalt[i] + cover) / area;
-            // Lithology-dependent stream-power erodibility (Whipple & Tucker 1999): unconsolidated sediment cover
-            // incises faster while hard crystalline craton/orogen bedrock resists incision.
-            const Basement bm = i < planet.basement.size() ? planet.basement[i] : Basement::Oceanic;
-            const double rockK = bm == Basement::Craton ? 0.84
-                               : bm == Basement::Orogen ? 0.90
-                               : bm == Basement::Arc ? 1.04
-                               : 1.0;
-            const double coverShare = std::clamp(cover / (area * 25.0), 0.0, 1.0);
-            const double erodibility = rockK * (1.0 - coverShare) + 1.22 * coverShare;
-            // Whipple & Tucker (docs/credits/landscape.md), with the game tuning documented in
-            // docs/simulation/sphere-surface.md. Every cut is limited by physical rock/cover volume.
-            const double depth = std::min({(11000.0 * erodibility * qNorm * slope + 0.0045 * drop) * dtMyr, drop * 0.35, hAvail * 0.14});
-            double take = depth * area;
-            if (cover > 0.0) {
-                const double fraction = std::min(1.0, take / cover);
-                const double felsic = planet.sediment[i] * fraction;
-                const double basalt = planet.basaltSediment[i] * fraction;
-                planet.sediment[i] -= felsic;
-                planet.basaltSediment[i] -= basalt;
-                carried.felsic += felsic;
-                carried.basalt += basalt;
-                take = std::max(0.0, take - cover);
+            if (drop > 0.0) {
+                const auto& neighbors = grid.neighbors[i];
+                const size_t side = size_t(std::find(neighbors.begin(), neighbors.end(), below) - neighbors.begin());
+                const double reach = grid.edges[grid.cellEdges[i][side]].distance;
+                entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], dtMyr, transfers);
+                releasedWater += entrained.water;
+                placeSphereSurfaceWater(planet, i, entrained.water);
+                planet.ledger.eroded += entrained.volume;
             }
-            const double felsic = std::min(planet.felsic[i], take);
-            const double basalt = std::min(planet.basalt[i], take - felsic);
-            planet.felsic[i] -= felsic;
-            planet.basalt[i] -= basalt;
-            carried.felsic += felsic;
-            carried.basalt += basalt;
-            planet.ledger.eroded += depth * area;
 
-            // With zero outflow a standing basin traps the load it receives. Otherwise the
-            // fraction that survives a reach follows its length, with the L6 tuning as reference.
-            pass = flow.lakeOutlet[i] && flow.discharge[i] <= 0.0 ? 0.0 : sedimentPassage(slope, dist);
-            load[j].felsic += carried.felsic * pass;
-            load[j].basalt += carried.basalt * pass;
+            const auto passage = sphereSedimentPassage(flow.discharge[i], grid.area[i]);
+            outgoing.felsic = passage.incoming * incoming.felsic + passage.local * entrained.felsic;
+            outgoing.basalt = passage.incoming * incoming.basalt + passage.local * entrained.basalt;
+            load[j].felsic += outgoing.felsic;
+            load[j].basalt += outgoing.basalt;
         }
-        const double laidFelsic = carried.felsic * (1.0 - pass);
-        const double laidBasalt = carried.basalt * (1.0 - pass);
-        planet.sediment[i] += laidFelsic;
-        planet.basaltSediment[i] += laidBasalt;
+        const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
+        const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
+        const double priorFelsic = planet.sediment[i], priorBasalt = planet.basaltSediment[i];
+        planet.sediment[i] = priorFelsic + laidFelsic;
+        planet.basaltSediment[i] = priorBasalt + laidBasalt;
+        if (transfers) {
+            transfers->depositedM3[0] += planet.sediment[i] - priorFelsic;
+            transfers->depositedM3[1] += planet.basaltSediment[i] - priorBasalt;
+        }
         planet.ledger.deposited += sedimentVolume(laidFelsic, laidBasalt);
     }
+    releaseBoundWater(planet, releasedWater, CrustWaterDestination::Surface);
 }
 
-double sedimentPassage(double slope, double distance) {
-    constexpr double ReferenceReach = 110000.0;
-    return exact::pow(std::clamp(slope * 450.0, 0.15, 0.92), distance / ReferenceReach);
+SphereSedimentPassage sphereSedimentPassage(double dischargeM3Yr, double bedAreaM2) {
+    if (dischargeM3Yr <= 0.0) return {};
+    // Integrate SPACE Eqs. 3 and 11 with constant discharge and uniform
+    // entrainment over the reach. Local load travels only its remaining length.
+    const double settling = FluvialSettlingMPerYear * (bedAreaM2 / dischargeM3Yr);
+    if (settling <= 0.0) return {1.0, 1.0};
+    return {exact::exp(-settling), -exact::expm1(-settling) / settling};
 }
 
 } // namespace derivean::sim

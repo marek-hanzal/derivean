@@ -1,7 +1,9 @@
 #pragma once
 
-#include <condition_variable>
+#include <array>
+#include <atomic>
 #include <climits>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -83,18 +85,43 @@ public:
     // a body must not wait at all. The caller's own wait for the parts breaks no order: it takes
     // every range nobody else has, so it only waits for ranges already running.
     static constexpr int Leaf = 1 << 20;   // a body that waits for nothing
-    void parallelFor(int count, const std::function<void(int begin, int end)>& body, int grain = 1, int priority = Leaf);
+
+    template<class Fn>
+    void parallelFor(int count, Fn&& body, int grain = 1, int priority = Leaf) {
+        auto invoker = +[](const void* ctx, int begin, int end) {
+            (*static_cast<const std::remove_reference_t<Fn>*>(ctx))(begin, end);
+        };
+        parallelForRaw(count, &body, invoker, grain, priority);
+    }
 
     // Wakes helpers that poll a completion flag owned by the caller.
     void notify();
 
 private:
+    static constexpr int MaxParallelSlots = 16;
+
     struct Entry {
         int priority;
         uint64_t order;
         std::function<void()> task;
     };
 
+    struct alignas(64) ParallelSlot {
+        std::atomic<uint32_t> state{0}; // 0 = free, 1 = active, 2 = claiming/draining
+        std::atomic<int> nextPart{0};
+        std::atomic<int> remainingParts{0};
+        std::atomic<int> activeWorkers{0};
+        int parts{0};
+        int count{0};
+        int priority{Leaf};
+        const void* body{nullptr};
+        void (*invoke)(const void*, int, int){nullptr};
+    };
+
+    void parallelForRaw(int count, const void* body, void (*invoke)(const void*, int, int), int grain, int priority);
+    bool tryWorkSlot(int ceiling);
+    void runSlotParts(ParallelSlot& slot, int slotIndex, bool applyClaim);
+    void wakeWorkers(int needed);
     bool runOne(std::unique_lock<std::mutex>& lock);
     void loop(unsigned workerIndex);
 
@@ -103,9 +130,17 @@ private:
     std::vector<std::thread> threads_;
     std::deque<Entry> queue_;
     std::mutex mutex_;
+    std::mutex stopMutex_;
     std::condition_variable wake_;
     uint64_t submitted_{};
-    bool stopping_{};
+
+    alignas(64) std::atomic<bool> stopping_{false};
+    alignas(64) std::atomic<bool> hasQueued_{false};
+    alignas(64) std::atomic<uint32_t> activeSlotsMask_{0};
+    alignas(64) std::atomic<uint32_t> parkEpoch_{0};
+    alignas(64) std::atomic<int> sleepingWorkers_{0};
+    alignas(64) std::atomic<int> helpWaiters_{0};
+    std::array<ParallelSlot, MaxParallelSlots> slots_{};
 };
 
 } // namespace derivean::sim

@@ -1,6 +1,6 @@
 // Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`),
 // analytic Nyquist mip-filtering (`filterMeters = edge`), per-cube thermal & water bathymetry
-// encoding, and curvature-safe merged water sheets (416 lines).
+// encoding, and curvature-safe merged water sheets (428 lines).
 #include "horizon/type/CubeChunk.hpp"
 
 #include <algorithm>
@@ -23,6 +23,7 @@ constexpr float HeldSlope = 1.0f;
 struct CubeColumnSample {
     sim::SphereTerrainColumn col;
     sim::Vec3 dir;
+    Material topMaterial{};
     int top{};
     bool wet{};
     uint8_t thermal{};
@@ -79,33 +80,43 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             if (cell.col.oceanConnected && key.level <= 4) {
                 cell.top = cell.wet ? std::min(cell.top, seaAbove - 1) : std::max(cell.top, seaAbove);
             }
-            if (sim::voxelIsMolten(cell.col.surface)) {
+            cell.topMaterial = cell.col.surface;
+            if (cell.col.geologicalLavaM > 0.0 && sim::voxelIsMolten(cell.topMaterial)
+                && cell.col.volcanicDeposit.lavaM + cell.col.volcanicDeposit.pyroclastM <= 0.0) {
+                // Use the middle of the occupied interval of the quantized top cube.
+                // A coastal height adjustment can move that interval above the true bed.
+                const double low = (double(cell.top) - 1.0) * yEdge;
+                const double high = std::min(double(cell.top) * yEdge, cell.col.ground);
+                const double altitude = low < high ? 0.5 * (low + high) : cell.col.ground - 0.5 * yEdge;
+                cell.topMaterial = sim::sphereSolidAt(planet, cell.col, cell.dir, altitude);
+            }
+            if (sim::voxelIsMolten(cell.topMaterial)) {
                 const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
                 cell.thermal = encodeThermal(convectiveLavaKelvin(
-                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.col.surface), edge, 1, cell.col.primordialExposure));
+                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.topMaterial), edge, 1, cell.col.primordialExposure));
             } else if (cell.col.primordialMeltFraction > 0.35) {
                 const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
                 cell.thermal = encodeThermal(thinCrustOverLavaKelvin(
-                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.col.surface), edge, 1, cell.col.primordialExposure));
+                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.topMaterial), edge, 1, cell.col.primordialExposure));
             } else if (cell.col.impactHeatK > 300.0) {
                 cell.thermal = encodeThermal(cell.col.temperatureK + cell.col.impactHeatK);
             }
         }
     }
 
-    // Warm solid crust columns bordering molten magma so Hadean crust margins transition smoothly.
+    // Warm the solid Hadean crust bordering exposed primordial magma.
+    const auto primordialLava = [](const CubeColumnSample& neighbor) {
+        return neighbor.col.primordialMeltFraction > 0.35 && sim::voxelIsMolten(neighbor.topMaterial);
+    };
     for (int j = 0; j < CubeSide; ++j) {
         for (int i = 0; i < CubeSide; ++i) {
             CubeColumnSample& cell = at(i, j);
             if (cell.thermal != 0 || cell.wet) continue;
-            const bool touchesMolten = sim::voxelIsMolten(at(i - 1, j).col.surface)
-                                    || sim::voxelIsMolten(at(i + 1, j).col.surface)
-                                    || sim::voxelIsMolten(at(i, j - 1).col.surface)
-                                    || sim::voxelIsMolten(at(i, j + 1).col.surface);
-            if (touchesMolten) {
+            if (primordialLava(at(i - 1, j)) || primordialLava(at(i + 1, j))
+                || primordialLava(at(i, j - 1)) || primordialLava(at(i, j + 1))) {
                 const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
                 cell.thermal = encodeThermal(thinCrustOverLavaKelvin(
-                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.col.surface), edge, 1,
+                    ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.topMaterial), edge, 1,
                     std::max(cell.col.primordialExposure, 0.38)));
             }
         }
@@ -135,13 +146,13 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             if (visited[size_t(j) * CubeSide + size_t(i)]) continue;
             const CubeColumnSample& cell = at(i, j);
             const int h = cell.top;
-            const Material mat = cell.col.surface;
+            const Material mat = cell.topMaterial;
             const uint8_t therm = cell.thermal;
             const uint8_t occ = topOcc[size_t(j) * CubeSide + size_t(i)];
             const auto same = [&](int ci, int cj) {
                 if (visited[size_t(cj) * CubeSide + size_t(ci)]) return false;
                 const CubeColumnSample& other = at(ci, cj);
-                return other.top == h && other.col.surface == mat && other.thermal == therm
+                return other.top == h && other.topMaterial == mat && other.thermal == therm
                     && topOcc[size_t(cj) * CubeSide + size_t(ci)] == occ;
             };
             int sizeU = 1;
@@ -179,7 +190,8 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             const bool covered = slope <= HeldSlope && cell.col.cover > 0.25 && !sim::voxelIsMolten(cell.col.surface);
 
             const auto matAt = [&](int y) {
-                if (covered || y == cell.top - 1) return cell.col.surface;
+                if (y == cell.top - 1) return cell.topMaterial;
+                if (covered) return cell.col.surface;
                 const double alt = std::min(cell.col.ground - 0.05, (double(y) + 0.5) * yEdge);
                 const Material m = sim::sphereSolidAt(planet, cell.col, cell.dir, alt);
                 return m == Material::Air ? Material::Limestone : m;

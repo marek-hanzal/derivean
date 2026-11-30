@@ -1,26 +1,29 @@
+// Mantle heat exchange, anomaly transport and spectral velocity share one
+// step and one field on the mantle grid (317 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "planet/constant/Scale.hpp"
-#include "planet/fn/Heat.hpp"
+#include "sphere/constant/Mantle.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 
 namespace derivean::sim {
 namespace {
 
-constexpr double EarthOmegaNow = 2.0 * std::numbers::pi / 86400.0;   // rad/s
 constexpr double MaxMantleAnomaly = 320.0;                           // K
-constexpr double MaxMantleSpeed = 0.032;                             // m/yr (exact Earth ~3.2 cm/yr continental drift!)
 
-double sampleScalar(const SpectralBasis& b, const std::vector<double>& field, double lat, double lon) {
+MantleInterpolation mantleInterpolation(const SpectralBasis& b, double lat, double lon) {
     const int nLat = b.nLat, nLon = b.nLon;
     double l = std::fmod(lon, 2.0 * std::numbers::pi);
     if (l < 0) l += 2.0 * std::numbers::pi;
@@ -35,16 +38,11 @@ double sampleScalar(const SpectralBasis& b, const std::vector<double>& field, do
     const double dLat = b.lat[size_t(j0)] - b.lat[size_t(j1)];
     const double wj = dLat > 1e-12 ? std::clamp((b.lat[size_t(j0)] - lat) / dLat, 0.0, 1.0) : 0.0;
 
-    const double v00 = field[size_t(j0) * size_t(nLon) + size_t(i0)];
-    const double v10 = field[size_t(j0) * size_t(nLon) + size_t(i1)];
-    const double v01 = field[size_t(j1) * size_t(nLon) + size_t(i0)];
-    const double v11 = field[size_t(j1) * size_t(nLon) + size_t(i1)];
-    return (v00 * (1.0 - wi) + v10 * wi) * (1.0 - wj) + (v01 * (1.0 - wi) + v11 * wi) * wj;
+    return {{j0 * nLon + i0, j0 * nLon + i1, j1 * nLon + i0, j1 * nLon + i1}, wi, wj};
 }
 
-void departureOnSphere(double lat, double lon, double uEast, double vNorth, double dtYears, double& dLat, double& dLon) {
-    const double sinL = exact::sin(lat), cosL = exact::cos(lat);
-    const double sinP = exact::sin(lon), cosP = exact::cos(lon);
+void departureOnSphereTrig(double sinL, double cosL, double sinP, double cosP,
+                           double uEast, double vNorth, double dtYears, double& dLat, double& dLon) {
     const Vec3 pos{cosL * cosP, cosL * sinP, sinL};
     const Vec3 east{-sinP, cosP, 0.0};
     const Vec3 north{-sinL * cosP, -sinL * sinP, cosL};
@@ -53,27 +51,43 @@ void departureOnSphere(double lat, double lon, double uEast, double vNorth, doub
     dLon = exact::atan2(dep.y, dep.x);
 }
 
-void refreshMantleVelocity(SphereMantle& m) {
-    const SpectralBasis& b = m.basis;
-    const size_t total = size_t(b.nLat) * size_t(b.nLon);
+void scaleMantleVelocity(SphereMantle& m, double factor) {
+    for (size_t i = 0; i < m.divergence.size(); ++i) {
+        m.velEast[i] *= factor;
+        m.velNorth[i] *= factor;
+        m.divergence[i] *= factor;
+    }
+    m.peakSpeed *= factor;
+}
 
-    // 1. Poloidal velocity from Rayleigh-Bénard buoyancy: ∇²Φ = +α(Q) · θ (peaks at spherical degrees l = 2..6).
+void refreshMantleVelocity(SphereMantle& m, double speed) {
+    const SpectralBasis& b = m.basis;
+    if (speed == 0.0) {
+        const size_t total = size_t(b.nLat) * size_t(b.nLon);
+        m.velEast.assign(total, 0.0);
+        m.velNorth.assign(total, 0.0);
+        m.divergence.assign(total, 0.0);
+        m.rmsSpeed = m.peakSpeed = 0.0;
+        return;
+    }
+    // Poloidal convection raises warm anomalies and draws down cold ones.
+    // The modal response gives the shape and the thermal column gives its RMS.
     std::vector<double> tRe, tIm;
     toSpectral(b, m.temp, tRe, tIm);
-    tRe[0] = tIm[0] = 0.0;
-
-    // Convective coupling scales with internal heat Q(t): Earth-like ~2-5 cm/yr plate speeds.
-    const double alpha = 2.4e-10 * (0.45 + 0.55 * m.radiogenicHeat);   // (1/yr)/K
     std::vector<double> phiRe(static_cast<size_t>(b.modes), 0.0), phiIm(static_cast<size_t>(b.modes), 0.0);
     std::vector<double> divRe(static_cast<size_t>(b.modes), 0.0), divIm(static_cast<size_t>(b.modes), 0.0);
+    std::vector<double> gainByL(static_cast<size_t>(b.truncation) + 1, 0.0);
+    for (int l = 1; l <= b.truncation; ++l) {
+        const double x = (double(l) - 3.9) / 2.5;
+        const double band = exact::exp(-(x * x));
+        const double l1Damp = l == 1 ? 0.45 : 1.0;
+        gainByL[size_t(l)] = l1Damp * (0.14 + 1.10 * band);
+    }
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = mOrd; l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             if (l == 0) continue;
-            // Real Earth 2,900 km mantle shell excites spherical degrees l = 2..6 (6-10 tectonic plates & 4-6 continents!).
-            const double band = exact::exp(-exact::pow((double(l) - 3.9) / 2.5, 2.0));
-            const double l1Damp = l == 1 ? 0.45 : 1.0;
-            const double gain = alpha * l1Damp * (0.14 + 1.10 * band);
+            const double gain = gainByL[size_t(l)];
             divRe[size_t(k)] = tRe[size_t(k)] * gain;
             divIm[size_t(k)] = tIm[size_t(k)] * gain;
             phiRe[size_t(k)] = divRe[size_t(k)] * b.lapInv[size_t(k)];
@@ -81,66 +95,102 @@ void refreshMantleVelocity(SphereMantle& m) {
         }
     }
     toGrid(b, divRe, divIm, m.divergence);
+    gradFromScalar(b, phiRe, phiIm, m.velEast, m.velNorth);
 
-    std::vector<double> uPol, vPol, uTor, vTor;
-    gradFromScalar(b, phiRe, phiIm, uPol, vPol);
-
-    // 2. Toroidal velocity from Coriolis + viscosity-gradient vorticity: ∇²Ψ = ζ_m.
-    std::vector<double> psiRe(static_cast<size_t>(b.modes), 0.0), psiIm(static_cast<size_t>(b.modes), 0.0);
-    for (int k = 1; k < b.modes; ++k) {
-        psiRe[size_t(k)] = m.vortRe[size_t(k)] * b.lapInv[size_t(k)];
-        psiIm[size_t(k)] = m.vortIm[size_t(k)] * b.lapInv[size_t(k)];
-    }
-    windFromStream(b, psiRe, psiIm, uTor, vTor);
-
-    m.velEast.resize(total);
-    m.velNorth.resize(total);
-    for (size_t i = 0; i < total; ++i) {
-        double u = uPol[i] + uTor[i];
-        double v = vPol[i] + vTor[i];
-        const double sp = exact::hypot(u, v);
-        if (sp > MaxMantleSpeed) {
-            const double s = MaxMantleSpeed / sp;
-            u *= s, v *= s;
+    double energy = 0.0, peakSquared = 0.0, area = 0.0;
+    for (int row = 0; row < b.nLat; ++row) {
+        const double weight = b.weight[row];
+        double rowEnergy = 0.0;
+        for (int i = row * b.nLon; i < (row + 1) * b.nLon; ++i) {
+            const double east = m.velEast[i], north = m.velNorth[i];
+            const double squared = east * east + north * north;
+            rowEnergy += squared;
+            peakSquared = std::max(peakSquared, squared);
         }
-        m.velEast[i] = u;
-        m.velNorth[i] = v;
+        energy += weight * rowEnergy;
+        area += weight * b.nLon;
     }
+    const double rawRms = std::sqrt(energy / area);
+    m.peakSpeed = std::sqrt(peakSquared);
+    scaleMantleVelocity(m, rawRms > 0.0 ? speed / rawRms : 0.0);
+    m.rmsSpeed = rawRms > 0.0 ? speed : 0.0;
 }
 
-void updateDeepTimeState(SphereMantle& m, double timeYears, bool hasOcean) {
+void updateDeepTimeState(SphereMantle& m, double timeYears) {
     const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(timeYears).siderealDay));
     m.dayHours = secondsPerDay / 3600.0;
     m.omega = 2.0 * std::numbers::pi / secondsPerDay;
     m.radiogenicHeat = radiogenicHeatAt(timeYears);
-    // Liquid water hydrates faults and lowers lithospheric yield stress (enabling mobile-lid plates).
-    m.yieldStress = hasOcean ? 0.55 : 1.35;
+}
+
+void exchangeLidHeat(const SpectralBasis& basis, std::span<double> anomaly, MantleLidCooling cooling, double dtYears) {
+    if (cooling.conductance.empty()) return;
+    if (cooling.conductance.size() != anomaly.size()) throw std::invalid_argument("lid cooling must cover the mantle grid");
+
+    constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleAnomalyLayerM; // J/(m² K)
+    const double scale = dtYears * JulianYear * cooling.contrastKelvin / heatCapacity;
+    // Isolate the contrast caused by parallel lid paths at the committed
+    // bulk thermal state. The bulk solver owns the shared conductive loss.
+    // Reference subtraction keeps the uniform-conductance case exactly zero.
+    const double reference = cooling.conductance[0];
+    double weightedContrast = 0.0, area = 0.0;
+    for (size_t i = 0; i < anomaly.size(); ++i) {
+        const double weight = basis.weight[i / basis.nLon];
+        weightedContrast += weight * (cooling.conductance[i] - reference);
+        area += weight;
+    }
+    const double mean = weightedContrast / area;
+    for (size_t i = 0; i < anomaly.size(); ++i)
+        anomaly[i] += scale * (mean - (cooling.conductance[i] - reference));
+}
+
+void limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly) {
+    bool clipped = false;
+    for (double& value : anomaly) {
+        const double limited = std::clamp(value, -MaxMantleAnomaly, MaxMantleAnomaly);
+        clipped |= value != limited;
+        value = limited;
+    }
+    if (!clipped) return;
+
+    // Clipping the reconstructed spectrum can put its mean mode back.
+    // Recenter and keep the recentered range within the anomaly limit.
+    double integral = 0.0, area = 0.0;
+    for (size_t i = 0; i < anomaly.size(); ++i) {
+        const double weight = basis.weight[i / basis.nLon];
+        integral += weight * anomaly[i];
+        area += weight;
+    }
+    const double mean = integral / area;
+    const double scale = MaxMantleAnomaly / (MaxMantleAnomaly + std::abs(mean));
+    for (double& value : anomaly) value = scale * (value - mean);
 }
 
 } // namespace
 
 double radiogenicHeatAt(double timeYears) {
-    // Radiogenic + primordial internal heat declines from ~4x present in early Hadean to ~1x at 4.6 Ga.
-    return 0.72 + 3.28 * exact::exp(-std::max(0.0, timeYears) / 1.85e9);
+    // Bulk Silicate Earth 4-isotope decay (238U, 235U, 232Th, 40K) normalized to 4.6 Gyr
+    // (Turcotte & Schubert 2014, Table 4.2, credits/planet.md).
+    const double beforeGyr = (4.6e9 - std::max(0.0, timeYears)) * 1.0e-9;
+    return 0.382 * exact::exp2(beforeGyr / 4.468)
+         + 0.017 * exact::exp2(beforeGyr / 0.7038)
+         + 0.405 * exact::exp2(beforeGyr / 14.05)
+         + 0.196 * exact::exp2(beforeGyr / 1.248);
 }
 
-SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
+SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     SphereMantle m;
     m.basis = makeSpectralBasis(truncation);
     const SpectralBasis& b = m.basis;
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
     m.temp.assign(total, 0.0);
-    m.vorticity.assign(total, 0.0);
-    m.vortRe.assign(static_cast<size_t>(b.modes), 0.0);
-    m.vortIm.assign(static_cast<size_t>(b.modes), 0.0);
-    updateDeepTimeState(m, timeYears, timeYears >= RainStart);
+    updateDeepTimeState(m, 0.0);
 
     // Seed ONLY smooth primordial spherical-harmonic thermal & spin perturbations from `seed` (zero Voronoi!).
     // Poloidal-dominated l = 1..7 mantle cells matching Earth's 2,900 km mantle shell aspect ratio.
     constexpr double AmpByL[8] = {0.0, 42.0, 92.0, 130.0, 125.0, 95.0, 62.0, 36.0};
     std::vector<double> tRe(static_cast<size_t>(b.modes), 0.0), tIm(static_cast<size_t>(b.modes), 0.0);
     const uint64_t tSeed = stream(seed, 0x4d414e54);   // "MANT"
-    const uint64_t vSeed = stream(seed, 0x564f5254);   // "VORT"
     for (int mOrd = 0; mOrd <= std::min(7, b.truncation); ++mOrd) {
         for (int l = std::max(1, mOrd); l <= std::min(7, b.truncation); ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
@@ -148,105 +198,120 @@ SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation) {
             const double amp = AmpByL[l] * (mOrd == 0 ? 0.65 : 1.0);
             tRe[size_t(k)] = ranged(hash(tSeed, l, mOrd, 1), -amp, amp);
             if (mOrd > 0) tIm[size_t(k)] = ranged(hash(tSeed, l, mOrd, 2), -amp, amp);
-            const double vAmp = 1.1e-8 / exact::pow(double(l), 1.25);
-            m.vortRe[size_t(k)] = ranged(hash(vSeed, l, mOrd, 1), -vAmp, vAmp);
-            if (mOrd > 0) m.vortIm[size_t(k)] = ranged(hash(vSeed, l, mOrd, 2), -vAmp, vAmp);
         }
     }
     toGrid(b, tRe, tIm, m.temp);
-    toGrid(b, m.vortRe, m.vortIm, m.vorticity);
-    refreshMantleVelocity(m);
+    limitMantleAnomalies(b, m.temp);
+    refreshMantleVelocity(m, 0.0);
     return m;
 }
 
-void stepSphereMantle(SphereMantle& m,
-                      const std::vector<double>& blanketing,
-                      const std::vector<double>& slabCooling,
-                      const std::vector<double>& torque,
-                      double timeYears,
-                      double dtYears,
-                      bool hasOcean) {
+void setMantleConvectionSpeed(SphereMantle& m, double speedMPerYear) {
+    if (m.rmsSpeed == speedMPerYear) return;
+    if (m.rmsSpeed == 0.0) {
+        refreshMantleVelocity(m, speedMPerYear);
+        return;
+    }
+    scaleMantleVelocity(m, speedMPerYear / m.rmsSpeed);
+    m.rmsSpeed = speedMPerYear;
+}
+
+void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vector<double>& slabCooling,
+                      double timeYears, double dtYears) {
     if (dtYears <= 0.0) return;
-    updateDeepTimeState(m, timeYears, hasOcean);
+    updateDeepTimeState(m, timeYears);
     const SpectralBasis& b = m.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
 
-    // Rotation factor Ω(t) / Ω_now: ~3-4x stronger Coriolis vortices during fast-spinning Hadean!
-    const double rotRatio = m.omega / EarthOmegaNow;
-    const double growthRate = (0.38 + 0.55 * m.radiogenicHeat) / (190.0 * Myr);   // Rayleigh-Bénard instability
-    const double dampRate = 1.0 / (250.0 * Myr);
-    const double vortDrag = 1.0 / (55.0 * Myr);
-    // Solid silicate mantle has Rossby ~ 1e-20: toroidal motion comes from lateral viscosity torque, not zonal Rossby jets!
-    const double coriolisCoupling = 0.015 * rotRatio;
+    // Accumulate growth, decay and spectral mixing in mantle overturns.
+    // Keep the reduced anomaly coefficients at the reference overturn rate.
+    constexpr double referenceOverturnMyr = MantleShellDepthM / (ReferenceMantleSpeedMPerYear * Myr);
+    const double overturns = dtYears * m.rmsSpeed / MantleShellDepthM;
+    const double elapsedAtReferenceMyr = overturns * referenceOverturnMyr;
+    const double growth = (0.28 + 0.35 * std::min(3.0, m.radiogenicHeat)) * (elapsedAtReferenceMyr / 220.0);
+    const double damping = elapsedAtReferenceMyr / 210.0;
+    const double slabCoolingK = dtYears * (440.0 / (85.0 * Myr));
 
-    std::vector<double> nextTemp(total), nextVort(total);
+    std::vector<double> nextTemp(total);
     for (int j = 0; j < nLat; ++j) {
-        const double lat = b.lat[size_t(j)], sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
+        const double lat = b.lat[size_t(j)];
+        const double sinL = exact::sin(lat), cosL = exact::cos(lat);
         for (int i = 0; i < nLon; ++i) {
             const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
-            const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
-            double dLat = lat, dLon = lon;
-            // Advect thermal anomalies at 0.55x surface speed so plumes overturn & reorganize rather than streaking!
-            departureOnSphere(lat, lon, m.velEast[idx] * 0.55, m.velNorth[idx] * 0.55, dtYears, dLat, dLon);
-
-            // Advected thermal anomaly + Rayleigh-Bénard self-amplification + strong Wilson-cycle overturn.
-            double theta = sampleScalar(b, m.temp, dLat, dLon);
-            const double blanket = idx < blanketing.size() ? blanketing[idx] : 0.0;
+            double theta = m.temp[idx];
+            if (overturns > 0.0) {
+                double dLat = lat, dLon = 0.0;
+                // Advect thermal anomalies at half the surface return speed so
+                // pure-gradient poloidal flow does not artificially pinch cold
+                // downwellings into razor-thin filaments before lids localize.
+                departureOnSphereTrig(sinL, cosL, b.sinLon[size_t(i)], b.cosLon[size_t(i)],
+                                      0.5 * m.velEast[idx], 0.5 * m.velNorth[idx], dtYears, dLat, dLon);
+                theta = interpolateMantle(mantleInterpolation(b, dLat, dLon), m.temp);
+                theta += theta * (growth * (1.0 - theta * theta / (180.0 * 180.0)) - damping);
+            }
             const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
-            const double rbDrive = growthRate * theta * (1.0 - (theta * theta) / (210.0 * 210.0));
-            // Strong blanketing & cold slab sinking cause mantle convection cells to reorganize every ~350 Myr!
-            const double blanketHeat = (blanket * 340.0 - 55.0 * (1.0 - blanket)) * (0.4 + 0.6 * m.radiogenicHeat) / (105.0 * Myr);
-            const double coldSink = slab * 440.0 / (85.0 * Myr);
-            theta += dtYears * (rbDrive + blanketHeat - coldSink - dampRate * theta);
-            nextTemp[idx] = std::clamp(theta, -MaxMantleAnomaly, MaxMantleAnomaly);
-
-            // Toroidal vorticity driven primarily by lateral viscosity-gradient torque (isotropic in 3D, no equatorial stretching!).
-            double zeta = sampleScalar(b, m.vorticity, dLat, dLon);
-            const double coriolis = -coriolisCoupling * sinL * m.divergence[idx] / (45.0 * Myr);
-            const double viscTorque = idx < torque.size() ? torque[idx] : 0.0;
-            zeta += dtYears * (coriolis + viscTorque - vortDrag * zeta);
-            nextVort[idx] = std::clamp(zeta, -2.5e-7, 2.5e-7);
+            nextTemp[idx] = std::clamp(theta - slab * slabCoolingK, -MaxMantleAnomaly, MaxMantleAnomaly);
         }
     }
+    exchangeLidHeat(b, nextTemp, cooling, dtYears);
+    // Publish the boundary clock even when no coherent motion or local
+    // heat source changes the seeded thermal anomalies.
+    updateDeepTimeState(m, timeYears + dtYears);
+    if (overturns == 0.0 && nextTemp == m.temp) return;
 
     // Spectral hyperdiffusion removes grid-scale noise while preserving long-wavelength l=2..8 convection cells.
     std::vector<double> tRe, tIm;
     toSpectral(b, nextTemp, tRe, tIm);
-    toSpectral(b, nextVort, m.vortRe, m.vortIm);
     tRe[0] = tIm[0] = 0.0;
-    m.vortRe[0] = m.vortIm[0] = 0.0;
-    const double diffScale = 1.2e-10 * dtYears / Myr;
-    for (int k = 1; k < b.modes; ++k) {
-        // lapSq is (l(l+1)/R²)²; rescale to dimensionless (l(l+1))² keeping l=2..9 active and asymmetric.
-        const double l2 = -1.0 / (b.lapInv[size_t(k)] / (PlanetRadius * PlanetRadius));
-        const double dampT = exact::exp(-diffScale * l2 * l2 * 4.5e2);
-        const double dampV = exact::exp(-diffScale * l2 * l2 * 6.0e2);
-        tRe[size_t(k)] *= dampT;
-        tIm[size_t(k)] *= dampT;
-        m.vortRe[size_t(k)] *= dampV;
-        m.vortIm[size_t(k)] *= dampV;
+    const double diffScale = 1.2e-10 * elapsedAtReferenceMyr;
+    std::vector<double> dampByL(static_cast<size_t>(b.truncation) + 1, 1.0);
+    for (int l = 1; l <= b.truncation; ++l) {
+        const double l2 = double(l) * double(l + 1);
+        dampByL[size_t(l)] = exact::exp(-diffScale * l2 * l2 * 4.5e2);
+    }
+    for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
+        for (int l = mOrd; l <= b.truncation; ++l) {
+            if (l == 0) continue;
+            const int k = spectralMode(b.truncation, l, mOrd);
+            const double dampT = dampByL[size_t(l)];
+            tRe[size_t(k)] *= dampT;
+            tIm[size_t(k)] *= dampT;
+        }
     }
     toGrid(b, tRe, tIm, m.temp);
-    toGrid(b, m.vortRe, m.vortIm, m.vorticity);
-    // Derived divergence and winds describe the end of the step, like the evolved temperatures.
-    updateDeepTimeState(m, timeYears + dtYears, hasOcean);
-    refreshMantleVelocity(m);
+    limitMantleAnomalies(b, m.temp);
+    refreshMantleVelocity(m, m.rmsSpeed);
 }
 
-MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir) {
+MantleInterpolation mantleInterpolation(const SpectralBasis& b, Vec3 unitDir) {
     const Vec3 u = normalized(unitDir);
     const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
     const double lon = exact::atan2(u.y, u.x);
-    const SurfaceFrame f = geographicFrame(u);
-    const double ue = sampleScalar(m.basis, m.velEast, lat, lon);
-    const double vn = sampleScalar(m.basis, m.velNorth, lat, lon);
+    return mantleInterpolation(b, lat, lon);
+}
+
+double interpolateMantle(const MantleInterpolation& sample, std::span<const double> field) {
+    const auto [a, b, c, d] = sample.nodes;
+    const double x = sample.longitude, y = sample.latitude;
+    const double north = field[a] * (1.0 - x) + field[b] * x;
+    const double south = field[c] * (1.0 - x) + field[d] * x;
+    return north * (1.0 - y) + south * y;
+}
+
+MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir, const MantleInterpolation& sample) {
+    const SurfaceFrame f = geographicFrame(unitDir);
+    const double ue = interpolateMantle(sample, m.velEast);
+    const double vn = interpolateMantle(sample, m.velNorth);
     return {
-        sampleScalar(m.basis, m.temp, lat, lon),
+        interpolateMantle(sample, m.temp),
         f.first * ue + f.second * vn,
-        sampleScalar(m.basis, m.divergence, lat, lon),
-        sampleScalar(m.basis, m.vorticity, lat, lon),
+        interpolateMantle(sample, m.divergence),
     };
+}
+
+MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir) {
+    return sampleMantleAt(m, unitDir, mantleInterpolation(m.basis, unitDir));
 }
 
 } // namespace derivean::sim

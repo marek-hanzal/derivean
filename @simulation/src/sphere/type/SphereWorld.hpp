@@ -95,15 +95,17 @@ struct GlobeMeshData {
     std::vector<float> positions;    // 3 * N floats, ECEF unit positions on S²
     std::vector<float> normals;      // 3 * N floats, smooth area-weighted surface normals (eliminates flat facets)
     std::vector<float> elevations;   // N floats, m above PlanetRadius
-    std::vector<float> ocean;        // N floats, 1.0 = connected ocean water, 0.0 = dry land or dry sub-0 basin
+    std::vector<float> waterLevel;   // N floats, standing water head in m above PlanetRadius, or DryWaterLevel
     std::vector<float> crust;        // N floats, continental felsic thickness (m) for submerged shelf/craton overlay
-    std::vector<float> tectonics;    // 2 * N floats: [plateDist >= 0, plateKind in -1 convergent .. 0 transform .. +1 divergent]
+    std::vector<float> meltShare;    // 0..1 exposed melt coverage at globe resolution
+    std::vector<float> tectonics;    // 3 * N floats: compression, extension, dominant shear (% / Myr)
     std::vector<float> diagnostics;  // 4 * N floats: [slope m/m, TPI relief metres (<0 canyon/hole, >0 ridge), temp C, precip m/yr]
     std::vector<float> oceanFlow;    // 4 * N floats: [currentEast m/s, currentNorth m/s, seaIce 0..1, upwelling m/day]
-    std::vector<float> colors;       // 3 * N linear RGB floats
+    std::vector<float> colors;       // 3 * N sRGB floats from the sampled material
     std::vector<uint32_t> indices;   // 3 * T triangle indices
     double radius{PlanetRadius};
     double seaLevel{};
+    double surfaceKelvin{};
 };
 
 } // namespace derivean::sim

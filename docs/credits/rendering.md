@@ -60,6 +60,12 @@ Pope, R. M., Fry, E. S. (1997). Absorption spectrum (380–700 nm) of pure water
 - **Model:** red/green/blue water extinction coefficients (`0.42`, `0.068`, `0.019 m⁻¹`) for underwater depth-color absorption and clarity.
 - **Used in:** `@simulation/src/water/fn/Waves.cpp:85` (`waterOptics`).
 
+### Johnson et al. 2006: substrate visibility through grain cover
+
+Johnson, J. R., Sohl-Dickstein, J., Grundy, W. M., Arvidson, R. E., Bell, J. F. III, Christensen, P., Graff, T., Guinness, E. A., Kinch, K., Morris, R., and Shepard, M. K. (2006). Radiative transfer modeling of dust-coated Pancam calibration target materials: Laboratory visible/near-infrared spectrogoniometry. *Journal of Geophysical Research: Planets* 111, E12S07. [DOI](https://doi.org/10.1029/2005JE002658).
+
+The optical thickness from grain cross section and filling fraction informs the vertical exposed-area estimate in `@simulation/src/sphere/fn/GlobeMesh.cpp`. The globe mixes the sampled substrate and the cover colours by that area fraction, using an opaque-grain approximation with the material's median diameter.
+
 ### Quilez: analytic gradient noise and derivative-weighted mountain erosion
 Quilez, I. *Value/Gradient Noise Derivatives* and *Elevated / Rainforest* procedural terrain notes (iquilezles.org/articles/morenoise/).
 - **Model:** single-pass analytic 3D noise derivatives combined with accumulated-slope damping `1 / (1 + k · |∇h|)` so alpine ridges stay sharp while lower flanks smooth into aprons.

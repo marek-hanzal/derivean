@@ -18,10 +18,12 @@ struct SphereTerrainColumn {
     double digFloor{};
     Material surface{Material::Bedrock};
     Basement basement{Basement::Oceanic};
-    double orogenWeight{};
-    double arcWeight{};
-    double cratonWeight{};
-    double strataWarp{};
+    double felsicM{};  // solid felsic rock over mafic basement
+    double basaltM{};
+    double felsicIntrusionM{}; // molten intrusive felsic rock beneath the solid crust
+    double maficIntrusionM{};
+    double residueM{}; // compacted eclogite at the base of the crust
+    double geologicalLavaM{}; // retained extrusive melt at the top of the column
     double slope{};    // dimensionless tangent slope |∇h| in m/m (= tan(angle))
     double valley{};   // 0..1 fluvial valley floor index
     double ridge{};    // 0..1 sharp crest / alpine arête index
@@ -31,8 +33,6 @@ struct SphereTerrainColumn {
     double freshwaterLevel{-1e5}; // inland standing or channel surface elevation (m)
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
     bool marinePool{};           // inland water retained from a marine spill
-    double volcanicRise{};       // m of edifice above the surrounding geological strata
-    bool volcanicSilicic{};
     VolcanicDepositSample volcanicDeposit;
     Material preVolcanicSurface{Material::Air};
     double preVolcanicCoverM{};
@@ -48,6 +48,8 @@ Material volcanicContactMaterial(Material material, double altitude, const Spher
 
 // Height of the liquid boundary below the air, or DryWaterLevel for a dry column.
 double sphereWaterSurface(const SphereTerrainColumn& column);
+// The local saline surface, including retained seawater at its own head.
+double sphereMarineSurface(const SphereTerrainColumn& column);
 
 // Unified snow cover fraction [0..1] shared identically by SphereQuery (3D terrain cover & Snow/Ice),
 // GlobeMesh (3D globe map), and SphereClouds (snowline parity).
@@ -55,6 +57,9 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
 
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
 SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
+
+// Starts the same atmosphere and gameplay over pre-evolved geology.
+SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, Workers* workers = nullptr);
 
 // Fixed quarter-hour weather advection/convection substep interval.
 inline constexpr double WeatherStepSeconds = 15.0 * 60.0;

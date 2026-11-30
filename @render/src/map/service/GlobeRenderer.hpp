@@ -43,7 +43,7 @@ public:
     void bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world);
 
     // Uploads a pre-built `GlobeMeshData` (baked off-thread during world load) with zero main-thread CPU cost.
-    void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh, bool isHadean);
+    void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh);
 
     // Uploads live 2-half stacked GlobalWeatherMap atlas in-place into `copy` (reusing GPU texture & staging buffer).
     void syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& weather);
@@ -71,7 +71,8 @@ private:
     uint32_t weatherAtlasW_{};
     uint32_t weatherAtlasH_{};
     bool hasWeather_{};
-    bool isHadean_{};
+    float weatherTemperatureScale_{1.0f};
+    float thermalGlow_{};
     float planetRadius_{6371000.0f};
     float seaLevel_{0.0f};
 };

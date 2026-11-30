@@ -1,0 +1,109 @@
+#include "core/service/Workers.hpp"
+#include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SphereCoast.hpp"
+#include "sphere/fn/SphereOcean.hpp"
+#include "sphere/type/SpherePlanet.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <numeric>
+
+using namespace derivean::sim;
+
+namespace {
+
+void expect(bool pass, const char* message) {
+    if (pass) return;
+    std::fprintf(stderr, "SphereCoast FAILED: %s\n", message);
+    std::exit(1);
+}
+
+double sum(const std::vector<double>& stock) {
+    return std::accumulate(stock.begin(), stock.end(), 0.0);
+}
+
+bool close(double a, double b) {
+    return std::abs(a - b) <= 1.0e-12 * std::max(std::abs(a), std::abs(b));
+}
+
+} // namespace
+
+void testSphereCoast() {
+    SpherePlanet original;
+    original.grid = std::make_shared<IcoGrid>(makeIcoGrid(5));
+    const auto& grid = *original.grid;
+    const int sea = locateCell(grid, {1.0, 0.0, 0.0});
+    original.mantle.omega = 7.292115e-5;
+    original.seaLevel = 0.0;
+    original.surfaceKelvin = 290.0;
+    original.salinity = 35.0;
+    original.elevation.assign(grid.cells, 50.0f);
+    original.elevation[sea] = -100.0f;
+    original.surfaceWater = 100.0 * grid.area[sea];
+    original.oceanWet.assign(grid.cells, 0);
+    original.oceanWet[sea] = 1;
+    original.magmaShare.assign(grid.cells, 0.0f);
+    original.sediment.assign(grid.cells, 0.0);
+    original.basaltSediment.assign(grid.cells, 0.0);
+    original.felsic.assign(grid.cells, 0.0);
+    original.basalt.assign(grid.cells, 0.0);
+    original.alteredCrust.resize(grid.cells);
+
+    const Vec3 wind = prevailingSphereWind(grid.centre[sea], original.mantle.omega);
+    int windward = grid.neighbors[sea][0], leeward = windward;
+    for (int k = 0; k < grid.degree[sea]; ++k) {
+        const int j = grid.neighbors[sea][k];
+        if (dot(wind, grid.centre[j]) > dot(wind, grid.centre[windward])) windward = j;
+        if (dot(wind, grid.centre[j]) < dot(wind, grid.centre[leeward])) leeward = j;
+        original.basalt[j] = 500.0 * grid.area[j];
+    }
+    original.sediment[windward] = 0.002 * grid.area[windward];
+    original.ledger.boundWater = original.alteredCrust[windward].shallowWater = 0.05 * grid.area[windward];
+    constexpr double Years = 10e6;
+
+    auto open = original;
+    erodeSphereCoasts(open, Years);
+    expect(open.basalt[windward] < original.basalt[windward], "onshore wind cuts the exposed basalt");
+    expect(open.basalt[leeward] == original.basalt[leeward], "offshore wind leaves the lee shore");
+    expect(open.sediment[sea] > 0.0 && open.basaltSediment[sea] > 0.0, "the local basin receives both sediment sources");
+    expect(close(sum(open.basalt) + sum(open.basaltSediment), sum(original.basalt)) &&
+           close(sum(open.sediment), sum(original.sediment)), "each lithology is conserved");
+    expect(open.ledger.boundWater < original.ledger.boundWater && open.surfaceWater > original.surfaceWater &&
+           close(open.ledger.boundWater + open.surfaceWater, original.ledger.boundWater + original.surfaceWater),
+           "cutting hydrated rock returns its water to the surface");
+
+    Workers workers(4);
+    auto threaded = original;
+    erodeSphereCoasts(threaded, Years, &workers);
+    expect(threaded.basalt == open.basalt && threaded.basaltSediment == open.basaltSediment &&
+           threaded.sediment == open.sediment && threaded.surfaceWater == open.surfaceWater,
+           "fixed commit order gives the same worker result");
+
+    auto retained = original;
+    retained.oceanWet[sea] = 0;
+    retained.seaLevel = DryWaterLevel;
+    retained.marinePoolLevel.assign(grid.cells, DryWaterLevel);
+    retained.marinePoolLevel[sea] = 0.0;
+    erodeSphereCoasts(retained, Years);
+    expect(retained.basalt == open.basalt && retained.basaltSediment == open.basaltSediment,
+           "retained seawater uses its own shoreline");
+
+    auto ice = original;
+    ice.surfaceKelvin = 238.0;
+    erodeSphereCoasts(ice, Years);
+    expect(ice.ledger.eroded == 0.0, "continuous sea ice blocks local wave growth");
+    auto shoal = original;
+    shoal.elevation[sea] = -1.0f;
+    erodeSphereCoasts(shoal, Years);
+    expect(shoal.basalt == original.basalt && shoal.sediment[sea] > 0.0,
+           "waves over the shoal can rework loose cover without cutting the underlying rock");
+    auto lava = original;
+    lava.magmaticCrust.resize(grid.cells);
+    lava.magmaticCrust[windward].lava.volume = 75.0 * grid.area[windward];
+    erodeSphereCoasts(lava, Years);
+    expect(lava.basalt[windward] == original.basalt[windward] &&
+           lava.sediment[windward] == original.sediment[windward] &&
+           lava.magmaticCrust[windward].lava.volume == 75.0 * grid.area[windward],
+           "only emergent solid relief can contribute sediment");
+}

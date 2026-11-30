@@ -13,12 +13,15 @@ struct TideEstimate {
     double springNeap{0.5};   // 0 (neap) .. 1 (spring)
 };
 
-// Single-source-of-truth volume-conserving Moon+Sun tide, inverse barometer surge, and spring-neap factor.
+// Both pressures are reduced to the weather datum. Return the signed difference at the water interface in Pa.
+double waterSurfacePressureAnomaly(double reducedPressurePa, double referencePressurePa, double heightAboveDatumM);
+
+// Volume-conserving Moon+Sun tide, static inverse barometer, and spring-neap factor.
 TideEstimate computeTideEstimate(
     const Sky& sky,
     Vec3 ecefObserver,
     double seaScale = 1.0,
-    double pressurePa = 101325.0,
+    double pressureAnomalyPa = 0.0,
     double eqTideMean = 0.0);
 
 WaterOptics computeWaterOptics(const WaterChemistry& chemistry, double windSpeed);
@@ -36,7 +39,7 @@ WaveField computeWaveField(
     double windZ,
     double waveTime,
     double seaScale = 1.0,
-    double pressurePa = 101325.0,
+    double pressureAnomalyPa = 0.0,
     double rainMmH = 0.0,
     const WaterChemistry& chemistry = {},
     double eqTideMean = 0.0,

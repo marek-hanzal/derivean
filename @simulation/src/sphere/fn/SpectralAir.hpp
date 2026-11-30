@@ -18,7 +18,7 @@ constexpr int GlobalWeatherWidth = 256;
 constexpr int GlobalWeatherLatRows = 128;
 constexpr int GlobalWeatherHeight = GlobalWeatherLatRows * 2;
 
-std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air);
+std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale);
 
 // Initialises the spectral atmosphere from the evolved sphere planet (orography, land mask,
 // baseline zonal jets and climatological temperature/moisture).

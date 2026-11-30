@@ -135,11 +135,16 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
 }
 
 GlobalWeatherMap packGlobalWeatherSnapshot(const sim::SpectralAir& air) {
+    const auto [cold, hot] = std::minmax_element(air.temperature.begin(), air.temperature.end());
+    const float temperatureScale = cold == air.temperature.end() ? 1.0f
+        : float(std::max(1.0, std::max(std::abs(*cold - 273.15), std::abs(*hot - 273.15)) / 45.0));
     GlobalWeatherMap gw{
         sim::GlobalWeatherWidth,
         sim::GlobalWeatherHeight,
-        sim::packGlobalWeatherMap(air),
+        sim::packGlobalWeatherMap(air, temperatureScale),
         {},
+        float(air.referencePressurePa / sim::StandardPressurePa),
+        temperatureScale,
     };
     gw.storms.reserve(air.storms.size());
     for (const auto& sc : air.storms) {
@@ -548,7 +553,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     }
     if (bestTor.active) {
         const sim::SphereTerrainColumn tCol = sim::sampleSphereTerrain(game.nature.sphere.planet, bestTor.unitPos);
-        const double tFloor = tCol.oceanConnected ? std::max(tCol.ground, tCol.seaLevel) : tCol.ground;
+        const double tFloor = std::max(tCol.ground, sim::sphereWaterSurface(tCol));
         const sim::Vec3 localTor = sim::ecefToLocal(game.anchor, bestTor.unitPos * (sim::PlanetRadius + tFloor));
         sf.tornadoStrength = bestTor.strength;
         sf.tornadoPos = {localTor.x, localTor.y, localTor.z};
@@ -601,7 +606,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.geodynamics.nearestQuakeKm = shake.nearestKm;
 
     // Pass ECEF wind vector directly so downwind impact dust plume advection stays invariant across polar anchor rotations.
-    const sim::ImpactLocalEffect impFx = sim::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds, sample.wind);
+    const auto impFx = sim::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds, sample.wind, eyeAlt);
     frame.geodynamics.impactFlash = impFx.flashIntensity;
     if (impFx.flashIntensity > 0.005) {
         frame.geodynamics.impactDir = toPos(sim::ecefVectorToLocal(game.anchor, impFx.flashDirEcef));

@@ -6,7 +6,7 @@ struct GlobeUniforms {
     float4 eye;          // xyz = camera ECEF, w = aspect
     float4 sun;          // xyz = sun ECEF unit dir, w = seaLevel
     float4 right;        // xyz = camera right, w = tanHalfFov
-    float4 up;           // xyz = camera up, w = isHadean (1 if oceanless magma world)
+    float4 up;           // xyz = camera up, w = thermal glow strength
     float4 forward;      // xyz = camera forward, w = planetRadius
     float4 j2000X;       // xyz = J2000 +X in ECEF, w = viewportWidthPx
     float4 j2000Y;       // xyz = J2000 +Y in ECEF, w = viewportHeightPx

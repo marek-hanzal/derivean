@@ -57,7 +57,9 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
 
     const double surfT = sample(air.temperature);
     const double temp = std::max(185.0, surfT - WeatherLapseRate * dAlt);
-    const double surfP = std::clamp(sample(air.pressure) + storm.dPressurePa, 93000.0, 104800.0);
+    const double pressureScale = air.referencePressurePa / StandardPressurePa;
+    const double surfP = std::clamp(sample(air.pressure) + storm.dPressurePa * pressureScale,
+                                    93000.0 * pressureScale, 104800.0 * pressureScale);
     const double pressure = surfP * exact::exp(-altitude / WeatherScaleHeight);
     const double baseRh = std::clamp(sample(air.moisture) / std::max(0.1, vapourCapacity(surfT)), 0.0, 1.0);
     const double rh = std::clamp(baseRh + storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18), 0.05, 1.0);
@@ -102,7 +104,7 @@ AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitud
     return sampleSpectralAirAt(air, unitDir, altitude, air.volcanic.sources, air.timeSeconds);
 }
 
-std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {
+std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale) {
     const SpectralBasis& b = air.basis;
     const int W = GlobalWeatherWidth, H = GlobalWeatherLatRows;
     std::vector<uint8_t> out(size_t(W) * size_t(GlobalWeatherHeight) * 4u, 0u);
@@ -132,7 +134,8 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {
             const double baseCloud = sample(0);
             const double cloud = baseCloud + (st.cloudTarget - baseCloud) * st.cloudWeight;
             const double precipMmH = sample(1) * 3.6e6;
-            const double presHpa = (sample(2) + st.dPressurePa) * 0.01;
+            // Keep the radar palette relative to this planet's mean pressure.
+            const double presHpa = (sample(2) * StandardPressurePa / air.referencePressurePa + st.dPressurePa) * 0.01;
             const double tempK = sample(3);
             const double rh = sample(4) / std::max(0.1, vapourCapacity(tempK)) + st.cloudWeight * 0.2;
             const Vec3 wind = sampleWind(air, rows, columns, frame, windAtPole);
@@ -149,7 +152,7 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air) {
             const size_t bottom = (size_t(j + H) * size_t(W) + size_t(i)) * 4u;
             out[bottom] = toByte(uEast / 130.0 + 0.5);
             out[bottom + 1] = toByte(vNorth / 130.0 + 0.5);
-            out[bottom + 2] = toByte(((tempK - 273.15) + 45.0) / 90.0);
+            out[bottom + 2] = toByte(((tempK - 273.15) / temperatureScale + 45.0) / 90.0);
             out[bottom + 3] = toByte(cycVort / 1.2e-4 + 0.5);
         }
     }

@@ -332,3 +332,7 @@ Minnaert, M. (1954). *The Nature of Light and Colour in the Open Air*. Dover Pub
 - **Used in:** `@render/shader/common/Atmosphere.slang` (`evalSkyRadiance`), `@render/shader/sky/Sky.frag.slang`.
 
 Firn densification (Herron and Langway 1980) is under [ice](ice.md).
+
+### Isothermal hydrostatic profile
+
+Fitzpatrick, R. (2016). *Fluid Mechanics*. University of Texas at Austin. Eq. 13.8 gives the exponential pressure profile used in `WeatherSample.cpp`. `SphereClimate.cpp` reduces that profile to the reference height where the area-weighted surface pressure matches the bulk atmosphere. [Isothermal atmosphere](https://farside.ph.utexas.edu/teaching/336L/Fluid/node186.html)

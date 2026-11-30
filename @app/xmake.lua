@@ -53,6 +53,9 @@ add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = fal
 
 target("derivean")
     set_kind("binary")
+    if is_plat("macosx") and is_mode("release") and get_config("sanitize") == "none" then
+        set_policy("build.optimization.lto", true)
+    end
     add_files("src/**.cpp")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render", "derivean-audio")
@@ -134,6 +137,9 @@ target("derivean")
 target("derivean-tests")
     set_kind("binary")
     set_default(false)
+    if is_plat("macosx") and is_mode("release") and get_config("sanitize") == "none" then
+        set_policy("build.optimization.lto", true)
+    end
     add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp",
               "src/ui/fn/GlobeWeatherSummary.cpp", "src/ui/fn/InspectFormat.cpp", "src/ui/fn/WorldInputParse.cpp")
     add_includedirs("src")

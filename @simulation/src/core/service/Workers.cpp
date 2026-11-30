@@ -1,16 +1,17 @@
+// Lock-free spin-then-park worker pool and priority-ordered task queue (355 lines).
 #include "core/service/Workers.hpp"
 
 #include <algorithm>
-#include <atomic>
+#include <bit>
 #include <chrono>
 #include <climits>
 #include <cstdio>
-#include <memory>
 #include <stdexcept>
 
 #if defined(__APPLE__)
 #include <pthread.h>
 #include <pthread/qos.h>
+#include <sys/sysctl.h>
 #elif defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -18,10 +19,52 @@
 #include <windows.h>
 #endif
 
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#endif
+
 namespace derivean::sim {
 namespace {
 
 thread_local int claimCeiling = INT_MIN;
+
+inline void cpuPause() {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    asm volatile("isb" ::: "memory");
+#elif defined(__x86_64__) || defined(_M_X64)
+    _mm_pause();
+#endif
+}
+
+unsigned defaultPerformanceCores() {
+#if defined(__APPLE__)
+    int pCores = 0;
+    size_t size = sizeof(pCores);
+    if (sysctlbyname("hw.perflevel0.physicalcpu", &pCores, &size, nullptr, 0) == 0 && pCores > 0)
+        return unsigned(pCores);
+#elif defined(_WIN32)
+    DWORD bytes = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
+    if (bytes > 0) {
+        std::vector<char> buffer(bytes);
+        auto* first = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data());
+        if (GetLogicalProcessorInformationEx(RelationProcessorCore, first, &bytes)) {
+            BYTE highest = 0, lowest = 0xff;
+            unsigned atHighest = 0;
+            for (DWORD at = 0; at < bytes;) {
+                const auto* core = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data() + at);
+                const BYTE eff = core->Processor.EfficiencyClass;
+                if (eff > highest) { highest = eff; atHighest = 0; }
+                if (eff == highest) ++atHighest;
+                if (eff < lowest) lowest = eff;
+                at += core->Size;
+            }
+            if (highest > lowest && atHighest > 0) return atHighest;
+        }
+    }
+#endif
+    return std::max(2u, std::thread::hardware_concurrency());
+}
 
 void applyWorkerThreadHints(WorkerQos qos, const std::string& baseName, unsigned index) {
 #if defined(__APPLE__)
@@ -65,7 +108,7 @@ int Workers::above(int priority, bool ordered) {
 
 Workers::Workers(unsigned threads, WorkerQos qos, const char* name)
     : qos_(qos), name_(name ? name : "") {
-    if (threads == 0) threads = std::max(1u, std::thread::hardware_concurrency() - 1);
+    if (threads == 0) threads = std::max(1u, defaultPerformanceCores() - 1);
     threads_.reserve(threads);
     for (unsigned index = 0; index < threads; ++index) {
         threads_.emplace_back([this, index] { loop(index); });
@@ -75,13 +118,25 @@ Workers::Workers(unsigned threads, WorkerQos qos, const char* name)
 Workers::~Workers() { stop(); }
 
 void Workers::stop() {
-    {
-        std::lock_guard lock(mutex_);
-        if (stopping_) return;
-        stopping_ = true;
-    }
+    std::lock_guard stopLock(stopMutex_);
+    bool expected = false;
+    if (!stopping_.compare_exchange_strong(expected, true, std::memory_order_seq_cst)) return;
+    { std::lock_guard lock(mutex_); }
+    parkEpoch_.fetch_add(1, std::memory_order_seq_cst);
+    parkEpoch_.notify_all();
     wake_.notify_all();
     for (auto& thread : threads_) thread.join();
+}
+
+void Workers::wakeWorkers(int needed) {
+    const int sleeping = sleepingWorkers_.load(std::memory_order_seq_cst);
+    if (sleeping <= 0) return;
+    parkEpoch_.fetch_add(1, std::memory_order_release);
+    if (needed < sleeping && needed <= 3) {
+        for (int i = 0; i < needed; ++i) parkEpoch_.notify_one();
+    } else {
+        parkEpoch_.notify_all();
+    }
 }
 
 uint64_t Workers::submit(std::function<void()> task, int priority) {
@@ -94,8 +149,10 @@ uint64_t Workers::submit(std::function<void()> task, int priority) {
             return other.priority < entry.priority;
         });
         queue_.insert(position, std::move(entry));
+        hasQueued_.store(true, std::memory_order_seq_cst);
     }
-    wake_.notify_one();
+    wakeWorkers(1);
+    if (helpWaiters_.load(std::memory_order_acquire) > 0) wake_.notify_all();
     return ticket;
 }
 
@@ -108,37 +165,137 @@ bool Workers::cancelQueued(uint64_t ticket) {
         if (target == queue_.end()) return false;
         canceled = std::move(target->task);
         queue_.erase(target);
+        if (queue_.empty()) hasQueued_.store(false, std::memory_order_relaxed);
     }
     return true;
 }
 
 bool Workers::runOne(std::unique_lock<std::mutex>& lock) {
-    if (queue_.empty()) return false;
+    if (queue_.empty()) {
+        hasQueued_.store(false, std::memory_order_relaxed);
+        return false;
+    }
     auto task = std::move(queue_.front().task);
     queue_.pop_front();
+    if (queue_.empty()) hasQueued_.store(false, std::memory_order_relaxed);
     lock.unlock();
     // A task has nobody to hand an exception to: one that throws ends the program, on a pool thread
     // and on a thread helping in helpUntil alike, rather than surfacing in an unrelated waiter.
     [&]() noexcept { task(); }();
     lock.lock();
-    wake_.notify_all();
+    if (helpWaiters_.load(std::memory_order_acquire) > 0) wake_.notify_all();
     return true;
+}
+
+void Workers::runSlotParts(ParallelSlot& slot, int slotIndex, bool applyClaim) {
+    const int parts = slot.parts;
+    const int count = slot.count;
+    const void* body = slot.body;
+    const auto invoke = slot.invoke;
+    const uint32_t clearMask = ~(1u << slotIndex);
+    if (applyClaim) {
+        const Claim claim(slot.priority);
+        while (true) {
+            const int part = slot.nextPart.fetch_add(1, std::memory_order_relaxed);
+            if (part >= parts) {
+                activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
+                return;
+            }
+            if (part + 1 == parts) activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
+            const int begin = int(int64_t(count) * part / parts);
+            const int end = int(int64_t(count) * (part + 1) / parts);
+            [&]() noexcept { invoke(body, begin, end); }();
+            if (slot.remainingParts.fetch_sub(1, std::memory_order_acq_rel) == 1)
+                slot.remainingParts.notify_one();
+        }
+    } else {
+        while (true) {
+            const int part = slot.nextPart.fetch_add(1, std::memory_order_relaxed);
+            if (part >= parts) {
+                activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
+                return;
+            }
+            if (part + 1 == parts) activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
+            const int begin = int(int64_t(count) * part / parts);
+            const int end = int(int64_t(count) * (part + 1) / parts);
+            [&]() noexcept { invoke(body, begin, end); }();
+            if (slot.remainingParts.fetch_sub(1, std::memory_order_acq_rel) == 1)
+                slot.remainingParts.notify_one();
+        }
+    }
+}
+
+bool Workers::tryWorkSlot(int ceiling) {
+    uint32_t mask = activeSlotsMask_.load(std::memory_order_acquire);
+    while (mask != 0) {
+        const int idx = std::countr_zero(mask);
+        mask &= mask - 1;
+        ParallelSlot& slot = slots_[size_t(idx)];
+        if (slot.state.load(std::memory_order_acquire) != 1) continue;
+        slot.activeWorkers.fetch_add(1, std::memory_order_seq_cst);
+        bool ran = false;
+        if (slot.state.load(std::memory_order_seq_cst) == 1 && slot.priority > ceiling
+            && slot.nextPart.load(std::memory_order_relaxed) < slot.parts) {
+            runSlotParts(slot, idx, true);
+            ran = true;
+        }
+        slot.activeWorkers.fetch_sub(1, std::memory_order_release);
+        if (ran) return true;
+    }
+    return false;
 }
 
 void Workers::loop(unsigned workerIndex) {
     applyWorkerThreadHints(qos_, name_, workerIndex);
-    std::unique_lock lock(mutex_);
-    while (true) {
-        wake_.wait(lock, [this] { return stopping_ || !queue_.empty(); });
-        if (stopping_) return;
-        runOne(lock);
+    while (!stopping_.load(std::memory_order_acquire)) {
+        if (tryWorkSlot(INT_MIN)) continue;
+        if (hasQueued_.load(std::memory_order_acquire)) {
+            std::unique_lock lock(mutex_);
+            if (runOne(lock)) continue;
+        }
+        // Brief spin window (~2-4 us) absorbs consecutive parallelFor barriers
+        // without burning CPU under oversubscribed host loads.
+        bool found = false;
+        for (int spin = 0; spin < 128; ++spin) {
+            cpuPause();
+            if (activeSlotsMask_.load(std::memory_order_relaxed) != 0 ||
+                hasQueued_.load(std::memory_order_relaxed) ||
+                stopping_.load(std::memory_order_relaxed)) {
+                found = true;
+                break;
+            }
+        }
+        if (found) continue;
+        const uint32_t epoch = parkEpoch_.load(std::memory_order_acquire);
+        sleepingWorkers_.fetch_add(1, std::memory_order_seq_cst);
+        if (activeSlotsMask_.load(std::memory_order_seq_cst) != 0 ||
+            hasQueued_.load(std::memory_order_seq_cst) ||
+            stopping_.load(std::memory_order_seq_cst)) {
+            sleepingWorkers_.fetch_sub(1, std::memory_order_relaxed);
+            continue;
+        }
+        parkEpoch_.wait(epoch, std::memory_order_relaxed);
+        sleepingWorkers_.fetch_sub(1, std::memory_order_relaxed);
     }
 }
 
 void Workers::helpUntil(const std::function<bool()>& done) {
+    helpWaiters_.fetch_add(1, std::memory_order_acq_rel);
+    struct Guard {
+        std::atomic<int>& count;
+        ~Guard() { count.fetch_sub(1, std::memory_order_release); }
+    } guard{helpWaiters_};
     std::unique_lock lock(mutex_);
     while (!done()) {
-        if (!stopping_ && !queue_.empty() && queue_.front().priority > claimCeiling && runOne(lock)) continue;
+        if (!stopping_.load(std::memory_order_acquire)) {
+            if (!queue_.empty() && queue_.front().priority > claimCeiling && runOne(lock)) continue;
+            if (activeSlotsMask_.load(std::memory_order_acquire) != 0) {
+                lock.unlock();
+                const bool helped = tryWorkSlot(claimCeiling);
+                lock.lock();
+                if (helped) continue;
+            }
+        }
         wake_.wait_for(lock, std::chrono::milliseconds(2));
     }
 }
@@ -149,45 +306,50 @@ void Workers::notify() {
     wake_.notify_all();
 }
 
-void Workers::parallelFor(int count, const std::function<void(int, int)>& body, int grain, int priority) {
+void Workers::parallelForRaw(int count, const void* body, void (*invoke)(const void*, int, int), int grain, int priority) {
     if (count <= 0) return;
     const int parts = std::clamp(count / std::max(1, grain), 1, int(threads_.size()) + 1);
     if (parts == 1) {
-        body(0, count);
+        invoke(body, 0, count);
         return;
     }
-    // The caller shares the ranges with whichever pool threads are free and takes every range
-    // nobody else has claimed, so it never waits for a thread to become free and never runs
-    // another queued task while it waits: safe from inside a task that others depend on.
-    struct Share {
-        std::atomic<int> next{0}, finished{0};
-        int parts{}, count{};
-        const std::function<void(int, int)>* body{};   // lives as long as an unclaimed range does
-        std::mutex mutex;
-        std::condition_variable done;
-    };
-    const auto share = std::make_shared<Share>();
-    share->parts = parts, share->count = count, share->body = &body;
-    const auto work = [](Share& shared) {
-        while (true) {
-            const int part = shared.next.fetch_add(1);
-            if (part >= shared.parts) return;
-            (*shared.body)(int(int64_t(shared.count) * part / shared.parts), int(int64_t(shared.count) * (part + 1) / shared.parts));
-            if (shared.finished.fetch_add(1) + 1 < shared.parts) continue;
-            std::lock_guard lock(shared.mutex);
-            shared.done.notify_all();
+    int slotIndex = -1;
+    for (int i = 0; i < MaxParallelSlots; ++i) {
+        uint32_t expected = 0;
+        if (slots_[size_t(i)].state.compare_exchange_strong(expected, 2u, std::memory_order_acquire, std::memory_order_relaxed)) {
+            slotIndex = i;
+            break;
         }
-    };
-    // The caller waits for every part, and it may hold a claim: a part on another thread holds
-    // its priority, so that it runs only tasks that rank above all the part may wait for.
-    for (int helper = 1; helper < parts; ++helper)
-        submit([share, work, priority] {
-            const Claim claim(priority);
-            work(*share);
-        }, priority);
-    work(*share);
-    std::unique_lock lock(share->mutex);
-    share->done.wait(lock, [&] { return share->finished.load() == share->parts; });
+    }
+    if (slotIndex < 0) {
+        invoke(body, 0, count);
+        return;
+    }
+    ParallelSlot& slot = slots_[size_t(slotIndex)];
+    slot.parts = parts;
+    slot.count = count;
+    slot.priority = priority;
+    slot.body = body;
+    slot.invoke = invoke;
+    slot.nextPart.store(0, std::memory_order_relaxed);
+    slot.remainingParts.store(parts, std::memory_order_relaxed);
+    slot.state.store(1u, std::memory_order_release);
+    activeSlotsMask_.fetch_or(1u << slotIndex, std::memory_order_seq_cst);
+    wakeWorkers(parts - 1);
+
+    runSlotParts(slot, slotIndex, false);
+
+    for (int spin = 0; spin < 256 && slot.remainingParts.load(std::memory_order_acquire) > 0; ++spin)
+        cpuPause();
+    int rem;
+    while ((rem = slot.remainingParts.load(std::memory_order_acquire)) > 0)
+        slot.remainingParts.wait(rem, std::memory_order_acquire);
+
+    activeSlotsMask_.fetch_and(~(1u << slotIndex), std::memory_order_release);
+    slot.state.store(2u, std::memory_order_seq_cst);
+    while (slot.activeWorkers.load(std::memory_order_seq_cst) > 0)
+        cpuPause();
+    slot.state.store(0u, std::memory_order_release);
 }
 
 } // namespace derivean::sim

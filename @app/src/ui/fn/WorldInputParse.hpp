@@ -5,9 +5,10 @@
 
 namespace derivean::app {
 
-// Shared planetary age bounds (matches runtime world loader).
+// Shared planetary age bounds (matches runtime world loader; extends to TRGB
+// planetary remelting at ~12.2 Gyr per Schröder & Connon Smith 2008).
 inline constexpr double kMinWorldAgeYears = 0.0;
-inline constexpr double kMaxWorldAgeYears = 5.0e9;
+inline constexpr double kMaxWorldAgeYears = 12.2e9;
 
 // Parses user seed input: numeric seeds map directly (0 -> 1); arbitrary text hashes deterministically.
 uint64_t parseSeedInput(std::string_view text, uint64_t fallback = 42);

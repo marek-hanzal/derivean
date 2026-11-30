@@ -1,3 +1,5 @@
+// Covers volcanic ground from material sampling and meshing to native terrain
+// refresh, collision and persistence across anchors (285 lines).
 #include "Expect.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
@@ -5,6 +7,7 @@
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 
@@ -61,6 +64,61 @@ void moltenRockKeepsItsLithology() {
         if (visible) break;
     }
     expect(visible, "A native Hadean horizon cube preserves the sampled molten source on its visible top");
+}
+
+void horizonSamplesGeologicalLavaThickness() {
+    auto planet = sim::evolveSpherePlanet(42, 0.0, 1);
+    const auto& grid = *planet.grid;
+    planet.surfaceKelvin = 250.0;
+    planet.surfaceWater = 0.0;
+    planet.seaLevel = sim::DryWaterLevel;
+    std::fill(planet.elevation.begin(), planet.elevation.end(), 0.0f);
+    std::fill(planet.temperature.begin(), planet.temperature.end(), 250.0f);
+    std::fill(planet.basement.begin(), planet.basement.end(), sim::Basement::Oceanic);
+    std::fill(planet.magmaShare.begin(), planet.magmaShare.end(), 0.0f);
+    planet.magmaticCrust.resize(size_t(grid.cells));
+    for (int i = 0; i < grid.cells; ++i) planet.basalt[i] = 1000.0 * grid.area[i];
+
+    constexpr int level = CoarsestCubes;
+    constexpr double footprint = yEdgeOf(level);
+    const auto anchor = sim::anchorAt(grid.centre.front());
+    const auto setLava = [&](double metres) {
+        for (int i = 0; i < grid.cells; ++i) planet.magmaticCrust[i].lava.volume = metres * grid.area[i];
+    };
+    const Material lava = sim::moltenMaterial(Material::Basalt);
+    const auto checkHorizon = [&](bool mixed) {
+        bool coldBasalt = false, exposedLava = false;
+        const auto horizon = buildCubes(planet, anchor, {level, 0, 0});
+        for (const auto& chunk : horizon.chunks) {
+            for (size_t i = 0; i < chunk.faces.size(); i += FaceWords) {
+                const int16_t word = chunk.faces[i + 7];
+                const auto material = unpackFaceMaterial(word);
+                const bool top = chunk.faces[i] == 1 && chunk.faces[i + 1] > 0;
+                if (material == Material::Basalt) {
+                    expect(word == packMaterialThermal(Material::Basalt),
+                           "Geological lava does not heat a neighboring solid horizon cube as primordial crust");
+                    coldBasalt |= top;
+                }
+                if (material == lava && top) {
+                    expect(word != packMaterialThermal(lava), "A filled horizon lava cube keeps its heat");
+                    exposedLava = true;
+                }
+            }
+        }
+        expect(coldBasalt && exposedLava == mixed, "A far cube represents the dominant material in its occupied height");
+    };
+
+    setLava(0.01);
+    const auto exact = sim::sampleSphereTerrain(planet, anchor.up);
+    expect(exact.surface == lava &&
+               sim::sphereSolidAt(planet, exact, anchor.up, exact.ground - 0.005) == lava,
+           "The centimeter geological film remains present in exact surface and point queries");
+    checkHorizon(false);
+
+    setLava(0.5 * footprint);
+    const double ramp = 2.0 * footprint * anchor.radius / (CubeSide * edgeOf(level));
+    for (int i = 0; i < grid.cells; ++i) planet.elevation[i] = float(ramp * sim::dot(grid.centre[i], anchor.east));
+    checkHorizon(true);
 }
 
 void terrainInvalidationIsLocal() {
@@ -221,6 +279,7 @@ void depositedGroundRefreshesPhysics() {
 
 void testVolcanicGround() {
     moltenRockKeepsItsLithology();
+    horizonSamplesGeologicalLavaThickness();
     terrainInvalidationIsLocal();
     depositedGroundRefreshesPhysics();
 }

@@ -1,4 +1,4 @@
-// Cohesive icosahedral dual Voronoi mesh builder and spherical lookup owner (~265 lines).
+// Icosahedral topology, derived geometry and spherical lookup share this owner (306 lines).
 #include "sphere/fn/IcoGrid.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -79,6 +79,48 @@ void subdivideOnce(std::vector<Vec3>& vertices, std::vector<std::array<int32_t, 
 // determinants det(dir, v_{i+1}, v_{i+2}) = dot(dir, cross(v_{i+1}, v_{i+2})).
 std::array<double, 3> triWeights(Vec3 dir, Vec3 a, Vec3 b, Vec3 c) {
     return {dot(dir, cross(b, c)), dot(dir, cross(c, a)), dot(dir, cross(a, b))};
+}
+
+void buildSlopeWeights(IcoGrid& grid) {
+    grid.slopeWeights.resize(size_t(grid.cells));
+    std::vector<double> triangleArea(size_t(grid.cells), 0.0);
+    for (const auto& triangle : grid.triangles) {
+        const auto [a, b, c] = triangle.v;
+        const Vec3 ab = grid.centre[b] - grid.centre[a];
+        const Vec3 ac = grid.centre[c] - grid.centre[a];
+        const Vec3 normal = cross(ab, ac);
+        const double areaSquared = dot(normal, normal);
+        if (areaSquared < 1.0e-18) continue;
+        const double area = std::sqrt(areaSquared);
+        const double scale = area / (areaSquared * PlanetRadius);
+        const Vec3 slopeB = cross(ac, normal) * scale;
+        const Vec3 slopeC = cross(normal, ab) * scale;
+        const std::array<Vec3, 3> basis{-slopeB - slopeC, slopeB, slopeC};
+
+        // The triangle shape gradients sum to zero. Store only the two
+        // neighbours at each vertex and multiply them by relative heights.
+        for (int k = 0; k < 3; ++k) {
+            const int cell = triangle.v[k];
+            triangleArea[cell] += area;
+            const auto& neighbors = grid.neighbors[cell];
+            for (int offset = 1; offset < 3; ++offset) {
+                const int other = (k + offset) % 3;
+                const auto slot = std::find(neighbors.begin(), neighbors.end(), triangle.v[other]);
+                assert(slot != neighbors.end());
+                auto& weight = grid.slopeWeights[cell][slot - neighbors.begin()];
+                weight = weight + basis[other];
+            }
+        }
+    }
+    for (int i = 0; i < grid.cells; ++i) {
+        if (triangleArea[i] <= 0.0) continue;
+        const double inverseArea = 1.0 / triangleArea[i];
+        const Vec3 radial = grid.centre[i];
+        for (Vec3& basis : grid.slopeWeights[i]) {
+            const Vec3 weight = basis * inverseArea;
+            basis = weight - radial * dot(weight, radial);
+        }
+    }
 }
 
 } // namespace
@@ -196,6 +238,7 @@ IcoGrid makeIcoGrid(int level) {
         grid.area[size_t(i)] = steradians * r2;
         grid.radius[size_t(i)] = std::sqrt(grid.area[size_t(i)] / std::numbers::pi);
     }
+    buildSlopeWeights(grid);
     return grid;
 }
 

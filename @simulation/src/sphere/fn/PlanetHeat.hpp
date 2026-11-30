@@ -1,0 +1,39 @@
+#pragma once
+
+#include "sphere/type/SpherePlanet.hpp"
+
+namespace derivean::sim {
+
+inline constexpr double PrimordialSolidusK = 1500.0;
+inline constexpr double PrimordialLiquidusK = 2000.0;
+inline constexpr double ReferenceMantleKelvin = 1600.0;
+inline constexpr double SilicateFusionJkg = 4.0e5; // Lebrun et al. (2013), Table 1
+inline constexpr double SilicateHeatCapacity = 1000.0; // J/(kg K), Lebrun et al. (2013)
+inline constexpr double SilicateConductivity = 4.0;     // W/(m K), effective bulk thermal conductivity
+inline constexpr double SilicateExpansion = 1.5e-5;     // 1/K, effective depth average
+inline constexpr double SilicateSolidusDepthSlope = 4450.0 / 3.0e6; // K/m, Nikolaou et al. (2019), Eq. A6
+inline constexpr double SilicateDensity = 4000.0;  // kg/m³, effective bulk mantle
+
+struct PlanetHeatFlux {
+    double absorbed;   // W/m², stellar shortwave
+    double outgoing;   // W/m², longwave to space
+    double mantle;     // W/m², upwards across the interior boundary
+    double radiogenic; // W/m², production integrated over the mantle
+    double conductive; // W/m² across the conductive lid, excluding heat pipes
+    double mantleBoundaryM; // m equivalent thermal boundary-layer thickness below the lid
+};
+
+struct LidConductance;
+
+void initializePlanetHeat(SpherePlanet& planet);
+PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds, const LidConductance& lid);
+double mantleEnthalpyJm2(double potentialKelvin);
+double mantleMeltMassKgM2(double potentialKelvin);
+double mantleSolidMassKgM2(double potentialKelvin);
+double mantleSolidViscosityRatio(double potentialKelvin); // relative to the reference mantle potential temperature
+double mantleConvectionSpeed(double potentialKelvin, double surfaceKelvin); // coherent solid-mantle flow in m/yr
+double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin); // m below the conductive lid
+double surfaceEnthalpyJm2(const SpherePlanet& planet);
+void updateSurfaceBoilingPoint(SpherePlanet& planet);
+
+} // namespace derivean::sim

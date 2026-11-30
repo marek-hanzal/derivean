@@ -1,4 +1,4 @@
-// Cohesive near-field verification (~259 lines): timing, transport, thermal contact,
+// Cohesive near-field verification (278 lines): timing, transport, thermal contact,
 // overlapping deposits and immutable terrain are exercised by the same eruption contract.
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/MeltHeat.hpp"
@@ -210,25 +210,31 @@ void checkLayeredWeather() {
 }
 
 void checkFirstJump() {
-    auto world = makeSphereWorld(42, 3.90e9, 6, 8);
+    auto world = makeSphereWorld(42, 4.6e9, 4, 8);
     require(world.volcanicFlows.initialized && world.volcanicFlows.solvedSeconds == world.instant.seconds,
             "a freshly evolved world owns a ground-flow clock before the first command");
-    std::optional<VolcanicForecast> earliest;
-    GeoSite source;
-    for (const auto& site : world.geoSites) {
-        if (site.submarine || !site.silicic) continue;
-        const auto forecast = volcanicForecast(site, world.instant.seconds);
-        if (!forecast || forecast->ongoing) continue;
-        const auto st = volcanicFlowStages(forecast->event);
-        if (!(st.pyroclastDurationSeconds > 220.0 && st.pyroclastRateM3S > 0.0
-              && st.pyroclastStartSeconds - forecast->event.startSeconds < 86400.0)) continue;
-        if (earliest && forecast->event.startSeconds >= earliest->event.startSeconds) continue;
-        source = site;
-        earliest = forecast;
-    }
-    require(earliest.has_value(), "natural world contains a testable PDC source");
+    const auto ventSite = std::ranges::find_if(world.geoSites,
+        [](const GeoSite& site) { return site.kind == GeoEventKind::Eruption && !site.submarine; });
+    require(ventSite != world.geoSites.end(), "mature terrain supplies a dry vent datum");
+    const auto naturalForecast = volcanicForecast(*ventSite, world.instant.seconds);
+    require(naturalForecast && naturalForecast->event.releasedVolumeM3 > 0.0,
+            "a chamber supplied by the mature geology predicts a positive release");
+    // Hold the chamber conditions fixed while exercising the evolved terrain
+    // and its production clock, deposit snapshots and vent refresh.
+    GeoSite source = *ventSite;
+    source.silicic = true;
+    source.silicaMassFraction = 0.63;
+    source.chamberM3 = 20e9;
+    source.magmaSupplyM3S = 10'000.0;
+    source.chamberBirthSeconds = world.instant.seconds;
+    const auto forecast = volcanicForecast(source, world.instant.seconds);
+    require(forecast && !forecast->ongoing, "the test chamber starts with a finite recharge interval");
+    // Isolate the selected vent. Weather spin-up may already have emplaced
+    // flows from other sites on this evolved planet.
     world.geoSites.assign(1, source);
-    const auto stages = volcanicFlowStages(earliest->event);
+    world.volcanicFlows = VolcanicFlowState{.solvedSeconds = world.instant.seconds, .initialized = true};
+    world.planet.volcanicDeposits.reset();
+    const auto stages = volcanicFlowStages(forecast->event);
     const double target = stages.pyroclastStartSeconds + 97.75;
     auto whole = world;
     const auto first = advanceVolcanicFlows(world, target, 5);

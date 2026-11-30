@@ -4,6 +4,7 @@
 #include "sphere/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/WeatherTransport.hpp"
+#include "sphere/fn/WeatherWater.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -117,6 +118,8 @@ void checkLakeExchange(const SphereWorld& world) {
     const size_t lake = 0;
     planet.freshwaterLevel[lake] = planet.elevation[lake] + 50.0f;
     planet.freshwaterVolume = 50.0 * planet.grid->area[lake];
+    planet.freshwaterCellM3.assign(size_t(planet.grid->cells), 0.0);
+    planet.freshwaterCellM3[lake] = planet.freshwaterVolume;
     auto air = makeSpectralAir(planet, 42);
     const auto cover = std::max_element(air.lakeCover.begin(), air.lakeCover.end());
     const size_t idx = size_t(cover - air.lakeCover.begin());
@@ -154,9 +157,44 @@ void checkLakeExchange(const SphereWorld& world) {
     expect(rainy.lakeWaterKg == stored, "resync at the same lake geometry preserves weather transfers");
     planet.freshwaterLevel[lake] = float(DryWaterLevel);
     planet.freshwaterVolume = 0.0;
+    planet.freshwaterCellM3[lake] = 0.0;
     syncSpectralAirSurface(rainy, planet);
     expect(rainy.waterLedger.lakeMassKg == 0.0 && std::abs(rainy.waterLedger.totalMassKg() / rainBudget - 1.0) < 1e-13,
            "a disappearing lake returns its remaining water to the liquid inventory");
+}
+
+void checkGeologicalLakeRelease() {
+    SpectralAir air;
+    air.landMask.assign(2, 1.0);
+    air.condensedReferenceKg = air.waterLedger.oceanMassKg = 1000.0;
+    syncWeatherLakes(air, {{1.0, 0.0}, {1000.0, 0.0}});
+    expect(air.waterLedger.oceanMassKg == 0.0, "all condensed water starts in a lake");
+
+    const GeologicalWaterTargets targets{60.0, 800.0};
+    syncWeatherLakes(air, {{1.0, 1.0}, {500.0, 300.0}}, targets);
+    const auto& water = air.waterLedger;
+    expect(water.oceanMassKg == 0.0 && water.lakeMassKg == 800.0 &&
+           water.interiorMassKg == 60.0 && water.uncondensedMassKg == 140.0 &&
+           air.lakeWaterKg[0] == 500.0 && air.lakeWaterKg[1] == 300.0 &&
+           air.condensedReferenceKg == 800.0 && water.totalMassKg() == 1000.0,
+           "the same sync supplies steam, rock and lake expansion from the receding lake");
+}
+
+void checkDeferredLakeFill() {
+    SpectralAir air;
+    air.landMask.assign(1, 1.0);
+    air.condensedReferenceKg = 1000.0;
+    air.waterLedger.oceanMassKg = 800.0;
+    air.waterLedger.soilMassKg = 200.0;
+    const GeologicalWaterTargets targets{0.0, 1000.0};
+    syncWeatherLakes(air, {{1.0}, {1000.0}}, targets);
+    expect(air.lakeTargetKg[0] == 800.0 && air.lakeWaterKg[0] == 800.0, "lake target records the funded amount");
+    air.waterLedger.soilMassKg = 0.0;
+    air.waterLedger.oceanMassKg = 200.0;
+    syncWeatherLakes(air, {{1.0}, {1000.0}}, targets);
+    expect(air.lakeTargetKg[0] == 1000.0 && air.lakeWaterKg[0] == 1000.0 &&
+           air.waterLedger.oceanMassKg == 0.0 && air.waterLedger.totalMassKg() == 1000.0,
+           "an unchanged lake target can receive its unfunded balance once water returns");
 }
 
 void checkLocalTransport() {
@@ -200,5 +238,7 @@ void testSphereWeather() {
     checkSignedAltitude(world);
     checkOrographicAdvection(world);
     checkLakeExchange(world);
+    checkGeologicalLakeRelease();
+    checkDeferredLakeFill();
     checkLocalTransport();
 }

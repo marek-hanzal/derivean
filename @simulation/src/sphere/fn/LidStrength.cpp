@@ -1,0 +1,156 @@
+#include "sphere/fn/LidStrength.hpp"
+
+#include "chronology/constant/Timeline.hpp"
+#include "core/fn/Exact.hpp"
+#include "hydrology/constant/Water.hpp"
+#include "sphere/constant/Crust.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::sim {
+namespace {
+
+constexpr double CohesionPa = 5.0e6;
+constexpr double ReferenceStrain = 1.0e-15;
+constexpr double MinimumStrain = 1.0e-18;
+// 3e23 Pa s gives a ~2,500-4,000 km screening length on mature plates (Flesch et al. 2000;
+// England & Molnar 1997) while keeping the thin-sheet PCG system well conditioned across L4-L6.
+constexpr double MaximumViscosity = 3.0e23;
+constexpr double StressExponent = 3.5;
+constexpr double StrainExponent = 1.0 / StressExponent - 1.0;
+
+double referenceViscosity(double kelvin) {
+    // Olivine dislocation creep at the reference strain rate. The temperature
+    // exponent is E/n (Hunter & Watts 2016, Table 3, credits/planet.md).
+    constexpr double activationKelvin = 530'000.0 / (StressExponent * 8.314462618);
+    constexpr double referenceKelvin = 1250.0;
+    constexpr int ColdK = 200, HotK = 1900, StepK = 2;
+    static const auto table = [] {
+        std::array<double, (HotK - ColdK) / StepK + 1> result{};
+        for (size_t i = 0; i < result.size(); ++i) {
+            const double t = ColdK + double(i) * StepK;
+            result[i] = LithosphereViscosity * exact::exp(activationKelvin * (1.0 / t - 1.0 / referenceKelvin));
+        }
+        return result;
+    }();
+    const double bin = (std::clamp(kelvin, double(ColdK), double(HotK)) - ColdK) / StepK;
+    const size_t i = std::min(size_t(bin), table.size() - 2);
+    return std::lerp(table[i], table[i + 1], bin - double(i));
+}
+
+double strainFactor(double rate) {
+    // Separate the binary exponent from the significand. One small table
+    // spans the strain range resolved by a geological sheet solve.
+    constexpr int Octaves = 24;
+    constexpr int Intervals = 32;
+    constexpr double tableRange = double(1u << Octaves);
+    const double reduced = rate / MinimumStrain;
+    if (reduced >= tableRange) return exact::pow(rate / ReferenceStrain, StrainExponent);
+    struct Table {
+        std::array<double, Octaves> exponent;
+        std::array<double, Intervals + 1> mantissa;
+    };
+    static const Table table = [] {
+        Table result;
+        for (int i = 0; i < Octaves; ++i)
+            result.exponent[i] = exact::pow(std::ldexp(MinimumStrain / ReferenceStrain, i), StrainExponent);
+        for (int i = 0; i <= Intervals; ++i)
+            result.mantissa[i] = exact::pow(1.0 + double(i) / Intervals, StrainExponent);
+        return result;
+    }();
+    const uint64_t bits = std::bit_cast<uint64_t>(reduced);
+    const int exponent = int((bits >> 52) & 0x7FFu) - 1023;
+    const double mantissa = double(bits & 0x000FFFFFFFFFFFFFULL) * (1.0 / double(1ULL << 52));
+    const double position = mantissa * Intervals;
+    const int interval = std::min(int(position), Intervals - 1);
+    return table.exponent[exponent] * std::lerp(table.mantissa[interval], table.mantissa[interval + 1], position - interval);
+}
+
+} // namespace
+
+LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
+                                             double cratonShare, double damage) {
+    LidStrengthProfile profile;
+    if (thicknessM <= 0.0) return profile;
+    constexpr int Layers = 8;
+    const double craton = std::clamp(cratonShare, 0.0, 1.0);
+    const double dmg = std::clamp(damage, 0.0, 1.0);
+    const double effectiveDmg = dmg * (1.0 - 0.50 * craton);
+    const double creepBoost = (1.0 + 100.0 * craton) / (1.0 + 99.0 * effectiveDmg);
+    const double yieldBoost = (1.0 + 21.0 * craton) * (1.0 - 0.90 * effectiveDmg);
+    profile.localMaxViscosity = MaximumViscosity * (1.0 + 4.0 * craton);
+    const double frictionSpan = friction * yieldBoost * MantleDensity * Gravity * thicknessM;
+    const double cohesion = CohesionPa * yieldBoost;
+    for (int layer = 0; layer < Layers; ++layer) {
+        const double depthShare = (layer + 0.5) / Layers;
+        const double temp = std::lerp(surfaceKelvin, PrimordialSolidusK, depthShare);
+        profile.eta[size_t(layer)] = referenceViscosity(temp) * creepBoost;
+        profile.yield[size_t(layer)] = cohesion + frictionSpan * depthShare;
+    }
+    profile.valid = true;
+    return profile;
+}
+
+double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond) {
+    if (!profile.valid) return 0.0;
+    const double rate = std::max(MinimumStrain, strainPerSecond);
+    const double factor = strainFactor(rate);
+    const double inverseRate = 0.5 / rate;
+    const double cap = profile.localMaxViscosity;
+    double sum = 0.0;
+    for (int layer = 0; layer < 8; ++layer) {
+        const double ductile = profile.eta[size_t(layer)] * factor;
+        const double plastic = profile.yield[size_t(layer)] * inverseRate;
+        sum += std::min({ductile, plastic, cap});
+    }
+    return sum * (1.0 / 8.0);
+}
+
+double lidPlasticStrainForStrain(const LidStrengthProfile& profile, double strainPerSecond) {
+    if (!profile.valid) return 0.0;
+    const double rate = std::max(MinimumStrain, strainPerSecond);
+    const double factor = strainFactor(rate);
+    const double inverseRate = 0.5 / rate;
+    const double cap = profile.localMaxViscosity;
+    double sum = 0.0;
+    for (int layer = 0; layer < 8; ++layer) {
+        const double eta = profile.eta[size_t(layer)];
+        const double ductile = eta * factor;
+        const double yield = profile.yield[size_t(layer)];
+        const double plastic = yield * inverseRate;
+        if (plastic < std::min(ductile, cap)) {
+            const double ratio = yield / (2.0 * eta * ReferenceStrain);
+            const double atYield = ReferenceStrain * ratio * ratio * ratio * std::sqrt(ratio);
+            sum += std::max(0.0, strainPerSecond - atYield);
+        }
+    }
+    return sum * (1.0 / 8.0);
+}
+
+LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
+                                  double cratonShare, double damage) {
+    const auto profile = prepareLidStrengthProfile(surfaceKelvin, thicknessM, friction, cratonShare, damage);
+    if (!profile.valid) return {};
+    return {lidViscosityForStrain(profile, strainPerSecond), lidPlasticStrainForStrain(profile, strainPerSecond)};
+}
+
+double basalLidViscosity() {
+    return referenceViscosity(PrimordialSolidusK);
+}
+
+double lidDamageRecoveryPerYear(double surfaceKelvin) {
+    // Bercovici & Ricard (2014), Methods, credits/planet.md. The column's
+    // scalar damage uses the mid-lid temperature and grain-growth activation.
+    constexpr double activationKelvin = 300'000.0 / 8.314462618;
+    constexpr double referenceMidpointK = 0.5 * (288.0 + PrimordialSolidusK);
+    constexpr double referenceTimeYears = 160.0 * Myr;
+    const double midpointK = 0.5 * (std::max(surfaceKelvin, 0.0) + PrimordialSolidusK);
+    return exact::exp(activationKelvin * (1.0 / referenceMidpointK - 1.0 / midpointK)) / referenceTimeYears;
+}
+
+} // namespace derivean::sim

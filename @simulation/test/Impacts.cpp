@@ -1,3 +1,4 @@
+// Impact scaling, material transfer and live-effects checks share controlled strikes (445 lines).
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -7,8 +8,10 @@
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +52,22 @@ void testImpacts() {
                 && chicxulub.peakRingM > 100.0 && chicxulub.meltThicknessM > 100.0,
             "10 km asteroid forms Chicxulub-scale multi-ring peak-ring basin with thick impact melt sheet");
 
+    // The same body strikes dry rock in thin air, bursts in a dense column,
+    // and deposits part of its energy in water before reaching a submerged bed.
+    const auto denseAir = computeImpactScaling(50.0, 17.0, 45.0, ImpactorKind::Iron, {.airDensityKgM3 = 100.0});
+    const auto dryRock = computeImpactScaling(500.0, 20.0, 45.0, ImpactorKind::Stony);
+    const auto shallowSea = computeImpactScaling(500.0, 20.0, 45.0, ImpactorKind::Stony, {.waterDepthM = 400.0});
+    const auto deepSea = computeImpactScaling(500.0, 20.0, 45.0, ImpactorKind::Stony, {.waterDepthM = 9000.0});
+    const double injected = shallowSea.waterEnergyJoules
+                          + 0.5 * shallowSea.impactorMassKg * shallowSea.rockVelocityMs * shallowSea.rockVelocityMs;
+    const double atInterface = 0.5 * dryRock.impactorMassKg * dryRock.surfaceVelocityMs * dryRock.surfaceVelocityMs;
+    require(denseAir.airburst && shallowSea.rockVelocityMs < shallowSea.surfaceVelocityMs
+                && shallowSea.surfaceVelocityMs == dryRock.surfaceVelocityMs
+                && 0.0 < shallowSea.finalDiameterM && shallowSea.finalDiameterM < dryRock.finalDiameterM
+                && std::abs(injected - atInterface) < 1e-12 * atInterface
+                && !deepSea.airburst && deepSea.finalDiameterM == 0.0 && deepSea.waterCavityM > shallowSea.waterCavityM,
+            "air and water use separate stopping columns and a water strike can leave no penetration crater");
+
     // 2. Deep-time Neukum & Ivanov (1994) bombardment flux decays smoothly from Hadean/LHB to present.
     const double fluxEarly = planetaryImpactFlux(0.15e9);
     const double fluxLhb = planetaryImpactFlux(0.65e9);
@@ -59,6 +78,20 @@ void testImpacts() {
     // 3. Conservative finite-volume crustal excavation on IcoGrid preserves exact felsic & basalt ledgers.
     SpherePlanet planet = evolveSpherePlanet(42, 4.6e9, 4);
     require(!planet.craters.empty(), "evolved 4.6 Gyr planet preserves deep-time impact craters");
+    SpherePlanet impactColumn = planet;
+    impactColumn.surfaceWater = 1.0;
+    impactColumn.elevation[0] = -1000.0f;
+    impactColumn.seaLevel = -2000.0;
+    impactColumn.marinePoolLevel.resize(impactColumn.elevation.size(), DryWaterLevel);
+    impactColumn.freshwaterLevel.resize(impactColumn.elevation.size(), DryWaterLevel);
+    impactColumn.marinePoolLevel[0] = double(DryWaterLevel);
+    impactColumn.freshwaterLevel[0] = 250.0f;
+    impactColumn.weatherDatumM = 250.0;
+    impactColumn.state.surfacePressurePa = 2.0e5;
+    const auto column = sphereImpactEnvironment(impactColumn, 0);
+    require(column.waterDepthM == 1250.0 &&
+                std::abs(column.airDensityKgM3 * column.scaleHeightM * Gravity - 2.0e5) < 1e-10,
+            "impact samples atmosphere and depth at the local lake interface");
 
     auto sumReservoirs = [&](const SpherePlanet& p) -> std::pair<double, double> {
         double fTot = p.ledger.interiorFelsic;
@@ -88,6 +121,53 @@ void testImpacts() {
     synthetic.cosReach = std::cos(synthetic.ejectaRadiusM / PlanetRadius);
     synthetic.freshness = 1.0;
     synthetic.excavatedOnGrid = false;
+    SpherePlanet layered = planet;
+    layered.craters = {synthetic};
+    const double area0 = layered.grid->area[0];
+    layered.magmaticCrust.resize(layered.elevation.size());
+    layered.alteredCrust.resize(layered.elevation.size());
+    layered.magmaticCrust[0].lava.volume = 0.0;
+    layered.sediment[0] = layered.basaltSediment[0] = 0.0;
+    layered.felsic[0] = 4000.0 * area0;
+    const double intactBasalt = layered.basalt[0];
+    const double felsicCover = layered.felsic[0];
+    const float intactAge = layered.crustAge[0];
+    const float intactMantle = layered.mantleTemp[0];
+    require(applyCratersToPlanet(layered) && layered.felsic[0] < felsicCover && layered.basalt[0] == intactBasalt
+                && layered.crustAge[0] == intactAge && layered.mantleTemp[0] == intactMantle,
+            "excavation removes the surface layer without cutting buried basalt or replacing its thermal and age history");
+    const auto placed = layered.felsic;
+    require(!applyCratersToPlanet(layered) && layered.felsic == placed, "one impact can only excavate once");
+
+    SpherePlanet intruded = layered;
+    intruded.craters = {synthetic};
+    intruded.felsic[0] = 0.0;
+    intruded.basalt[0] = 500.0 * area0;
+    intruded.alteredCrust[0] = {.residue = 3000.0 * area0};
+    intruded.magmaticCrust[0].intrusion.volume = 2000.0 * area0;
+    require(applyCratersToPlanet(intruded) && intruded.basalt[0] == 0.0
+                && intruded.magmaticCrust[0].intrusion.volume == 2000.0 * area0
+                && intruded.alteredCrust[0].residue == 3000.0 * area0,
+            "solid ejecta cannot pass through a molten intrusion to cut a deeper layer");
+
+    // A low-scoring new arrival still alters rock before it falls out of the inspector catalogue.
+    SpherePlanet crowded = layered;
+    crowded.surfaceWater = 0.0;
+    crowded.state.surfacePressurePa = 101325.0;
+    std::fill(crowded.magmaShare.begin(), crowded.magmaShare.end(), 0.0f);
+    std::fill(crowded.velocity.begin(), crowded.velocity.end(), Vec3{});
+    ImpactCrater older = layered.craters.front();
+    older.radiusM = 1.0e6;
+    crowded.craters.assign(96, older);
+    const PrimordialImpactor arrival{.id = 0xA771ULL, .arrivalYears = crowded.time + 1.0,
+        .direction = synthetic.unitDir, .diameterM = 52'000.0, .velocityKmS = 25.0, .angleDeg = 90.0};
+    crowded.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(std::vector{arrival});
+    require(stepPlanetaryImpacts(crowded, crowded.time, arrival.arrivalYears)
+                && crowded.felsic[0] < placed[0] && crowded.craters.size() == 96
+                && std::none_of(crowded.craters.begin(), crowded.craters.end(),
+                    [&](const auto& crater) { return crater.id == arrival.id; }),
+            "an arrival changes terrain before the preserved catalogue is limited");
+
     planet.craters.push_back(synthetic);
     const bool didExc = applyCratersToPlanet(planet);
     const auto [fAfter, bAfter] = sumReservoirs(planet);
@@ -116,11 +196,11 @@ void testImpacts() {
         const double ang = distM / PlanetRadius;
         return Vec3{std::sin(ang), 0.0, std::cos(ang)};
     };
-    const ImpactRelief sCenter = evaluateImpactRelief(simpleList, dirAtDist(0.0), 0.0, 42);
-    const ImpactRelief sRim = evaluateImpactRelief(simpleList, dirAtDist(600.0), 0.0, 42);
-    const ImpactRelief sEjecta = evaluateImpactRelief(simpleList, dirAtDist(950.0), 0.0, 42);
-    const ImpactRelief sEdgeIn = evaluateImpactRelief(simpleList, dirAtDist(simple.ejectaRadiusM * 0.995), 0.0, 42);
-    const ImpactRelief sFar = evaluateImpactRelief(simpleList, dirAtDist(2500.0), 0.0, 42);
+    const ImpactRelief sCenter = evaluateImpactRelief(simpleList, dirAtDist(0.0), 0.0);
+    const ImpactRelief sRim = evaluateImpactRelief(simpleList, dirAtDist(600.0), 0.0);
+    const ImpactRelief sEjecta = evaluateImpactRelief(simpleList, dirAtDist(950.0), 0.0);
+    const ImpactRelief sEdgeIn = evaluateImpactRelief(simpleList, dirAtDist(simple.ejectaRadiusM * 0.995), 0.0);
+    const ImpactRelief sFar = evaluateImpactRelief(simpleList, dirAtDist(2500.0), 0.0);
     require(sCenter.offset < -180.0 && sRim.offset > 15.0 && sEjecta.offset > 2.0
                 && std::abs(sEdgeIn.offset) < 1e-3 && sFar.offset == 0.0,
             "simple bowl crater has deep cavity, raised rim, decaying ejecta, and continuous zero boundary at ejectaRadiusM");
@@ -142,31 +222,18 @@ void testImpacts() {
     subGridPlanet.craters.push_back(tinyBasin);
     const bool subExc = applyCratersToPlanet(subGridPlanet);
     require(!subExc && !subGridPlanet.craters[0].excavatedOnGrid,
-            "sub-grid crater with zero collar cells leaves excavatedOnGrid=false so analytic relief stays full strength");
+            "sub-grid crater with zero collar cells leaves the cell unchanged");
 
-    // Verify rifted continental daughter-block re-binding keeps craters on their true daughter continent.
-    SpherePlanet riftPlanet = planet;
-    riftPlanet.craters.clear();
-    if (riftPlanet.tectonics.blocks.size() >= 2) {
-        const CrustBlock& childA = riftPlanet.tectonics.blocks[0];
-        const CrustBlock& childB = riftPlanet.tectonics.blocks[1];
-        ImpactCrater rifted{};
-        rifted.id = 0x21F70001ULL;
-        rifted.blockId = childA.id; // stale parent ID now belonging to childA
-        rifted.blockLocalDir = childB.restCenter; // point actually inside sibling childB
-        rifted.unitDir = mulMat(childA.rot, childB.restCenter);
-        rifted.formedAtYears = riftPlanet.time - 1.0e6;
-        rifted.radiusM = 12000.0;
-        rifted.depthM = 800.0;
-        rifted.rimHeightM = 200.0;
-        rifted.ejectaRadiusM = 36000.0;
-        rifted.cosReach = std::cos(rifted.ejectaRadiusM / PlanetRadius);
-        rifted.freshness = 1.0;
-        riftPlanet.craters.push_back(rifted);
-        stepPlanetaryImpacts(riftPlanet, riftPlanet.time, riftPlanet.time + 1.0e5);
-        require(!riftPlanet.craters.empty() && riftPlanet.craters[0].blockId == childB.id,
-                "syncCraterDrift re-binds craters from stale rifted parent block ID onto the daughter block containing blockLocalDir");
-    }
+    // An impact marker is carried by the simulated velocity on the crust.
+    SpherePlanet drift = planet;
+    drift.impactors.reset();
+    drift.craters = {tinyBasin};
+    std::fill(drift.velocity.begin(), drift.velocity.end(), Vec3{0.03, 0.0, 0.0});
+    stepPlanetaryImpacts(drift, drift.time, drift.time + 1.0e5);
+    require(drift.craters.size() == 1 && drift.craters.front().unitDir.x > 0.0,
+            "crater follows the velocity of its material");
+    require(subGridPlanet.basalt == planet.basalt && subGridPlanet.sediment == planet.sediment,
+            "an unresolved cavity cannot mutate a rock reservoir");
 
     std::vector<ImpactCrater> complexList;
     ImpactCrater complex{};
@@ -180,8 +247,8 @@ void testImpacts() {
     complex.cosReach = std::cos(complex.ejectaRadiusM / PlanetRadius);
     complex.freshness = 1.0;
     complexList.push_back(complex);
-    const ImpactRelief cPeak = evaluateImpactRelief(complexList, dirAtDist(0.0), 0.0, 42);
-    const ImpactRelief cFloor = evaluateImpactRelief(complexList, dirAtDist(3200.0), 0.0, 42);
+    const ImpactRelief cPeak = evaluateImpactRelief(complexList, dirAtDist(0.0), 0.0);
+    const ImpactRelief cFloor = evaluateImpactRelief(complexList, dirAtDist(3200.0), 0.0);
     require(cPeak.offset > cFloor.offset + 200.0 && cFloor.meltSheet > 0.5,
             "complex crater produces central rebound peak rising above impact melt floor");
 
@@ -203,10 +270,26 @@ void testImpacts() {
     require(atBoom.flashIntensity == 0.0 && atBoom.blastOverpressurePa > 200.0 && atBoom.boomEventId == live.id,
             "delayed acoustic blast overpressure arrives at sound speed ~slant/340 s later");
 
-    // 6. Early LHB planet (0.7 Gyr) preserves fresher/denser bombardment record than weathered 4.6 Gyr planet.
-    const SpherePlanet lhb = evolveSpherePlanet(42, 0.7e9, 4);
-    require(lhb.craters.size() > planet.craters.size(),
-            "Late Heavy Bombardment epoch (0.7 Gyr) preserves significantly more craters than weathered 4.6 Gyr planet");
+    ImpactEvent valleyBurst = live;
+    valleyBurst.surfaceAltitudeM = -5000.0;
+    valleyBurst.airburstAltM = 4000.0;
+    const auto lookDown = impactEffectAt({valleyBurst}, live.unitDir, 1000.8, {}, 1000.0);
+    const auto hearBelow = impactEffectAt({valleyBurst}, live.unitDir, 1000.0 + 2000.0 / 340.0 + 0.4, {}, 1000.0);
+    require(lookDown.flashIntensity > 0.25 && dot(lookDown.flashDirEcef, live.unitDir) < -0.99
+                && lookDown.blastOverpressurePa == 0.0 && hearBelow.boomEventId == live.id,
+            "an airburst above a deep basin uses source and observer altitudes for direction and sound");
+
+    // Compare the same scar under solid and molten surroundings. Ongoing
+    // bombardment and lithospheric recycling can change snapshot counts.
+    SpherePlanet solid = drift;
+    std::fill(solid.velocity.begin(), solid.velocity.end(), Vec3{});
+    std::fill(solid.magmaShare.begin(), solid.magmaShare.end(), 0.0f);
+    SpherePlanet relaxed = solid;
+    std::fill(relaxed.magmaShare.begin(), relaxed.magmaShare.end(), 1.0f);
+    stepPlanetaryImpacts(solid, drift.time, drift.time + 30.0e6);
+    stepPlanetaryImpacts(relaxed, drift.time, drift.time + 30.0e6);
+    require(relaxed.craters.empty() && !solid.craters.empty() && solid.craters.front().freshness < 1.0,
+            "an existing scar fades and relaxes quickly on molten terrain");
 
     // 7. Oblique impact angle physics: ellipticity (theta < 15 deg), uprange gouge, butterfly ejecta & Poncelet stopping.
     const CraterScaling obliqueIron = computeImpactScaling(8.0, 3.0, 10.0, ImpactorKind::Iron);
@@ -242,9 +325,9 @@ void testImpacts() {
         const double ang = r / PlanetRadius;
         return r > 1e-9 ? Vec3{(dxM / r) * std::sin(ang), (dyM / r) * std::sin(ang), std::cos(ang)} : Vec3{0.0, 0.0, 1.0};
     };
-    const ImpactRelief ejDown = evaluateImpactRelief({obCrater}, dirXY(+9000.0, 0.0), 0.0, 42, 4.6e9);
-    const ImpactRelief ejSide = evaluateImpactRelief({obCrater}, dirXY(0.0, +7000.0), 0.0, 42, 4.6e9);
-    const ImpactRelief ejUp   = evaluateImpactRelief({obCrater}, dirXY(-9000.0, 0.0), 0.0, 42, 4.6e9);
+    const ImpactRelief ejDown = evaluateImpactRelief({obCrater}, dirXY(+9000.0, 0.0), 0.0, 4.6e9);
+    const ImpactRelief ejSide = evaluateImpactRelief({obCrater}, dirXY(0.0, +7000.0), 0.0, 4.6e9);
+    const ImpactRelief ejUp   = evaluateImpactRelief({obCrater}, dirXY(-9000.0, 0.0), 0.0, 4.6e9);
     require(ejDown.ejecta > ejUp.ejecta * 1.4 && ejSide.ejecta > ejUp.ejecta * 1.3,
             "oblique crater produces downrange & crossrange butterfly ejecta over uprange forbidden zone");
 
@@ -259,27 +342,27 @@ void testImpacts() {
             const double axisLen = (dir < 2) ? aSemi : bSemi;
             const double sign = (dir == 0) ? -1.0 : 1.0;
             double prev = evaluateImpactRelief({obCrater}, dirXY(dir < 2 ? sign * (axisLen * 0.80) : 0.0,
-                                                                 dir == 2 ? (axisLen * 0.80) : 0.0), 0.0, 42, 4.6e9).offset;
+                                                                 dir == 2 ? (axisLen * 0.80) : 0.0), 0.0, 4.6e9).offset;
             for (int k = 1; k <= 60; ++k) {
                 const double s = axisLen * (0.80 + 0.40 * (double(k) / 60.0));
                 const double cur = evaluateImpactRelief({obCrater}, dirXY(dir < 2 ? sign * s : 0.0,
-                                                                          dir == 2 ? s : 0.0), 0.0, 42, 4.6e9).offset;
+                                                                          dir == 2 ? s : 0.0), 0.0, 4.6e9).offset;
                 maxRimStep = std::max(maxRimStep, std::abs(cur - prev));
                 prev = cur;
             }
         }
         // Sweep crossrange outer flank through rho in [2.6, 3.6] to ensure zero cliff at cull boundary.
         double maxFlankStep = 0.0;
-        double prevFlank = evaluateImpactRelief({obCrater}, dirXY(0.0, bSemi * 2.6), 0.0, 42, 4.6e9).offset;
+        double prevFlank = evaluateImpactRelief({obCrater}, dirXY(0.0, bSemi * 2.6), 0.0, 4.6e9).offset;
         for (int k = 1; k <= 40; ++k) {
             const double s = bSemi * (2.6 + 1.0 * (double(k) / 40.0));
-            const double cur = evaluateImpactRelief({obCrater}, dirXY(0.0, s), 0.0, 42, 4.6e9).offset;
+            const double cur = evaluateImpactRelief({obCrater}, dirXY(0.0, s), 0.0, 4.6e9).offset;
             maxFlankStep = std::max(maxFlankStep, std::abs(cur - prevFlank));
             prevFlank = cur;
         }
         // Sweep across xPar = 0 inside uprange gouge region (y = 0, x from -100 m to +100 m around crossrange rim).
-        const double gMinus = evaluateImpactRelief({obCrater}, dirXY(-5.0, bSemi * 1.05), 0.0, 42, 4.6e9).offset;
-        const double gPlus  = evaluateImpactRelief({obCrater}, dirXY(+5.0, bSemi * 1.05), 0.0, 42, 4.6e9).offset;
+        const double gMinus = evaluateImpactRelief({obCrater}, dirXY(-5.0, bSemi * 1.05), 0.0, 4.6e9).offset;
+        const double gPlus  = evaluateImpactRelief({obCrater}, dirXY(+5.0, bSemi * 1.05), 0.0, 4.6e9).offset;
         require(maxRimStep < 25.0 && maxFlankStep < 2.0 && std::abs(gPlus - gMinus) < 1.0,
                 "oblique elliptical crater relief is C^0-continuous across rim, crossrange flank cull, and xPar=0 gouge");
     }
@@ -287,7 +370,7 @@ void testImpacts() {
     // Verify exact Poncelet (1839) / Allen et al. (1957) stopping depth without any factor-of-2 error:
     // d = (m / (C_d rho_t A)) * ln(1 + C_d rho_t v^2 / (2 R_t)) at sub-hypervelocity v = 1 km/s.
     {
-        const CraterScaling slowIron = computeImpactScaling(2.0, 1.0, 90.0, ImpactorKind::Iron, 0.0, 2700.0, 9.81);
+        const CraterScaling slowIron = computeImpactScaling(2.0, 1.0, 90.0, ImpactorKind::Iron, {.airDensityKgM3 = 0.0});
         const double area = std::numbers::pi * 1.0 * 1.0;
         const double exactPoncelet = (slowIron.impactorMassKg / (2700.0 * area))
                                    * std::log(1.0 + (2700.0 * 1000.0 * 1000.0) / (2.0 * 5.0e7));
@@ -295,8 +378,8 @@ void testImpacts() {
                 "Poncelet stopping depth matches exact analytical integral without factor-of-2 error");
     }
 
-    const ImpactRelief hotFloor  = evaluateImpactRelief({obCrater}, dirXY(+1500.0, 0.0), 0.0, 42, 4.6e9);
-    const ImpactRelief coldFloor = evaluateImpactRelief({obCrater}, dirXY(+1500.0, 0.0), 0.0, 42, 4.6e9 + 50.0e6);
+    const ImpactRelief hotFloor  = evaluateImpactRelief({obCrater}, dirXY(+1500.0, 0.0), 0.0, 4.6e9);
+    const ImpactRelief coldFloor = evaluateImpactRelief({obCrater}, dirXY(+1500.0, 0.0), 0.0, 4.6e9 + 50.0e6);
     require(hotFloor.residualHeatK > 50.0 && coldFloor.residualHeatK < 1.0 && hotFloor.meteoriteCore > 0.1
                 && hotFloor.meteoriteCoreKind == ImpactorKind::Iron,
             "fresh melt sheet radiates Carslaw-Jaeger residual heat that cools over Myr, and downrange floor exposes arrested core");
@@ -334,16 +417,20 @@ void testImpacts() {
             "impact ejecta dust puff advects downwind with local ECEF wind vector");
 
     // Global T16 SpectralAir ejecta dust injection cools sunlit impact column via Beer-Lambert attenuation.
-    SpectralAir cleanAir = makeSpectralAir(planet, 16);
+    SpherePlanet drySurface = planet;
+    drySurface.surfaceWater = 0.0;
+    std::fill(drySurface.oceanWet.begin(), drySurface.oceanWet.end(), uint8_t{0});
+    std::fill(drySurface.oceanMask.begin(), drySurface.oceanMask.end(), 0.0f);
+    SpectralAir cleanAir = makeSpectralAir(drySurface, 16);
     SpectralAir dustyAir = cleanAir;
     dustStrike.ejectaDustKg = 5.0e14; // Chicxulub-scale aerosol cloud
     const Instant noon{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = planet.time};
     // Place strike right on the sunlit subsolar point so Beer-Lambert shortwave dimming cools strongly.
     const Vec3 sunDir = normalized(skyAt(noon).sun);
     dustStrike.unitDir = sunDir;
-    injectImpactEjectaDust(dustyAir, planet, {dustStrike}, 14400.0);
-    stepSpectralAir(cleanAir, planet, noon, 14400.0);
-    stepSpectralAir(dustyAir, planet, noon, 14400.0);
+    injectImpactEjectaDust(dustyAir, drySurface, {dustStrike}, 14400.0);
+    stepSpectralAir(cleanAir, drySurface, noon, 14400.0);
+    stepSpectralAir(dustyAir, drySurface, noon, 14400.0);
     const AirSample cleanS = sampleSpectralAir(cleanAir, sunDir, 0.0);
     const AirSample dustyS = sampleSpectralAir(dustyAir, sunDir, 0.0);
     require(dustyS.dust > cleanS.dust * 50.0 && dustyS.temperature < cleanS.temperature - 0.15,
@@ -354,6 +441,5 @@ void testImpacts() {
               << "m chicxulubD=" << chicxulub.finalDiameterM * 0.001
               << "km obliqueEll=" << obliqueIron.ellipticity
               << " impactCoolK=" << (dustyS.temperature - cleanS.temperature)
-              << " craters(4.6Ga)=" << planet.craters.size()
-              << " craters(0.7Ga)=" << lhb.craters.size() << "\n";
+              << " preserved and resolved crater transfer OK\n";
 }
