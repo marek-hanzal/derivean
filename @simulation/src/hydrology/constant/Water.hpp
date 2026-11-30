@@ -5,6 +5,7 @@
 namespace derivean::sim {
 
 inline constexpr double Gravity = 9.81;              // m/s²
+inline constexpr double LiquidEquivalentDensity = 1000.0; // kg/m³ used by the water mass ledger
 inline constexpr double OpenWater = 1e-3;            // m of depth from which a cell is open water rather than wet ground
 inline constexpr double BedRoughness = 0.035;        // Manning coefficient of a natural bed, s/m^(1/3)
 inline constexpr double OrificeCoefficient = 0.6;    // discharge coefficient of a sharp-edged opening

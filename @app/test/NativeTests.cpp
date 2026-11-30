@@ -715,6 +715,33 @@ void testLavaLight() {
            "exposed lava and primordial melt are warm local emitters positioned in render space");
 }
 
+void testGlobePointerOwnership() {
+    using derivean::app::handleInputEvent;
+    derivean::app::InputState input;
+    input.globeOpen = true;
+    const float distance = input.globeView.distance;
+
+    SDL_Event wheel{};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.y = 1.0f;
+    handleInputEvent(input, wheel, nullptr, true);
+    expect(input.globeView.distance == distance, "a panel scroll does not zoom the planet");
+    handleInputEvent(input, wheel, nullptr);
+    expect(input.globeView.distance < distance, "a scroll outside panels zooms the planet");
+
+    SDL_Event button{};
+    button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.button = SDL_BUTTON_LEFT;
+    handleInputEvent(input, button, nullptr, true);
+    expect(!input.globeDragging, "a panel click does not start an orbital drag");
+    handleInputEvent(input, button, nullptr);
+    expect(input.globeDragging, "a click outside panels starts an orbital drag");
+    button.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    handleInputEvent(input, button, nullptr, true);
+    expect(!input.globeDragging && input.globeOpen && !input.queuedTeleportSphere,
+        "releasing over a panel ends the drag without teleporting");
+}
+
 void testDoubleSpaceFlight() {
     derivean::app::InputState in{};
     auto sendKey = [&](SDL_Keycode key, uint64_t timeMs) {
@@ -765,6 +792,7 @@ int main() {
     testCelestialFx();
     testStormLightningFx();
     testInspectorAndEpochs();
+    testGlobePointerOwnership();
     testDoubleSpaceFlight();
     testTsunamiWaterline();
     testLavaLight();

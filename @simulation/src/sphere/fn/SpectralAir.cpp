@@ -1,5 +1,6 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (~515 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (553 lines).
 #include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -9,6 +10,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
 #include "sphere/fn/StormSystems.hpp"
@@ -23,7 +25,6 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double SeaPressure = 101325.0;   // Pa
 constexpr double AirDensity = 1.225;       // kg/m³
 constexpr double AlbedoOcean = 0.08;
 constexpr double AlbedoLand = 0.25;
@@ -64,7 +65,8 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     air.snowpack.assign(total, 0.0);
     air.soilMoisture.assign(total, 0.0);
     air.surfaceWater.assign(total, 0.0);
-    air.pressure.assign(total, SeaPressure);
+    air.referencePressurePa = planet.state.surfacePressurePa;
+    air.pressure.assign(total, air.referencePressurePa);
     air.precipitation.assign(total, 0.0);
     air.cloudCover.assign(total, 0.3);
     air.dust.assign(total, 1e-8);
@@ -72,7 +74,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     projectWeatherSurface(air, planet);
     WeatherLakes lakes = projectWeatherLakes(air, planet);
     for (size_t i = 0; i < total; ++i) air.landMask[i] = std::max(air.landMask[i], lakes.cover[i]);
-    const double magmaExcess = std::max(0.0, planet.surfaceKelvin - 290.0);
+    const double surfaceOffset = planet.surfaceKelvin - 288.0;
     for (int j = 0; j < b.nLat; ++j) {
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
         for (int i = 0; i < b.nLon; ++i) {
@@ -80,14 +82,14 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const Vec3 dir{cosL * exact::cos(lon), cosL * exact::sin(lon), sinL};
             const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
             const double above = air.orography[idx];
-            const double magma = air.magma[idx];
             const double land = air.landMask[idx] - lakes.cover[idx];
-            const double defaultT = std::clamp(250.0 + 52.0 * cosL - WeatherLapseRate * above, 220.0, 315.0) + magma * magmaExcess;
+            const double defaultT = std::clamp(250.0 + 52.0 * cosL - WeatherLapseRate * above, 220.0, 315.0)
+                                  + surfaceOffset;
             const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                 ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                 : 0.0;
             const double t = oceanW > 0.0
-                ? defaultT * (1.0 - oceanW) + (air.seaSurfaceTemp[idx] + magma * magmaExcess) * oceanW
+                ? std::lerp(defaultT, air.seaSurfaceTemp[idx], oceanW)
                 : defaultT;
             air.temperature[idx] = t;
 
@@ -134,7 +136,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     // Initialize closed global hydrologic mass ledger across ocean, vapour, snowpack, surface water & soil (DREV-014).
     const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(b.nLon);
     WaterCycleLedger ledger{};
-    air.condensedReferenceKg = std::max(0.0, planet.surfaceWater) * WeatherWaterDensity;
+    air.condensedReferenceKg = std::max(0.0, planet.surfaceWater) * LiquidEquivalentDensity;
     for (int j = 0; j < b.nLat; ++j) {
         const double cellArea = b.weight[size_t(j)] * areaScale;
         for (int i = 0; i < b.nLon; ++i) {
@@ -145,11 +147,22 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             ledger.soilMassKg += air.soilMoisture[idx] * cellArea;
         }
     }
-    const double available = std::max(0.0, planet.ledger.waterInventory) * WeatherWaterDensity;
+    const double uncondensed = vaporWaterVolume(planet) * LiquidEquivalentDensity;
+    const double available = air.condensedReferenceKg + uncondensed;
     const double seeded = ledger.totalMassKg();
-    const double uncondensed = std::max(0.0, available - air.condensedReferenceKg);
-    ledger.uncondensedMassKg = std::max(0.0, uncondensed - seeded);
-    ledger.oceanMassKg = std::max(0.0, air.condensedReferenceKg - std::max(0.0, seeded - uncondensed));
+    if (seeded > available) {
+        const double share = available / seeded;
+        for (auto* field : {&air.moisture, &air.snowpack, &air.surfaceWater, &air.soilMoisture})
+            for (double& amount : *field) amount *= share;
+        ledger.vapourMassKg *= share;
+        ledger.snowpackMassKg *= share;
+        ledger.surfaceMassKg *= share;
+        ledger.soilMassKg *= share;
+    }
+    const double active = ledger.totalMassKg();
+    ledger.interiorMassKg = rockWaterVolume(planet) * LiquidEquivalentDensity;
+    ledger.uncondensedMassKg = std::max(0.0, uncondensed - active);
+    ledger.oceanMassKg = std::max(0.0, air.condensedReferenceKg - std::max(0.0, active - uncondensed));
     air.waterLedger = ledger;
     syncWeatherLakes(air, std::move(lakes));
     air.waterLedger.initialMassKg = air.waterLedger.totalMassKg();
@@ -158,16 +171,17 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
 }
 
 void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
-    // Add only newly condensed water. Rebinding the absolute ocean mass would overwrite weather's
-    // evaporation and precipitation, and calling synchronization twice would change the budget.
-    const double target = std::max(0.0, planet.surfaceWater) * WeatherWaterDensity;
-    const double condensed = std::min(air.waterLedger.uncondensedMassKg, std::max(0.0, target - air.condensedReferenceKg));
-    air.waterLedger.uncondensedMassKg -= condensed;
-    air.waterLedger.oceanMassKg += condensed;
-    air.condensedReferenceKg = target;
     air.rotation = planet.mantle.omega;
+    air.volcanic.datumM = weatherDatum(planet);
+    const double pressureRatio = planet.state.surfacePressurePa / air.referencePressurePa;
+    for (double& pressure : air.pressure) pressure *= pressureRatio;
+    air.referencePressurePa = planet.state.surfacePressurePa;
     projectWeatherSurface(air, planet);
-    syncWeatherLakes(air, projectWeatherLakes(air, planet));
+    const GeologicalWaterTargets targets{
+        rockWaterVolume(planet) * LiquidEquivalentDensity,
+        std::max(0.0, planet.surfaceWater) * LiquidEquivalentDensity,
+    };
+    syncWeatherLakes(air, projectWeatherLakes(air, planet), targets);
 }
 
 void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant& instant, double dt, Workers* workers) {
@@ -224,7 +238,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const double frictionRate = 1.0 / (3.0 * 86400.0);
     const double jetRelaxRate = 1.0 / (3.2 * 86400.0);
     const double eddyForceRate = 1.0 / (2.2 * 86400.0);
-    const double magmaExcess = std::max(0.0, planet.surfaceKelvin - 290.0);
+    const double surfaceOffset = planet.surfaceKelvin - 288.0;
+    const double pressureScale = air.referencePressurePa / StandardPressurePa;
     const double driftPhase = air.timeSeconds * 1.4e-6;
     const double cosP = exact::cos(driftPhase), sinP = exact::sin(driftPhase);
     const uint64_t seed = planet.seed;
@@ -294,14 +309,15 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 const double dustTrans = aerosolTau > 0.0 ? exact::exp(-0.55 * aerosolTau) : 1.0;
                 const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx])
                                       * volcanicTransmission * dustTrans;
-                // Greenhouse-adjusted radiative equilibrium coupled to simulated ocean SST (gyres + upwelling + THC) + Hadean magma.
-                const double radEq = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0);
+                // Greenhouse-adjusted radiative equilibrium coupled to simulated ocean SST with the same global temperature offset as the surface.
+                const double radEq = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0)
+                                   + surfaceOffset;
                 const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                     ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                     : 0.0;
-                const double eqTemp = radEq * (1.0 - 0.65 * oceanW)
-                                    + (oceanW > 0.0 ? air.seaSurfaceTemp[idx] * (0.65 * oceanW) : 0.0)
-                                    + air.magma[idx] * magmaExcess;
+                const double eqTemp = oceanW > 0.0
+                    ? std::lerp(radEq, air.seaSurfaceTemp[idx], 0.65 * oceanW)
+                    : radEq;
                 const double thermalTau = landShare > 0.5 ? 2.5 * 86400.0 : 25.0 * 86400.0;
                 // The transported temperature uses a common datum. Restore this column's lapse
                 // adjustment after advection so a slope does not advect the elevation correction.
@@ -345,7 +361,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 const double pVortCore = -860.0 * cycLift;
                 const double pThermal = -85.0 * tAnom;
                 const double pSubtrop = 220.0 * hadleySub - 200.0 * itczLift;
-                air.pressure[idx] = std::clamp(SeaPressure + pEddyGeo + pVortCore + pThermal + pSubtrop, 96500.0, 104200.0);
+                air.pressure[idx] = pressureScale * std::clamp(StandardPressurePa + pEddyGeo + pVortCore + pThermal + pSubtrop,
+                                                               96500.0, 104200.0);
 
                 // Carry semi-Lagrangian cloud & dust advection into the hydrologic pass below.
                 nextCloud[idx] = sampleWeatherGrid(b, air.cloudCover, departureRows, departureCols);

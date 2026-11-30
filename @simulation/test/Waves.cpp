@@ -1,6 +1,8 @@
-// Cohesive wave spectrum, surface sampling and flow integration cases (400 lines).
+// Cohesive wave spectrum, surface sampling and flow integration cases (509 lines).
 #include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
 #include "water/fn/FreshwaterIce.hpp"
@@ -10,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <numbers>
 
 using namespace derivean::sim;
@@ -20,6 +23,84 @@ void require(bool condition, const char* message) {
     if (condition) return;
     std::cerr << "FAIL [Waves]: " << message << '\n';
     std::exit(1);
+}
+
+void checkRetainedSeaCurrent() {
+    SpherePlanet planet;
+    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(1));
+    const auto& grid = *planet.grid;
+    const size_t cells = size_t(grid.cells);
+    const auto [basin, other, dry] = grid.triangles.front().v;
+    const Vec3 direction = normalized(0.72 * grid.centre[basin] + 0.18 * grid.centre[other] + 0.10 * grid.centre[dry]);
+    const TangentAnchor anchor = anchorAt(direction);
+    planet.surfaceWater = 100.0 * grid.area[basin];
+    planet.seaLevel = DryWaterLevel;
+    planet.elevation.assign(cells, -40.0f);
+    planet.felsic.assign(cells, 0.0);
+    planet.basalt.assign(cells, 0.0);
+    planet.sediment.assign(cells, 0.0);
+    planet.magmaShare.assign(cells, 0.0f);
+    planet.temperature.assign(cells, 290.0f);
+    planet.precipitation.assign(cells, 0.0f);
+    planet.geotherm.assign(cells, 0.03f);
+    planet.digFloor.assign(cells, 1000.0f);
+    planet.basement.assign(cells, Basement::Oceanic);
+    planet.oceanMask.assign(cells, 0.0f);
+    planet.oceanWet.assign(cells, 0);
+    planet.marinePoolLevel.assign(cells, DryWaterLevel);
+    planet.oceanCurrent.assign(cells, {});
+    constexpr double BasinHead = -8.0, OtherHead = -5.0;
+    planet.marinePoolLevel[basin] = BasinHead;
+    planet.marinePoolLevel[other] = OtherHead;
+    const Vec3 tangent = anchor.east - grid.centre[basin] * dot(anchor.east, grid.centre[basin]);
+    planet.oceanCurrent[basin] = 0.8 * tangent;
+    planet.oceanCurrent[other] = -4.0 * anchor.east;
+    planet.oceanCurrent[dry] = -8.0 * anchor.east;
+    const Vec3 moon = anchor.up * 3.844e8;
+    const auto calm = buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.seaLevel,
+                                         0.0, 0.0, 0.0, 0.0, 0.0);
+    const auto current = sampleWaterFlow(calm, 0.0, 0.0, WaterMedium::Fresh);
+    require(current.medium == WaterMedium::Fresh && current.waterBody != 0 &&
+                current.waterDepth == BasinHead + 40.0 &&
+                std::abs(current.velX - dot(planet.oceanCurrent[basin], anchor.east)) < 1e-6 &&
+                sampleWaterFlow(calm, 0.0, 0.0, WaterMedium::Marine).waterBody == 0,
+            "a retained sea alone uses its own current with no wind, tide or current from nearby different heads");
+
+    planet.seaLevel = 0.0;
+    planet.oceanWet[dry] = 1;
+    planet.oceanMask[dry] = 1.0f;
+    WaterFlowTerrain terrain;
+    const auto tidal = buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.seaLevel,
+                                          2.0, 1.0, 0.0, 0.0, 0.0, &terrain);
+    const auto inland = sampleWaterFlow(tidal, 0.0, 0.0, WaterMedium::Fresh);
+    require(inland.valid && inland.velX == current.velX && inland.velZ == current.velZ &&
+                tidal.waterDepth == calm.waterDepth,
+            "the retained sea keeps its own fixed head and velocity when the primary ocean tides");
+
+    const size_t n = size_t(tidal.size);
+    for (size_t z = 0; z < n; ++z)
+        for (size_t x = n / 2; x < n; ++x)
+            terrain.centers[z * n + x].freshwaterLevel = OtherHead;
+    const auto split = buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.seaLevel,
+                                          0.0, 0.0, 0.0, 0.0, 0.0, &terrain);
+    const size_t right = (n / 2) * n + n / 2;
+    const size_t left = right - 1;
+    require(split.waterBody[left] != 0 && split.waterBody[right] != 0 &&
+                split.waterBody[left] != split.waterBody[right] &&
+                split.velX[left] == 0.0f && split.velX[right] == 0.0f,
+            "opposing currents cannot borrow transport across a separating marine head");
+
+    for (size_t z = 0; z < n; ++z)
+        for (size_t x = n / 2; x < n; ++x)
+            terrain.centers[z * n + x].marinePool = false;
+    const auto saltAndFresh = buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.seaLevel,
+                                                 0.0, 0.0, 0.0, 0.0, 0.0, &terrain);
+    const auto freshSide = sampleWaterFlow(saltAndFresh, 0.5, 0.0, WaterMedium::Fresh);
+    require(saltAndFresh.waterBody[left] != 0 && saltAndFresh.waterBody[right] != 0 &&
+                saltAndFresh.waterBody[left] != saltAndFresh.waterBody[right] &&
+                saltAndFresh.velX[left - 1] > 0.5f && saltAndFresh.velX[left] == 0.0f &&
+                freshSide.waterBody == saltAndFresh.waterBody[right] && freshSide.velX == 0.0 && freshSide.velZ == 0.0,
+            "an adjacent freshwater lake at its own head does not receive a retained sea current");
 }
 
 } // namespace
@@ -42,25 +123,51 @@ void testWaves() {
     require(springCalm.tideHeight > 0.5 && springCalm.tideHeight > neapCalm.tideHeight + 0.5,
             "spring high tide under overhead Moon exceeds neap tide significantly");
 
-    const WaveField storm = computeWaveField(springSky, observer, 0.0, 18.0, 6.0, 10.0, 1.0, 95000.0, 8.5);
+    const double stormAnomaly = waterSurfacePressureAnomaly(95000.0, 101325.0, 0.0);
+    const WaveField storm = computeWaveField(springSky, observer, 0.0, 18.0, 6.0, 10.0, 1.0, stormAnomaly, 8.5);
     require(storm.significantHeight > springCalm.significantHeight * 3.0,
             "strong wind builds much higher significant wave height");
     require(storm.waveEnergy > springCalm.waveEnergy * 9.0,
             "wave energy scales quadratically with significant wave height");
     require(storm.barometricSurge > 0.55 && storm.barometricSurge < 0.72,
-            "950 hPa cyclone raises ocean level by ~0.63 m via inverse barometer effect");
+            "a 63.25 hPa pressure deficit raises the sea by about 0.63 m");
+    constexpr double denseReferencePa = 202650.0;
+    const double uniformAnomaly = waterSurfacePressureAnomaly(denseReferencePa, denseReferencePa, WeatherScaleHeight);
+    require(computeTideEstimate(springSky, observer, 1.0, uniformAnomaly).barometricSurge == 0.0,
+            "a uniform atmosphere has no barometric tide even with higher mean pressure");
+    const double denseStormPa = denseReferencePa + stormAnomaly;
+    const double sameDeficit = waterSurfacePressureAnomaly(denseStormPa, denseReferencePa, 0.0);
+    require(computeTideEstimate(springSky, observer, 1.0, sameDeficit).barometricSurge == storm.barometricSurge,
+            "equal interface pressure anomalies drive equal water-level changes");
+    const double raisedDeficit = waterSurfacePressureAnomaly(denseStormPa, denseReferencePa, WeatherScaleHeight);
+    require(std::abs(raisedDeficit - stormAnomaly / std::numbers::e) < 1e-8,
+            "the pressure anomaly follows the atmosphere profile to the water interface");
+    require(computeTideEstimate(springSky, observer, 1.0, 4000.0).barometricSurge < 0.0,
+            "a positive pressure anomaly depresses the sea");
     require(storm.rainIntensity > 0.8 && springCalm.rainIntensity < 0.01,
             "rain intensity maps liquid precipitation cleanly to surface ripple drive");
 
     // 1b. Local water chemistry drives realistic Beer-Lambert absorption & scatter.
-    const WaterChemistry tropicalClear{28.0, 35.0, 0.02, 0.3, 0.0, 4.6, 40.0};
-    const WaterChemistry muddyClay{10.0, 8.0, 0.85, 0.0, 0.0, 4.6, 2.0};
-    const WaveField clearSea = computeWaveField(springSky, observer, 0.0, 3.0, 0.0, 10.0, 1.0, 101325.0, 0.0, tropicalClear);
-    const WaveField turbidSea = computeWaveField(springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, muddyClay);
+    const WaterChemistry tropicalClear{.temperatureC = 28.0, .sedimentTurbidity = 0.02, .carbonate = 0.3, .waterDepth = 40.0};
+    const WaterChemistry muddyClay{.temperatureC = 10.0, .salinity = 8.0, .sedimentTurbidity = 0.85, .waterDepth = 2.0};
+    const WaveField clearSea = computeWaveField(springSky, observer, 0.0, 3.0, 0.0, 10.0, 1.0, 0.0, 0.0, tropicalClear);
+    const WaveField turbidSea = computeWaveField(springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 0.0, 0.0, muddyClay);
     require(clearSea.absorption[2] < 0.025 && turbidSea.absorption[2] > clearSea.absorption[2] * 4.0,
             "tropical clear sea has crystal blue penetration while muddy clay shelf increases absorption");
     require(clearSea.scatter[2] > clearSea.scatter[0] * 10.0 && turbidSea.scatter[0] > clearSea.scatter[0] * 4.0,
             "clear ocean scatters jewel blue while suspended clay shifts scatter warmer");
+    WaterChemistry coldClear = tropicalClear;
+    coldClear.temperatureC = 2.0;
+    const WaterOptics abiotic = computeWaterOptics(coldClear, 3.0);
+    require(abiotic.absorption == clearSea.absorption && abiotic.scatter == clearSea.scatter,
+            "cold abiotic seawater has no chlorophyll contribution");
+    WaterChemistry productive = coldClear;
+    productive.marineBio = 1.0;
+    require(computeWaterOptics(productive, 3.0).absorption[2] > abiotic.absorption[2],
+            "marine productivity contributes to blue-light absorption");
+    coldClear.mineralIron = 0.5;
+    require(computeWaterOptics(coldClear, 3.0).scatter[1] > abiotic.scatter[1],
+            "supplied mineral iron changes scattering in an abiotic sea");
 
     // 2. Shoaling & breaking near shore vs open water.
     const WaveSample shallow = sampleWaveField(storm, 12.0, 5.0, 0.25, true);
@@ -94,9 +201,9 @@ void testWaves() {
     oceanForcing.swellHeight = 0.0;
     oceanForcing.localBedDepth = 60.0;
     const WaveField bayWaves = computeWaveField(
-        springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, bayForcing);
+        springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 0.0, 0.0, WaterChemistry{}, 0.0, bayForcing);
     const WaveField oceanWaves = computeWaveField(
-        springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, oceanForcing);
+        springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 0.0, 0.0, WaterChemistry{}, 0.0, oceanForcing);
     require(oceanWaves.significantHeight > bayWaves.significantHeight * 2.5,
             "open-ocean fetch builds much larger JONSWAP waves than a sheltered 350 m bay at the same 14 m/s wind");
     require(oceanWaves.dominantPeriod > bayWaves.dominantPeriod * 1.5,
@@ -104,15 +211,15 @@ void testWaves() {
 
     WaveForcing shortFetch = bayForcing;
     shortFetch.fetchMeters = 40.0;
-    const auto narrow = computeWaveField(springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, shortFetch);
+    const auto narrow = computeWaveField(springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 0.0, 0.0, {}, 0.0, shortFetch);
     require(narrow.fetchMeters == 40.0 && narrow.significantHeight > 0.0
                 && std::abs(narrow.significantHeight / bayWaves.significantHeight - std::sqrt(40.0 / 350.0)) < 1e-8,
             "wind-sea growth uses the actual measured short fetch");
     shortFetch.fetchMeters = 0.0;
-    const auto blockedFetch = computeWaveField(springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, shortFetch);
+    const auto blockedFetch = computeWaveField(springSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 0.0, 0.0, {}, 0.0, shortFetch);
     require(blockedFetch.fetchMeters == 0.0 && blockedFetch.significantHeight == 0.0 && blockedFetch.waveEnergy == 0.0,
             "zero fetch generates no wind sea even in strong winds");
-    const auto neapWind = computeWaveField(neapSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, oceanForcing);
+    const auto neapWind = computeWaveField(neapSky, observer, 0.0, 14.0, 0.0, 10.0, 1.0, 0.0, 0.0, {}, 0.0, oceanForcing);
     require(neapWind.tideHeight != oceanWaves.tideHeight && neapWind.significantHeight == oceanWaves.significantHeight
                 && neapWind.components[2].amplitude == oceanWaves.components[2].amplitude,
             "changing the Moon changes the tide without directly changing wind-wave energy or roughness");
@@ -123,9 +230,9 @@ void testWaves() {
     WaveForcing followingCur = oceanForcing;
     followingCur.currentX = +0.65;
     const WaveField oppWaves = computeWaveField(
-        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, opposingCur);
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 0.0, 0.0, WaterChemistry{}, 0.0, opposingCur);
     const WaveField folWaves = computeWaveField(
-        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, followingCur);
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 0.0, 0.0, WaterChemistry{}, 0.0, followingCur);
     // Components 2..5 are the wind-sea trains.
     require(oppWaves.components[2].amplitude / oppWaves.components[2].wavelength
                 > folWaves.components[2].amplitude / folWaves.components[2].wavelength,
@@ -153,7 +260,7 @@ void testWaves() {
     WaveForcing shallowForcing = oceanForcing;
     shallowForcing.localBedDepth = 2.0;
     const WaveField shallowDisp = computeWaveField(
-        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, WaterChemistry{}, 0.0, shallowForcing);
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 0.0, 0.0, WaterChemistry{}, 0.0, shallowForcing);
     require(shallowDisp.components[2].speed < oceanWaves.components[2].speed * 0.85,
             "finite-depth dispersion slows waves on a 2 m shallow shelf");
 
@@ -161,7 +268,7 @@ void testWaves() {
     WaveForcing blockedForcing = oceanForcing;
     blockedForcing.currentX = -10.0;
     const WaveField blocked = computeWaveField(
-        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 101325.0, 0.0, {}, 0.0, blockedForcing);
+        springSky, observer, 0.0, 12.0, 0.0, 10.0, 1.0, 0.0, 0.0, {}, 0.0, blockedForcing);
     require(blocked.significantHeight == 0.0 && blocked.waveEnergy == 0.0
                 && std::all_of(blocked.components.begin(), blocked.components.end(),
                                [](const WaveComponent& wave) { return wave.amplitude == 0.0; }),
@@ -188,10 +295,10 @@ void testWaves() {
     WaveForcing phaseForcing = bayForcing;
     phaseForcing.fetchMeters = 42000.0;
     const WaveField phaseBefore = computeWaveField(
-        neapSky, observer, 0.0, 12.0, 0.0, 3600.0, 1.0, 101325.0, 0.0, {}, 0.0, phaseForcing);
+        neapSky, observer, 0.0, 12.0, 0.0, 3600.0, 1.0, 0.0, 0.0, {}, 0.0, phaseForcing);
     phaseForcing.currentX = 0.02;
     WaveField phaseAfter = computeWaveField(
-        neapSky, observer, 0.0, 12.01, 0.0, 3600.0, 1.0, 101325.0, 0.0, {}, 0.0, phaseForcing);
+        neapSky, observer, 0.0, 12.01, 0.0, 3600.0, 1.0, 0.0, 0.0, {}, 0.0, phaseForcing);
     constexpr double anchorX = 85054.23, anchorZ = 20.31;
     rebaseWaveField(phaseAfter, phaseBefore, anchorX, anchorZ, 0.0, 0.0);
     const double hBefore = sampleWaveField(phaseBefore, anchorX, anchorZ, 40.0).height;
@@ -202,7 +309,7 @@ void testWaves() {
     // 6d. Inland wave sampling and the shared depth budget.
     WaveForcing swellOnly = oceanForcing;
     swellOnly.swellHeight = 4.6;
-    const auto oceanSwell = computeWaveField(neapSky, observer, 0.0, 0.0, 0.0, 7.0, 1.0, 101325.0, 0.0, {}, 0.0, swellOnly);
+    const auto oceanSwell = computeWaveField(neapSky, observer, 0.0, 0.0, 0.0, 7.0, 1.0, 0.0, 0.0, {}, 0.0, swellOnly);
     require(oceanSwell.components[0].amplitude > 0.0 && sampleWaveField(oceanSwell, 56.0, 21.0, 9.0, false).height == 0.0,
             "landlocked lake has no wind waves or ocean swell when local wind is zero");
 
@@ -393,6 +500,8 @@ void testWaves() {
     require(frozenStill.iceCover.size() == size_t(n) * size_t(n) && frozenStill.iceCover[middle] >= 0.99f
                 && frozenStill.iceCover[dry] == 0.0f,
             "cold WaterFlowGrid populates freshwater iceCover on wet inland cells only");
+
+    checkRetainedSeaCurrent();
 
     std::cout << "PASS [Waves] springTide=" << springCalm.tideHeight << "m stormHs=" << storm.significantHeight
               << "m bayHs=" << bayWaves.significantHeight << "m oceanHs=" << oceanWaves.significantHeight

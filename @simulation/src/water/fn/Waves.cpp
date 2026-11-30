@@ -1,8 +1,9 @@
-// Cohesive wave spectrum, phase transport, impulses and point evaluation (457 lines).
+// Cohesive wave spectrum, phase transport, impulses and point evaluation (462 lines).
 #include "water/fn/Waves.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/Tide.hpp"
+#include "sphere/constant/Weather.hpp"
 #include "water/fn/WaterFlow.hpp"
 
 #include <algorithm>
@@ -67,17 +68,22 @@ constexpr std::array<double, WaveComponentCount> PhaseSeeds{0.41, 1.93, 3.17, 4.
 
 } // namespace
 
+double waterSurfacePressureAnomaly(double reducedPressurePa, double referencePressurePa, double heightAboveDatumM) {
+    return (reducedPressurePa - referencePressurePa) * exact::exp(-heightAboveDatumM / WeatherScaleHeight);
+}
+
 TideEstimate computeTideEstimate(
     const Sky& sky,
     Vec3 ecefObserver,
     double seaScale,
-    double pressurePa,
+    double pressureAnomalyPa,
     double eqTideMean) {
     TideEstimate est{};
-    constexpr double StandardPressurePa = 101325.0;
     const double eqTide = equilibriumTide(sky, ecefObserver) - eqTideMean;
     const double astroTide = std::clamp(eqTide * LoveFactor * ShelfAmplification * seaScale, -2.2, 2.2);
-    est.barometricSurge = std::clamp(((StandardPressurePa - pressurePa) / (SeaDensity * Gravity)) * seaScale, -0.6, 1.4);
+    // Bounded static inverse-barometer response. The weather reference substitutes for
+    // the instantaneous wet-area mean pressure in Gaspar & Ponte (1997, docs/credits/coasts.md).
+    est.barometricSurge = std::clamp(-pressureAnomalyPa * seaScale / (SeaDensity * Gravity), -0.6, 1.4);
     est.tideHeight = astroTide + est.barometricSurge;
     const double sunLen = length(sky.sun);
     const double moonLen = length(sky.moon);
@@ -89,16 +95,15 @@ TideEstimate computeTideEstimate(
 }
 
 WaterOptics computeWaterOptics(const WaterChemistry& chemistry, double windSpeed) {
-    // Physical water optics from local chemistry, temperature, salinity, sediment, and planetary epoch
-    //    (Pope & Fry 1997 pure-water baseline + phytoplankton chlorophyll + CDOM + suspended fines + Fe2+/silica).
+    // Effective optical coefficients based on the Pope & Fry (1997) pure-water baseline.
+    // Local temperature modulates the chlorophyll proxy only when marine productivity exists.
     const double coldFrac = std::clamp((22.0 - chemistry.temperatureC) / 22.0, 0.0, 1.0);
-    const double chlorophyll = 0.06 + 0.78 * coldFrac * coldFrac;
+    const double chlorophyll = std::clamp(chemistry.marineBio, 0.0, 1.0) * (0.06 + 0.78 * coldFrac * coldFrac);
     const double brackish = std::clamp((20.0 - chemistry.salinity) / 20.0, 0.0, 1.0);
     const double shelfStir = std::clamp((12.0 - chemistry.waterDepth) / 12.0, 0.0, 1.0)
                            * std::clamp(windSpeed / 16.0, 0.0, 1.0);
     const double turbidity = std::clamp(chemistry.sedimentTurbidity * (0.45 + 0.55 * shelfStir) + brackish * 0.25, 0.0, 1.0);
-    const double archeanFe = std::clamp((2.3 - chemistry.planetAgeGyr) / 1.0, 0.0, 1.0);
-    const double mineral = std::clamp(chemistry.mineralIron + archeanFe * 0.65, 0.0, 1.0);
+    const double mineral = std::clamp(chemistry.mineralIron, 0.0, 1.0);
     const double carb = std::clamp(chemistry.carbonate, 0.0, 1.0);
 
     // Beer-Lambert spectral absorption (1/m): clear warm seas see 25..45 m; cold/turbid/anoxic seas shift naturally.
@@ -126,7 +131,7 @@ WaveField computeWaveField(
     double windZ,
     double waveTime,
     double seaScale,
-    double pressurePa,
+    double pressureAnomalyPa,
     double rainMmH,
     const WaterChemistry& chemistry,
     double eqTideMean,
@@ -142,7 +147,7 @@ WaveField computeWaveField(
     out.scatter = optics.scatter;
 
     // 1. Volume-conserving astronomical tide (wet-mask mean removed; DREV-041) + inverse barometer storm surge.
-    const TideEstimate tide = computeTideEstimate(sky, ecefObserver, seaScale, pressurePa, eqTideMean);
+    const TideEstimate tide = computeTideEstimate(sky, ecefObserver, seaScale, pressureAnomalyPa, eqTideMean);
     out.barometricSurge = tide.barometricSurge;
     out.tideHeight = tide.tideHeight;
     out.springNeap = tide.springNeap;

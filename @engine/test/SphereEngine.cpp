@@ -82,7 +82,7 @@ void testSphereBootAndStreaming() {
         ironStrike.kind = sim::ImpactorKind::Iron;
         ironStrike.diameterM = 1.6;
         ironStrike.angleDeg = 12.0;
-        ironStrike.surfaceVelocityMs = 2400.0;
+        ironStrike.rockVelocityMs = 2400.0;
         ironStrike.impactorMassKg = 16000.0;
         ironStrike.energyJoules = 4.6e10;
         ironStrike.craterDiameterM = 4.2;
@@ -119,7 +119,7 @@ void testSphereBootAndStreaming() {
         hyperStrike.id = 0x120A0002ULL;
         hyperStrike.angleDeg = 60.0;
         hyperStrike.ellipticity = 1.0;
-        hyperStrike.surfaceVelocityMs = 15000.0;
+        hyperStrike.rockVelocityMs = 15000.0;
         hyperStrike.survivingMassKg = 0.0;
         const LocalImpactOutcome hyperRes = applyLocalImpactStrike(game, strikeFrame, hyperStrike, meltBase);
         expect(hyperRes.struck && hyperRes.meltVoxels > 0 && hyperRes.meteoriteVoxels == 0,
@@ -396,7 +396,8 @@ void testSphereBootAndStreaming() {
         projectSky(game, flashFrame, std::nullopt, false, nullptr);
         expect(flashFrame.geodynamics.impactFlash > 0.25 && flashFrame.geodynamics.impactBlastPa == 0.0,
                "live bolide projects immediate optical sky flash before acoustic arrival");
-        const double slantM = std::hypot(25000.0, 20000.0);
+        const auto eye = sim::localToEcef(game.anchor, flashFrame.eye[0], flashFrame.eye[1], flashFrame.eye[2]);
+        const double slantM = sim::length(bolide.unitDir * (sim::PlanetRadius + bolide.airburstAltM) - eye);
         game.nature.sphere.activeImpacts[0].startSeconds = game.nature.sphere.instant.seconds - (slantM / 340.0 + 0.4);
         game.emittedImpactBooms.clear();
         Frame boomFrame{};
@@ -417,7 +418,8 @@ void testSphereBootAndStreaming() {
         seaHitA.durationSec = 2400.0;
         seaHitA.energyJoules = 1.0e16;
         seaHitA.tntKilotons = 2390.0;
-        seaHitA.craterDiameterM = 1200.0;
+        seaHitA.waterCavityM = 1200.0;
+        seaHitA.waterEnergyJoules = 8.0e15;
         seaHitA.overOcean = true;
         sim::ImpactEvent seaHitB = seaHitA;
         seaHitB.id = 0x5EA10002ULL;

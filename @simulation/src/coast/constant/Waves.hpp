@@ -43,6 +43,7 @@ inline constexpr float HighestBerm = 3.0f;     // m above high water
 // decimetres a year, sandstone at millimetres, and sound granite only above three metres.
 inline constexpr float Withstand = 0.02f;
 inline constexpr float Quarry = 0.02f;
+inline constexpr float LeastWithstand = 0.03f;     // m, threshold for loose or crushed material
 inline constexpr float CrushedStrength = 0.15f;   // share of its strength rock keeps where a cell is all joint corridor
 // yr the sea has stood near its present level: the time waves have had to cut a shore of the
 // finer levels, whose settling is not a calendar. Every step of a region holds a high stand as long.

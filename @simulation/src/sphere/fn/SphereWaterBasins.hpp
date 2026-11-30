@@ -1,0 +1,16 @@
+#pragma once
+
+#include <span>
+
+namespace derivean::sim {
+
+struct IcoGrid;
+
+// Balance existing nonnegative volumes (m³) over a closed spherical terrain.
+// The floor and resulting standing heads are in metres above PlanetRadius.
+// Connected or receiving basins become marine when mixed with seawater.
+// Dry cells use DryWaterLevel. Each field has one entry per grid cell.
+void settleSphereWaterBasins(const IcoGrid&, std::span<const double> floor,
+                             std::span<double> marine, std::span<double> fresh, std::span<double> head);
+
+} // namespace derivean::sim

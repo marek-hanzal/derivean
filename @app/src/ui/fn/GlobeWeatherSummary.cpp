@@ -128,12 +128,12 @@ DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& w
     out.cloud = float(wx.data[oTop + 0]) / 255.0f;
     const float pSq = float(wx.data[oTop + 1]) / 255.0f;
     out.precipMmH = pSq * pSq * 24.0f;
-    out.presHpa = 930.0f + (float(wx.data[oTop + 2]) / 255.0f) * 120.0f;
+    out.presHpa = (930.0f + (float(wx.data[oTop + 2]) / 255.0f) * 120.0f) * wx.pressureScale;
     out.rh = float(wx.data[oTop + 3]) / 255.0f;
     const float wE = (float(wx.data[oBot + 0]) / 255.0f - 0.5f) * 130.0f;
     const float wN = (float(wx.data[oBot + 1]) / 255.0f - 0.5f) * 130.0f;
     out.windMs = std::hypot(wE, wN);
-    out.tempC = (float(wx.data[oBot + 2]) / 255.0f) * 90.0f - 45.0f;
+    out.tempC = ((float(wx.data[oBot + 2]) / 255.0f) * 90.0f - 45.0f) * wx.temperatureScale;
     return out;
 }
 
@@ -215,9 +215,10 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
             }
             if (imp.airburstAltM > 0.0) {
                 std::snprintf(dbuf, sizeof(dbuf), "Airburst @ %.0f km", imp.airburstAltM * 0.001);
+            } else if (imp.waterCavityM > 0.0) {
+                std::snprintf(dbuf, sizeof(dbuf), "Water cavity %.1f km", imp.waterCavityM * 0.001);
             } else {
-                std::snprintf(dbuf, sizeof(dbuf), imp.overOcean ? "Ocean hit · D%.1f km" : "Crater D%.1f km",
-                              imp.craterDiameterM * 0.001);
+                std::snprintf(dbuf, sizeof(dbuf), "Crater %.1f km", imp.craterDiameterM * 0.001);
             }
             m.pinLabel = pbuf;
             m.detail = dbuf;
@@ -229,6 +230,7 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
     const int w = wx.width;
     const int halfH = wx.height / 2;
     if (w > 0 && halfH > 0 && wx.data.size() >= size_t(w) * size_t(wx.height) * 4u) {
+        out.minPresHpa = 1050.0f * wx.pressureScale;
         double areaSum = 0.0, rainArea = 0.0, snowArea = 0.0, stormArea = 0.0;
         std::vector<HotspotCand> cands;
         cands.reserve(64);
@@ -245,11 +247,11 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                 const size_t oBot = (size_t(yBot) * size_t(w) + size_t(x)) * 4u;
                 const float pSq = float(wx.data[oTop + 1]) / 255.0f;
                 const float precip = pSq * pSq * 24.0f;
-                const float pres = 930.0f + (float(wx.data[oTop + 2]) / 255.0f) * 120.0f;
+                const float pres = (930.0f + (float(wx.data[oTop + 2]) / 255.0f) * 120.0f) * wx.pressureScale;
                 const float wE = (float(wx.data[oBot + 0]) / 255.0f - 0.5f) * 130.0f;
                 const float wN = (float(wx.data[oBot + 1]) / 255.0f - 0.5f) * 130.0f;
                 const float wind = std::hypot(wE, wN);
-                const float tempC = (float(wx.data[oBot + 2]) / 255.0f) * 90.0f - 45.0f;
+                const float tempC = ((float(wx.data[oBot + 2]) / 255.0f) * 90.0f - 45.0f) * wx.temperatureScale;
 
                 areaSum += areaW;
                 out.maxWindMs = std::max(out.maxWindMs, wind);

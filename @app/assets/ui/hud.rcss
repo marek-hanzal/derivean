@@ -353,15 +353,23 @@ button.danger:hover {
 }
 
 /* 3D Orbital Globe Inspector Sidebar */
-#globe-panel {
+.globe-sidebar {
     position: absolute;
-    right: 14dp;
-    top: 66dp;
-    bottom: 48dp;
-    width: 304dp;
+    top: 16dp;
+    bottom: 16dp;
+    width: 26%;
+    max-width: 304dp;
     display: block;
     overflow-y: auto;
     pointer-events: auto;
+}
+
+#globe-controls {
+    left: 14dp;
+}
+
+#globe-panel {
+    right: 14dp;
 }
 
 #globe-volcano-pin {
@@ -392,8 +400,7 @@ button.danger:hover {
 
 .globe-card {
     box-sizing: border-box;
-    width: 286dp;
-    min-width: 286dp;
+    width: 94%;
     margin-bottom: 8dp;
     background-color: rgba(10, 15, 24, 214);
     border: 1dp rgba(255, 255, 255, 38);
@@ -407,6 +414,7 @@ button.danger:hover {
 
 .globe-head {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
 }
@@ -451,21 +459,15 @@ button.chip.active {
     font-weight: 600;
 }
 
-/* Central 3-Segment Geodesic Scale Bar (1:1 with Electron Globe Map) */
+/* Geodesic scale in the map's lower margin */
 #globe-scale {
     position: absolute;
-    top: 50%;
+    bottom: 16dp;
     left: 0;
     right: 0;
-    margin-top: -12dp;
     display: flex;
     justify-content: center;
     pointer-events: none;
-}
-
-#globe-scale.active {
-    top: auto;
-    bottom: 47dp;
 }
 
 .globe-scale-wrap {

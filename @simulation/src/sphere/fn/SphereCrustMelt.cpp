@@ -1,0 +1,84 @@
+#include "sphere/fn/SphereCrustMelt.hpp"
+
+#include "core/fn/Exact.hpp"
+#include "hydrology/constant/Water.hpp"
+#include "sphere/constant/Crust.hpp"
+#include "sphere/fn/CrustHydration.hpp"
+#include "sphere/fn/CrustPetrology.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereLid.hpp"
+
+#include <algorithm>
+
+namespace derivean::sim {
+
+CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const MagmaticStock& cooling,
+                                    BasaltContact contact, double diffusionM, double surfaceK, double mantleK) {
+    if (planet.alteredCrust.empty() || cooling.volume <= 0.0 || cooling.enthalpy <= 0.0) return {};
+    auto& altered = planet.alteredCrust[i];
+    const double basalt = planet.basalt[i];
+    const double area = planet.grid->area[i];
+    const double reach = std::min({contact.depthM - contact.topM, diffusionM - contact.gapM, basalt / area});
+    if (altered.buriedWater <= 0.0 || reach <= 0.0) return {};
+
+    const double contactPressure = contact.surfacePressurePa
+        + Gravity * (contact.overburdenKgM2 + BasaltDensity * (contact.depthM - contact.topM));
+    if (contactPressure < 0.8e9) return {};
+
+    // Start from the lithosphere's conductive profile. Resolve the contact
+    // into a few slices from the intrusion to the edge of the diffusion layer
+    // (Carslaw & Jaeger 1959, credits/planet.md). The hottest slice can leave
+    // the felsic field even while cooler hydrated material beside it melts.
+    const double depth = lithosphereDepthAt(planet, i);
+    if (depth <= 0.0) return {};
+    const double rootKelvin = std::max(surfaceK, mantleK);
+    const double intrusionKelvin = surfaceK + std::max(0.0,
+        cooling.enthalpy / (BasaltDensity * cooling.volume) - SilicateFusionJkg) / SilicateHeatCapacity;
+    // Treat the coarse host as a mix of hydrated and dry basalt parcels.
+    // Only the rock supplied by the bound-water inventory enters the reaction.
+    const double waterPerM3 = BasaltDensity * HydratedBasaltWaterFraction / LiquidEquivalentDensity;
+    const double buriedHost = std::max(0.0, basalt - CrustHydrationDepthM * area);
+    if (buriedHost <= 0.0) return {};
+    const double hydrated = std::min(1.0, altered.buriedWater / (waterPerM3 * buriedHost));
+    constexpr int Slices = 4;
+    const double sliceDepth = reach / Slices;
+    double felsicMass = 0.0, meltEnergy = 0.0, hostEnergy = 0.0;
+    for (int slice = 0; slice < Slices; ++slice) {
+        const double sliceBottom = contact.depthM - slice * sliceDepth;
+        const double depthBelowCirculation = std::clamp(sliceBottom - contact.topM - CrustHydrationDepthM, 0.0, sliceDepth);
+        if (depthBelowCirculation <= 0.0) continue;
+        const double distance = slice * sliceDepth + 0.5 * depthBelowCirculation;
+        const double hostK = std::lerp(surfaceK, rootKelvin, std::clamp((contact.depthM - distance) / depth, 0.0, 1.0));
+        if (intrusionKelvin <= hostK) continue;
+        const double attenuation = exact::erfc((contact.gapM + distance) / (2.0 * diffusionM));
+        const double heatedK = hostK + (intrusionKelvin - hostK) * attenuation;
+        const auto melt = crustMelt(contactPressure - Gravity * BasaltDensity * distance, heatedK,
+                                     HydratedBasaltWaterFraction);
+        if (melt.felsicMassFraction <= 0.0) continue;
+        const double sliceVolume = depthBelowCirculation * area * hydrated;
+        const double sliceMass = sliceVolume * BasaltDensity;
+        const double product = sliceMass * melt.felsicMassFraction;
+        // The melt carries its sensible and latent heat. All remaining
+        // heated rock contributes sensible heat through the conductive lid.
+        meltEnergy += product * (SilicateFusionJkg + SilicateHeatCapacity * (heatedK - surfaceK));
+        hostEnergy += (sliceMass - product) * SilicateHeatCapacity * (heatedK - hostK);
+        felsicMass += product;
+    }
+    const double energy = meltEnergy + hostEnergy;
+    if (energy <= 0.0) return {};
+
+    const double share = std::min(1.0, cooling.enthalpy / energy);
+    const double madeMass = felsicMass * share;
+    // Jain et al. (2019), Eq. 23, credits/planet.md. A product mass m
+    // depletes m times (1 / yield - 1) as residue, leaving the rest fertile.
+    const double reactedVolume = madeMass / (BasaltDensity * MaximumFelsicMelt);
+    const double released = std::min(altered.buriedWater, reactedVolume * waterPerM3);
+    planet.basalt[i] -= reactedVolume;
+    altered.residue += reactedVolume - madeMass / BasaltDensity;
+    altered.buriedWater -= released;
+    const double carried = std::min(cooling.enthalpy, meltEnergy * share);
+    const double conducted = std::min(cooling.enthalpy - carried, hostEnergy * share);
+    return {{madeMass / FelsicDensity, carried}, conducted, released};
+}
+
+} // namespace derivean::sim

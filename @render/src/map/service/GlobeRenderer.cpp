@@ -16,10 +16,10 @@ constexpr float kTanHalfFov = GlobeRenderer::kTanHalfFov;
 
 struct alignas(16) GlobeVertexGpu {
     glm::vec4 posElev{};   // xyz = unitPos, w = elev (m)
-    glm::vec4 normOcean{}; // xyz = smoothN, w = ocean [0/1]
+    glm::vec4 normWater{}; // xyz = smoothN, w = standing water head or DryWaterLevel
     glm::vec4 colCrust{};  // rgb = linear biome albedo, w = crust (m)
     glm::vec4 diag{};      // x = slope, y = tpi, z = tempC (SST on ocean), w = precip
-    glm::vec4 plate{};     // x = plateDist, y = plateKind, zw = unused
+    glm::vec4 deformation{}; // compression, extension, dominant shear, surface melt share
     glm::vec4 oceanFlow{}; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
 };
 static_assert(sizeof(GlobeVertexGpu) == 96);
@@ -38,6 +38,7 @@ struct alignas(16) GlobeUniforms {
     glm::vec4 auroraParams{};
     glm::vec4 inspectParams{};
     glm::vec4 playerEcef{};
+    glm::vec4 weatherParams{};
 };
 
 void globeBasis(const GlobeView& view, glm::vec3& pos, glm::vec3& right, glm::vec3& up, glm::vec3& fwd) {
@@ -179,11 +180,10 @@ void GlobeRenderer::destroy(SDL_GPUDevice* device) {
 void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world) {
     if (!device) return;
     const derivean::sim::GlobeMeshData mesh = derivean::sim::buildGlobeMesh(world);
-    const bool isHadean = (world.planet.surfaceWater <= 0.0) || (mesh.seaLevel < -50000.0);
-    uploadPlanetMesh(device, mesh, isHadean);
+    uploadPlanetMesh(device, mesh);
 }
 
-void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh, bool isHadean) {
+void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh) {
     if (!device) return;
     const size_t nVerts = mesh.elevations.size();
     if (nVerts == 0 || mesh.indices.empty()) return;
@@ -192,10 +192,10 @@ void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim:
     for (size_t i = 0; i < nVerts; ++i) {
         auto& v = verts[i];
         v.posElev = glm::vec4(mesh.positions[i * 3 + 0], mesh.positions[i * 3 + 1], mesh.positions[i * 3 + 2], mesh.elevations[i]);
-        v.normOcean = glm::vec4(mesh.normals[i * 3 + 0], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2], mesh.ocean[i]);
+        v.normWater = glm::vec4(mesh.normals[i * 3 + 0], mesh.normals[i * 3 + 1], mesh.normals[i * 3 + 2], mesh.waterLevel[i]);
         v.colCrust = glm::vec4(mesh.colors[i * 3 + 0], mesh.colors[i * 3 + 1], mesh.colors[i * 3 + 2], mesh.crust[i]);
         v.diag = glm::vec4(mesh.diagnostics[i * 4 + 0], mesh.diagnostics[i * 4 + 1], mesh.diagnostics[i * 4 + 2], mesh.diagnostics[i * 4 + 3]);
-        v.plate = glm::vec4(mesh.tectonics[i * 2 + 0], mesh.tectonics[i * 2 + 1], 0.0f, 0.0f);
+        v.deformation = glm::vec4(mesh.tectonics[i * 3 + 0], mesh.tectonics[i * 3 + 1], mesh.tectonics[i * 3 + 2], mesh.meltShare[i]);
         if (mesh.oceanFlow.size() >= (i + 1) * 4) {
             v.oceanFlow = glm::vec4(mesh.oceanFlow[i * 4 + 0], mesh.oceanFlow[i * 4 + 1], mesh.oceanFlow[i * 4 + 2], mesh.oceanFlow[i * 4 + 3]);
         }
@@ -213,7 +213,8 @@ void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim:
         indexCount_ = uint32_t(mesh.indices.size());
         planetRadius_ = float(mesh.radius);
         seaLevel_ = float(mesh.seaLevel);
-        isHadean_ = isHadean;
+        const float hot = std::clamp((float(mesh.surfaceKelvin) - 900.0f) / 800.0f, 0.0f, 1.0f);
+        thermalGlow_ = hot * hot * (3.0f - 2.0f * hot);
     } else {
         if (vb) SDL_ReleaseGPUBuffer(device, vb);
         if (ib) SDL_ReleaseGPUBuffer(device, ib);
@@ -243,6 +244,7 @@ void GlobeRenderer::syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, co
         if (weatherAtlas_ && uploadTextureRgba8(device, copy, weatherStaging_, weatherStagingCap_,
                                                 weatherAtlas_, wx.data.data(), w, h)) {
             hasWeather_ = true;
+            weatherTemperatureScale_ = wx.temperatureScale;
         }
         return;
     }
@@ -253,6 +255,7 @@ void GlobeRenderer::syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, co
         weatherAtlasW_ = w;
         weatherAtlasH_ = h;
         hasWeather_ = true;
+        weatherTemperatureScale_ = wx.temperatureScale;
     }
 }
 
@@ -325,7 +328,7 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     gu.eye = glm::vec4(ro, std::max(aspect, 0.25f));
     gu.sun = glm::vec4(sunEcef, seaLevel_);
     gu.right = glm::vec4(right, kTanHalfFov);
-    gu.up = glm::vec4(up, isHadean_ ? 1.0f : 0.0f);
+    gu.up = glm::vec4(up, thermalGlow_);
     gu.forward = glm::vec4(fwd, planetRadius_);
     gu.j2000X = glm::vec4(float(frame.celestial.j2000EcefX[0]), float(frame.celestial.j2000EcefX[1]), float(frame.celestial.j2000EcefX[2]), float(gpu.width()));
     gu.j2000Y = glm::vec4(float(frame.celestial.j2000EcefY[0]), float(frame.celestial.j2000EcefY[1]), float(frame.celestial.j2000EcefY[2]), float(gpu.height()));
@@ -335,6 +338,7 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     gu.inspectParams = glm::vec4(float(std::clamp(view.lens, 0, 7)), view.showGrid ? 1.0f : 0.0f,
                                  view.unlit ? 1.0f : 0.0f, hasWeather_ ? 1.0f : 0.0f);
     gu.playerEcef = glm::vec4(playerEcef, 1.0f);
+    gu.weatherParams.x = weatherTemperatureScale_;
 
     SDL_GPUColorTargetInfo colorTarget{};
     colorTarget.texture = swapchain;

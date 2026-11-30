@@ -1,0 +1,18 @@
+#pragma once
+
+namespace derivean::sim {
+
+inline constexpr double BasaltDensity = 2990.0;   // kg/m³, mafic crust
+inline constexpr double FelsicDensity = 2835.0;   // kg/m³, Christensen & Mooney (1995)
+inline constexpr double ResidualDensity = 3490.0; // kg/m³, Jain et al. (2019), credits/planet.md
+inline constexpr double SedimentDensity = 2550.0; // kg/m³, bulk sedimentary rock
+inline constexpr double LithosphereExpansion = 3.0e-5; // K⁻¹ shallow mantle, Parsons & Sclater (1977), credits/planet.md
+inline constexpr double LithosphereViscosity = 2.0e22; // Pa s reference viscosity for silicate rock
+inline constexpr double AsthenosphereViscosity = 1.0e20; // Pa s, effective steady shear layer
+inline constexpr double AsthenosphereShearDepthM = 200'000.0;
+inline constexpr double BasalDrag = AsthenosphereViscosity / AsthenosphereShearDepthM;
+
+// Representative slab depth at the volcanic arc. Syracuse & Abers (2006), credits/planet.md.
+inline constexpr double ArcDepthM = 100'000.0;
+
+} // namespace derivean::sim

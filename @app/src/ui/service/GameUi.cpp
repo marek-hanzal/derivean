@@ -1,4 +1,4 @@
-// Cohesive RmlUi HUD, compact Esc world menu with text inputs, F3 perf overlay, Field Inspector (I), and 3D globe controller (753 lines).
+// RmlUi HUD and globe binding (798 lines). Shared UI state keeps event routing and frame updates consistent.
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -15,17 +15,13 @@
 namespace derivean::app {
 namespace {
 
-constexpr const char* kLensNames[8] = {
-    "Natural", "Sub-Sea / Elev", "Slope / Mtns", "Holes / Ridges",
-    "Climate Belts", "Crust / Plates", "Weather / Radar", "Ocean / Ice"
-};
 constexpr const char* kLensHints[8] = {
-    "Biomes, snowline, pack ice &amp; ocean bathymetry",
+    "Rock, snowline &amp; ocean depth",
     "Hypsometry: orange = dry sub-0 · magenta = shelf · green/gold = land",
     "Steep mountain walls vs flat plains (18° hill / 35°+ cliff)",
     "Regional TPI: cyan/violet = canyon · orange = dry sub-0 · gold = ridge",
     "Climate belts + 0°C isotherm + sea ice + ±23.5°/±66.5° circles",
-    "Felsic crust thickness (0-64 km) + red/gold/cyan plate seams",
+    "Felsic crust thickness (0–64 km)",
     "Live Doppler rain/snow radar, lightning, storms, isobars &amp; LIC wind",
     "Coupled SST (-2..29°C), LIC gyre currents, upwelling &amp; polar sea ice"
 };
@@ -44,6 +40,15 @@ constexpr LensLegend kLensLegends[8] = {
     {{"#24d6ff", "#3deb6b", "#ffc724", "#ff2eae", "#bfe4ff", "#db802e"}, {"Rain", "T-Storm", "Snow / Dust"}},
     {{"#dbeeff", "#1c216b", "#145cc7", "#0fadad", "#ebc733", "#f5572e"}, {"Ice / -2°C", "Upwell", "29°C SST"}},
 };
+
+constexpr LensLegend kMagmaLegend{
+    {"#465156", "#685451", "#a05c42", "#dd7136", "#f28e32", "#ffae2f"}, {"Cooling rock", "", "Exposed melt"}
+};
+
+void formatPressure(char* text, size_t size, double hPa) {
+    if (hPa >= 10'000.0) std::snprintf(text, size, "%.1f bar", hPa * 0.001);
+    else std::snprintf(text, size, "%.0f hPa", hPa);
+}
 
 const char* flashlightLabel(derivean::render::FlashlightMode m) {
     switch (m) {
@@ -157,6 +162,21 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-jump-6h", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(21600.0); });
     bindClick("btn-jump-day", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(86400.0); });
     bindClick("btn-jump-month", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(30.0 * 86400.0); });
+    bindClick("btn-geology-back-year", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(-1.0); });
+    bindClick("btn-geology-ahead-year", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(1.0); });
+    bindClick("btn-geology-back-decade", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(-10.0); });
+    bindClick("btn-geology-ahead-decade", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(10.0); });
+    bindClick("btn-geology-back-century", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(-100.0); });
+    bindClick("btn-geology-ahead-century", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(100.0); });
+    bindClick("btn-geology-back-kyr", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(-1000.0); });
+    bindClick("btn-geology-ahead-kyr", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(1000.0); });
+    bindClick("btn-geology-back-fine", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(-1.0e5); });
+    bindClick("btn-geology-ahead-fine", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(1.0e5); });
+    for (int step : {-50, -25, -10, 10, 25, 50}) {
+        char id[32];
+        std::snprintf(id, sizeof(id), "btn-geology-%s%d", step < 0 ? "back-" : "ahead-", std::abs(step));
+        bindClick(id, [this, step] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(step * 1.0e6); });
+    }
     bindClick("btn-rate-0", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(0.0); });
     bindClick("btn-rate-1", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(1.0); });
     bindClick("btn-rate-60", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(60.0); });
@@ -302,33 +322,48 @@ void GameUi::setActiveClass(const char* id, bool active) {
     }
 }
 
-void GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
-    if (!ctx_) return;
-    if (ev.type == SDL_EVENT_MOUSE_MOTION) {
-        ctx_->ProcessMouseMove(int(ev.motion.x * pixelScale), int(ev.motion.y * pixelScale), rmlKeyModifiers(SDL_GetModState()));
-    } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-        const int btn = (ev.button.button == SDL_BUTTON_LEFT) ? 0 : (ev.button.button == SDL_BUTTON_RIGHT ? 1 : 2);
-        ctx_->ProcessMouseButtonDown(btn, rmlKeyModifiers(SDL_GetModState()));
-    } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
-        const int btn = (ev.button.button == SDL_BUTTON_LEFT) ? 0 : (ev.button.button == SDL_BUTTON_RIGHT ? 1 : 2);
-        ctx_->ProcessMouseButtonUp(btn, rmlKeyModifiers(SDL_GetModState()));
-    } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
-        ctx_->ProcessMouseWheel(-ev.wheel.y, rmlKeyModifiers(SDL_GetModState()));
-    } else if (ev.type == SDL_EVENT_TEXT_INPUT) {
-        if (ev.text.text && ev.text.text[0] != '\0') {
-            ctx_->ProcessTextInput(Rml::String(ev.text.text));
+bool GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
+    if (!ctx_) return false;
+    const int mods = rmlKeyModifiers(SDL_GetModState());
+    const auto movePointer = [&](float x, float y) {
+        return !ctx_->ProcessMouseMove(int(x * pixelScale), int(y * pixelScale), mods);
+    };
+
+    switch (ev.type) {
+        case SDL_EVENT_MOUSE_MOTION:
+            return movePointer(ev.motion.x, ev.motion.y);
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            // SDL can deliver a button or wheel without a preceding motion,
+            // including after a scroll moved the controls under the cursor.
+            const bool hit = movePointer(ev.button.x, ev.button.y);
+            const int button = ev.button.button == SDL_BUTTON_LEFT ? 0 : (ev.button.button == SDL_BUTTON_RIGHT ? 1 : 2);
+            if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) return !ctx_->ProcessMouseButtonDown(button, mods) || hit;
+            return !ctx_->ProcessMouseButtonUp(button, mods) || hit;
         }
-    } else if (ev.type == SDL_EVENT_KEY_DOWN) {
-        const Rml::Input::KeyIdentifier ki = sdlKeyToRml(ev.key.key);
-        if (ki != Rml::Input::KI_UNKNOWN) {
-            ctx_->ProcessKeyDown(ki, rmlKeyModifiers(ev.key.mod));
+        case SDL_EVENT_MOUSE_WHEEL: {
+            const bool hit = movePointer(ev.wheel.mouse_x, ev.wheel.mouse_y);
+            if (hit) ctx_->ProcessMouseWheel(Rml::Vector2f(-ev.wheel.x, -ev.wheel.y), mods);
+            return hit;
         }
-    } else if (ev.type == SDL_EVENT_KEY_UP) {
-        const Rml::Input::KeyIdentifier ki = sdlKeyToRml(ev.key.key);
-        if (ki != Rml::Input::KI_UNKNOWN) {
-            ctx_->ProcessKeyUp(ki, rmlKeyModifiers(ev.key.mod));
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+            ctx_->ProcessMouseLeave();
+            break;
+        case SDL_EVENT_TEXT_INPUT:
+            if (ev.text.text && ev.text.text[0] != '\0') ctx_->ProcessTextInput(Rml::String(ev.text.text));
+            break;
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP: {
+            const Rml::Input::KeyIdentifier key = sdlKeyToRml(ev.key.key);
+            if (key == Rml::Input::KI_UNKNOWN) break;
+            if (ev.type == SDL_EVENT_KEY_DOWN) ctx_->ProcessKeyDown(key, rmlKeyModifiers(ev.key.mod));
+            else ctx_->ProcessKeyUp(key, rmlKeyModifiers(ev.key.mod));
+            break;
         }
+        default:
+            break;
     }
+    return false;
 }
 
 void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
@@ -373,16 +408,17 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         trackerHasTarget_.fill(false);
     }
     setVisible("loading-overlay", !ready);
-    setVisible("topbar", ready);
+    setVisible("topbar", ready && !input.globeOpen);
     setVisible("crosshair", ready && !input.menuOpen && !input.globeOpen);
-    setVisible("hint-bar", ready && !input.menuOpen);
+    setVisible("hint-bar", ready && !input.menuOpen && !input.globeOpen);
     setVisible("menu-overlay", ready && input.menuOpen);
     setVisible("perf-panel", ready && input.showPerf);
     setVisible("inspect-panel", ready && input.showInspect && !input.globeOpen && !input.menuOpen);
-    setVisible("globe-panel", ready && input.globeOpen && !input.menuOpen);
+    const bool globeVisible = ready && input.globeOpen && !input.menuOpen;
+    setVisible("globe-panel", globeVisible);
+    setVisible("globe-controls", globeVisible);
     setVisible("globe-pins", ready && input.globeOpen && !input.menuOpen && !input.globeVolcanoes && input.globeView.showWeatherPins);
     setVisible("globe-scale", ready && input.globeOpen && !input.menuOpen && input.globeView.showScale);
-    setActiveClass("globe-scale", input.globeVolcanoes);
     if (!ready || !input.globeOpen || input.menuOpen) {
         wasVolcanoInspectorOpen_ = false;
         setVisible("globe-volcano-pin", false);
@@ -393,12 +429,6 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                       static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
         setText("loading-status", lbuf);
     }
-    if (ready) {
-        setText("hint-bar", input.globeOpen
-            ? "CLICK Teleport · DRAG Rotate · WHEEL Zoom · 1–8 Lenses · V Volcanoes · C Centre"
-            : "WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu");
-    }
-
     const bool inspectRising = input.showInspect && !wasInspectOpen_;
     wasInspectOpen_ = input.showInspect;
 
@@ -441,28 +471,40 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
 
         if (input.globeOpen) {
             setText("globe-time-rate", formatTimeRate(input.timeRate));
+            char geologicalAge[64];
+            if (input.geologicalTarget) {
+                std::snprintf(geologicalAge, sizeof(geologicalAge), "%.7g → %.7g Myr",
+                              worldAge * 1.0e-6, *input.geologicalTarget * 1.0e-6);
+            } else {
+                std::snprintf(geologicalAge, sizeof(geologicalAge), "%.7g Myr", worldAge * 1.0e-6);
+            }
+            setText("globe-geological-age", geologicalAge);
+            setVisible("globe-geological-fine", worldAge < 5.0e6);
+            setVisible("globe-geological-error", input.geologicalLoadFailed);
             setActiveClass("btn-rate-0", input.timeRate <= 0.001);
             setActiveClass("btn-rate-1", std::abs(input.timeRate - 1.0) < 0.5);
             setActiveClass("btn-rate-60", std::abs(input.timeRate - 60.0) < 1.0);
             setActiveClass("btn-rate-600", std::abs(input.timeRate - 600.0) < 1.0);
             setActiveClass("btn-rate-3600", std::abs(input.timeRate - 3600.0) < 1.0);
             const int lens = std::clamp(input.globeView.lens, 0, 7);
-            setText("globe-lens-name", kLensNames[lens]);
-            setText("globe-lens-hint", kLensHints[lens]);
+            const bool magmaLegend = lens == 0 && !frameHasOcean && worldAge < 5.0e6;
+            setText("globe-lens-hint", magmaLegend ? "Rock and exposed magma" : kLensHints[lens]);
             for (int l = 0; l < 8; ++l) {
                 char lid[24];
                 std::snprintf(lid, sizeof(lid), "btn-lens-%d", l);
                 setActiveClass(lid, l == lens);
             }
             setActiveClass("btn-globe-plates", input.globeView.showPlates);
+            setVisible("globe-deformation-legend", input.globeView.showPlates);
             setActiveClass("btn-globe-pins", input.globeView.showWeatherPins);
             setActiveClass("btn-globe-scale", input.globeView.showScale);
             setActiveClass("btn-globe-grid", input.globeView.showGrid);
             setActiveClass("btn-globe-unlit", input.globeView.unlit);
 
-            if (lens != lastLegendLens_) {
-                lastLegendLens_ = lens;
-                const auto& leg = kLensLegends[lens];
+            const int legend = magmaLegend ? int(std::size(kLensLegends)) : lens;
+            if (legend != lastLegendLens_) {
+                lastLegendLens_ = legend;
+                const auto& leg = magmaLegend ? kMagmaLegend : kLensLegends[lens];
                 for (int s = 0; s < 6; ++s) {
                     char sid[24];
                     std::snprintf(sid, sizeof(sid), "globe-leg-%d", s);
@@ -562,8 +604,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                     if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
                     const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
                     lastHoverElevAsl_ = globeHasOcean ? (col.ground - spherePlanet->seaLevel) : col.ground;
-                    lastHoverSurfName_ = (globeHasOcean && col.oceanConnected && col.ground < spherePlanet->seaLevel)
-                        ? "Ocean"
+                    lastHoverSurfName_ = derivean::sim::sphereMarineSurface(col) > col.ground
+                        ? (col.marinePool ? "Inland sea" : "Ocean")
                         : derivean::materialInfo(col.surface).name.data();
                     lastHoverSeed_ = spherePlanet->seed;
                     lastHoverTime_ = spherePlanet->time;
@@ -582,13 +624,15 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             if (nearestMk) {
                 std::snprintf(nearBuf, sizeof(nearBuf), "%s (%.0f km)", nearestMk->badge.c_str(), nearestKm);
             }
+            char pressure[24];
+            formatPressure(pressure, sizeof(pressure), dw.presHpa);
             char gbuf[640];
             std::snprintf(gbuf, sizeof(gbuf),
                           "Pos: %.2f°%c %.2f°%c<br/>"
                           "Elev: %+.0f %s (%s)<br/>"
                           "Wx: %s<br/>"
                           "Temp: %.1f°C · RH: %.0f%%<br/>"
-                          "Wind: %.1f m/s · %.0f hPa<br/>"
+                          "Wind: %.1f m/s · %s<br/>"
                           "Cloud: %.0f%% · Precip: %.1f mm/h<br/>"
                           "Nearest: %s",
                           std::abs(gLat), gLat >= 0.0 ? 'N' : 'S',
@@ -596,7 +640,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                           gElevAsl, globeHasOcean ? "m ASL" : "m", surfName,
                           phenom,
                           dw.tempC, dw.rh * 100.0f,
-                          dw.windMs, dw.presHpa,
+                          dw.windMs, pressure,
                           dw.cloud * 100.0f, dw.precipMmH,
                           nearBuf);
             setText("globe-readout", gbuf);
@@ -605,15 +649,16 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             setActiveClass("btn-wx-all", wxFilter_ == 0);
             setActiveClass("btn-wx-severe", wxFilter_ == 1);
             setActiveClass("btn-wx-precip", wxFilter_ == 2);
+            formatPressure(pressure, sizeof(pressure), weatherDigest_.minPresHpa);
             char sbuf[256];
             std::snprintf(sbuf, sizeof(sbuf),
                           "Hurr %d · Torn %d · EQ %d · Volc %d · Imp %d<br/>"
-                          "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %.0f hPa",
+                          "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %s",
                           weatherDigest_.hurricanes, weatherDigest_.tornadoes,
                           weatherDigest_.earthquakes, weatherDigest_.eruptions,
                           weatherDigest_.impacts,
                           weatherDigest_.rainPct, weatherDigest_.snowPct,
-                          weatherDigest_.maxWindMs, weatherDigest_.minPresHpa);
+                          weatherDigest_.maxWindMs, pressure);
             setText("globe-wx-summary", sbuf);
 
             auto matchesFilter = [this](WeatherMarkerKind k) {

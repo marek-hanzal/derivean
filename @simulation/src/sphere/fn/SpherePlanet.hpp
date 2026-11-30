@@ -10,12 +10,17 @@ class Workers;
 // mantle convection, tidal rotation braking, viscoplastic yield-stress plates and closed budgets.
 SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel = 6, Workers* workers = nullptr);
 
+// Continues an unplayed geological checkpoint to an absolute age. The same
+// committed steps are taken as when building that age from formation.
+SpherePlanet seekSpherePlanet(const SpherePlanet& checkpoint, double time, Workers* workers = nullptr);
+
 // Advances the same physical laws continuously by `dtYears` (callable during live gameplay!).
 // Returns true if surface elevation / sea level were updated.
 bool stepSpherePlanet(SpherePlanet& planet, double dtYears);
 
 // Conserves the shared liquid inventory across the ocean, marine pools and standing lakes.
-void solveSphereSeaLevel(SpherePlanet& planet);
+// The intermediate geological stages need water heads without the live astronomical tide moments.
+void solveSphereSeaLevel(SpherePlanet& planet, bool calculateTides = true);
 
 // Returns relative mass conservation error across felsic + sediment + basalt + mantle reservoirs.
 double budgetError(const SpherePlanet& planet);

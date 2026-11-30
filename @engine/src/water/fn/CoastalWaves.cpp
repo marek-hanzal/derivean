@@ -307,6 +307,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
     if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
     const auto& planet = sphere.planet;
     const double meanSea = planet.seaLevel;
+    const double waterHeightAboveDatum = meanSea - sim::weatherDatum(planet);
     sim::Instant coastalInstant = sphere.instant;
     coastalInstant.seconds = calendarSeconds;
     const sim::Sky sky = calendarSeconds == sphere.instant.seconds ? sphere.sky : sim::skyAt(coastalInstant);
@@ -339,10 +340,11 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
         if (sim::tsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
         // The pressure and astronomical tide are evaluated at this coast, never
         // at a player. Hold them constant over a four-metre chunk.
-        const double pressure = sphere.air.pressure.empty() ? 101325.0
-            : sim::sampleSpectralAir(sphere.air, dir, meanSea - sim::weatherDatum(planet)).seaLevelPressure;
+        const double pressureAnomalyPa = sphere.air.pressure.empty() ? 0.0 : sim::waterSurfacePressureAnomaly(
+            sim::sampleSpectralAir(sphere.air, dir, waterHeightAboveDatum).seaLevelPressure,
+            sphere.air.referencePressurePa, waterHeightAboveDatum);
         const double sea = meanSea + sim::computeTideEstimate(
-            sky, dir * (sim::PlanetRadius + meanSea), 1.0, pressure, tideMean).tideHeight;
+            sky, dir * (sim::PlanetRadius + meanSea), 1.0, pressureAnomalyPa, tideMean).tideHeight;
         ocean.sea = sea;
         const int seaCell = int(std::ceil(sea / VoxelSize)) - 1;
         const int bedMin = seaCell - 4 * VoxelsPerMeter;

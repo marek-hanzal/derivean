@@ -29,6 +29,7 @@ struct UiCallbacks {
     std::function<void(uint64_t, double)> onBuildWorld;
     std::function<void(double)> onJumpToSeasonDay;
     std::function<void(double)> onTimeJump;
+    std::function<void(double)> onGeologicalStep;
     std::function<void(double)> onSetTimeRate;
     std::function<void()> onToggleMute;
     std::function<void()> onQuit;
@@ -52,7 +53,8 @@ public:
               float pixelScale, UiCallbacks callbacks);
     void destroy();
 
-    void handleEvent(const SDL_Event& ev, float pixelScale);
+    // Returns true when the UI owns the pointer event.
+    bool handleEvent(const SDL_Event& ev, float pixelScale);
     void update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
                 const std::vector<derivean::sim::StormCell>* activeStorms,
                 const std::vector<derivean::sim::GeoEvent>* activeEvents,

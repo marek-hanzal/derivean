@@ -1,0 +1,139 @@
+#include "sphere/fn/CarbonWeathering.hpp"
+
+#include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "landscape/fn/Forcing.hpp"
+#include "sphere/fn/CrustHydration.hpp"
+#include "sphere/fn/SphereLid.hpp"
+#include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereSurface.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <numeric>
+#include <vector>
+
+namespace derivean::sim {
+namespace {
+
+constexpr double PlanetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+constexpr double LandReactionDepth = 20.0; // m, Rempe & Dietrich (2018)
+constexpr double ReferenceLandArea = 0.29 * PlanetArea;
+constexpr double ReferenceOceanArea = PlanetArea - ReferenceLandArea;
+constexpr double ReferenceRunoff = 37'288.0e9 / ReferenceLandArea; // m/yr, Dai & Trenberth (2002)
+
+// Krissansen-Totton et al. (2018), Tables S1–S2, credits/planet.md.
+constexpr double ReferenceCarbonPa = 28.0;
+constexpr double ReferenceSurfaceK = 285.0;
+constexpr double ContinentalTemperatureScale = 25.0;
+constexpr double ContinentalCarbonExponent = 0.30;
+constexpr double AbioticLandShare = 0.30;
+constexpr double SeaPorePHExponent = 0.25;
+constexpr double BasaltActivationOverR = 80'000.0 / 8.314462618;
+constexpr double ReferenceOceanPH = 8.2;
+constexpr double ReferenceDeepK = 275.5;
+constexpr double PoreWarmingK = 9.0;
+constexpr double ReferencePoreK = ReferenceDeepK + PoreWarmingK;
+constexpr double MixedDepth = 60.0; // m, the mixed-layer scale in SphereOcean.cpp
+constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissolution
+constexpr double LandDissolution = 8.0e12 - MarineDissolution; // modern steady balance with outgassing
+
+double releasedMolM2(double supply, double kineticRate, double years) {
+    if (supply <= 0.0 || kineticRate <= 0.0) return 0.0;
+    // First-order leaching of finite exposed stock gives Foley's (2015)
+    // smooth kinetic/supply limit over the completed interval.
+    return supply * -exact::expm1(-kineticRate * years / supply);
+}
+
+double landSupplyMolM2(double lid, double felsicM, double basaltM,
+                       double felsicSedimentM, double basaltSedimentM, double coverM) {
+    const double access = std::min(lid, LandReactionDepth);
+    const double sedimentShare = coverM > 0.0 ? std::min(1.0, access / coverM) : 0.0;
+    const double rockDepth = std::max(0.0, access - coverM);
+    const double felsicReach = std::min(rockDepth, felsicM);
+    const double basaltReach = std::min(rockDepth - felsicReach, basaltM);
+    return FelsicCaMolM3 * (felsicReach + sedimentShare * felsicSedimentM)
+         + MaficCaMolM3 * (basaltReach + sedimentShare * basaltSedimentM);
+}
+
+} // namespace
+
+double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double oceanPH,
+                             double dtYears, Workers* workers) {
+    if (planet.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
+    const auto& grid = *planet.grid;
+    const size_t n = size_t(grid.cells);
+    const bool hasRain = planet.precipitation.size() == n;
+    const bool hasTemperature = planet.temperature.size() == n;
+    const bool hasFreshwater = planet.freshwaterLevel.size() == n;
+    const bool hasLava = planet.magmaticCrust.size() == n;
+    const bool hasSlope = planet.macroGrad.size() == n;
+    const bool hasMagmaShare = planet.magmaShare.size() == n;
+    const bool hasBasaltSediment = planet.basaltSediment.size() == n;
+
+    const double landRate = std::isfinite(carbonPa) ? AbioticLandShare * LandDissolution / ReferenceLandArea
+        * exact::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) : 0.0;
+    // Use ocean pH for the relative change in the exchangeable pore fluid.
+    const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / ReferenceOceanArea
+        * exact::pow(10.0, SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
+    const double deepK = std::max(271.15, ReferenceDeepK + planet.surfaceKelvin - ReferenceSurfaceK);
+    constexpr double FelsicReferenceMolM2 = FelsicCaMolM3 * LandReactionDepth;
+    constexpr int CellsPerBlock = 2048;
+    const int blocks = (grid.cells + CellsPerBlock - 1) / CellsPerBlock;
+    std::vector<double> partial(size_t(blocks), 0.0);
+    const auto sumColumns = [&](int begin, int end) {
+        for (int block = begin; block < end; ++block) {
+            double local = 0.0;
+            const int first = block * CellsPerBlock;
+            for (int i = first; i < std::min(first + CellsPerBlock, grid.cells); ++i) {
+                const double lid = lithosphereDepthAt(planet, size_t(i));
+                if (lid <= 0.0) continue;
+                const double area = grid.area[i];
+                double solidShare = hasMagmaShare ? 1.0 - double(planet.magmaShare[i]) : 1.0;
+                if (hasLava && planet.magmaticCrust[i].lava.volume > 0.0) {
+                    const double lava = planet.magmaticCrust[i].lava.volume / area;
+                    const double relief = hasSlope ? length(planet.macroGrad[i]) * std::sqrt(area) : 0.0;
+                    solidShare *= 1.0 - lava / std::max(lava, relief);
+                }
+                if (solidShare <= 0.0) continue;
+                const double basalt = planet.basalt[i] / area;
+                const double felsic = planet.felsic[i] / area;
+                const double felsicSediment = planet.sediment[i] / area;
+                const double basaltSediment = hasBasaltSediment ? planet.basaltSediment[i] / area : 0.0;
+                const double cover = sedimentVolume(felsicSediment, basaltSediment);
+                const double ground = planet.elevation[i];
+                const double fresh = hasFreshwater ? planet.freshwaterLevel[i] : DryWaterLevel;
+                const double head = marineLevelAt(planet, size_t(i));
+                const double saltDepth = head - std::max(ground, fresh);
+                const double kelvin = hasTemperature ? planet.temperature[i] : planet.surfaceKelvin;
+                if (head != DryWaterLevel && saltDepth > 0.0) {
+                    const double basaltReach = std::min(basalt, std::min(lid, CrustHydrationDepthM) - cover - felsic);
+                    if (basaltReach <= 0.0 || marineRate <= 0.0) continue;
+                    // Appendix C's empirical pore warming over the seabed;
+                    // shallow basins follow local water temperature.
+                    const double bottom = std::lerp(kelvin, std::min(kelvin, deepK), saltDepth / (MixedDepth + saltDepth));
+                    const double poreK = bottom + PoreWarmingK;
+                    if (poreK <= 0.0) continue;
+                    const double kinetics = marineRate * (basaltReach / CrustHydrationDepthM)
+                        * exact::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
+                    local += area * solidShare * releasedMolM2(MaficCaMolM3 * basaltReach, kinetics, dtYears);
+                } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin && landRate > 0.0) {
+                    const double runoff = runoffOf(planet.precipitation[i], float(kelvin - 273.15));
+                    if (runoff <= 0.0) continue;
+                    const double supply = landSupplyMolM2(lid, felsic, basalt, felsicSediment, basaltSediment, cover);
+                    const double kinetics = landRate * (supply / FelsicReferenceMolM2) * (runoff / ReferenceRunoff)
+                        * exact::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
+                    local += area * solidShare * releasedMolM2(supply, kinetics, dtYears);
+                }
+            }
+            partial[block] = local;
+        }
+    };
+    if (workers && blocks > 1) workers->parallelFor(blocks, sumColumns);
+    else sumColumns(0, blocks);
+    return std::accumulate(partial.begin(), partial.end(), 0.0);
+}
+
+} // namespace derivean::sim

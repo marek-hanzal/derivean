@@ -80,73 +80,33 @@
 
     <div id="globe-volcano-pin" class="hidden">▲</div>
 
-    <div id="globe-panel" class="hidden">
+    <div id="globe-controls" class="globe-sidebar hidden">
         <div class="globe-card">
             <div class="globe-head">
-                <span class="section-label" style="margin-top: 0;">TELEMETRY</span>
-                <span id="globe-subject" class="badge">PLAYER</span>
-            </div>
-            <div id="globe-readout" class="globe-readout mono">0.00°N 0.00°E</div>
-        </div>
-
-        <div class="globe-card">
-            <div class="globe-head">
-                <span class="section-label" style="margin-top: 0;">INSPECTOR</span>
-                <span id="globe-lens-name" class="value">Natural</span>
-            </div>
-            <div class="globe-lens-grid">
-                <button id="btn-lens-0" class="chip active">1 Natural</button>
-                <button id="btn-lens-1" class="chip">2 Sub-Sea / Elev</button>
-                <button id="btn-lens-2" class="chip">3 Slope / Mtns</button>
-                <button id="btn-lens-3" class="chip">4 Holes / Ridges</button>
-                <button id="btn-lens-4" class="chip">5 Climate Belts</button>
-                <button id="btn-lens-5" class="chip">6 Crust / Plates</button>
-                <button id="btn-lens-6" class="chip">7 Weather / Radar</button>
-                <button id="btn-lens-7" class="chip">8 Ocean / Ice</button>
-            </div>
-            <div id="globe-lens-hint" class="label">Biomes, snowline &amp; ocean bathymetry</div>
-            <div class="globe-legend-wrap">
-                <div id="globe-legend-bar">
-                    <div id="globe-leg-0" class="globe-leg-seg"></div>
-                    <div id="globe-leg-1" class="globe-leg-seg"></div>
-                    <div id="globe-leg-2" class="globe-leg-seg"></div>
-                    <div id="globe-leg-3" class="globe-leg-seg"></div>
-                    <div id="globe-leg-4" class="globe-leg-seg"></div>
-                    <div id="globe-leg-5" class="globe-leg-seg"></div>
-                </div>
-                <div class="globe-legend-ticks mono">
-                    <span id="globe-leg-t0">Ocean</span>
-                    <span id="globe-leg-t1">Coast</span>
-                    <span id="globe-leg-t2">Peaks</span>
-                </div>
+                <span class="section-label" style="margin-top: 0;">GEOLOGICAL AGE</span>
+                <span id="globe-geological-age" class="badge">0 Myr</span>
             </div>
             <div class="globe-toggle-row">
-                <button id="btn-globe-plates" class="chip">T Plates</button>
-                <button id="btn-globe-pins" class="chip active">W Pins</button>
-                <button id="btn-globe-scale" class="chip active">R Scale</button>
-                <button id="btn-globe-grid" class="chip active">G Grid</button>
-                <button id="btn-globe-unlit" class="chip">F Unlit</button>
-                <button id="btn-globe-centre" class="chip">C Centre</button>
-                <button id="btn-globe-volcanoes" class="chip">V Volcanoes</button>
+                <button id="btn-geology-back-50" class="chip">−50</button>
+                <button id="btn-geology-back-25" class="chip">−25</button>
+                <button id="btn-geology-back-10" class="chip">−10</button>
+                <button id="btn-geology-ahead-10" class="chip">+10</button>
+                <button id="btn-geology-ahead-25" class="chip">+25</button>
+                <button id="btn-geology-ahead-50" class="chip">+50</button>
             </div>
-        </div>
-
-        <div id="globe-volcano-card" class="globe-card hidden">
-            <div class="globe-head">
-                <span class="section-label" style="margin-top: 0;">VOLCANIC CENTRES</span>
-                <span id="globe-volcano-position" class="value mono"></span>
+            <div id="globe-geological-fine" class="globe-toggle-row hidden">
+                <button id="btn-geology-back-year" class="chip">−1 yr</button>
+                <button id="btn-geology-ahead-year" class="chip">+1 yr</button>
+                <button id="btn-geology-back-decade" class="chip">−10 yr</button>
+                <button id="btn-geology-ahead-decade" class="chip">+10 yr</button>
+                <button id="btn-geology-back-century" class="chip">−100 yr</button>
+                <button id="btn-geology-ahead-century" class="chip">+100 yr</button>
+                <button id="btn-geology-back-kyr" class="chip">−1 kyr</button>
+                <button id="btn-geology-ahead-kyr" class="chip">+1 kyr</button>
+                <button id="btn-geology-back-fine" class="chip">−0.1</button>
+                <button id="btn-geology-ahead-fine" class="chip">+0.1</button>
             </div>
-            <div id="globe-volcano-summary" class="globe-readout mono"></div>
-            <div id="volcano-controls">
-                <div class="globe-toggle-row">
-                    <button id="btn-volcano-prev" class="chip">Previous</button>
-                    <button id="btn-volcano-next" class="chip">Next</button>
-                    <button id="btn-volcano-locate" class="chip">Locate</button>
-                    <button id="btn-volcano-visit" class="chip">Visit</button>
-                    <button id="btn-volcano-jump" class="chip active">Jump to onset</button>
-                </div>
-                <div id="volcano-clock-hint" class="label hidden">Press 0 in the field to resume the clock.</div>
-            </div>
+            <div id="globe-geological-error" class="label hidden">Could not load that age.</div>
         </div>
 
         <div id="globe-time-card" class="globe-card">
@@ -172,6 +132,80 @@
                 <button id="btn-season-summer" class="chip">Summer</button>
                 <button id="btn-season-autumn" class="chip">Autumn</button>
                 <button id="btn-season-winter" class="chip">Winter</button>
+            </div>
+        </div>
+
+        <div class="globe-card">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">MAP LAYERS</span>
+            </div>
+            <div class="globe-lens-grid">
+                <button id="btn-lens-0" class="chip active">1 Natural</button>
+                <button id="btn-lens-1" class="chip">2 Sub-Sea / Elev</button>
+                <button id="btn-lens-2" class="chip">3 Slope / Mtns</button>
+                <button id="btn-lens-3" class="chip">4 Holes / Ridges</button>
+                <button id="btn-lens-4" class="chip">5 Climate Belts</button>
+                <button id="btn-lens-5" class="chip">6 Crust / Plates</button>
+                <button id="btn-lens-6" class="chip">7 Weather / Radar</button>
+                <button id="btn-lens-7" class="chip">8 Ocean / Ice</button>
+            </div>
+            <div id="globe-lens-hint" class="label">Rock, snowline &amp; ocean depth</div>
+            <div class="globe-legend-wrap">
+                <div id="globe-legend-bar">
+                    <div id="globe-leg-0" class="globe-leg-seg"></div>
+                    <div id="globe-leg-1" class="globe-leg-seg"></div>
+                    <div id="globe-leg-2" class="globe-leg-seg"></div>
+                    <div id="globe-leg-3" class="globe-leg-seg"></div>
+                    <div id="globe-leg-4" class="globe-leg-seg"></div>
+                    <div id="globe-leg-5" class="globe-leg-seg"></div>
+                </div>
+                <div class="globe-legend-ticks mono">
+                    <span id="globe-leg-t0">Ocean</span>
+                    <span id="globe-leg-t1">Coast</span>
+                    <span id="globe-leg-t2">Peaks</span>
+                </div>
+            </div>
+            <div class="globe-toggle-row">
+                <button id="btn-globe-plates" class="chip">T Deformation</button>
+                <button id="btn-globe-pins" class="chip active">W Pins</button>
+                <button id="btn-globe-scale" class="chip active">R Scale</button>
+                <button id="btn-globe-grid" class="chip active">G Grid</button>
+                <button id="btn-globe-unlit" class="chip">F Unlit</button>
+                <button id="btn-globe-centre" class="chip">C Centre</button>
+                <button id="btn-globe-volcanoes" class="chip">V Volcanoes</button>
+            </div>
+            <div id="globe-deformation-legend" class="globe-legend-ticks hidden">
+                <span style="color: #f17865;">Compression</span>
+                <span style="color: #efc360;">Extension</span>
+                <span style="color: #77d4ec;">Shear</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="globe-panel" class="globe-sidebar hidden">
+        <div class="globe-card">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">LOCATION</span>
+                <span id="globe-subject" class="badge">PLAYER</span>
+            </div>
+            <div id="globe-readout" class="globe-readout mono">0.00°N 0.00°E</div>
+        </div>
+
+        <div id="globe-volcano-card" class="globe-card hidden">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">VOLCANIC CENTRES</span>
+                <span id="globe-volcano-position" class="value mono"></span>
+            </div>
+            <div id="globe-volcano-summary" class="globe-readout mono"></div>
+            <div id="volcano-controls">
+                <div class="globe-toggle-row">
+                    <button id="btn-volcano-prev" class="chip">Previous</button>
+                    <button id="btn-volcano-next" class="chip">Next</button>
+                    <button id="btn-volcano-locate" class="chip">Locate</button>
+                    <button id="btn-volcano-visit" class="chip">Visit</button>
+                    <button id="btn-volcano-jump" class="chip active">Jump to onset</button>
+                </div>
+                <div id="volcano-clock-hint" class="label hidden">Press 0 in the field to resume the clock.</div>
             </div>
         </div>
 

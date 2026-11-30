@@ -3,28 +3,36 @@
 #include "sphere/type/SphereMantle.hpp"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::sim {
 
+inline constexpr double MantleAnomalyLayerM = 60'000.0; // effective depth of the sublid thermal anomaly
+
+struct MantleLidCooling {
+    std::span<const double> conductance; // W/(m² K), local lid and sublid boundary in series
+    double contrastKelvin{};           // bulk mantle minus surface temperature
+};
+
 // Radiogenic + primordial mantle internal heat relative to present (~4x early Hadean -> ~1x at 4.6 Ga).
 double radiogenicHeatAt(double timeYears);
 
-// Seeds a primordial molten Hadean mantle from pure spherical-harmonic thermal fluctuations (zero Voronoi).
-SphereMantle makeSphereMantle(uint64_t seed, double timeYears, int truncation = 21);
+// Seeds spherical-harmonic thermal fluctuations in the primordial mantle.
+SphereMantle makeSphereMantle(uint64_t seed, int truncation = 21);
 
-// Advances spherical mantle convection, Coriolis vortices, thermal blanketing, and slab cooling by `dtYears`.
-// `blanketing` (0..1) represents insulating thick continental crust; `slabCooling` (>=0) represents cold
-// subducting lithosphere; `torque` (1/yr²) represents lateral viscosity-gradient torque (∇η × v).
-void stepSphereMantle(SphereMantle& mantle,
-                      const std::vector<double>& blanketing,
-                      const std::vector<double>& slabCooling,
-                      const std::vector<double>& torque,
-                      double timeYears,
-                      double dtYears,
-                      bool hasOcean);
+// Sets the speed from the committed thermal state. Divergence scales with the same velocity.
+void setMantleConvectionSpeed(SphereMantle& mantle, double speedMPerYear);
 
-// Smoothly samples mantle temperature anomaly, ECEF basal flow velocity, divergence and vorticity on S².
+// Advances advective and mixing terms over coherent overturns. Local lid and slab cooling use elapsed years.
+void stepSphereMantle(SphereMantle& mantle, MantleLidCooling cooling, const std::vector<double>& slabCooling,
+                      double timeYears, double dtYears);
+
+// Samples mantle temperature anomaly, ECEF basal flow velocity and divergence on S².
 MantleSample sampleMantleAt(const SphereMantle& mantle, Vec3 unitDir);
+MantleSample sampleMantleAt(const SphereMantle& mantle, Vec3 unitDir, const MantleInterpolation& sample);
+
+MantleInterpolation mantleInterpolation(const SpectralBasis& basis, Vec3 unitDir);
+double interpolateMantle(const MantleInterpolation& sample, std::span<const double> field);
 
 } // namespace derivean::sim

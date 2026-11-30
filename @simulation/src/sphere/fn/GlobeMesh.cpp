@@ -1,11 +1,15 @@
-// Cohesive 3D orbital globe vertex/normal/diagnostic/ocean-flow mesh builder on subdivided IcoGrid (~260 lines).
+// Globe mesh assembly (269 lines). The mesh samples authoritative terrain and
+// water before deriving diagnostics on the same render geometry.
 #include "sphere/fn/SphereQuery.hpp"
 
-#include "core/fn/Noise.hpp"
+#include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "material/constant/Materials.hpp"
+#include "sphere/constant/Crust.hpp"
 #include "sphere/fn/IcoGrid.hpp"
-#include "sphere/fn/SpherePlates.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 
 #include <algorithm>
 #include <array>
@@ -63,12 +67,14 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
     GlobeMeshData mesh;
     mesh.radius = PlanetRadius;
     mesh.seaLevel = planet.seaLevel;
+    mesh.surfaceKelvin = planet.surfaceKelvin;
     mesh.positions.resize(n * 3);
     mesh.normals.resize(n * 3);
     mesh.elevations.resize(n);
-    mesh.ocean.resize(n);
+    mesh.waterLevel.resize(n);
     mesh.crust.resize(n);
-    mesh.tectonics.resize(n * 2);
+    mesh.tectonics.resize(n * 3);
+    mesh.meltShare.resize(n);
     mesh.diagnostics.resize(n * 4);
     mesh.oceanFlow.assign(n * 4, 0.0f);
     mesh.colors.resize(n * 3);
@@ -77,9 +83,7 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
     std::vector<float> fineValley(n, 0.0f);
     std::vector<float> fineRidge(n, 0.0f);
 
-    const std::vector<GlobalPlate> globalPlates = buildGlobalPlates(planet);
-    const bool hasOcean = planet.surfaceWater > 0.0;
-    const double globeFilter = (grid.level <= 6) ? 55000.0 : 28000.0;
+    const double globeFilter = grid.meanSpacing * std::sqrt(double(grid.cells) / double(n));
     const auto sampleRange = [&](int begin, int end) {
         int32_t hint = -1;
         for (int idx = begin; idx < end; ++idx) {
@@ -87,114 +91,91 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
             const Vec3 u = verts[i];
             const TriangleSample tri = locateTriangle(grid, u, hint);
             hint = tri.v[0];
-            const double macroElev = sampleField(planet.elevation, tri);
-            // Match Nyquist filterMeters to the actual subdivided L6 vertex spacing (~55.75 km) for clean macro relief,
-            // plus sample regional canyon/rift detail (~16 km) for inspector diagnostics so major continental rifts &
-            // gorges are visible from orbit on the Holes/Ridges and Slope lenses.
             const SphereTerrainColumn col = sampleSphereTerrain(planet, u, &hint, globeFilter);
-            const SphereTerrainColumn diagCol = sampleSphereTerrain(planet, u, &hint, 16000.0);
             const double elev = col.ground;
 
             mesh.positions[i * 3 + 0] = float(u.x);
             mesh.positions[i * 3 + 1] = float(u.y);
             mesh.positions[i * 3 + 2] = float(u.z);
             mesh.elevations[i] = float(elev);
-            const bool isSeaVertex = hasOcean && col.oceanConnected && elev <= planet.seaLevel + 0.5;
-            mesh.ocean[i] = isSeaVertex ? 1.0f : 0.0f;
+            const double water = sphereWaterSurface(col);
+            mesh.waterLevel[i] = float(water);
+            const double marineHead = sphereMarineSurface(col);
+            auto marine = tri;
+            const bool marineSample = marineHead != DryWaterLevel && restrictMarineTriangle(planet, marineHead, marine);
             const double hf = tri.w[0] * (planet.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
                             + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
                             + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
             mesh.crust[i] = float(hf);
-            // Closed global plate mosaic: continuous boundary distance (>= 0, 0 on fault) + kinematic kind [-1..+1].
-            const PlateBoundarySample pb = sampleGlobalPlate(planet, globalPlates, u);
-            mesh.tectonics[i * 2 + 0] = float(pb.margin);
-            mesh.tectonics[i * 2 + 1] = float(pb.kind);
+            const double divergence = sampleField(planet.divergence, tri);
+            const double shear = sampleField(planet.shearRate, tri);
+            // Rates in % per Myr. A zero crossing in volume change alone
+            // can't appear as shear. The deviatoric field must dominate.
+            mesh.tectonics[i * 3 + 0] = float(std::max(0.0, -divergence) * 1.0e8);
+            mesh.tectonics[i * 3 + 1] = float(std::max(0.0, divergence) * 1.0e8);
+            mesh.tectonics[i * 3 + 2] = float(std::max(0.0, shear - 0.5 * std::abs(divergence)) * 1.0e8);
 
-            const double above = hasOcean ? (elev - planet.seaLevel) : (elev + 4000.0);
-            // On open ocean use coupled SST; on land use signed lapse-rated air temperature matching 3D terrain 1:1.
-            const bool hasSst = isSeaVertex && planet.seaSurfaceTemp.size() == size_t(grid.cells);
-            const double temp = hasSst
-                ? sampleField(planet.seaSurfaceTemp, tri)
-                : (sampleField(planet.temperature, tri) - 0.0065 * (elev - macroElev));
-            const double precVar = 0.11 * gradientNoise3(planet.seed ^ 0x50524543ULL, u.x * 26.0, u.y * 26.0, u.z * 26.0)
-                                 + 0.05 * gradientNoise3(planet.seed ^ 0x50524544ULL, u.x * 68.0, u.y * 68.0, u.z * 68.0);
-            const double prec = std::clamp(sampleField(planet.precipitation, tri) + precVar, 0.03, 3.0);
-            const float magma = float(sampleField(planet.magmaShare, tri));
-
-            float r = 0.24f, g = 0.38f, b = 0.18f;
-            if (magma > 0.35f) {
-                const float glow = std::clamp((magma - 0.35f) / 0.65f, 0.0f, 1.0f);
-                r = 0.22f + 0.76f * glow;
-                g = 0.06f + 0.36f * glow * glow;
-                b = 0.04f + 0.06f * glow;
-            } else if (!hasOcean) {
-                r = 0.22f, g = 0.21f, b = 0.20f;
-            } else {
-                const float bio = float(std::clamp(planet.state.landFlora, 0.0, 1.0));
-                const bool drySubSea = !col.oceanConnected && above < -10.0;
-                const float lush = float(std::clamp((prec - 0.40) / 1.10, 0.0, 1.0));
-                const float arid = std::max(
-                    drySubSea ? float(std::clamp((-above - 10.0) / 120.0, 0.0, 0.85)) : 0.0f,
-                    float(std::clamp((0.44 - prec) / 0.28, 0.0, 1.0)) * float(std::clamp((temp - 274.0) / 15.0, 0.0, 1.0)));
-                const float tundra = float(std::clamp((278.0 - temp) / 7.5, 0.0, 1.0));
-                const float snow = drySubSea ? 0.0f : float(sphereSnowCover(temp, above, col.slope, prec));
-                const float rock = std::max(
-                    float(std::clamp((above - 1450.0) / 1300.0, 0.0, 1.0)),
-                    float(std::clamp((std::max(col.slope, diagCol.slope) - 0.45) / 0.38, 0.0, 1.0)));
-                // Pre-biosphere continents (landFlora == 0) are barren volcanic/crystalline rock & regolith, not green forests!
-                const bool primordial = (col.basement == Basement::Primordial);
-                const float bareR = primordial ? (0.19f - 0.04f * lush) : (0.38f - 0.08f * lush);
-                const float bareG = primordial ? (0.18f - 0.04f * lush) : (0.34f - 0.07f * lush);
-                const float bareB = primordial ? (0.17f - 0.03f * lush) : (0.29f - 0.06f * lush);
-                const float vegR = 0.28f - 0.14f * lush;
-                const float vegG = 0.42f - 0.05f * lush;
-                const float vegB = 0.17f - 0.06f * lush;
-                float gr = bareR * (1.0f - bio) + vegR * bio;
-                float gg = bareG * (1.0f - bio) + vegG * bio;
-                float gb = bareB * (1.0f - bio) + vegB * bio;
-                const float aridMix = arid * (primordial ? 0.25f : (0.55f + 0.45f * bio));
-                gr = gr * (1.0f - aridMix) + (drySubSea ? 0.68f : 0.72f) * aridMix;
-                gg = gg * (1.0f - aridMix) + (drySubSea ? 0.47f : 0.59f) * aridMix;
-                gb = gb * (1.0f - aridMix) + (drySubSea ? 0.32f : 0.37f) * aridMix;
-                const float tundraMix = tundra * bio;
-                gr = gr * (1.0f - tundraMix) + 0.43f * tundraMix;
-                gg = gg * (1.0f - tundraMix) + 0.45f * tundraMix;
-                gb = gb * (1.0f - tundraMix) + 0.38f * tundraMix;
-                const float rMix = std::clamp(0.82f * rock, 0.0f, 0.88f);
-                const float rockR = primordial ? 0.17f : 0.44f;
-                const float rockG = primordial ? 0.16f : 0.40f;
-                const float rockB = primordial ? 0.16f : 0.36f;
-                r = gr * (1.0f - rMix) + rockR * rMix;
-                g = gg * (1.0f - rMix) + rockG * rMix;
-                b = gb * (1.0f - rMix) + rockB * rMix;
-                r = r * (1.0f - snow) + 0.90f * snow;
-                g = g * (1.0f - snow) + 0.93f * snow;
-                b = b * (1.0f - snow) + 0.96f * snow;
+            const bool hasSst = marineSample && planet.seaSurfaceTemp.size() == size_t(grid.cells);
+            const double temp = hasSst ? sampleField(planet.seaSurfaceTemp, marine) : col.temperatureK;
+            const double prec = col.precipitation;
+            double moltenDepth = 0.0;
+            const bool lavaSurface = col.geologicalLavaM > 0.0 && voxelIsMolten(col.surface);
+            if (lavaSurface) {
+                for (int k = 0; k < 3; ++k) {
+                    const size_t cell = size_t(tri.v[k]);
+                    const auto& lava = planet.magmaticCrust[cell].lava;
+                    const double moltenVolume = std::min(lava.volume, lava.enthalpy / (BasaltDensity * SilicateFusionJkg));
+                    moltenDepth += tri.w[k] * moltenVolume / grid.area[cell];
+                }
             }
-            mesh.colors[i * 3 + 0] = r;
-            mesh.colors[i * 3 + 1] = g;
-            mesh.colors[i * 3 + 2] = b;
-            mesh.diagnostics[i * 4 + 0] = float(std::max(col.slope, diagCol.slope));
+            // Spread the lava's molten volume over the relief resolved by the
+            // globe sample. A thin flow contributes only part of its colour.
+            const double relief = std::max(1.0, col.slope * globeFilter);
+            const double lavaCover = std::clamp(moltenDepth / relief, 0.0, 1.0);
+            const float magma = float(std::max(lavaCover, sampleField(planet.magmaShare, tri)));
+            mesh.meltShare[i] = magma;
+            const Material surface = lavaSurface ? col.preVolcanicSurface : col.surface;
+            const auto& material = definitionOf(surface);
+            uint32_t substrate = material.color;
+            float coverage = 1.0f;
+            if ((surface == Material::Gravel || surface == Material::Silt) && col.preVolcanicCoverM > 0.0) {
+                // Vertical projected area of opaque grains, Johnson et al.
+                // (2006), Eq. 5, credits/rendering.md.
+                constexpr double filling = SedimentDensity / (0.5 * (BasaltDensity + FelsicDensity));
+                const double thickness = 1.5 * filling * col.preVolcanicCoverM / material.grainSize;
+                coverage = float(-exact::expm1(-thickness));
+                if (coverage < 1.0f) substrate = definitionOf(sphereBedrockAt(planet, col, u)).color;
+            }
+            const uint32_t melt = definitionOf(Material::Magma).color;
+            for (int channel = 0; channel < 3; ++channel) {
+                const int shift = 16 - 8 * channel;
+                const float rockColor = float((substrate >> shift) & 0xff) / 255.0f;
+                const float coverColor = float((material.color >> shift) & 0xff) / 255.0f;
+                const float solidColor = std::lerp(rockColor, coverColor, coverage);
+                const float meltColor = float((melt >> shift) & 0xff) / 255.0f;
+                mesh.colors[i * 3 + channel] = std::lerp(solidColor, meltColor, magma);
+            }
+            mesh.diagnostics[i * 4 + 0] = float(col.slope);
             mesh.diagnostics[i * 4 + 2] = float(temp - 273.15);
             mesh.diagnostics[i * 4 + 3] = float(prec);
-            if (isSeaVertex) {
+            if (marineSample) {
                 const SurfaceFrame frame = geographicFrame(u);
                 const Vec3 cur = (planet.oceanCurrent.size() == size_t(grid.cells))
-                    ? (planet.oceanCurrent[size_t(tri.v[0])] * tri.w[0]
-                     + planet.oceanCurrent[size_t(tri.v[1])] * tri.w[1]
-                     + planet.oceanCurrent[size_t(tri.v[2])] * tri.w[2])
+                    ? (planet.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
+                     + planet.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
+                     + planet.oceanCurrent[size_t(marine.v[2])] * marine.w[2])
                     : Vec3{};
                 const double ice = (planet.seaIce.size() == size_t(grid.cells))
-                    ? std::clamp(sampleField(planet.seaIce, tri), 0.0, 1.0) : 0.0;
+                    ? std::clamp(sampleField(planet.seaIce, marine), 0.0, 1.0) : 0.0;
                 const double upw = (planet.oceanUpwelling.size() == size_t(grid.cells))
-                    ? sampleField(planet.oceanUpwelling, tri) * 86400.0 : 0.0;
+                    ? sampleField(planet.oceanUpwelling, marine) * 86400.0 : 0.0;
                 mesh.oceanFlow[i * 4 + 0] = float(dot(cur, frame.first));
                 mesh.oceanFlow[i * 4 + 1] = float(dot(cur, frame.second));
                 mesh.oceanFlow[i * 4 + 2] = float(ice);
                 mesh.oceanFlow[i * 4 + 3] = float(upw);
             }
-            fineValley[i] = float(std::max(col.valley, diagCol.valley));
-            fineRidge[i] = float(std::max(col.ridge, diagCol.ridge));
+            fineValley[i] = float(col.valley);
+            fineRidge[i] = float(col.ridge);
         }
     };
     if (workers) {
@@ -212,8 +193,8 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
     std::vector<uint32_t> nbCount(n, 0);
     for (size_t i = 0; i < n; ++i) {
         const double elev = double(mesh.elevations[i]);
-        const bool isSea = mesh.ocean[i] > 0.5f;
-        const double relElev = hasOcean ? (isSea ? 0.0 : (elev - planet.seaLevel)) : (elev + 4000.0);
+        // Match the exaggerated globe projection used by GlobeMesh.vert.slang.
+        const double relElev = std::max(elev, double(mesh.waterLevel[i])) + 4000.0;
         const double r = 1.0 + std::clamp(relElev / PlanetRadius, -0.002, 0.0028) * 5.0;
         disp[i] = verts[i] * r;
     }

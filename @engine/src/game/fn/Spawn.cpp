@@ -23,9 +23,7 @@ SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<
         lx = lz = 0;
     }
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(sphere.planet, anchor.up);
-    double feet = (col.oceanConnected && col.seaLevel > col.ground)
-        ? std::max(col.ground, col.seaLevel - FloatingFeet)
-        : col.ground;
+    double feet = std::max(col.ground, sim::sphereWaterSurface(col) - FloatingFeet);
     // Never spawn below the shared voxel floor boundary (DREV-036).
     feet = std::max(feet, floorMeters + 2.0);
     return {anchor, {lx, feet + StandOff, lz}};

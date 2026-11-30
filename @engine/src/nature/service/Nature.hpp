@@ -23,7 +23,7 @@ struct NatureOptions {
 // `sphere.planet` advances continuously on the game thread via `advanceSphereWorld`.
 class Nature {
 public:
-    explicit Nature(NatureOptions options);
+    explicit Nature(NatureOptions options, const sim::SpherePlanet* checkpoint = nullptr);
     ~Nature();
     Nature(const Nature&) = delete;
     Nature& operator=(const Nature&) = delete;
@@ -37,6 +37,8 @@ public:
         return background ? &*background : (crew ? &*crew : nullptr);
     }
 
+    // Immutable geology captured before atmospheric spin-up and gameplay.
+    std::shared_ptr<const sim::SpherePlanet> initialGeology;
     sim::SphereWorld sphere;
     std::shared_ptr<const sim::SpherePlanet> planetSnapshot;
     std::shared_ptr<const sim::SpectralAir> airSnapshot;

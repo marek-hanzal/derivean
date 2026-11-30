@@ -49,6 +49,7 @@ struct IcoGrid {
     std::vector<std::array<int32_t, 6>> cellEdges;     // matching edge index into `edges`
     std::vector<IcoEdge> edges;
     std::vector<IcoTriangle> triangles;
+    std::vector<std::array<Vec3, 6>> slopeWeights;      // tangent slope per metre of relative elevation, in neighbour order
 };
 
 } // namespace derivean::sim

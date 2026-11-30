@@ -20,6 +20,9 @@ struct CraterScaling {
     double energyJoules{};       // Pre-entry kinetic energy (J)
     double tntKilotons{};        // Equivalent yield (1 kt TNT = 4.184e12 J)
     double surfaceVelocityMs{};  // Remaining velocity at ground/ocean impact (0 on airburst)
+    double rockVelocityMs{};    // Velocity at rock contact after any water drag
+    double waterCavityM{};      // Transient cavity diameter in standing water (m)
+    double waterEnergyJoules{}; // Kinetic energy deposited above the bed
     double airburstAltM{};       // Breakup/burst altitude (m above surface; 0 on ground strike)
     bool airburst{};             // True if atmospheric pancake disruption prevents ground cratering
     double transientDiameterM{}; // Gravity-regime transient cavity diameter D_tc (m)
@@ -39,14 +42,23 @@ struct CraterScaling {
     double peakThermalJ{};       // Radiated thermal energy eta * E from fireball (Collins et al. 2005, J)
 };
 
+// Incoming body in the initial bombardment boundary condition.
+struct PrimordialImpactor {
+    uint64_t id{};
+    double arrivalYears{};
+    Vec3 direction;
+    Vec3 downrange;
+    double diameterM{};
+    double velocityKmS{};
+    double angleDeg{};
+    ImpactorKind kind{};
+};
+
 // Preserved planetary impact crater or multi-ring basin formed during deep-time evolution.
 struct ImpactCrater {
     uint64_t id{};
-    Vec3 unitDir;             // Current ECEF unit direction on S^2 (tracks continental block drift)
-    Vec3 blockLocalDir;       // Rest-frame direction inside `blockId` when attached to a continental craton
-    Vec3 impactDirTangent;    // Current ECEF unit tangent vector pointing downrange along projectile flight
-    Vec3 blockLocalImpactDir; // Rest-frame downrange tangent vector inside `blockId`
-    int32_t blockId{-1};      // >= 0 continental block index in SphereTectonics; -1 oceanic/primordial
+    Vec3 unitDir;             // Current ECEF position, advected by solid crust
+    Vec3 impactDirTangent;    // Current ECEF unit tangent vector pointing downrange
     ImpactorKind kind{ImpactorKind::Stony};
     double formedAtYears{};   // Planetary age at impact (yr)
     double impactAngleDeg{45.0}; // Entry angle from local horizontal (deg, Shoemaker 1962)
@@ -62,6 +74,7 @@ struct ImpactCrater {
     double cosReach{1.0};     // cos(maxReach / PlanetRadius) for O(1) dot-product rejection
     double energyJoules{};
     double freshness{1.0};    // 0..1 preservation state after viscous relaxation & fluvial erosion
+    bool excavationAttempted{}; // a coarse footprint is considered only when the impact arrives
     bool excavatedOnGrid{};   // True once conservatively excavated into SpherePlanet crustal reservoirs
 };
 
@@ -88,11 +101,12 @@ struct ImpactEvent {
     double diameterM{};
     double velocityKmS{};
     double angleDeg{45.0};
-    double surfaceVelocityMs{};
+    double rockVelocityMs{};
     double impactorMassKg{};
     double energyJoules{};
     double tntKilotons{};
-    double airburstAltM{};      // m (> 0 for atmospheric airburst, 0 for surface impact)
+    double surfaceAltitudeM{};  // m above PlanetRadius at the air-to-ground or water interface
+    double airburstAltM{};      // m above that interface (> 0 for airburst)
     double craterDiameterM{};   // m (0 for airburst, Holsapple 1993 final diameter for surface impact)
     double ellipticity{1.0};    // Downrange/crossrange ratio a/b for oblique surface strike
     double penetrationDepthM{}; // Projectile stopping depth in ground (m)
@@ -101,6 +115,8 @@ struct ImpactEvent {
     double ejectaDustKg{};      // Fine wind-transported ejecta/aerosol mass released (kg)
     double fireballRadiusM{};   // Thermal fireball radius (m)
     double peakThermalJ{};      // Radiated thermal energy (J)
+    double waterCavityM{};      // Transient cavity diameter in standing water (m)
+    double waterEnergyJoules{}; // Kinetic energy deposited above the bed
     bool overOcean{};
 };
 

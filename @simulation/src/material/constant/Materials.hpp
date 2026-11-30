@@ -11,6 +11,7 @@
 #include "material/definition/Coal.hpp"
 #include "material/definition/Conglomerate.hpp"
 #include "material/definition/Dacite.hpp"
+#include "material/definition/Eclogite.hpp"
 #include "material/definition/Gneiss.hpp"
 #include "material/definition/Granite.hpp"
 #include "material/definition/Gravel.hpp"
@@ -65,7 +66,7 @@ namespace derivean::sim {
     X(Kimberlite) X(IronFormation) X(OreVein) \
     X(Sinter) X(Travertine) \
     X(Ignimbrite) X(Hyaloclastite) X(PillowLava) X(LapilliTuff) X(VolcanicAsh) X(BakedEarth) X(Hornfels) \
-    X(BasalticAndesite) X(Dacite) X(Rhyolite) X(Komatiite)
+    X(BasalticAndesite) X(Dacite) X(Rhyolite) X(Komatiite) X(Eclogite)
 
 enum class Material : uint8_t {
 #define X(name) name,

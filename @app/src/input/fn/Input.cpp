@@ -1,6 +1,4 @@
-// Cohesive DeRivean WorldControls (Ctrl = turbo boost, Shift = sprint/descend, Double-Space = flight,
-// I = field/geology inspector, Z = hold zoom, wheel = brush size, 1/2 = sphere/cube brush, hold LMB = 180 ms dig cadence,
-// M = 3D globe orbit & teleport; ~320 lines).
+// World and globe input. Both share SDL pointer ownership and the same control state (320 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -33,7 +31,7 @@ void stepTimeRate(double& rate, bool faster) {
 
 } // namespace
 
-void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
+void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window, bool overUi) {
     if (ev.type == SDL_EVENT_QUIT) {
         in.quitRequested = true;
         return;
@@ -146,14 +144,8 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
     if (in.globeOpen) {
         int lw = 1440, lh = 900;
         SDL_GetWindowSize(window, &lw, &lh);
-        const bool overInspector = (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP)
-            ? (ev.button.x > float(lw) - 320.0f)
-            : (ev.type == SDL_EVENT_MOUSE_MOTION
-                ? (ev.motion.x > float(lw) - 320.0f)
-                : (ev.type == SDL_EVENT_MOUSE_WHEEL && ev.wheel.mouse_x > float(lw) - 320.0f));
-
         if (ev.type == SDL_EVENT_MOUSE_MOTION) {
-            if (overInspector && !in.globeDragging) {
+            if (overUi && !in.globeDragging) {
                 in.globeMouseX = -1.0f;
                 in.globeMouseY = -1.0f;
             } else {
@@ -172,13 +164,13 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 in.globeView.yaw -= ev.motion.xrel * dragScale;
                 in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * dragScale, -1.48f, 1.48f);
             }
-        } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && !overInspector) {
+        } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && !overUi) {
             in.globeDragging = true;
             in.globeDragged = false;
             in.globeDragStartX = ev.button.x;
             in.globeDragStartY = ev.button.y;
         } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) {
-            if (in.globeDragging && !in.globeDragged && !overInspector) {
+            if (in.globeDragging && !in.globeDragged && !overUi) {
                 const float nx = ev.button.x / float(std::max(lw, 1));
                 const float ny = ev.button.y / float(std::max(lh, 1));
                 const float aspect = float(std::max(lw, 1)) / float(std::max(lh, 1));
@@ -189,11 +181,13 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window) {
                 }
             }
             in.globeDragging = false;
-        } else if (ev.type == SDL_EVENT_MOUSE_WHEEL && !overInspector) {
+        } else if (ev.type == SDL_EVENT_MOUSE_WHEEL && !overUi) {
             in.globeView.distance = std::clamp(in.globeView.distance * std::pow(0.90f, ev.wheel.y), 1.18f, 5.2f);
         }
         return;
     }
+
+    if (overUi) return;
 
     if (ev.type == SDL_EVENT_MOUSE_MOTION) {
         if (SDL_GetWindowRelativeMouseMode(window)) {

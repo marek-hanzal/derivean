@@ -1,0 +1,79 @@
+#pragma once
+
+#include "hydrology/constant/Water.hpp"
+#include "sphere/type/SpherePlanet.hpp"
+
+#include <algorithm>
+#include <cstddef>
+
+namespace derivean::sim {
+
+// A physical source has already paid this volume into surfaceWater. Record
+// its position in the liquid inventory before the next hydraulic equilibrium.
+inline void placeSphereSurfaceWater(SpherePlanet& planet, size_t cell, double volume) {
+    if (volume <= 0.0 || planet.marineCellM3.empty()) return;
+    if (planet.marineCellM3[cell] > 0.0) {
+        planet.marineCellM3[cell] += volume;
+    } else {
+        if (planet.freshwaterCellM3.empty()) planet.freshwaterCellM3.resize(planet.marineCellM3.size());
+        planet.freshwaterCellM3[cell] += volume;
+        planet.freshwaterVolume += volume;
+    }
+}
+
+// Remap the stored liquid after bed or inventory changes, then publish its
+// exact wet cells and, optionally, the reference basin's tide integrals.
+void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides);
+void publishSphereMarineGeometry(SpherePlanet& planet, bool calculateTides = true);
+
+// The primary ocean and a detached salt basin each have their own head.
+inline double marineLevelAt(const SpherePlanet& planet, size_t cell) {
+    if (planet.surfaceWater <= 0.0) return DryWaterLevel;
+    const double bed = planet.elevation[cell];
+    if (planet.seaLevel > bed && (planet.oceanWet.empty() || planet.oceanWet[cell]))
+        return planet.seaLevel;
+    if (!planet.marinePoolLevel.empty() && planet.marinePoolLevel[cell] > bed)
+        return planet.marinePoolLevel[cell];
+    return DryWaterLevel;
+}
+
+inline bool marineWetAt(const SpherePlanet& planet, size_t cell) {
+    return marineLevelAt(planet, cell) != DryWaterLevel;
+}
+
+inline double sphereExposedSurfaceAt(const SpherePlanet& planet, size_t cell) {
+    const double fresh = planet.surfaceWater > 0.0 && !planet.freshwaterLevel.empty()
+        ? planet.freshwaterLevel[cell] : DryWaterLevel;
+    return std::max({double(planet.elevation[cell]), marineLevelAt(planet, cell), fresh});
+}
+
+// Lithology receives the pressure from the atmosphere and the water
+// actually stored above the column. Published sea geometry may be stale.
+inline double sphereSurfaceOverburden(const SpherePlanet& planet, size_t cell) {
+    double depth = 0.0;
+    if (planet.surfaceWater > 0.0) {
+        if (!planet.marineCellM3.empty()) {
+            const double fresh = planet.freshwaterCellM3.empty() ? 0.0 : planet.freshwaterCellM3[cell];
+            depth = (planet.marineCellM3[cell] + fresh) / planet.grid->area[cell];
+        } else {
+            const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[cell];
+            depth = std::max(0.0, std::max(fresh, marineLevelAt(planet, cell)) - planet.elevation[cell]);
+        }
+    }
+    return planet.state.surfacePressurePa + Gravity * LiquidEquivalentDensity * depth;
+}
+
+// Keep only contributors from the sampled water body. Two nearby flooded
+// cells can belong to different basins separated by a sill.
+inline bool restrictMarineTriangle(const SpherePlanet& planet, double level, TriangleSample& tri) {
+    double weight = 0.0;
+    for (size_t k = 0; k < tri.v.size(); ++k) {
+        if (marineLevelAt(planet, size_t(tri.v[k])) != level) tri.w[k] = 0.0;
+        weight += tri.w[k];
+    }
+    if (weight <= 0.0) return false;
+    for (double& w : tri.w) w /= weight;
+    return true;
+}
+
+} // namespace derivean::sim

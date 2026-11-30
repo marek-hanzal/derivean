@@ -13,16 +13,17 @@ struct GlobeUniforms {
     float4 auroraParams;
     float4 inspectParams;
     float4 playerEcef;
+    float4 weatherParams;
 };
 
 [[vk::binding(0, 1)]] ConstantBuffer<GlobeUniforms> u : register(b0, space1);
 
 struct VSIn {
     float4 posElev  : TEXCOORD0; // xyz = unitPos, w = elev (m)
-    float4 normOcean: TEXCOORD1; // xyz = smoothN, w = ocean [0/1]
-    float4 colCrust : TEXCOORD2; // rgb = linear biome albedo, w = crust (m)
+    float4 normWater: TEXCOORD1; // xyz = smoothN, w = water head or DryWaterLevel
+    float4 colCrust : TEXCOORD2; // rgb = sRGB material albedo, w = crust (m)
     float4 diag     : TEXCOORD3; // x = slope, y = tpi, z = tempC (SST on ocean), w = precip
-    float4 plate    : TEXCOORD4; // x = plateDist, y = plateKind, zw = unused
+    float4 deformation : TEXCOORD4; // compression, extension, dominant shear (% / Myr), melt share
     float4 oceanFlow: TEXCOORD5; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
 };
 
@@ -33,15 +34,16 @@ struct VSOut {
     float3 smoothN  : TEXCOORD2;
     float4 colCrust : TEXCOORD3;
     float4 diag     : TEXCOORD4;
-    float4 plateEO  : TEXCOORD5; // x = plateDist, y = plateKind, z = elev, w = ocean
-    float4 oceanFlow: TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
+    float3 heightWater : TEXCOORD5; // x = bed elevation, y = water head times wet, z = wet [0/1]
+    float4 oceanFlow   : TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
+    float4 deformation : TEXCOORD7; // compression, extension, dominant shear (% / Myr), melt share
+
 };
 
 [shader("vertex")]
 VSOut vsMain(VSIn v) {
-    bool isHadean = u.up.w > 0.5;
-    bool isSea = v.normOcean.w > 0.5;
-    float relElev = isHadean ? (v.posElev.w + 4000.0) : (isSea ? 0.0 : (v.posElev.w - u.sun.w));
+    float wet = v.normWater.w > -100000.0 ? 1.0 : 0.0; // DryWaterLevel
+    float relElev = max(v.posElev.w, v.normWater.w) + 4000.0;
     float r = 1.0 + clamp(relElev / max(u.forward.w, 1000.0), -0.002, 0.0028) * 5.0;
     float3 pos = v.posElev.xyz * r;
 
@@ -49,10 +51,12 @@ VSOut vsMain(VSIn v) {
     o.clip = mul(u.viewProj, float4(pos, 1.0));
     o.worldPos = pos;
     o.unitDir = v.posElev.xyz;
-    o.smoothN = v.normOcean.xyz;
+    o.smoothN = v.normWater.xyz;
     o.colCrust = v.colCrust;
     o.diag = v.diag;
-    o.plateEO = float4(v.plate.x, v.plate.y, v.posElev.w, v.normOcean.w);
+    // Premultiply so dry samples do not pull the interpolated head down.
+    o.heightWater = float3(v.posElev.w, v.normWater.w * wet, wet);
+    o.deformation = v.deformation;
     o.oceanFlow = v.oceanFlow;
     return o;
 }

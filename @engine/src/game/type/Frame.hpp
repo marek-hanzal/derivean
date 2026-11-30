@@ -220,6 +220,8 @@ struct GlobalWeatherMap {
     int height{};
     std::vector<uint8_t> data;
     std::vector<GlobalStormMarker> storms;
+    float pressureScale{1.0f};    // atlas reference pressure divided by standard pressure
+    float temperatureScale{1.0f}; // atlas temperature range divided by the standard ±45 °C range
 };
 
 struct CubeLevelView {

@@ -1,10 +1,9 @@
-// Continuous planetary evolution driver on S²: molten Hadean origin -> condensed ocean ->
-// Archean supercontinent assembly -> brittle rifting & rigid SO(3) Euler-pole continental drift ->
-// subduction cordilleras, collision sutures, mid-ocean ridges & Priority-Flood river erosion.
+// Planet construction and geological clock (283 lines). Startup and live
+// advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
-#include "core/fn/Exact.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Hash.hpp"
 #include "core/service/Workers.hpp"
@@ -12,138 +11,214 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
+#include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
+#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereCoast.hpp"
+#include "sphere/fn/SphereCrustWater.hpp"
+#include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace derivean::sim {
 namespace {
 
-constexpr double StepYears = 50.0 * Myr;             // geological integration step from Hadean to target age
-constexpr double LiveStepThreshold = 1.0e5;          // yr accumulated in live play before geological update
-constexpr double EarthOceanVolume = 1.04e18;         // m³ finite global water inventory (~27-32% emergent land!)
+// A finer cadence resolves shoreline changes while the steam reservoir is still significant.
+constexpr double RapidCoolingStepYears = 0.1 * Myr;
+constexpr double CoolingStepYears = 1.0 * Myr;
+constexpr double SolidStepYears = 8.0 * Myr;
+constexpr double MinCondensationStepYears = 1.0;
+constexpr double EarthOceanVolume = 1.04e18;         // m³ finite global water inventory
 constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
+constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shallow liquid stock
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 
-void publishHydrology(SpherePlanet& planet) {
+void publishSurface(SpherePlanet& planet, Workers* workers) {
+    if (planet.marineCellM3.empty()) solveSphereSeaLevel(planet);
+    else publishSphereMarineGeometry(planet);
+    updateMeanSphereRain(planet, workers);
     erodeSphereSurface(planet, 0.0);
-    solveSphereSeaLevel(planet);
-}
-
-void runFluvialErosion(SpherePlanet& planet, Workers* workers) {
-    if (planet.surfaceWater <= 0.0 || planet.state.sedimentMaturity <= 0.02) return;
-    // Relax subaerial relief proportionally to accumulated continental weathering maturity (at most 450 Myr).
-    constexpr double PassYears = 45.0 * Myr;
-    const double exposure = std::clamp(planet.state.sedimentMaturity * 10.0 * PassYears, 0.0, 10.0 * PassYears);
+    // Circulation and mapped climate use the same heads that the player reads.
     finalizeSphereClimate(planet, nullptr, workers);
-    for (double elapsed = 0.0; elapsed < exposure; elapsed += PassYears) {
-        erodeSphereSurface(planet, std::min(PassYears, exposure - elapsed));
-        updateSphereElevation(planet, workers);
-        solveSphereSeaLevel(planet);
-    }
+    locateVolcanicVents(planet);
 }
 
-void runGeologicalStep(SpherePlanet& planet, double dtYears, bool rasterize, Workers* workers) {
-    const double prevTime = planet.time;
-    const bool hasOcean = planet.surfaceWater > 0.0;
-
-    std::vector<double> blanketing, slabCooling, emptyTorque;
-    projectTectonicFeedbackToMantle(planet, blanketing, slabCooling);
-    stepSphereMantle(planet.mantle, blanketing, slabCooling, emptyTorque, prevTime, dtYears, hasOcean);
-    stepPlanetaryState(planet, dtYears);
-    planet.time = prevTime + dtYears;
-    stepSphereTectonics(planet, dtYears);
-    if (rasterize) {
-        rasterizeTectonicsToPlanet(planet, workers);
-        updateSphereElevation(planet, workers);
+void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
+    const double previous = planet.time;
+    const bool wasWet = planet.surfaceWater > 0.0;
+    const double potential = planet.state.mantlePotentialKelvin;
+    const double surface = planet.surfaceKelvin;
+    std::vector<double> conductance, slabCooling;
+    projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface), conductance, slabCooling);
+    // Lateral insulation of the solid lid starts when the magma ocean
+    // has sealed. The liquid convection branch retains its own heat closure.
+    MantleLidCooling cooling{};
+    if (planet.state.magmaOceanClosed) cooling = {conductance, potential - surface};
+    stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears);
+    stepSphereHeatPipes(planet, dtYears, workers);
+    const auto lidHeat = stepPlanetaryState(planet, dtYears, workers);
+    setMantleConvectionSpeed(planet.mantle, mantleConvectionSpeed(planet.state.mantlePotentialKelvin, planet.surfaceKelvin));
+    planet.time += dtYears;
+    stepSphereTectonics(planet, dtYears, lidHeat, workers);
+    // Measure once per geological commit. Live weather ticks only read the summary.
+    double peakLidSpeedSquared = 0.0;
+    for (size_t i = 0; i < planet.solidLid.size(); ++i) {
+        if (planet.solidLid[i] > 0.0f)
+            peakLidSpeedSquared = std::max(peakLidSpeedSquared, dot(planet.velocity[i], planet.velocity[i]));
     }
-    stepPlanetaryImpacts(planet, prevTime, planet.time);
+    planet.peakLidSpeedMPerYear = std::sqrt(peakLidSpeedSquared);
+    updateSphereElevation(planet, workers);
+    if (!wasWet && planet.surfaceWater > 0.0) {
+        // The first liquid survives the thermal solve before gaining a
+        // marine identity. Staged volcanic fluid was not yet a lake.
+        for (size_t i = 0; i < planet.marineCellM3.size(); ++i)
+            planet.marineCellM3[i] += std::exchange(planet.freshwaterCellM3[i], 0.0);
+    }
+    solveSphereSeaLevel(planet, false);
+    const bool weathered = wasWet && planet.surfaceWater > 0.0;
+    if (weathered) {
+        updateMeanSphereRain(planet, workers);
+        planet.landformExchange.resize(size_t(planet.grid->cells));
+        erodeSphereSurface(planet, dtYears, planet.landformExchange);
+        solveSphereSeaLevel(planet, false);
+        erodeSphereCoasts(planet, dtYears, workers);
+        updateSphereElevation(planet, workers);
+        solveSphereSeaLevel(planet, false);
+        const double beforeHydration = planet.surfaceWater;
+        stepSphereCrustWater(planet, dtYears, workers);
+        if (planet.surfaceWater != beforeHydration) solveSphereSeaLevel(planet, false);
+    }
+    // The first wet endpoint can dissolve CO₂ without past wet weathering.
+    stepPlanetCarbon(planet, weathered ? dtYears : 0.0, workers);
+    // Erosion and chemistry for the elapsed interval precede its arrivals.
+    if (stepPlanetaryImpacts(planet, previous, planet.time, workers)) {
+        updateSphereElevation(planet, workers);
+        solveSphereSeaLevel(planet, false);
+        stepPlanetCarbon(planet, 0.0, workers);
+    }
+    advanceSphereLandform(planet, workers, dtYears, weathered);
+}
+
+double condensationStepYears(const SpherePlanet& planet, double maxYears, Workers* workers) {
+    // Use the column solve to limit steps near volatile transfer. The decision
+    // uses the committed state and remains independent of the requested view age.
+    if (maxYears <= MinCondensationStepYears) return maxYears;
+    // Small absolute inventory changes already alter the first shoreline.
+    // Once there is a sea, bound the change relative to its own volume.
+    const double relativeLiquid = 0.12 * planet.surfaceWater;
+    const double liquidBudget = std::max(2.0e-4 * planet.ledger.waterInventory, relativeLiquid);
+    const double vaporBudget = 2.0 * std::max(0.01 * planet.ledger.waterInventory, relativeLiquid);
+    const auto lid = lidConductance(planet, workers);
+    SpherePlanet thermal;
+    for (double years = maxYears; years > MinCondensationStepYears; years *= 0.1) {
+        thermal.state = planet.state;
+        thermal.ledger = planet.ledger;
+        thermal.carbon = planet.carbon;
+        thermal.surfaceWater = planet.surfaceWater;
+        thermal.surfaceKelvin = planet.surfaceKelvin;
+        // Carry the committed heat flux as the local predictor. The step then
+        // obtains its own melt transport and crystallization from spatial state.
+        stepPlanetHeat(thermal, planet.time + 0.5 * years, years * JulianYear, lid);
+        const double waterChange = std::abs(thermal.surfaceWater - planet.surfaceWater);
+        const double vaporChange = std::abs(vaporWaterVolume(thermal) - vaporWaterVolume(planet));
+        if (waterChange <= liquidBudget && vaporChange <= vaporBudget) return years;
+    }
+    return MinCondensationStepYears;
+}
+
+bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers) {
+    bool changed = false;
+    while (true) {
+        const double remaining = targetYears - planet.time;
+        if (planet.nextStepYears <= 0.0) {
+            const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
+            const bool rapidlyCooling = planet.state.mantleHeatFlux > 1.0;
+            double nominal = rapidlyCooling ? RapidCoolingStepYears
+                : steamReservoir ? CoolingStepYears : SolidStepYears;
+            const double peakSpeed = std::max(planet.mantle.peakSpeed, planet.peakLidSpeedMPerYear);
+            if (peakSpeed > 0.0) {
+                // Refresh coupling within a regional half-wave at the prior
+                // committed peak. The new crust face fluxes set their own
+                // substep Courant limit (Lin & Rood, credits/planet.md).
+                const double spanM = std::numbers::pi * PlanetRadius / (planet.mantle.basis.truncation + 1);
+                nominal = std::min(nominal, spanM / peakSpeed);
+            }
+            const bool outgassing = planet.state.equilibratingMeltKgM2 > 0.0 && !planet.state.magmaOceanClosed;
+            const bool adaptive = steamReservoir || outgassing;
+            // Ordinary weather frames advance fractions of a year. The
+            // spatial predictor is only needed when a geological step can fit.
+            const double minimum = adaptive ? std::min(nominal, MinCondensationStepYears) : nominal;
+            if (remaining < minimum) break;
+            planet.nextStepYears = adaptive ? condensationStepYears(planet, nominal, workers) : nominal;
+        }
+        if (remaining < planet.nextStepYears) break;
+        runGeologicalStep(planet, planet.nextStepYears, workers);
+        planet.nextStepYears = 0.0;
+        changed = true;
+    }
+    planet.pendingYears = targetYears - planet.time;
+    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(targetYears).siderealDay));
+    planet.mantle.dayHours = secondsPerDay / 3600.0;
+    planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
+    return changed;
 }
 
 } // namespace
 
 bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
-    if (dtYears <= 0.0) return false;
-    planet.pendingYears += dtYears;
-
-    if (planet.pendingYears < LiveStepThreshold) {
-        const double liveTime = planet.time + planet.pendingYears;
-        const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
-        planet.mantle.dayHours = secondsPerDay / 3600.0;
-        planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
-        return false;
-    }
-
-    // Advance live geology in fixed `LiveStepThreshold` (100 kyr) quanta so live fluvial erosion integrates
-    // actual elapsed time and produces identical results regardless of command batching (DREV-016).
-    // Expensive plate rasterization & climate re-fetch run on a fixed planet-time cadence (20 Myr), strictly
-    // independent of how calls are batched, while mantle/tectonics/erosion/elevation/sea level advance every 100 kyr.
-    constexpr double TectonicRasterCadence = 20.0 * Myr;
-    while (planet.pendingYears >= LiveStepThreshold) {
-        const double prevTime = planet.time;
-        const bool hadWater = planet.surfaceWater > 0.0;
-        planet.pendingYears -= LiveStepThreshold;
-        const bool rasterDue = std::floor((prevTime + LiveStepThreshold) / TectonicRasterCadence)
-                            != std::floor(prevTime / TectonicRasterCadence);
-        runGeologicalStep(planet, LiveStepThreshold, rasterDue, nullptr);
-        const bool craterExcavated = applyCratersToPlanet(planet);
-        const bool waterAppeared = !hadWater && planet.surfaceWater > 0.0;
-        if (rasterDue || waterAppeared || craterExcavated) {
-            if (craterExcavated) updateSphereElevation(planet);
-            solveSphereSeaLevel(planet);
-        }
-        if (planet.surfaceWater > 0.0) {
-            erodeSphereSurface(planet, LiveStepThreshold);
-            updateSphereElevation(planet);
-            solveSphereSeaLevel(planet);
-        }
-        if (rasterDue || waterAppeared) finalizeSphereClimate(planet);
-        publishHydrology(planet);
-        locateVolcanicVents(planet);
-    }
-    const double liveTime = planet.time + planet.pendingYears;
-    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(liveTime).siderealDay));
-    planet.mantle.dayHours = secondsPerDay / 3600.0;
-    planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
+    const double target = planet.time + planet.pendingYears + dtYears;
+    if (!(dtYears > 0.0) || !std::isfinite(target) || !advanceGeology(planet, target, nullptr)) return false;
+    publishSurface(planet, nullptr);
     return true;
 }
 
 SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Workers* workers) {
     SpherePlanet planet;
     planet.seed = seed;
-    planet.time = 0.0;
+    planet.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(seed));
     planet.primitiveSilicaMassFraction = seedPrimitiveSilica(seed);
     planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(icoLevel));
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
 
-    // Primordial molten Earth (t = 0): zero felsic continents, uniform thin primordial mafic skin,
-    // all finite felsic potential still undifferentiated inside the hot convecting magma mantle!
-    planet.mantle = makeSphereMantle(seed, 0.0, 21);
+    // The molten surface has a uniform mafic inventory and no rigid continents.
+    planet.mantle = makeSphereMantle(seed);
     {
         const SpectralBasis& mb = planet.mantle.basis;
-        planet.mantleCellBin.resize(n);
-        for (size_t i = 0; i < n; ++i) {
-            const Vec3 u = grid.centre[i];
-            const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
-            double lon = exact::atan2(u.y, u.x);
-            if (lon < 0.0) lon += 2.0 * std::numbers::pi;
-            int j = 0;
-            while (j + 1 < mb.nLat && mb.lat[size_t(j + 1)] > lat) ++j;
-            const int ii = int(std::floor(lon / (2.0 * std::numbers::pi) * double(mb.nLon))) % mb.nLon;
-            planet.mantleCellBin[i] = uint32_t(size_t(j) * size_t(mb.nLon) + size_t(ii));
+        auto samples = std::make_shared<std::vector<MantleInterpolation>>();
+        samples->reserve(n);
+        for (Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
+        planet.mantleCellSamples = std::move(samples);
+
+        planet.mantleSurfaceSamples.reserve(size_t(mb.nLat) * size_t(mb.nLon));
+        int32_t hint = -1;
+        for (int j = 0; j < mb.nLat; ++j) {
+            const double cosLat = mb.cosLat[j];
+            for (int i = 0; i < mb.nLon; ++i) {
+                const Vec3 u{cosLat * mb.cosLon[i], cosLat * mb.sinLon[i], mb.mu[j]};
+                const TriangleSample sample = locateTriangle(grid, u, hint);
+                planet.mantleSurfaceSamples.push_back(sample);
+                hint = sample.v[0];
+            }
         }
     }
-    planet.tectonics = SphereTectonics{};
-    planet.tectonics.seed = seed;
+    planet.tectonics.damage.assign(n, 0.0f);
+    planet.tectonics.slabBasalt.resize(n);
     planet.felsic.assign(n, 0.0);
+    planet.primordialMafic.resize(n);
     planet.basalt.assign(n, 0.0);
+    planet.solidLid.assign(n, 0.0f);
     planet.sediment.assign(n, 0.0);
     planet.basaltSediment.assign(n, 0.0);
     planet.crustAge.assign(n, 0.0f);
@@ -153,9 +228,12 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.velocity.assign(n, Vec3{});
     planet.divergence.assign(n, 0.0f);
     planet.strainRate.assign(n, 0.0f);
+    planet.shearRate.assign(n, 0.0f);
     planet.mantleTemp.assign(n, 0.0f);
     planet.basement.assign(n, Basement::Primordial);
     planet.elevation.assign(n, 0.0f);
+    planet.marineCellM3.assign(n, 0.0);
+    planet.freshwaterCellM3.assign(n, 0.0);
     planet.oceanWet.assign(n, 0);
     planet.oceanMask.assign(n, 1.0f);
     planet.macroGrad.assign(n, Vec3{});
@@ -174,36 +252,31 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.ledger.waterInventory = EarthOceanVolume * ranged(hash(stream(seed, 0x57415452), 1), 0.96, 1.04);
     planet.ledger.initialFelsic = TotalFelsicInventory * ranged(hash(stream(seed, 0x46454c53), 1), 0.92, 1.08);
     planet.ledger.interiorFelsic = planet.ledger.initialFelsic;
-    double surfaceBasalt = 0.0;
+    double primordialMafic = 0.0;
     for (size_t i = 0; i < n; ++i) {
-        planet.basalt[i] = 4500.0 * grid.area[i];
-        surfaceBasalt += planet.basalt[i];
+        planet.primordialMafic[i] = PrimordialMaficDepth * grid.area[i];
+        primordialMafic += planet.primordialMafic[i];
     }
     planet.ledger.initialBasalt = TotalBasaltInventory;
-    planet.ledger.interiorBasalt = TotalBasaltInventory - surfaceBasalt;
+    planet.ledger.interiorBasalt = TotalBasaltInventory - primordialMafic;
 
     seedInitialPlanetaryState(planet);
-    rasterizeTectonicsToPlanet(planet, workers);
+    setMantleConvectionSpeed(planet.mantle, mantleConvectionSpeed(planet.state.mantlePotentialKelvin, planet.surfaceKelvin));
+    stepSphereTectonics(planet, 0.0, {}, workers);
     updateSphereElevation(planet, workers);
+    solveSphereSeaLevel(planet, false);
+    advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers);
+    publishSurface(planet, workers);
+    return planet;
+}
 
-    if (time > 0.0) {
-        const int steps = std::max(1, int(std::ceil(time / StepYears)));
-        for (int s = 0; s < steps; ++s) {
-            // A different requested age shares the same prefix. Only the last interval is shortened.
-            runGeologicalStep(planet, std::min(StepYears, time - planet.time), s % 6 == 0, workers);
-        }
-    }
-    planet.time = time;
+SpherePlanet seekSpherePlanet(const SpherePlanet& checkpoint, double time, Workers* workers) {
+    if (!std::isfinite(time) || time < checkpoint.time)
+        return evolveSpherePlanet(checkpoint.seed, time, checkpoint.grid->level, workers);
 
-    // Final high-precision rasterization + conservative basin cratering + sea level + global Priority-Flood river erosion!
-    rasterizeTectonicsToPlanet(planet, workers);
-    applyCratersToPlanet(planet);
-    updateSphereElevation(planet, workers);
-    solveSphereSeaLevel(planet);
-    runFluvialErosion(planet, workers);
-    finalizeSphereClimate(planet, nullptr, workers);
-    publishHydrology(planet);
-    locateVolcanicVents(planet);
+    SpherePlanet planet = checkpoint;
+    advanceGeology(planet, time, workers);
+    publishSurface(planet, workers);
     return planet;
 }
 

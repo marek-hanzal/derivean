@@ -14,12 +14,11 @@ Airy, G. B. (1855). On the computation of the effect of the attraction of mounta
 ### Christensen and Mooney 1995: average continental crust density
 Christensen, N. I., Mooney, W. D. (1995). Seismic velocity structure and composition of the continental crust: A global view. *Journal of Geophysical Research: Solid Earth* 100(B6), 9761–9788. doi:10.1029/95JB00259
 - **Reference data:** global whole-crust continental density averages 2835 kg/m³ (upper granite + lower mafic granulite).
-- **Used in:** `@simulation/src/sphere/fn/SphereSurface.cpp` (`FelsicDensity`).
+- **Used in:** `@simulation/src/sphere/constant/Crust.hpp` (`FelsicDensity`).
 
-### Parsons and Sclater 1977: thermal subsidence of ageing oceanic lithosphere
-Parsons, B., Sclater, J. G. (1977). An analysis of the variation of ocean floor bathymetry and heat flow with age. *Journal of Geophysical Research* 82(5), 803–827. doi:10.1029/JB082i005p00803
-- **Model:** young seafloor depth increases as 2,500 m + 350 m/√Myr × √age through 70 Myr, then approaches an asymptote exponentially.
-- **Used in:** `@simulation/src/sphere/fn/SphereSurface.cpp` (`updateSphereElevation`, [tuned amplitude and cap](../simulation/sphere-surface.md#erosion-and-isostasy)), `@simulation/src/sphere/fn/SphereRasterize.cpp` (mid-ocean ridge seafloor age).
+### Thermal buoyancy of the lithosphere
+
+Parsons, B., and Sclater, J. G. (1977). An analysis of the variation of ocean floor bathymetry and heat flow with age. *Journal of Geophysical Research* 82(5), 803–827. Figure 1 and Equations 11–16 relate depth to the integrated thermal density anomaly. The shallow thermal expansion coefficient is consistent with their fitted range. `SphereColumnLoad.cpp` integrates the linear conductive profile through the subcrustal mantle and uses the simulation's local Stefan depth. Its Airy rise is referenced to dry mantle. [DOI](https://doi.org/10.1029/JB082i005p00803)
 
 ## Plates on the sphere (S3b)
 
@@ -59,6 +58,8 @@ Kay, R. W. and Kay, S. M. (1993). Delamination and delamination magmatism. *Tect
 - **Model:** the lower root of crust thickened in an orogen turns to eclogite, grows denser than the mantle and founders into it, so a doubled crust loses mass downwards rather than stacking without bound.
 - **Used in:** `@simulation/src/planet/fn/Seam.cpp` (`suture`: what a seam's donor finds no room for within `StackLimit` delaminates), `@simulation/src/planet/fn/Plan.hpp` (`TransferKind::Delaminate`), `GlobeLedger::delaminated`.
 
+Jull, M., and Kelemen, P. B. (2001). On the conditions for lower crustal convective instability. *Journal of Geophysical Research: Solid Earth* 106(B4), 6423–6446. Section 3 relates negative buoyancy to the mineral assemblage of the mafic lower crust. `SphereCrust.cpp` uses the existing 1.55 GPa pressure threshold as a reduced mafic transition and carries the explicit eclogitic density contrast from Jain et al. into the detachment rate. [DOI](https://doi.org/10.1029/2000JB900357)
+
 ### Scholl and von Huene 2007, 2009: how much crust returns to the mantle
 Scholl, D. W. and von Huene, R. (2007). Crustal recycling at modern subduction zones applied to the past: issues of growth and preservation of continental basement crust, mantle geochemistry, and supercontinent reconstruction. In *4-D Framework of Continental Crust*, Geological Society of America Memoir 200, 9–32. doi:10.1130/2007.1200(02)
 Scholl, D. W. and von Huene, R. (2009). Implications of estimated magmatic additions and recycling losses at the subduction zones of accretionary (non-collisional) and collisional (suturing) orogens. *Geological Society, London, Special Publications* 318, 105–125. doi:10.1144/SP318.4
@@ -67,10 +68,72 @@ Scholl, D. W. and von Huene, R. (2009). Implications of estimated magmatic addit
 
 ### White, McKenzie and O'Nions 1992: thickness of oceanic crust
 White, R. S., McKenzie, D., O'Nions, R. K. (1992). Oceanic crustal thickness from seismic measurements and rare earth element inversions. *Journal of Geophysical Research: Solid Earth* 97(B13), 19683–19715. doi:10.1029/92JB01749
-- **Reference data:** normal oceanic crust is 7.1 ± 0.8 km thick; new ocean floor takes 7 km of basalt from the interior and a trench returns it.
-- **Used in:** `@simulation/src/planet/constant/Globe.hpp:11`.
+- **Reference data:** normal oceanic crust is 7.1 ± 0.8 km thick.
+- **Used in:** `@simulation/src/planet/constant/Globe.hpp:11`. In the spherical evolution this value is an observational reference for the result of mantle melting and emplacement.
 
-## Lithosphere (planned, planet slice S3)
+## Spherical lithosphere
+
+### Thermal scaling of mantle flow
+
+Foley, B. J., Bercovici, D. (2014). Scaling laws for convection with temperature-dependent viscosity and grain-damage. *Geophysical Journal International* 199(1), 580–603. [DOI](https://doi.org/10.1093/gji/ggu275) Section 3.1 gives the classical convective velocity dependence on the effective Rayleigh number to the power 2/3. `PlanetHeat.cpp` uses that mobile-lid scaling as the coherent solid-mantle velocity scale.
+
+Zahirovic, S., Müller, R. D., Seton, M., Flament, N. (2015). Tectonic speed limits from plate kinematic reconstructions. *Earth and Planetary Science Letters* 418, 40–52. The median reconstructed RMS plate speed over 200 million years supplies the reference scale of 0.04 m/yr. `SphereMantle.cpp` calibrates its reduced anomaly growth, decay and spectral damping at the corresponding 72.5 Myr reference overturn and advances them by the coherent speed divided by the mantle shell depth. Local conductive and slab heat terms integrate over elapsed time. [DOI](https://doi.org/10.1016/j.epsl.2015.02.037)
+
+Monteux, J., Andrault, D., Samuel, H. (2016). On the cooling of a deep terrestrial magma ocean. *Earth and Planetary Science Letters* 448, 140–149. Section 2.1 models a 2,900 km mantle and discusses turbulent liquid heat transport and the rheological transition near 40% melt. In `PlanetHeat.cpp` the effective heat-transport viscosity interpolates across 35–50% melt in the shallowest pressure-adjusted shell. The same interpolation weights the solid-framework contribution to coherent geological motion and gives the liquid branch zero coherent transport. [DOI](https://doi.org/10.1016/j.epsl.2016.05.010)
+
+Lenardic, A., Moresi, L.-N., Jellinek, A. M., and Manga, M. (2005). Continental insulation, mantle cooling, and the surface area of oceans and continents. *Earth and Planetary Science Letters* 234(3–4), 317–333. Section 2 treats lithospheric heat paths as a network of thermal resistances in parallel. `SphereTectonics.cpp` projects the conductance of the local Stefan lid in series with the bulk mantle boundary layer. `SphereMantle.cpp` couples differences in conductive flux to the effective 60 km sublid layer used for thermal expansion. After the magma ocean seals, the local flux differs according to the resistance of the solid lid at the committed bulk temperature contrast. Only the departure from the area mean enters the anomaly field. [DOI](https://doi.org/10.1016/j.epsl.2005.01.038)
+
+### Gravitational instability of the mantle root
+
+Houseman, G. A., McKenzie, D. P., and Molnar, P. (1981). Convective instability of a thickened boundary layer and its relevance for the thermal evolution of continental convergent belts. *Journal of Geophysical Research* 86(B7), 6115–6132. Thickened and cooled mantle lithosphere can sink into the hotter asthenosphere. This informs thermal root removal below the crust in `SphereLid.cpp`. [DOI](https://doi.org/10.1029/JB086iB07p06115)
+
+Conrad, C. P., and Molnar, P. (1997). The growth of Rayleigh–Taylor-type instabilities in the lithosphere for various rheological and density structures. *Geophysical Journal International* 129(1), 95–112. Equation 61 and Figure 12 give the thickness-based competition between viscous growth and thermal diffusion. The reduced model uses 100, the upper end of the reported approximate transition, with the full density span evaluated at the remaining conductive root's neutral thickness. The excess root sinks according to a Stokes scaling with the initial depth-mean density contrast and the local effective viscosity. [DOI](https://doi.org/10.1111/j.1365-246X.1997.tb00939.x)
+
+### England and McKenzie 1982; Tackley 2000: thin-sheet mobility and yielding
+England, P., McKenzie, D. (1982). A thin viscous sheet model for continental deformation. *Geophysical Journal of the Royal Astronomical Society* 70(2), 295–321. [DOI](https://doi.org/10.1111/j.1365-246X.1982.tb04969.x)
+
+England, P., McKenzie, D. (1983). Correction to: a thin viscous sheet model for continental deformation. *Geophysical Journal of the Royal Astronomical Society* 73(2), 523–532. Equations 2–6 describe the incompressible strain and the depth-integrated force. [DOI](https://doi.org/10.1111/j.1365-246X.1983.tb03328.x)
+
+Tackley, P. J. (2000). Self-consistent generation of tectonic plates in time-dependent, three-dimensional mantle convection simulations. Part 1. Pseudoplastic yielding. *Geochemistry, Geophysics, Geosystems* 1(8), 1021. [DOI](https://doi.org/10.1029/2000GC000036)
+- **Used in** `LidMomentum.cpp` and `SphereRheology.cpp` for the spherical viscous sheet, basal drag and weakening through the effective yield stress.
+
+Moresi, L., and Solomatov, V. (1998). Mantle convection with a brittle lithosphere: thoughts on the global tectonic styles of the Earth and Venus. *Geophysical Journal International* 133(3), 669–682. Equations 7–9 give the strain-dependent effective viscosity for frictional yielding. `LidStrength.cpp` applies the stress cap alongside dislocation creep through the local conductive profile. The reduced sheet regularizes the nearly rigid end at 10⁻¹⁸ s⁻¹ and 10²⁵ Pa·s. [DOI](https://doi.org/10.1046/j.1365-246X.1998.00521.x)
+
+Rudi, J., Shih, Y.-H., and Stadler, G. (2020). Advanced Newton Methods for Geodynamical Models of Stokes Flow With Viscoplastic Rheologies. *Geochemistry, Geophysics, Geosystems* 21(9), e2020GC009059. Section 4.1 describes the Picard step with coefficients from the previous velocity. `SphereRheology.cpp` uses a bounded sequence of warm-started Picard solves of the thin sheet. [DOI](https://doi.org/10.1029/2020GC009059)
+
+Dziuk, G. (1988). Finite Elements for the Beltrami Operator on Arbitrary Surfaces. *Lecture Notes in Mathematics* 1357, 142–155. [DOI](https://doi.org/10.1007/BFb0082865)
+
+Dziuk, G., Elliott, C. M. (2013). Finite element methods for surface PDEs. *Acta Numerica* 22, 289–396. Section 4.3 describes continuous piecewise-linear elements on triangulated surfaces. `LidMomentum.cpp` uses the planar triangle basis and area integration for its membrane. [DOI](https://doi.org/10.1017/S0962492913000056)
+
+Hestenes, M. R., and Stiefel, E. (1952). Methods of conjugate gradients for solving linear systems. *Journal of Research of the National Bureau of Standards* 49(6), 409–436. `LidMomentum.cpp` uses block-diagonal preconditioning and conjugate gradients for the symmetric membrane force balance. [DOI](https://doi.org/10.6028/jres.049.044)
+
+### Conductive lid strength and asthenospheric shear
+
+Kohlstedt, D. L., Evans, B., and Mackwell, S. J. (1995). Strength of the lithosphere: Constraints imposed by laboratory experiments. *Journal of Geophysical Research* 100(B9), 17,587–17,602. `LidStrength.cpp` averages the effective viscosity through the Stefan geotherm using the lower of frictional strength and dislocation creep at the local strain rate. [DOI](https://doi.org/10.1029/95JB01460)
+
+Hunter, J., and Watts, A. B. (2016). Gravity anomalies, flexure and mantle rheology seaward of circum-Pacific trenches. *Geophysical Journal International* 207(1), 288–316. Table 3 gives the dry olivine activation energy of 530 kJ/mol and stress exponent 3.5. The model uses the Arrhenius factor to the power (1/n) and viscosity proportional to strain rate to the power (1/n − 1). It uses one effective rock law through the lid and omits the laboratory pressure term in the creep coefficient. [DOI](https://doi.org/10.1093/gji/ggw275)
+
+Bercovici, D., and Ricard, Y. (2014). Plate tectonics, damage and inheritance. *Nature* 508, 513–516. Their thin-sheet model relates weak-zone inheritance to the mid-lithosphere temperature, and the Methods use a grain-growth activation energy of about 300 kJ/mol. `LidStrength.cpp` uses this activation energy for first-order annealing of its scalar damage at the midpoint of the Stefan geotherm. A 160 Myr e-folding time at the reference surface temperature of 288 K sets the prefactor for this reduced law. [DOI](https://doi.org/10.1038/nature13072)
+
+Höink, T., and Lenardic, A. (2010). Long wavelength convection, Poiseuille–Couette flow in the low-viscosity asthenosphere and the strength of plate margins. *Geophysical Journal International* 180(1), 23–33. Section 4.1 gives the linear shear contribution used for basal traction in `SphereRheology.cpp`. The model uses one 200 km effective layer with 10²⁰ Pa·s viscosity. It represents pressure forces through the depth-integrated lid solver. [DOI](https://doi.org/10.1111/j.1365-246X.2009.04404.x)
+
+Pollitz, F. F. (2019). Lithosphere and shallow asthenosphere rheology from observations of post-earthquake relaxation. *Physics of the Earth and Planetary Interiors* 293, 106271. The inferred range of steady upper-mantle viscosities contextualizes the adopted shear-layer viscosity. [DOI](https://doi.org/10.1016/j.pepi.2019.106271)
+
+### Conservative crust transport
+
+Barth, T. J., and Jespersen, D. C. (1989). The design and application of upwind schemes on unstructured meshes. *27th Aerospace Sciences Meeting*, AIAA 89-0366. The neighbour bounds at face midpoints limit the linear upwind reconstruction in `SphereCrustTransport.cpp`. [DOI](https://doi.org/10.2514/6.1989-366)
+
+Lin, S.-J., and Rood, R. B. (1996). Multidimensional flux-form semi-Lagrangian transport schemes. *Monthly Weather Review* 124(9), 2046–2070. Its swept-region flux motivates integrating the upstream reconstructed thickness over a local strip for each Voronoi face. `SphereCrustTransport.cpp` approximates this strip in the donor tangent plane and bounds total export within the volume present. [Article](https://journals.ametsoc.org/view/journals/mwre/124/9/1520-0493_1996_124_2046_mffslt_2_0_co_2.xml)
+
+### Watts 2001: elastic flexure
+Watts, A. B. (2001). *Isostasy and Flexure of the Lithosphere*. Cambridge University Press. [Publisher sample](https://assets.cambridge.org/97805216/22721/sample/9780521622721ws.pdf)
+- **Used in** `SphereSurface.cpp` for the elastic plate on a fluid foundation. Its effective elastic thickness is spatially uniform for each geological step.
+
+Banks, R. J., Parker, R. L., and Huestis, S. P. (1977). Isostatic compensation on a continental scale: Local versus regional mechanisms. *Geophysical Journal of the Royal Astronomical Society* 51(2), 431–452. Equations 6–9 give the load and buoyancy on the plate and add the geometric height of the load to its solved displacement in `SphereSurface.cpp`. [DOI](https://doi.org/10.1111/j.1365-246X.1977.tb06927.x)
+
+### Gravitational forces in the lithosphere
+
+Ghosh, A., Holt, W. E., and Flesch, L. M. (2009). Contribution of gravitational potential energy differences to the global stress field. *Geophysical Journal International* 179(2), 787–812. Equations 5–8 inform the depth-integrated potential in `SphereColumnLoad.cpp` and its force in `LidMomentum.cpp`. The model uses Airy-compensated crust and a conductive subcrustal mantle root, linearizes the restoring pressure over the geological step, and obtains basal traction from the evolving mantle. [DOI](https://doi.org/10.1111/j.1365-246X.2009.04326.x)
 
 ### Kohlstedt, Evans and Mackwell 1995: strength of the lithosphere
 Kohlstedt, D. L., Evans, B., Mackwell, S. J. (1995). Strength of the lithosphere: constraints imposed by laboratory experiments. *Journal of Geophysical Research* 100(B9), 17587–17602. doi:10.1029/95JB01460
@@ -162,6 +225,10 @@ Brown, P., Spalding, R. E., ReVelle, D. O., Tagliaferri, E., Worden, S. P. (2002
 - **Model:** power-law size–frequency distribution of Earth-impacting bolides driving live calendar-time airbursts and impactors.
 - **Used in:** `@simulation/src/sphere/fn/ImpactTransport.cpp` (`activeImpactEvents`).
 
+### Wünnemann, Collins and Weiss 2010: marine impact deceleration
+
+Wünnemann, K., Collins, G. S., and Weiss, R. (2010). Impact of a cosmic body into Earth's ocean and the generation of large tsunami waves: Insight from numerical modeling. *Reviews of Geophysics* 48(4), RG4006. [DOI](https://doi.org/10.1029/2009RG000308). Equations 1–2 inform the rigid-sphere attenuation through a standing water layer in `computeImpactScaling`. The water-target cavity scaling from Collins et al. (2005) uses the energy transferred to water.
+
 ### Neukum and Ivanov 1994; Hartmann 1970; Shoemaker 1962: deep-time bombardment chronology and impact angles
 Neukum, G., Ivanov, B. A. (1994). Crater size distributions and impact probabilities on Earth from lunar, terrestrial-planet, and asteroid cratering data. In *Hazards Due to Comets and Asteroids* (ed. T. Gehrels), University of Arizona Press, 359–416.
 
@@ -169,7 +236,7 @@ Hartmann, W. K. (1970). Lunar cratering chronology. *Icarus* 13(2), 299–301. d
 
 Shoemaker, E. M. (1962). Interpretation of lunar craters. In *Physics and Astronomy of the Moon* (ed. Z. Kopal), Academic Press, 283–359.
 - **Model:** exponential early planetary bombardment decay plus Late Heavy Bombardment surge shaping Hadean/Archean basins, paired with uniform $\sin^2\theta$ impact-angle distribution peaking at $45^\circ$.
-- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`planetaryImpactFlux`, `stepPlanetaryImpacts`); `@simulation/src/sphere/fn/ImpactTransport.cpp` (`activeImpactEvents`); `@simulation/src/sphere/fn/SpherePlanet.cpp`.
+- **Used in:** `@simulation/src/sphere/fn/ImpactHistory.cpp` (`planetaryImpactFlux`, `seedPrimordialImpactors`); `@simulation/src/sphere/fn/ImpactTransport.cpp` (`activeImpactEvents`).
 
 ### Schultz and Gault 1990; Elbeshausen, Wünnemann and Collins 2013: oblique crater ellipticity and butterfly ejecta
 Schultz, P. H., Gault, D. E. (1990). Prolonged global catastrophes from oblique impacts. In *Global Catastrophes in Earth History* (eds. V. L. Sharpton, P. D. Ward), *Geological Society of America Special Paper* 247, 239–261. doi:10.1130/SPE247-p239
@@ -203,6 +270,7 @@ Gifford, F. A. (1961). Use of routine meteorological observations for estimating
 Carslaw, H. S., Jaeger, J. C. (1959). *Conduction of Heat in Solids* (2nd ed.). Oxford University Press. ISBN 0-19-853368-3.
 - **Model:** 1D conductive cooling of a finite-thickness impact melt sheet ($\operatorname{erf}(h / (2\sqrt{\kappa t}))$) yielding post-impact surface residual thermal anomalies that cool over geological time.
 - **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`evaluateImpactRelief`); `@simulation/src/sphere/fn/SphereQuery.cpp`.
+- `@simulation/src/sphere/fn/SphereCrustMelt.cpp` samples the semi-infinite conduction profile $\operatorname{erfc}(x/(2\sqrt{\kappa t}))$ in the hydrated rock above an intrusion and caps melting by its available heat.
 
 ## Deep-time Hadean cooling, lithological and biosphere evolution
 
@@ -216,7 +284,27 @@ Walker, J. C. G., Hays, P. B., Kasting, J. F. (1981). A negative feedback mechan
 
 Berner, R. A. (1997). The rise of plants and their effect on weathering and atmospheric CO2. *Science* 276(5312), 544–546. doi:10.1126/science.276.5312.544
 - **Model:** temperature-dependent silicate weathering balances volcanic CO2 outgassing against solar brightening, with vascular land-plant roots accelerating chemical weathering ~3×.
-- **Used in:** `@simulation/src/sphere/fn/PlanetEvolution.cpp` (`stepPlanetaryState`).
+- **Context:** carbonate–silicate climate feedback implemented with conserved reservoirs and separate reaction rates in `PlanetCarbon.cpp` and `CarbonWeathering.cpp`.
+
+### Spatial abiotic silicate weathering
+
+Krissansen-Totton, J., Arney, G. N., and Catling, D. C. (2018). Constraining the climate and ocean pH of the early Earth with a geological carbon cycle model. *Proceedings of the National Academy of Sciences* 115(16), 4105–4110. Equation 1, Appendix A and Tables S1–S2 supply the continental CO₂ and temperature sensitivities and the Arrhenius and pH dependence of basalt dissolution. `CarbonWeathering.cpp` uses representative values of 0.30 for the continental CO₂ exponent, 25 K for its temperature scale, 80 kJ/mol for basalt activation energy and 0.25 for the hydrogen-ion exponent. It uses 0.45 Tmol/yr for reference seafloor dissolution and infers the continental scale by balancing reference dissolution and outgassing. The abiotic continental rate uses one fixed factor of 0.30 within the study's early-Earth weatherability range. Ocean pH proxies the relative pore-fluid pH and Appendix C's 9 K offset approximates pore warming. Actual resolved areas and rock exposure set the spatial weights. [DOI](https://doi.org/10.1073/pnas.1721296115)
+
+Krissansen-Totton, J., and Catling, D. C. (2017). Constraining climate sensitivity and continental versus seafloor weathering using an inverse geological carbon cycle model. *Nature Communications* 8, 15423. The coupled basalt dissolution and pore-temperature treatment underlies the later early-Earth closure. [DOI](https://doi.org/10.1038/ncomms15423)
+
+West, A. J., Galy, A., and Bickle, M. (2005). Tectonic and climatic controls on silicate weathering. *Earth and Planetary Science Letters* 235, 211–228. The observed kinetic dependence on runoff and the limit from fresh silicate supply inform the continental term. [DOI](https://doi.org/10.1016/j.epsl.2005.03.020)
+
+Kojima, T., Nagamine, A., Ueno, N., and Uemiya, S. (1997). Absorption and fixation of carbon dioxide by rock weathering. *Energy Conversion and Management* 38, S461–S466. Table 2 gives the ratio of two moles of CO₂ per mole of calcium for carbonic weathering of calcium silicate to bicarbonate. `PlanetCarbon.cpp` bounds the explicit weathering interval by the initial molecular CO₂ stock in air and water. [DOI](https://doi.org/10.1016/S0196-8904(96)00311-1)
+
+Foley, B. J. (2015). The role of plate tectonic–climate coupling and exposed land area in the development of habitable climates on rocky planets. *The Astrophysical Journal* 812(1), 36. The first-order transition from kinetics to finite mineral supply informs the integrated cap on the cations in the exposed layer. [DOI](https://doi.org/10.1088/0004-637X/812/1/36)
+
+Gale, A., Dalton, C. A., Langmuir, C. H., Su, Y., and Schilling, J.-G. (2013). The mean composition of ocean ridge basalts. *Geochemistry, Geophysics, Geosystems* 14, 489–518. Table 1 gives the 11.39% CaO mass fraction of the representative basalt. [DOI](https://doi.org/10.1029/2012GC004334)
+
+Rudnick, R. L., and Gao, S. (2003). Composition of the continental crust. *Treatise on Geochemistry* 3, 1–64. The upper continental crust composition gives 3.59% CaO for the model's felsic end member. Sediment retains the mixture of its felsic and mafic source material. [DOI](https://doi.org/10.1016/B0-08-043751-6/03016-4)
+
+Rempe, D. M., and Dietrich, W. E. (2018). Direct observations of rock moisture, a hidden component of the hydrologic cycle. *Proceedings of the National Academy of Sciences* 115(11), 2664–2669. The measured depth range of weathered, water-accessible bedrock informs the representative 20 m continental interaction layer. [DOI](https://doi.org/10.1073/pnas.1800141115)
+
+Dai, A., and Trenberth, K. E. (2002). Estimates of freshwater discharge from continents: Latitudinal and seasonal variations. *Journal of Hydrometeorology* 3(6), 660–687. The reported annual discharge informs the reference runoff when divided by the present Earth's land area. [Article](https://journals.ametsoc.org/abstract/journals/hydr/3/6/1525-7541_2002_003_0660_eofdfc_2_0_co_2.xml)
 
 ### Zahnle et al. 2007; Korenaga 2013; Catling and Zahnle 2020: Hadean cooling, subduction onset and Great Oxidation
 Zahnle, K., Arndt, N., Cockell, C., Halliday, A., Nisbet, E., Selsis, F., Sleep, N. H. (2007). Emergence of a habitable planet. *Space Science Reviews* 129, 35–78. doi:10.1007/s11214-007-9225-z
@@ -226,8 +314,157 @@ Korenaga, J. (2013). Initiation and evolution of plate tectonics on Earth: Theor
 Turcotte, D. L., Schubert, G. (2014). *Geodynamics* (3rd ed.). Cambridge University Press. ISBN 978-0-521-18623-0.
 
 Catling, D. C., Zahnle, K. J. (2020). The Archean atmosphere. *Science Advances* 6(9), eaax1420. doi:10.1126/sciadv.aax1420
-- **Model:** radiative cooling and Clausius-Clapeyron steam ocean condensation, conductive oceanic lithosphere thickening to negative buoyancy (~27 km) for hydrated subduction initiation, and photosynthetic titration of the crustal/mantle redox sink producing the Great Oxidation Event.
+- **Model:** Hadean cooling and conductive lithosphere growth. The subduction model uses the resulting lid thickness and local crustal buoyancy.
 - **Used in:** `@simulation/src/sphere/fn/PlanetEvolution.cpp`, `@simulation/src/sphere/fn/SphereTectonics.cpp`, `@simulation/src/sphere/fn/SphereSurface.cpp`, `@simulation/src/sphere/fn/SphereClimate.cpp`, `@simulation/src/sphere/fn/SphereOcean.cpp`.
+
+### Magma ocean and atmospheric energy balance
+
+Lebrun, T., Massol, H., Chassefière, E., Davaille, A., Marcq, E., Sarda, P., Leblanc, F., and Brandeis, G. (2013). Thermal evolution of an early magma ocean in interaction with the atmosphere. *Journal of Geophysical Research: Planets* 118, 1155–1176. [DOI](https://doi.org/10.1002/jgre.20068). The energy equation supplies the silicate heat capacity and latent heat. The Rayleigh–Nusselt treatment supplies the convecting branch with an effective viscosity from shallow melt.
+
+Nikolaou, A., Katyal, N., Tosi, N., Godolt, M., Grenfell, J. L., and Rauer, H. (2019). What factors affect the duration and outgassing of the terrestrial magma ocean? *The Astrophysical Journal* 875(1), 11. [DOI](https://doi.org/10.3847/1538-4357/ab08ed). Equation A6 gives the linearized Abe pressure-depth melting curves.
+
+Goldblatt, C., Robinson, T. D., Zahnle, K. J., and Crisp, D. (2013). Low simulated radiation limit for runaway greenhouse climates. *Nature Geoscience* 6, 661–667. [DOI](https://doi.org/10.1038/ngeo1892). The 282 W/m² outgoing limit constrains the optically thick steam term.
+
+Carone, L., Barnes, R., Noack, L., Chubb, K. L., Barth, P., Bitsch, B., Thamm, A., Balduin, A., Garcia, R., and Helling, C. (2025). From CO₂- to H₂O-dominated atmospheres and back. How mixed outgassing changes the volatile distribution in magma oceans around M dwarf stars. *Astronomy & Astrophysics* 693, A303. [DOI](https://doi.org/10.1051/0004-6361/202450307). Appendix B supplies the optical depths, temperature-dependent spectral corrections and emission limit for the hot mixed column in `PlanetRadiation.cpp`. The optically thin continuation below one bar approaches blackbody radiation as both absorbers are removed. The hot model overlaps the temperate branch between 500 and 550 K.
+
+Gilbert-Janizek, S., Barnes, R. K., Driscoll, P. E., Wogan, N. F., Mandell, A. M., Birky, J. L., Carone, L., and Garcia, R. (2026). A whole-planet model of the Earth without life for terrestrial exoplanet studies. *The Planetary Science Journal* 7, 216. Section 3.8 uses an isothermal stratosphere estimated from radiative skin temperature for the planetary Bond albedo. DeRivean uses the same optically thin approximation, `Tskin = (absorbed shortwave / (2 σ))^(1/4)`, to choose the stratospheric coordinate of its longwave table. [DOI](https://doi.org/10.3847/PSJ/ae9d79)
+
+Forming Worlds Lab (2026). *PROTEUS documentation, sub-grid lid and the surface skin*. [Documentation](https://proteus-framework.org/PROTEUS/Explanations/lid_coupling.html). The explicit thermal resistance of solid rock and the area-weighted parallel bare and lidded paths inform the thermal resistance closure in `PlanetHeat.cpp`. DeRivean extends that sum to the range of lid depths on its mesh while retaining one bulk mantle and surface temperature.
+
+Sammon, L. G., and McDonough, W. F. (2022). Quantifying Earth's radiogenic heat budget. *Earth and Planetary Science Letters* 593, 117684. [DOI](https://doi.org/10.1016/j.epsl.2022.117684). The mantle heating estimate of about 13 TW sets the scale of the model's radiogenic source. The temporal multiplier is the existing effective decline in `SphereMantle.cpp`.
+
+These sources inform `PlanetHeat.cpp`. The Stefan balance in `SphereLid.cpp` uses the same silicate latent heat, with the conductive treatment and diffusivity range from Turcotte and Schubert above.
+
+### Clear-sky longwave radiation at temperate surface temperatures
+
+Krissansen-Totton, J., Fortney, J. J., Nimmo, F., and Wogan, N. (2021). Oxygen false positives on habitable zone planets around Sun-like stars. *AGU Advances* 2(2), e2020AV000294. Appendix A.5 and Figure S4 describe the source radiative-convective grid. Each calculation uses 1 bar partial pressure of background N₂, a dry-to-moist tropospheric adiabat and an isothermal stratosphere. The calculation assumes clear skies. [Paper](https://doi.org/10.1029/2020AV000294) · [Archive](https://doi.org/10.5281/zenodo.4539040)
+
+Marcq, E., Salvador, A., Massol, H., and Davaille, A. (2017). Thermal radiation of magma ocean planets using a 1-D radiative-convective model of H₂O-CO₂ atmospheres. *Journal of Geophysical Research: Planets* 122(7), 1539–1553. This is the correlated-`k` radiative transfer model used to calculate the tabulated fluxes. [DOI](https://doi.org/10.1002/2016JE005224)
+
+`TemperateRadiation.cpp` embeds the first 17 surface temperature nodes (250–551.5075 K) and first four stratospheric temperature nodes (180–236.6667 K) of `OLR_200_FIX_cold.npy` from the authors' CC0-1.0 repository. All 34 equivalent surface water column pressures (10–10⁹ Pa) and 24 atmospheric CO₂ partial pressures (10–10⁸ Pa) are retained. The interpolation follows `my_interp` in the authors' companion code using linear weights in pressures and temperatures applied to log₁₀ flux. Pressure and stratospheric coordinates beyond the slice use the closest edge. Below 250 K, the authors' optional `(T / 250 K)^4` continuation holds effective emissivity fixed. [Pinned array](https://raw.githubusercontent.com/joshuakt/Oxygen-False-Positives/9460352dfc99ce3e01dd015fe0bd5218eb5d7164/OLR_200_FIX_cold.npy) · [Interpolation](https://github.com/joshuakt/Oxygen-False-Positives/blob/9460352dfc99ce3e01dd015fe0bd5218eb5d7164/radiative_functions.py) · [License](https://github.com/joshuakt/Oxygen-False-Positives/blob/9460352dfc99ce3e01dd015fe0bd5218eb5d7164/LICENSE)
+
+To reproduce `@simulation/assets/climate/olr-krissansen-totton-2021.csv`, verify the source array's SHA-256 `1ba6ce54ae7306a5b82ac35a9767ec8802cfd548d283e6a051c9df94cea5b2d7`. Slice the source array as `[:17, :4, :, :]` in C order. Apply Python `math.log10` to each flux in W/m², round each result to binary32 and format with `.9g`. Write one row of 24 comma-delimited CO₂ values per temperature, stratosphere and water node, with a trailing comma and LF after each row. The resulting CSV SHA-256 is `b868b058e36138dd6238ea3f705e3e5c16434d88cbc190eff46a9ab3e97e649b`.
+
+### Magmatic heat transport and dissolved water
+
+Moore, W. B., and Webb, A. A. G. (2013). Heat-pipe Earth. *Nature* 501, 501–505. [DOI](https://doi.org/10.1038/nature12473). Ascending mantle melts above the shallow pressure-dependent solidus. `SphereHeatPipes.cpp` estimates melt production from resolved divergent upwelling. The same extracted mass carries sensible and latent heat.
+
+McKenzie, D., and Bickle, M. J. (1988). The volume and composition of melt generated by extension of the lithosphere. *Journal of Petrology* 29(3), 625–679. The adiabatic ascent and integrated melt production under lithospheric extension inform the passive calculation in `SphereMeltSupply.cpp`. Accepted solid face flux measures the newly opened lid area and bounds passive spreading. Its signed depth-mean includes opposing mantle flow. [DOI](https://doi.org/10.1093/petrology/29.3.625)
+
+Conrad, C. P., and Behn, M. D. (2010). Constraints on lithosphere net rotation and asthenospheric viscosity from global mantle flow models and seismic anisotropy. *Geochemistry, Geophysics, Geosystems* 11(5). Figure 1 separates density-driven mantle shear below a rigid plate from plate-driven shear. `SphereMeltSupply.cpp` assigns buoyant ascent the positive mantle divergence left after the solid opening. The reduced shear profile rises from zero relative motion at the lid to that remaining divergence one asthenospheric shear depth below it, using the same 200 km layer as basal traction. Continuity sets the radial flow. `MantleMelting.cpp` integrates the same dry adiabat with this depth weighting for melt volume, latent-cooled sensible heat, water and carbon. Hydrous wedge melting keeps its own pressure and fluid supply. [DOI](https://doi.org/10.1029/2009GC002970)
+
+Raddick, M. J., Parmentier, E. M., and Scheirer, D. S. (2002). Buoyant decompression melting: A possible mechanism for intraplate volcanism. *Journal of Geophysical Research: Solid Earth* 107(B10), 2228. The modeled intraplate ascent motivates allowing the resolved buoyant flow to cross the solidus below a stationary lid. DeRivean uses the resolved thermal flow and the finite, mixed mantle reservoirs, so mantle fertility is represented on the scale of the interior inventory. [DOI](https://doi.org/10.1029/2001JB000617)
+
+Davies, G. F. (1988). Ocean bathymetry and mantle convection: 1. Large-scale flow and hotspots. *Journal of Geophysical Research: Solid Earth* 93(B9), 10467–10480. Heat carried by hotspots is a separate contribution to mantle convection. The inferred present-Earth fraction provides context for the active plume model. [DOI](https://doi.org/10.1029/JB093iB09p10467)
+
+Sleep, N. H. (1990). Hotspots and mantle plumes: Some phenomenology. *Journal of Geophysical Research: Solid Earth* 95(B5), 6715–6736. Equations 4–5 express excess heat flux as volume flux times density, specific heat and temperature excess. `SphereMeltSupply.cpp` applies this relation to the positive potential-temperature anomaly and modeled fluid entering the dry melting column. The reduced source bounds active magmatic enthalpy by that flux and scales rock, water and carbon transfer together. The bulk mantle energy balance debits the accepted melt enthalpy once. [DOI](https://doi.org/10.1029/JB095iB05p06715)
+
+Lourenço, D. L., Rozel, A. B., Ballmer, M. D., and Tackley, P. J. (2020). Plutonic-Squishy Lid: A New Global Tectonic Regime Generated by Intrusive Magmatism on Earth-Like Planets. *Geochemistry, Geophysics, Geosystems* 21, e2019GC008756. [DOI](https://doi.org/10.1029/2019GC008756). Section 2.2 supplies the 90% intrusion scenario and the division of magmatic heat between intrusive and extrusive emplacement in `SphereHeatPipes.cpp`. Conductive cooling uses the silicate diffusivity range in Turcotte and Schubert above.
+
+Bower, D. J., Hakim, K., Sossi, P. A., and Sanan, P. (2022). Retention of water in terrestrial magma oceans and carbon-rich early atmospheres. *The Planetary Science Journal* 3, 93. [DOI](https://doi.org/10.3847/PSJ/ac5fb1). Equation 1 and Table 1 supply the square-root water solubility and the peridotite coefficient of 534 ppmw per square root bar. `MantleWater.cpp` uses water partial pressure as the fugacity proxy. Equation C1 informs the conversion between gas mass and partial pressure in `WaterPhase.cpp`.
+
+Bower, D. J., Kitzmann, D., Wolf, A. S., Sanan, P., Dorn, C., and Oza, A. V. (2019). Linking the evolution of terrestrial interiors and an early outgassed atmosphere to astrophysical observations. *Astronomy & Astrophysics* 631, A103. Equation 1 and Table 1 supply the linear CO₂ solubility from Pan et al. (1991), expressed as a mass fraction of (4.4 × 10⁻¹²) per pascal. Appendix A supplies the conversion between column weight and partial pressure for a well-mixed atmosphere. `WaterPhase.cpp` closes this conversion for the coupled water and carbon budgets. [DOI](https://doi.org/10.1051/0004-6361/201935710)
+
+Carone et al. (2025), MagmOc 2.0, cited under the magma ocean energy balance above. Equations 1–4 give the coupled magma and gas mass balance and the incorporation of carbon into new crystals. Table 2 supplies a CO₂ solid-to-melt partition ratio of 0.002. `PlanetCarbon.cpp` uses this ratio and the solved candidate melt concentration for fractional crystallization. Initially solid mantle starts with its share of the seeded inventory. [DOI](https://doi.org/10.1051/0004-6361/202450307)
+
+Hamano, K., Abe, Y., and Genda, H. (2013). Emergence of two types of terrestrial planet on solidification of magma ocean. *Nature* 497, 607–610. [DOI](https://doi.org/10.1038/nature12163). The model uses a crystal partition coefficient of 10⁻⁴ and 1% trapped interstitial melt. `MantleWater.cpp` uses both fractions to retain water as silicates crystallize.
+
+#### Water partition at magmatic emplacement
+
+Shishkina, T. A., Botcharnikov, R. E., Holtz, F., Almeev, R. R., and Portnyagin, M. V. (2010). Solubility of H₂O- and CO₂-bearing fluids in tholeiitic basalts at pressures up to 500 MPa. *Chemical Geology* 277, 115–125. Figure 5a supplies the pure-H₂O saturation fit of $0.2351 P^{0.5758}$ mass percent at 1250 °C and 50–500 MPa, with $P$ in MPa. `MagmaticWater.cpp` uses this tholeiite as the reference melt and continues above 500 MPa with Katz et al. Eq. 17. The capacity stays at its 2 GPa value beyond their directly constrained range. [DOI](https://doi.org/10.1016/j.chemgeo.2010.07.014)
+
+Stolper, E. (1982). The speciation of water in silicate melts. *Geochimica et Cosmochimica Acta* 46, 2609–2620. The hydroxyl-forming reaction informs the dilute square-root pressure term below 50 MPa. The molecular and hydroxyl terms match the basalt fit's value and slope there. [DOI](https://doi.org/10.1016/0016-7037(82)90381-7)
+
+Aubaud, C., Hauri, E. H., and Hirschmann, M. M. (2004). Hydrogen partition coefficients between nominally anhydrous minerals and basaltic melts. *Geophysical Research Letters* 31, L20611. The measurements span ratios of 0.0017 in olivine, 0.019 in orthopyroxene and 0.023 in clinopyroxene. The model uses 0.01 as an effective ratio of water concentration in mafic crystals to that in melt. [DOI](https://doi.org/10.1029/2004GL021341)
+
+### Hydrothermal hydration of basaltic crust
+
+Alt, J. C., Laverne, C., Vanko, D. A., Tartarotti, P., Teagle, D. A. H., Bach, W., Zuleger, E., Erzinger, J., Honnorez, J., Pezard, P. A., Becker, K., Salisbury, M. H., and Wilkens, R. H. (1996). Hydrothermal alteration of a section of upper oceanic crust in the eastern equatorial Pacific: A synthesis of results from Site 504. *Proceedings of the Ocean Drilling Program, Scientific Results* 148, 417–434. The altered volcanic and sheeted-dike intervals from Hole 504B inform the model's representative 2 km circulation depth. [DOI](https://doi.org/10.2973/odp.proc.sr.148.159.1996)
+
+Violay, M., Gibert, B., Mainprice, D., Evans, B., Dautria, J.-M., Azaïs, P., and Pezard, P. (2012). An experimental study of the brittle-ductile transition of basalt at oceanic crust pressure and temperature conditions. *Journal of Geophysical Research: Solid Earth* 117, B03213. The study discusses ridge vent temperatures up to about 400 °C. The model uses this temperature as the upper bound for its shallow circulating layer. [DOI](https://doi.org/10.1029/2011JB008884)
+
+Carlson, R. L. (2003). Bound water content of the lower oceanic crust estimated from modal analyses and seismic velocities of oceanic diabase and gabbro. *Geophysical Research Letters* 30(22), 2142. The mean bound water content of diabase dikes supplies the 1.5% mass capacity. [DOI](https://doi.org/10.1029/2003GL018213)
+
+Becker, K., and Fisher, A. T. (2000). Permeability of upper oceanic basement on the eastern flank of the Juan de Fuca Ridge determined with drill-string packer experiments. *Journal of Geophysical Research: Solid Earth* 105(B1), 897–912. The model uses a near-surface permeability of $2\times10^{-14}\ \mathrm{m^2}$ within the range of ocean basement measurements. [DOI](https://doi.org/10.1029/1999JB900250)
+
+Ingebritsen, S. E., and Manning, C. E. (1999). Geological implications of a permeability-depth curve for the continental crust. *Geology* 27(12), 1107–1110. The observed decline informs the cubic depth dependence used for the porous column's effective permeability in `CrustHydration.cpp`. [USGS publication record](https://pubs.usgs.gov/publication/70020946)
+
+van Keken, P. E., Hacker, B. R., Syracuse, E. M., and Abers, G. A. (2011). Subduction factory: 4. Depth-dependent flux of H₂O from subducting slabs worldwide. *Journal of Geophysical Research: Solid Earth* 116, B01401. The 89% upper-crust loss (§30) and the approximately 34% lower-crust loss inferred from the global fluxes at 15 and 230 km (§25 and Table 3) supply the two dehydration fractions in `SphereSubduction.cpp`. The model uses the lower-crust fraction as an analogue for buried hydration in basalt. Each contact sends the released fraction to its mantle wedge footprint and the surface reservoir after the slab transit. The rest enters the deep mantle inventory. [DOI](https://doi.org/10.1029/2010JB007922)
+
+Syracuse, E. M., and Abers, G. A. (2006). Global compilation of variations in slab depth beneath arc volcanoes and implications. *Geochemistry, Geophysics, Geosystems* 7(5), Q05017. The midpoint of the measured 180–275 km interquartile range for arc–trench distances (Fig. 8b) gives a representative horizontal offset of 227.5 km in `SphereSubduction.cpp`. Their 100 km median slab depth beneath the arc supplies the separate pressure and temperature reference for `SphereMeltSupply.cpp`. [DOI](https://doi.org/10.1029/2005GC001045)
+
+### Attached slab traction
+
+McKenzie, D. (1977). The Initiation of Trenches: A Finite Amplitude Instability. *Island Arcs, Deep Sea Trenches and Back-Arc Basins*, Maurice Ewing Series 1, 57–61. The 80 MPa effective threshold for the idealized dipping interface supplies the reference initiation stress in `SphereSubduction.cpp`. The reduced model uses the descending solid section and tracked contact weakness to convert it to N/m. [DOI](https://doi.org/10.1029/ME001p0057)
+
+Gurnis, M., Hall, C., and Lavier, L. (2004). Evolving force balance during incipient subduction. *Geochemistry, Geophysics, Geosystems* 5(7), Q07001. Sections 3–4 motivate the bending and buoyancy barrier and using cumulative admitted motion to advance the bulk material. DeRivean uses its solved P1 membrane compression, actual donor area and a representative fixed dip. The pressure history and attached buoyancy feed back into the next solve. [DOI](https://doi.org/10.1029/2003GC000681)
+
+
+Conrad, C. P., and Lithgow-Bertelloni, C. (2004). The temporal evolution of plate driving forces: Importance of slab suction versus slab pull during the Cenozoic. *Journal of Geophysical Research: Solid Earth* 109, B10407. Sections 2–3 derive pull from the excess weight of a slab mechanically attached to its downgoing plate. `SphereSubduction.cpp` carries the admitted column's mass anomaly into the contact's upper-mantle residence and resolves the horizontal force on that plate toward the trench. The existing slab transit supplies a reduced attachment lifetime. `LidMomentum.cpp` applies this integral force at the next solve, separately from basal mantle traction and the gravitational potential of the remaining surface column. [DOI](https://doi.org/10.1029/2004JB002991)
+
+Schellart, W. P. (2004). Quantifying the net slab pull force as a driving mechanism for plate tectonics. *Geophysical Research Letters* 31, L07611. The experiments in §13 report peak horizontal traction around 8–12% of excess slab weight for rollback with bending and mantle resistance. The model uses 10% as a reduced effective transmission including the unresolved bending and dip effects. [DOI](https://doi.org/10.1029/2004GL019528)
+
+Chapman, T., Clarke, G. L., and Daczko, N. R. (2019). The role of buoyancy in the fate of ultra-high-pressure eclogite. *Scientific Reports* 9, 19925. The warm and cool neutral-buoyancy pressures of approximately 2.0 and 2.5 GPa anchor basalt densification in `SphereSlabPath.cpp`. Their 1.6–2.4 GPa eclogite-facies range informs the width of a reduced phase transition, centred on the local neutral density. The model integrates compaction over the basalt layer and the current positions of the buried rock at fixed lithology mass. The straight path uses the arc depth and offset from Syracuse and Abers (2006). [DOI](https://doi.org/10.1038/s41598-019-56475-y)
+
+Ahrens, T. J., and Schubert, G. (1975). Gabbro-eclogite reaction rate and its geophysical significance. *Reviews of Geophysics* 13(2), 383–400. Dry solid-state diffusion requires higher temperatures than diffusion through water-bearing grain boundaries. Their model informs the 600–800 °C dry window and the 150–300 °C hydrated window from chlorite-bearing rock in `SphereSlabPath.cpp`. The local mineral-bound water and Carlson's hydrated-basalt capacity limit the water-bearing share of the reduced reaction. [DOI](https://doi.org/10.1029/RG013i002p00383)
+
+Knight, B. S., Davies, J. H., and Capitanio, F. A. (2021). Timescales of successful and failed subduction: insights from numerical modelling. *Geophysical Journal International* 225(1), 261–276. Their models show how thermal diffusion weakens cold slab pull at low convergence rates. `SphereSlabPath.cpp` represents the loss of the thermal density anomaly through the first conductive mode across the admitted thickness. [DOI](https://doi.org/10.1093/gji/ggaa410)
+
+### Partial melting and differentiation of hydrated basalt
+
+Moyen, J.-F. (2011). The composite Archaean grey gneisses: Petrological significance, and evidence for a non-unique tectonic setting for Archaean crustal growth. *Lithos* 123, 21–36. The pressure classification of tonalite, trondhjemite and granodiorite (TTG) informs the melting windows adopted in the later models. [DOI](https://doi.org/10.1016/j.lithos.2010.09.015)
+
+Rozel, A. B., Golabek, G. J., Jain, C., Tackley, P. J., and Gerya, T. (2017). Continental crust formation on early Earth controlled by intrusive magmatism. *Nature* 545, 332–335. Intrusive heating and the low- and medium-pressure TTG windows inform `SphereCrustMelt.cpp` and `CrustPetrology.cpp`. [DOI](https://doi.org/10.1038/nature22042)
+
+Sizova, E., Gerya, T., Stüwe, K., and Brown, M. (2015). Generation of felsic crust in the Archean: A geodynamic modeling perspective. *Precambrian Research* 271, 198–224. The pressure-dependent hydrated-basalt solidus and liquidus enter `CrustPetrology.cpp` in the corrected form given by Jain et al. [DOI](https://doi.org/10.1016/j.precamres.2015.10.005)
+
+Jain, C., Rozel, A. B., Tackley, P. J., Sanan, P., and Gerya, T. V. (2019). Growing primordial continental crust self-consistently in global mantle convection models. *Gondwana Research* 73, 96–122. Appendix B supplies the basalt melting curves and Appendix C supplies the pressure–temperature bounds for TTG. Section 2.3 supplies a density contrast of 190 kg/m³ for eclogite relative to olivine. The model applies that contrast to its 3,300 kg/m³ mantle to obtain the dense residue used in isostasy and in the Eclogite material. Section 2.4.2, Eq. 23, ties the depletion of fertile basalt to the mass of extracted felsic melt. `SphereCrustMelt.cpp` uses Rapp's 40% yield bound in that relation, so each kilogram extracted leaves 1.5 kg of depleted residue and depletes 2.5 kg of the fertile host. The remaining heated basalt retains its fertility and bound water. [DOI](https://doi.org/10.1016/j.gr.2019.03.015)
+
+Pourteau, A., Doucet, L. S., Blereau, E. R., Volante, S., Johnson, T. E., Collins, W. J., Li, Z.-X., and Champion, D. C. (2020). TTG generation by fluid-fluxed crustal melting: Direct evidence from the Proterozoic Georgetown Inlier, NE Australia. *Earth and Planetary Science Letters* 550, 116548. The 1.7 mass percent saturation and 220 K dry-to-saturated solidus contrast in Fig. 5a supply the endpoints of the model's linear hydration approximation. [DOI](https://doi.org/10.1016/j.epsl.2020.116548)
+
+Rapp, R. P., and Watson, E. B. (1995). Dehydration melting of metabasalt at 8–32 kbar: Implications for continental growth and crust-mantle recycling. *Journal of Petrology* 36(4), 891–931. The experimental minimum pressure of 0.8 GPa sets the lower calculation bound. [DOI](https://doi.org/10.1093/petrology/36.4.891)
+
+Rapp, R. P. (1995). Amphibole-out phase boundary in partially melted metabasalt, its control over liquid fraction and composition, and source permeability. *Journal of Geophysical Research: Solid Earth* 100(B8), 15601–15610. Reported high-silica melt yields inform the 40% upper bound for the extractable felsic mass fraction. [DOI](https://doi.org/10.1029/95JB00913)
+
+### Hydrous peridotite melting in the mantle wedge
+
+Katz, R. F., Spiegelman, M., and Langmuir, C. H. (2003). A new parameterization of hydrous mantle melting. *Geochemistry, Geophysics, Geosystems* 4(9), 1073. Equations 1–19 and Table 2 supply the equilibrium melting curve across clinopyroxene exhaustion, water partitioning and the pressure-dependent saturation limit in `ArcPetrology.cpp`. Fig. 2 supplies the reference 15 mass percent clinopyroxene. `MagmaticWater.cpp` uses Eqs. 17–18 for the high-pressure saturation continuation and extraction of water by equilibrium batch melting with $D = 0.01$. [DOI](https://doi.org/10.1029/2002GC000433)
+
+`MantleMelting.cpp` reuses the same dry curve for decompressing mantle. It applies Eq. 23 and Table 2 with fixed solid expansivity and density and with cooling from the entropy of fusion. It integrates melt fraction, latent-cooled potential temperature weighted by melt production, and the Eq. 18 batch water extraction fraction along the available column. The 4 GPa depth bound follows the dry comparison in Table 3, which also uses data below 40% melting. Hotter columns follow the fitted phase curve through the liquidus.
+
+### IAPWS 1992: water phase equilibrium
+
+International Association for the Properties of Water and Steam (1992). *Revised Supplementary Release on Saturation Properties of Ordinary Water Substance*, SR1-86(1992). [IAPWS release](https://iapws.org/technical-guidance/release/Supp-sat)
+- **Model:** Saturation vapor pressure and saturated liquid and vapor densities (Eqs. 1–3). The difference in saturated enthalpies sets the latent heat (Eqs. 6–7). The column energy integrates the temperature-dependent latent heat over the mass of steam along the saturation curve.
+- **Used in:** `@simulation/src/sphere/fn/WaterPhase.cpp` and the surface energy reservoir in `@simulation/src/sphere/fn/PlanetHeat.cpp`.
+
+### Atmosphere–ocean inorganic carbon equilibrium
+
+International Association for the Properties of Water and Steam (2004). *Guideline on the Henry's Constant and Vapor-Liquid Distribution Constant for Gases in H₂O and D₂O at High Temperatures*, G7-04. Eq. 3 and Table 2 supply the CO₂ Henry coefficient along the pure-water saturation curve. The CO₂ fit spans 274.19–642.66 K with limiting continuations to the water triple and critical points. [IAPWS guideline](https://iapws.org/technical-guidance/release/HenGuide)
+
+Fernández-Prini, R., Alvarez, J. L., and Harvey, A. H. (2003). Henry's constants and vapor-liquid distribution constants for gaseous solutes in H₂O and D₂O at high temperatures. *Journal of Physical and Chemical Reference Data* 32, 903–916. This is the correlation underlying G7-04. [DOI](https://doi.org/10.1063/1.1564818)
+
+Weiss, R. F. (1974). Carbon dioxide in water and seawater: the solubility of a non-ideal gas. *Marine Chemistry* 2(3), 203–215. Eq. 12 and Table I supply the seawater-to-freshwater ratio for neutral dissolved CO₂ at 0–40 °C. [DOI](https://doi.org/10.1016/0304-4203(74)90015-2)
+
+Plummer, L. N., and Busenberg, E. (1982). The solubilities of calcite, aragonite and vaterite in CO₂-H₂O solutions between 0 and 90 °C, and an evaluation of the aqueous model for the system CaCO₃-CO₂-H₂O. *Geochimica et Cosmochimica Acta* 46(6), 1011–1040. The freshwater dissociation expressions supply bicarbonate and carbonate speciation through 250 °C. The calcite activity product is fitted to 90 °C. [DOI](https://doi.org/10.1016/0016-7037(82)90056-4)
+
+Millero, F. J., Graham, T. B., Huang, F., Bustos-Serrano, H., and Pierrot, D. (2006). Dissociation constants of carbonic acid in seawater as a function of salinity and temperature. *Marine Chemistry* 100(1–2), 80–94. Eqs. 14–17 and Table 5 supply the salinity shifts of the two dissociation constants on the seawater pH scale over 0–50 °C and salinities 1–50. [DOI](https://doi.org/10.1016/j.marchem.2005.12.001)
+
+Mucci, A. (1983). The solubility of calcite and aragonite in seawater at various salinities, temperatures, and one atmosphere total pressure. *American Journal of Science* 283(7), 780–799. Eq. 19 and Table 7 supply the stoichiometric calcite salinity correction over 5–40 °C and salinities 5–44. [DOI](https://doi.org/10.2475/ajs.283.7.780)
+
+International Association for the Properties of Water and Steam (2024). *Revised Release on the Ionization Constant of H₂O*, R11-24. Eqs. 2–4 and Table 1 supply the water ionization product along the saturated pure-water density curve from SR1-86(1992). [IAPWS release](https://iapws.org/technical-guidance/release/Ionization)
+
+`@simulation/src/sphere/fn/CarbonChemistry.cpp` closes the combined gas and dissolved carbon inventory with carbonate alkalinity and water self-ionization. It uses the well-mixed gas column's partial pressure as CO₂ fugacity and approximates seawater with the fitted salinity shifts. Salinity shifts approach zero in the dilute limit. Ionic terms and salt corrections hold their endpoint values beyond the calibrated warm or high-salinity ranges. These approximations limit the pH and calcite saturation estimates for concentrated brines and hot, high-pressure waters. The aqueous diagnostic includes three dissolved carbon species and a pure-water hydroxide correction. Individual calcium ion pairs, other weak acid buffers and pressure-dependent activity corrections are unresolved.
+
+### Magmatic and slab carbon
+
+Saal, A. E., Hauri, E. H., Langmuir, C. H., and Perfit, M. R. (2002). Vapour undersaturation in primitive mid-ocean-ridge basalt and the volatile content of Earth's upper mantle. *Nature* 419, 451–455. The Siqueiros depleted-source estimate supplies the initial 72 ppm CO₂ mass fraction of the model's mixed silicate interior. [DOI](https://doi.org/10.1038/nature01073)
+
+Rosenthal, A., Hauri, E. H., and Hirschmann, M. M. (2015). Experimental determination of C, F, and H partitioning between mantle minerals and carbonated basalt, CO₂/Ba and CO₂/Nb systematics of partial melting, and the CO₂ contents of basaltic source regions. *Earth and Planetary Science Letters* 412, 77–87. The bulk peridotite carbon partition coefficient of 0.00055 weights the batch extraction moment in the decompression table and the wedge melt. [DOI](https://doi.org/10.1016/j.epsl.2014.11.044)
+
+Dixon, J. E., Stolper, E. M., and Holloway, J. R. (1995). An experimental study of water and carbon dioxide solubilities in mid-ocean ridge basaltic liquids. Part I. Calibration and solubility models. *Journal of Petrology* 36(6), 1607–1631. The 0.5 ppm CO₂ at 1 bar and 1200 °C and 23 cm³/mol volume term set basalt saturation. Treating the exsolved phase as pure CO₂ at the confining pressure approximates the upper bound on carbon retained at extrusion. [Paper](https://digitalcommons.usf.edu/msc_facpub/1337/)
+
+Kelemen, P. B., and Manning, C. E. (2015). Reevaluating carbon fluxes in subduction zones, what goes down, mostly comes up. *Proceedings of the National Academy of Sciences* 112(30), E3997–E4006. Estimated modern input of 39–66 Mt C/yr and volcanic output of 18–43 Mt C/yr inform the representative half returned to the surface by the mixed slab model. The other half joins the silicate interior, which also represents unresolved storage in overriding lithosphere. [DOI](https://doi.org/10.1073/pnas.1507889112)
 
 ### Kenrick and Crane 1997; Morris et al. 2018: terrestrial colonization by land plants
 Kenrick, P., Crane, P. R. (1997). The origin and early evolution of plants on land. *Nature* 389, 33–39. doi:10.1038/37918

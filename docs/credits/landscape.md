@@ -22,17 +22,38 @@ Barnes, R., Lehman, C., Mulla, D. (2014). Priority-flood: an optimal depression-
 - **Used in:** `@simulation/src/landscape/fn/Flood.cpp:11`, `@simulation/src/landscape/fn/Drainage.cpp:58`, `@simulation/src/landscape/fn/TrunkFlow.hpp:19`, `@simulation/src/sphere/fn/SphereSea.cpp`, `@simulation/src/sphere/fn/SphereRivers.cpp`; `docs/simulation.md:71`.
 - **Note:** the code names the method but cites no paper; this is the standard reference for it, added here, not a source the code's author named.
 
+### Barnes, Callaghan and Wickert 2020 — depression hierarchies
+
+Barnes, R., Callaghan, K. L., Wickert, A. D. (2020). Computing water flow through complex landscapes – Part 2: Finding hierarchies in depressions and morphological segmentations. *Earth Surface Dynamics* 8, 431–445. doi:10.5194/esurf-8-431-2020
+
+- **Model**. Local drainage assigns cells to depressions. Adjacent depressions connect through their lowest shared sill.
+- **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp`. The solver uses these relationships on a closed spherical grid with stored liquid in each catchment.
+
 ### Barnes, Callaghan and Wickert 2021: Fill–Spill–Merge
 Barnes, R., Callaghan, K. L., Wickert, A. D. (2021). Computing water flow through complex landscapes – Part 3: Fill–Spill–Merge: flow routing in depression hierarchies. *Earth Surface Dynamics* 9, 105–121. doi:10.5194/esurf-9-105-2021
 - **Model:** a depression has its own storage and stage. It spills at its sill, and reservoirs merge once sufficient water connects them.
-- **Used in:** `@simulation/src/sphere/fn/SphereSea.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#water-storage-and-routing) describes its equal-spill-group approximation.
+- **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp`, `SphereSea.cpp` and `SphereLake.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#water-storage-and-routing) gives the closed-globe adaptation and the timing approximation for inland spills.
 
 ### Spherical stream power and sediment transport
 Whipple, K. X., Tucker, G. E. (1999). Dynamics of the stream-power river incision model: Implications for height limits of mountain ranges, landscape response timescales, and research needs. *Journal of Geophysical Research* 104(B8), 17661–17674. doi:10.1029/1999JB900120
 
 Davy, P., Lague, D. (2009). Fluvial erosion/transport equation of landscape evolution models revisited. *Journal of Geophysical Research: Earth Surface* 114, F03007. doi:10.1029/2008JF001146
-- **Model:** incision increases with discharge and slope, scaled by bedrock lithology vs. unconsolidated sediment cover. A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
+- **Model:** incision increases with unit discharge and slope. A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` and `SphereSurface.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#erosion-and-isostasy) gives the game's coefficients and approximations.
+
+### Shobe, Tucker and Barnhart 2017 — SPACE
+
+Shobe, C. M., Tucker, G. E., Barnhart, K. R. (2017). The SPACE 1.0 model: a Landlab component for 2-D calculation of sediment transport, bedrock erosion, and landscape evolution. *Geoscientific Model Development* 10, 4577–4604. [DOI](https://doi.org/10.5194/gmd-10-4577-2017)
+
+- **Model.** The thickness of mobile sediment controls bedrock exposure and entrainment of the cover. Deposition depends on transported concentration and settling velocity.
+- **Used in** `@simulation/src/sphere/fn/SphereRivers.cpp` for Eqs. 7–8 and a constant-coefficient reach integration of Eqs. 3 and 11. `SphereLandformFlow.cpp` uses the same exposure law and cell-scale settling weights.
+
+### Quinn et al. 1991 — downslope flow partition
+
+Quinn, P., Beven, K., Chevallier, P., Planchon, O. (1991). The prediction of hillslope flow paths for distributed hydrological modelling using digital terrain models. *Hydrological Processes* 5(1), 59–79. [DOI](https://doi.org/10.1002/hyp.3360050106)
+
+- **Model.** Effective contributing area follows multiple downslope paths, with the partition proportional to facing contour width and slope.
+- **Used in** `@simulation/src/sphere/fn/SphereLandformFlow.cpp`. The almost equilateral mesh approximates facing widths as equal. Discharge in this solve weights the placement of rock and sediment.
 
 ### Palmer 1991: karst cave origin and climatic control
 Palmer, A. N. (1991). Origin and morphology of limestone caves. *Geological Society of America Bulletin* 103(1), 1–21. doi:10.1130/0016-7606(1991)103<0001:OAMOLC>2.3.CO;2

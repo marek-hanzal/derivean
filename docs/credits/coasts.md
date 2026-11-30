@@ -22,7 +22,12 @@ Sverdrup, H. U., Munk, W. H. (1947). *Wind, Sea, and Swell: Theory of Relations 
 
 Bretschneider, C. L. (1952). The generation and decay of wind waves in deep water. *Transactions, American Geophysical Union* 33(3), 381–389. doi:10.1029/TR033i003p00381
 - **Model:** fetch-limited growth g·H/U² = 0.0016·(g·F/U²)^½ (the Sverdrup–Munk–Bretschneider curve).
-- **Used in:** `@simulation/src/coast/constant/Waves.hpp:17`.
+- **Used in:** `@simulation/src/coast/constant/Waves.hpp`, `@simulation/src/sphere/fn/SphereCoast.cpp`.
+
+### Justus et al. 1978: wind speed frequency distributions
+Justus, C. G., Hargraves, W. R., Mikhail, A., Graber, D. (1978). Methods for estimating wind speed frequency distributions. *Journal of Applied Meteorology* 17(3), 350–353. [DOI](https://doi.org/10.1175/1520-0450%281978%29017%3C0350%3AMFEWSF%3E2.0.CO%3B2)
+- **Model:** a Weibull distribution represents wind speed frequencies. The geological coast fixes its shape at 2 (Rayleigh) and sets its scale by the prevailing mean speed. That permits integrating wave attack over the full speed distribution for one prevailing direction.
+- **Used in:** `@simulation/src/sphere/fn/SphereCoast.cpp`.
 
 ### U.S. Army Corps of Engineers 1984: Shore Protection Manual
 Coastal Engineering Research Center (1984). *Shore Protection Manual*, 4th ed., 2 vols. U.S. Army Engineer Waterways Experiment Station, Vicksburg, MS. U.S. Government Printing Office, Washington, DC.
@@ -78,7 +83,7 @@ Sallenger, A. H., Jr. (2000). Storm impact scale for barrier islands. *Journal o
 ### Battjes and Janssen 1978: depth-limited wave breaking
 Battjes, J. A., Janssen, J. P. F. M. (1978). Energy loss and set-up due to breaking of random waves. *Proceedings of the 16th International Conference on Coastal Engineering*, ASCE, 569–587. https://repository.tudelft.nl/record/uuid%3A2fba43fe-f8bd-42ac-85ee-848312d2e27e
 - **Model:** engineering cap on the combined live wave height in shallow water, based on the breaker index `H_max = γd`. The numerical sampler uses this depth-limited approximation to breaking.
-- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@render/shader/common/WaterWaves.slang` (DREV-019).
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@render/shader/common/WaterWaves.slang` (DREV-019), `@simulation/src/sphere/fn/SphereCoast.cpp`.
 
 ## Cliffs, beaches and banks
 
@@ -90,8 +95,8 @@ Cochrane, G. R., Greene, H. G. (2009). Estimating rocky seafloor extent on the S
 
 ### Sunamura 1977: wave force against rock
 Sunamura, T. (1977). A relationship between wave-induced cliff erosion and erosive force of waves. *The Journal of Geology* 85(5), 613–618. doi:10.1086/628340
-- **Model:** a cliff foot is cut once the breaking-wave force ρgH exceeds a share (about 2 × 10⁻⁴) of the rock's compressive strength, then as (H − Hc)/Hc².
-- **Used in:** `@simulation/src/coast/constant/Waves.hpp:40`.
+- **Model:** Sunamura relates recession to the ratio of wave force ρgH to the resistance of the rock, with a minimum force for erosion. The game's quarrying model calibrates the threshold at about 2 × 10⁻⁴ of compressive strength and uses the linear excess response (H − Hc)/Hc².
+- **Used in:** `@simulation/src/coast/constant/Waves.hpp`, `@simulation/src/sphere/fn/SphereCoast.cpp`.
 
 ### Sunamura 1984: beach-face slope
 Sunamura, T. (1984). Quantitative predictions of beach-face slopes. *Geological Society of America Bulletin* 95(2), 242. doi:10.1130/0016-7606(1984)95<242:QPOBS>2.0.CO;2
@@ -203,6 +208,12 @@ Engelund, F. (1966). Hydraulic resistance of alluvial streams. *Journal of the H
 Parker, B. B. (2007). *Tidal Analysis and Prediction*. NOAA Special Publication NOS CO-OPS 3. https://tidesandcurrents.noaa.gov/publications/Tidal_Analysis_and_Predictions.pdf
 - **Model:** M2 period of about 12.42 hours. A local idealized tidal-current constituent uses the astronomical calendar.
 - **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@engine/src/game/fn/GameWater.cpp`.
+
+### Gaspar and Ponte 1997 — inverse barometer
+
+Gaspar, P., Ponte, R. M. (1997). Relation between sea level and barometric pressure determined from altimeter data and model simulations. *Journal of Geophysical Research: Oceans* 102(C1), 961–971. [doi:10.1029/96JC02920](https://doi.org/10.1029/96JC02920).
+- **Model:** Eq. 1 gives the equilibrium displacement `−(p − p̄)/(ρg)`. The local live-water model substitutes the bulk atmospheric reference for the instantaneous ocean-area mean and projects the anomaly to the standing water interface with the weather scale height. It bounds the displacement and omits time-dependent storm surge and ocean-basin redistribution.
+- **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@engine/src/game/fn/GameWater.cpp`, `@engine/src/water/fn/CoastalWaves.cpp`.
 
 ### Ekman 1905: wind-driven surface drift
 Ekman, V. W. (1905). On the influence of the Earth's rotation on ocean-currents. *Arkiv för Matematik, Astronomi och Fysik* 2(11), 1–52.
