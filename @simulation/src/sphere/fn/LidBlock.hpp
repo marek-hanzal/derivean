@@ -11,6 +11,10 @@
 
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__AVX2__) && (defined(__FMA__) || defined(_MSC_VER))
+#include <immintrin.h>
+#else
+#include <cmath>
 #endif
 
 namespace derivean::sim {
@@ -75,14 +79,26 @@ inline TangentVector applyLidRow(const LidRow& row, const TangentVector* __restr
     TangentVector out;
     vst1q_f64(&out.x, acc);
     return out;
+#elif defined(__AVX2__) && (defined(__FMA__) || defined(_MSC_VER))
+    // Identical FMA rounding sequence to ARM64 NEON above (cross-platform determinism, docs/windows.md).
+    __m128d acc = _mm_mul_pd(_mm_loadu_pd(&row.diag.c0x), _mm_load1_pd(&u[i].x));
+    acc = _mm_fmadd_pd(_mm_loadu_pd(&row.diag.c1x), _mm_load1_pd(&u[i].y), acc);
+    for (int k = 0; k < 6; ++k) {
+        const TangentVector& uj = u[row.nbr[k]];
+        acc = _mm_fmadd_pd(_mm_loadu_pd(&row.off[k].c0x), _mm_load1_pd(&uj.x), acc);
+        acc = _mm_fmadd_pd(_mm_loadu_pd(&row.off[k].c1x), _mm_load1_pd(&uj.y), acc);
+    }
+    TangentVector out;
+    _mm_storeu_pd(&out.x, acc);
+    return out;
 #else
-    double rx = row.diag.c0x * u[i].x + row.diag.c1x * u[i].y;
-    double ry = row.diag.c0y * u[i].x + row.diag.c1y * u[i].y;
+    double rx = std::fma(row.diag.c1x, u[i].y, row.diag.c0x * u[i].x);
+    double ry = std::fma(row.diag.c1y, u[i].y, row.diag.c0y * u[i].x);
     for (int k = 0; k < 6; ++k) {
         const TangentVector uj = u[row.nbr[k]];
         const ColBlock2x2& b = row.off[k];
-        rx += b.c0x * uj.x + b.c1x * uj.y;
-        ry += b.c0y * uj.x + b.c1y * uj.y;
+        rx = std::fma(b.c1x, uj.y, std::fma(b.c0x, uj.x, rx));
+        ry = std::fma(b.c1y, uj.y, std::fma(b.c0y, uj.x, ry));
     }
     return {rx, ry};
 #endif
