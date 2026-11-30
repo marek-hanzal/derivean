@@ -1,4 +1,4 @@
-// Planet construction and geological clock (396 lines). Startup and live
+// Planet construction and geological clock (404 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -36,13 +36,12 @@
 namespace derivean::sim {
 namespace {
 
-// A finer cadence resolves shoreline changes while the steam reservoir is still significant.
-constexpr double RapidCoolingStepYears = 0.1 * Myr;
+// A finer cadence resolves early cooling, magma-ocean quenching and ocean rainout smoothly.
+constexpr double RapidCoolingStepYears = 0.025 * Myr;
 constexpr double CoolingStepYears = 1.0 * Myr;
 constexpr double SolidStepYears = 3.5 * Myr;
 constexpr double MinCondensationStepYears = 1.0;
 constexpr double EarthOceanVolume = 1.45e18;         // m³ finite global water inventory (1.335e18 m³ ocean, Charette & Smith 2010, plus mantle/crust retention)
-constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
 constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shallow liquid stock
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 
@@ -204,17 +203,20 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
 }
 
 double condensationStepYears(const SpherePlanet& planet, double maxYears, Workers* workers) {
-    // Use the column solve to limit steps near volatile transfer. The decision
-    // uses the committed state and remains independent of the requested view age.
+    // Use the column solve to limit steps across rapid cooling, magma-ocean quenching
+    // and volatile condensation. The decision uses only committed state, never target age.
     if (maxYears <= MinCondensationStepYears) return maxYears;
     // Small absolute inventory changes already alter the first shoreline.
     // Once there is a sea, bound the change relative to its own volume.
-    const double relativeLiquid = 0.12 * planet.surfaceWater;
+    const double relativeLiquid = 0.08 * planet.surfaceWater;
     const double liquidBudget = std::max(1.0e-4 * planet.ledger.waterInventory, relativeLiquid);
     const double vaporBudget = 2.0 * std::max(0.01 * planet.ledger.waterInventory, relativeLiquid);
+    constexpr double MaxTempStepK = 45.0;
+    const double meltBefore = planet.state.equilibratingMeltKgM2;
+    const double meltBudget = std::max(0.08 * meltBefore, 1.0e5);
     const auto lid = lidConductance(planet, workers);
     SpherePlanet thermal;
-    for (double years = maxYears; years > MinCondensationStepYears; years *= 0.1) {
+    for (double years = maxYears; years > MinCondensationStepYears; years *= 0.5) {
         thermal.state = planet.state;
         thermal.ledger = planet.ledger;
         thermal.carbon = planet.carbon;
@@ -225,7 +227,11 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, Worker
         stepPlanetHeat(thermal, planet.time + 0.5 * years, years * JulianYear, lid);
         const double waterChange = std::abs(thermal.surfaceWater - planet.surfaceWater);
         const double vaporChange = std::abs(vaporWaterVolume(thermal) - vaporWaterVolume(planet));
-        if (waterChange <= liquidBudget && vaporChange <= vaporBudget) return years;
+        const double tempChange = std::abs(thermal.surfaceKelvin - planet.surfaceKelvin);
+        const double meltChange = std::abs(thermal.state.equilibratingMeltKgM2 - meltBefore);
+        const bool meltOk = planet.state.magmaOceanClosed || meltChange <= meltBudget;
+        if (waterChange <= liquidBudget && vaporChange <= vaporBudget && tempChange <= MaxTempStepK && meltOk)
+            return years;
     }
     return MinCondensationStepYears;
 }
@@ -259,7 +265,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
                 nominal = std::min(nominal, cflSpanM / peakSpeed);
             }
             const bool outgassing = planet.state.equilibratingMeltKgM2 > 0.0 && !planet.state.magmaOceanClosed;
-            const bool adaptive = steamReservoir || outgassing;
+            const bool adaptive = steamReservoir || outgassing || rapidlyCooling;
             // Ordinary weather frames advance fractions of a year. The
             // spatial predictor is only needed when a geological step can fit.
             const double minimum = adaptive ? std::min(nominal, MinCondensationStepYears) : nominal;
@@ -361,8 +367,10 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.seaIce.assign(n, 0.0f);
 
     planet.ledger.waterInventory = EarthOceanVolume * ranged(hash(stream(seed, 0x57415452), 1), 0.96, 1.04);
-    planet.ledger.initialFelsic = TotalFelsicInventory * ranged(hash(stream(seed, 0x46454c53), 1), 0.92, 1.08);
-    planet.ledger.interiorFelsic = planet.ledger.initialFelsic;
+    // Post-Theia Year Zero has no pre-existing continental granite bank; all felsic
+    // crust differentiates physically from basaltic protocrust via felsicFromBasalt.
+    planet.ledger.initialFelsic = 0.0;
+    planet.ledger.interiorFelsic = 0.0;
     double primordialMafic = 0.0;
     for (size_t i = 0; i < n; ++i) {
         planet.primordialMafic[i] = PrimordialMaficDepth * grid.area[i];

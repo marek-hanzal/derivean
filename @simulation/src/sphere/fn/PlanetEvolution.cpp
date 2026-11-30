@@ -17,9 +17,14 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     const uint64_t s = stream(planet.seed, 0x45564f4cULL); // "EVOL"
     planet.salinity = 0.0;
 
+    // Year Zero represents a freshly differentiated post-giant-impact (post-Theia)
+    // Earth with a ~96–99% molten silicate mantle down to the core-mantle boundary
+    // (Lebrun et al. 2013; CHILI Protocol v1.0, Lichtenberg et al. 2026).
     PlanetaryState& st = planet.state;
-    st.co2Bar = ranged(hash(s, 2), 45.0, 75.0); // pressure-equivalent part of the initial carbon inventory
-    st.mantlePotentialKelvin = ranged(hash(s, 1), 2275.0, 2340.0);
+    st.co2Bar = ranged(hash(s, 2), 25.0, 50.0); // initial atmospheric CO₂ before full-mantle outgassing (~80–105 bar total)
+    st.mantlePotentialKelvin = ranged(hash(s, 1), 3900.0, 4100.0);
+    st.bondAlbedo = 0.30;
+    st.magmaOceanClosed = false;
     st.oxygenBar = 0.0;
     st.lithosphereM = 0.0;
     st.felsicMaturity = 0.0;

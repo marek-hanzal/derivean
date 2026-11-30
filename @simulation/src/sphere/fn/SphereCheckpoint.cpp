@@ -90,7 +90,7 @@ void writeState(BinWriter& w, const PlanetaryState& s) {
     w.pod(s.heatPipeFlux); w.pod(s.magmaExtractionFlux); w.pod(s.volcanicExtrusionKgM2s);
     w.pod(s.ridgeMagmaKm3Yr); w.pod(s.arcMagmaKm3Yr); w.pod(s.plumeMagmaKm3Yr);
     w.pod(s.mantleHeatFlux); w.pod(s.surfaceThermalResponse); w.pod(s.surfacePressurePa);
-    w.pod(s.boilingKelvin); w.pod(s.lithosphereM); w.pod(s.felsicMaturity);
+    w.pod(s.boilingKelvin); w.pod(s.bondAlbedo); w.pod(s.lithosphereM); w.pod(s.felsicMaturity);
     w.pod(s.marineBio); w.pod(s.landFlora); w.pod(s.pelagicChalk);
 }
 
@@ -100,7 +100,7 @@ void readState(BinReader& r, PlanetaryState& s) {
     r.pod(s.heatPipeFlux); r.pod(s.magmaExtractionFlux); r.pod(s.volcanicExtrusionKgM2s);
     r.pod(s.ridgeMagmaKm3Yr); r.pod(s.arcMagmaKm3Yr); r.pod(s.plumeMagmaKm3Yr);
     r.pod(s.mantleHeatFlux); r.pod(s.surfaceThermalResponse); r.pod(s.surfacePressurePa);
-    r.pod(s.boilingKelvin); r.pod(s.lithosphereM); r.pod(s.felsicMaturity);
+    r.pod(s.boilingKelvin); r.pod(s.bondAlbedo); r.pod(s.lithosphereM); r.pod(s.felsicMaturity);
     r.pod(s.marineBio); r.pod(s.landFlora); r.pod(s.pelagicChalk);
 }
 

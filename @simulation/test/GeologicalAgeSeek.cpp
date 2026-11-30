@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1683 lines). The
+// Cohesive geological replay and material-budget suite (1739 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -639,7 +639,7 @@ void checkSlabContact() {
     planet.tectonics.slabBasalt[0][0] = 1.0;
     planet.tectonics.slabBasalt[0][1] = 2.0e12;
     planet.ledger.interiorBasalt -= planet.basalt[0] + planet.tectonics.slabBasalt[0][1] + 1.0;
-    planet.ledger.interiorFelsic -= planet.felsic[0];
+    planet.ledger.initialFelsic += planet.felsic[0];
     planet.alteredCrust.resize(size_t(grid.cells));
     planet.alteredCrust[0] = {1.0e13, 2.0e13, 0.0};
     planet.ledger.boundWater = 3.0e13;
@@ -743,7 +743,7 @@ void checkPartialSlabLayers() {
     planet.alteredCrust[0].residue = residue;
     planet.tectonics.slabBasalt[0][0] = 1.0;
     planet.ledger.interiorBasalt -= basalt + basaltSediment + residue + 1.0;
-    planet.ledger.interiorFelsic -= felsicSediment;
+    planet.ledger.initialFelsic += felsicSediment;
     planet.velocity[0] = face.normal * (face.left == 0 ? 0.1 : -0.1);
     const auto load = sphereColumnLoadAt(planet, 0);
     require(load.sinking.excessKgM2 > 1.0e6 && sameBudget(load.sinking.residueShare, 0.5),
@@ -1333,7 +1333,7 @@ void checkUnstableLid() {
     planet.viscosity[0] = 9.0f;
     planet.solidLid[0] = float(thick);
     planet.felsic[0] = crust * planet.grid->area[0];
-    planet.ledger.interiorFelsic -= planet.felsic[0];
+    planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
     const double cratonFirst = unstableLidAfter(thick, crust, contrast * 0.35, basal, duration);
     auto hotter = planet;
@@ -1362,7 +1362,7 @@ void checkMaficFoundering() {
     planet.felsic[0] = felsic * grid.area[0];
     planet.felsic[1] = felsic * grid.area[1];
     planet.basalt[1] = basalt * grid.area[1];
-    planet.ledger.interiorFelsic -= planet.felsic[0] + planet.felsic[1];
+    planet.ledger.initialFelsic += planet.felsic[0] + planet.felsic[1];
     planet.ledger.interiorBasalt -= planet.basalt[1];
     auto wet = planet;
     const double depth = 2000.0;
@@ -1429,7 +1429,7 @@ void checkGravitationalSpreading() {
         rock += planet.felsic[i];
         initialMoment += latitude * planet.felsic[i];
     }
-    planet.ledger.interiorFelsic -= rock;
+    planet.ledger.initialFelsic += rock;
     planet.surfaceKelvin = PrimordialSolidusK;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = ReferenceMantleKelvin;
@@ -1520,6 +1520,61 @@ void checkHydratedCrustMelt() {
             "felsic melt uses the cooling intrusion's heat and leaves only the remainder for the surface");
 }
 
+void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
+    const double melt = mantleMeltMassKgM2(molten.state.mantlePotentialKelvin);
+    const double solid = mantleSolidMassKgM2(molten.state.mantlePotentialKelvin);
+    const double meltFrac = melt / (melt + solid);
+    require(molten.state.mantlePotentialKelvin >= 3900.0 && molten.state.mantlePotentialKelvin <= 4100.0 &&
+            meltFrac >= 0.94 && molten.ledger.initialFelsic == 0.0 && molten.ledger.interiorFelsic == 0.0 &&
+            budgetError(molten) < 1.0e-12 && waterBudgetError(molten) < 1.0e-12 &&
+            carbonBudgetError(molten) < 1.0e-12,
+            "Year Zero represents a post-Theia fully molten mantle with zero pre-existing felsic bank");
+
+    // End-to-end coupled energy audit across open magma ocean, surface solidification,
+    // and heat-pipe emplacement: mantle + surface + stored magmatic enthalpy must
+    // balance absorbed shortwave + radiogenic heating - outgoing longwave radiation.
+    constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    SpherePlanet p = molten;
+    auto auditWindow = [&](int steps, double dtYears, const char* label, bool requireHeatPipes = false) {
+        double cumDelta = 0.0, cumExpected = 0.0, maxStepRelErr = 0.0;
+        bool sawHeatPipes = false;
+        const double e0 = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
+                        + storedMagmaticHeat(p) / planetArea;
+        for (int i = 0; i < steps; ++i) {
+            const double dtSec = dtYears * JulianYear;
+            const double eBefore = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
+                                 + storedMagmaticHeat(p) / planetArea;
+            stepSphereHeatPipes(p, dtYears);
+            const auto flux = stepPlanetHeat(p, p.time + 0.5 * dtYears, dtSec, lidConductance(p));
+            p.time += dtYears;
+            stepSphereTectonics(p, dtYears, {flux.conductive * dtSec, flux.mantleBoundaryM}, nullptr);
+            if (p.state.heatPipeFlux > 0.0 || storedMagmaticHeat(p) > 0.0) sawHeatPipes = true;
+            const double eAfter = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
+                                + storedMagmaticHeat(p) / planetArea;
+            const double dE = eAfter - eBefore;
+            const double expected = (flux.absorbed + flux.radiogenic - flux.outgoing) * dtSec;
+            maxStepRelErr = std::max(maxStepRelErr, std::abs(dE - expected) / std::max(1.0, std::abs(eBefore)));
+            cumDelta += dE;
+            cumExpected += expected;
+        }
+        const double cumRelErr = std::abs(cumDelta - cumExpected) / std::max(1.0, std::abs(e0));
+        require(maxStepRelErr < 1.0e-6 && cumRelErr < 1.0e-6 &&
+                (!requireHeatPipes || sawHeatPipes) &&
+                waterBudgetError(p) < 1.0e-12 && carbonBudgetError(p) < 1.0e-12, label);
+    };
+    auditWindow(10, 5.0e3, "open magma ocean conserves coupled mantle+surface+magma energy");
+    auditWindow(35, 20.0e3, "magma ocean closure and rainout conserve coupled energy");
+    auditWindow(10, 1.0e6, "early solid heat-pipe cooling conserves coupled energy", true);
+
+    // Full geological evolution seals the magma ocean within a few Myr (not tens of Myr)
+    // while outgassing the bulk of the planetary water inventory to the Hadean ocean.
+    const SpherePlanet hadean = seekSpherePlanet(molten, 5.0 * Myr);
+    require(hadean.state.magmaOceanClosed &&
+            hadean.surfaceWater > 0.70 * hadean.ledger.waterInventory &&
+            waterBudgetError(hadean) < 1.0e-12 && carbonBudgetError(hadean) < 1.0e-12,
+            "full Hadean cooling seals the magma ocean within 5 Myr with an Earth-like ocean inventory");
+}
+
 } // namespace
 
 void testGeologicalAgeSeek() {
@@ -1528,6 +1583,7 @@ void testGeologicalAgeSeek() {
             std::accumulate(molten.basalt.begin(), molten.basalt.end(), 0.0) == 0.0 &&
             std::accumulate(molten.primordialMafic.begin(), molten.primordialMafic.end(), 0.0) > 0.0,
             "the primordial mafic stock begins as molten terrain");
+    checkPostTheiaYearZeroAndEnergyBalance(molten);
     checkMantleConvectionSpeed();
     checkParallelLidConductance();
     checkLidForceBalance();

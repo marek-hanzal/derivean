@@ -23,9 +23,9 @@ struct SphereLandform;
 
 // Solid ledgers use m³ of original rock per lithology. The water ledger uses m³ of liquid equivalent.
 struct SphereLedger {
-    double initialFelsic{};     // m³ total finite felsic inventory (crust + sediment + interior)
+    double initialFelsic{};     // m³ initial felsic crust inventory (0 at post-Theia Year Zero; fixtures may seed synthetic caps)
     double initialBasalt{};     // m³ total finite basalt inventory (crust + interior)
-    double interiorFelsic{};    // m³ undifferentiated felsic potential remaining in mantle
+    double interiorFelsic{};    // m³ recycled felsic returned to the mantle by subduction, delamination, or remelting
     double interiorBasalt{};    // m³ mafic mantle reservoir
     double waterInventory{};    // m³ liquid equivalent, all H₂O in the planet
     double dissolvedWater{};    // m³ liquid equivalent, dissolved in mantle melt
@@ -100,6 +100,7 @@ struct PlanetaryState {
     double surfaceThermalResponse{}; // K surface response per K of local mantle contrast
     double surfacePressurePa{101325.0}; // Pa, dry gases and the uncondensed water column
     double boilingKelvin{373.0};          // K, liquid stability limit at surface pressure
+    double bondAlbedo{0.30};             // planetary Bond albedo (0.10 magma ocean / 0.30 temperate Earth)
     double lithosphereM{85000.0};// m area-weighted conductive lid thickness
     double felsicMaturity{1.0};  // 0..1 cumulative felsic differentiation progress
     // Feedback from a future biosphere step. Abiotic evolution leaves these at zero.

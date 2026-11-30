@@ -58,3 +58,4 @@ int volcanicCommand(const Arguments& arguments);
 int iceSheetCommand(const Arguments& arguments);
 int interventionCommand(const std::string& scenario, const Arguments& arguments);
 int sphereAuditCommand(const Arguments& arguments);
+int initialAuditCommand(const Arguments& arguments);

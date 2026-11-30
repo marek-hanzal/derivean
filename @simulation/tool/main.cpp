@@ -32,6 +32,7 @@ int main(int count, char** words) {
     if (command == "measure") return measureCommand(count > 2 ? words[2] : "", Arguments(count - 1, words + 1));
     if (command == "intervention") return interventionCommand(count > 2 ? words[2] : "", Arguments(count - 1, words + 1));
     if (command == "sphere-audit") return sphereAuditCommand(arguments);
+    if (command == "initial-audit") return initialAuditCommand(arguments);
     std::fprintf(stderr, "usage: terra <planet> [--seed n] [--age years] [--out directory]\n");
     return 2;
 }

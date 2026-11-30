@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (270 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (271 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -262,7 +262,8 @@ double budgetError(const SpherePlanet& planet) {
     const double gainedFelsic = planet.ledger.felsicFromBasalt;
     const double expectedFelsic = planet.ledger.initialFelsic + gainedFelsic;
     const double expectedBasalt = planet.ledger.initialBasalt - gainedFelsic * FelsicDensity / BasaltDensity;
-    const double ef = expectedFelsic > 0.0 ? std::abs(felsic - expectedFelsic) / expectedFelsic : 0.0;
+    const double ef = expectedFelsic > 0.0 ? std::abs(felsic - expectedFelsic) / expectedFelsic
+        : (planet.ledger.initialBasalt > 0.0 ? std::abs(felsic) / planet.ledger.initialBasalt : std::abs(felsic));
     const double eb = planet.ledger.initialBasalt > 0.0 ? std::abs(basalt - expectedBasalt) / planet.ledger.initialBasalt : 0.0;
     return std::max(ef, eb);
 }

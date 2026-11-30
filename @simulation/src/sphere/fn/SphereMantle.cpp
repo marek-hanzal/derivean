@@ -1,5 +1,5 @@
 // Mantle heat exchange, anomaly transport and spectral velocity share one
-// step and one field on the mantle grid (315 lines).
+// step and one field on the mantle grid (320 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -185,12 +185,17 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     updateDeepTimeState(m, 0.0);
 
     // Seed ONLY smooth primordial spherical-harmonic thermal & spin perturbations from `seed` (zero Voronoi!).
-    // Poloidal-dominated l = 1..7 mantle cells matching Earth's 2,900 km mantle shell aspect ratio.
-    constexpr double AmpByL[8] = {0.0, 42.0, 92.0, 130.0, 125.0, 95.0, 62.0, 36.0};
+    // Broad turbulent magma-ocean cascade (l = 1..18) so early quenching forms fragmented convective
+    // plates rather than a single giant blob; hyperdiffusion and Stokes flow later organize l = 2..6 cells.
+    constexpr double AmpByL[19] = {
+        0.0,  26.0, 56.0, 76.0, 80.0, 72.0, 62.0, 54.0, 48.0, 42.0,
+        37.0, 32.0, 28.0, 24.0, 21.0, 18.0, 15.0, 13.0, 11.0
+    };
+    const int maxSeedL = std::min(18, b.truncation);
     std::vector<double> tRe(static_cast<size_t>(b.modes), 0.0), tIm(static_cast<size_t>(b.modes), 0.0);
     const uint64_t tSeed = stream(seed, 0x4d414e54);   // "MANT"
-    for (int mOrd = 0; mOrd <= std::min(7, b.truncation); ++mOrd) {
-        for (int l = std::max(1, mOrd); l <= std::min(7, b.truncation); ++l) {
+    for (int mOrd = 0; mOrd <= maxSeedL; ++mOrd) {
+        for (int l = std::max(1, mOrd); l <= maxSeedL; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             // Weight m=0 (purely zonal lat-ring) down to 0.65 so 3D convection stays isotropic (both N-S & E-W continents!).
             const double amp = AmpByL[l] * (mOrd == 0 ? 0.65 : 1.0);

@@ -1,4 +1,4 @@
-// Coupled mantle and surface energy solve (448 lines). Both sides of the
+// Coupled mantle and surface energy solve (454 lines). Both sides of the
 // thermal boundary share one conductive flux and one volatile partition.
 #include "sphere/fn/PlanetHeat.hpp"
 
@@ -194,9 +194,8 @@ double outgoingLongwave(const SurfacePartition& surface, double kelvin, double s
     return planetLongwave(kelvin, pressure.vaporPa, pressure.carbonPa, waterColumnPa, skinKelvin);
 }
 
-double absorbedShortwave(double age) {
-    constexpr double Albedo = 0.30;
-    return (1.0 - Albedo) * deepTimeAt(age).luminosity /
+double absorbedShortwave(double age, double albedo) {
+    return (1.0 - std::clamp(albedo, 0.0, 0.99)) * deepTimeAt(age).luminosity /
            (16.0 * std::numbers::pi * EarthOrbitAxis * EarthOrbitAxis);
 }
 
@@ -221,7 +220,7 @@ double solveTemperature(double lo, double hi, Residual residual) {
     // halving on non-smooth phase transitions (Dowell & Jarratt 1971).
     int stagnant = 0;
     int lastSide = 0;
-    for (int i = 0; i < 44 && hi - lo > 1.0e-9; ++i) {
+    for (int i = 0; i < 60 && hi - lo > 1.0e-12; ++i) {
         double mid;
         const double denom = fLo - fHi;
         if (stagnant < 2 && denom > 0.0) {
@@ -309,7 +308,14 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidCond
 double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin) {
     const double deltaK = potentialKelvin - surfaceKelvin;
     const double transition = shallowLiquidConvectionWeight(potentialKelvin);
-    const double logViscosity = std::lerp(mantleSolidLogViscosity(potentialKelvin), 0.0, transition);
+    // Suspension viscosity stays liquid-like above the rheological critical melt fraction
+    // and jumps steeply (but smoothly, with finite slope at lock-up) toward solid-state
+    // creep as melt approaches φ_c = 0.35 (Monteux et al. 2016, §2.1; Lebrun et al. 2013, Eq. 21).
+    const double complement = 1.0 - transition;
+    const double c2 = complement * complement;
+    const double c4 = c2 * c2;
+    const double liquidEase = 1.0 - c4 * c4;
+    const double logViscosity = std::lerp(mantleSolidLogViscosity(potentialKelvin), 0.0, liquidEase);
     return MantleShellDepthM / mantleNusselt(deltaK, logViscosity);
 }
 
@@ -359,7 +365,7 @@ void updateSurfaceBoilingPoint(SpherePlanet& planet) {
 void initializePlanetHeat(SpherePlanet& planet) {
     const SurfaceColumn column = surfaceColumn(planet);
     const LidConductance lid = lidConductance(planet);
-    const double absorbed = absorbedShortwave(0.0);
+    const double absorbed = absorbedShortwave(0.0, planet.state.bondAlbedo);
     const double skinKelvin = radiativeSkinKelvin(absorbed);
     const double potentialK = planet.state.mantlePotentialKelvin;
     planet.state.equilibratingMeltKgM2 = mantleMeltMassKgM2(potentialK);
@@ -380,7 +386,7 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
                                                  planet.surfaceWater * WaterToColumnMass, planet.surfaceKelvin);
     const double oldPotential = planet.state.mantlePotentialKelvin;
     const double oldMantleE = mantleEnthalpyJm2(oldPotential);
-    const double absorbed = absorbedShortwave(midAge);
+    const double absorbed = absorbedShortwave(midAge, planet.state.bondAlbedo);
     const double skinKelvin = radiativeSkinKelvin(absorbed);
     const double source = radiogenicFlux(midAge);
     const double drivingEnergy = oldMantleE + seconds * (source - planet.state.magmaExtractionFlux);
