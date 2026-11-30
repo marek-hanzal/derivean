@@ -3,8 +3,9 @@
 namespace derivean::sim {
 
 inline constexpr double FluvialCoverShieldingM = 25.0; // effective L6 alluvial exposure scale
-// m/yr, effective net settling. Retains 0.45 incoming passage at a discharge
-// of 10¹¹ m³/yr over the 110 km × 110 km reference footprint.
-inline constexpr double FluvialSettlingMPerYear = 6.599237158824558;
+// m/yr, effective net settling (SPACE, Shobe et al. 2017). Allows trunk rivers
+// to carry fine sediment ~300-800 km to continental margins rather than dumping
+// >95% into the adjacent interior cell.
+inline constexpr double FluvialSettlingMPerYear = 1.85;
 
 } // namespace derivean::sim

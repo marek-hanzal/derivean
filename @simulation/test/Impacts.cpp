@@ -1,4 +1,4 @@
-// Impact scaling, material transfer and live-effects checks share controlled strikes (445 lines).
+// Impact scaling, material transfer and live-effects checks share controlled strikes (446 lines).
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -284,6 +284,7 @@ void testImpacts() {
     SpherePlanet solid = drift;
     std::fill(solid.velocity.begin(), solid.velocity.end(), Vec3{});
     std::fill(solid.magmaShare.begin(), solid.magmaShare.end(), 0.0f);
+    solid.tectonics.slabBasalt.clear();
     SpherePlanet relaxed = solid;
     std::fill(relaxed.magmaShare.begin(), relaxed.magmaShare.end(), 1.0f);
     stepPlanetaryImpacts(solid, drift.time, drift.time + 30.0e6);

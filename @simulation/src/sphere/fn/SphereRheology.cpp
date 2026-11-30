@@ -1,5 +1,5 @@
 // Viscoplastic sheet rheology, Picard viscosity update and face-flux projection
-// share one mechanical step (345 lines).
+// share one mechanical step (346 lines).
 #include "sphere/fn/SphereRheology.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -146,15 +146,15 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
         }
     });
     const auto cellCraton = [&](int i) {
-        // Mature dehydrated cratonic shields (>15 km felsic, reaching full strength by 32 km;
-        // Jordan 1978; Lenardic et al. 2003) carry high basal drag and rigid strength, while
-        // thin juvenile island arcs (<15 km) stay deformable so collision thickens them into
-        // 30-40 km continents without locking plate tectonics.
-        return std::clamp((planet.felsic[i] / grid.area[i] - 15'000.0) / 17'000.0, 0.0, 1.0);
+        // Mature dehydrated cratonic shields (>16 km felsic, full shield by 32 km;
+        // Jordan 1978; Lenardic et al. 2003) resist interior collapse while thin juvenile
+        // arcs (<16 km) stay deformable so collision thickens them into 35-65 km continents.
+        return std::clamp((planet.felsic[i] / grid.area[i] - 16'000.0) / 16'000.0, 0.0, 1.0);
     };
-    // Low-viscosity oceanic asthenosphere (~4.5e19 Pa s, dragScale = 0.45) vs deep
-    // cratonic keels projecting into stiffer sub-asthenospheric mantle (~3.3x higher drag;
-    // Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2006; Pollitz 2019).
+    // Low-viscosity oceanic asthenosphere (dragScale = 0.45) vs deep cratonic keels projecting
+    // into stiffer, slower sub-asthenospheric mantle (Conrad & Lithgow-Bertelloni 2006):
+    // moderate passive drag (0.90) with attenuated shallow asthenospheric forcing (0.55) prevents
+    // pinning mature continents onto narrow local downwelling lines while keeping plates mobile.
     ws.basalDragScale.resize(nSize);
     ws.cachedLid.resize(nSize);
     ws.strengthProfiles.resize(nSize);
@@ -164,7 +164,8 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
     cells([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double craton = cellCraton(i);
-            basalDragScale[i] = std::lerp(0.45, 1.50, craton);
+            basalDragScale[i] = std::lerp(0.45, 0.90, craton);
+            if (craton > 0.0) basalTarget[i] = basalTarget[i] * std::lerp(1.0, 0.55, craton);
             const double thickness = lithosphereDepthAt(planet, size_t(i));
             cachedLid[i] = thickness;
             if (thickness > 0.0)

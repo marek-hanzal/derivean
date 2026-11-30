@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (266 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (270 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -7,6 +7,7 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include <algorithm>
@@ -204,7 +205,10 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             height[i] = solid * load.crustM;
             // The Airy surface already includes the thickness of the load.
             // Subtract it to obtain the plate displacement under local compensation.
-            displacement[i] = solid * (load.airyM - load.crustM - slabLoad + thermal);
+            // Water contributes hydro-isostatic pressure only (Bills et al. 2007, credits/planet.md).
+            const double waterLoad = (LiquidEquivalentDensity / MantleDensity)
+                * sphereSurfaceWaterDepth(planet, size_t(i));
+            displacement[i] = solid * (load.airyM - load.crustM - slabLoad + thermal) - waterLoad;
         }
     };
     if (workers && n >= 4096) workers->parallelFor(n, evalElev, 4096);

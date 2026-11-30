@@ -18,9 +18,13 @@ namespace {
 constexpr double CohesionPa = 5.0e6;
 constexpr double ReferenceStrain = 1.0e-15;
 constexpr double MinimumStrain = 1.0e-18;
-// 3e23 Pa s gives a ~2,500-4,000 km screening length on mature plates (Flesch et al. 2000;
-// England & Molnar 1997) while keeping the thin-sheet PCG system well conditioned across L4-L6.
-constexpr double MaximumViscosity = 3.0e23;
+// 3.2e23 Pa s keeps oceanic plates mobile (~3-5 cm/yr) even as the mature lithosphere thickens
+// past 60 km (Flesch et al. 2000; England & Molnar 1997), while intact cratons reach ~1.9e24 Pa s.
+constexpr double MaximumViscosity = 3.2e23;
+// Confining-pressure Byerlee friction increases with actual depth z through the upper ~50 km
+// seismogenic/semi-brittle zone (< ~700 °C; Kohlstedt et al. 1995; Zhong & Watts 2013), above the
+// Peierls plateau and ductile lower lithosphere.
+constexpr double BrittleDepthCapM = 50'000.0;
 constexpr double StressExponent = 3.5;
 constexpr double StrainExponent = 1.0 / StressExponent - 1.0;
 
@@ -80,17 +84,22 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
-    const double effectiveDmg = dmg * (1.0 - 0.50 * craton);
-    const double creepBoost = (1.0 + 100.0 * craton) / (1.0 + 99.0 * effectiveDmg);
-    const double yieldBoost = (1.0 + 21.0 * craton) * (1.0 - 0.90 * effectiveDmg);
-    profile.localMaxViscosity = MaximumViscosity * (1.0 + 4.0 * craton);
-    const double frictionSpan = friction * yieldBoost * MantleDensity * Gravity * thicknessM;
+    // Dehydrated cratonic shields resist wholesale collapse while thin/juvenile margins and
+    // damaged oceanic/arc boundaries weaken sharply into localized subduction trenches, rifts,
+    // and collisional mountain belts (Lenardic et al. 2003; Bercovici & Ricard 2014).
+    const double effectiveDmg = dmg * (1.0 - 0.55 * craton);
+    const double creepBoost = (1.0 + 95.0 * craton) / (1.0 + 99.0 * effectiveDmg);
+    const double yieldBoost = (1.0 + 18.0 * craton) * (1.0 - 0.90 * effectiveDmg);
+    profile.localMaxViscosity = MaximumViscosity * (1.0 + 5.0 * craton);
+    const double brittleDepth = BrittleDepthCapM * (1.0 + 0.50 * craton);
+    const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;
     const double cohesion = CohesionPa * yieldBoost;
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
         const double temp = std::lerp(surfaceKelvin, PrimordialSolidusK, depthShare);
+        const double effectiveDepth = std::min(thicknessM * depthShare, brittleDepth);
         profile.eta[size_t(layer)] = referenceViscosity(temp) * creepBoost;
-        profile.yield[size_t(layer)] = cohesion + frictionSpan * depthShare;
+        profile.yield[size_t(layer)] = cohesion + frictionGradient * effectiveDepth;
     }
     profile.valid = true;
     return profile;

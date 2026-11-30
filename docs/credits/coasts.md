@@ -266,4 +266,18 @@ Vatistas, G. H., Kozel, V., Mih, W. C. (1991). A simpler model for concentrated 
 - **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
 - **Checked by:** `@simulation/test/Waves.cpp`.
 
+### Sunamura 1992; Trenhaile 2000: wave-cut shore platform sheltering
+Sunamura, T. (1992). *Geomorphology of Rocky Coasts*. John Wiley & Sons, Chichester. ISBN 978-0-471-91775-5.
+
+Trenhaile, A. S. (2000). Modeling the development of wave-cut shore platforms. *Marine Geology* 166(1–4), 163–178. doi:10.1016/S0025-3227(00)00013-X
+- **Model:** wave energy attenuates across a growing shallow rock shore platform, producing square-root slowdown of rocky cliff recession over geological intervals while unconsolidated sediment remains freely mobile.
+- **Used in:** `@simulation/src/sphere/fn/SphereCoast.cpp` (`volumeAfter`).
+
+### Mulder et al. 2003; Harris and Whiteway 2011: hyperpycnal turbidity currents and submarine canyons
+Mulder, T., Syvitski, J. P. M., Migeon, S., Faugères, J.-C., Savoye, B. (2003). Marine hyperpycnal flows: initiation, behavior and related deposits. A review. *Marine and Petroleum Geology* 20(6–8), 861–882. doi:10.1016/j.marpetgeo.2003.01.003
+
+Harris, P. T., Whiteway, T. (2011). Global distribution of large submarine canyons: Geomorphic differences between active and passive continental margins. *Marine Geology* 285(1–4), 69–86. doi:10.1016/j.margeo.2011.05.008
+- **Model:** river-fed hyperpycnal turbidity currents descend steep continental shelves and slopes, incising submarine canyons and depositing abyssal turbidite fans where slope flattens.
+- **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` (`erodeSphereSurface`).
+
 The critical Shields stress the mouth uses is credited under [landscape](landscape.md).

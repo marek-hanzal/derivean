@@ -1,4 +1,4 @@
-// Planet construction and geological clock (389 lines). Startup and live
+// Planet construction and geological clock (396 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -24,6 +24,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereProfile.hpp"
+#include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -38,7 +39,7 @@ namespace {
 // A finer cadence resolves shoreline changes while the steam reservoir is still significant.
 constexpr double RapidCoolingStepYears = 0.1 * Myr;
 constexpr double CoolingStepYears = 1.0 * Myr;
-constexpr double SolidStepYears = 8.0 * Myr;
+constexpr double SolidStepYears = 3.5 * Myr;
 constexpr double MinCondensationStepYears = 1.0;
 constexpr double EarthOceanVolume = 1.45e18;         // m³ finite global water inventory (1.335e18 m³ ocean, Charette & Smith 2010, plus mantle/crust retention)
 constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
@@ -133,28 +134,33 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
             }
         }
         if (hasDryOrFresh) {
-            const double priorEroded = planet.ledger.eroded;
-            const double priorFresh = planet.freshwaterVolume;
-            const double priorSurf = planet.surfaceWater;
-            {
-                ScopedSphereTimer timer(prof ? &prof->riversUs : nullptr);
-                erodeSphereSurface(planet, dtYears, planet.landformExchange);
-            }
-            if (priorFresh > 0.0 || planet.freshwaterVolume != priorFresh || planet.surfaceWater != priorSurf)
-                settleWater(false);
-            const double surfAfterRivers = planet.surfaceWater;
-            {
-                ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
-                erodeSphereCoasts(planet, dtYears, workers);
-            }
-            if (planet.ledger.eroded != priorEroded) {
+            // Sub-step surface landscape evolution (~1.2 Myr per pass) so fluvial valley incision,
+            // submarine canyon headward retreat, wave-cut coasts, and flexural isostatic rebound
+            // feed back into one another within each mechanical step (~3.5 Myr).
+            constexpr double MaxSurfaceSubstepYears = 1.25 * Myr;
+            const int surfacePasses = dtYears > MaxSurfaceSubstepYears
+                ? std::clamp(int(std::ceil(dtYears / MaxSurfaceSubstepYears)), 1, 4)
+                : 1;
+            const double surfaceDt = dtYears / double(surfacePasses);
+            for (int pass = 0; pass < surfacePasses; ++pass) {
+                const double priorEroded = planet.ledger.eroded;
+                const double priorFresh = planet.freshwaterVolume;
+                const double priorSurf = planet.surfaceWater;
                 {
+                    ScopedSphereTimer timer(prof ? &prof->riversUs : nullptr);
+                    erodeSphereSurface(planet, surfaceDt, planet.landformExchange);
+                }
+                {
+                    ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
+                    erodeSphereCoasts(planet, surfaceDt, workers);
+                }
+                const bool eroded = planet.ledger.eroded != priorEroded;
+                if (eroded) {
                     ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
                     updateSphereElevation(planet, workers);
                 }
-                settleWater(false);
-            } else if (planet.surfaceWater != surfAfterRivers) {
-                settleWater(false);
+                if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh || planet.surfaceWater != priorSurf)
+                    settleWater(false);
             }
         } else {
             std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
@@ -245,11 +251,12 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
                 : steamReservoir ? CoolingStepYears : SolidStepYears;
             const double peakSpeed = std::max(planet.mantle.peakSpeed, planet.peakLidSpeedMPerYear);
             if (peakSpeed > 0.0) {
-                // Refresh coupling within a regional half-wave at the prior
-                // committed peak. The new crust face fluxes set their own
-                // substep Courant limit (Lin & Rood, credits/planet.md).
-                const double spanM = std::numbers::pi * PlanetRadius / (planet.mantle.basis.truncation + 1);
-                nominal = std::min(nominal, spanM / peakSpeed);
+                // Keep each committed mechanical step within both the mantle spectral
+                // half-wavelength and twice the trench-to-arc transit distance (2 * 227.5 km;
+                // Syracuse & Abers 2006) so slabs, faults, and uplift-erosion stay coupled.
+                const double spectralSpan = std::numbers::pi * PlanetRadius / (planet.mantle.basis.truncation + 1);
+                const double cflSpanM = std::min(spectralSpan, 2.0 * SlabArcOffsetM);
+                nominal = std::min(nominal, cflSpanM / peakSpeed);
             }
             const bool outgassing = planet.state.equilibratingMeltKgM2 > 0.0 && !planet.state.magmaOceanClosed;
             const bool adaptive = steamReservoir || outgassing;

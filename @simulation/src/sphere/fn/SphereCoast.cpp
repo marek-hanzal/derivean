@@ -1,4 +1,4 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (269 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (283 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
@@ -43,6 +43,7 @@ struct Retreat {
     std::array<double, 6> faceVolumeRate{}; // m³/yr of above-water cliff swept by each face
     double volumeRate{};
     double areaRate{};
+    double exposedLength{};
     double volume{};
 };
 
@@ -128,6 +129,7 @@ void addRetreat(Retreat& retreat, int face, const WindWaves& waves, double fetch
     retreat.faceVolumeRate[face] = volumeRate;
     retreat.volumeRate += volumeRate;
     retreat.areaRate += sweep;
+    retreat.exposedLength += exposedLength;
 }
 
 double exposedVolume(const Retreat& retreat, double solidArea) {
@@ -135,9 +137,21 @@ double exposedVolume(const Retreat& retreat, double solidArea) {
     return solidArea * (retreat.volumeRate / retreat.areaRate);
 }
 
-double volumeAfter(const Retreat& retreat, double area, double exposed, double years) {
+double volumeAfter(const Retreat& retreat, double area, double exposed, double years, bool platformSheltered = false) {
+    if (retreat.areaRate <= 0.0 || years <= 0.0 || exposed <= 0.0) return 0.0;
+    double effectiveAreaCut = years * retreat.areaRate;
+    if (platformSheltered && retreat.exposedLength > 0.0) {
+        // As a rocky cliff retreats, its shallow wave-cut shore platform dissipates incoming
+        // storm energy by bed friction (Sunamura 1992; Trenhaile 2000, credits/coasts.md).
+        // Integrating dw/dt = v0 / (1 + w / w0) yields w(t) = w0 * (sqrt(1 + 2 v0 t / w0) - 1),
+        // matching Sunamura linear retreat at short times while preventing whole-continent planing.
+        constexpr double PlatformScaleM = 500.0;
+        const double linearRetreatM = effectiveAreaCut / retreat.exposedLength;
+        const double shelteredRetreatM = PlatformScaleM * (std::sqrt(1.0 + 2.0 * linearRetreatM / PlatformScaleM) - 1.0);
+        effectiveAreaCut = shelteredRetreatM * retreat.exposedLength;
+    }
     // The active shore retreats into the remaining fraction of a coarse cell.
-    return exposed * -exact::expm1(-years * retreat.areaRate / area);
+    return exposed * -exact::expm1(-effectiveAreaCut / area);
 }
 
 } // namespace
@@ -239,7 +253,7 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
                 remainingYears += exact::log1p(-cover / exposed) * area / cut.cover.areaRate;
             }
             const double exposed = std::max(0.0, exposedVolume(cut.bedrock, area * solid) - cut.cover.volume);
-            cut.bedrock.volume = std::min(availableRock, volumeAfter(cut.bedrock, area, exposed, std::max(0.0, remainingYears)));
+            cut.bedrock.volume = std::min(availableRock, volumeAfter(cut.bedrock, area, exposed, std::max(0.0, remainingYears), true));
         }
     });
 

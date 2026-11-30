@@ -1,4 +1,4 @@
-// Globe mesh assembly (272 lines). The mesh samples authoritative terrain and
+// Globe mesh assembly (281 lines). The mesh samples authoritative terrain and
 // water before deriving diagnostics on the same render geometry.
 #include "sphere/fn/SphereQuery.hpp"
 
@@ -138,19 +138,28 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             uint32_t substrate = material.color;
             float coverage = 1.0f;
             if ((surface == Material::Gravel || surface == Material::Silt) && col.preVolcanicCoverM > 0.0) {
-                // Vertical projected area of opaque grains, Johnson et al.
-                // (2006), Eq. 5, credits/rendering.md.
+                // Vertical projected area of opaque grains (Johnson et al. 2006, Eq. 5, credits/rendering.md),
+                // attenuated on steep mountain/canyon slopes where bedrock outcrops shed loose talus.
                 constexpr double filling = SedimentDensity / (0.5 * (BasaltDensity + FelsicDensity));
                 const double thickness = 1.5 * filling * col.preVolcanicCoverM / material.grainSize;
-                coverage = float(-exact::expm1(-thickness));
+                const double slopeExpose = exact::exp(-col.slope / 0.030);
+                coverage = float(-exact::expm1(-thickness) * slopeExpose);
                 if (coverage < 1.0f) substrate = definitionOf(sphereBedrockAt(planet, col, u)).color;
             }
+            const double aboveSea = (planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0)
+                ? (col.ground - planet.seaLevel) : 0.0;
+            const float snow = (!marineSample && magma < 0.1f)
+                ? float(sphereSnowCover(col.temperatureK, aboveSea, col.slope, col.precipitation))
+                : 0.0f;
+            const uint32_t snowRgb = definitionOf(Material::Snow).color;
             const uint32_t melt = definitionOf(Material::Magma).color;
             for (int channel = 0; channel < 3; ++channel) {
                 const int shift = 16 - 8 * channel;
                 const float rockColor = float((substrate >> shift) & 0xff) / 255.0f;
                 const float coverColor = float((material.color >> shift) & 0xff) / 255.0f;
-                const float solidColor = std::lerp(rockColor, coverColor, coverage);
+                const float dryColor = std::lerp(rockColor, coverColor, coverage);
+                const float snowColor = float((snowRgb >> shift) & 0xff) / 255.0f;
+                const float solidColor = std::lerp(dryColor, snowColor, snow);
                 const float meltColor = float((melt >> shift) & 0xff) / 255.0f;
                 mesh.colors[i * 3 + channel] = std::lerp(solidColor, meltColor, magma);
             }

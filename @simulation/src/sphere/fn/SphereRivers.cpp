@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (390 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (483 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -279,7 +279,9 @@ struct Load {
 
 constexpr double ReferenceDischarge = 1.0e11; // m³/yr
 constexpr double ReferenceReach = 110000.0;   // m, effective L6 reach length and width
-constexpr double ErosionScale = 11000.0;      // m/Myr per unit slope at reference unit discharge
+// Bedrock stream-power scale calibrated to post-orogenic e-folding ~60-120 Myr
+// (Stock & Montgomery 1999; Baldwin et al. 2003, credits/landscape.md).
+constexpr double ErosionScale = 2800.0;       // m/Myr per unit slope at reference unit discharge
 
 SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, double reach,
                           double discharge, double dtMyr, SphereRiverExchange* exchange) {
@@ -333,6 +335,8 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     const RiverNetwork flow = routeWater(planet, dtYears);
     if (dtYears <= 0.0 || flow.order.empty()) return;
     std::vector<Load> load(n);
+    std::vector<double> marineMouthQ(n, 0.0);
+    std::vector<Load> marineMouthLoad(n);
     if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
     const double dtMyr = dtYears / Myr;
     double releasedWater = 0.0;
@@ -361,8 +365,14 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             const auto passage = sphereSedimentPassage(flow.discharge[i], grid.area[i]);
             outgoing.felsic = passage.incoming * incoming.felsic + passage.local * entrained.felsic;
             outgoing.basalt = passage.incoming * incoming.basalt + passage.local * entrained.basalt;
-            load[j].felsic += outgoing.felsic;
-            load[j].basalt += outgoing.basalt;
+            if (!submerged && marineLevelAt(planet, j) > planet.elevation[j] && (outgoing.felsic + outgoing.basalt) > 0.0) {
+                marineMouthQ[j] += flow.discharge[i];
+                marineMouthLoad[j].felsic += outgoing.felsic;
+                marineMouthLoad[j].basalt += outgoing.basalt;
+            } else {
+                load[j].felsic += outgoing.felsic;
+                load[j].basalt += outgoing.basalt;
+            }
         }
         const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
         const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
@@ -374,6 +384,89 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             transfers->depositedM3[1] += planet.basaltSediment[i] - priorBasalt;
         }
         planet.ledger.deposited += sedimentVolume(laidFelsic, laidBasalt);
+    }
+
+    // River-fed hyperpycnal turbidity currents incise submarine canyons across steep
+    // continental shelves/slopes and deposit abyssal turbidite fans (Mulder et al. 2003;
+    // Harris & Whiteway 2011, credits/coasts.md). Strictly mass-conserving in fixed cell order.
+    for (size_t mouth = 0; mouth < n; ++mouth) {
+        Load carried = marineMouthLoad[mouth];
+        if (carried.felsic + carried.basalt <= 0.0) continue;
+        const double qRatio = std::clamp(marineMouthQ[mouth] / ReferenceDischarge, 0.05, 8.0);
+        size_t cur = mouth;
+        for (int hop = 0; hop < 12; ++hop) {
+            const double curElev = planet.elevation[cur];
+            const double curSea = marineLevelAt(planet, cur);
+            int32_t steepest = -1;
+            double bestSlope = 0.0;
+            double bestDrop = 0.0;
+            if (curSea > curElev) {
+                const uint8_t deg = grid.degree[cur];
+                for (uint8_t k = 0; k < deg; ++k) {
+                    const int32_t nb = grid.neighbors[cur][k];
+                    if (marineLevelAt(planet, size_t(nb)) <= planet.elevation[size_t(nb)]) continue;
+                    const double drop = curElev - double(planet.elevation[size_t(nb)]);
+                    if (drop <= 0.0) continue;
+                    const double reach = grid.edges[size_t(grid.cellEdges[cur][k])].distance;
+                    const double slope = drop / std::max(reach, 1.0);
+                    if (slope > bestSlope || (slope == bestSlope && (steepest < 0 || nb < steepest))) {
+                        bestSlope = slope;
+                        bestDrop = drop;
+                        steepest = nb;
+                    }
+                }
+            }
+            if (steepest < 0 || hop == 11) {
+                const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
+                planet.sediment[cur] = priorF + carried.felsic;
+                planet.basaltSediment[cur] = priorB + carried.basalt;
+                if (!exchange.empty()) {
+                    exchange[cur].depositedM3[0] += planet.sediment[cur] - priorF;
+                    exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
+                }
+                planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
+                break;
+            }
+            // Active turbidity incision on continental slopes (>0.25% macro gradient), capped so
+            // submarine canyons carve crisp shelf notches without creating artificial pits.
+            if (bestSlope > 0.0025 && (planet.magmaShare.empty() || planet.magmaShare[cur] < 0.35f)) {
+                const double area = grid.area[cur];
+                const double fluxScale = std::sqrt(qRatio) * (bestSlope / 0.015);
+                const double maxCut = 0.14 * area * bestDrop;
+                const double wanted = std::min(maxCut, area * bestDrop * -exact::expm1(-0.08 * fluxScale * dtMyr));
+                if (wanted > 0.0) {
+                    const auto priorStocks = std::array{planet.felsic[cur], planet.basalt[cur],
+                                                        planet.sediment[cur], planet.basaltSediment[cur]};
+                    const auto cut = cutSphereSurface(planet, cur, wanted);
+                    if (!exchange.empty()) {
+                        const auto afterStocks = std::array{planet.felsic[cur], planet.basalt[cur],
+                                                            planet.sediment[cur], planet.basaltSediment[cur]};
+                        for (size_t part = 0; part < 4; ++part)
+                            exchange[cur].removedM3[part] += priorStocks[part] - afterStocks[part];
+                    }
+                    carried.felsic += cut.felsic;
+                    carried.basalt += cut.basalt;
+                    releasedWater += cut.water;
+                    placeSphereSurfaceWater(planet, cur, cut.water);
+                    planet.ledger.eroded += cut.volume;
+                }
+            }
+            // Bypass steep canyon walls; progressively settle onto lower-slope turbidite fans.
+            const double settleShare = std::clamp(exact::exp(-bestSlope / 0.004), 0.05, 0.90);
+            const double depF = carried.felsic * settleShare;
+            const double depB = carried.basalt * settleShare;
+            carried.felsic -= depF;
+            carried.basalt -= depB;
+            const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
+            planet.sediment[cur] = priorF + depF;
+            planet.basaltSediment[cur] = priorB + depB;
+            if (!exchange.empty()) {
+                exchange[cur].depositedM3[0] += planet.sediment[cur] - priorF;
+                exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
+            }
+            planet.ledger.deposited += sedimentVolume(depF, depB);
+            cur = size_t(steepest);
+        }
     }
     releaseBoundWater(planet, releasedWater, CrustWaterDestination::Surface);
 }

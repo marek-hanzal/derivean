@@ -51,20 +51,21 @@ inline double sphereExposedSurfaceAt(const SpherePlanet& planet, size_t cell) {
     return std::max({double(planet.elevation[cell]), marineLevelAt(planet, cell), fresh});
 }
 
+// Standing liquid depth actually stored above the column (m). Published sea geometry may be stale.
+inline double sphereSurfaceWaterDepth(const SpherePlanet& planet, size_t cell) {
+    if (planet.surfaceWater <= 0.0) return 0.0;
+    if (!planet.marineCellM3.empty()) {
+        const double fresh = planet.freshwaterCellM3.empty() ? 0.0 : planet.freshwaterCellM3[cell];
+        return (planet.marineCellM3[cell] + fresh) / planet.grid->area[cell];
+    }
+    const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[cell];
+    return std::max(0.0, std::max(fresh, marineLevelAt(planet, cell)) - planet.elevation[cell]);
+}
+
 // Lithology receives the pressure from the atmosphere and the water
 // actually stored above the column. Published sea geometry may be stale.
 inline double sphereSurfaceOverburden(const SpherePlanet& planet, size_t cell) {
-    double depth = 0.0;
-    if (planet.surfaceWater > 0.0) {
-        if (!planet.marineCellM3.empty()) {
-            const double fresh = planet.freshwaterCellM3.empty() ? 0.0 : planet.freshwaterCellM3[cell];
-            depth = (planet.marineCellM3[cell] + fresh) / planet.grid->area[cell];
-        } else {
-            const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[cell];
-            depth = std::max(0.0, std::max(fresh, marineLevelAt(planet, cell)) - planet.elevation[cell]);
-        }
-    }
-    return planet.state.surfacePressurePa + Gravity * LiquidEquivalentDensity * depth;
+    return planet.state.surfacePressurePa + Gravity * LiquidEquivalentDensity * sphereSurfaceWaterDepth(planet, cell);
 }
 
 // Keep only contributors from the sampled water body. Two nearby flooded

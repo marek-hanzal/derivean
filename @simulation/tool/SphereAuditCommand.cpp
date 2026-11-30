@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (302 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (304 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -255,12 +255,14 @@ int sphereAuditCommand(const Arguments& arguments) {
         contAreaSum > 0.0 ? contFelSum / contAreaSum : 0.0,
         ocnAreaSum > 0.0 ? ocnBasSum / ocnAreaSum : 0.0,
         totalAreaSum > 0.0 ? sedSum / totalAreaSum : 0.0);
-    std::printf("Earth ref diag: ocnAge(q10/med/p95/max)=%.0f/%.0f/%.0f/%.0f Myr | magma(rdg/arc/plm)=%.2f/%.2f/%.2f km3/yr (plm %.1f%%) | tor/pol=%.2f | hypso lnd(Q25/Q50/Q75)=%.0f/%.0f/%.0f m ocnQ50=%.0f m\n",
+    std::printf("Earth ref diag: ocnAge(q10/med/p95/max)=%.0f/%.0f/%.0f/%.0f Myr | magma(rdg/arc/plm)=%.2f/%.2f/%.2f km3/yr (plm %.1f%%) | tor/pol=%.2f | hypso lnd(Q25/Q50/Q75/Q95/max)=%.0f/%.0f/%.0f/%.0f/%.0f m ocn(min/Q50)=%.0f/%.0f m\n",
         qAt(ocnAgesMyr, 0.10), qAt(ocnAgesMyr, 0.50), qAt(ocnAgesMyr, 0.95), qAt(ocnAgesMyr, 1.0),
         planet.state.ridgeMagmaKm3Yr, planet.state.arcMagmaKm3Yr, planet.state.plumeMagmaKm3Yr,
         totalMagma > 0.0 ? 100.0 * planet.state.plumeMagmaKm3Yr / totalMagma : 0.0,
         divSq > 0.0 ? std::sqrt(curlSq / divSq) : 0.0,
-        qAt(landHeights, 0.25), qAt(landHeights, 0.50), qAt(landHeights, 0.75), qAt(oceanDepths, 0.50));
+        qAt(landHeights, 0.25), qAt(landHeights, 0.50), qAt(landHeights, 0.75),
+        qAt(landHeights, 0.95), qAt(landHeights, 1.0),
+        qAt(oceanDepths, 0.0), qAt(oceanDepths, 0.50));
     if (enableProfile) {
         setActiveSphereProfile(nullptr);
         const uint64_t totalUs = profile.mantleUs + profile.heatPipesUs + profile.planetHeatUs

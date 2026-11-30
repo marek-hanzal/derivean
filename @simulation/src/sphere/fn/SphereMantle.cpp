@@ -1,5 +1,5 @@
 // Mantle heat exchange, anomaly transport and spectral velocity share one
-// step and one field on the mantle grid (317 lines).
+// step and one field on the mantle grid (315 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -10,6 +10,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Mantle.hpp"
+#include "sphere/fn/MantleStokes.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
 
@@ -70,28 +71,25 @@ void refreshMantleVelocity(SphereMantle& m, double speed) {
         m.rmsSpeed = m.peakSpeed = 0.0;
         return;
     }
-    // Poloidal convection raises warm anomalies and draws down cold ones.
-    // The modal response gives the shape and the thermal column gives its RMS.
+    // Poloidal Stokes shell flow (Kramer, Davies & Wilson 2021, credits/planet.md):
+    // warm anomalies rise and diverge, cold anomalies sink and converge, with
+    // natural spherical-shell modal decay rather than a monochromatic peak.
+    const auto stokesGain = mantleStokesTangentialGains();
     std::vector<double> tRe, tIm;
     toSpectral(b, m.temp, tRe, tIm);
     std::vector<double> phiRe(static_cast<size_t>(b.modes), 0.0), phiIm(static_cast<size_t>(b.modes), 0.0);
     std::vector<double> divRe(static_cast<size_t>(b.modes), 0.0), divIm(static_cast<size_t>(b.modes), 0.0);
-    std::vector<double> gainByL(static_cast<size_t>(b.truncation) + 1, 0.0);
-    for (int l = 1; l <= b.truncation; ++l) {
-        const double x = (double(l) - 3.9) / 2.5;
-        const double band = exact::exp(-(x * x));
-        const double l1Damp = l == 1 ? 0.45 : 1.0;
-        gainByL[size_t(l)] = l1Damp * (0.14 + 1.10 * band);
-    }
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = mOrd; l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             if (l == 0) continue;
-            const double gain = gainByL[size_t(l)];
-            divRe[size_t(k)] = tRe[size_t(k)] * gain;
-            divIm[size_t(k)] = tIm[size_t(k)] * gain;
-            phiRe[size_t(k)] = divRe[size_t(k)] * b.lapInv[size_t(k)];
-            phiIm[size_t(k)] = divIm[size_t(k)] * b.lapInv[size_t(k)];
+            // The spectral gradient uses metres on the reference sphere.
+            const double potentialGain = PlanetRadius * stokesGain[size_t(l)];
+            const double divergenceGain = potentialGain / b.lapInv[size_t(k)];
+            phiRe[size_t(k)] = tRe[size_t(k)] * potentialGain;
+            phiIm[size_t(k)] = tIm[size_t(k)] * potentialGain;
+            divRe[size_t(k)] = tRe[size_t(k)] * divergenceGain;
+            divIm[size_t(k)] = tIm[size_t(k)] * divergenceGain;
         }
     }
     toGrid(b, divRe, divIm, m.divergence);

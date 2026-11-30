@@ -1,6 +1,7 @@
-// Cohesive hydrology and atmospheric radiation coverage (852 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (854 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
+#include "sphere/constant/Fluvial.hpp"
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -720,7 +721,8 @@ void checkSediment() {
     constexpr double discharge = 1e11, reachArea = 110000.0 * 110000.0;
     const auto pass = sphereSedimentPassage(discharge, reachArea);
     const auto half = sphereSedimentPassage(discharge, 0.5 * reachArea);
-    expect(std::abs(pass.incoming - 0.45) < 1e-15 && pass.local > pass.incoming,
+    const double expectedIncoming = std::exp(-FluvialSettlingMPerYear * (reachArea / discharge));
+    expect(std::abs(pass.incoming - expectedIncoming) < 1e-12 && pass.incoming > 0.70 && pass.local > pass.incoming,
            "the reference reach settles local supply over only its remaining path", pass.incoming, pass.local);
     expect(std::abs(pass.incoming - half.incoming * half.incoming) < 1e-15 &&
                std::abs(pass.local - 0.5 * half.local * (1.0 + half.incoming)) < 1e-15,

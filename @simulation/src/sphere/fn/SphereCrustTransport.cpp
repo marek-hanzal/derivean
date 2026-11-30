@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (566 lines) so every tracer follows its accepted material parcel.
+// owner (538 lines) so every tracer follows its accepted material parcel.
 // Uses compact AoS storage for 1-cache-line neighbor locality, thread_local
 // scratch, empty-host and Lid slope skipping, and density fused into gather.
 #include "sphere/fn/SphereCrust.hpp"
@@ -129,7 +129,7 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
     return geometry;
 }
 
-// Compact AoS Barth-Jespersen / Lin-Rood / CICSAM column shipping.
+// Compact AoS Barth-Jespersen / Lin-Rood column shipping.
 // Loads each neighbor Stocks struct once (single cache line) and only computes
 // gradients/limiters for non-zero non-Lid hosts.
 void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
@@ -220,51 +220,23 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
 
             double proposed[6];
             double total = 0.0;
-            if (h == Felsic && (sx * sx + sy * sy) > 0.0 && high > 0.0 && low < 0.25 * high) {
-                // Compressive interface capturing (CICSAM; Ubbink & Issa 1999, credits/planet.md).
-                const double gradSq = sx * sx + sy * sy;
-                const double c = std::clamp(sweptFraction, 1.0e-6, 1.0);
-                for (int o = 0; o < outCount; ++o) {
-                    const int k = outFace[o];
-                    const auto& face = faces[k];
-                    const double fA = ws.density[size_t(nbrs[k])][Felsic];
-                    const double gradDotD = 2.0 * (sx * face.centre.x + sy * face.centre.y);
-                    const double fU = std::clamp(fA - 2.0 * gradDotD, 0.0, high);
-                    const double span = fA - fU;
-                    double fFace = m;
-                    if (std::abs(span) > 1.0e-12) {
-                        const double tildeD = (m - fU) / span;
-                        if (tildeD > 0.0 && tildeD < 1.0) {
-                            const double tildeCbc = std::min(1.0, tildeD / c);
-                            const double tildeUq = std::clamp((8.0 * c * tildeD + (1.0 - c) * (6.0 * tildeD + 3.0)) / 8.0,
-                                                              tildeD, tildeCbc);
-                            const double nSq = face.outwardPerM.x * face.outwardPerM.x + face.outwardPerM.y * face.outwardPerM.y;
-                            const double gDotN = sx * face.outwardPerM.x + sy * face.outwardPerM.y;
-                            const double cosSq = nSq > 0.0 ? std::clamp((gDotN * gDotN) / (gradSq * nSq), 0.0, 1.0) : 0.0;
-                            const double tildeF = std::lerp(tildeUq, tildeCbc, cosSq);
-                            fFace = fU + span * tildeF;
-                        }
-                    }
-                    const double p = std::max(0.0, fFace * outArea[o]);
-                    proposed[o] = p;
-                    total += p;
-                }
-            } else {
-                double lim = 1.0;
-                const double hiDiff = high - m;
-                const double loDiff = low - m;
-                for (int k = 0; k < deg; ++k) {
-                    const double delta = sx * faces[k].centre.x + sy * faces[k].centre.y;
-                    if (delta > 0.0) lim = std::min(lim, hiDiff / delta);
-                    else if (delta < 0.0) lim = std::min(lim, loDiff / delta);
-                }
-                for (int o = 0; o < outCount; ++o) {
-                    const double change = lim * (sx * outX[o] + sy * outY[o]);
-                    const double bounded = std::clamp(change, loDiff, hiDiff);
-                    const double p = std::max(0.0, st * outFrac[o] + bounded * outArea[o]);
-                    proposed[o] = p;
-                    total += p;
-                }
+            // Second-order monotonic Barth-Jespersen linear reconstruction for all rock/sediment/magma
+            // hosts: preserves graded continental shelves, foothills, and mountain flanks without
+            // two-phase interface anti-diffusion turning slopes into 1-cell mesas.
+            double lim = 1.0;
+            const double hiDiff = high - m;
+            const double loDiff = low - m;
+            for (int k = 0; k < deg; ++k) {
+                const double delta = sx * faces[k].centre.x + sy * faces[k].centre.y;
+                if (delta > 0.0) lim = std::min(lim, hiDiff / delta);
+                else if (delta < 0.0) lim = std::min(lim, loDiff / delta);
+            }
+            for (int o = 0; o < outCount; ++o) {
+                const double change = lim * (sx * outX[o] + sy * outY[o]);
+                const double bounded = std::clamp(change, loDiff, hiDiff);
+                const double p = std::max(0.0, st * outFrac[o] + bounded * outArea[o]);
+                proposed[o] = p;
+                total += p;
             }
 
             const double uniform = st * sweptFraction;

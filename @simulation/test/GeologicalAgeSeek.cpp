@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1681 lines). The
+// Cohesive geological replay and material-budget suite (1683 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -29,6 +29,7 @@
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRheology.hpp"
+#include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -445,8 +446,9 @@ void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
     const size_t cell = size_t(firstSolid - fast.solidLid.begin());
     const Vec3 up = fast.grid->centre[cell];
     const Vec3 tangent = normalized(cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}));
-    const double span = std::numbers::pi * PlanetRadius / (fast.mantle.basis.truncation + 1);
-    const double speed = std::max({2.0 * fast.peakLidSpeedMPerYear, 2.0 * fast.mantle.peakSpeed, span / 4.0e6});
+    const double span = std::min(std::numbers::pi * PlanetRadius / (fast.mantle.basis.truncation + 1),
+                                 2.0 * SlabArcOffsetM);
+    const double speed = std::max({2.0 * fast.peakLidSpeedMPerYear, 2.0 * fast.mantle.peakSpeed, span / 2.0e6});
     fast.velocity[cell] = tangent * speed;
     fast.peakLidSpeedMPerYear = measuredPeak(fast);
     const double interval = span / fast.peakLidSpeedMPerYear;
