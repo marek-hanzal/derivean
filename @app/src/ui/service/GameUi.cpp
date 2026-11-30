@@ -1,4 +1,4 @@
-// RmlUi HUD and globe binding (834 lines). Shared UI state keeps event routing and frame updates consistent.
+// RmlUi HUD and globe binding (1069 lines). Shared UI state keeps event routing and frame updates consistent.
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -201,15 +201,22 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-wx-all", [this] { wxFilter_ = 0; });
     bindClick("btn-wx-severe", [this] { wxFilter_ = 1; });
     bindClick("btn-wx-precip", [this] { wxFilter_ = 2; });
+    bindClick("btn-evo-stop", [this] { if (callbacks_.onStopEvolution) callbacks_.onStopEvolution(); });
+    bindClick("btn-evo-resume", [this] { if (callbacks_.onResumeEvolution) callbacks_.onResumeEvolution(); });
+    bindClick("btn-evo-land-auto", [this] { if (callbacks_.onLandAuto) callbacks_.onLandAuto(); });
     for (int i = 0; i < 6; ++i) {
-        char fid[28], gid[28];
+        char fid[28], gid[28], eid[28];
         std::snprintf(fid, sizeof(fid), "globe-wx-focus-%d", i);
         std::snprintf(gid, sizeof(gid), "globe-wx-go-%d", i);
+        std::snprintf(eid, sizeof(eid), "globe-evt-focus-%d", i);
         bindClick(fid, [this, i] {
             if (trackerHasTarget_[i] && callbacks_.onFocusGlobeTarget) callbacks_.onFocusGlobeTarget(trackerTargets_[i]);
         });
         bindClick(gid, [this, i] {
             if (trackerHasTarget_[i] && callbacks_.onTeleportGlobeTarget) callbacks_.onTeleportGlobeTarget(trackerTargets_[i]);
+        });
+        bindClick(eid, [this, i] {
+            if (eventHasTarget_[i] && callbacks_.onFocusGlobeTarget) callbacks_.onFocusGlobeTarget(eventTargets_[i]);
         });
     }
 
@@ -366,6 +373,132 @@ bool GameUi::handleEvent(const SDL_Event& ev, float pixelScale) {
     return false;
 }
 
+void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t worldSeed) {
+    if (!loadProgress) return;
+    const LoaderPhase ph = loadProgress->phase;
+    const float pct = std::clamp(loadProgress->fraction * 100.0f, 0.0f, 100.0f);
+    setText("evo-stage", escapeRml(loadProgress->stage.empty() ? "Evolving" : loadProgress->stage));
+
+    char ageBuf[96];
+    if (ph == LoaderPhase::Landing) {
+        std::snprintf(ageBuf, sizeof(ageBuf), "Seed %llu · %s",
+                      static_cast<unsigned long long>(worldSeed),
+                      formatEpochLabel(loadProgress->currentYears).c_str());
+    } else {
+        std::snprintf(ageBuf, sizeof(ageBuf), "%s / %s (%.0f%%)",
+                      formatEpochLabel(loadProgress->currentYears).c_str(),
+                      formatEpochLabel(loadProgress->targetYears).c_str(), pct);
+    }
+    setText("evo-age", ageBuf);
+
+    char etaBuf[48]{};
+    if (ph == LoaderPhase::Evolving && loadProgress->etaSeconds >= 0.0) {
+        const int totalSec = std::max(1, int(std::lround(loadProgress->etaSeconds)));
+        if (totalSec >= 3600) std::snprintf(etaBuf, sizeof(etaBuf), "~%dh %dm left", totalSec / 3600, (totalSec % 3600) / 60);
+        else if (totalSec >= 60) std::snprintf(etaBuf, sizeof(etaBuf), "~%dm %02ds left", totalSec / 60, totalSec % 60);
+        else std::snprintf(etaBuf, sizeof(etaBuf), "~%ds left", totalSec);
+    } else if (ph == LoaderPhase::Evolving && loadProgress->active) {
+        std::snprintf(etaBuf, sizeof(etaBuf), loadProgress->stopRequested ? "pausing..." : "estimating...");
+    } else if (ph == LoaderPhase::PausedOnGlobe) {
+        std::snprintf(etaBuf, sizeof(etaBuf), "checkpoint saved");
+    }
+    setText("evo-eta", etaBuf);
+
+    if (auto* fill = doc_->GetElementById("evo-bar-fill")) {
+        char wbuf[24];
+        std::snprintf(wbuf, sizeof(wbuf), "%.1f%%", pct);
+        fill->SetProperty("width", wbuf);
+    }
+
+    char telBuf[200];
+    const double tempC = loadProgress->surfaceKelvin - 273.15;
+    std::snprintf(telBuf, sizeof(telBuf),
+                  "Ts %.0f K (%+.0f°C) · CO2 %.3g bar · Land %.0f%% · Lid %.0f km · %zu shocks",
+                  loadProgress->surfaceKelvin, tempC, loadProgress->co2Bar,
+                  loadProgress->landPct, loadProgress->lithosphereKm, loadProgress->eventCount);
+    setText("evo-telemetry", telBuf);
+
+    const bool isEvolving = (ph == LoaderPhase::Evolving);
+    const bool isPaused = (ph == LoaderPhase::PausedOnGlobe);
+    const bool canContinue = isPaused && (loadProgress->currentYears + 1.0 < loadProgress->targetYears);
+    setVisible("btn-evo-stop", isEvolving);
+    setText("btn-evo-stop", loadProgress->stopRequested ? "Stopping..." : "Stop (Space)");
+    setVisible("btn-evo-resume", canContinue);
+    setVisible("btn-evo-land-auto", isPaused);
+
+    if (isPaused) {
+        setText("evo-hint", "Click anywhere on the globe to land there, or use Land (Auto)");
+    } else if (ph == LoaderPhase::Landing) {
+        setText("evo-hint", "Spinning up global atmosphere &amp; ocean at landing site...");
+    } else {
+        setText("evo-hint", "Drag to orbit · Scroll to zoom · 1-8 layers · Space to pause");
+    }
+}
+
+void GameUi::updatePlanetaryEvents(const derivean::sim::SpherePlanet* planet) {
+    if (!planet || planet->eventLedger.events.empty()) {
+        setVisible("globe-events-card", false);
+        eventHasTarget_.fill(false);
+        return;
+    }
+    setVisible("globe-events-card", true);
+    const auto& evs = planet->eventLedger.events;
+    setText("globe-events-count", std::to_string(evs.size()));
+
+    int row = 0;
+    for (int idx = int(evs.size()) - 1; idx >= 0 && row < 6; --idx, ++row) {
+        const auto& ev = evs[size_t(idx)];
+        eventTargets_[row] = ev.unitDir;
+        eventHasTarget_[row] = true;
+
+        const char* badge = "EVT";
+        const char* cls = "wx-badge wx-b-eq";
+        char detail[96];
+        const std::string ageStr = formatEpochLabel(ev.ageYears);
+        switch (ev.kind) {
+            case derivean::sim::PlanetaryEventKind::LargeImpact:
+                badge = "IMP";
+                cls = "wx-badge wx-b-imp";
+                std::snprintf(detail, sizeof(detail), "%s · %.0f km crater", ageStr.c_str(), ev.magnitude);
+                break;
+            case derivean::sim::PlanetaryEventKind::SuperEruption:
+                badge = "SUP";
+                cls = "wx-badge wx-b-volc";
+                std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), ev.magnitude);
+                break;
+            case derivean::sim::PlanetaryEventKind::LargeIgneousProvince:
+                badge = "LIP";
+                cls = "wx-badge wx-b-hurr";
+                std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), ev.magnitude);
+                break;
+            case derivean::sim::PlanetaryEventKind::MegathrustQuake:
+                badge = "EQ";
+                cls = "wx-badge wx-b-eq";
+                std::snprintf(detail, sizeof(detail), "%s · Mw %.1f", ageStr.c_str(), ev.magnitude);
+                break;
+            case derivean::sim::PlanetaryEventKind::ExtremeStorm:
+                badge = "STRM";
+                cls = "wx-badge wx-b-tstorm";
+                std::snprintf(detail, sizeof(detail), "%s · %.0f m/s", ageStr.c_str(), ev.magnitude);
+                break;
+        }
+        char rid[28], bid[28], tid[28];
+        std::snprintf(rid, sizeof(rid), "globe-evt-row-%d", row);
+        std::snprintf(bid, sizeof(bid), "globe-evt-badge-%d", row);
+        std::snprintf(tid, sizeof(tid), "globe-evt-text-%d", row);
+        setVisible(rid, true);
+        setText(bid, badge);
+        setClassAttr(bid, cls);
+        setText(tid, detail);
+    }
+    for (; row < 6; ++row) {
+        eventHasTarget_[row] = false;
+        char rid[28];
+        std::snprintf(rid, sizeof(rid), "globe-evt-row-%d", row);
+        setVisible(rid, false);
+    }
+}
+
 void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
                     const std::vector<derivean::sim::StormCell>* activeStorms,
                     const std::vector<derivean::sim::GeoEvent>* activeEvents,
@@ -376,7 +509,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                     const derivean::audio::AudioStats& audio,
                     uint64_t worldSeed, double worldAge, float fps, float frameMs,
                     uint32_t pxW, uint32_t pxH, float pixelScale,
-                    const LoadProgress* loadProgress) {
+                    const LoadProgress* loadProgress,
+                    bool hasPlanetMesh) {
     if (!ctx_ || !doc_) return;
     if (pxW != lastW_ || pxH != lastH_ || std::abs(pixelScale - lastScale_) > 0.01f) {
         lastW_ = pxW;
@@ -387,6 +521,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     }
 
     const bool ready = frame != nullptr;
+    const bool liveGlobeActive = !ready && input.globeOpen && hasPlanetMesh;
     if (input.menuOpen && !wasMenuOpen_) {
         stagedSeed_ = worldSeed;
         stagedAge_ = worldAge;
@@ -403,28 +538,37 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     } else if (!ready) {
         cachedWeather_.reset();
         weatherDigest_ = {};
-        hasHoverTerrain_ = false;
-        globeHoverHint_ = -1;
         weatherDigestDirty_ = true;
         trackerHasTarget_.fill(false);
     }
-    setVisible("loading-overlay", !ready);
+    const bool globeVisible = (ready || liveGlobeActive) && input.globeOpen && !input.menuOpen;
+    const bool showEvoBar = globeVisible && !ready && loadProgress != nullptr;
+
+    setVisible("loading-overlay", !ready && !liveGlobeActive);
     setVisible("topbar", ready && !input.globeOpen);
     setVisible("crosshair", ready && !input.menuOpen && !input.globeOpen);
     setVisible("hint-bar", ready && !input.menuOpen && !input.globeOpen);
-    setVisible("menu-overlay", ready && input.menuOpen);
+    setVisible("menu-overlay", input.menuOpen);
+    setText("btn-resume", ready ? "Resume (Esc)" : "Back to Globe (Esc)");
     setVisible("perf-panel", ready && input.showPerf);
     setVisible("inspect-panel", ready && input.showInspect && !input.globeOpen && !input.menuOpen);
-    const bool globeVisible = ready && input.globeOpen && !input.menuOpen;
     setVisible("globe-panel", globeVisible);
     setVisible("globe-controls", globeVisible);
-    setVisible("globe-pins", ready && input.globeOpen && !input.menuOpen && !input.globeVolcanoes && input.globeView.showWeatherPins);
-    setVisible("globe-scale", ready && input.globeOpen && !input.menuOpen && input.globeView.showScale);
+    setVisible("globe-evo-bar", showEvoBar);
+    setVisible("globe-geology-card", ready);
+    setVisible("globe-time-card", ready);
+    setVisible("globe-weather-card", ready);
+    setVisible("btn-globe-pins", ready);
+    setVisible("btn-globe-scale", ready);
+    setVisible("btn-globe-centre", ready);
+    setVisible("btn-globe-volcanoes", ready);
+    setVisible("globe-pins", ready && globeVisible && !input.globeVolcanoes && input.globeView.showWeatherPins);
+    setVisible("globe-scale", ready && globeVisible && !showEvoBar && input.globeView.showScale);
     if (!ready || !input.globeOpen || input.menuOpen) {
         wasVolcanoInspectorOpen_ = false;
         setVisible("globe-volcano-pin", false);
     }
-    if (!ready) {
+    if (!ready && !liveGlobeActive) {
         char lbuf[160];
         std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
                       static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
@@ -465,6 +609,94 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         }
         setText("loading-detail", dbuf);
     }
+    if (!ready) {
+        char mbuf[96];
+        std::snprintf(mbuf, sizeof(mbuf), "Seed %llu · %s",
+                      static_cast<unsigned long long>(worldSeed),
+                      formatEpochLabel(loadProgress ? loadProgress->currentYears : worldAge).c_str());
+        setText("menu-world-info", mbuf);
+        setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
+
+        if (liveGlobeActive && !input.menuOpen) {
+            constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+            const int lens = std::clamp(input.globeView.lens, 0, 7);
+            const bool planetHasOcean = spherePlanet && spherePlanet->surfaceWater > 0.0 && spherePlanet->seaLevel > -50000.0;
+            const bool magmaLegend = lens == 0 && !planetHasOcean
+                && ((spherePlanet && spherePlanet->surfaceKelvin > 1200.0) || (loadProgress && !loadProgress->magmaOceanClosed));
+            setText("globe-lens-hint", magmaLegend ? "Rock and exposed magma" : kLensHints[lens]);
+            for (int l = 0; l < 8; ++l) {
+                char lid[24];
+                std::snprintf(lid, sizeof(lid), "btn-lens-%d", l);
+                setActiveClass(lid, l == lens);
+            }
+            setActiveClass("btn-globe-plates", input.globeView.showPlates);
+            setVisible("globe-deformation-legend", input.globeView.showPlates);
+            setActiveClass("btn-globe-grid", input.globeView.showGrid);
+            setActiveClass("btn-globe-unlit", input.globeView.unlit);
+
+            const int legend = magmaLegend ? int(std::size(kLensLegends)) : lens;
+            if (legend != lastLegendLens_) {
+                lastLegendLens_ = legend;
+                const auto& leg = magmaLegend ? kMagmaLegend : kLensLegends[lens];
+                for (int s = 0; s < 6; ++s) {
+                    char sid[24];
+                    std::snprintf(sid, sizeof(sid), "globe-leg-%d", s);
+                    if (auto* el = doc_->GetElementById(sid)) el->SetProperty("background-color", leg.colors[s]);
+                }
+                setText("globe-leg-t0", leg.ticks[0]);
+                setText("globe-leg-t1", leg.ticks[1]);
+                setText("globe-leg-t2", leg.ticks[2]);
+            }
+
+            const float aspect = float(std::max(pxW, 1u)) / float(std::max(pxH, 1u));
+            std::optional<derivean::sim::Vec3> hit;
+            if (input.globeMouseX >= 0.0f && input.globeMouseX <= 1.0f
+                && input.globeMouseY >= 0.0f && input.globeMouseY <= 1.0f) {
+                hit = derivean::render::GlobeRenderer::raycast(input.globeMouseX, input.globeMouseY, aspect, input.globeView);
+            }
+            if (hit && spherePlanet) {
+                setText("globe-subject", "CURSOR");
+                const derivean::sim::Vec3 dir = *hit;
+                const double gLat = std::asin(std::clamp(dir.z, -1.0, 1.0)) * kRadToDeg;
+                const double gLon = std::atan2(dir.y, dir.x) * kRadToDeg;
+                const double dirDiff = std::abs(dir.x - lastHoverDir_.x)
+                                     + std::abs(dir.y - lastHoverDir_.y)
+                                     + std::abs(dir.z - lastHoverDir_.z);
+                if (!hasHoverTerrain_ || lastHoverSeed_ != spherePlanet->seed
+                    || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
+                    if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
+                    const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
+                    lastHoverElevAsl_ = planetHasOcean ? (col.ground - spherePlanet->seaLevel) : col.ground;
+                    lastHoverSurfName_ = derivean::sim::sphereMarineSurface(col) > col.ground
+                        ? (col.marinePool ? "Inland sea" : "Ocean")
+                        : derivean::materialInfo(col.surface).name.data();
+                    lastHoverSeed_ = spherePlanet->seed;
+                    lastHoverTime_ = spherePlanet->time;
+                    lastHoverDir_ = dir;
+                    hasHoverTerrain_ = true;
+                }
+                char gbuf[256];
+                std::snprintf(gbuf, sizeof(gbuf),
+                              "Pos: %.2f°%c %.2f°%c<br/>"
+                              "Elev: %+.0f %s (%s)<br/>"
+                              "Epoch: %s",
+                              std::abs(gLat), gLat >= 0.0 ? 'N' : 'S',
+                              std::abs(gLon), gLon >= 0.0 ? 'E' : 'W',
+                              lastHoverElevAsl_, planetHasOcean ? "m ASL" : "m", lastHoverSurfName_,
+                              formatEpochLabel(spherePlanet->time).c_str());
+                setText("globe-readout", gbuf);
+            } else {
+                setText("globe-subject", "ORBIT");
+                setText("globe-readout",
+                        loadProgress && loadProgress->phase == LoaderPhase::PausedOnGlobe
+                            ? "Hover globe to inspect.<br/>Click any point to land there."
+                            : "Hover globe to inspect.<br/>Press Space to pause &amp; choose landing site.");
+            }
+            updatePlanetaryEvents(spherePlanet);
+            if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
+        }
+    }
+
     const bool inspectRising = input.showInspect && !wasInspectOpen_;
     wasInspectOpen_ = input.showInspect;
 
@@ -506,6 +738,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
 
         if (input.globeOpen) {
+            updatePlanetaryEvents(spherePlanet);
+            if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
             setText("globe-time-rate", formatTimeRate(input.timeRate));
             char geologicalAge[64];
             if (input.geologicalTarget) {
@@ -636,7 +870,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                                      + std::abs(dir.y - lastHoverDir_.y)
                                      + std::abs(dir.z - lastHoverDir_.z);
                 if (!hasHoverTerrain_ || lastHoverSeed_ != spherePlanet->seed
-                    || std::abs(lastHoverTime_ - spherePlanet->time) > 1.0 || dirDiff > 1e-5) {
+                    || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
                     if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
                     const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
                     lastHoverElevAsl_ = globeHasOcean ? (col.ground - spherePlanet->seaLevel) : col.ground;

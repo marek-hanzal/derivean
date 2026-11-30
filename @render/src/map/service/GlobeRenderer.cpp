@@ -1,4 +1,4 @@
-// Cohesive 1:1 3D orbital globe renderer (space backdrop + subdivided icosahedral relief mesh + 8 lenses + weather sync, ~336 lines).
+// Cohesive 1:1 3D orbital globe renderer (space backdrop + subdivided icosahedral relief mesh + 8 lenses + weather sync, 407 lines).
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 
@@ -159,8 +159,13 @@ bool GlobeRenderer::init(GpuContext& gpu) {
     return weatherAtlas_ != nullptr;
 }
 
-void GlobeRenderer::reset() {
+void GlobeRenderer::reset(SDL_GPUDevice* device) {
     hasWeather_ = false;
+    if (device) {
+        if (vertexBuf_) { SDL_ReleaseGPUBuffer(device, vertexBuf_); vertexBuf_ = nullptr; }
+        if (indexBuf_) { SDL_ReleaseGPUBuffer(device, indexBuf_); indexBuf_ = nullptr; }
+    }
+    indexCount_ = 0;
 }
 
 void GlobeRenderer::destroy(SDL_GPUDevice* device) {
@@ -302,26 +307,48 @@ GlobeScreenPin GlobeRenderer::project(const derivean::sim::Vec3& unitEcef, float
 }
 
 void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
-                         SDL_GPUTexture* sharedMilkyWay, const derivean::Frame& frame,
+                         SDL_GPUTexture* sharedMilkyWay, const derivean::Frame* frame,
                          const GlobeView& view, float aspect, float elapsedSec) {
     glm::vec3 ro, right, up, fwd;
     globeBasis(view, ro, right, up, fwd);
 
-    const glm::vec3 east(float(frame.sphere.east[0]), float(frame.sphere.east[1]), float(frame.sphere.east[2]));
-    const glm::vec3 upE(float(frame.sphere.up[0]), float(frame.sphere.up[1]), float(frame.sphere.up[2]));
-    const glm::vec3 south(float(frame.sphere.south[0]), float(frame.sphere.south[1]), float(frame.sphere.south[2]));
-    glm::vec3 sunEcef = east * float(frame.sun[0]) + upE * float(frame.sun[1]) + south * float(frame.sun[2]);
-    if (glm::length(sunEcef) < 1e-4f) sunEcef = glm::vec3(1.0f, 0.0f, 0.0f);
-    sunEcef = glm::normalize(sunEcef);
+    glm::vec3 sunEcef = glm::normalize(glm::vec3(0.75f, -0.55f, 0.36f));
+    glm::vec3 playerEcef(0.0f, 0.0f, 1.0f);
+    float showPlayerPin = 0.0f;
+    glm::vec3 dipole(0.0f, 0.0f, 1.0f);
+    float ovalLatRad = 1.2f;
+    float ovalWidthRad = 0.08f;
+    float auroraIntensity = 0.0f;
+    float auroraOxygen = 0.7f;
+    glm::vec3 j2000X(1.0f, 0.0f, 0.0f);
+    glm::vec3 j2000Y(0.0f, 1.0f, 0.0f);
+    glm::vec3 j2000Z(0.0f, 0.0f, 1.0f);
 
-    glm::vec3 playerEcef(float(frame.sphere.ecefEye[0]), float(frame.sphere.ecefEye[1]), float(frame.sphere.ecefEye[2]));
-    if (glm::length(playerEcef) > 1.0f) playerEcef = glm::normalize(playerEcef);
-    else playerEcef = upE;
+    if (frame) {
+        const glm::vec3 east(float(frame->sphere.east[0]), float(frame->sphere.east[1]), float(frame->sphere.east[2]));
+        const glm::vec3 upE(float(frame->sphere.up[0]), float(frame->sphere.up[1]), float(frame->sphere.up[2]));
+        const glm::vec3 south(float(frame->sphere.south[0]), float(frame->sphere.south[1]), float(frame->sphere.south[2]));
+        sunEcef = east * float(frame->sun[0]) + upE * float(frame->sun[1]) + south * float(frame->sun[2]);
+        if (glm::length(sunEcef) < 1e-4f) sunEcef = glm::vec3(1.0f, 0.0f, 0.0f);
+        sunEcef = glm::normalize(sunEcef);
 
-    const auto& au = frame.celestial.aurora;
-    glm::vec3 dipole(float(au.dipoleNorthEcef[0]), float(au.dipoleNorthEcef[1]), float(au.dipoleNorthEcef[2]));
-    if (glm::length(dipole) < 1e-4f) dipole = glm::vec3(0.0f, 0.0f, 1.0f);
-    dipole = glm::normalize(dipole);
+        playerEcef = glm::vec3(float(frame->sphere.ecefEye[0]), float(frame->sphere.ecefEye[1]), float(frame->sphere.ecefEye[2]));
+        if (glm::length(playerEcef) > 1.0f) playerEcef = glm::normalize(playerEcef);
+        else playerEcef = upE;
+        showPlayerPin = 1.0f;
+
+        const auto& au = frame->celestial.aurora;
+        dipole = glm::vec3(float(au.dipoleNorthEcef[0]), float(au.dipoleNorthEcef[1]), float(au.dipoleNorthEcef[2]));
+        if (glm::length(dipole) < 1e-4f) dipole = glm::vec3(0.0f, 0.0f, 1.0f);
+        dipole = glm::normalize(dipole);
+        ovalLatRad = float(au.ovalLatRad);
+        ovalWidthRad = float(au.ovalWidthRad);
+        auroraIntensity = float(au.intensity);
+        auroraOxygen = float(au.oxygenShare);
+        j2000X = glm::vec3(float(frame->celestial.j2000EcefX[0]), float(frame->celestial.j2000EcefX[1]), float(frame->celestial.j2000EcefX[2]));
+        j2000Y = glm::vec3(float(frame->celestial.j2000EcefY[0]), float(frame->celestial.j2000EcefY[1]), float(frame->celestial.j2000EcefY[2]));
+        j2000Z = glm::vec3(float(frame->celestial.j2000EcefZ[0]), float(frame->celestial.j2000EcefZ[1]), float(frame->celestial.j2000EcefZ[2]));
+    }
 
     GlobeUniforms gu{};
     gu.viewProj = buildGlobeViewProj(ro, right, up, fwd, aspect);
@@ -330,14 +357,14 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     gu.right = glm::vec4(right, kTanHalfFov);
     gu.up = glm::vec4(up, thermalGlow_);
     gu.forward = glm::vec4(fwd, planetRadius_);
-    gu.j2000X = glm::vec4(float(frame.celestial.j2000EcefX[0]), float(frame.celestial.j2000EcefX[1]), float(frame.celestial.j2000EcefX[2]), float(gpu.width()));
-    gu.j2000Y = glm::vec4(float(frame.celestial.j2000EcefY[0]), float(frame.celestial.j2000EcefY[1]), float(frame.celestial.j2000EcefY[2]), float(gpu.height()));
-    gu.j2000Z = glm::vec4(float(frame.celestial.j2000EcefZ[0]), float(frame.celestial.j2000EcefZ[1]), float(frame.celestial.j2000EcefZ[2]), view.showPlates ? 1.0f : 0.0f);
-    gu.auroraDipole = glm::vec4(dipole, float(au.ovalLatRad));
-    gu.auroraParams = glm::vec4(float(au.ovalWidthRad), float(au.intensity), float(au.oxygenShare), elapsedSec);
+    gu.j2000X = glm::vec4(j2000X, float(gpu.width()));
+    gu.j2000Y = glm::vec4(j2000Y, float(gpu.height()));
+    gu.j2000Z = glm::vec4(j2000Z, view.showPlates ? 1.0f : 0.0f);
+    gu.auroraDipole = glm::vec4(dipole, ovalLatRad);
+    gu.auroraParams = glm::vec4(ovalWidthRad, auroraIntensity, auroraOxygen, elapsedSec);
     gu.inspectParams = glm::vec4(float(std::clamp(view.lens, 0, 7)), view.showGrid ? 1.0f : 0.0f,
-                                 view.unlit ? 1.0f : 0.0f, hasWeather_ ? 1.0f : 0.0f);
-    gu.playerEcef = glm::vec4(playerEcef, 1.0f);
+                                 view.unlit ? 1.0f : 0.0f, (frame && hasWeather_) ? 1.0f : 0.0f);
+    gu.playerEcef = glm::vec4(playerEcef, showPlayerPin);
     gu.weatherParams.x = weatherTemperatureScale_;
 
     SDL_GPUColorTargetInfo colorTarget{};

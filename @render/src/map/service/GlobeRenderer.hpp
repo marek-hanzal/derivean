@@ -36,7 +36,7 @@ public:
     static constexpr float kTanHalfFov = 0.46630766f; // ~50 deg orbital FOV (shared by drag & geodesic scale bar)
 
     bool init(GpuContext& gpu);
-    void reset();
+    void reset(SDL_GPUDevice* device);
     void destroy(SDL_GPUDevice* device);
 
     // Builds and uploads the subdivided ~55 km relief-displaced icosahedral mesh directly from `SphereWorld`.
@@ -44,6 +44,7 @@ public:
 
     // Uploads a pre-built `GlobeMeshData` (baked off-thread during world load) with zero main-thread CPU cost.
     void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh);
+    [[nodiscard]] bool hasMesh() const noexcept { return indexCount_ > 0; }
 
     // Uploads live 2-half stacked GlobalWeatherMap atlas in-place into `copy` (reusing GPU texture & staging buffer).
     void syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& weather);
@@ -55,7 +56,7 @@ public:
     [[nodiscard]] static GlobeScreenPin project(const derivean::sim::Vec3& unitEcef, float aspect, const GlobeView& view);
 
     void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
-              SDL_GPUTexture* sharedMilkyWay, const derivean::Frame& frame,
+              SDL_GPUTexture* sharedMilkyWay, const derivean::Frame* frame,
               const GlobeView& view, float aspect, float elapsedSec);
 
 private:

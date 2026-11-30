@@ -37,7 +37,7 @@ void WorldRenderer::resetWorld() {
     stormFx_.reset();
     volcanicFlows_.reset();
     celestial_.reset();
-    globe_.reset();
+    globe_.reset(gpu_.device());
     waterFlow_.reset(gpu_.device());
     renderOrigin_ = {0.0, 0.0, 0.0};
     ocular_ = {};
@@ -67,6 +67,17 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
                                 const RenderOptions& opts, float dt,
                                 std::vector<SDL_GPUTransferBuffer*>& frameStaging) {
     SDL_GPUDevice* dev = gpu_.device();
+    if (opts.globeMode && (frame || globe_.hasMesh())) {
+        if (frame && frame->globalWeather) {
+            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+            globe_.syncWeather(dev, copy, *frame->globalWeather);
+            SDL_EndGPUCopyPass(copy);
+        }
+        stormFx_.reset();
+        globe_.draw(cmd, outTarget, gpu_, sky_.milkyWayTexture(), frame, opts.globeView, float(w) / float(h), opts.elapsedSec);
+        return;
+    }
+
     if (!frame) {
         SDL_GPUColorTargetInfo clearTarget{};
         clearTarget.texture = outTarget;
@@ -75,17 +86,6 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
         clearTarget.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPURenderPass* p = SDL_BeginGPURenderPass(cmd, &clearTarget, 1, nullptr);
         SDL_EndGPURenderPass(p);
-        return;
-    }
-
-    if (opts.globeMode) {
-        if (frame->globalWeather) {
-            SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-            globe_.syncWeather(dev, copy, *frame->globalWeather);
-            SDL_EndGPUCopyPass(copy);
-        }
-        stormFx_.reset();
-        globe_.draw(cmd, outTarget, gpu_, sky_.milkyWayTexture(), *frame, opts.globeView, float(w) / float(h), opts.elapsedSec);
         return;
     }
 

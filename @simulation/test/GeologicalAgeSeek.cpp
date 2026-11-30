@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1639 lines). The
+// Cohesive geological replay and material-budget suite (1681 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -18,6 +18,7 @@
 #include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereCheckpoint.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -1635,5 +1636,46 @@ void testGeologicalAgeSeek() {
         require(hot.ledger.escapedWater > beforeEscaped && hot.ledger.waterInventory == beforeWater &&
                 waterBudgetError(hot) < 1.0e-12 && relEnergyErr < 1.0e-9,
                 "post-main-sequence moist greenhouse drives conservative hydrogen escape");
+    }
+
+    // Versioned, compressed disk-checkpoint round-trip must preserve bit-identical deep-time history
+    // and EventLedger records across 0 -> wet -> serialize -> deserialize -> direct == 0 -> direct.
+    {
+        auto bytes = serializeSpherePlanet(wet);
+        const auto hdr = peekSphereCheckpoint(bytes);
+        require(hdr.has_value() && hdr->schemaVersion == SphereCheckpointSchemaVersion &&
+                hdr->seed == wet.seed && hdr->icoLevel == wet.grid->level && hdr->ageYears == wet.time,
+                "checkpoint header exposes exact version, seed, level, and committed age");
+        require(hdr->compressedBytes < hdr->rawPayloadBytes,
+                "checkpoint compression shrinks serialized planetary fields");
+
+        // Corruption & version rejection checks.
+        {
+            auto badMagic = bytes;
+            badMagic[0] ^= 0xFFu;
+            require(!peekSphereCheckpoint(badMagic).has_value() && !deserializeSpherePlanet(badMagic).has_value(),
+                    "corrupted checkpoint magic is rejected");
+            auto badVersion = bytes;
+            badVersion[4] ^= 0x01u;
+            require(!peekSphereCheckpoint(badVersion).has_value(),
+                    "unsupported checkpoint schema version is rejected");
+            auto badCrc = bytes;
+            badCrc.back() ^= 0x55u;
+            require(!deserializeSpherePlanet(badCrc).has_value(),
+                    "corrupted checkpoint payload fails CRC32 integrity check");
+        }
+
+        const auto restored = deserializeSpherePlanet(bytes);
+        require(restored.has_value(), "valid compressed checkpoint deserializes cleanly");
+        require(restored->eventLedger == wet.eventLedger, "EventLedger survives checkpoint round-trip bit-identically");
+        const SpherePlanet resumedFromDisk = seekSpherePlanet(*restored, direct.time + direct.pendingYears);
+        require(resumedFromDisk.time == direct.time && resumedFromDisk.seaLevel == direct.seaLevel &&
+                resumedFromDisk.surfaceKelvin == direct.surfaceKelvin &&
+                resumedFromDisk.felsic == direct.felsic && resumedFromDisk.basalt == direct.basalt &&
+                resumedFromDisk.elevation == direct.elevation &&
+                resumedFromDisk.tectonics.underthrust == direct.tectonics.underthrust &&
+                resumedFromDisk.eventLedger == direct.eventLedger,
+                "seeking from a deserialized checkpoint matches direct evolution bit-for-bit");
+        require(!direct.eventLedger.events.empty(), "deep-time evolution populates the global EventLedger");
     }
 }

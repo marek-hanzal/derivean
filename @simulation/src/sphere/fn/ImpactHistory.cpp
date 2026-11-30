@@ -138,6 +138,11 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
             .cosReach = exact::cos(std::min(std::numbers::pi, sc.ejectaRadiusM / PlanetRadius)),
             .energyJoules = sc.energyJoules,
         });
+        if (sc.finalDiameterM >= 20'000.0 || sc.energyJoules >= 1.0e20) {
+            planet.eventLedger.record(PlanetaryEventKind::LargeImpact, body.arrivalYears, body.direction,
+                                      sc.energyJoules, sc.impactorMassKg + sc.ejectaDustKg,
+                                      sc.finalDiameterM * 0.001);
+        }
     }
 
     // The inspection limit applies only after each arrival has had its

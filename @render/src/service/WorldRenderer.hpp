@@ -63,6 +63,7 @@ public:
     [[nodiscard]] SDL_GPUDevice* device() const noexcept { return gpu_.device(); }
     [[nodiscard]] SDL_GPUTextureFormat swapchainFormat() const noexcept { return gpu_.swapchainFormat(); }
     [[nodiscard]] RenderDiagnostics diagnostics() const noexcept { return diag_; }
+    [[nodiscard]] bool hasPlanetMesh() const noexcept { return globe_.hasMesh(); }
 
 private:
     void recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTarget, uint32_t w, uint32_t h,

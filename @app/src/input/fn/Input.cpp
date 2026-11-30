@@ -1,4 +1,4 @@
-// World and globe input. Both share SDL pointer ownership and the same control state (320 lines).
+// World and globe input. Both share SDL pointer ownership and the same control state (329 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -31,7 +31,8 @@ void stepTimeRate(double& rate, bool faster) {
 
 } // namespace
 
-void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window, bool overUi) {
+void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
+                      bool overUi, bool worldActive, bool canLandOnGlobe) {
     if (ev.type == SDL_EVENT_QUIT) {
         in.quitRequested = true;
         return;
@@ -43,16 +44,16 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window, b
         if (key == SDLK_ESCAPE) {
             in.digHolding = false;
             in.lastSpaceDownSec = -1e9;
-            if (in.globeOpen) {
+            if (worldActive && in.globeOpen) {
                 in.globeOpen = false;
                 SDL_SetWindowRelativeMouseMode(window, true);
             } else {
                 in.menuOpen = !in.menuOpen;
-                SDL_SetWindowRelativeMouseMode(window, !in.menuOpen);
+                SDL_SetWindowRelativeMouseMode(window, worldActive && !in.menuOpen && !in.globeOpen);
             }
             return;
         }
-        if (key == SDLK_M && !in.menuOpen) {
+        if (key == SDLK_M && !in.menuOpen && worldActive) {
             in.digHolding = false;
             in.lastSpaceDownSec = -1e9;
             in.globeOpen = !in.globeOpen;
@@ -80,12 +81,16 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window, b
                 case SDLK_R: in.globeView.showScale = !in.globeView.showScale; break;
                 case SDLK_G: in.globeView.showGrid = !in.globeView.showGrid; break;
                 case SDLK_F: in.globeView.unlit = !in.globeView.unlit; break;
-                case SDLK_C: in.globeCentreRequested = true; break;
-                case SDLK_V: in.globeVolcanoes = !in.globeVolcanoes; break;
+                case SDLK_C: if (worldActive) in.globeCentreRequested = true; break;
+                case SDLK_V: if (worldActive) in.globeVolcanoes = !in.globeVolcanoes; break;
+                case SDLK_SPACE:
+                    if (!worldActive) in.globeStopResumeRequested = true;
+                    break;
                 default: break;
             }
             return;
         }
+        if (!worldActive) return;
 
         switch (key) {
             case SDLK_SPACE: {
@@ -175,9 +180,13 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window, b
                 const float ny = ev.button.y / float(std::max(lh, 1));
                 const float aspect = float(std::max(lw, 1)) / float(std::max(lh, 1));
                 if (auto hit = derivean::render::GlobeRenderer::raycast(nx, ny, aspect, in.globeView)) {
-                    in.queuedTeleportSphere = *hit;
-                    in.globeOpen = false;
-                    SDL_SetWindowRelativeMouseMode(window, true);
+                    if (worldActive) {
+                        in.queuedTeleportSphere = *hit;
+                        in.globeOpen = false;
+                        SDL_SetWindowRelativeMouseMode(window, true);
+                    } else if (canLandOnGlobe) {
+                        in.queuedLandingSphere = *hit;
+                    }
                 }
             }
             in.globeDragging = false;
@@ -187,7 +196,7 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window, b
         return;
     }
 
-    if (overUi) return;
+    if (!worldActive || overUi) return;
 
     if (ev.type == SDL_EVENT_MOUSE_MOTION) {
         if (SDL_GetWindowRelativeMouseMode(window)) {

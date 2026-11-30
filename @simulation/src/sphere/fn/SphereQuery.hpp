@@ -102,6 +102,8 @@ void sampleSphereBlock(const SphereWorld& world, const TangentAnchor& anchor,
                        int countX, int countY, int countZ, Material* out);
 
 // Builds the full 3D planet globe mesh from the icosahedral triangulation (optionally parallelized across `workers`).
+// Set `subdivide = false` for fast live-evolution previews directly on the simulation mesh.
+GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers = nullptr, bool subdivide = true);
 GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers = nullptr);
 
 } // namespace derivean::sim

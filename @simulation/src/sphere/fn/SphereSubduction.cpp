@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (628 lines).
+// Transit and arc projection stay in that contact's owner (664 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -622,6 +622,42 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
     planet.carbon.mantleMol += detachedCarbon;
     planet.carbon.silicateCalciumMol += detachedCarbon;
     if (hasLid) planet.state.lithosphereM = remainingLid / surfaceArea;
+    if (planet.state.magmaOceanClosed && !allStaged.empty()) {
+        double bestMoment = 0.0;
+        int32_t bestCell = -1;
+        double bestMass = 0.0;
+        constexpr double RigidityPa = 4.0e10;
+        for (const auto& job : allStaged) {
+            if (!(job.depth > 0.0)) continue;
+            const double edgeLen = grid.edges[size_t(job.edgeIndex)].length;
+            const double lockWidth = std::clamp(columns[size_t(job.cell)].lidM, 15'000.0, 180'000.0);
+            const double slipM = std::min(35.0, 0.002 * job.depth);
+            const double moment = RigidityPa * edgeLen * lockWidth * slipM;
+            if (moment > bestMoment) {
+                bestMoment = moment;
+                bestCell = job.cell;
+                bestMass = edgeLen * lockWidth * slipM * BasaltDensity;
+            }
+        }
+        if (bestCell >= 0 && bestMoment > 0.0) {
+            // Hanks & Kanamori (1979) moment magnitude Mw = (2/3) log10(M0) - 6.07.
+            const double mw = (2.0 / 3.0) * exact::log10(bestMoment) - 6.07;
+            if (mw >= 8.3) {
+                double lastQuakeAge = -1e30;
+                for (auto it = planet.eventLedger.events.rbegin(); it != planet.eventLedger.events.rend(); ++it) {
+                    if (it->kind == PlanetaryEventKind::MegathrustQuake) {
+                        lastQuakeAge = it->ageYears;
+                        break;
+                    }
+                }
+                if (planet.time - lastQuakeAge >= 25.0 * Myr) {
+                    planet.eventLedger.record(PlanetaryEventKind::MegathrustQuake, planet.time,
+                                              grid.centre[size_t(bestCell)], 5.0e-5 * bestMoment,
+                                              bestMass, mw);
+                }
+            }
+        }
+    }
     return arcSupply;
 }
 

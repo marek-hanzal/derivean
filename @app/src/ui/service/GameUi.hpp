@@ -45,6 +45,9 @@ struct UiCallbacks {
     std::function<void()> onGlobeCentre;
     std::function<void(derivean::sim::Vec3)> onFocusGlobeTarget;
     std::function<void(derivean::sim::Vec3)> onTeleportGlobeTarget;
+    std::function<void()> onStopEvolution;
+    std::function<void()> onResumeEvolution;
+    std::function<void()> onLandAuto;
 };
 
 // Manages the embedded RmlUi HUD, loading overlay, F3 diagnostics, and Pause/World/Clock menu.
@@ -66,7 +69,8 @@ public:
                 const derivean::audio::AudioStats& audio,
                 uint64_t worldSeed, double worldAge, float fps, float frameMs,
                 uint32_t pxW, uint32_t pxH, float pixelScale,
-                const LoadProgress* loadProgress = nullptr);
+                const LoadProgress* loadProgress = nullptr,
+                bool hasPlanetMesh = false);
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);
 
 private:
@@ -91,6 +95,8 @@ private:
     void updateVolcanoInspector(const derivean::Frame& frame, const derivean::sim::SpherePlanet* planet,
                                 const InputState& input, float aspect, double widthDp, double heightDp);
     void selectVolcano(int step);
+    void updateEvolutionBar(const LoadProgress* loadProgress, uint64_t worldSeed);
+    void updatePlanetaryEvents(const derivean::sim::SpherePlanet* planet);
 
     struct PinPos { float x{-1e6f}; float y{-1e6f}; float halfW{-1.0f}; };
 
@@ -122,6 +128,8 @@ private:
     int lastLegendLens_{-1};
     std::array<derivean::sim::Vec3, 6> trackerTargets_{};
     std::array<bool, 6> trackerHasTarget_{};
+    std::array<derivean::sim::Vec3, 6> eventTargets_{};
+    std::array<bool, 6> eventHasTarget_{};
     std::vector<derivean::sim::VolcanicForecast> volcanoes_;
     std::optional<derivean::sim::Vec3> selectedVent_;
     std::optional<double> selectedEruptionStart_;

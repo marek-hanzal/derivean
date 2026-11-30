@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (917 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (918 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -610,7 +610,8 @@ void recoverPlayer(Game& game) {
 
 Game::Game(const PlanetOptions& options, const sim::SpherePlanet* checkpoint,
            const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel)
-    : nature(NatureOptions{options.seed, options.age, options.threads}, checkpoint, onProgress, cancel),
+    : nature(NatureOptions{options.seed, options.age, options.threads, 6, 42, options.checkpointPublished},
+             checkpoint, onProgress, cancel),
       calendar{options.age, 0} {
     if (cancel && cancel->load(std::memory_order_relaxed)) return;
     if (onProgress) onProgress({0.95f, "Finding landing site", options.age, options.age});
@@ -627,7 +628,7 @@ Game::Game(const PlanetOptions& options, const sim::SpherePlanet* checkpoint,
     // Share one playable floor across spawn, column voxel streaming, void recovery, and WorldInfo:
     // keep WorldFloor (-8192 m) on mature worlds and extend smoothly when young Hadean surfaces sit deeper (DREV-036).
     sim::Workers* fastPool = nature.crew ? &*nature.crew : nullptr;
-    SphereStart start = findSphereStart(nature.sphere, options.spawn, -1e9, fastPool);
+    SphereStart start = findSphereStart(nature.sphere, options.spawn, -1e9, fastPool, options.landingSphere);
     world.voidLevel = start.feet[1] < sim::WorldFloor + 256.0
         ? std::min(WorldFloorLevel, int(std::floor((start.feet[1] - 512.0) / ChunkMeters)))
         : WorldFloorLevel;

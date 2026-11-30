@@ -1,4 +1,4 @@
-/* Cohesive RmlUi HUD, loading overlay, compact Esc world menu, F3 diagnostics, Field Inspector (I) & 3D globe stylesheet (~667 lines). */
+/* Cohesive RmlUi HUD, loading overlay, compact Esc world menu, F3 diagnostics, Field Inspector (I) & 3D globe stylesheet (767 lines). */
 body {
     font-family: Inter;
     font-size: 13dp;
@@ -698,3 +698,70 @@ button.wx-go:hover {
 .pin-cyclone   { border-color: rgba(112, 164, 255, 225); background-color: rgba(12, 22, 46, 212); color: #dceaff; }
 .pin-rain      { border-color: rgba(54, 218, 198, 220);  background-color: rgba(10, 32, 34, 206); color: #d4fff9; }
 .pin-snow      { border-color: rgba(168, 220, 255, 225); background-color: rgba(14, 28, 42, 210); color: #e8f6ff; }
+
+/* Live Geological Evolution & Landing Bar (bottom center on 3D Globe) */
+#globe-evo-bar {
+    position: absolute;
+    bottom: 16dp;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.evo-card {
+    box-sizing: border-box;
+    width: 560dp;
+    max-width: 44%;
+    background-color: rgba(10, 15, 24, 224);
+    border: 1dp rgba(140, 195, 255, 65);
+    border-radius: 11dp;
+    padding: 10dp 14dp;
+    display: flex;
+    flex-direction: column;
+    gap: 7dp;
+    pointer-events: auto;
+}
+
+.evo-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10dp;
+}
+
+.evo-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8dp;
+}
+
+.evo-telemetry {
+    font-size: 11dp;
+    color: #c6ddf5;
+}
+
+.evo-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10dp;
+}
+
+.evo-btn-group {
+    display: flex;
+    align-items: center;
+    gap: 6dp;
+}
+
+button.primary.chip {
+    background-color: rgba(46, 118, 214, 232);
+    border-color: rgba(155, 212, 255, 215);
+    color: #ffffff;
+    font-weight: 600;
+}
+
+button.primary.chip:hover {
+    background-color: rgba(64, 138, 238, 248);
+}

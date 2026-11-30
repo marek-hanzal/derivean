@@ -36,6 +36,8 @@ struct PlanetOptions {
     uint64_t seed{42};
     double age{4.6e9};                              // yr
     std::optional<std::array<double, 2>> spawn;     // x and z in m; a shore near the origin when absent
+    std::optional<sim::Vec3> landingSphere;         // explicit unit ECEF landing coordinate chosen on the orbital globe
+    bool checkpointPublished{false};                // true when `checkpoint` already has finalized surface state at `age`
     unsigned threads{};                             // 0 sizes the pools from the machine
     int cubeReach{192};                             // cubes from the eye to the side of a level's box: a cube there is 1/reach rad wide
 };

@@ -3,6 +3,7 @@
 #include "astronomy/fn/Tide.hpp"
 #include "geometry/type/Vec3.hpp"
 #include "planet/type/Planet.hpp"
+#include "sphere/type/EventLedger.hpp"
 #include "sphere/type/IcoGrid.hpp"
 #include "sphere/type/Impacts.hpp"
 #include "sphere/type/SphereMantle.hpp"
@@ -192,6 +193,7 @@ struct SpherePlanet {
     std::shared_ptr<const std::vector<PrimordialImpactor>> impactors;
     std::vector<ImpactCrater> craters;
     std::vector<VolcanicFeed> volcanicFeed; // per-cell rates, empty when no fresh surface magma was supplied
+    EventLedger eventLedger;                // authoritative record of major planetary shocks
 
     double peakLidSpeedMPerYear{};  // peak committed velocity on conductive solid lid cells
 };

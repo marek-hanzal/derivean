@@ -1,4 +1,4 @@
-// Planet construction and geological clock (385 lines). Startup and live
+// Planet construction and geological clock (389 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -232,7 +232,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
     const auto report = [&] {
         if (!onProgress) return;
         onProgress({startYears, planet.time, targetYears, planet.surfaceKelvin,
-                    planet.state.magmaOceanClosed, planet.surfaceWater > 0.0});
+                    planet.state.magmaOceanClosed, planet.surfaceWater > 0.0, &planet});
     };
     report();
     while (true) {
@@ -273,6 +273,10 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
 }
 
 } // namespace
+
+void publishSpherePlanetSurface(SpherePlanet& planet, Workers* workers) {
+    publishSurface(planet, workers);
+}
 
 bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
     const double target = planet.time + planet.pendingYears + dtYears;

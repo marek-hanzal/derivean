@@ -1,0 +1,470 @@
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (470 lines).
+// Persists all authoritative physical fields explicitly field-by-field and reconstructs
+// immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
+#include "sphere/fn/SphereCheckpoint.hpp"
+
+#include "core/fn/ByteCodec.hpp"
+#include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/Impacts.hpp"
+#include "sphere/fn/SphereDetailGrid.hpp"
+#include "sphere/fn/SphereMantle.hpp"
+#include "sphere/type/SphereLandform.hpp"
+
+#include <array>
+#include <cstring>
+#include <limits>
+#include <type_traits>
+
+namespace derivean::sim {
+namespace {
+
+constexpr std::array<uint8_t, 4> kMagic{'D', 'R', 'V', 'C'};
+constexpr size_t kHeaderSize = 4 + 4 + 8 + 4 + 8 + 8 + 8 + 4; // 48 bytes
+constexpr uint64_t kMaxRawPayloadBytes = 512ULL * 1024ULL * 1024ULL;
+
+struct BinWriter {
+    std::vector<uint8_t> buf;
+
+    template<class T>
+    void pod(const T& v) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        const auto* p = reinterpret_cast<const uint8_t*>(&v);
+        buf.insert(buf.end(), p, p + sizeof(T));
+    }
+
+    void flag(bool b) { pod(uint8_t(b ? 1 : 0)); }
+
+    template<class T>
+    void vecPod(const std::vector<T>& v) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        pod(uint64_t(v.size()));
+        if (!v.empty()) {
+            const auto* p = reinterpret_cast<const uint8_t*>(v.data());
+            buf.insert(buf.end(), p, p + v.size() * sizeof(T));
+        }
+    }
+};
+
+struct BinReader {
+    std::span<const uint8_t> data;
+    size_t pos{};
+    bool ok{true};
+
+    template<class T>
+    void pod(T& v) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        if (!ok || sizeof(T) > data.size() - pos) {
+            ok = false;
+            return;
+        }
+        std::memcpy(&v, data.data() + pos, sizeof(T));
+        pos += sizeof(T);
+    }
+
+    void flag(bool& b) {
+        uint8_t u = 0;
+        pod(u);
+        b = u != 0;
+    }
+
+    template<class T>
+    void vecPod(std::vector<T>& v, size_t maxCount = 16'000'000) {
+        static_assert(std::is_trivially_copyable_v<T>);
+        uint64_t count = 0;
+        pod(count);
+        if (!ok || count > maxCount || count > (data.size() - pos) / sizeof(T)) {
+            ok = false;
+            return;
+        }
+        v.resize(size_t(count));
+        if (count > 0) {
+            std::memcpy(v.data(), data.data() + pos, size_t(count) * sizeof(T));
+            pos += size_t(count) * sizeof(T);
+        }
+    }
+};
+
+void writeState(BinWriter& w, const PlanetaryState& s) {
+    w.pod(s.co2Bar); w.pod(s.oxygenBar); w.pod(s.mantlePotentialKelvin); w.pod(s.equilibratingMeltKgM2);
+    w.flag(s.magmaOceanClosed);
+    w.pod(s.heatPipeFlux); w.pod(s.magmaExtractionFlux); w.pod(s.volcanicExtrusionKgM2s);
+    w.pod(s.ridgeMagmaKm3Yr); w.pod(s.arcMagmaKm3Yr); w.pod(s.plumeMagmaKm3Yr);
+    w.pod(s.mantleHeatFlux); w.pod(s.surfaceThermalResponse); w.pod(s.surfacePressurePa);
+    w.pod(s.boilingKelvin); w.pod(s.lithosphereM); w.pod(s.felsicMaturity);
+    w.pod(s.marineBio); w.pod(s.landFlora); w.pod(s.pelagicChalk);
+}
+
+void readState(BinReader& r, PlanetaryState& s) {
+    r.pod(s.co2Bar); r.pod(s.oxygenBar); r.pod(s.mantlePotentialKelvin); r.pod(s.equilibratingMeltKgM2);
+    r.flag(s.magmaOceanClosed);
+    r.pod(s.heatPipeFlux); r.pod(s.magmaExtractionFlux); r.pod(s.volcanicExtrusionKgM2s);
+    r.pod(s.ridgeMagmaKm3Yr); r.pod(s.arcMagmaKm3Yr); r.pod(s.plumeMagmaKm3Yr);
+    r.pod(s.mantleHeatFlux); r.pod(s.surfaceThermalResponse); r.pod(s.surfacePressurePa);
+    r.pod(s.boilingKelvin); r.pod(s.lithosphereM); r.pod(s.felsicMaturity);
+    r.pod(s.marineBio); r.pod(s.landFlora); r.pod(s.pelagicChalk);
+}
+
+void writeCrater(BinWriter& w, const ImpactCrater& c) {
+    w.pod(c.id); w.pod(c.unitDir); w.pod(c.impactDirTangent); w.pod(c.kind);
+    w.pod(c.formedAtYears); w.pod(c.impactAngleDeg); w.pod(c.ellipticity);
+    w.pod(c.radiusM); w.pod(c.depthM); w.pod(c.rimHeightM); w.pod(c.centralPeakM);
+    w.pod(c.peakRingM); w.pod(c.ejectaRadiusM); w.pod(c.meltThicknessM);
+    w.pod(c.survivingMassKg); w.pod(c.cosReach); w.pod(c.energyJoules); w.pod(c.freshness);
+    w.flag(c.excavationAttempted); w.flag(c.excavatedOnGrid);
+}
+
+void readCrater(BinReader& r, ImpactCrater& c) {
+    r.pod(c.id); r.pod(c.unitDir); r.pod(c.impactDirTangent); r.pod(c.kind);
+    r.pod(c.formedAtYears); r.pod(c.impactAngleDeg); r.pod(c.ellipticity);
+    r.pod(c.radiusM); r.pod(c.depthM); r.pod(c.rimHeightM); r.pod(c.centralPeakM);
+    r.pod(c.peakRingM); r.pod(c.ejectaRadiusM); r.pod(c.meltThicknessM);
+    r.pod(c.survivingMassKg); r.pod(c.cosReach); r.pod(c.energyJoules); r.pod(c.freshness);
+    r.flag(c.excavationAttempted); r.flag(c.excavatedOnGrid);
+}
+
+void writeVent(BinWriter& w, const VolcanicVent& v) {
+    const auto& s = v.site;
+    w.pod(s.unitDir); w.pod(s.cell); w.pod(s.kind); w.flag(s.submarine);
+    w.pod(s.activity); w.flag(s.thrust); w.pod(s.ventElevationM); w.flag(s.silicic);
+    w.pod(s.chamberM3); w.pod(s.magmaSupplyM3S); w.pod(s.chamberBirthSeconds); w.pod(s.silicaMassFraction);
+}
+
+void readVent(BinReader& r, VolcanicVent& v) {
+    auto& s = v.site;
+    r.pod(s.unitDir); r.pod(s.cell); r.pod(s.kind); r.flag(s.submarine);
+    r.pod(s.activity); r.flag(s.thrust); r.pod(s.ventElevationM); r.flag(s.silicic);
+    r.pod(s.chamberM3); r.pod(s.magmaSupplyM3S); r.pod(s.chamberBirthSeconds); r.pod(s.silicaMassFraction);
+}
+
+void writeEvent(BinWriter& w, const PlanetaryEvent& e) {
+    w.pod(e.id); w.pod(e.kind); w.pod(e.ageYears); w.pod(e.unitDir);
+    w.pod(e.energyJoules); w.pod(e.emittedMassKg); w.pod(e.magnitude);
+}
+
+void readEvent(BinReader& r, PlanetaryEvent& e) {
+    r.pod(e.id); r.pod(e.kind); r.pod(e.ageYears); r.pod(e.unitDir);
+    r.pod(e.energyJoules); r.pod(e.emittedMassKg); r.pod(e.magnitude);
+}
+
+} // namespace
+
+std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
+    BinWriter w;
+    w.buf.reserve(4 * 1024 * 1024);
+
+    const int32_t icoLevel = p.grid ? p.grid->level : 0;
+    w.pod(p.seed);
+    w.pod(icoLevel);
+    w.pod(p.time);
+    w.pod(p.pendingYears);
+    w.pod(p.nextStepYears);
+    w.pod(p.seaLevel);
+    w.pod(p.marineSourceCell);
+    w.pod(p.surfaceWater);
+    w.pod(p.weatherDatumM);
+    w.pod(p.freshwaterVolume);
+    w.pod(p.surfaceKelvin);
+    w.pod(p.primitiveSilicaMassFraction);
+    w.pod(p.salinity);
+    w.pod(p.peakLidSpeedMPerYear);
+
+    w.pod(p.ledger);
+    w.pod(p.carbon);
+    writeState(w, p.state);
+    w.pod(p.tideMoments);
+
+    // Mantle dynamic fields (basis is deterministic from seed)
+    w.vecPod(p.mantle.temp);
+    w.vecPod(p.mantle.velEast);
+    w.vecPod(p.mantle.velNorth);
+    w.vecPod(p.mantle.divergence);
+    w.pod(p.mantle.rmsSpeed);
+    w.pod(p.mantle.peakSpeed);
+    w.pod(p.mantle.omega);
+    w.pod(p.mantle.dayHours);
+    w.pod(p.mantle.radiogenicHeat);
+
+    // Tectonics
+    w.flag(p.tectonics.nucleated);
+    w.vecPod(p.tectonics.damage);
+    w.vecPod(p.tectonics.slabBasalt);
+    w.vecPod(p.tectonics.slabPullMass);
+    w.vecPod(p.tectonics.slabWater);
+    w.vecPod(p.tectonics.arcSupply);
+    w.pod(uint64_t(p.tectonics.underthrust.size()));
+    for (const auto& c : p.tectonics.underthrust) {
+        w.pod(c.donor);
+        w.pod(c.edge);
+        w.pod(c.path.signedAttachedKg);
+        w.pod(uint64_t(c.path.pending.size()));
+        for (const auto& parcel : c.path.pending) w.pod(parcel);
+    }
+
+    // Volcanic vents, craters, volcanic feed, event ledger
+    w.pod(uint64_t(p.volcanicVents.size()));
+    for (const auto& v : p.volcanicVents) writeVent(w, v);
+    w.pod(uint64_t(p.craters.size()));
+    for (const auto& c : p.craters) writeCrater(w, c);
+    w.vecPod(p.volcanicFeed);
+    w.pod(p.eventLedger.nextId);
+    w.pod(uint64_t(p.eventLedger.events.size()));
+    for (const auto& e : p.eventLedger.events) writeEvent(w, e);
+
+    // Landform (optional fine mesh)
+    w.flag(p.landform != nullptr);
+    if (p.landform) {
+        w.pod(p.landform->years);
+        w.vecPod(p.landform->relief);
+        w.vecPod(p.landform->active);
+    }
+    w.vecPod(p.landformExchange);
+
+    // Per-cell reservoirs and derived fields
+    w.vecPod(p.felsic);
+    w.vecPod(p.primordialMafic);
+    w.vecPod(p.basalt);
+    w.vecPod(p.sediment);
+    w.vecPod(p.basaltSediment);
+    w.vecPod(p.magmaticCrust);
+    w.vecPod(p.alteredCrust);
+    w.vecPod(p.solidLid);
+    w.vecPod(p.crustAge);
+    w.vecPod(p.meltTime);
+    w.vecPod(p.magmaShare);
+    w.vecPod(p.viscosity);
+    w.vecPod(p.velocity);
+    w.vecPod(p.divergence);
+    w.vecPod(p.shearRate);
+    w.vecPod(p.strainRate);
+    w.vecPod(p.mantleTemp);
+    w.vecPod(p.basement);
+    w.vecPod(p.marineCellM3);
+    w.vecPod(p.freshwaterCellM3);
+    w.vecPod(p.elevation);
+    w.vecPod(p.oceanWet);
+    w.vecPod(p.oceanMask);
+    w.vecPod(p.marinePoolLevel);
+    w.vecPod(p.curvature);
+    w.vecPod(p.macroGrad);
+    w.vecPod(p.crust);
+    w.vecPod(p.temperature);
+    w.vecPod(p.precipitation);
+    w.vecPod(p.geotherm);
+    w.vecPod(p.digFloor);
+    w.vecPod(p.riverDischarge);
+    w.vecPod(p.freshwaterLevel);
+    w.vecPod(p.riverLevel);
+    w.vecPod(p.oceanCurrent);
+    w.vecPod(p.seaSurfaceTemp);
+    w.vecPod(p.oceanSalinity);
+    w.vecPod(p.oceanUpwelling);
+    w.vecPod(p.seaIce);
+
+    const uint32_t crc = crc32Bytes(w.buf);
+    const std::vector<uint8_t> compressed = compressBlock(w.buf);
+
+    BinWriter file;
+    file.buf.reserve(kHeaderSize + compressed.size());
+    file.pod(kMagic);
+    file.pod(SphereCheckpointSchemaVersion);
+    file.pod(p.seed);
+    file.pod(icoLevel);
+    file.pod(p.time);
+    file.pod(uint64_t(w.buf.size()));
+    file.pod(uint64_t(compressed.size()));
+    file.pod(crc);
+    file.buf.insert(file.buf.end(), compressed.begin(), compressed.end());
+    return file.buf;
+}
+
+std::optional<SphereCheckpointHeader> peekSphereCheckpoint(std::span<const uint8_t> bytes) {
+    if (bytes.size() < kHeaderSize) return std::nullopt;
+    BinReader r{bytes};
+    std::array<uint8_t, 4> magic{};
+    SphereCheckpointHeader h{};
+    r.pod(magic);
+    r.pod(h.schemaVersion);
+    r.pod(h.seed);
+    r.pod(h.icoLevel);
+    r.pod(h.ageYears);
+    r.pod(h.rawPayloadBytes);
+    r.pod(h.compressedBytes);
+    r.pod(h.payloadCrc32);
+    if (!r.ok || magic != kMagic) return std::nullopt;
+    if (h.schemaVersion != SphereCheckpointSchemaVersion) return std::nullopt;
+    if (h.icoLevel < 0 || h.icoLevel > 8) return std::nullopt;
+    if (h.rawPayloadBytes == 0 || h.rawPayloadBytes > kMaxRawPayloadBytes) return std::nullopt;
+    if (h.compressedBytes == 0) return std::nullopt;
+    return h;
+}
+
+std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> bytes, Workers* /*workers*/) {
+    const auto header = peekSphereCheckpoint(bytes);
+    if (!header) return std::nullopt;
+    if (bytes.size() != kHeaderSize + header->compressedBytes) return std::nullopt;
+
+    const auto raw = decompressBlock(bytes.subspan(kHeaderSize, size_t(header->compressedBytes)),
+                                     size_t(header->rawPayloadBytes));
+    if (!raw) return std::nullopt;
+    if (crc32Bytes(*raw) != header->payloadCrc32) return std::nullopt;
+
+    BinReader r{*raw};
+    SpherePlanet p;
+    int32_t icoLevel = 0;
+    r.pod(p.seed);
+    r.pod(icoLevel);
+    if (!r.ok || p.seed != header->seed || icoLevel != header->icoLevel) return std::nullopt;
+    r.pod(p.time);
+    r.pod(p.pendingYears);
+    r.pod(p.nextStepYears);
+    r.pod(p.seaLevel);
+    r.pod(p.marineSourceCell);
+    r.pod(p.surfaceWater);
+    r.pod(p.weatherDatumM);
+    r.pod(p.freshwaterVolume);
+    r.pod(p.surfaceKelvin);
+    r.pod(p.primitiveSilicaMassFraction);
+    r.pod(p.salinity);
+    r.pod(p.peakLidSpeedMPerYear);
+
+    r.pod(p.ledger);
+    r.pod(p.carbon);
+    readState(r, p.state);
+    r.pod(p.tideMoments);
+
+    // Reconstruct deterministic immutable geometry and mantle basis
+    p.grid = std::make_shared<const IcoGrid>(makeIcoGrid(icoLevel));
+    p.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(p.seed));
+    p.mantle = makeSphereMantle(p.seed);
+    {
+        const IcoGrid& grid = *p.grid;
+        const SpectralBasis& mb = p.mantle.basis;
+        auto samples = std::make_shared<std::vector<MantleInterpolation>>();
+        samples->reserve(size_t(grid.cells));
+        for (Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
+        p.mantleCellSamples = std::move(samples);
+
+        p.mantleSurfaceSamples.reserve(size_t(mb.nLat) * size_t(mb.nLon));
+        int32_t hint = -1;
+        for (int j = 0; j < mb.nLat; ++j) {
+            const double cosLat = mb.cosLat[size_t(j)];
+            for (int i = 0; i < mb.nLon; ++i) {
+                const Vec3 u{cosLat * mb.cosLon[size_t(i)], cosLat * mb.sinLon[size_t(i)], mb.mu[size_t(j)]};
+                const TriangleSample sample = locateTriangle(grid, u, hint);
+                p.mantleSurfaceSamples.push_back(sample);
+                hint = sample.v[0];
+            }
+        }
+    }
+
+    r.vecPod(p.mantle.temp);
+    r.vecPod(p.mantle.velEast);
+    r.vecPod(p.mantle.velNorth);
+    r.vecPod(p.mantle.divergence);
+    r.pod(p.mantle.rmsSpeed);
+    r.pod(p.mantle.peakSpeed);
+    r.pod(p.mantle.omega);
+    r.pod(p.mantle.dayHours);
+    r.pod(p.mantle.radiogenicHeat);
+
+    r.flag(p.tectonics.nucleated);
+    r.vecPod(p.tectonics.damage);
+    r.vecPod(p.tectonics.slabBasalt);
+    r.vecPod(p.tectonics.slabPullMass);
+    r.vecPod(p.tectonics.slabWater);
+    r.vecPod(p.tectonics.arcSupply);
+    uint64_t underthrustCount = 0;
+    r.pod(underthrustCount);
+    if (!r.ok || underthrustCount > 2'000'000) return std::nullopt;
+    p.tectonics.underthrust.resize(size_t(underthrustCount));
+    for (auto& c : p.tectonics.underthrust) {
+        r.pod(c.donor);
+        r.pod(c.edge);
+        r.pod(c.path.signedAttachedKg);
+        uint64_t parcelCount = 0;
+        r.pod(parcelCount);
+        if (!r.ok || parcelCount > 4096) return std::nullopt;
+        c.path.pending.items.resize(size_t(parcelCount));
+        c.path.pending.head = 0;
+        for (auto& parcel : c.path.pending.items) r.pod(parcel);
+    }
+
+    uint64_t ventCount = 0;
+    r.pod(ventCount);
+    if (!r.ok || ventCount > 65536) return std::nullopt;
+    p.volcanicVents.resize(size_t(ventCount));
+    for (auto& v : p.volcanicVents) readVent(r, v);
+
+    uint64_t craterCount = 0;
+    r.pod(craterCount);
+    if (!r.ok || craterCount > 65536) return std::nullopt;
+    p.craters.resize(size_t(craterCount));
+    for (auto& c : p.craters) readCrater(r, c);
+
+    r.vecPod(p.volcanicFeed);
+    r.pod(p.eventLedger.nextId);
+    uint64_t eventCount = 0;
+    r.pod(eventCount);
+    if (!r.ok || eventCount > 65536) return std::nullopt;
+    p.eventLedger.events.resize(size_t(eventCount));
+    for (auto& e : p.eventLedger.events) readEvent(r, e);
+
+    bool hasLandform = false;
+    r.flag(hasLandform);
+    if (hasLandform) {
+        auto lf = std::make_shared<SphereLandform>();
+        lf->grid = makeSphereDetailGrid(p.grid);
+        r.pod(lf->years);
+        r.vecPod(lf->relief);
+        r.vecPod(lf->active);
+        p.landform = std::move(lf);
+    }
+    r.vecPod(p.landformExchange);
+
+    r.vecPod(p.felsic);
+    r.vecPod(p.primordialMafic);
+    r.vecPod(p.basalt);
+    r.vecPod(p.sediment);
+    r.vecPod(p.basaltSediment);
+    r.vecPod(p.magmaticCrust);
+    r.vecPod(p.alteredCrust);
+    r.vecPod(p.solidLid);
+    r.vecPod(p.crustAge);
+    r.vecPod(p.meltTime);
+    r.vecPod(p.magmaShare);
+    r.vecPod(p.viscosity);
+    r.vecPod(p.velocity);
+    r.vecPod(p.divergence);
+    r.vecPod(p.shearRate);
+    r.vecPod(p.strainRate);
+    r.vecPod(p.mantleTemp);
+    r.vecPod(p.basement);
+    r.vecPod(p.marineCellM3);
+    r.vecPod(p.freshwaterCellM3);
+    r.vecPod(p.elevation);
+    r.vecPod(p.oceanWet);
+    r.vecPod(p.oceanMask);
+    r.vecPod(p.marinePoolLevel);
+    r.vecPod(p.curvature);
+    r.vecPod(p.macroGrad);
+    r.vecPod(p.crust);
+    r.vecPod(p.temperature);
+    r.vecPod(p.precipitation);
+    r.vecPod(p.geotherm);
+    r.vecPod(p.digFloor);
+    r.vecPod(p.riverDischarge);
+    r.vecPod(p.freshwaterLevel);
+    r.vecPod(p.riverLevel);
+    r.vecPod(p.oceanCurrent);
+    r.vecPod(p.seaSurfaceTemp);
+    r.vecPod(p.oceanSalinity);
+    r.vecPod(p.oceanUpwelling);
+    r.vecPod(p.seaIce);
+
+    if (!r.ok || r.pos != raw->size()) return std::nullopt;
+    const size_t n = size_t(p.grid->cells);
+    if (p.felsic.size() != n || p.basalt.size() != n || p.elevation.size() != n) return std::nullopt;
+    return p;
+}
+
+} // namespace derivean::sim

@@ -9,10 +9,12 @@
 #include "resource/fn/AppResources.hpp"
 #include "resource/fn/AudioResources.hpp"
 #include "resource/fn/Resources.hpp"
+#include "runtime/service/CheckpointStore.hpp"
 #include "scene/fn/FrameToAcoustics.hpp"
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
+#include "sphere/fn/SpherePlanet.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "ui/fn/WorldInputParse.hpp"
@@ -22,6 +24,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string_view>
 
 namespace {
@@ -779,6 +783,88 @@ void testDoubleSpaceFlight() {
     expect(in.globeView.unlit && !in.queuedFlyToggle, "F key toggles Globe Unlit without toggling flight");
 }
 
+void testCheckpointStoreAndGlobeLanding() {
+    namespace fs = std::filesystem;
+    const fs::path testDir = fs::path(".out") / "test-checkpoints-native";
+    std::error_code ec;
+    fs::remove_all(testDir, ec);
+
+    {
+        derivean::app::CheckpointStore store(testDir, 4);
+        const auto p10 = derivean::sim::evolveSpherePlanet(777, 10.0e6, 2);
+        const auto p30 = derivean::sim::seekSpherePlanet(p10, 30.0e6);
+        expect(store.save(p10), "CheckpointStore saves 10 Myr checkpoint");
+        expect(store.save(p30), "CheckpointStore saves 30 Myr checkpoint");
+
+        const auto near20 = store.loadNearest(777, 2, 20.0e6);
+        expect(near20 != nullptr && near20->time == p10.time && near20->elevation == p10.elevation,
+               "CheckpointStore loadNearest(20 Myr) returns exact 10 Myr checkpoint");
+
+        const auto near50 = store.loadNearest(777, 2, 50.0e6);
+        expect(near50 != nullptr && near50->time == p30.time && near50->elevation == p30.elevation,
+               "CheckpointStore loadNearest(50 Myr) returns exact 30 Myr checkpoint");
+
+        // Corrupt the 30 Myr checkpoint file and verify graceful CRC32 fallback to 10 Myr.
+        fs::path newestFile;
+        uintmax_t newestAge = 0;
+        for (const auto& entry : fs::directory_iterator(testDir, ec)) {
+            if (entry.path().extension() != ".drvc") continue;
+            const std::string stem = entry.path().stem().string();
+            const size_t yPos = stem.rfind("_y");
+            if (yPos != std::string::npos) {
+                const uintmax_t age = std::strtoull(stem.c_str() + yPos + 2, nullptr, 10);
+                if (age > newestAge) {
+                    newestAge = age;
+                    newestFile = entry.path();
+                }
+            }
+        }
+        expect(!newestFile.empty(), "Found newest checkpoint file on disk");
+        {
+            std::fstream f(newestFile, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(-1, std::ios::end);
+            char b = 0;
+            f.read(&b, 1);
+            f.seekp(-1, std::ios::end);
+            b ^= 0x5A;
+            f.write(&b, 1);
+        }
+        const auto fallback = store.loadNearest(777, 2, 50.0e6);
+        expect(fallback != nullptr && fallback->time == p10.time,
+               "Corrupt newest checkpoint skipped cleanly with fallback to prior valid checkpoint");
+    }
+    fs::remove_all(testDir, ec);
+
+    // Verify Stop vs Land separation on the interactive orbital globe.
+    derivean::app::InputState in{};
+    in.globeOpen = true;
+    auto sendClickCenter = [&](bool worldActive, bool canLandOnGlobe) {
+        SDL_Event down{};
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+        down.button.button = SDL_BUTTON_LEFT;
+        down.button.x = 720.0f;
+        down.button.y = 450.0f;
+        derivean::app::handleInputEvent(in, down, nullptr, false, worldActive, canLandOnGlobe);
+        SDL_Event up = down;
+        up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+        derivean::app::handleInputEvent(in, up, nullptr, false, worldActive, canLandOnGlobe);
+    };
+
+    // While Evolving (canLandOnGlobe = false), clicking globe must NOT land; Space requests Stop.
+    sendClickCenter(false, false);
+    expect(!in.queuedLandingSphere.has_value(), "Clicking globe while Evolving does NOT land");
+    SDL_Event sp{};
+    sp.type = SDL_EVENT_KEY_DOWN;
+    sp.key.key = SDLK_SPACE;
+    derivean::app::handleInputEvent(in, sp, nullptr, false, false, false);
+    expect(in.globeStopResumeRequested, "Space on live globe requests Stop/Continue");
+    in.globeStopResumeRequested = false;
+
+    // While PausedOnGlobe (canLandOnGlobe = true), clicking globe picks landing coordinate.
+    sendClickCenter(false, true);
+    expect(in.queuedLandingSphere.has_value(), "Clicking globe while PausedOnGlobe queues landing coordinate");
+}
+
 } // namespace
 
 int main() {
@@ -795,10 +881,11 @@ int main() {
     testInspectorAndEpochs();
     testGlobePointerOwnership();
     testDoubleSpaceFlight();
+    testCheckpointStoreAndGlobeLanding();
     testTsunamiWaterline();
     testLavaLight();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (14 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (16 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

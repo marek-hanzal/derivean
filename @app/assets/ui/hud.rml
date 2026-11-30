@@ -81,7 +81,7 @@
     <div id="globe-volcano-pin" class="hidden">▲</div>
 
     <div id="globe-controls" class="globe-sidebar hidden">
-        <div class="globe-card">
+        <div id="globe-geology-card" class="globe-card">
             <div class="globe-head">
                 <span class="section-label" style="margin-top: 0;">GEOLOGICAL AGE</span>
                 <span id="globe-geological-age" class="badge">0 Myr</span>
@@ -209,6 +209,21 @@
             </div>
         </div>
 
+        <div id="globe-events-card" class="globe-card hidden">
+            <div class="globe-head">
+                <span class="section-label" style="margin-top: 0;">PLANETARY EVENTS</span>
+                <span id="globe-events-count" class="badge">0</span>
+            </div>
+            <div id="globe-evt-list" class="wx-list">
+                <div id="globe-evt-row-0" class="wx-row hidden"><button id="globe-evt-focus-0" class="wx-focus"><span id="globe-evt-badge-0" class="wx-badge">IMP</span><span id="globe-evt-text-0" class="wx-text mono"></span></button></div>
+                <div id="globe-evt-row-1" class="wx-row hidden"><button id="globe-evt-focus-1" class="wx-focus"><span id="globe-evt-badge-1" class="wx-badge">SUP</span><span id="globe-evt-text-1" class="wx-text mono"></span></button></div>
+                <div id="globe-evt-row-2" class="wx-row hidden"><button id="globe-evt-focus-2" class="wx-focus"><span id="globe-evt-badge-2" class="wx-badge">LIP</span><span id="globe-evt-text-2" class="wx-text mono"></span></button></div>
+                <div id="globe-evt-row-3" class="wx-row hidden"><button id="globe-evt-focus-3" class="wx-focus"><span id="globe-evt-badge-3" class="wx-badge">EQ</span><span id="globe-evt-text-3" class="wx-text mono"></span></button></div>
+                <div id="globe-evt-row-4" class="wx-row hidden"><button id="globe-evt-focus-4" class="wx-focus"><span id="globe-evt-badge-4" class="wx-badge">IMP</span><span id="globe-evt-text-4" class="wx-text mono"></span></button></div>
+                <div id="globe-evt-row-5" class="wx-row hidden"><button id="globe-evt-focus-5" class="wx-focus"><span id="globe-evt-badge-5" class="wx-badge">EQ</span><span id="globe-evt-text-5" class="wx-text mono"></span></button></div>
+            </div>
+        </div>
+
         <div id="globe-weather-card" class="globe-card">
             <div class="globe-head">
                 <span class="section-label" style="margin-top: 0;">WEATHER OVERVIEW</span>
@@ -243,6 +258,30 @@
                 <div id="globe-wx-row-5" class="wx-row hidden">
                     <button id="globe-wx-focus-5" class="wx-focus"><span id="globe-wx-badge-5" class="wx-badge">RAIN</span><span id="globe-wx-text-5" class="wx-text mono"></span></button>
                     <button id="globe-wx-go-5" class="wx-go">Go</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="globe-evo-bar" class="hidden">
+        <div class="evo-card">
+            <div class="evo-head">
+                <div class="evo-title-wrap">
+                    <span id="evo-stage" class="badge">Evolving</span>
+                    <span id="evo-age" class="value mono">0 Myr / 4.6 Gyr</span>
+                </div>
+                <span id="evo-eta" class="label mono"></span>
+            </div>
+            <div class="progress-track">
+                <div id="evo-bar-fill" class="progress-fill"></div>
+            </div>
+            <div id="evo-telemetry" class="evo-telemetry mono">Initializing planetary state...</div>
+            <div class="evo-actions">
+                <span id="evo-hint" class="label">Drag to orbit · Scroll to zoom · Space to pause</span>
+                <div class="evo-btn-group">
+                    <button id="btn-evo-stop" class="chip">Stop (Space)</button>
+                    <button id="btn-evo-resume" class="chip hidden">Continue (Space)</button>
+                    <button id="btn-evo-land-auto" class="primary chip hidden">Land (Auto)</button>
                 </div>
             </div>
         </div>

@@ -17,9 +17,13 @@ struct EvolutionProgress {
     double surfaceKelvin{};
     bool magmaOceanClosed{};
     bool hasOcean{};
+    const SpherePlanet* planet{nullptr}; // valid during callback; committed state after this step
 };
 
 using EvolutionProgressCallback = std::function<void(const EvolutionProgress&)>;
+
+// Finalizes derived ocean geometry, climate, rivers, and volcanic vents for a committed planet snapshot.
+void publishSpherePlanetSurface(SpherePlanet& planet, Workers* workers = nullptr);
 
 // Evolves the planet from a molten Hadean magma ocean (t = 0) to `time` years using purely physical
 // mantle convection, tidal rotation braking, viscoplastic yield-stress plates and closed budgets.

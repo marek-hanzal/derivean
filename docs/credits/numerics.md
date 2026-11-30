@@ -27,3 +27,11 @@ Sun Microsystems (1993). *FDLIBM 5.3*, `e_sinh.c` (SunSoft; freely distributable
 - **Used in:** `@simulation/src/core/fn/Approx.hpp:183`.
 - **Checked by:** `@simulation/test/Approx.cpp`, `terra approx-check` (every float).
 - **Approximations:** the method and the overflow threshold only; the code and its expm1 are ours. FDLIBM takes e^|x|/2 up to ln(largest double) and the square of e^(|x|/2) above it; the code takes the square from 22 on, which doubles exp's error there (about 5e-14, measured).
+
+### IEEE 802.3 CRC-32 and Ziv and Lempel 1977: checkpoint integrity and block compression
+IEEE Std 802.3 (1985; reaffirmed 2022). *IEEE Standard for Ethernet*, Section 3.2.9 (Frame Check Sequence, reflected polynomial `0xEDB88320`). https://standards.ieee.org/ieee/802.3/10422/
+
+Ziv, J., Lempel, A. (1977). A universal algorithm for sequential data compression. *IEEE Transactions on Information Theory* 23(3), 337–343. doi:10.1109/TIT.1977.1055714
+- **Model:** IEEE 802.3 reflected CRC-32 checksum (`0xEDB88320`) verifies payload integrity; sliding-window LZ77 literal/match token coding compresses binary planet checkpoint payloads without external runtime dependencies.
+- **Used in:** `@simulation/src/core/fn/ByteCodec.cpp`, `@simulation/src/sphere/fn/SphereCheckpoint.cpp`.
+- **Checked by:** `@simulation/test/GeologicalAgeSeek.cpp` (bit-identical round-trip + corruption rejection), `@app/test/NativeTests.cpp` (`CheckpointStore` corruption fallback).

@@ -30,10 +30,15 @@ Nature::Nature(NatureOptions options, const sim::SpherePlanet* checkpoint,
           })
         : sim::EvolutionProgressCallback{};
     if (onProgress) onProgress({0.01f, "Initializing spherical mesh", 0.0, options.age});
-    const bool usable = checkpoint && checkpoint->seed == options.seed && checkpoint->grid->level == options.icoLevel;
-    initialGeology = std::make_shared<const sim::SpherePlanet>(usable
-        ? sim::seekSpherePlanet(*checkpoint, options.age, &*crew, evoProgress, cancel)
-        : sim::evolveSpherePlanet(options.seed, options.age, options.icoLevel, &*crew, evoProgress, cancel));
+    const bool usable = checkpoint && checkpoint->seed == options.seed && checkpoint->grid && checkpoint->grid->level == options.icoLevel;
+    const double checkpointEffectiveAge = checkpoint ? (checkpoint->time + checkpoint->pendingYears) : -1.0;
+    if (usable && options.checkpointPublished && std::abs(checkpointEffectiveAge - options.age) <= 1.0) {
+        initialGeology = std::make_shared<const sim::SpherePlanet>(*checkpoint);
+    } else {
+        initialGeology = std::make_shared<const sim::SpherePlanet>(usable
+            ? sim::seekSpherePlanet(*checkpoint, options.age, &*crew, evoProgress, cancel)
+            : sim::evolveSpherePlanet(options.seed, options.age, options.icoLevel, &*crew, evoProgress, cancel));
+    }
     if (cancel && cancel->load(std::memory_order_relaxed)) return;
     if (onProgress) onProgress({0.90f, "Atmosphere & ocean spin-up", options.age, options.age});
     sphere = sim::makeSphereWorld(*initialGeology, options.age, options.spectralT, &*crew);

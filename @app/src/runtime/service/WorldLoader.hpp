@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/type/Game.hpp"
+#include "runtime/service/CheckpointStore.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
 #include <atomic>
@@ -15,15 +16,39 @@
 
 namespace derivean::app {
 
+enum class LoaderPhase : uint8_t {
+    Idle,
+    Evolving,
+    PausedOnGlobe,
+    Landing,
+};
+
 struct LoadProgress {
+    LoaderPhase phase{LoaderPhase::Idle};
     float fraction{};
     std::string stage{"Initializing"};
     double currentYears{};
     double targetYears{};
     double etaSeconds{-1.0};
+    double surfaceKelvin{1800.0};
+    double co2Bar{};
+    double landPct{};
+    double lithosphereKm{};
+    bool hasOcean{};
+    bool magmaOceanClosed{};
+    size_t eventCount{};
     bool active{};
+    bool stopRequested{};
 };
 
+struct LiveGlobeUpdate {
+    sim::GlobeMeshData mesh;
+    std::shared_ptr<const sim::SpherePlanet> planet;
+    bool fullDetail{};
+};
+
+// Orchestrates background geological evolution with live 3D globe preview streaming, versioned disk
+// checkpoints, explicit Stop (pause on globe), Continue, and separate click-to-land / auto-land.
 class WorldLoader {
 public:
     struct LoadedWorld {
@@ -34,29 +59,61 @@ public:
         double ageYears{};
     };
 
+    explicit WorldLoader(std::filesystem::path checkpointDir = {});
     ~WorldLoader();
-    void start(uint64_t seed, double ageYears);
+
+    // Starts geological evolution for `(seed, ageYears)`. When `autoLand` is false, stops on the
+    // interactive 3D globe (`PausedOnGlobe`) so the player chooses where to land; when `autoLand`
+    // is true (CLI smoke/bench or quick in-game age step), lands automatically once `ageYears` is reached.
+    void start(uint64_t seed, double ageYears, bool autoLand = false);
+
+    // Finishes the current committed geological step, publishes surface & full-detail globe mesh,
+    // persists a disk checkpoint, and pauses in `PausedOnGlobe` without landing.
+    void requestStop();
+
+    // Resumes geological evolution from `PausedOnGlobe` toward the originally requested target age.
+    void resumeEvolution();
+
+    // Lands from `PausedOnGlobe` at an explicit unit ECEF direction (or automatic spawn if nullopt).
+    bool landAt(std::optional<sim::Vec3> landingDir);
+
     void cancel();
     void discard();
+    std::optional<LiveGlobeUpdate> takeLiveGlobe();
     std::optional<LoadedWorld> takeIfReady();
     LoadProgress progress() const;
+    LoaderPhase phase() const;
     void join();
     bool takeFailure();
 
 private:
     struct Request {
-        uint64_t seed;
-        double ageYears;
+        uint64_t seed{};
+        double ageYears{};
+        bool autoLand{};
     };
 
-    void launchLocked(Request request);
+    void launchEvolutionLocked(Request request, std::shared_ptr<const sim::SpherePlanet> resumeFrom);
+    void launchLandingLocked(std::shared_ptr<const sim::SpherePlanet> planet,
+                             sim::GlobeMeshData fullMesh,
+                             std::optional<sim::Vec3> landingDir);
+    void rememberCheckpointLocked(std::shared_ptr<const sim::SpherePlanet> saved);
 
+    CheckpointStore store_;
     mutable std::mutex mutex_;
+    LoaderPhase phase_{LoaderPhase::Idle};
     std::optional<LoadedWorld> built_;
+    std::optional<LiveGlobeUpdate> liveGlobe_;
     std::optional<Request> pending_;
-    LoadProgress progress_;
+    std::shared_ptr<const sim::SpherePlanet> pausedPlanet_;
+    sim::GlobeMeshData pausedGlobeMesh_;
+    double pausedTargetAge_{};
+    uint64_t pausedSeed_{};
+    LoadProgress progress_{};
     std::chrono::steady_clock::time_point lastProgressAt_{};
     std::atomic<bool> cancel_{false};
+    std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> evoAbort_{false};
     bool loading_{};
     bool failed_{};
     bool discarded_{};

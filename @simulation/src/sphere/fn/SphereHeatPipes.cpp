@@ -1,4 +1,4 @@
-// Magmatic emplacement (473 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (511 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -227,12 +227,20 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     if (extracted > 0.0) planet.volcanicFeed.resize(cells);
     if (planet.alteredCrust.empty() && (waterPerSourceVolume > 0.0 || planet.ledger.magmaticWater > 0.0 || !arc.empty()))
         planet.alteredCrust.resize(cells);
+    struct PeakVolcanic {
+        double volume{};
+        double enthalpy{};
+        int32_t cell{-1};
+        bool silicic{};
+    };
     std::vector<MeltTransfer> transfers(size_t(blocks), MeltTransfer{});
     std::vector<double> waterAtVent(planet.marineCellM3.size());
     std::vector<double> blockErupted(size_t(blocks), 0.0);
+    std::vector<PeakVolcanic> blockPeak(static_cast<size_t>(blocks));
     forBlocks([&](int block, int begin, int end) {
         auto& transfer = transfers[block];
         double localErupted = 0.0;
+        PeakVolcanic localPeak{};
         for (int i = begin; i < end; ++i) {
             auto& hot = planet.magmaticCrust[i];
             const double depth = planet.solidLid[i];
@@ -405,16 +413,27 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             }
             if (extrusive.volume > 0.05 * area) {
                 planet.meltTime[i] = float(planet.time + dtYears);
-                if (extrusive.volume * (arrival[i].arcVolume / arrival[i].magma.volume) > 0.05 * area) {
+                const bool arcDominated = arrival[i].magma.volume > 0.0
+                    && extrusive.volume * (arrival[i].arcVolume / arrival[i].magma.volume) > 0.05 * area;
+                if (arcDominated) {
                     planet.basement[i] = Basement::Arc;
                 } else if (planet.basement[i] == Basement::Arc) {
                     planet.basement[i] = Basement::Oceanic;
                 }
+                if (extrusive.volume > localPeak.volume) {
+                    localPeak = {extrusive.volume, extrusive.enthalpy, int32_t(i),
+                                 arcDominated || reaction.felsic.volume > 0.25 * extrusive.volume};
+                }
             }
         }
         blockErupted[block] = localErupted;
+        blockPeak[block] = localPeak;
     });
     const double erupted = std::accumulate(blockErupted.begin(), blockErupted.end(), 0.0);
+    PeakVolcanic globalPeak{};
+    for (const auto& bp : blockPeak) {
+        if (bp.volume > globalPeak.volume) globalPeak = bp;
+    }
 
     double surfaceRelease = 0.0, recycledHeat = 0.0, recycledVolume = 0.0, recycledFelsic = 0.0;
     double meltedLidVolume = 0.0, felsicMade = 0.0;
@@ -470,6 +489,23 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     planet.state.ridgeMagmaKm3Yr = ridgeVol / km3PerYear;
     planet.state.arcMagmaKm3Yr = arcVol / km3PerYear;
     planet.state.plumeMagmaKm3Yr = plumeVol / km3PerYear;
+    if (planet.state.magmaOceanClosed && globalPeak.cell >= 0 && globalPeak.volume >= 1.5e12) {
+        double lastVolcAge = -1e30;
+        for (auto it = planet.eventLedger.events.rbegin(); it != planet.eventLedger.events.rend(); ++it) {
+            if (it->kind == PlanetaryEventKind::SuperEruption || it->kind == PlanetaryEventKind::LargeIgneousProvince) {
+                lastVolcAge = it->ageYears;
+                break;
+            }
+        }
+        const double eventAge = planet.time + dtYears;
+        if (eventAge - lastVolcAge >= 15.0 * Myr) {
+            const auto kind = globalPeak.silicic ? PlanetaryEventKind::SuperEruption
+                                                 : PlanetaryEventKind::LargeIgneousProvince;
+            planet.eventLedger.record(kind, eventAge, grid.centre[size_t(globalPeak.cell)],
+                                      std::max(0.0, globalPeak.enthalpy),
+                                      globalPeak.volume * BasaltDensity, globalPeak.volume * 1.0e-9);
+        }
+    }
 }
 
 } // namespace derivean::sim

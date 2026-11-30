@@ -24,6 +24,7 @@ struct InputState {
     float globeMouseY{-1.0f};
     bool globeDragged{};
     bool globeCentreRequested{false};
+    bool globeStopResumeRequested{false};
     std::optional<double> geologicalTarget;
     bool geologicalLoadFailed{};
     derivean::render::GlobeView globeView{};
@@ -43,6 +44,7 @@ struct InputState {
     double queuedTimeJump{0.0};
     std::optional<double> queuedCalendarTarget;
     std::optional<derivean::sim::Vec3> queuedTeleportSphere;
+    std::optional<derivean::sim::Vec3> queuedLandingSphere;
     bool queuedFlyToggle{false};
     bool queuedJump{false};
     bool queuedDig{false};
@@ -55,8 +57,9 @@ struct InputState {
     bool quitRequested{false};
 };
 
-// Processes one SDL3 event (mouse look, double-tap Space flight, wheel brush size, globe orbit/teleport, hotkeys).
-void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window, bool overUi = false);
+// Processes one SDL3 event (mouse look, double-tap Space flight, wheel brush size, globe orbit/teleport/land, hotkeys).
+void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
+                      bool overUi = false, bool worldActive = true, bool canLandOnGlobe = false);
 
 // Polls continuous keyboard state and emits one authoritative `@engine::Command` matching original WorldControls 1:1.
 derivean::Command buildEngineCommand(InputState& in, double dt, bool flying);

@@ -1,4 +1,4 @@
-// Globe mesh assembly (269 lines). The mesh samples authoritative terrain and
+// Globe mesh assembly (272 lines). The mesh samples authoritative terrain and
 // water before deriving diagnostics on the same render geometry.
 #include "sphere/fn/SphereQuery.hpp"
 
@@ -50,8 +50,7 @@ void subdivideVisual(std::vector<Vec3>& verts, std::vector<std::array<uint32_t, 
 
 } // namespace
 
-GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
-    const SpherePlanet& planet = world.planet;
+GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool subdivide) {
     const IcoGrid& grid = *planet.grid;
 
     std::vector<Vec3> verts = grid.centre;
@@ -61,7 +60,7 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
         tris.push_back({uint32_t(t.v[0]), uint32_t(t.v[1]), uint32_t(t.v[2])});
     }
     // Subdivide once on L5/L6 so visual coastlines, contour lines and offshore islets match surface terrain cleanly!
-    if (grid.level <= 6) subdivideVisual(verts, tris);
+    if (subdivide && grid.level <= 6) subdivideVisual(verts, tris);
 
     const size_t n = verts.size();
     GlobeMeshData mesh;
@@ -264,6 +263,10 @@ GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
         mesh.diagnostics[i * 4 + 1] = float(smoothTpi);
     }
     return mesh;
+}
+
+GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
+    return buildGlobeMesh(world.planet, workers, true);
 }
 
 } // namespace derivean::sim
