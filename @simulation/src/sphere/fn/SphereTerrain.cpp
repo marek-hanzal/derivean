@@ -76,10 +76,13 @@ void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& plane
 
 double sphereSnowCover(double tempK, double aboveSea, double slope, double precip) {
     if (aboveSea <= 0.0) return 0.0;
-    const double coldSnow = std::clamp((272.65 - tempK) / 4.2, 0.0, 1.0);
+    const double coldSnow = std::clamp((273.15 - tempK) / 3.5, 0.0, 1.0);
     const double highSnow = std::clamp((273.65 - tempK) / 3.2, 0.0, 1.0)
                           * std::clamp((aboveSea - 1650.0) / 500.0, 0.0, 1.0);
-    const double dryLimit = std::clamp((precip - 0.03) / 0.10, 0.35, 1.0);
+    // Dry polar interiors (Antarctica-like polar deserts) still accumulate permanent snow/ice
+    // once temperatures stay below freezing because ablation ceases.
+    const double polarFloor = std::clamp((272.5 - tempK) / 4.5, 0.35, 1.0);
+    const double dryLimit = std::clamp((precip - 0.03) / 0.10, polarFloor, 1.0);
     const double slopeShed = std::clamp((0.90 - slope) / 0.28, 0.0, 1.0);
     return std::max(coldSnow, highSnow) * dryLimit * slopeShed;
 }

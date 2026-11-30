@@ -146,21 +146,17 @@ float4 fsMain(FSIn input) : SV_Target0 {
     waterColor = lerp(waterColor, float3(0.24, 0.48, 0.52), marginLine * 0.32);
 
     float seaIce = saturate(input.oceanFlow.z) * isWater;
-    float floeTex = noise3(sphereN * 96.0) * 0.6 + noise3(rotOctave(sphereN) * 240.0) * 0.4;
-    float packIce = smoothstep(0.16, 0.86, seaIce + (floeTex - 0.5) * 0.24 * smoothstep(0.05, 0.45, seaIce)) * isWater;
-    float3 packIceCol = lerp(float3(0.46, 0.62, 0.72), float3(0.84, 0.90, 0.96), smoothstep(0.25, 0.90, seaIce));
-    waterColor = lerp(waterColor, packIceCol, packIce);
+    float floeTex = noise3(sphereN * 140.0) * 0.55 + noise3(rotOctave(sphereN) * 320.0) * 0.45;
+    float iceField = seaIce + (floeTex - 0.5) * 0.16 * smoothstep(0.08, 0.45, seaIce);
+    float packIce = smoothstep(0.32, 0.58, iceField) * isWater;
+    float iceMargin = (1.0 - smoothstep(0.0, 0.09, abs(iceField - 0.42))) * isWater * smoothstep(0.15, 0.35, seaIce);
+    float3 packIceCol = lerp(float3(0.30, 0.49, 0.64), float3(0.66, 0.78, 0.87), smoothstep(0.35, 0.92, seaIce));
+    waterColor = lerp(waterColor, packIceCol, packIce * 0.76);
+    waterColor = lerp(waterColor, float3(0.74, 0.88, 0.96), iceMargin * 0.35);
 
     float3 landColor = srgbToLin(inColor);
     float3 baseAlbedo = lerp(landColor, waterColor, isWater);
     float3 diagEmissive = float3(0.0);
-
-    // Specular glint on standing water in Natural lens, damped by sea ice.
-    if (lens == 0 && !flatLit && isWater > 0.1) {
-        float3 H = normalize(toEye + u.sun.xyz);
-        float spec = pow(max(dot(normal, H), 0.0), 64.0) * 0.24 * isWater * (1.0 - packIce) * dayMask;
-        diagEmissive += float3(0.95, 0.92, 0.84) * spec;
-    }
 
     if (lens == 1) {
         float3 seaCol0 = srgbToLin(float3(0.294, 0.082, 0.471));
