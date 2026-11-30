@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (882 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (886 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -603,8 +603,12 @@ void recoverPlayer(Game& game) {
 
 } // namespace
 
-Game::Game(const PlanetOptions& options, const sim::SpherePlanet* checkpoint)
-    : nature(NatureOptions{options.seed, options.age, options.threads}, checkpoint), calendar{options.age, 0} {
+Game::Game(const PlanetOptions& options, const sim::SpherePlanet* checkpoint,
+           const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel)
+    : nature(NatureOptions{options.seed, options.age, options.threads}, checkpoint, onProgress, cancel),
+      calendar{options.age, 0} {
+    if (cancel && cancel->load(std::memory_order_relaxed)) return;
+    if (onProgress) onProgress({0.95f, "Finding landing site", options.age, options.age});
     calendar.seconds = nature.sphere.instant.seconds;
     lastTsunamiCoastCalendar = calendar.seconds;
     world.streamed.emplace();

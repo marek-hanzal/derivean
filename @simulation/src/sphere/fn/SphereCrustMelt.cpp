@@ -23,7 +23,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
 
     const double contactPressure = contact.surfacePressurePa
         + Gravity * (contact.overburdenKgM2 + BasaltDensity * (contact.depthM - contact.topM));
-    if (contactPressure < 0.8e9) return {};
+    if (contactPressure < 0.80e9) return {};
 
     // Start from the lithosphere's conductive profile. Resolve the contact
     // into a few slices from the intrusion to the edge of the diffusion layer
@@ -31,7 +31,9 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     // the felsic field even while cooler hydrated material beside it melts.
     const double depth = lithosphereDepthAt(planet, i);
     if (depth <= 0.0) return {};
-    const double rootKelvin = std::max(surfaceK, mantleK);
+    // The base of the conductive Stefan lid sits at PrimordialSolidusK (or cooler
+    // if the mantle itself is below solidus), matching SphereLid and LidStrength.
+    const double rootKelvin = std::min(PrimordialSolidusK, std::max(surfaceK, mantleK));
     const double intrusionKelvin = surfaceK + std::max(0.0,
         cooling.enthalpy / (BasaltDensity * cooling.volume) - SilicateFusionJkg) / SilicateHeatCapacity;
     // Treat the coarse host as a mix of hydrated and dry basalt parcels.
@@ -40,7 +42,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     const double buriedHost = std::max(0.0, basalt - CrustHydrationDepthM * area);
     if (buriedHost <= 0.0) return {};
     const double hydrated = std::min(1.0, altered.buriedWater / (waterPerM3 * buriedHost));
-    constexpr int Slices = 4;
+    constexpr int Slices = 12;
     const double sliceDepth = reach / Slices;
     double felsicMass = 0.0, meltEnergy = 0.0, hostEnergy = 0.0;
     for (int slice = 0; slice < Slices; ++slice) {

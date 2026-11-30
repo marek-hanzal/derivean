@@ -256,6 +256,10 @@
         <div class="card">
             <div class="brand">DeRivean</div>
             <div id="loading-status" class="subtitle">Evolving spherical planet &amp; atmosphere...</div>
+            <div class="progress-track">
+                <div id="loading-bar-fill" class="progress-fill"></div>
+            </div>
+            <div id="loading-detail" class="loading-detail mono">0%</div>
         </div>
     </div>
 

@@ -43,17 +43,27 @@ MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double 
             .carbonSourceVolume = sweptArea * column.carbonEquivalentColumnM};
 }
 
-ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, double lidM) {
+ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, double lidM, double& wedgeVolumeOut) {
+    wedgeVolumeOut = 0.0;
     if (arc.water <= 0.0 || arc.basalt <= 0.0) return {};
-    // Use the representative slab depth beneath the arc.
-    constexpr double pressure = MantleDensity * Gravity * ArcDepthM;
-    static const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * ArcDepthM / SilicateHeatCapacity);
-    const double kelvin = std::lerp(surfaceKelvin, potentialKelvin * adiabaticFactor, std::min(1.0, ArcDepthM / lidM));
-    // Use the drained slab's rock mass as the wedge throughput scale. The
-    // magma itself is drawn from the mantle. The fluid passes through the
-    // wedge once and continues to the surface.
-    const double waterFraction = arc.water * LiquidEquivalentDensity / (arc.basalt * BasaltDensity);
-    return {arc.basalt * hydrousMantleMeltEnhancement(pressure, kelvin, waterFraction), kelvin / adiabaticFactor};
+    // Slab fluids released at ~100 km (Syracuse & Abers 2006) rise as buoyant
+    // channels into the hot sub-arc mantle wedge core (~55 km, ~1.78 GPa;
+    // Grove et al. 2012), fluxing a reactive peridotite column at ~0.18 wt% H2O
+    // (capped at 10x the slab basalt volume) to produce hydrous arc basalt.
+    constexpr double WedgeCoreDepthM = 55'000.0;
+    constexpr double pressure = MantleDensity * Gravity * WedgeCoreDepthM;
+    static const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * WedgeCoreDepthM / SilicateHeatCapacity);
+    const double wedgeAdiabatK = potentialKelvin * adiabaticFactor;
+    const double conductK = std::lerp(surfaceKelvin, wedgeAdiabatK, std::min(1.0, WedgeCoreDepthM / lidM));
+    const double kelvin = std::max(conductK, 0.99 * wedgeAdiabatK);
+    constexpr double TargetWedgeWaterFraction = 0.0018; // 0.18 wt% bulk H2O in reactive wedge column (Grove et al. 2012)
+    const double waterMassKg = arc.water * LiquidEquivalentDensity;
+    const double fluidFluxedVolume = waterMassKg / (BasaltDensity * TargetWedgeWaterFraction);
+    const double wedgeVolume = std::min(10.0 * arc.basalt, fluidFluxedVolume);
+    if (wedgeVolume <= 0.0) return {};
+    wedgeVolumeOut = wedgeVolume;
+    const double waterFraction = waterMassKg / (wedgeVolume * BasaltDensity);
+    return {wedgeVolume * hydrousMantleMeltEnhancement(pressure, kelvin, waterFraction), kelvin / adiabaticFactor};
 }
 
 } // namespace
@@ -64,38 +74,56 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const auto& mantle = planet.mantle;
     const auto& sample = (*planet.mantleCellSamples)[cell];
     const double mantleDivergence = interpolateMantle(sample, mantle.divergence);
-    // Passive ridge melt draws through opening solid faces. The signed mean
-    // retains opposing mantle flow, and actual opening bounds ridge supply.
-    // McKenzie & Bickle (1988), credits/planet.md.
+    // Passive ridge decompression is driven directly by lithospheric separation
+    // (McKenzie & Bickle 1988, credits/planet.md). Continuity requires asthenosphere
+    // to rise to fill the opening gap even if deep mantle flow is neutral.
     const double lidRate = planet.divergence[cell];
     const double opening = std::max(0.0, lidRate);
-    const double passive = std::clamp(0.5 * (lidRate + mantleDivergence), 0.0, opening);
-    // A buoyant plume can rise beneath an intact lid. The remaining mantle
-    // divergence rises through the same column with zero relative motion at
-    // the lid and linear shear below. Conrad & Behn (2010), Raddick et al.
-    // (2002), credits/planet.md. The shared mantle flow enters once.
-    const double buoyant = std::max(0.0, mantleDivergence - opening);
-    if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
+    const double passive = opening;
+    // Active plume ascent beneath a non-opening lid requires a genuine hot
+    // thermal plume anomaly rather than broad ambient mantle upwelling
+    // (Davies 1988; Sleep 1990; Crisp 1984, credits/planet.md).
     const double anomaly = interpolateMantle(sample, mantle.temp);
+    const double plumeFocus = std::clamp((anomaly - 40.0) / 140.0, 0.0, 1.0);
+    const double buoyant = std::max(0.0, mantleDivergence - opening) * plumeFocus;
+    if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
     const double potential = planet.state.mantlePotentialKelvin + anomaly;
+    // Passive mid-ocean ridges sample ambient upper asthenosphere (Dalton et al. 2014;
+    // ~±40 K spread around ambient Tp), whereas active mantle plumes carry the full
+    // deep thermal excess (Sleep 1990).
+    const double ridgePotential = planet.state.mantlePotentialKelvin + 0.25 * anomaly;
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.
     const double sweptArea = planet.grid->area[cell] * dtYears * (MantleDensity / BasaltDensity);
-    const auto ridge = decompressionSupply(sweptArea * passive, potential, surface, lid);
-    const auto plume = anomaly > 0.0
+    // At a spreading ridge, mantle rises passively to the base of the newly
+    // formed axial oceanic crust (~6-7 km; McKenzie & Bickle 1988; White et al. 1992).
+    // Beneath intact continental crust, passive decompression remains capped by
+    // the overlying continental lithosphere until rifting thins it.
+    const double area = planet.grid->area[cell];
+    const double felsicM = planet.felsic[cell] / area;
+    const double basaltM = planet.basalt[cell] / area;
+    const double contCover = std::clamp((felsicM - 4'000.0) / 12'000.0, 0.0, 1.0);
+    const double axialRoofM = std::min(lid, std::lerp(std::max(6'000.0, basaltM), lid, contCover));
+    const auto ridge = decompressionSupply(sweptArea * passive, ridgePotential, surface, axialRoofM);
+    const auto plume = (buoyant > 0.0 && anomaly > 0.0)
         ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly) : MeltSupply{};
-    const auto wedge = arcMelt(arc, potential, surface, lid);
+    // Corner flow in the sub-arc mantle wedge draws ambient asthenosphere from
+    // the back-arc side rather than the cold deep-slab anomaly beneath the trench
+    // (Syracuse et al. 2010; Grove et al. 2012).
+    const double wedgePotential = std::max(potential, planet.state.mantlePotentialKelvin);
+    double wedgeThroughput = 0.0;
+    const auto wedge = arcMelt(arc, wedgePotential, surface, lid, wedgeThroughput);
     const double wedgeSensible = SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
     const double wedgeHeat = BasaltDensity * wedge.volume * (SilicateFusionJkg + wedgeSensible);
-    const double wedgeFraction = arc.basalt > 0.0 ? wedge.volume / arc.basalt : 0.0;
+    const double wedgeFraction = wedgeThroughput > 0.0 ? std::min(1.0, wedge.volume / wedgeThroughput) : 0.0;
     return {.magma = {ridge.magma.volume + plume.magma.volume + wedge.volume,
                       ridge.magma.enthalpy + plume.magma.enthalpy + wedgeHeat},
             .arcVolume = wedge.volume,
             .waterSourceVolume = ridge.waterSourceVolume + plume.waterSourceVolume
-                               + arc.basalt * batchMeltWaterFraction(wedgeFraction),
+                               + wedgeThroughput * batchMeltWaterFraction(wedgeFraction),
             .carbonSourceVolume = ridge.carbonSourceVolume + plume.carbonSourceVolume
-                                + arc.basalt * batchMeltCarbonFraction(wedgeFraction),
+                                + wedgeThroughput * batchMeltCarbonFraction(wedgeFraction),
             .buoyantVolume = plume.magma.volume};
 }
 

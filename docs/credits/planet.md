@@ -97,7 +97,7 @@ England, P., McKenzie, D. (1983). Correction to: a thin viscous sheet model for 
 Tackley, P. J. (2000). Self-consistent generation of tectonic plates in time-dependent, three-dimensional mantle convection simulations. Part 1. Pseudoplastic yielding. *Geochemistry, Geophysics, Geosystems* 1(8), 1021. [DOI](https://doi.org/10.1029/2000GC000036)
 - **Used in** `LidMomentum.cpp` and `SphereRheology.cpp` for the spherical viscous sheet, basal drag and weakening through the effective yield stress.
 
-Moresi, L., and Solomatov, V. (1998). Mantle convection with a brittle lithosphere: thoughts on the global tectonic styles of the Earth and Venus. *Geophysical Journal International* 133(3), 669–682. Equations 7–9 give the strain-dependent effective viscosity for frictional yielding. `LidStrength.cpp` applies the stress cap alongside dislocation creep through the local conductive profile. The reduced sheet regularizes the nearly rigid end at 10⁻¹⁸ s⁻¹ and 10²⁵ Pa·s. [DOI](https://doi.org/10.1046/j.1365-246X.1998.00521.x)
+Moresi, L., and Solomatov, V. (1998). Mantle convection with a brittle lithosphere: thoughts on the global tectonic styles of the Earth and Venus. *Geophysical Journal International* 133(3), 669–682. Equations 7–9 give the strain-dependent effective viscosity for frictional yielding. `LidStrength.cpp` applies the stress cap alongside dislocation creep through the local conductive profile, regularizing the nearly rigid end at 10⁻¹⁸ s⁻¹ with a 3.0 × 10²³ Pa·s oceanic cap (1.5 × 10²⁴ Pa·s on cratons). [DOI](https://doi.org/10.1046/j.1365-246X.1998.00521.x)
 
 Rudi, J., Shih, Y.-H., and Stadler, G. (2020). Advanced Newton Methods for Geodynamical Models of Stokes Flow With Viscoplastic Rheologies. *Geochemistry, Geophysics, Geosystems* 21(9), e2020GC009059. Section 4.1 describes the Picard step with coefficients from the previous velocity. `SphereRheology.cpp` uses a bounded sequence of warm-started Picard solves of the thin sheet. [DOI](https://doi.org/10.1029/2020GC009059)
 
@@ -110,6 +110,22 @@ Hestenes, M. R., and Stiefel, E. (1952). Methods of conjugate gradients for solv
 ### Conductive lid strength and asthenospheric shear
 
 Kohlstedt, D. L., Evans, B., and Mackwell, S. J. (1995). Strength of the lithosphere: Constraints imposed by laboratory experiments. *Journal of Geophysical Research* 100(B9), 17,587–17,602. `LidStrength.cpp` averages the effective viscosity through the Stefan geotherm using the lower of frictional strength and dislocation creep at the local strain rate. [DOI](https://doi.org/10.1029/95JB01460)
+
+Brace, W. F., and Kohlstedt, D. L. (1980). Limits on lithospheric stress imposed by laboratory experiments. *Journal of Geophysical Research: Solid Earth* 85(B11), 6248–6252. Hydrostatic Byerlee rock friction informs intact continental craton yield strength in `LidStrength.cpp`. [DOI](https://doi.org/10.1029/JB085iB11p06248)
+
+Hirth, G., and Kohlstedt, D. L. (1996). Water in the oceanic upper mantle: Implications for rheology, melt extraction and the evolution of the lithosphere. *Earth and Planetary Science Letters* 144(1–2), 93–108. Dehydration strengthening of depleted olivine informs the cratonic creep viscosity boost and damage resistance in `LidStrength.cpp`. [DOI](https://doi.org/10.1016/0012-821X(96)00154-9)
+
+Lenardic, A., Moresi, L. N., and Mühlhaus, H.-B. (2003). Longevity and stability of cratonic lithosphere: Insights from numerical simulations of coupled mantle convection and continental tectonics. *Journal of Geophysical Research: Solid Earth* 108(B6), 2303. Cratonic viscosity contrast and yield resistance against tectonic recycling inform `LidStrength.cpp`. [DOI](https://doi.org/10.1029/2002JB001859)
+
+England, P., and Molnar, P. (1997). Active deformation of Asia: From kinematics to dynamics. *Science* 278(5338), 647–650. Effective continental thin-sheet viscosity and strength scales inform `LidStrength.cpp`. [DOI](https://doi.org/10.1126/science.278.5338.647)
+
+Flesch, L. M., Holt, W. E., Haines, A. J., and Shen-Tu, B. (2000). Dynamics of the Pacific–North American plate boundary in the western United States. *Science* 287(5454), 834–836. Depth-averaged lithospheric viscosity (~10²²–10²³ Pa·s) informs the oceanic plate viscosity cap in `LidStrength.cpp`. [DOI](https://doi.org/10.1126/science.287.5454.834)
+
+Gao, X., and Wang, K. (2014). Strength of stick-slip and creeping subduction megathrusts from heat flow observations. *Science* 345(6200), 1038–1041. Low effective pore-pressured fault friction on mature plate boundaries informs the unified damage-weakening law in `LidStrength.cpp`. [DOI](https://doi.org/10.1126/science.1255487)
+
+Coltice, N., Husson, L., Faccenna, C., and Arnould, M. (2019). What drives tectonic plates? *Science Advances* 5(10), eaax4295. Wet mobile-lid versus dry stagnant-lid effective yield friction informs `SphereRheology.cpp`. [DOI](https://doi.org/10.1126/sciadv.aax4295)
+
+Hager, B. H., and O'Connell, R. J. (1981). A simple global model of plate dynamics and mantle convection. *Journal of Geophysical Research: Solid Earth* 86(B6), 4843–4867. Toroidal-to-poloidal plate velocity energy ratio (~0.3–0.5 on Earth) serves as an observational diagnostic in `@simulation/tool/SphereAuditCommand.cpp`. [DOI](https://doi.org/10.1029/JB086iB06p04843)
 
 Hunter, J., and Watts, A. B. (2016). Gravity anomalies, flexure and mantle rheology seaward of circum-Pacific trenches. *Geophysical Journal International* 207(1), 288–316. Table 3 gives the dry olivine activation energy of 530 kJ/mol and stress exponent 3.5. The model uses the Arrhenius factor to the power (1/n) and viscosity proportional to strain rate to the power (1/n − 1). It uses one effective rock law through the lid and omits the laboratory pressure term in the creep coefficient. [DOI](https://doi.org/10.1093/gji/ggw275)
 
@@ -125,6 +141,8 @@ Barth, T. J., and Jespersen, D. C. (1989). The design and application of upwind 
 
 Lin, S.-J., and Rood, R. B. (1996). Multidimensional flux-form semi-Lagrangian transport schemes. *Monthly Weather Review* 124(9), 2046–2070. Its swept-region flux motivates integrating the upstream reconstructed thickness over a local strip for each Voronoi face. `SphereCrustTransport.cpp` approximates this strip in the donor tangent plane and bounds total export within the volume present. [Article](https://journals.ametsoc.org/view/journals/mwre/124/9/1520-0493_1996_124_2046_mffslt_2_0_co_2.xml)
 
+Ubbink, O., and Issa, R. I. (1999). A method for capturing sharp fluid interfaces on arbitrary meshes. *Journal of Computational Physics* 153(1), 26–50. The CICSAM (Compressive Interface Capturing Scheme for Arbitrary Meshes) face blend between Hyper-C and Ultimate-Quickest prevents multi-Gyr numerical smearing of felsic rock across sharp continent–ocean boundaries in `SphereCrustTransport.cpp` while preserving exact second-order reconstruction inside smooth interiors. [DOI](https://doi.org/10.1006/jcph.1999.6276)
+
 ### Watts 2001: elastic flexure
 Watts, A. B. (2001). *Isostasy and Flexure of the Lithosphere*. Cambridge University Press. [Publisher sample](https://assets.cambridge.org/97805216/22721/sample/9780521622721ws.pdf)
 - **Used in** `SphereSurface.cpp` for the elastic plate on a fluid foundation. Its effective elastic thickness is spatially uniform for each geological step.
@@ -134,6 +152,10 @@ Banks, R. J., Parker, R. L., and Huestis, S. P. (1977). Isostatic compensation o
 ### Gravitational forces in the lithosphere
 
 Ghosh, A., Holt, W. E., and Flesch, L. M. (2009). Contribution of gravitational potential energy differences to the global stress field. *Geophysical Journal International* 179(2), 787–812. Equations 5–8 inform the depth-integrated potential in `SphereColumnLoad.cpp` and its force in `LidMomentum.cpp`. The model uses Airy-compensated crust and a conductive subcrustal mantle root, linearizes the restoring pressure over the geological step, and obtains basal traction from the evolving mantle. [DOI](https://doi.org/10.1111/j.1365-246X.2009.04326.x)
+
+Jordan, T. H. (1978). Composition and development of the continental tectosphere. *Nature* 274, 544–548. The isopycnic tectosphere hypothesis (chemically depleted harzburgitic cratonic root ~200–250 km thick with ~1.5% compositional buoyancy) informs cratonic keel buoyancy and root resistance in `SphereColumnLoad.cpp` and `SphereCrust.cpp`. [DOI](https://doi.org/10.1038/274544a0)
+
+Fleitout, L., and Froidevaux, C. (1982). Tectonics and topography for a lithosphere containing density heterogeneities. *Tectonics* 1(1), 21–56. The vertical density-moment dipole of a cold, chemically depleted cratonic root lowers continental gravitational potential energy without altering Airy elevation in `SphereColumnLoad.cpp`. [DOI](https://doi.org/10.1029/TC001i001p00021)
 
 ### Kohlstedt, Evans and Mackwell 1995: strength of the lithosphere
 Kohlstedt, D. L., Evans, B., Mackwell, S. J. (1995). Strength of the lithosphere: constraints imposed by laboratory experiments. *Journal of Geophysical Research* 100(B9), 17587–17602. doi:10.1029/95JB01460
@@ -331,7 +353,23 @@ Gilbert-Janizek, S., Barnes, R. K., Driscoll, P. E., Wogan, N. F., Mandell, A. M
 
 Forming Worlds Lab (2026). *PROTEUS documentation, sub-grid lid and the surface skin*. [Documentation](https://proteus-framework.org/PROTEUS/Explanations/lid_coupling.html). The explicit thermal resistance of solid rock and the area-weighted parallel bare and lidded paths inform the thermal resistance closure in `PlanetHeat.cpp`. DeRivean extends that sum to the range of lid depths on its mesh while retaining one bulk mantle and surface temperature.
 
-Sammon, L. G., and McDonough, W. F. (2022). Quantifying Earth's radiogenic heat budget. *Earth and Planetary Science Letters* 593, 117684. [DOI](https://doi.org/10.1016/j.epsl.2022.117684). The mantle heating estimate of about 13 TW sets the scale of the model's radiogenic source. The temporal multiplier is the existing effective decline in `SphereMantle.cpp`.
+Sammon, L. G., and McDonough, W. F. (2022). Quantifying Earth's radiogenic heat budget. *Earth and Planetary Science Letters* 593, 117684. [DOI](https://doi.org/10.1016/j.epsl.2022.117684). Constrains silicate Earth radiogenic heat production alongside the 4-isotope decay curve (`²³⁸U`, `²³⁵U`, `²³²Th`, `⁴⁰K`) in `SphereMantle.cpp`.
+
+Davies, J. H., and Davies, D. R. (2010). Earth's surface heat flux. *Solid Earth* 1, 5–24. [DOI](https://doi.org/10.5194/se-1-5-2010). Global heat-flow observations (~47 TW) constrain the present-day surface flux and core–mantle contribution in `PlanetHeat.cpp`.
+
+Dziewoński, A. M., and Anderson, D. L. (1981). Preliminary reference Earth model. *Physics of the Earth and Planetary Interiors* 25(4), 297–356. [DOI](https://doi.org/10.1016/0031-9201(81)90046-7). Upper-mantle, transition-zone, and lower-mantle depth-averaged densities supply the mantle mass and heat capacity profile (~$4.01\times 10^{24}\ \mathrm{kg}$) in `PlanetHeat.cpp`.
+
+Herzberg, C., Condie, K. C., and Korenaga, J. (2010). Thermal history of the Earth and its petrological expression. *Earth and Planetary Science Letters* 292(1–2), 79–88. [DOI](https://doi.org/10.1016/j.epsl.2010.01.022). Archean upper-mantle potential temperatures (~1850–1900 K) constrain the magma-ocean rheological lock-up depth and whole-mantle secular cooling in `PlanetHeat.cpp`.
+
+Jaupart, C., Labrosse, S., Lucazeau, F., and Mareschal, J.-C. (2015). Temperatures, heat, and energy in the mantle of the Earth. In *Treatise on Geophysics* (2nd ed.), vol. 7, 223–270. [DOI](https://doi.org/10.1016/B978-0-444-53802-4.00126-3). Separates Bulk Silicate Earth radiogenic heating (~20 TW) from slowly decaying core–mantle boundary cooling (~12–15 TW) in `PlanetHeat.cpp`.
+
+Nimmo, F. (2015). Energetics of the core. In *Treatise on Geophysics* (2nd ed.), vol. 8, 27–55. [DOI](https://doi.org/10.1016/B978-0-444-53802-4.00139-1). Informs the slowly decaying core–mantle boundary heat flux term in `PlanetHeat.cpp`.
+
+Charette, M. A., and Smith, W. H. F. (2010). The volume of Earth's ocean. *Oceanography* 23(2), 112–114. [DOI](https://doi.org/10.5670/oceanog.2010.51). The modern ocean volume of $1.335\times 10^{18}\ \mathrm{m^3}$ (plus mantle and crustal water retention) anchors `EarthOceanVolume` in `SpherePlanet.cpp`.
+
+Hunten, D. M. (1973). The escape of light gases from planetary atmospheres. *Journal of the Atmospheric Sciences* 30(8), 1481–1494. [DOI](https://doi.org/10.1175/1520-0469(1973)030<1481:TEOLGF>2.0.CO;2). Diffusion-limited upper-atmospheric hydrogen escape sets the conservative water-loss rate in `PlanetHeat.cpp`.
+
+Kasting, J. F. (1988). Runaway and moist greenhouse atmospheres and the evolution of Earth and Venus. *Icarus* 74(3), 472–494. [DOI](https://doi.org/10.1016/0019-1035(88)90116-9). Stratospheric cold-trap breakdown above ~335–380 K gates post-main-sequence moist/runaway greenhouse ocean loss in `PlanetHeat.cpp`.
 
 These sources inform `PlanetHeat.cpp`. The Stefan balance in `SphereLid.cpp` uses the same silicate latent heat, with the conductive treatment and diffusivity range from Turcotte and Schubert above.
 
@@ -359,7 +397,15 @@ Davies, G. F. (1988). Ocean bathymetry and mantle convection: 1. Large-scale flo
 
 Sleep, N. H. (1990). Hotspots and mantle plumes: Some phenomenology. *Journal of Geophysical Research: Solid Earth* 95(B5), 6715–6736. Equations 4–5 express excess heat flux as volume flux times density, specific heat and temperature excess. `SphereMeltSupply.cpp` applies this relation to the positive potential-temperature anomaly and modeled fluid entering the dry melting column. The reduced source bounds active magmatic enthalpy by that flux and scales rock, water and carbon transfer together. The bulk mantle energy balance debits the accepted melt enthalpy once. [DOI](https://doi.org/10.1029/JB095iB05p06715)
 
-Lourenço, D. L., Rozel, A. B., Ballmer, M. D., and Tackley, P. J. (2020). Plutonic-Squishy Lid: A New Global Tectonic Regime Generated by Intrusive Magmatism on Earth-Like Planets. *Geochemistry, Geophysics, Geosystems* 21, e2019GC008756. [DOI](https://doi.org/10.1029/2019GC008756). Section 2.2 supplies the 90% intrusion scenario and the division of magmatic heat between intrusive and extrusive emplacement in `SphereHeatPipes.cpp`. Conductive cooling uses the silicate diffusivity range in Turcotte and Schubert above.
+Lourenço, D. L., Rozel, A. B., Ballmer, M. D., and Tackley, P. J. (2020). Plutonic-Squishy Lid: A New Global Tectonic Regime Generated by Intrusive Magmatism on Earth-Like Planets. *Geochemistry, Geophysics, Geosystems* 21, e2019GC008756. [DOI](https://doi.org/10.1029/2019GC008756). Section 2.2 supplies the intrusive-dominated emplacement regime and the division of magmatic heat between intrusive and extrusive emplacement in `SphereHeatPipes.cpp`. Conductive cooling uses the silicate diffusivity range in Turcotte and Schubert above.
+
+Crisp, J. A. (1984). Rates of magma emplacement and volcanic output. *Journal of Volcanology and Geothermal Research* 20(3–4), 177–211. [DOI](https://doi.org/10.1016/0377-0273(84)90039-8). Global intrusive-to-extrusive ratios and intraplate plume magma fluxes constrain `SphereHeatPipes.cpp` and `SphereMeltSupply.cpp`.
+
+Dalton, C. A., Langmuir, C. H., and Gale, A. (2014). Geophysical and geochemical evidence for deep temperature variations beneath mid-ocean ridges. *Science* 344(6179), 80–83. [DOI](https://doi.org/10.1126/science.1249466). Modest lateral temperature variations along spreading ridges motivate weighting passive ridge decompression toward ambient asthenosphere in `SphereMeltSupply.cpp`.
+
+Hildreth, W., and Moorbath, S. (1988). Crustal contributions to arc magmatism in the Andes of Central Chile. *Contributions to Mineralogy and Petrology* 98(4), 455–489. [DOI](https://doi.org/10.1007/BF00372365). Deep crustal MASH (melting, assimilation, storage and homogenization) zones inform mature continental-arc differentiation in `SphereHeatPipes.cpp`.
+
+Jagoutz, O., and Kelemen, P. B. (2015). Role of arc processes in the formation of continental crust. *Annual Review of Earth and Planetary Sciences* 43, 363–404. [DOI](https://doi.org/10.1146/annurev-earth-040809-152345). Fractional crystallization of hydrous arc basalt into buoyant felsic crust plus dense garnet-pyroxenite cumulate residue that founders into the mantle informs `SphereHeatPipes.cpp`.
 
 Bower, D. J., Hakim, K., Sossi, P. A., and Sanan, P. (2022). Retention of water in terrestrial magma oceans and carbon-rich early atmospheres. *The Planetary Science Journal* 3, 93. [DOI](https://doi.org/10.3847/PSJ/ac5fb1). Equation 1 and Table 1 supply the square-root water solubility and the peridotite coefficient of 534 ppmw per square root bar. `MantleWater.cpp` uses water partial pressure as the fugacity proxy. Equation C1 informs the conversion between gas mass and partial pressure in `WaterPhase.cpp`.
 
@@ -387,22 +433,46 @@ Carlson, R. L. (2003). Bound water content of the lower oceanic crust estimated 
 
 Becker, K., and Fisher, A. T. (2000). Permeability of upper oceanic basement on the eastern flank of the Juan de Fuca Ridge determined with drill-string packer experiments. *Journal of Geophysical Research: Solid Earth* 105(B1), 897–912. The model uses a near-surface permeability of $2\times10^{-14}\ \mathrm{m^2}$ within the range of ocean basement measurements. [DOI](https://doi.org/10.1029/1999JB900250)
 
+Fisher, A. T., and Becker, K. (2000). Channelized fluid flow in oceanic crust reconciles heat-flow and permeability data. *Nature* 403, 71–74. Fault- and outcrop-channelized hydrothermal circulation through thin pelagic cover informs `SphereCrustWater.cpp`. [DOI](https://doi.org/10.1038/47463)
+
+Ranero, C. R., Phipps Morgan, J., McIntosh, K., and Reichert, C. (2003). Bending-related faulting and mantle serpentinization at the Middle America trench. *Nature* 425, 367–373. Fault-hosted fluid pathways and outer-rise bend-fault serpentinization in mature oceanic lithosphere inform `SphereCrustWater.cpp` and `SphereCrust.cpp`. [DOI](https://doi.org/10.1038/nature01961)
+
+Faccenda, M., Gerya, T. V., and Burlini, L. (2009). Deep slab hydration induced by bending-related variations in tectonic pressure. *Nature Geoscience* 2(11), 790–793. Bending-fault hydration of the lower oceanic crust and uppermost lithospheric mantle informs the damaged-plate deep hydration pathway in `SphereCrustWater.cpp` and `SphereCrust.cpp`. [DOI](https://doi.org/10.1038/ngeo656)
+
+Coogan, L. A., and Gillis, K. M. (2013). Evidence that low-temperature oceanic hydrothermal systems play an important role in the silicate–carbonate weathering cycle and long-term climate regulation. *Geochemistry, Geophysics, Geosystems* 14(6), 1771–1786. Off-axis seafloor basalt carbonation through thin pelagic cover informs `CarbonWeathering.cpp`. [DOI](https://doi.org/10.1002/ggge.20113)
+
 Ingebritsen, S. E., and Manning, C. E. (1999). Geological implications of a permeability-depth curve for the continental crust. *Geology* 27(12), 1107–1110. The observed decline informs the cubic depth dependence used for the porous column's effective permeability in `CrustHydration.cpp`. [USGS publication record](https://pubs.usgs.gov/publication/70020946)
 
-van Keken, P. E., Hacker, B. R., Syracuse, E. M., and Abers, G. A. (2011). Subduction factory: 4. Depth-dependent flux of H₂O from subducting slabs worldwide. *Journal of Geophysical Research: Solid Earth* 116, B01401. The 89% upper-crust loss (§30) and the approximately 34% lower-crust loss inferred from the global fluxes at 15 and 230 km (§25 and Table 3) supply the two dehydration fractions in `SphereSubduction.cpp`. The model uses the lower-crust fraction as an analogue for buried hydration in basalt. Each contact sends the released fraction to its mantle wedge footprint and the surface reservoir after the slab transit. The rest enters the deep mantle inventory. [DOI](https://doi.org/10.1029/2010JB007922)
+van Keken, P. E., Hacker, B. R., Syracuse, E. M., and Abers, G. A. (2011). Subduction factory: 4. Depth-dependent flux of H₂O from subducting slabs worldwide. *Journal of Geophysical Research: Solid Earth* 116, B01401. Shallow and deep metamorphic slab dehydration fractions inform `SphereSubduction.cpp` and `SphereCrust.cpp`. Each contact sends the released fraction to its mantle wedge footprint and the surface reservoir after the slab transit, while the remainder enters the deep mantle inventory. [DOI](https://doi.org/10.1029/2010JB007922)
 
-Syracuse, E. M., and Abers, G. A. (2006). Global compilation of variations in slab depth beneath arc volcanoes and implications. *Geochemistry, Geophysics, Geosystems* 7(5), Q05017. The midpoint of the measured 180–275 km interquartile range for arc–trench distances (Fig. 8b) gives a representative horizontal offset of 227.5 km in `SphereSubduction.cpp`. Their 100 km median slab depth beneath the arc supplies the separate pressure and temperature reference for `SphereMeltSupply.cpp`. [DOI](https://doi.org/10.1029/2005GC001045)
+Parai, R., and Mukhopadhyay, S. (2012). How large is the subducted water flux? New constraints on mantle regassing rates. *Earth and Planetary Science Letters* 317–318, 396–406. Global slab dehydration efficiency versus net mantle water regassing informs the shallow and buried return fractions in `SphereSubduction.cpp`. [DOI](https://doi.org/10.1016/j.epsl.2011.11.024)
+
+Hacker, B. R., Abers, G. A., and Peacock, S. M. (2003). Subduction factory 1. Theoretical mineralogy, densities, seismic wave speeds, and H₂O contents. *Journal of Geophysical Research: Solid Earth* 108(B1), 2029. Eclogite density gain and progressive greenschist-to-amphibolite metamorphic dewatering limits inform `SphereColumnLoad.cpp` and `SphereCrust.cpp`. [DOI](https://doi.org/10.1029/2001JB001127)
+
+Syracuse, E. M., and Abers, G. A. (2006). Global compilation of variations in slab depth beneath arc volcanoes and implications. *Geochemistry, Geophysics, Geosystems* 7(5), Q05017. The midpoint of the measured 180–275 km interquartile range for arc–trench distances (Fig. 8b) gives a representative horizontal offset of 227.5 km in `SphereSubduction.cpp`. Their 100 km median slab depth beneath the arc supplies the slab-dehydration depth reference for `SphereMeltSupply.cpp`. [DOI](https://doi.org/10.1029/2005GC001045)
 
 ### Attached slab traction
 
-McKenzie, D. (1977). The Initiation of Trenches: A Finite Amplitude Instability. *Island Arcs, Deep Sea Trenches and Back-Arc Basins*, Maurice Ewing Series 1, 57–61. The 80 MPa effective threshold for the idealized dipping interface supplies the reference initiation stress in `SphereSubduction.cpp`. The reduced model uses the descending solid section and tracked contact weakness to convert it to N/m. [DOI](https://doi.org/10.1029/ME001p0057)
+McKenzie, D. (1977). The Initiation of Trenches: A Finite Amplitude Instability. *Island Arcs, Deep Sea Trenches and Back-Arc Basins*, Maurice Ewing Series 1, 57–61. Supplies the intact dipping-interface resistance context in `SphereSubduction.cpp`. [DOI](https://doi.org/10.1029/ME001p0057)
+
+Conrad, C. P., and Hager, B. H. (1999). Effects of plate bending and fault strength at subduction zones on plate dynamics. *Journal of Geophysical Research: Solid Earth* 104(B8), 17551–17571. Weak subduction-interface shear stress (~10–15 MPa) and bending dissipation inform the contact threshold in `SphereSubduction.cpp`. [DOI](https://doi.org/10.1029/1999JB900149)
 
 Gurnis, M., Hall, C., and Lavier, L. (2004). Evolving force balance during incipient subduction. *Geochemistry, Geophysics, Geosystems* 5(7), Q07001. Sections 3–4 motivate the bending and buoyancy barrier and using cumulative admitted motion to advance the bulk material. DeRivean uses its solved P1 membrane compression, actual donor area and a representative fixed dip. The pressure history and attached buoyancy feed back into the next solve. [DOI](https://doi.org/10.1029/2003GC000681)
+
+Cloos, M. (1993). Lithospheric buoyancy and collisional orogenesis: Subduction of oceanic plateaus, continental margins, island arcs, spreading ridges, and seamounts. *Geological Society of America Bulletin* 105(6), 715–737. Positive buoyancy of thick felsic crust (>16 km) resists subduction and drives buoyant terrane accretion in `SphereColumnLoad.cpp` and `SphereSubduction.cpp`. [DOI](https://doi.org/10.1130/0016-7606(1993)105<0715:LBACOS>2.3.CO;2)
+
+Cawood, P. A., Kröner, A., Collins, W. J., Kusky, T. M., Mooney, W. D., and Windley, B. F. (2009). Accretionary orogens through Earth history. *Geological Society, London, Special Publications* 318, 1–36. Scraping and accretion of buoyant juvenile-arc felsic crust onto overriding margins during oceanic subduction informs `SphereSubduction.cpp`. [DOI](https://doi.org/10.1144/SP318.1)
+
+van Hunen, J., and van den Berg, A. P. (2008). Plate tectonics on the early Earth: Limitations imposed by strength and buoyancy of subducted lithosphere. *Lithos* 103(1–2), 217–235. Minimum coherent slab thickness and eclogitized basalt negative buoyancy inform `SphereColumnLoad.cpp` and `SphereSubduction.cpp`. [DOI](https://doi.org/10.1016/j.lithos.2007.09.016)
+
+Schellart, W. P., Stegman, D. R., and Freeman, J. (2008). Global trench migration velocities and slab migration induced upper mantle volume fluxes: Constraints to find an Earth reference frame based on minimizing viscous dissipation. *Earth-Science Reviews* 88(1–2), 118–144. Trench migration and slab continuity across adjacent boundaries inform trench-polarity persistence and initiation in `SphereSubduction.cpp`. [DOI](https://doi.org/10.1016/j.earscirev.2008.01.005)
 
 
 Conrad, C. P., and Lithgow-Bertelloni, C. (2004). The temporal evolution of plate driving forces: Importance of slab suction versus slab pull during the Cenozoic. *Journal of Geophysical Research: Solid Earth* 109, B10407. Sections 2–3 derive pull from the excess weight of a slab mechanically attached to its downgoing plate. `SphereSubduction.cpp` carries the admitted column's mass anomaly into the contact's upper-mantle residence and resolves the horizontal force on that plate toward the trench. The existing slab transit supplies a reduced attachment lifetime. `LidMomentum.cpp` applies this integral force at the next solve, separately from basal mantle traction and the gravitational potential of the remaining surface column. [DOI](https://doi.org/10.1029/2004JB002991)
 
-Schellart, W. P. (2004). Quantifying the net slab pull force as a driving mechanism for plate tectonics. *Geophysical Research Letters* 31, L07611. The experiments in §13 report peak horizontal traction around 8–12% of excess slab weight for rollback with bending and mantle resistance. The model uses 10% as a reduced effective transmission including the unresolved bending and dip effects. [DOI](https://doi.org/10.1029/2004GL019528)
+Conrad, C. P., and Lithgow-Bertelloni, C. (2006). Influence of continental roots and asthenosphere on plate-mantle coupling. *Geophysical Research Letters* 33(5), L05312. Differential basal drag between low-viscosity oceanic asthenosphere and deep cratonic roots projecting below it informs the per-cell `basalDragScale` in `SphereRheology.cpp` and `LidMomentum.cpp`. [DOI](https://doi.org/10.1029/2005GL025621)
+
+Schellart, W. P. (2004). Quantifying the net slab pull force as a driving mechanism for plate tectonics. *Geophysical Research Letters* 31, L07611. The experiments in §13 report net horizontal slab pull around 8–20% of excess slab weight after bending and mantle resistance, saturating near ~8 TN/m. `SphereSubduction.cpp` transmits 14% of excess slab weight while `SphereRheology.cpp` applies implicit Stokes viscous resistance against sinking. [DOI](https://doi.org/10.1029/2004GL019528)
 
 Chapman, T., Clarke, G. L., and Daczko, N. R. (2019). The role of buoyancy in the fate of ultra-high-pressure eclogite. *Scientific Reports* 9, 19925. The warm and cool neutral-buoyancy pressures of approximately 2.0 and 2.5 GPa anchor basalt densification in `SphereSlabPath.cpp`. Their 1.6–2.4 GPa eclogite-facies range informs the width of a reduced phase transition, centred on the local neutral density. The model integrates compaction over the basalt layer and the current positions of the buried rock at fixed lithology mass. The straight path uses the arc depth and offset from Syracuse and Abers (2006). [DOI](https://doi.org/10.1038/s41598-019-56475-y)
 
@@ -413,6 +483,10 @@ Knight, B. S., Davies, J. H., and Capitanio, F. A. (2021). Timescales of success
 ### Partial melting and differentiation of hydrated basalt
 
 Moyen, J.-F. (2011). The composite Archaean grey gneisses: Petrological significance, and evidence for a non-unique tectonic setting for Archaean crustal growth. *Lithos* 123, 21–36. The pressure classification of tonalite, trondhjemite and granodiorite (TTG) informs the melting windows adopted in the later models. [DOI](https://doi.org/10.1016/j.lithos.2010.09.015)
+
+Moyen, J.-F., and Martin, H. (2012). Forty years of TTG research. *Lithos* 148, 312–336. Low- to medium-pressure TTG production conditions (~0.80 GPa onset in thickened hydrated Archean basaltic plateaus) inform the minimum TTG pressure in `CrustPetrology.cpp` and `SphereCrustMelt.cpp`. [DOI](https://doi.org/10.1016/j.lithos.2012.06.010)
+
+Palin, R. M., White, R. W., Green, E. C. R., Diener, J. F. A., Powell, R., and Holland, T. J. B. (2016). High-grade metamorphism and partial melting of basic and intermediate rocks. *Journal of Metamorphic Geology* 34(9), 871–892. Phase equilibria for metabasalt dehydration melting inform `CrustPetrology.cpp`. [DOI](https://doi.org/10.1111/jmg.12212)
 
 Rozel, A. B., Golabek, G. J., Jain, C., Tackley, P. J., and Gerya, T. (2017). Continental crust formation on early Earth controlled by intrusive magmatism. *Nature* 545, 332–335. Intrusive heating and the low- and medium-pressure TTG windows inform `SphereCrustMelt.cpp` and `CrustPetrology.cpp`. [DOI](https://doi.org/10.1038/nature22042)
 
@@ -427,6 +501,10 @@ Rapp, R. P., and Watson, E. B. (1995). Dehydration melting of metabasalt at 8–
 Rapp, R. P. (1995). Amphibole-out phase boundary in partially melted metabasalt, its control over liquid fraction and composition, and source permeability. *Journal of Geophysical Research: Solid Earth* 100(B8), 15601–15610. Reported high-silica melt yields inform the 40% upper bound for the extractable felsic mass fraction. [DOI](https://doi.org/10.1029/95JB00913)
 
 ### Hydrous peridotite melting in the mantle wedge
+
+Grove, T. L., Till, C. B., and Krawczynski, M. J. (2012). The role of H₂O in subduction zone magmatism. *Annual Review of Earth and Planetary Sciences* 40, 413–439. Buoyant slab-derived fluids ascending into the hot core of the sub-arc mantle wedge (~55 km, ~1.8 GPa) and fluxing reactive peridotite at ~0.18 wt% bulk H₂O inform `SphereMeltSupply.cpp`. [DOI](https://doi.org/10.1146/annurev-earth-042711-105310)
+
+Syracuse, E. M., van Keken, P. E., Abers, G. A., Suetsugu, D., Bina, C., Inoue, T., Wiens, D., and Jellinek, M. (2010). The global range of subduction zone thermal models. *Physics of the Earth and Planetary Interiors* 183(1–2), 73–90. Sub-arc mantle-wedge corner flow drawing ambient asthenospheric potential temperature above the cold slab informs `wedgePotential` in `SphereMeltSupply.cpp`. [DOI](https://doi.org/10.1016/j.pepi.2010.02.004)
 
 Katz, R. F., Spiegelman, M., and Langmuir, C. H. (2003). A new parameterization of hydrous mantle melting. *Geochemistry, Geophysics, Geosystems* 4(9), 1073. Equations 1–19 and Table 2 supply the equilibrium melting curve across clinopyroxene exhaustion, water partitioning and the pressure-dependent saturation limit in `ArcPetrology.cpp`. Fig. 2 supplies the reference 15 mass percent clinopyroxene. `MagmaticWater.cpp` uses Eqs. 17–18 for the high-pressure saturation continuation and extraction of water by equilibrium batch melting with $D = 0.01$. [DOI](https://doi.org/10.1029/2002GC000433)
 

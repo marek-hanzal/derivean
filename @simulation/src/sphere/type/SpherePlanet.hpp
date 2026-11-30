@@ -32,6 +32,7 @@ struct SphereLedger {
     double boundWater{};        // m³ liquid equivalent, bound in altered crust
     double slabWater{};         // m³ liquid equivalent in sinking crust above the mantle reservoir
     double magmaticWater{};     // m³ liquid equivalent dissolved in crustal magma
+    double escapedWater{};      // m³ liquid equivalent irreversibly lost to space via moist/runaway H escape
     double felsicFromBasalt{};   // m³ felsic extracted from a mass-equivalent portion of the mafic inventory
     double differentiated{};    // m³ cumulative felsic extraction from both sources
     double erupted{};           // m³ basalt emplaced at ridges & hotspots
@@ -91,6 +92,9 @@ struct PlanetaryState {
     double heatPipeFlux{};               // W/m² released at the surface by cooling magmatic stocks
     double magmaExtractionFlux{};       // W/m² net mantle debit from melt transport and recycling
     double volcanicExtrusionKgM2s{};    // kg/(m² s) of new melt erupting at the surface
+    double ridgeMagmaKm3Yr{};           // km³/yr passive spreading-ridge magma extraction
+    double arcMagmaKm3Yr{};             // km³/yr hydrous subduction-arc magma extraction
+    double plumeMagmaKm3Yr{};           // km³/yr active intraplate-plume magma extraction
     double mantleHeatFlux{0.05};          // W/m² total heat into the surface column
     double surfaceThermalResponse{}; // K surface response per K of local mantle contrast
     double surfacePressurePa{101325.0}; // Pa, dry gases and the uncondensed water column

@@ -5,7 +5,10 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double MinimumPressure = 0.8; // GPa, lower end of Rapp & Watson (1995)
+// Archean TTG continental crust forms by partial melting of hydrated basalt
+// thickened into plateaus/orogens at >= 0.80 GPa (~27 km low-P TTG onset;
+// Rapp & Watson 1995; Moyen 2011; Moyen & Martin 2012; Palin et al. 2016; Jain et al. 2019).
+constexpr double MinimumPressure = 0.80; // GPa
 constexpr double MaximumPressure = 5.0; // GPa, Jain et al. (2019), Appendix C
 constexpr double SaturationWater = 0.017; // kg/kg in the amphibolite of Pourteau et al. (2020)
 constexpr double DrySolidusOffset = 220.0; // K, dry to saturated solidus contrast in their Fig. 5a
@@ -21,16 +24,23 @@ double hydratedSolidusKelvin(double pressureGPa) {
     return 935.0 + pressureGPa * (3.5 + 6.2 * pressureGPa);
 }
 
-bool inTtgWindow(double p, double t) {
-    // P in GPa and T in °C, Jain et al. (2019), Appendix C. The low and
-    // medium branches come from Rozel et al. (2017), after Moyen (2011).
-    const bool lowOrMedium = t > 760.0 - 60.0 * square(p - 1.0)
-        && t < 1000.0 - 150.0 * square((p - 1.2) / 1.2)
-        && p > -0.5 * (t - 870.0) / 220.0
-        && p < 1.5 + 0.7 * (t - 700.0) / 200.0;
-    const bool high = t > 1000.0 && t < 1100.0 + 50.0 * square((p - 3.5) / 3.5)
-        && p > 2.35 + 0.15 * (t - 1000.0) / 100.0;
-    return lowOrMedium || high;
+double ttgWindowWeight(double p, double t) {
+    // P in GPa and T in °C, Jain et al. (2019), Appendix C (after Rozel et al. 2017 / Moyen 2011).
+    // Include a smooth 150 K upper dehydration-melting taper (Rapp & Watson 1995)
+    // so tonalitic/dioritic melts above 1000 °C taper smoothly rather than dropping to zero.
+    const double lowFloor = 760.0 - 60.0 * square(p - 1.0);
+    const double lowCeil = 1000.0 - 150.0 * square((p - 1.2) / 1.2);
+    const bool inPressure = p > -0.5 * (t - 870.0) / 220.0 && p < 1.5 + 0.7 * (t - 700.0) / 200.0;
+    if (inPressure && t > lowFloor) {
+        if (t < lowCeil) return 1.0;
+        if (t < lowCeil + 150.0) return (lowCeil + 150.0 - t) / 150.0;
+    }
+    const double highCeil = 1100.0 + 50.0 * square((p - 3.5) / 3.5);
+    if (t > 1000.0 && p > 2.35 + 0.15 * (t - 1000.0) / 100.0) {
+        if (t < highCeil) return 1.0;
+        if (t < highCeil + 150.0) return (highCeil + 150.0 - t) / 150.0;
+    }
+    return 0.0;
 }
 
 } // namespace
@@ -42,12 +52,13 @@ CrustMelt crustMelt(double pressurePa, double kelvin, double waterMassFraction) 
     const double hydration = std::clamp(waterMassFraction / SaturationWater, 0.0, 1.0);
     const double wetSolidus = hydratedSolidusKelvin(std::clamp(p, 0.0, MaximumPressure));
     const double solidus = wetSolidus + (1.0 - hydration) * DrySolidusOffset;
+    const double window = ttgWindowWeight(p, kelvin - 273.15);
     if (p < MinimumPressure || p >= MaximumPressure || hydration <= 0.0 || kelvin <= solidus
-        || !inTtgWindow(p, kelvin - 273.15)) return {solidus, 0.0};
+        || window <= 0.0) return {solidus, 0.0};
 
     const double liquidus = 1423.0 + 105.0 * p; // Jain et al. (2019), Eq. B.2
     const double partialMelt = (kelvin - solidus) / (liquidus - solidus);
-    return {solidus, hydration * std::min(partialMelt, MaximumFelsicMelt)};
+    return {solidus, window * hydration * std::min(partialMelt, MaximumFelsicMelt)};
 }
 
 } // namespace derivean::sim

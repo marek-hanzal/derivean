@@ -36,8 +36,11 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     // Only the part of a sinking layer above the Stefan front carries lid.
     addLayer(magma.lava.volume, BasaltDensity, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
+    const double felsicM = planet.felsic[cell] * inverseArea;
     addLayer(planet.felsic[cell], FelsicDensity, false);
+    const double basaltTop = crust;
     sinking.basaltShare = addLayer(planet.basalt[cell], BasaltDensity, true);
+    const double attachedBasaltM = sinking.basaltShare * (planet.basalt[cell] * inverseArea);
     const double basaltBaseM = crust, basaltBaseLoad = mass;
     addLayer(magma.felsic.volume, FelsicDensity, false);
     addLayer(magma.intrusion.volume, BasaltDensity, false);
@@ -50,16 +53,45 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     const double contrast = std::max(0.0, PrimordialSolidusK - surface);
     // Integrate the excess density of the subcrustal mantle through the
     // Stefan lid's linear geotherm (Parsons & Sclater 1977, credits/planet.md).
-    const double excess = root > 0.0 ? 0.5 * MantleDensity * LithosphereExpansion * contrast * (root / lid) * root : 0.0;
+    // Chemically depleted harzburgite beneath mature cratonic shields (> 14 km felsic)
+    // offsets part of its cold thermal density excess (isopycnic tectosphere; Jordan 1978).
+    // The isopycnic keel dipole begins stabilizing growing proto-continents above 8 km
+    // so buoyant arc terranes do not collapse gravitationally before collisional thickening.
+    const double cratonDepletionShare = std::clamp((felsicM - 14'000.0) / 14'000.0, 0.0, 1.0);
+    const double keelShare = std::clamp((felsicM - 8'000.0) / 14'000.0, 0.0, 1.0);
+    const double thermalExcess = root > 0.0 ? 0.5 * MantleDensity * LithosphereExpansion * contrast * (root / lid) * root : 0.0;
+    constexpr double CratonDepletionKgM3 = 50.0; // ~1.5% compositional buoyancy, Jordan (1978)
+    const double excess = std::max(0.0, thermalExcess - cratonDepletionShare * CratonDepletionKgM3 * root);
     mass += excess;
     sinking.excessKgM2 += excess;
     sinking.thermalExcessKgM2 = excess;
+    // Deep subduction buoyancy after basalt transforms to eclogite (~3490 kg/m³;
+    // Hacker et al. 2003, van Hunen & van den Berg 2008). Thick felsic crust stays
+    // positively buoyant even at high pressure (Cloos 1993) and resists subduction.
+    (void)basaltTop;
+    const double eclogiteGain = attachedBasaltM * MantleDensity * (1.0 - BasaltDensity / ResidualDensity);
+    const double felsicBuoyancy = felsicM * (FelsicDensity - MantleDensity);
+    sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain + felsicBuoyancy;
+    // Buoyant continental crust (> 16 km felsic; Cloos 1993) resists subduction,
+    // while thinner juvenile island arcs subduct their mafic basement and accrete
+    // their buoyant felsic crust onto the overriding continental margin.
+    sinking.continental = felsicM > 16'000.0;
 
     // Under Airy compensation the uniform mantle contribution cancels.
     // The root's excess mass is centred 2R/3 above its base, giving -R/3
     // relative to the overlying column (Ghosh et al. 2009, eqs. 7–8).
+    // A cold, chemically depleted cratonic tectosphere (Jordan 1978; Fleitout &
+    // Froidevaux 1982) has zero net mass anomaly (preserving Airy rise) while its
+    // deep cold-over-depleted dipole lowers the continental gravitational potential
+    // energy so 30-40 km shields remain isopycnically neutral without blocking >50 km orogens.
     const double rise = crust - mass / MantleDensity;
-    const double potential = Gravity * (moment - 0.5 * mass * mass / MantleDensity - root * excess / 3.0);
+    constexpr double CratonKeelSpanM = 225'000.0; // ~225 km depleted cratonic tectosphere (Jordan 1978)
+    const double keelScale = keelShare * std::clamp(contrast / 1212.0, 0.0, 1.0);
+    const double keelDipole = Gravity * (keelScale * CratonDepletionKgM3) * (0.125 * CratonKeelSpanM * CratonKeelSpanM);
+    const double basePotential = Gravity * (moment - 0.5 * mass * mass / MantleDensity - root * excess / 3.0);
+    // An isopycnic cratonic keel offsets positive crustal GPE toward neutrality
+    // without inverting continental pressure negative or altering oceanic ridge push.
+    const double potential = basePotential - std::min(std::max(0.0, basePotential), keelDipole);
     return {crust, rise, potential, sinkingLid + root, basaltBaseM, basaltBaseLoad, sinking};
 }
 

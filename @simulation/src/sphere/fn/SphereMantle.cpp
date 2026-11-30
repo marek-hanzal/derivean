@@ -1,5 +1,5 @@
 // Mantle heat exchange, anomaly transport and spectral velocity share one
-// step and one field on the mantle grid (297 lines).
+// step and one field on the mantle grid (305 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -165,8 +165,13 @@ void limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly)
 } // namespace
 
 double radiogenicHeatAt(double timeYears) {
-    // Radiogenic + primordial internal heat declines from ~4x present in early Hadean to ~1x at 4.6 Ga.
-    return 0.72 + 3.28 * exact::exp(-std::max(0.0, timeYears) / 1.85e9);
+    // Bulk Silicate Earth 4-isotope decay (238U, 235U, 232Th, 40K) normalized to 4.6 Gyr
+    // (Turcotte & Schubert 2014, Table 4.2, credits/planet.md).
+    const double beforeGyr = (4.6e9 - std::max(0.0, timeYears)) * 1.0e-9;
+    return 0.382 * exact::exp2(beforeGyr / 4.468)
+         + 0.017 * exact::exp2(beforeGyr / 0.7038)
+         + 0.405 * exact::exp2(beforeGyr / 14.05)
+         + 0.196 * exact::exp2(beforeGyr / 1.248);
 }
 
 SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
@@ -220,8 +225,8 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     constexpr double referenceOverturnMyr = MantleShellDepthM / (ReferenceMantleSpeedMPerYear * Myr);
     const double overturns = dtYears * m.rmsSpeed / MantleShellDepthM;
     const double elapsedAtReferenceMyr = overturns * referenceOverturnMyr;
-    const double growth = (0.38 + 0.55 * m.radiogenicHeat) * (elapsedAtReferenceMyr / 190.0);
-    const double damping = elapsedAtReferenceMyr / 250.0;
+    const double growth = (0.28 + 0.35 * std::min(3.0, m.radiogenicHeat)) * (elapsedAtReferenceMyr / 220.0);
+    const double damping = elapsedAtReferenceMyr / 210.0;
     const double slabCoolingK = dtYears * (440.0 / (85.0 * Myr));
 
     std::vector<double> nextTemp(total);
@@ -233,9 +238,12 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
             if (overturns > 0.0) {
                 const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
                 double dLat = lat, dLon = lon;
-                departureOnSphere(lat, lon, m.velEast[idx], m.velNorth[idx], dtYears, dLat, dLon);
+                // Advect thermal anomalies at half the surface return speed so
+                // pure-gradient poloidal flow does not artificially pinch cold
+                // downwellings into razor-thin filaments before lids localize.
+                departureOnSphere(lat, lon, 0.5 * m.velEast[idx], 0.5 * m.velNorth[idx], dtYears, dLat, dLon);
                 theta = interpolateMantle(mantleInterpolation(b, dLat, dLon), m.temp);
-                theta += theta * (growth * (1.0 - theta * theta / (210.0 * 210.0)) - damping);
+                theta += theta * (growth * (1.0 - theta * theta / (180.0 * 180.0)) - damping);
             }
             const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
             nextTemp[idx] = std::clamp(theta - slab * slabCoolingK, -MaxMantleAnomaly, MaxMantleAnomaly);

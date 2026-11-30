@@ -16,7 +16,9 @@ namespace {
 constexpr double CohesionPa = 5.0e6;
 constexpr double ReferenceStrain = 1.0e-15;
 constexpr double MinimumStrain = 1.0e-18;
-constexpr double MaximumViscosity = 1.0e25;
+// 3e23 Pa s gives a ~2,500-4,000 km screening length on mature plates (Flesch et al. 2000;
+// England & Molnar 1997) while keeping the thin-sheet PCG system well conditioned across L4-L6.
+constexpr double MaximumViscosity = 3.0e23;
 constexpr double StressExponent = 3.5;
 constexpr double StrainExponent = 1.0 / StressExponent - 1.0;
 
@@ -67,26 +69,48 @@ double strainFactor(double rate) {
 
 } // namespace
 
-LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond) {
+LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
+                                  double cratonShare, double damage) {
     if (thicknessM <= 0.0) return {};
     // The same invariant that sets the dislocation rate also limits the
     // stress by frictional yield (Moresi & Solomatov 1998, Eqs. 7–9, credits/planet.md).
-    // The viscosity ceiling and rate floor regularize the nearly rigid limit.
+    // Dehydrated cratonic keels strengthen creep and yield resistance (Hirth & Kohlstedt 1996; Jordan 1978).
+    // Grain/fault damage weakens ductile creep (up to 100x) and brittle megathrust
+    // friction/cohesion (up to 10x, down to ~0.0025 effective pore-pressured fault
+    // friction; Gao & Wang 2014; Bercovici & Ricard 2014) inside one unified law.
     constexpr int Layers = 8;
+    const double craton = std::clamp(cratonShare, 0.0, 1.0);
+    const double dmg = std::clamp(damage, 0.0, 1.0);
+    // Dehydrated cratonic interiors resist shear-damage runaway (Hirth & Kohlstedt 1996;
+    // Lenardic et al. 2003): oceanic boundaries weaken by 100x creep / 90% yield, while
+    // cratons retain structural coherence against gravitational spreading yet can still rift.
+    const double effectiveDmg = dmg * (1.0 - 0.50 * craton);
+    // Intact continental cratons obey hydrostatic Byerlee friction (~0.33 = 22x wet
+    // oceanic boundary friction; Brace & Kohlstedt 1980; Kohlstedt et al. 1995;
+    // England & Molnar 1997; Ghosh et al. 2009) and dehydrated olivine creep
+    // (~100x stiffer; Hirth & Kohlstedt 1996), supporting 35-45 km continents
+    // against gravitational spreading while mountain plateaus yield near ~60 km.
+    const double creepBoost = (1.0 + 100.0 * craton) / (1.0 + 99.0 * effectiveDmg);
+    const double yieldBoost = (1.0 + 21.0 * craton) * (1.0 - 0.90 * effectiveDmg);
+    // Cratonic continental keels retain ~1.5e24 Pa s effective viscosity (Lenardic et al. 2003;
+    // Hirth & Kohlstedt 1996) while oceanic lithosphere caps at 3.0e23 Pa s, keeping the
+    // thin-sheet PCG condition number well bounded across L4-L6 meshes.
+    const double localMaxViscosity = MaximumViscosity * (1.0 + 4.0 * craton);
     const double rate = std::max(MinimumStrain, strainPerSecond);
     const double factor = strainFactor(rate);
-    const double frictionSpan = friction * MantleDensity * Gravity * thicknessM;
+    const double frictionSpan = friction * yieldBoost * MantleDensity * Gravity * thicknessM;
+    const double cohesion = CohesionPa * yieldBoost;
     const double inverseRate = 0.5 / rate;
     LidStrength integral;
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
         const double temp = std::lerp(surfaceKelvin, PrimordialSolidusK, depthShare);
-        const double eta = referenceViscosity(temp);
+        const double eta = referenceViscosity(temp) * creepBoost;
         const double ductile = eta * factor;
-        const double yield = CohesionPa + frictionSpan * depthShare;
+        const double yield = cohesion + frictionSpan * depthShare;
         const double plastic = yield * inverseRate;
-        integral.viscosityPaS += std::min({ductile, plastic, MaximumViscosity});
-        if (plastic < std::min(ductile, MaximumViscosity)) {
+        integral.viscosityPaS += std::min({ductile, plastic, localMaxViscosity});
+        if (plastic < std::min(ductile, localMaxViscosity)) {
             // Invert tau = 2 eta_ref e_ref (e_dot/e_ref)^(1/n).
             // Only deformation in excess of creep at the yield stress damages rock.
             const double ratio = yield / (2.0 * eta * ReferenceStrain);

@@ -3,14 +3,26 @@
 #include "game/type/Game.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
 namespace derivean::app {
+
+struct LoadProgress {
+    float fraction{};
+    std::string stage{"Initializing"};
+    double currentYears{};
+    double targetYears{};
+    double etaSeconds{-1.0};
+    bool active{};
+};
 
 class WorldLoader {
 public:
@@ -24,8 +36,10 @@ public:
 
     ~WorldLoader();
     void start(uint64_t seed, double ageYears);
+    void cancel();
     void discard();
     std::optional<LoadedWorld> takeIfReady();
+    LoadProgress progress() const;
     void join();
     bool takeFailure();
 
@@ -37,9 +51,12 @@ private:
 
     void launchLocked(Request request);
 
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::optional<LoadedWorld> built_;
     std::optional<Request> pending_;
+    LoadProgress progress_;
+    std::chrono::steady_clock::time_point lastProgressAt_{};
+    std::atomic<bool> cancel_{false};
     bool loading_{};
     bool failed_{};
     bool discarded_{};

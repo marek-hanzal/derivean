@@ -52,9 +52,11 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         return;
     }
     // A sinking plate takes its rock out of the surface flow at the contact.
-    // Transport the remaining surface stock only after that partition.
-    planet.tectonics.arcSupply = subductSphereCrust(planet, dtYears, workers, flow.compression, flow.openedCells);
-    moveSphereCrust(planet, flow.flux, dtYears, workers);
+    // Deduct accepted subduction from edge flux so oceanic crust dives into the
+    // mantle rather than simultaneously piling onto the overriding plate.
+    auto flux = flow.flux;
+    planet.tectonics.arcSupply = subductSphereCrust(planet, dtYears, workers, flow.compression, flow.openedCells, flux);
+    moveSphereCrust(planet, flux, dtYears, workers);
     exchangeSphereCrust(planet, dtYears);
 }
 

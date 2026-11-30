@@ -1,5 +1,5 @@
 // The P1 membrane shares geometry, strain, and forcing between the
-// conjugate-gradient solve and direct force residual (550 lines).
+// conjugate-gradient solve and direct force residual (562 lines).
 #include "sphere/fn/LidMomentum.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -117,16 +117,20 @@ int incidentFace(const IcoGrid& grid, int cell, int side) {
 void validateFields(const IcoGrid& grid, std::span<const double> lengthSquared,
                     std::span<const Vec3> target, std::span<const Vec3> velocity,
                     std::span<const LidColumnStress> columnStress, std::span<const Vec3> slabPull,
-                    const LidMomentumGeometry* geometry) {
+                    const LidMomentumGeometry* geometry, std::span<const double> basalDragScale = {}) {
     if (target.size() != size_t(grid.cells) || velocity.size() != target.size() || lengthSquared.size() != target.size()
         || (!columnStress.empty() && columnStress.size() != target.size())
-        || (!slabPull.empty() && slabPull.size() != target.size()) || (geometry && geometry->grid != &grid))
+        || (!slabPull.empty() && slabPull.size() != target.size())
+        || (!basalDragScale.empty() && basalDragScale.size() != target.size())
+        || (geometry && geometry->grid != &grid))
         throw std::invalid_argument("lid momentum fields do not match the grid");
     for (double length : lengthSquared)
         if (!(length >= 0.0) || !std::isfinite(length)) throw std::invalid_argument("invalid squared lid screening length");
     for (const auto& [potential, bulkLengthSquared] : columnStress)
         if (!std::isfinite(potential) || !std::isfinite(bulkLengthSquared) || bulkLengthSquared < 0.0)
             throw std::invalid_argument("invalid lid column stress");
+    for (double scale : basalDragScale)
+        if (!(scale > 0.0) || !std::isfinite(scale)) throw std::invalid_argument("invalid basal drag scale");
 }
 
 PlanarStrain basisStrain(TangentVector value, TangentVector gradient) {
@@ -230,14 +234,14 @@ Block contribution(const TriangleGeometry& geometry, const TriangleStress& face,
             membraneProduct(face, a[1], b[0]), membraneProduct(face, a[1], b[1])};
 }
 
-DrivingForce drivingForce(const Frame& frame, double area, double inverseArea, bool closed, Vec3 target,
+DrivingForce drivingForce(const Frame& frame, double dragArea, double inverseArea, bool closed, Vec3 target,
                           const Vec3* pressure, const Vec3* slabPull) {
     const auto basal = closed ? frame.coordinates(target) : TangentVector{};
-    auto rhs = basal * area;
+    auto rhs = basal * dragArea;
     if (pressure) rhs = rhs + frame.coordinates(*pressure);
-    // All row terms are scaled by 1 / basal drag and use years.
+    // All row terms are scaled by 1 / reference basal drag and use years.
     if (closed && slabPull) rhs = rhs + frame.coordinates(*slabPull) * (JulianYear / BasalDrag);
-    return {rhs, pressure || slabPull ? rhs * inverseArea : basal};
+    return {rhs, pressure || slabPull ? rhs * inverseArea : basal * (dragArea * inverseArea)};
 }
 
 double forceToleranceSquared(double peakForcingSquared) {
@@ -261,7 +265,10 @@ void solve(const IcoGrid& grid, std::span<const Block> edgeBlocks, std::span<con
         }
         return result;
     };
-    const auto sweep = [&](const auto& work) { forBlocks(grid.cells, workers, work); };
+    // Avoid thread-pool synchronization overhead per CG iteration on L4/L5 meshes
+    // where a single serial sweep finishes faster than three barrier wakeups.
+    Workers* cgWorkers = grid.cells >= 20000 ? workers : nullptr;
+    const auto sweep = [&](const auto& work) { forBlocks(grid.cells, cgWorkers, work); };
     std::vector<TangentVector> applied(velocity.size()), residual(velocity.size()),
         direction(velocity.size()), preconditioned(velocity.size());
     const auto apply = [&](std::span<const TangentVector> input) {
@@ -373,11 +380,12 @@ std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoG
 void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared,
                       std::span<const Vec3> target, std::span<Vec3> velocity, Workers* workers,
                       std::span<LidStrain> strain, std::span<const LidColumnStress> columnStress,
-                      std::span<const Vec3> slabPull, const LidMomentumGeometry* prepared) {
+                      std::span<const Vec3> slabPull, const LidMomentumGeometry* prepared,
+                      std::span<const double> basalDragScale) {
     const int cells = grid.cells;
     if (!strain.empty() && strain.size() != target.size())
         throw std::invalid_argument("lid momentum fields do not match the grid");
-    validateFields(grid, lengthSquared, target, velocity, columnStress, slabPull, prepared);
+    validateFields(grid, lengthSquared, target, velocity, columnStress, slabPull, prepared, basalDragScale);
 
     const auto temporary = prepared ? LidMomentumGeometry{} : buildGeometry(grid, workers);
     const auto& geometry = prepared ? *prepared : temporary;
@@ -408,8 +416,10 @@ void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared
         double peak = 0.0;
         for (int i = first; i < last; ++i) {
             const double area = grid.area[i];
+            const double drag = basalDragScale.empty() ? 1.0 : basalDragScale[i];
+            const double dragArea = area * drag;
             const double inverseArea = 1.0 / area;
-            Block diagonal{area, 0.0, 0.0, area};
+            Block diagonal{dragArea, 0.0, 0.0, dragArea};
             Vec3 pressureForce{};
             bool coupled = false;
             for (int side = 0; side < grid.degree[i]; ++side) {
@@ -424,10 +434,10 @@ void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared
             const double inverseDet = 1.0 / (diagonal.xx * diagonal.yy - diagonal.xy * diagonal.yx);
             const Block inverse{diagonal.yy * inverseDet, -diagonal.xy * inverseDet,
                                 -diagonal.yx * inverseDet, diagonal.xx * inverseDet};
-            const auto [rhs, forcing] = drivingForce(frames[i], area, inverseArea, lengthSquared[i] > 0.0, target[i],
+            const auto [rhs, forcing] = drivingForce(frames[i], dragArea, inverseArea, lengthSquared[i] > 0.0, target[i],
                 columnStress.empty() ? nullptr : &pressureForce, slabPull.empty() ? nullptr : &slabPull[i]);
             rows[i] = {diagonal, inverse, rhs, inverseArea};
-            tangentVelocity[i] = coupled ? frames[i].coordinates(velocity[i]) : forcing;
+            tangentVelocity[i] = coupled ? frames[i].coordinates(velocity[i]) : rhs * (1.0 / dragArea);
             peak = std::max(peak, dot(forcing, forcing));
         }
         peakSquared[block] = peak;
@@ -444,8 +454,8 @@ void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared
 double lidMomentumForceError(const IcoGrid& grid, std::span<const double> lengthSquared,
                              std::span<const Vec3> target, std::span<const Vec3> velocity, Workers* workers,
                              std::span<const LidColumnStress> columnStress, std::span<const Vec3> slabPull,
-                             const LidMomentumGeometry& geometry) {
-    validateFields(grid, lengthSquared, target, velocity, columnStress, slabPull, &geometry);
+                             const LidMomentumGeometry& geometry, std::span<const double> basalDragScale) {
+    validateFields(grid, lengthSquared, target, velocity, columnStress, slabPull, &geometry, basalDragScale);
     if (grid.cells == 0) return 0.0;
 
     std::vector<TangentVector> tangentVelocity(velocity.size());
@@ -474,8 +484,10 @@ double lidMomentumForceError(const IcoGrid& grid, std::span<const double> length
         ForcePeak peak;
         for (int i = first; i < last; ++i) {
             const double area = grid.area[i];
+            const double drag = basalDragScale.empty() ? 1.0 : basalDragScale[i];
+            const double dragArea = area * drag;
             const double inverseArea = 1.0 / area;
-            auto applied = tangentVelocity[i] * area;
+            auto applied = tangentVelocity[i] * dragArea;
             Vec3 pressureForce{};
             // Contract the current strain with each test basis directly.
             // Each row gathers its own incident forces in mesh order.
@@ -488,7 +500,7 @@ double lidMomentumForceError(const IcoGrid& grid, std::span<const double> length
                 applied = applied + TangentVector{membraneProduct(stress, x, strain), membraneProduct(stress, y, strain)};
                 pressureForce = pressureForce + stress.pressureForce;
             }
-            const auto [rhs, forcing] = drivingForce(geometry.frame[i], area, inverseArea, lengthSquared[i] > 0.0, target[i],
+            const auto [rhs, forcing] = drivingForce(geometry.frame[i], dragArea, inverseArea, lengthSquared[i] > 0.0, target[i],
                 columnStress.empty() ? nullptr : &pressureForce, slabPull.empty() ? nullptr : &slabPull[i]);
             const auto residual = rhs - applied;
             const double residualSquared = dot(residual, residual) * inverseArea * inverseArea;

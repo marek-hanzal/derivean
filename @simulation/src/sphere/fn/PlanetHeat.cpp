@@ -1,4 +1,4 @@
-// Coupled mantle and surface energy solve (376 lines). Both sides of the
+// Coupled mantle and surface energy solve (414 lines). Both sides of the
 // thermal boundary share one conductive flux and one volatile partition.
 #include "sphere/fn/PlanetHeat.hpp"
 
@@ -45,7 +45,13 @@ const auto MantleBins = [] {
         const double z = x + 0.5 * dz;
         const double outer = 1.0 - x / PlanetRadius;
         const double inner = 1.0 - (x + dz) / PlanetRadius;
-        const double mass = SilicateDensity * dz * (outer * outer + outer * inner + inner * inner) / 3.0;
+        // PREM depth-averaged mantle density (Dziewonski & Anderson 1981, credits/planet.md):
+        // upper mantle ~3380 kg/m³, transition zone (410-660 km) ~3850 kg/m³, lower mantle
+        // (660-2900 km) compressing linearly from 4380 to 5560 kg/m³ (~4.01e24 kg total mass).
+        const double density = z < 410'000.0 ? 3380.0
+            : z < 660'000.0 ? 3850.0
+            : std::lerp(4380.0, 5560.0, (z - 660'000.0) / (MantleShellDepthM - 660'000.0));
+        const double mass = density * dz * (outer * outer + outer * inner + inner * inner) / 3.0;
         const double adiabat = exact::exp(SilicateExpansion * Gravity * z / SilicateHeatCapacity);
         // Abe (1997) linear pressure-depth approximation, Nikolaou et al. (2019) Eq. A6.
         bins[i] = {mass, adiabat, (PrimordialSolidusK + SilicateSolidusDepthSlope * z) / adiabat,
@@ -90,7 +96,10 @@ double lookupMantle(double value, double MantleKnot::*axis, double MantleKnot::*
 
 double mantleSolidLogViscosity(double potentialKelvin) {
     const double invT = 1.0 / std::max(500.0, potentialKelvin);
-    static const double referenceLogViscosity = exact::log(1.0e21);
+    // Whole-mantle effective convective viscosity (~5.0e20 Pa s at Tp = 1620 K,
+    // bridging ~4.5e19 Pa s asthenosphere and ~1e21-1e22 Pa s lower mantle;
+    // Turcotte & Schubert 2014; Korenaga 2013).
+    static const double referenceLogViscosity = exact::log(5.0e20);
     return referenceLogViscosity + (240'000.0 / 8.314462618) * (invT - 1.0 / ReferenceMantleKelvin);
 }
 
@@ -106,7 +115,8 @@ double mantleNusselt(double deltaK, double logViscosity) {
     constexpr double RayleighFactor = SilicateDensity * Gravity * SilicateExpansion
         * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / Diffusivity;
     const double rayleigh = RayleighFactor * std::max(0.0, deltaK) / exact::exp(logViscosity);
-    return std::max(1.0, 0.089 * exact::cbrt(rayleigh));
+    // Mobile-lid boundary-layer scaling Nu = 0.20 Ra^(1/3) (Turcotte & Schubert 2014, §6.21).
+    return std::max(1.0, 0.20 * exact::cbrt(rayleigh));
 }
 
 double interiorFlux(double potentialKelvin, double surfaceKelvin, const LidConductance& lid) {
@@ -144,7 +154,7 @@ SurfaceColumn surfaceColumn(const SpherePlanet& planet) {
     // the same sensible enthalpy in both phases across the split chemistry solve.
     const double dissolvedCarbonMass = planet.carbon.dissolvedMol * CarbonDioxideMolarKg / Area;
     const double bound = planet.ledger.boundWater * WaterToColumnMass;
-    const double isolated = (planet.ledger.slabWater + planet.ledger.magmaticWater) * WaterToColumnMass;
+    const double isolated = (planet.ledger.slabWater + planet.ledger.magmaticWater + planet.ledger.escapedWater) * WaterToColumnMass;
     // Water held in the crust still shares the effective sensible heat of
     // the surface reservoir, but does not supply its gas or liquid phases.
     return {dry, waterEnergyCurve(dry), planet.ledger.waterInventory * WaterToColumnMass - bound - isolated,
@@ -191,8 +201,12 @@ double absorbedShortwave(double age) {
 }
 
 double radiogenicFlux(double age) {
-    // Effective present mantle production per unit planetary surface (about 13 TW total).
-    return 0.025 * radiogenicHeatAt(age);
+    // Bulk Silicate Earth 4-isotope radiogenic production (~20 TW = 0.039 W/m² at 4.6 Gyr;
+    // Turcotte & Schubert 2014; Korenaga 2013) plus slowly decaying core-mantle boundary
+    // cooling (~14.3 TW = 0.028 W/m² at 4.6 Gyr; Davies & Davies 2010; Jaupart et al. 2015; Nimmo 2015).
+    const double rad = 0.039 * radiogenicHeatAt(age);
+    const double cmb = 0.028 * exact::exp((4.6e9 - std::max(0.0, age)) / 12.0e9);
+    return rad + cmb;
 }
 
 template<class Residual>
@@ -246,11 +260,12 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidCond
     if (carbon.mobileKgM2 > 0.0)
         commitMagmaCarbon(planet, surface.dry.carbonWeightPa / Gravity, surface.mantleCarbonKgM2);
     if (!planet.state.magmaOceanClosed && !planet.mantle.temp.empty()) {
-        // Once even the warmest surface column supports a crystal framework,
-        // a hot interior anomaly feeds a melt conduit beneath a lid.
+        // Require both a stiff surface column and the shallow mantle shell
+        // crossing below the rheological critical melt fraction (Monteux et al. 2016).
         const double peak = *std::max_element(planet.mantle.temp.begin(), planet.mantle.temp.end());
         constexpr double stiffBoundary = std::lerp(PrimordialSolidusK, PrimordialLiquidusK, 0.4);
-        planet.state.magmaOceanClosed = kelvin + planet.state.surfaceThermalResponse * peak <= stiffBoundary;
+        planet.state.magmaOceanClosed = shallowLiquidConvectionWeight(mantle) <= 0.0
+            && kelvin + planet.state.surfaceThermalResponse * peak <= stiffBoundary;
     }
     if (planet.state.magmaOceanClosed) planet.carbon.equilibratingMol = 0.0;
 }
@@ -362,14 +377,37 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
                         conductive + advected + absorbed - outgoing - (energy - oldSurfaceE) / seconds};
     };
 
-    const double kelvin = solveSurfaceKelvin(planet.surfaceKelvin, std::max(planet.surfaceKelvin, oldPotential) + 400.0,
+    const double maxBracketK = std::max({planet.surfaceKelvin, oldPotential, skinKelvin * 1.6}) + 600.0;
+    const double kelvin = solveSurfaceKelvin(planet.surfaceKelvin, maxBracketK,
                                             [&](double candidate) { return stateAt(candidate).residual; });
     const auto exchange = stateAt(kelvin);
     planet.state.mantlePotentialKelvin = exchange.potential;
     planet.state.mantleHeatFlux = exchange.conductive + advected;
     setSurface(planet, column, lid, exchange.mantle, exchange.carbon, kelvin, skinKelvin);
+    // Moist / runaway greenhouse hydrogen escape on solidified planets (Hunten 1973;
+    // Kasting 1988, credits/planet.md). Above the stratospheric cold-trap breakdown
+    // (~335-380 K), upper-atmosphere H2O photolyzes and escapes at the diffusion/XUV-limited
+    // rate (~1 Earth ocean per ~50 Myr at 100% steam), carrying its enthalpy to space.
+    double outgoingFlux = exchange.outgoing;
+    if (planet.state.magmaOceanClosed && kelvin > 335.0 && seconds > 0.0) {
+        const double vaporM3 = vaporWaterVolume(planet);
+        if (vaporM3 > 0.0) {
+            const double vaporKgM2 = vaporM3 * WaterToColumnMass;
+            const auto pressures = gasPressures(dryGases(planet), vaporKgM2);
+            const double vaporMixing = pressures.totalPa > 0.0 ? pressures.vaporPa / pressures.totalPa : 0.0;
+            const double coldTrapOpen = std::clamp((kelvin - 335.0) / 45.0, 0.0, 1.0);
+            constexpr double MaxEscapeKgM2s = 1.8e-9; // ~1 Earth ocean per 50 Myr at full steam
+            const double lostKgM2 = std::min(vaporKgM2, MaxEscapeKgM2s * coldTrapOpen * vaporMixing * seconds);
+            if (lostKgM2 > 0.0) {
+                const double energyBefore = surfaceEnthalpyJm2(planet);
+                planet.ledger.escapedWater += lostKgM2 / WaterToColumnMass;
+                const double energyAfter = surfaceEnthalpyJm2(planet);
+                outgoingFlux += (energyBefore - energyAfter) / seconds;
+            }
+        }
+    }
     updateSurfaceBoilingPoint(planet);
-    return {absorbed, exchange.outgoing, planet.state.mantleHeatFlux, source, exchange.conductive,
+    return {absorbed, outgoingFlux, planet.state.mantleHeatFlux, source, exchange.conductive,
             mantleBoundaryDepth(exchange.potential, kelvin)};
 }
 

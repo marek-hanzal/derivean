@@ -1,4 +1,4 @@
-// Planet construction and geological clock (283 lines). Startup and live
+// Planet construction and geological clock (316 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -39,7 +39,7 @@ constexpr double RapidCoolingStepYears = 0.1 * Myr;
 constexpr double CoolingStepYears = 1.0 * Myr;
 constexpr double SolidStepYears = 8.0 * Myr;
 constexpr double MinCondensationStepYears = 1.0;
-constexpr double EarthOceanVolume = 1.04e18;         // m³ finite global water inventory
+constexpr double EarthOceanVolume = 1.45e18;         // m³ finite global water inventory (1.335e18 m³ ocean, Charette & Smith 2010, plus mantle/crust retention)
 constexpr double TotalFelsicInventory = 9.0e18;      // m³ finite felsic crust + sediment + interior mantle budget
 constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shallow liquid stock
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
@@ -90,11 +90,29 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
     if (weathered) {
         updateMeanSphereRain(planet, workers);
         planet.landformExchange.resize(size_t(planet.grid->cells));
-        erodeSphereSurface(planet, dtYears, planet.landformExchange);
-        solveSphereSeaLevel(planet, false);
-        erodeSphereCoasts(planet, dtYears, workers);
-        updateSphereElevation(planet, workers);
-        solveSphereSeaLevel(planet, false);
+        // On a fully submerged ocean world (no dry land and no standing freshwater),
+        // rivers and coastal wave erosion have no subaerial cells to act on, so avoid
+        // repeating the expensive basin-settling and flexural elevation solves.
+        bool hasDryOrFresh = planet.freshwaterVolume > 0.0;
+        if (!hasDryOrFresh) {
+            for (size_t i = 0; i < planet.elevation.size(); ++i) {
+                const double head = marineLevelAt(planet, i);
+                if (head == DryWaterLevel || planet.elevation[i] >= head) {
+                    hasDryOrFresh = true;
+                    break;
+                }
+            }
+        }
+        if (hasDryOrFresh) {
+            erodeSphereSurface(planet, dtYears, planet.landformExchange);
+            solveSphereSeaLevel(planet, false);
+            erodeSphereCoasts(planet, dtYears, workers);
+            updateSphereElevation(planet, workers);
+            solveSphereSeaLevel(planet, false);
+        } else {
+            std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
+            std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);
+        }
         const double beforeHydration = planet.surfaceWater;
         stepSphereCrustWater(planet, dtYears, workers);
         if (planet.surfaceWater != beforeHydration) solveSphereSeaLevel(planet, false);
@@ -117,7 +135,7 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, Worker
     // Small absolute inventory changes already alter the first shoreline.
     // Once there is a sea, bound the change relative to its own volume.
     const double relativeLiquid = 0.12 * planet.surfaceWater;
-    const double liquidBudget = std::max(2.0e-4 * planet.ledger.waterInventory, relativeLiquid);
+    const double liquidBudget = std::max(1.0e-4 * planet.ledger.waterInventory, relativeLiquid);
     const double vaporBudget = 2.0 * std::max(0.01 * planet.ledger.waterInventory, relativeLiquid);
     const auto lid = lidConductance(planet, workers);
     SpherePlanet thermal;
@@ -137,9 +155,19 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, Worker
     return MinCondensationStepYears;
 }
 
-bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers) {
+bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
+                    const EvolutionProgressCallback& onProgress = {},
+                    const std::atomic<bool>* cancel = nullptr) {
     bool changed = false;
+    const double startYears = planet.time;
+    const auto report = [&] {
+        if (!onProgress) return;
+        onProgress({startYears, planet.time, targetYears, planet.surfaceKelvin,
+                    planet.state.magmaOceanClosed, planet.surfaceWater > 0.0});
+    };
+    report();
     while (true) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) return changed;
         const double remaining = targetYears - planet.time;
         if (planet.nextStepYears <= 0.0) {
             const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
@@ -166,6 +194,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers) 
         runGeologicalStep(planet, planet.nextStepYears, workers);
         planet.nextStepYears = 0.0;
         changed = true;
+        report();
     }
     planet.pendingYears = targetYears - planet.time;
     const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(targetYears).siderealDay));
@@ -183,7 +212,9 @@ bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
     return true;
 }
 
-SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Workers* workers) {
+SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Workers* workers,
+                                const EvolutionProgressCallback& onProgress,
+                                const std::atomic<bool>* cancel) {
     SpherePlanet planet;
     planet.seed = seed;
     planet.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(seed));
@@ -265,18 +296,20 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     stepSphereTectonics(planet, 0.0, {}, workers);
     updateSphereElevation(planet, workers);
     solveSphereSeaLevel(planet, false);
-    advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers);
-    publishSurface(planet, workers);
+    advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers, onProgress, cancel);
+    if (!cancel || !cancel->load(std::memory_order_relaxed)) publishSurface(planet, workers);
     return planet;
 }
 
-SpherePlanet seekSpherePlanet(const SpherePlanet& checkpoint, double time, Workers* workers) {
+SpherePlanet seekSpherePlanet(const SpherePlanet& checkpoint, double time, Workers* workers,
+                              const EvolutionProgressCallback& onProgress,
+                              const std::atomic<bool>* cancel) {
     if (!std::isfinite(time) || time < checkpoint.time)
-        return evolveSpherePlanet(checkpoint.seed, time, checkpoint.grid->level, workers);
+        return evolveSpherePlanet(checkpoint.seed, time, checkpoint.grid->level, workers, onProgress, cancel);
 
     SpherePlanet planet = checkpoint;
-    advanceGeology(planet, time, workers);
-    publishSurface(planet, workers);
+    advanceGeology(planet, time, workers, onProgress, cancel);
+    if (!cancel || !cancel->load(std::memory_order_relaxed)) publishSurface(planet, workers);
     return planet;
 }
 

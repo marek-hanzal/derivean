@@ -10,8 +10,10 @@ struct SphereSinkingLoad {
     double sedimentShare{}; // each sinking layer's fraction inside the conductive lid
     double basaltShare{};
     double residueShare{};
-    double excessKgM2{};    // attached layers and cold root relative to displaced mantle
+    double excessKgM2{};    // attached layers and cold root relative to displaced mantle (surface densities)
     double thermalExcessKgM2{}; // component of excess carried by the cold mantle root
+    double eclogiteExcessKgM2{}; // deep subduction excess mass after basalt -> eclogite densification
+    bool continental{};     // buoyant felsic crust that resists subduction (Cloos 1993)
 };
 
 struct SphereColumnLoad {

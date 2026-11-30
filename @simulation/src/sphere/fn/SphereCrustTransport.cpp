@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (360 lines) so every tracer follows its accepted material parcel.
+// owner (390 lines) so every tracer follows its accepted material parcel.
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "core/service/Workers.hpp"
@@ -184,6 +184,11 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
     // The conductive lid also decides where solid motion is allowed. Carry
     // its mean through each swept strip so overlap cannot drain a rigid cell.
     limiter[Lid] = 0.0;
+    // Compressive interface capturing (CICSAM; Ubbink & Issa 1999, credits/planet.md)
+    // activates only across sharp continent-ocean boundaries (lo < 0.25 hi),
+    // preserving exact 2nd-order linear reconstruction inside smooth continental interiors.
+    const double gradFelsicSq = slopeX[Felsic] * slopeX[Felsic] + slopeY[Felsic] * slopeY[Felsic];
+    const bool sharpFelsicMargin = gradFelsicSq > 0.0 && hi[Felsic] > 0.0 && lo[Felsic] < 0.25 * hi[Felsic];
     std::array<Stocks, 6> proposed{};
     Stocks total{};
     for (int k = 0; k < mesh.degree[cell]; ++k) {
@@ -194,6 +199,31 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
         const double y = face.centre.y - face.outwardPerM.y * sweep.halfWidth;
         for (size_t host = 0; host < HostCount; ++host) {
             if (stock[host] <= 0.0) continue;
+            if (host == Felsic && sharpFelsicMargin) {
+                const double fD = mean[Felsic];
+                const double fA = density[mesh.neighbors[cell][k]][Felsic];
+                const double gradDotD = 2.0 * (slopeX[Felsic] * face.centre.x + slopeY[Felsic] * face.centre.y);
+                const double fU = std::clamp(fA - 2.0 * gradDotD, 0.0, hi[Felsic]);
+                const double span = fA - fU;
+                double fFace = fD;
+                if (std::abs(span) > 1.0e-12) {
+                    const double tildeD = (fD - fU) / span;
+                    if (tildeD > 0.0 && tildeD < 1.0) {
+                        const double c = std::clamp(sweptFraction, 1.0e-6, 1.0);
+                        const double tildeCbc = std::min(1.0, tildeD / c);
+                        const double tildeUq = std::clamp((8.0 * c * tildeD + (1.0 - c) * (6.0 * tildeD + 3.0)) / 8.0,
+                                                          tildeD, tildeCbc);
+                        const double nSq = face.outwardPerM.x * face.outwardPerM.x + face.outwardPerM.y * face.outwardPerM.y;
+                        const double gDotN = slopeX[Felsic] * face.outwardPerM.x + slopeY[Felsic] * face.outwardPerM.y;
+                        const double cosSq = nSq > 0.0 ? std::clamp((gDotN * gDotN) / (gradFelsicSq * nSq), 0.0, 1.0) : 0.0;
+                        const double tildeF = std::lerp(tildeUq, tildeCbc, cosSq);
+                        fFace = fU + span * tildeF;
+                    }
+                }
+                proposed[k][Felsic] = std::max(0.0, fFace * sweep.area);
+                total[Felsic] += proposed[k][Felsic];
+                continue;
+            }
             const double change = limiter[host] * (slopeX[host] * x + slopeY[host] * y);
             const double bounded = std::clamp(change, lo[host] - mean[host], hi[host] - mean[host]);
             proposed[k][host] = std::max(0.0, stock[host] * sweep.fraction + bounded * sweep.area);

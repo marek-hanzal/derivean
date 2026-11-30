@@ -4,10 +4,21 @@
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 namespace derivean {
+
+struct NatureProgress {
+    float fraction{};
+    const char* stage{"Initializing"};
+    double currentYears{};
+    double targetYears{};
+};
+
+using NatureProgressCallback = std::function<void(const NatureProgress&)>;
 
 struct NatureOptions {
     uint64_t seed{42};
@@ -23,7 +34,9 @@ struct NatureOptions {
 // `sphere.planet` advances continuously on the game thread via `advanceSphereWorld`.
 class Nature {
 public:
-    explicit Nature(NatureOptions options, const sim::SpherePlanet* checkpoint = nullptr);
+    explicit Nature(NatureOptions options, const sim::SpherePlanet* checkpoint = nullptr,
+                    const NatureProgressCallback& onProgress = {},
+                    const std::atomic<bool>* cancel = nullptr);
     ~Nature();
     Nature(const Nature&) = delete;
     Nature& operator=(const Nature&) = delete;

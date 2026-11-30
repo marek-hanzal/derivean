@@ -1,13 +1,18 @@
+// Seafloor hydrothermal hydration, bend-fault serpentinization and bound-water
+// ledger accounting share one spatial water owner (255 lines).
 #include "sphere/fn/SphereCrustWater.hpp"
 
+#include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
+#include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
+#include "sphere/fn/WaterPhase.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
@@ -46,7 +51,9 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
     const auto& grid = *planet.grid;
     const bool hasAlteredCrust = !planet.alteredCrust.empty();
     const bool localStock = !planet.marineCellM3.empty();
-    std::vector<double> demands(size_t(grid.cells), 0.0);
+    const bool hasDamage = !planet.tectonics.damage.empty();
+    std::vector<double> shallowDemands(size_t(grid.cells), 0.0);
+    std::vector<double> buriedDemands(size_t(grid.cells), 0.0);
     const auto request = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double level = marineLevelAt(planet, size_t(i));
@@ -61,9 +68,16 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
                 exposedArea *= 1.0 - lava / std::max(lava, relief);
             }
             if (exposedArea <= 0.0) continue;
+            const double felsicM = planet.felsic[i] / area;
+            const double basaltM = planet.basalt[i] / area;
             const double cover = (planet.felsic[i] + sedimentVolume(planet, i)) / area;
             const double lid = lithosphereDepthAt(planet, size_t(i));
-            const double basaltDepth = std::min({planet.basalt[i] / area, lid - cover, CrustHydrationDepthM - cover});
+            // Fault-hosted hydrothermal circulation penetrates thin pelagic cover on
+            // oceanic crust, sealing off smoothly beneath >6 km continental cover
+            // (Fisher & Becker 2000; Ranero et al. 2003; Alt et al. 1996).
+            const double coverSeal = std::clamp(1.0 - std::max(0.0, cover - 1000.0) / 5000.0, 0.0, 1.0);
+            const double basaltDepth = std::min({basaltM, std::max(0.0, lid - cover),
+                                                 CrustHydrationDepthM * coverSeal});
             if (basaltDepth <= 0.0) continue;
 
             // Use the committed surface anomaly and Stefan lid. Rendered
@@ -78,23 +92,66 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
             const auto hydration = crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
             const double capacity = hydration.capacityKg / LiquidEquivalentDensity;
             const double existing = hasAlteredCrust ? planet.alteredCrust[i].shallowWater : 0.0;
-            const double requested = std::max(0.0, capacity - existing) * hydration.reactedFraction;
-            demands[i] = std::min(requested, localStock ? planet.marineCellM3[i] : waterDepth * area);
+            const double shallowReq = std::max(0.0, capacity - existing) * hydration.reactedFraction;
+            // Outer-rise bend faulting in mature rigid oceanic lithosphere (lid >= 35 km)
+            // opens deep seawater pathways through lower gabbro into serpentinized uppermost
+            // mantle below ~673 K (~2 wt% H2O; Ranero et al. 2003; Faccenda et al. 2009;
+            // van Keken et al. 2011).
+            double buriedReq = 0.0;
+            const double dmg = hasDamage ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
+            const double bendShare = std::clamp((dmg - 0.35) / 0.65, 0.0, 1.0);
+            if (bendShare > 0.0 && lid >= 35'000.0 && coverSeal > 0.0 && felsicM < 8'000.0
+                && basaltM > CrustHydrationDepthM && waterPhaseAt(top, pressure).liquidShare > 0.0) {
+                constexpr double SerpentiniteKelvin = 673.15;
+                constexpr double SerpentiniteWaterFraction = 0.020; // 2.0 wt% H2O (van Keken et al. 2011)
+                const double deepTop = surface + gradient * (cover + CrustHydrationDepthM);
+                if (deepTop < SerpentiniteKelvin) {
+                    const double thermalRoom = gradient > 0.0
+                        ? (SerpentiniteKelvin - deepTop) / gradient : 3'000.0;
+                    const double bendDepth = std::min({std::max(0.0, lid - cover - CrustHydrationDepthM),
+                                                       thermalRoom, 3'000.0 * bendShare * coverSeal});
+                    if (bendDepth > 0.0) {
+                        const double deepCap = bendDepth * exposedArea
+                            * (MantleDensity * SerpentiniteWaterFraction / LiquidEquivalentDensity);
+                        const double existingBuried = hasAlteredCrust ? planet.alteredCrust[i].buriedWater : 0.0;
+                        const double reacted = -exact::expm1(-dtYears / (5.0 * Myr));
+                        buriedReq = std::max(0.0, deepCap - existingBuried) * reacted;
+                    }
+                }
+            }
+            const double cellLimit = localStock ? planet.marineCellM3[i] : waterDepth * area;
+            const double totalReq = shallowReq + buriedReq;
+            if (totalReq > 0.0 && cellLimit > 0.0) {
+                const double cellScale = std::min(1.0, cellLimit / totalReq);
+                shallowDemands[i] = shallowReq * cellScale;
+                buriedDemands[i] = buriedReq * cellScale;
+            }
         }
     };
     if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, request, 2048);
     else request(0, grid.cells);
 
-    const double requested = std::accumulate(demands.begin(), demands.end(), 0.0);
+    const double requested = std::accumulate(shallowDemands.begin(), shallowDemands.end(), 0.0)
+                           + std::accumulate(buriedDemands.begin(), buriedDemands.end(), 0.0);
     if (requested <= 0.0) return;
-    if (!hasAlteredCrust) planet.alteredCrust.resize(demands.size());
+    if (!hasAlteredCrust) planet.alteredCrust.resize(shallowDemands.size());
     const double share = std::min(1.0, available / requested);
     double taken = 0.0;
     for (int i = 0; i < grid.cells; ++i) {
-        const double amount = std::min(demands[i] * share, available - taken);
-        if (localStock) planet.marineCellM3[i] -= amount;
-        planet.alteredCrust[i].shallowWater += amount;
-        taken += amount;
+        const double room = std::max(0.0, available - taken);
+        double shallowAmt = std::min(shallowDemands[i] * share, room);
+        double buriedAmt = std::min(buriedDemands[i] * share, std::max(0.0, room - shallowAmt));
+        if (localStock) {
+            const double before = planet.marineCellM3[i];
+            const double after = std::max(0.0, before - (shallowAmt + buriedAmt));
+            const double actual = before - after;
+            shallowAmt = std::min(shallowAmt, actual);
+            buriedAmt = actual - shallowAmt;
+            planet.marineCellM3[i] = after;
+        }
+        planet.alteredCrust[i].shallowWater += shallowAmt;
+        planet.alteredCrust[i].buriedWater += buriedAmt;
+        taken += shallowAmt + buriedAmt;
     }
     planet.surfaceWater -= taken;
     planet.ledger.boundWater += taken;
@@ -122,6 +179,7 @@ void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestinat
     debitBoundWater(planet, released);
     switch (destination) {
         case CrustWaterDestination::Surface: planet.surfaceWater += released; break;
+        case CrustWaterDestination::Vapor: break;
         case CrustWaterDestination::Mantle: planet.ledger.trappedWater += released; break;
         case CrustWaterDestination::MantleMelt: planet.ledger.dissolvedWater += released; break;
         case CrustWaterDestination::Slab: planet.ledger.slabWater += released; break;

@@ -463,7 +463,8 @@ void testInspectorAndEpochs() {
            && std::abs(parseAgeYearsInput("5 Myr") - 5.0e6) < 1.0
            && std::abs(parseAgeYearsInput("80m") - 80.0e6) < 1.0
            && std::abs(parseAgeYearsInput("500 kyr") - 5.0e5) < 1.0
-           && std::abs(parseAgeYearsInput("8 Gyr") - kMaxWorldAgeYears) < 1.0
+           && std::abs(parseAgeYearsInput("8 Gyr") - 8.0e9) < 1.0
+           && std::abs(parseAgeYearsInput("20 Gyr") - kMaxWorldAgeYears) < 1.0
            && std::abs(parseAgeYearsInput("500 foo", 4.6e9) - 4.6e9) < 1.0
            && std::abs(parseAgeYearsInput("1,000,000 yr", 4.6e9) - 4.6e9) < 1.0
            && std::abs(parseAgeYearsInput("bad", 4.6e9) - 4.6e9) < 1.0,

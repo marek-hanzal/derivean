@@ -3,6 +3,7 @@
 #include "game/type/Frame.hpp"
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
+#include "runtime/service/WorldLoader.hpp"
 #include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
@@ -64,7 +65,8 @@ public:
                 const derivean::render::RenderDiagnostics& diag,
                 const derivean::audio::AudioStats& audio,
                 uint64_t worldSeed, double worldAge, float fps, float frameMs,
-                uint32_t pxW, uint32_t pxH, float pixelScale);
+                uint32_t pxW, uint32_t pxH, float pixelScale,
+                const LoadProgress* loadProgress = nullptr);
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);
 
 private:

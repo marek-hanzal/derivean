@@ -1,4 +1,4 @@
-// Closed-basin descent, saddle routing and terrace geometry form one solve (309 lines).
+// Closed-basin descent, saddle routing and terrace geometry form one solve (329 lines).
 // Barnes, Callaghan & Wickert (2020, 2021), docs/credits/landscape.md.
 #include "sphere/fn/SphereWaterBasins.hpp"
 
@@ -30,14 +30,31 @@ struct HeapNode {
 int32_t meld(std::vector<HeapNode>& nodes, int32_t a, int32_t b) {
     if (a == None) return b;
     if (b == None) return a;
-    if (std::tie(nodes[b].height, nodes[b].index) < std::tie(nodes[a].height, nodes[a].index))
-        std::swap(a, b);
-    auto& root = nodes[a];
-    root.right = meld(nodes, root.right, b);
-    const auto rank = [&](int32_t i) { return i == None ? 0 : nodes[i].rank; };
-    if (rank(root.left) < rank(root.right)) std::swap(root.left, root.right);
-    root.rank = rank(root.right) + 1;
-    return a;
+    // The right spine of a leftist heap has length <= floor(log2(N + 1)) < 64.
+    int32_t spine[64];
+    int depth = 0;
+    while (a != None && b != None) {
+        if (nodes[b].height < nodes[a].height || (nodes[b].height == nodes[a].height && nodes[b].index < nodes[a].index))
+            std::swap(a, b);
+        spine[depth++] = a;
+        a = nodes[a].right;
+    }
+    int32_t merged = a != None ? a : b;
+    while (depth > 0) {
+        const int32_t nodeId = spine[--depth];
+        auto& root = nodes[nodeId];
+        root.right = merged;
+        const int32_t leftRank = root.left == None ? 0 : nodes[root.left].rank;
+        const int32_t rightRank = root.right == None ? 0 : nodes[root.right].rank;
+        if (leftRank < rightRank) {
+            std::swap(root.left, root.right);
+            root.rank = leftRank + 1;
+        } else {
+            root.rank = rightRank + 1;
+        }
+        merged = nodeId;
+    }
+    return merged;
 }
 
 int32_t removeTop(std::vector<HeapNode>& nodes, int32_t top) {
@@ -298,9 +315,12 @@ void settleSphereWaterBasins(const IcoGrid& grid, std::span<const double> floor,
     if (!wet) return;
 
     TerrainBasins terrain{grid, floor, {}, {}, {}, {}};
+    // Pack {floor[i], i} contiguously so std::sort avoids random floor[] indirections.
+    std::vector<std::pair<double, int32_t>> keyed(cells);
+    for (size_t i = 0; i < cells; ++i) keyed[i] = {floor[i], int32_t(i)};
+    std::sort(keyed.begin(), keyed.end());
     std::vector<int32_t> ordered(cells);
-    std::iota(ordered.begin(), ordered.end(), 0);
-    std::sort(ordered.begin(), ordered.end(), [&](int32_t a, int32_t b) { return lower(terrain, a, b); });
+    for (size_t i = 0; i < cells; ++i) ordered[i] = keyed[i].second;
     buildCatchments(terrain, ordered, marine, fresh);
     spillBasins(terrain);
     writeSurface(terrain, ordered, marine, fresh, head);

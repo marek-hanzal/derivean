@@ -1,4 +1,4 @@
-// Magmatic emplacement (349 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (473 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -26,6 +26,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -33,9 +34,15 @@
 namespace derivean::sim {
 namespace {
 
-// Lourenço et al. (2020), section 2.2, credits/planet.md. The intrusive
-// end member of their experiments gives a hot basal layer even on a cold lid.
-constexpr double IntrusiveShare = 0.90;
+// Lourenço et al. (2020), section 2.2, and Crisp (1984), credits/planet.md.
+// Plumes/arcs are predominantly intrusive (0.80); spreading ridges emplace a larger
+// extrusive pillow + sheeted-dike section (0.35 extrusive / 0.65 intrusive; Alt et al. 1996).
+constexpr double PlumeIntrusiveShare = 0.80;
+constexpr double RidgeIntrusiveShare = 0.65;
+// Shallow crustal chambers and eruptions transfer ~15% of extracted mantle CO₂
+// to the atmosphere/ocean, with the remainder retained in lower crustal gabbros
+// and hydrothermal carbonate veins (Dixon et al. 1995; Kelemen & Manning 2015).
+constexpr double CarbonDegassingShare = 0.15;
 constexpr double ThermalDiffusivity = 1e-6; // m²/s for silicate rock, Turcotte & Schubert (2014)
 
 MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
@@ -93,6 +100,9 @@ struct MeltTransfer {
     double waterToMantle{};
     double waterInMagma{};
     double carbonExsolved{};
+    double ridgeVolume{};
+    double arcVolume{};
+    double plumeVolume{};
     bool molten{};
 };
 
@@ -103,6 +113,9 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     planet.state.heatPipeFlux = 0.0;
     planet.state.magmaExtractionFlux = 0.0;
     planet.state.volcanicExtrusionKgM2s = 0.0;
+    planet.state.ridgeMagmaKm3Yr = 0.0;
+    planet.state.arcMagmaKm3Yr = 0.0;
+    planet.state.plumeMagmaKm3Yr = 0.0;
     planet.volcanicFeed.clear();
     const bool canExtract = planet.state.lithosphereM > 0.0 && planet.ledger.interiorBasalt > 0.0;
     const auto arc = std::exchange(planet.tectonics.arcSupply, {});
@@ -137,6 +150,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 total.magma.volume += supply.magma.volume;
                 total.magma.enthalpy += supply.magma.enthalpy;
                 total.waterSourceVolume += supply.waterSourceVolume;
+                total.buoyantVolume += supply.buoyantVolume;
             }
         });
     }
@@ -145,16 +159,61 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
         requested.magma.volume += part.magma.volume;
         requested.magma.enthalpy += part.magma.enthalpy;
         requested.waterSourceVolume += part.waterSourceVolume;
+        requested.buoyantVolume += part.buoyantVolume;
     }
     if (requested.magma.volume <= 0.0 && planet.magmaticCrust.empty()) return;
+
+    const double seconds = dtYears * JulianYear;
+    // Active intraplate plumes carry ~5–10% of Earth's mantle heat flux (~2–4 TW,
+    // ~1.5–2.5 km³/yr magma; Davies 1988, Sleep 1990, Crisp 1984). Under hotter
+    // Hadean/Archean conditions (Tp > 1680 K), plutonic-squishy-lid heat transport
+    // smoothly permits higher active emplacement (Lourenço et al. 2020).
+    const double potential = planet.state.mantlePotentialKelvin;
+    double plumeScale = 1.0;
+    if (requested.buoyantVolume > 0.0 && requested.magma.volume > 0.0) {
+        const double archetypeBlend = std::clamp((potential - 1660.0) / 100.0, 0.0, 1.0);
+        const double maxPlumeFluxW = std::lerp(0.10, 0.45, archetypeBlend) * std::max(0.08, planet.state.mantleHeatFlux);
+        const double plumeEnthalpyPerM3 = requested.magma.enthalpy / requested.magma.volume;
+        const double requestedPlumeFluxW = (requested.buoyantVolume * plumeEnthalpyPerM3) / (planetArea * seconds);
+        if (requestedPlumeFluxW > maxPlumeFluxW) {
+            plumeScale = maxPlumeFluxW / requestedPlumeFluxW;
+            const double cutRatio = 1.0 - plumeScale;
+            requested = {};
+            forBlocks([&](int block, int begin, int end) {
+                auto& total = demand[block];
+                total = {};
+                for (int i = begin; i < end; ++i) {
+                    auto& s = arrival[i];
+                    if (s.buoyantVolume > 0.0 && s.magma.volume > 0.0) {
+                        const double cut = cutRatio * (s.buoyantVolume / s.magma.volume);
+                        const double keep = 1.0 - cut;
+                        s.magma.volume *= keep;
+                        s.magma.enthalpy *= keep;
+                        s.waterSourceVolume *= keep;
+                        s.carbonSourceVolume *= keep;
+                        s.buoyantVolume *= plumeScale;
+                    }
+                    total.magma.volume += s.magma.volume;
+                    total.magma.enthalpy += s.magma.enthalpy;
+                    total.waterSourceVolume += s.waterSourceVolume;
+                    total.buoyantVolume += s.buoyantVolume;
+                }
+            });
+            for (const auto& part : demand) {
+                requested.magma.volume += part.magma.volume;
+                requested.magma.enthalpy += part.magma.enthalpy;
+                requested.waterSourceVolume += part.waterSourceVolume;
+                requested.buoyantVolume += part.buoyantVolume;
+            }
+        }
+    }
 
     // Moore and Webb (2013), credits/planet.md. The same finite melt supplies
     // both the volume of incoming rock and the transported heat.
     const double extracted = std::min(planet.ledger.interiorBasalt, requested.magma.volume);
     const double fraction = requested.magma.volume > 0.0 ? extracted / requested.magma.volume : 0.0;
-    const double potential = planet.state.mantlePotentialKelvin;
     const double mantleMass = planetArea * (mantleSolidMassKgM2(potential) + mantleMeltMassKgM2(potential));
-    const double extrusiveCarbonPerSourceVolume = fraction * (1.0 - IntrusiveShare)
+    const double carbonPerSourceVolume = fraction * CarbonDegassingShare
         * planet.carbon.mantleMol * BasaltDensity / mantleMass;
     // Each reacting parcel samples the bulk mantle water concentration.
     // Batch partition weights the processed mass by its local degree of melting.
@@ -163,17 +222,17 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     const double drawnTrapped = planet.ledger.trappedWater * mantleWaterShare;
     const double waterPerSourceVolume = requested.waterSourceVolume > 0.0
         ? (drawnDissolved + drawnTrapped) / requested.waterSourceVolume : 0.0;
-    const double erupted = extracted * (1.0 - IntrusiveShare);
-    const double seconds = dtYears * JulianYear;
     const double diffusionDepth = std::sqrt(ThermalDiffusivity * seconds);
     planet.magmaticCrust.resize(cells);
-    if (erupted > 0.0) planet.volcanicFeed.resize(cells);
-    if (planet.alteredCrust.empty() && (waterPerSourceVolume > 0.0 || planet.ledger.magmaticWater > 0.0))
+    if (extracted > 0.0) planet.volcanicFeed.resize(cells);
+    if (planet.alteredCrust.empty() && (waterPerSourceVolume > 0.0 || planet.ledger.magmaticWater > 0.0 || !arc.empty()))
         planet.alteredCrust.resize(cells);
     std::vector<MeltTransfer> transfers(size_t(blocks), MeltTransfer{});
     std::vector<double> waterAtVent(planet.marineCellM3.size());
+    std::vector<double> blockErupted(size_t(blocks), 0.0);
     forBlocks([&](int block, int begin, int end) {
         auto& transfer = transfers[block];
+        double localErupted = 0.0;
         for (int i = begin; i < end; ++i) {
             auto& hot = planet.magmaticCrust[i];
             const double depth = planet.solidLid[i];
@@ -189,16 +248,28 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             const double enthalpy = fraction * arrival[i].magma.enthalpy;
             const double water = waterPerSourceVolume * arrival[i].waterSourceVolume;
             if (volume <= 0.0 && hot.intrusion.volume <= 0.0 && hot.lava.volume <= 0.0 && hot.felsic.volume <= 0.0) continue;
-            const MagmaticStock intrusive{volume * IntrusiveShare, enthalpy * IntrusiveShare, water * IntrusiveShare};
+            const double ridgeShare = volume > 0.0
+                ? std::clamp(1.0 - (arrival[i].buoyantVolume + arrival[i].arcVolume) / arrival[i].magma.volume, 0.0, 1.0)
+                : 0.0;
+            if (volume > 0.0) {
+                const double arcPart = volume * std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
+                const double plumePart = volume * std::clamp(arrival[i].buoyantVolume / arrival[i].magma.volume, 0.0, 1.0);
+                transfer.arcVolume += arcPart;
+                transfer.plumeVolume += plumePart;
+                transfer.ridgeVolume += std::max(0.0, volume - arcPart - plumePart);
+            }
+            const double intrusiveShare = std::lerp(PlumeIntrusiveShare, RidgeIntrusiveShare, ridgeShare);
+            const MagmaticStock intrusive{volume * intrusiveShare, enthalpy * intrusiveShare, water * intrusiveShare};
             const MagmaticStock extrusive{volume - intrusive.volume, enthalpy - intrusive.enthalpy, water - intrusive.water};
+            localErupted += extrusive.volume;
             if (extrusive.volume > 0.0) {
                 const double arcVolume = extrusive.volume * (arrival[i].arcVolume / arrival[i].magma.volume);
                 planet.volcanicFeed[i] = {extrusive.volume / seconds, arcVolume / seconds};
             }
             const double surfacePressure = sphereSurfaceOverburden(planet, size_t(i));
             const double lavaCarbonCapacityPerM3 = BasaltDensity * basaltCarbonCapacityMolPerKg(surfacePressure);
-            transfer.carbonExsolved += std::max(0.0, arrival[i].carbonSourceVolume * extrusiveCarbonPerSourceVolume
-                - extrusive.volume * lavaCarbonCapacityPerM3);
+            transfer.carbonExsolved += std::max(0.0, arrival[i].carbonSourceVolume * carbonPerSourceVolume
+                - volume * CarbonDegassingShare * lavaCarbonCapacityPerM3);
             const double anomaly = interpolateMantle(samples[i], mantle.temp);
             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
             const double area = grid.area[i];
@@ -211,14 +282,58 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                                    + lavaDepth * BasaltDensity;
             const double basaltBottom = basaltTop + planet.basalt[i] / area;
             auto* alteration = planet.alteredCrust.empty() ? nullptr : &planet.alteredCrust[i];
+            // Mature arc columns (>10 km crust) differentiate hydrous mantle-wedge
+            // basaltic magma by fractional crystallization into buoyant felsic/andesitic
+            // magma plus dense garnet-pyroxenite cumulate residue (Jagoutz & Kelemen 2015).
+            MagmaticStock maficIntrusive = intrusive;
+            MagmaticStock arcFelsicIncoming{};
+            double arcCumulate = 0.0;
+            if (arrival[i].arcVolume > 0.0 && intrusive.volume > 0.0) {
+                const double felsicDepthM = planet.felsic[i] / area;
+                const double crustDepthM = (planet.felsic[i] + planet.basalt[i] + sedimentCover) / area;
+                // Intra-oceanic island arcs differentiate modestly (~6% tonalitic/felsic),
+                // whereas mature continental-margin (Andean) arcs undergo deep crustal MASH
+                // assimilation and fractional crystallization (~46% felsic + ~54% dense
+                // garnet-pyroxenite cumulate residue; Hildreth & Moorbath 1988; Jagoutz & Kelemen 2015).
+                const double edifice = std::clamp((crustDepthM - 2'000.0) / 5'000.0, 0.0, 1.0);
+                const double mashMaturity = std::clamp((felsicDepthM - 5'000.0) / 17'000.0, 0.0, 1.0);
+                const double arcIntrusiveShare = std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
+                const double diffFrac = std::lerp(0.06, 0.46, mashMaturity) * edifice * arcIntrusiveShare;
+                if (diffFrac > 0.0) {
+                    const double reactedBasalt = intrusive.volume * diffFrac;
+                    const double felsicVol = reactedBasalt * (BasaltDensity / FelsicDensity);
+                    const double felsicEnthalpy = intrusive.enthalpy * diffFrac;
+                    const double felsicWater = intrusive.water * diffFrac;
+                    maficIntrusive.volume -= reactedBasalt;
+                    maficIntrusive.enthalpy -= felsicEnthalpy;
+                    maficIntrusive.water -= felsicWater;
+                    arcFelsicIncoming = {felsicVol, felsicEnthalpy, felsicWater};
+                    transfer.felsicMade += felsicVol;
+                    if (alteration) {
+                        // The mafic complement of hydrous arc fractional crystallization
+                        // forms dense garnet-pyroxenite/hornblendite cumulate (~85% of the
+                        // remaining arc intrusive residue; Jagoutz & Kelemen 2015) that founders
+                        // back into the mantle without altering co-located ridge/plume basalt.
+                        const double remainingArcBasalt = std::max(0.0, intrusive.volume * arcIntrusiveShare - reactedBasalt);
+                        arcCumulate = std::min(maficIntrusive.volume, remainingArcBasalt * (0.85 * edifice));
+                        const double cumulateHeat = maficIntrusive.volume > 0.0
+                            ? maficIntrusive.enthalpy * (arcCumulate / maficIntrusive.volume) : 0.0;
+                        maficIntrusive.volume -= arcCumulate;
+                        maficIntrusive.enthalpy -= cumulateHeat;
+                        transfer.heatAtSurface += cumulateHeat;
+                        alteration->residue += arcCumulate;
+                    }
+                }
+            }
             // Match the terrain column order. Felsic melt sits below solid
             // basalt and above the incoming mafic intrusion and dense residue.
             const double felsicBottom = basaltBottom + felsicMeltDepth;
             const double emplacementDepth = felsicBottom > 0.0 ? std::min(depth, felsicBottom) : depth;
-            auto crystallizedIntrusion = coolStock(hot.intrusion, intrusive, emplacementDepth, localSurface, seconds);
+            auto crystallizedIntrusion = coolStock(hot.intrusion, maficIntrusive, emplacementDepth, localSurface, seconds);
             auto crystallizedLava = coolStock(hot.lava, extrusive, lavaDepth, localSurface, seconds);
-            auto crystallizedFelsic = coolStock(hot.felsic, {}, basaltBottom + 0.5 * felsicMeltDepth,
-                                               localSurface, seconds, definition::Granite.solidus);
+            auto crystallizedFelsic = coolStock(hot.felsic, arcFelsicIncoming,
+                                                std::max(1000.0, basaltBottom + 0.5 * felsicMeltDepth),
+                                                localSurface, seconds, definition::Granite.solidus);
             const double contact = std::min(emplacementDepth, basaltBottom);
             const double gap = emplacementDepth - contact;
             const double reach = std::max(0.0, diffusionDepth - gap);
@@ -288,19 +403,21 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             }
             if (extrusive.volume > 0.05 * area) {
                 planet.meltTime[i] = float(planet.time + dtYears);
-                if (fraction * (1.0 - IntrusiveShare) * arrival[i].arcVolume > 0.05 * area) {
+                if (extrusive.volume * (arrival[i].arcVolume / arrival[i].magma.volume) > 0.05 * area) {
                     planet.basement[i] = Basement::Arc;
                 } else if (planet.basement[i] == Basement::Arc) {
                     planet.basement[i] = Basement::Oceanic;
                 }
             }
         }
+        blockErupted[block] = localErupted;
     });
+    const double erupted = std::accumulate(blockErupted.begin(), blockErupted.end(), 0.0);
 
     double surfaceRelease = 0.0, recycledHeat = 0.0, recycledVolume = 0.0, recycledFelsic = 0.0;
     double meltedLidVolume = 0.0, felsicMade = 0.0;
     double waterMelted = 0.0, waterCrystallized = 0.0, waterExsolved = 0.0, waterToMantle = 0.0, waterInMagma = 0.0;
-    double carbonExsolved = 0.0;
+    double carbonExsolved = 0.0, ridgeVol = 0.0, arcVol = 0.0, plumeVol = 0.0;
     bool hasMelt = false;
     for (const auto& transfer : transfers) {
         surfaceRelease += transfer.heatAtSurface;
@@ -315,6 +432,9 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
         waterToMantle += transfer.waterToMantle;
         waterInMagma += transfer.waterInMagma;
         carbonExsolved += transfer.carbonExsolved;
+        ridgeVol += transfer.ridgeVolume;
+        arcVol += transfer.arcVolume;
+        plumeVol += transfer.plumeVolume;
         hasMelt |= transfer.molten;
     }
     if (!hasMelt) planet.magmaticCrust.clear();
@@ -344,6 +464,10 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     planet.state.magmaExtractionFlux = (fraction * requested.magma.enthalpy - recycledHeat) / (planetArea * seconds);
     planet.state.heatPipeFlux = surfaceRelease / (planetArea * seconds);
     planet.state.volcanicExtrusionKgM2s = erupted * BasaltDensity / (planetArea * seconds);
+    const double km3PerYear = 1.0e9 * dtYears;
+    planet.state.ridgeMagmaKm3Yr = ridgeVol / km3PerYear;
+    planet.state.arcMagmaKm3Yr = arcVol / km3PerYear;
+    planet.state.plumeMagmaKm3Yr = plumeVol / km3PerYear;
 }
 
 } // namespace derivean::sim

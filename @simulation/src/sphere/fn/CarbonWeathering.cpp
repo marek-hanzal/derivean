@@ -109,7 +109,13 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
                 const double saltDepth = head - std::max(ground, fresh);
                 const double kelvin = hasTemperature ? planet.temperature[i] : planet.surfaceKelvin;
                 if (head != DryWaterLevel && saltDepth > 0.0) {
-                    const double basaltReach = std::min(basalt, std::min(lid, CrustHydrationDepthM) - cover - felsic);
+                    // Seafloor hydrothermal carbonation persists through thin pelagic cover
+                    // along oceanic faults, sealing smoothly under >6 km continental crust
+                    // (Coogan & Gillis 2013; Krissansen-Totton et al. 2018).
+                    const double marineCover = cover + felsic;
+                    const double coverSeal = std::clamp(1.0 - std::max(0.0, marineCover - 1000.0) / 5000.0, 0.0, 1.0);
+                    const double basaltReach = std::min({basalt, std::max(0.0, lid - marineCover),
+                                                         CrustHydrationDepthM * coverSeal});
                     if (basaltReach <= 0.0 || marineRate <= 0.0) continue;
                     // Appendix C's empirical pore warming over the seabed;
                     // shallow basins follow local water temperature.

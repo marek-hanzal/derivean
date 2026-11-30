@@ -112,9 +112,15 @@ Murray, C. D., Dermott, S. F. (1999). *Solar System Dynamics*. Cambridge Univers
 
 ### Gough 1981: the faint young Sun
 Gough, D. O. (1981). Solar interior structure and luminosity variations. *Solar Physics* 74(1), 21–34. doi:10.1007/BF00151270
-- **Model:** L = L☉ / (1 + 0.4 (1 − t/t☉)).
+- **Model:** L = L☉ / (1 + 0.4 (1 − t/t☉)), held exact across the main sequence through 9.5 Gyr.
 - **Used in:** `@simulation/src/astronomy/constant/DeepTime.hpp:21`, `:24`; `@simulation/src/astronomy/fn/DeepTime.cpp:50`; `@simulation/src/astronomy/type/DeepTime.hpp:12`.
-- **Checked by:** `@simulation/test/AstronomyEvents.cpp:146`: the young Sun gives 1/1.4 of today's light.
+- **Checked by:** `@simulation/test/AstronomyEvents.cpp`: the young Sun gives 1/1.4 of today's light and matches Gough at 9.5 Gyr.
+
+### Schröder and Connon Smith 2008: subgiant and red-giant solar evolution
+Schröder, K.-P., Connon Smith, R. (2008). Distant future of the Sun and Earth revisited. *Monthly Notices of the Royal Astronomical Society* 386(1), 155–163. doi:10.1111/j.1365-2966.2008.13022.x
+- **Model:** Table 1 solar-mass (1 M☉, Z = 0.0188) post-main-sequence luminosity knots from 9.5 Gyr through the subgiant branch and tip of the red-giant branch (2,730 L☉ at 12.17 Gyr), interpolated in $\log L$ for continuous post-main-sequence insolation.
+- **Used in:** `@simulation/src/astronomy/fn/DeepTime.cpp` (`solarLuminosityAt`).
+- **Checked by:** `@simulation/test/AstronomyEvents.cpp`: continuous join at 9.5 Gyr, monotonic brightening, and 2,730 L☉ at 12.17 Gyr.
 
 ### Berger 1978: daily insolation
 Berger, A. (1978). Long-term variations of daily insolation and Quaternary climatic changes. *Journal of the Atmospheric Sciences* 35(12), 2362–2367. doi:10.1175/1520-0469(1978)035<2362:LTVODI>2.0.CO;2

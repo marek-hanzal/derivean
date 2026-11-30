@@ -126,6 +126,7 @@ int main(int argc, char** argv) {
     derivean::render::WorldRenderer renderer;
     if (!renderer.init(window)) {
         std::fprintf(stderr, "WorldRenderer init failed\n");
+        loader.cancel();
         loader.join();
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -257,6 +258,7 @@ int main(int argc, char** argv) {
 
     if (!ui.init(renderer.device(), renderer.swapchainFormat(), uint32_t(pxW), uint32_t(pxH), pixelScale, std::move(uiCb))) {
         std::fprintf(stderr, "GameUi init failed\n");
+        loader.cancel();
         loader.join();
         audio.destroy();
         renderer.destroy();
@@ -280,7 +282,7 @@ int main(int argc, char** argv) {
         const auto frameStart = std::chrono::steady_clock::now();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_EVENT_QUIT) {
+            if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 input.quitRequested = true;
                 continue;
             }
@@ -415,8 +417,9 @@ int main(int argc, char** argv) {
             framePtr ? framePtr->eye : derivean::Position{}, input.yaw, input.pitch};
         audio.update(framePtr, listener, dt, input.menuOpen || input.globeOpen);
 
+        const derivean::app::LoadProgress loadProg = loader.progress();
         ui.update(framePtr, planetPtr, stormsPtr, eventsPtr, impactsPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
-                  smoothFps, smoothMs, uint32_t(pxW), uint32_t(pxH), pixelScale);
+                  smoothFps, smoothMs, uint32_t(pxW), uint32_t(pxH), pixelScale, &loadProg);
 
         renderer.renderFrame(framePtr, camIn, rOpts, dt,
                              [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* swap, uint32_t sw, uint32_t sh) {
@@ -484,6 +487,10 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Hide the window and cancel background planet evolution immediately so closing
+    // during generation responds right away while workers exit cleanly after the current step.
+    SDL_HideWindow(window);
+    loader.cancel();
     simThread.stop();
     loader.join();
     audio.destroy();

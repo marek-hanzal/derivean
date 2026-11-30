@@ -88,7 +88,8 @@ double vaporMassAt(DryGasColumn dry, double vaporPa) {
 GasPressures gasPressures(DryGasColumn dry, double vaporKgM2) {
     const double vaporWeight = vaporKgM2 * Gravity;
     const double total = dryWeight(dry) + vaporWeight;
-    const double ratio = total / (dryMolesScaledToWater(dry) + vaporWeight);
+    const double denom = dryMolesScaledToWater(dry) + vaporWeight;
+    const double ratio = denom > 0.0 ? total / denom : 1.0;
     return {total, vaporWeight * ratio, dry.carbonWeightPa * (WaterMolarMass / CarbonMolarMass) * ratio, ratio};
 }
 

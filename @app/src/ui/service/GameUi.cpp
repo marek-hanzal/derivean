@@ -1,4 +1,4 @@
-// RmlUi HUD and globe binding (798 lines). Shared UI state keeps event routing and frame updates consistent.
+// RmlUi HUD and globe binding (834 lines). Shared UI state keeps event routing and frame updates consistent.
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -375,7 +375,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                     const derivean::render::RenderDiagnostics& diag,
                     const derivean::audio::AudioStats& audio,
                     uint64_t worldSeed, double worldAge, float fps, float frameMs,
-                    uint32_t pxW, uint32_t pxH, float pixelScale) {
+                    uint32_t pxW, uint32_t pxH, float pixelScale,
+                    const LoadProgress* loadProgress) {
     if (!ctx_ || !doc_) return;
     if (pxW != lastW_ || pxH != lastH_ || std::abs(pixelScale - lastScale_) > 0.01f) {
         lastW_ = pxW;
@@ -424,10 +425,45 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         setVisible("globe-volcano-pin", false);
     }
     if (!ready) {
-        char lbuf[128];
+        char lbuf[160];
         std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
                       static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
         setText("loading-status", lbuf);
+        const float pct = loadProgress ? std::clamp(loadProgress->fraction * 100.0f, 0.0f, 100.0f) : 0.0f;
+        if (auto* fill = doc_->GetElementById("loading-bar-fill")) {
+            char wbuf[24];
+            std::snprintf(wbuf, sizeof(wbuf), "%.1f%%", pct);
+            fill->SetProperty("width", wbuf);
+        }
+        char etaBuf[40]{};
+        if (loadProgress && loadProgress->etaSeconds >= 0.0) {
+            const int totalSec = std::max(1, int(std::lround(loadProgress->etaSeconds)));
+            if (totalSec >= 3600) {
+                std::snprintf(etaBuf, sizeof(etaBuf), " · ~%dh %dm left", totalSec / 3600, (totalSec % 3600) / 60);
+            } else if (totalSec >= 60) {
+                std::snprintf(etaBuf, sizeof(etaBuf), " · ~%dm %02ds left", totalSec / 60, totalSec % 60);
+            } else {
+                std::snprintf(etaBuf, sizeof(etaBuf), " · ~%ds left", totalSec);
+            }
+        } else if (loadProgress && loadProgress->active && loadProgress->fraction < 0.90f) {
+            std::snprintf(etaBuf, sizeof(etaBuf), " · estimating...");
+        }
+        char dbuf[200];
+        if (loadProgress && !loadProgress->stage.empty()) {
+            if (loadProgress->targetYears > 0.0 && loadProgress->fraction < 0.89f) {
+                std::snprintf(dbuf, sizeof(dbuf), "%s · %s / %s (%.0f%%)%s",
+                              escapeRml(loadProgress->stage).c_str(),
+                              formatEpochLabel(loadProgress->currentYears).c_str(),
+                              formatEpochLabel(loadProgress->targetYears).c_str(),
+                              pct, etaBuf);
+            } else {
+                std::snprintf(dbuf, sizeof(dbuf), "%s (%.0f%%)%s",
+                              escapeRml(loadProgress->stage).c_str(), pct, etaBuf);
+            }
+        } else {
+            std::snprintf(dbuf, sizeof(dbuf), "Initializing (%.0f%%)", pct);
+        }
+        setText("loading-detail", dbuf);
     }
     const bool inspectRising = input.showInspect && !wasInspectOpen_;
     wasInspectOpen_ = input.showInspect;
@@ -487,7 +523,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             setActiveClass("btn-rate-600", std::abs(input.timeRate - 600.0) < 1.0);
             setActiveClass("btn-rate-3600", std::abs(input.timeRate - 3600.0) < 1.0);
             const int lens = std::clamp(input.globeView.lens, 0, 7);
-            const bool magmaLegend = lens == 0 && !frameHasOcean && worldAge < 5.0e6;
+            const bool magmaLegend = lens == 0 && !frameHasOcean && (worldAge < 5.0e6 || (spherePlanet && spherePlanet->surfaceKelvin > 1200.0));
             setText("globe-lens-hint", magmaLegend ? "Rock and exposed magma" : kLensHints[lens]);
             for (int l = 0; l < 8; ++l) {
                 char lid[24];

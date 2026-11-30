@@ -25,20 +25,22 @@ struct LidColumnStress {
 std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, Workers* workers);
 
 // Screening length squared (m²) is the integrated lid viscosity divided by
-// basal drag. Zero marks an open cell. Target and warm start use m/yr.
+// reference basal drag. Zero marks an open cell. Target and warm start use m/yr.
 // Optional rates in yr⁻¹ are area-weighted RMS invariants of the solved sheet.
 // Slab pull is the integrated force in N applied at each attached contact host.
+// Optional basalDragScale scales the local asthenospheric drag relative to BasalDrag.
 void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared,
                       std::span<const Vec3> target, std::span<Vec3> velocity, Workers* workers,
                       std::span<LidStrain> strain = {}, std::span<const LidColumnStress> columnStress = {},
-                      std::span<const Vec3> slabPull = {}, const LidMomentumGeometry* geometry = nullptr);
+                      std::span<const Vec3> slabPull = {}, const LidMomentumGeometry* geometry = nullptr,
+                      std::span<const double> basalDragScale = {});
 
 // Peak area-normalized force error divided by the solver tolerance. A value
 // at most one satisfies the force criterion for the supplied coefficients.
 double lidMomentumForceError(const IcoGrid& grid, std::span<const double> lengthSquared,
                              std::span<const Vec3> target, std::span<const Vec3> velocity, Workers* workers,
                              std::span<const LidColumnStress> columnStress, std::span<const Vec3> slabPull,
-                             const LidMomentumGeometry& geometry);
+                             const LidMomentumGeometry& geometry, std::span<const double> basalDragScale = {});
 
 // Compressive membrane traction normal to each dual face, in N/m. The
 // nonnegative output excludes the linearized column restoring pressure.

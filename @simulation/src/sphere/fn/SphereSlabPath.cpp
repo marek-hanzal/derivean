@@ -78,12 +78,10 @@ SlabPathIntake takePortion(SlabPathIntake& intake, double share) {
 
 void exchangeHeat(SlabPathIntake& intake, double years, double ambientKelvin) {
     if (years <= 0.0 || intake.thermalThicknessM <= 0.0) return;
-    // The first mode of conduction across a slab of finite thickness, with
-    // the same thermal properties as the conductive mantle column. Knight
-    // et al. (2021), credits/planet.md, show the loss of thermal buoyancy
-    // in slow subduction.
+    // Thermal conduction into a descending slab of thickness H (insulated on its
+    // cold upper surface during shallow underthrusting; Turcotte & Schubert 2014).
     constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
-    constexpr double cooling = std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
+    constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
     const double depth = intake.thermalThicknessM;
     const double retained = exact::exp(-cooling * years / (depth * depth));
     intake.thermalExcessKg *= retained;

@@ -11,7 +11,7 @@ struct SpherePlanet;
 // Bind water from the solved marine inventory into reachable solid basalt.
 void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
 
-enum class CrustWaterDestination { Surface, Mantle, MantleMelt, Slab, Magma };
+enum class CrustWaterDestination { Surface, Vapor, Mantle, MantleMelt, Slab, Magma };
 
 // Commit a withdrawal already made from the columns, in m³ of liquid equivalent.
 void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestination destination);

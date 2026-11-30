@@ -64,11 +64,11 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
 
 void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, double energyJm2, double seconds) {
     if (seconds <= 0.0 || planet.solidLid.empty()) return;
-    // Stefan boundary: conduction through the lid removes heat from its
-    // freezing front, while the mantle delivers heat to that front. The
-    // latent energy per volume uses the same bulk silicate as PlanetHeat.
-    constexpr double fusionEnergy = SilicateDensity * SilicateFusionJkg;
+    // Stefan boundary: conduction through the lid removes both latent heat
+    // and the sensible heat of cooling the newly frozen rock (Turcotte & Schubert 2014, §4.18).
+    // At deltaK == 0 this reduces strictly to pure fusion enthalpy.
     const double deltaK = PrimordialSolidusK - surfaceKelvin;
+    const double fusionEnergy = SilicateDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
     const double conduction = SilicateConductivity * deltaK;
     const double thickness = planet.solidLid[cell];
     // Magmatic emplacement already heats and remelts its local host stock.

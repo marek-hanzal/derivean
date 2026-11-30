@@ -15,7 +15,7 @@ namespace derivean::sim {
 namespace {
 
 double uncondensedWaterResidual(const SpherePlanet& planet) {
-    return planet.ledger.waterInventory - rockWaterVolume(planet) - planet.surfaceWater;
+    return planet.ledger.waterInventory - rockWaterVolume(planet) - planet.surfaceWater - planet.ledger.escapedWater;
 }
 
 } // namespace
@@ -50,7 +50,8 @@ double waterBudgetError(const SpherePlanet& planet) {
     const double slabs = slabWaterVolume(planet);
     const double magma = magmaticWaterVolume(planet);
     const double residual = uncondensedWaterResidual(planet);
-    const double total = mantleWaterVolume(planet) + planet.surfaceWater + bound + slabs + magma + std::max(0.0, residual);
+    const double total = mantleWaterVolume(planet) + planet.surfaceWater + planet.ledger.escapedWater
+                       + bound + slabs + magma + std::max(0.0, residual);
     const double error = std::max({std::abs(total - inventory), -residual, std::abs(bound - planet.ledger.boundWater),
                                    std::abs(slabs - planet.ledger.slabWater), std::abs(magma - planet.ledger.magmaticWater)});
     return inventory > 0.0 ? error / inventory : error;
@@ -86,9 +87,17 @@ MantleWaterPartition mantleWaterAt(const SpherePlanet& planet, double potentialK
         const double previousSolid = mantleSolidMassKgM2(potentialKelvin) - crystallized;
         retained = trapped * (crystallized / previousSolid);
     }
-    // Once sealed, atmospheric exchange follows the water in locally
-    // extracted melt. Thermal partitioning only moves water inside the mantle.
-    const double isolated = planet.state.magmaOceanClosed ? std::max(0.0, dissolved - retained) : 0.0;
+    // Once the surface lid has stiffened, remaining magma-ocean melt continues
+    // to degas as it crystallizes (Hamano et al. 2013): only the fraction still
+    // molten remains dissolved/isolated in the interior, while newly frozen rock
+    // retains `retention` in cumulates and expels the rest to the surface.
+    double isolated = 0.0;
+    if (planet.state.magmaOceanClosed) {
+        if (crystallized > 0.0 && previous > 0.0)
+            isolated = dissolved * (melt / previous);
+        else if (melt > 0.0)
+            isolated = std::max(0.0, dissolved - retained);
+    }
     return {melt, isolated, trapped + retained};
 }
 
