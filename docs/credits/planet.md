@@ -105,7 +105,13 @@ Dziuk, G. (1988). Finite Elements for the Beltrami Operator on Arbitrary Surface
 
 Dziuk, G., Elliott, C. M. (2013). Finite element methods for surface PDEs. *Acta Numerica* 22, 289–396. Section 4.3 describes continuous piecewise-linear elements on triangulated surfaces. `LidMomentum.cpp` uses the planar triangle basis and area integration for its membrane. [DOI](https://doi.org/10.1017/S0962492913000056)
 
-Hestenes, M. R., and Stiefel, E. (1952). Methods of conjugate gradients for solving linear systems. *Journal of Research of the National Bureau of Standards* 49(6), 409–436. `LidMomentum.cpp` uses block-diagonal preconditioning and conjugate gradients for the symmetric membrane force balance. [DOI](https://doi.org/10.6028/jres.049.044)
+Hestenes, M. R., and Stiefel, E. (1952). Methods of conjugate gradients for solving linear systems. *Journal of Research of the National Bureau of Standards* 49(6), 409–436. `LidMomentum.cpp` uses preconditioned conjugate gradients for the symmetric membrane force balance. [DOI](https://doi.org/10.6028/jres.049.044)
+
+Brandt, A. (1977). Multi-level adaptive solutions to boundary-value problems. *Mathematics of Computation* 31(138), 333–390. `LidMultigrid.cpp` uses a zero-fill-in Galerkin geometric multigrid V-cycle preconditioner ($A_c = P^T A_f P$) on the nested icosahedral hierarchy with rigid-rotation-exact tangent prolongation, 2-step Chebyshev smoothing, and direct $L_0$ Cholesky solves. [DOI](https://doi.org/10.1090/S0025-5718-1977-0431719-X)
+
+Trottenberg, U., Oosterlee, C. W., and Schüller, A. (2001). *Multigrid*. Academic Press, ISBN 978-0-12-701070-0. Galerkin variational coarsening ($A_c = P^T A_f P$) and symmetric pre/post Chebyshev V-cycle smoothing for SPD preconditioned conjugate gradients in `LidMultigrid.cpp`.
+
+Dowell, M., and Jarratt, P. (1971). A modified regula falsi method for computing the root of an equation. *BIT Numerical Mathematics* 11(2), 168–174. `PlanetHeat.cpp` and `ArcPetrology.cpp` use safeguarded Illinois modified regula falsi with bisection fallback for monotonic thermal and hydrous-melting root solves. [DOI](https://doi.org/10.1007/BF01934364)
 
 ### Conductive lid strength and asthenospheric shear
 

@@ -1,5 +1,5 @@
 // Mantle heat exchange, anomaly transport and spectral velocity share one
-// step and one field on the mantle grid (305 lines).
+// step and one field on the mantle grid (317 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -41,9 +41,8 @@ MantleInterpolation mantleInterpolation(const SpectralBasis& b, double lat, doub
     return {{j0 * nLon + i0, j0 * nLon + i1, j1 * nLon + i0, j1 * nLon + i1}, wi, wj};
 }
 
-void departureOnSphere(double lat, double lon, double uEast, double vNorth, double dtYears, double& dLat, double& dLon) {
-    const double sinL = exact::sin(lat), cosL = exact::cos(lat);
-    const double sinP = exact::sin(lon), cosP = exact::cos(lon);
+void departureOnSphereTrig(double sinL, double cosL, double sinP, double cosP,
+                           double uEast, double vNorth, double dtYears, double& dLat, double& dLon) {
     const Vec3 pos{cosL * cosP, cosL * sinP, sinL};
     const Vec3 east{-sinP, cosP, 0.0};
     const Vec3 north{-sinL * cosP, -sinL * sinP, cosL};
@@ -77,13 +76,18 @@ void refreshMantleVelocity(SphereMantle& m, double speed) {
     toSpectral(b, m.temp, tRe, tIm);
     std::vector<double> phiRe(static_cast<size_t>(b.modes), 0.0), phiIm(static_cast<size_t>(b.modes), 0.0);
     std::vector<double> divRe(static_cast<size_t>(b.modes), 0.0), divIm(static_cast<size_t>(b.modes), 0.0);
+    std::vector<double> gainByL(static_cast<size_t>(b.truncation) + 1, 0.0);
+    for (int l = 1; l <= b.truncation; ++l) {
+        const double x = (double(l) - 3.9) / 2.5;
+        const double band = exact::exp(-(x * x));
+        const double l1Damp = l == 1 ? 0.45 : 1.0;
+        gainByL[size_t(l)] = l1Damp * (0.14 + 1.10 * band);
+    }
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = mOrd; l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             if (l == 0) continue;
-            const double band = exact::exp(-exact::pow((double(l) - 3.9) / 2.5, 2.0));
-            const double l1Damp = l == 1 ? 0.45 : 1.0;
-            const double gain = l1Damp * (0.14 + 1.10 * band);
+            const double gain = gainByL[size_t(l)];
             divRe[size_t(k)] = tRe[size_t(k)] * gain;
             divIm[size_t(k)] = tIm[size_t(k)] * gain;
             phiRe[size_t(k)] = divRe[size_t(k)] * b.lapInv[size_t(k)];
@@ -232,16 +236,17 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     std::vector<double> nextTemp(total);
     for (int j = 0; j < nLat; ++j) {
         const double lat = b.lat[size_t(j)];
+        const double sinL = exact::sin(lat), cosL = exact::cos(lat);
         for (int i = 0; i < nLon; ++i) {
             const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
             double theta = m.temp[idx];
             if (overturns > 0.0) {
-                const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
-                double dLat = lat, dLon = lon;
+                double dLat = lat, dLon = 0.0;
                 // Advect thermal anomalies at half the surface return speed so
                 // pure-gradient poloidal flow does not artificially pinch cold
                 // downwellings into razor-thin filaments before lids localize.
-                departureOnSphere(lat, lon, 0.5 * m.velEast[idx], 0.5 * m.velNorth[idx], dtYears, dLat, dLon);
+                departureOnSphereTrig(sinL, cosL, b.sinLon[size_t(i)], b.cosLon[size_t(i)],
+                                      0.5 * m.velEast[idx], 0.5 * m.velNorth[idx], dtYears, dLat, dLon);
                 theta = interpolateMantle(mantleInterpolation(b, dLat, dLon), m.temp);
                 theta += theta * (growth * (1.0 - theta * theta / (180.0 * 180.0)) - damping);
             }
@@ -260,12 +265,19 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     toSpectral(b, nextTemp, tRe, tIm);
     tRe[0] = tIm[0] = 0.0;
     const double diffScale = 1.2e-10 * elapsedAtReferenceMyr;
-    for (int k = 1; k < b.modes; ++k) {
-        // lapSq is (l(l+1)/R²)²; rescale to dimensionless (l(l+1))² keeping l=2..9 active and asymmetric.
-        const double l2 = -1.0 / (b.lapInv[size_t(k)] / (PlanetRadius * PlanetRadius));
-        const double dampT = exact::exp(-diffScale * l2 * l2 * 4.5e2);
-        tRe[size_t(k)] *= dampT;
-        tIm[size_t(k)] *= dampT;
+    std::vector<double> dampByL(static_cast<size_t>(b.truncation) + 1, 1.0);
+    for (int l = 1; l <= b.truncation; ++l) {
+        const double l2 = double(l) * double(l + 1);
+        dampByL[size_t(l)] = exact::exp(-diffScale * l2 * l2 * 4.5e2);
+    }
+    for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
+        for (int l = mOrd; l <= b.truncation; ++l) {
+            if (l == 0) continue;
+            const int k = spectralMode(b.truncation, l, mOrd);
+            const double dampT = dampByL[size_t(l)];
+            tRe[size_t(k)] *= dampT;
+            tIm[size_t(k)] *= dampT;
+        }
     }
     toGrid(b, tRe, tIm, m.temp);
     limitMantleAnomalies(b, m.temp);

@@ -1,13 +1,17 @@
-// Closed-basin descent, saddle routing and terrace geometry form one solve (329 lines).
+// Closed-basin descent, saddle routing and terrace geometry form one solve (448 lines).
 // Barnes, Callaghan & Wickert (2020, 2021), docs/credits/landscape.md.
+// Uses byte-skipping LSD radix sort on order-preserving IEEE-754 keys and intrusive
+// pairing heaps (Fredman et al. 1986) for O(1) meld and sorted terrace insertion.
 #include "sphere/fn/SphereWaterBasins.hpp"
 
 #include "sphere/type/IcoGrid.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
-#include <numeric>
+#include <cstdint>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
@@ -17,60 +21,105 @@ namespace {
 
 constexpr int32_t None = -1;
 
-struct HeapNode {
-    double height;
-    int32_t index;              // cell for a terrace, edge for a saddle
-    int32_t receiver = None;    // initial catchment on the other side of a saddle
-    int32_t left = None, right = None;
-    int32_t rank = 1;
+// 8-byte intrusive pairing-heap node for terraces (key is (floor[cell], cell)).
+struct TerraceLink {
+    int32_t child = None;
+    int32_t sibling = None;
 };
 
-// Leftist heaps allow an entire flooded component's remaining events to meld
-// without rescanning its cells. Each directed saddle uses the same edge key.
-int32_t meld(std::vector<HeapNode>& nodes, int32_t a, int32_t b) {
+// 24-byte intrusive pairing-heap node for saddles (key is (height, edge)).
+struct SaddleNode {
+    double height{};
+    int32_t edge{};
+    int32_t receiver = None;
+    int32_t child = None;
+    int32_t sibling = None;
+};
+
+inline uint64_t doubleToOrderKey(double v) {
+    uint64_t u = std::bit_cast<uint64_t>(v);
+    if (u == 0x8000000000000000ULL) u = 0; // canonicalize -0.0 == +0.0
+    return (u & 0x8000000000000000ULL) ? ~u : (u | 0x8000000000000000ULL);
+}
+
+inline int32_t meldTerraces(std::span<const double> floor, std::vector<TerraceLink>& links, int32_t a, int32_t b) {
     if (a == None) return b;
     if (b == None) return a;
-    // The right spine of a leftist heap has length <= floor(log2(N + 1)) < 64.
-    int32_t spine[64];
-    int depth = 0;
-    while (a != None && b != None) {
-        if (nodes[b].height < nodes[a].height || (nodes[b].height == nodes[a].height && nodes[b].index < nodes[a].index))
-            std::swap(a, b);
-        spine[depth++] = a;
-        a = nodes[a].right;
-    }
-    int32_t merged = a != None ? a : b;
-    while (depth > 0) {
-        const int32_t nodeId = spine[--depth];
-        auto& root = nodes[nodeId];
-        root.right = merged;
-        const int32_t leftRank = root.left == None ? 0 : nodes[root.left].rank;
-        const int32_t rightRank = root.right == None ? 0 : nodes[root.right].rank;
-        if (leftRank < rightRank) {
-            std::swap(root.left, root.right);
-            root.rank = leftRank + 1;
+    if (floor[b] < floor[a] || (floor[b] == floor[a] && b < a)) std::swap(a, b);
+    links[b].sibling = links[a].child;
+    links[a].child = b;
+    return a;
+}
+
+int32_t removeTopTerrace(std::span<const double> floor, std::vector<TerraceLink>& links,
+                         std::vector<int32_t>& passBuf, int32_t top) {
+    int32_t c = links[top].child;
+    if (c == None) return None;
+    if (links[c].sibling == None) return c;
+    passBuf.clear();
+    while (c != None) {
+        int32_t a = c;
+        int32_t b = links[a].sibling;
+        links[a].sibling = None;
+        if (b != None) {
+            c = links[b].sibling;
+            links[b].sibling = None;
+            passBuf.push_back(meldTerraces(floor, links, a, b));
         } else {
-            root.rank = rightRank + 1;
+            c = None;
+            passBuf.push_back(a);
         }
-        merged = nodeId;
     }
+    int32_t merged = passBuf.back();
+    for (size_t i = passBuf.size() - 1; i > 0; --i)
+        merged = meldTerraces(floor, links, passBuf[i - 1], merged);
     return merged;
 }
 
-int32_t removeTop(std::vector<HeapNode>& nodes, int32_t top) {
-    return meld(nodes, nodes[top].left, nodes[top].right);
+inline int32_t meldSaddles(std::vector<SaddleNode>& nodes, int32_t a, int32_t b) {
+    if (a == None) return b;
+    if (b == None) return a;
+    if (nodes[b].height < nodes[a].height || (nodes[b].height == nodes[a].height && nodes[b].edge < nodes[a].edge))
+        std::swap(a, b);
+    nodes[b].sibling = nodes[a].child;
+    nodes[a].child = b;
+    return a;
+}
+
+int32_t removeTopSaddle(std::vector<SaddleNode>& nodes, std::vector<int32_t>& passBuf, int32_t top) {
+    int32_t c = nodes[top].child;
+    if (c == None) return None;
+    if (nodes[c].sibling == None) return c;
+    passBuf.clear();
+    while (c != None) {
+        int32_t a = c;
+        int32_t b = nodes[a].sibling;
+        nodes[a].sibling = None;
+        if (b != None) {
+            c = nodes[b].sibling;
+            nodes[b].sibling = None;
+            passBuf.push_back(meldSaddles(nodes, a, b));
+        } else {
+            c = None;
+            passBuf.push_back(a);
+        }
+    }
+    int32_t merged = passBuf.back();
+    for (size_t i = passBuf.size() - 1; i > 0; --i)
+        merged = meldSaddles(nodes, passBuf[i - 1], merged);
+    return merged;
 }
 
 struct Basin {
     int32_t parent;
-    int32_t terraces = None, saddles = None;
+    int32_t terraces = None, terraceTail = None, saddles = None;
     int32_t treeSize = 1;
     double volume{};        // freshwater during gathering, then total liquid
     double seawaterInput{}; // seawater gathered from the starting terrain
     double level{};         // upper limit of the integrated terraces
     double area{};          // area included up to level
     double capacity{};      // liquid capacity at level
-    bool seawater{};         // the connected water received marine liquid
+    bool seawater{};        // the connected water received marine liquid
 };
 
 struct Surface {
@@ -81,15 +130,79 @@ struct Surface {
     bool settled{};
 };
 
+struct BasinWorkspace {
+    std::vector<uint64_t> keysA, keysB;
+    std::vector<int32_t> idxA, idxB;
+    std::vector<int32_t> catchment;
+    std::vector<Basin> basins;
+    std::vector<TerraceLink> terraces;
+    std::vector<SaddleNode> saddles;
+    std::vector<int32_t> passBuf;
+    std::vector<size_t> visited;
+    std::vector<Surface> surface;
+};
+
+BasinWorkspace& basinWorkspace() {
+    static thread_local BasinWorkspace ws;
+    return ws;
+}
+
+std::span<const int32_t> sortCellsByFloor(std::span<const double> floor, BasinWorkspace& ws) {
+    const size_t cells = floor.size();
+    ws.keysA.resize(cells);
+    ws.keysB.resize(cells);
+    ws.idxA.resize(cells);
+    ws.idxB.resize(cells);
+
+    uint32_t counts[8][256]{};
+    for (size_t i = 0; i < cells; ++i) {
+        const uint64_t k = doubleToOrderKey(floor[i]);
+        ws.keysA[i] = k;
+        ws.idxA[i] = int32_t(i);
+        ++counts[0][k & 0xFFu];
+        ++counts[1][(k >> 8) & 0xFFu];
+        ++counts[2][(k >> 16) & 0xFFu];
+        ++counts[3][(k >> 24) & 0xFFu];
+        ++counts[4][(k >> 32) & 0xFFu];
+        ++counts[5][(k >> 40) & 0xFFu];
+        ++counts[6][(k >> 48) & 0xFFu];
+        ++counts[7][(k >> 56) & 0xFFu];
+    }
+
+    uint64_t* srcKeys = ws.keysA.data();
+    uint64_t* dstKeys = ws.keysB.data();
+    int32_t* srcIdx = ws.idxA.data();
+    int32_t* dstIdx = ws.idxB.data();
+    const uint64_t firstKey = cells > 0 ? srcKeys[0] : 0;
+
+    for (int byte = 0; byte < 8; ++byte) {
+        const int shift = byte * 8;
+        if (counts[byte][(firstKey >> shift) & 0xFFu] == uint32_t(cells)) continue;
+        uint32_t offset = 0;
+        for (int b = 0; b < 256; ++b) {
+            const uint32_t c = counts[byte][b];
+            counts[byte][b] = offset;
+            offset += c;
+        }
+        for (size_t i = 0; i < cells; ++i) {
+            const uint64_t k = srcKeys[i];
+            const uint32_t pos = counts[byte][(k >> shift) & 0xFFu]++;
+            dstKeys[pos] = k;
+            dstIdx[pos] = srcIdx[i];
+        }
+        std::swap(srcKeys, dstKeys);
+        std::swap(srcIdx, dstIdx);
+    }
+    return {srcIdx, cells};
+}
+
 struct TerrainBasins {
     const IcoGrid& grid;
     std::span<const double> floor;
-    std::vector<int32_t> catchment;
-    std::vector<Basin> basins;
-    std::vector<HeapNode> terraces, saddles;
+    BasinWorkspace& ws;
 };
 
-int32_t rootOf(std::vector<Basin>& basins, int32_t i) {
+inline int32_t rootOf(std::vector<Basin>& basins, int32_t i) {
     while (basins[i].parent != i) {
         basins[i].parent = basins[basins[i].parent].parent;
         i = basins[i].parent;
@@ -97,51 +210,64 @@ int32_t rootOf(std::vector<Basin>& basins, int32_t i) {
     return i;
 }
 
-bool lower(const TerrainBasins& terrain, int32_t a, int32_t b) {
-    return std::tie(terrain.floor[a], a) < std::tie(terrain.floor[b], b);
+inline bool lower(const TerrainBasins& terrain, int32_t a, int32_t b) {
+    const double fa = terrain.floor[a], fb = terrain.floor[b];
+    return fa < fb || (fa == fb && a < b);
 }
 
 void buildCatchments(TerrainBasins& terrain, std::span<const int32_t> ordered,
                      std::span<const double> marine, std::span<const double> fresh) {
     const auto& grid = terrain.grid;
-    terrain.catchment.resize(ordered.size());
-    terrain.terraces.resize(ordered.size());
-    terrain.saddles.reserve(2 * grid.edges.size());
+    auto& ws = terrain.ws;
+    ws.catchment.resize(ordered.size());
+    ws.basins.clear();
+    ws.terraces.assign(ordered.size(), TerraceLink{});
+    ws.saddles.clear();
     for (int32_t cell : ordered) {
         int32_t downhill = cell;
-        for (int k = 0; k < grid.degree[cell]; ++k) {
-            const int32_t neighbor = grid.neighbors[cell][k];
+        const uint8_t deg = grid.degree[cell];
+        const auto& nbrs = grid.neighbors[cell];
+        for (int k = 0; k < deg; ++k) {
+            const int32_t neighbor = nbrs[k];
             if (lower(terrain, neighbor, downhill)) downhill = neighbor;
         }
         if (downhill == cell) {
-            terrain.catchment[cell] = int32_t(terrain.basins.size());
-            terrain.basins.push_back({terrain.catchment[cell]});
+            ws.catchment[cell] = int32_t(ws.basins.size());
+            ws.basins.push_back({ws.catchment[cell]});
         } else {
-            terrain.catchment[cell] = terrain.catchment[downhill];
+            ws.catchment[cell] = ws.catchment[downhill];
         }
-        auto& basin = terrain.basins[terrain.catchment[cell]];
+        auto& basin = ws.basins[ws.catchment[cell]];
         basin.volume += fresh[cell];
         basin.seawaterInput += marine[cell];
-        terrain.terraces[cell] = {terrain.floor[cell], cell};
-        basin.terraces = meld(terrain.terraces, basin.terraces, cell);
+        // `ordered` visits cells in strictly ascending (floor[cell], cell) order.
+        // Chaining via `.child` forms a valid degree-1 min-heap so every unmelded
+        // pop is O(1) with zero comparisons (avoids degree-N star explosion).
+        if (basin.terraces == None) {
+            basin.terraces = basin.terraceTail = cell;
+        } else {
+            ws.terraces[basin.terraceTail].child = cell;
+            basin.terraceTail = cell;
+        }
     }
-    for (auto& basin : terrain.basins) {
+    for (auto& basin : ws.basins) {
         const double total = basin.volume + basin.seawaterInput;
         // A contribution below the volume's precision cannot label the body.
         basin.seawater = total > basin.volume;
         basin.volume = total;
     }
 
-    for (size_t i = 0; i < grid.edges.size(); ++i) {
+    const size_t edgeCount = grid.edges.size();
+    for (size_t i = 0; i < edgeCount; ++i) {
         const auto& edge = grid.edges[i];
-        const int32_t left = terrain.catchment[edge.left], right = terrain.catchment[edge.right];
+        const int32_t left = ws.catchment[edge.left], right = ws.catchment[edge.right];
         if (left == right) continue;
         const double height = std::max(terrain.floor[edge.left], terrain.floor[edge.right]);
         const auto addSaddle = [&](int32_t from, int32_t to) {
-            const int32_t next = int32_t(terrain.saddles.size());
-            terrain.saddles.push_back({height, int32_t(i), to});
-            auto& outlet = terrain.basins[from].saddles;
-            outlet = meld(terrain.saddles, outlet, next);
+            const int32_t next = int32_t(ws.saddles.size());
+            ws.saddles.push_back({height, int32_t(i), to, None, None});
+            auto& outlet = ws.basins[from].saddles;
+            outlet = meldSaddles(ws.saddles, outlet, next);
         };
         addSaddle(left, right);
         addSaddle(right, left);
@@ -149,77 +275,73 @@ void buildCatchments(TerrainBasins& terrain, std::span<const int32_t> ordered,
 }
 
 void raiseCapacity(TerrainBasins& terrain, Basin& basin, double level) {
-    // Once reciprocal outlets merge, their next exterior sill is no lower.
-    // Integrate height increments to avoid subtracting large datum moments.
-    while (basin.terraces != None && terrain.terraces[basin.terraces].height <= level) {
-        const auto& terrace = terrain.terraces[basin.terraces];
-        if (basin.area > 0.0) basin.capacity += basin.area * (terrace.height - basin.level);
-        basin.level = terrace.height;
-        basin.area += terrain.grid.area[terrace.index];
-        basin.terraces = removeTop(terrain.terraces, basin.terraces);
+    auto& ws = terrain.ws;
+    while (basin.terraces != None && terrain.floor[basin.terraces] <= level) {
+        const int32_t top = basin.terraces;
+        const double height = terrain.floor[top];
+        if (basin.area > 0.0) basin.capacity += basin.area * (height - basin.level);
+        basin.level = height;
+        basin.area += terrain.grid.area[top];
+        basin.terraces = removeTopTerrace(terrain.floor, ws.terraces, ws.passBuf, top);
     }
     basin.capacity += basin.area * (level - basin.level);
     basin.level = level;
 }
 
 int32_t outletOf(TerrainBasins& terrain, int32_t id) {
-    auto& basin = terrain.basins[id];
+    auto& ws = terrain.ws;
+    auto& basin = ws.basins[id];
     while (basin.saddles != None) {
-        const auto& saddle = terrain.saddles[basin.saddles];
-        const int32_t receiver = rootOf(terrain.basins, saddle.receiver);
+        const auto& saddle = ws.saddles[basin.saddles];
+        const int32_t receiver = rootOf(ws.basins, saddle.receiver);
         if (receiver != id) {
             raiseCapacity(terrain, basin, saddle.height);
             return receiver;
         }
-        basin.saddles = removeTop(terrain.saddles, basin.saddles);
+        basin.saddles = removeTopSaddle(ws.saddles, ws.passBuf, basin.saddles);
     }
     return None; // the closed sphere has no external sink
 }
 
 int32_t joinBasins(TerrainBasins& terrain, int32_t a, int32_t b, double surplus) {
-    if (terrain.basins[a].treeSize < terrain.basins[b].treeSize) std::swap(a, b);
-    auto& root = terrain.basins[a];
-    auto& child = terrain.basins[b];
+    auto& ws = terrain.ws;
+    if (ws.basins[a].treeSize < ws.basins[b].treeSize) std::swap(a, b);
+    auto& root = ws.basins[a];
+    auto& child = ws.basins[b];
     child.parent = a;
     root.treeSize += child.treeSize;
     root.area += child.area;
     root.seawater |= child.seawater;
     root.capacity += child.capacity;
     root.volume = root.capacity + surplus;
-    root.terraces = meld(terrain.terraces, root.terraces, child.terraces);
-    root.saddles = meld(terrain.saddles, root.saddles, child.saddles);
+    root.terraces = meldTerraces(terrain.floor, ws.terraces, root.terraces, child.terraces);
+    root.saddles = meldSaddles(ws.saddles, root.saddles, child.saddles);
     return a;
 }
 
 void spillBasins(TerrainBasins& terrain) {
-    std::vector<size_t> visited(terrain.basins.size(), 0);
+    auto& ws = terrain.ws;
+    ws.visited.assign(ws.basins.size(), 0);
     size_t route = 0;
-    for (int32_t seed = 0; seed < int32_t(terrain.basins.size()); ++seed) {
-        int32_t id = rootOf(terrain.basins, seed);
+    for (int32_t seed = 0; seed < int32_t(ws.basins.size()); ++seed) {
+        int32_t id = rootOf(ws.basins, seed);
         ++route;
         for (;;) {
-            if (visited[id] == route) throw std::logic_error("marine spill revisited a basin without joining");
-            visited[id] = route;
-            auto& basin = terrain.basins[id];
+            if (ws.visited[id] == route) throw std::logic_error("marine spill revisited a basin without joining");
+            ws.visited[id] = route;
+            auto& basin = ws.basins[id];
             if (basin.volume == 0.0) break;
             const int32_t receiver = outletOf(terrain, id);
-            // A column written at its sill can round back a few ulps
-            // higher when its terraces are gathered. Keep that residue
-            // in the source since it cannot establish a mixing path.
             if (receiver == None || basin.volume - basin.capacity <= 1.0e-12 * basin.volume) break;
             const double excess = basin.volume - basin.capacity;
-            auto& peer = terrain.basins[receiver];
+            auto& peer = ws.basins[receiver];
             const double received = peer.volume + excess;
-            // Keep a sub-representable spill in its source. It can neither
-            // join the two basins nor mark the receiver as seawater.
             if (received == peer.volume) break;
             basin.volume = basin.capacity;
             peer.seawater |= basin.seawater;
             if (basin.volume == 0.0) basin.seawater = false;
             const int32_t beyond = outletOf(terrain, receiver);
             const double room = std::max(0.0, peer.capacity - peer.volume);
-            // Surface reaches a shared sill on both sides before it can move higher.
-            // Fixed edge keys resolve equal outlets consistently in both directions.
             if (beyond == id && received - peer.capacity > 1.0e-12 * received) {
                 const double surplus = (excess - room) + std::max(0.0, peer.volume - peer.capacity);
                 id = joinBasins(terrain, id, receiver, surplus);
@@ -234,11 +356,14 @@ void spillBasins(TerrainBasins& terrain) {
 
 void writeSurface(TerrainBasins& terrain, std::span<const int32_t> ordered,
                   std::span<double> marine, std::span<double> fresh, std::span<double> head) {
-    std::vector<Surface> surface(terrain.basins.size());
-    for (int32_t i = 0; i < int32_t(terrain.basins.size()); ++i) {
-        const auto& basin = terrain.basins[i];
+    auto& ws = terrain.ws;
+    const size_t basinCount = ws.basins.size();
+    ws.surface.assign(basinCount, Surface{});
+    for (int32_t i = 0; i < int32_t(basinCount); ++i) {
+        ws.basins[i].parent = rootOf(ws.basins, i);
+        const auto& basin = ws.basins[i];
         if (basin.parent != i || basin.volume == 0.0) continue;
-        auto& water = surface[i];
+        auto& water = ws.surface[i];
         water.remaining = basin.volume;
         if (outletOf(terrain, i) != None && basin.volume == basin.capacity) {
             // Keep the exact sill height so rounding cannot wet a dry outlet.
@@ -248,9 +373,9 @@ void writeSurface(TerrainBasins& terrain, std::span<const int32_t> ordered,
     }
 
     for (int32_t cell : ordered) {
-        auto& owner = terrain.catchment[cell];
-        owner = rootOf(terrain.basins, owner);
-        auto& water = surface[owner];
+        const int32_t owner = ws.basins[ws.catchment[cell]].parent;
+        ws.catchment[cell] = owner;
+        auto& water = ws.surface[owner];
         if (water.remaining == 0.0) continue;
         if (water.lowest == None) water.lowest = cell;
         if (water.settled) continue;
@@ -265,10 +390,10 @@ void writeSurface(TerrainBasins& terrain, std::span<const int32_t> ordered,
             water.area += terrain.grid.area[cell];
         }
     }
-    for (size_t i = 0; i < surface.size(); ++i) {
-        auto& water = surface[i];
+    for (size_t i = 0; i < basinCount; ++i) {
+        auto& water = ws.surface[i];
         if (water.lowest == None) continue;
-        const auto& basin = terrain.basins[i];
+        const auto& basin = ws.basins[i];
         if (!water.settled) water.level += water.remaining / water.area;
         if (basin.saddles != None) water.level = std::min(water.level, basin.level);
         water.remaining = basin.volume;
@@ -277,21 +402,19 @@ void writeSurface(TerrainBasins& terrain, std::span<const int32_t> ordered,
     std::fill(marine.begin(), marine.end(), 0.0);
     std::fill(fresh.begin(), fresh.end(), 0.0);
     for (int32_t cell : ordered) {
-        const int32_t owner = terrain.catchment[cell];
-        auto& water = surface[owner];
+        const int32_t owner = ws.catchment[cell];
+        auto& water = ws.surface[owner];
         if (water.remaining <= 0.0 || terrain.floor[cell] >= water.level) continue;
         const double placed = std::min(water.remaining, (water.level - terrain.floor[cell]) * terrain.grid.area[cell]);
-        auto stock = terrain.basins[owner].seawater ? marine : fresh;
+        auto stock = ws.basins[owner].seawater ? marine : fresh;
         stock[cell] = placed;
         head[cell] = water.level;
         water.remaining -= placed;
     }
-    for (const auto& water : surface) {
+    for (const auto& water : ws.surface) {
         if (water.lowest == None || water.remaining <= 0.0) continue;
-        // Preserve the stock left by rounding the common head, including an
-        // unresolved liquid film thinner than the datum's representable depth.
-        const int32_t owner = terrain.catchment[water.lowest];
-        auto stock = terrain.basins[owner].seawater ? marine : fresh;
+        const int32_t owner = ws.catchment[water.lowest];
+        auto stock = ws.basins[owner].seawater ? marine : fresh;
         stock[water.lowest] += water.remaining;
         if (water.level > terrain.floor[water.lowest]) head[water.lowest] = water.level;
     }
@@ -314,13 +437,9 @@ void settleSphereWaterBasins(const IcoGrid& grid, std::span<const double> floor,
     std::fill(head.begin(), head.end(), DryWaterLevel);
     if (!wet) return;
 
-    TerrainBasins terrain{grid, floor, {}, {}, {}, {}};
-    // Pack {floor[i], i} contiguously so std::sort avoids random floor[] indirections.
-    std::vector<std::pair<double, int32_t>> keyed(cells);
-    for (size_t i = 0; i < cells; ++i) keyed[i] = {floor[i], int32_t(i)};
-    std::sort(keyed.begin(), keyed.end());
-    std::vector<int32_t> ordered(cells);
-    for (size_t i = 0; i < cells; ++i) ordered[i] = keyed[i].second;
+    auto& ws = basinWorkspace();
+    const auto ordered = sortCellsByFloor(floor, ws);
+    TerrainBasins terrain{grid, floor, ws};
     buildCatchments(terrain, ordered, marine, fresh);
     spillBasins(terrain);
     writeSurface(terrain, ordered, marine, fresh, head);

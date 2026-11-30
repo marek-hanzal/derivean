@@ -1,4 +1,4 @@
-// Planet construction and geological clock (316 lines). Startup and live
+// Planet construction and geological clock (385 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -23,6 +23,7 @@
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -55,19 +56,31 @@ void publishSurface(SpherePlanet& planet, Workers* workers) {
 }
 
 void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
+    SphereProfile* prof = activeSphereProfile();
+    if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
     const double previous = planet.time;
     const bool wasWet = planet.surfaceWater > 0.0;
     const double potential = planet.state.mantlePotentialKelvin;
     const double surface = planet.surfaceKelvin;
-    std::vector<double> conductance, slabCooling;
-    projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface), conductance, slabCooling);
-    // Lateral insulation of the solid lid starts when the magma ocean
-    // has sealed. The liquid convection branch retains its own heat closure.
-    MantleLidCooling cooling{};
-    if (planet.state.magmaOceanClosed) cooling = {conductance, potential - surface};
-    stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears);
-    stepSphereHeatPipes(planet, dtYears, workers);
-    const auto lidHeat = stepPlanetaryState(planet, dtYears, workers);
+    {
+        ScopedSphereTimer timer(prof ? &prof->mantleUs : nullptr);
+        std::vector<double> conductance, slabCooling;
+        projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface), conductance, slabCooling);
+        // Lateral insulation of the solid lid starts when the magma ocean
+        // has sealed. The liquid convection branch retains its own heat closure.
+        MantleLidCooling cooling{};
+        if (planet.state.magmaOceanClosed) cooling = {conductance, potential - surface};
+        stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears);
+    }
+    {
+        ScopedSphereTimer timer(prof ? &prof->heatPipesUs : nullptr);
+        stepSphereHeatPipes(planet, dtYears, workers);
+    }
+    LidHeat lidHeat{};
+    {
+        ScopedSphereTimer timer(prof ? &prof->planetHeatUs : nullptr);
+        lidHeat = stepPlanetaryState(planet, dtYears, workers);
+    }
     setMantleConvectionSpeed(planet.mantle, mantleConvectionSpeed(planet.state.mantlePotentialKelvin, planet.surfaceKelvin));
     planet.time += dtYears;
     stepSphereTectonics(planet, dtYears, lidHeat, workers);
@@ -78,17 +91,33 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
             peakLidSpeedSquared = std::max(peakLidSpeedSquared, dot(planet.velocity[i], planet.velocity[i]));
     }
     planet.peakLidSpeedMPerYear = std::sqrt(peakLidSpeedSquared);
-    updateSphereElevation(planet, workers);
+    {
+        ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+        updateSphereElevation(planet, workers);
+    }
     if (!wasWet && planet.surfaceWater > 0.0) {
         // The first liquid survives the thermal solve before gaining a
         // marine identity. Staged volcanic fluid was not yet a lake.
         for (size_t i = 0; i < planet.marineCellM3.size(); ++i)
             planet.marineCellM3[i] += std::exchange(planet.freshwaterCellM3[i], 0.0);
     }
-    solveSphereSeaLevel(planet, false);
+    const auto settleWater = [&](bool fastDrawdown) {
+        ScopedSphereTimer timer(prof ? &prof->seaLevelUs : nullptr);
+        if (prof) prof->seaLevelCalls.fetch_add(1, std::memory_order_relaxed);
+        if (!planet.marineCellM3.empty()) {
+            if (fastDrawdown && settleMarineDrawdownFast(planet, false)) return;
+            settleSphereStandingWater(planet, false, false);
+        } else {
+            solveSphereSeaLevel(planet, false);
+        }
+    };
+    if (planet.surfaceWater > 0.0 || wasWet) settleWater(false);
     const bool weathered = wasWet && planet.surfaceWater > 0.0;
     if (weathered) {
-        updateMeanSphereRain(planet, workers);
+        {
+            ScopedSphereTimer timer(prof ? &prof->climateUs : nullptr);
+            updateMeanSphereRain(planet, workers);
+        }
         planet.landformExchange.resize(size_t(planet.grid->cells));
         // On a fully submerged ocean world (no dry land and no standing freshwater),
         // rivers and coastal wave erosion have no subaerial cells to act on, so avoid
@@ -104,28 +133,68 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
             }
         }
         if (hasDryOrFresh) {
-            erodeSphereSurface(planet, dtYears, planet.landformExchange);
-            solveSphereSeaLevel(planet, false);
-            erodeSphereCoasts(planet, dtYears, workers);
-            updateSphereElevation(planet, workers);
-            solveSphereSeaLevel(planet, false);
+            const double priorEroded = planet.ledger.eroded;
+            const double priorFresh = planet.freshwaterVolume;
+            const double priorSurf = planet.surfaceWater;
+            {
+                ScopedSphereTimer timer(prof ? &prof->riversUs : nullptr);
+                erodeSphereSurface(planet, dtYears, planet.landformExchange);
+            }
+            if (priorFresh > 0.0 || planet.freshwaterVolume != priorFresh || planet.surfaceWater != priorSurf)
+                settleWater(false);
+            const double surfAfterRivers = planet.surfaceWater;
+            {
+                ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
+                erodeSphereCoasts(planet, dtYears, workers);
+            }
+            if (planet.ledger.eroded != priorEroded) {
+                {
+                    ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+                    updateSphereElevation(planet, workers);
+                }
+                settleWater(false);
+            } else if (planet.surfaceWater != surfAfterRivers) {
+                settleWater(false);
+            }
         } else {
             std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
             std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);
         }
         const double beforeHydration = planet.surfaceWater;
-        stepSphereCrustWater(planet, dtYears, workers);
-        if (planet.surfaceWater != beforeHydration) solveSphereSeaLevel(planet, false);
+        {
+            ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
+            stepSphereCrustWater(planet, dtYears, workers);
+        }
+        if (planet.surfaceWater != beforeHydration) settleWater(true);
     }
     // The first wet endpoint can dissolve CO₂ without past wet weathering.
-    stepPlanetCarbon(planet, weathered ? dtYears : 0.0, workers);
-    // Erosion and chemistry for the elapsed interval precede its arrivals.
-    if (stepPlanetaryImpacts(planet, previous, planet.time, workers)) {
-        updateSphereElevation(planet, workers);
-        solveSphereSeaLevel(planet, false);
-        stepPlanetCarbon(planet, 0.0, workers);
+    {
+        ScopedSphereTimer timer(prof ? &prof->carbonUs : nullptr);
+        stepPlanetCarbon(planet, weathered ? dtYears : 0.0, workers);
     }
-    advanceSphereLandform(planet, workers, dtYears, weathered);
+    // Erosion and chemistry for the elapsed interval precede its arrivals.
+    bool impacted = false;
+    {
+        ScopedSphereTimer timer(prof ? &prof->impactsUs : nullptr);
+        impacted = stepPlanetaryImpacts(planet, previous, planet.time, workers);
+    }
+    if (impacted) {
+        {
+            ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+            updateSphereElevation(planet, workers);
+        }
+        settleWater(false);
+        {
+            ScopedSphereTimer timer(prof ? &prof->carbonUs : nullptr);
+            stepPlanetCarbon(planet, 0.0, workers);
+        }
+    }
+    if (!planet.marineCellM3.empty() && (planet.surfaceWater > 0.0 || wasWet))
+        publishSphereMarineGeometry(planet, false);
+    {
+        ScopedSphereTimer timer(prof ? &prof->landformUs : nullptr);
+        advanceSphereLandform(planet, workers, dtYears, weathered);
+    }
 }
 
 double condensationStepYears(const SpherePlanet& planet, double maxYears, Workers* workers) {

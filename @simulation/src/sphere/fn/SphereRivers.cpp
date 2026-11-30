@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (362 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (390 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -84,9 +84,11 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
     }
     const double priorFresh = std::accumulate(carried.begin(), carried.end(), 0.0);
     using Entry = std::pair<double, int32_t>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+    std::vector<Entry> heap;
+    heap.reserve(n / 2);
+    const auto heapGreater = [](const Entry& a, const Entry& b) { return a > b; };
     std::vector<uint8_t> visited(n, 0);
-    std::vector<double> filled(n);
+    std::vector<double> filled(n, DryWaterLevel);
     std::vector<double> own(n);
     const auto temperatureAt = [&](size_t cell) {
         return planet.temperature.empty() ? 288.15f : planet.temperature[cell];
@@ -96,13 +98,17 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
     double marineEvaporation = 0.0;
     double exposedEvaporation = 0.0;
     bool exposedFreshwater = false;
+    bool hasAnyMarine = false;
+    std::vector<double> marineHead(n, DryWaterLevel);
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
         const double head = marineLevelAt(planet, i);
         const float kelvin = temperatureAt(i);
         if (head != DryWaterLevel) {
+            hasAnyMarine = true;
             visited[i] = 1;
-            queue.push({head, c});
+            marineHead[i] = head;
+            filled[i] = head;
             // Open seawater supplies moisture even if a fresh layer lies below it.
             if (!settling && head > planet.freshwaterLevel[i] && kelvin > 271.35f) {
                 const double demand = double(evaporativeDemand(kelvin - 273.15f)) * grid.area[i];
@@ -117,11 +123,29 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
             exposedFreshwater = exposedFreshwater || carried[i] > 0.0;
         }
     }
+    if (hasAnyMarine) {
+        for (int32_t c = 0; c < grid.cells; ++c) {
+            const size_t i = size_t(c);
+            if (!visited[i]) continue;
+            bool needSeed = carried[i] > 0.0;
+            if (!needSeed) {
+                const uint8_t deg = grid.degree[i];
+                for (uint8_t k = 0; k < deg; ++k) {
+                    if (!visited[size_t(grid.neighbors[i][k])]) {
+                        needSeed = true;
+                        break;
+                    }
+                }
+            }
+            if (needSeed) heap.push_back({marineHead[i], c});
+        }
+        std::make_heap(heap.begin(), heap.end(), heapGreater);
+    }
     const bool rains = marineEvaporation > 0.0 || exposedFreshwater;
     if (!rains) std::fill(own.begin(), own.end(), 0.0);
     const auto rainRunoff = rains ? std::span<const double>(own) : std::span<const double>{};
     int32_t dryOutlet = -1;
-    if (queue.empty()) {
+    if (!hasAnyMarine) {
         // Closed freshwater storage can evaporate or drain before the next
         // marine fill, so its dry receiving basin still anchors the graph.
         const auto deepest = std::min_element(planet.elevation.begin(), planet.elevation.end());
@@ -136,7 +160,7 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
             const double depth = std::nextafter(priorFresh / grid.area[dryOutlet], outside);
             ceiling = std::nextafter(ceiling + depth, outside);
         }
-        queue.push({ceiling, dryOutlet});
+        heap.push_back({ceiling, dryOutlet});
     }
     const bool storing = settling || dtYears > 0.0;
     if (storing) {
@@ -158,17 +182,21 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
     double marineTransferM3 = std::min(std::max(0.0, planet.surfaceWater - priorFresh), evaporationSupply);
 
     // The flood produces a downstream-first DAG, including land below sea level behind divides.
-    while (!queue.empty()) {
-        const auto [height, cell] = queue.top();
-        queue.pop();
+    while (!heap.empty()) {
+        std::pop_heap(heap.begin(), heap.end(), heapGreater);
+        const auto [height, cell] = heap.back();
+        heap.pop_back();
         flow.order.push_back(cell);
         filled[cell] = height;
-        for (int k = 0; k < grid.degree[cell]; ++k) {
-            const int32_t other = grid.neighbors[cell][k];
+        const uint8_t deg = grid.degree[cell];
+        const auto& nbrs = grid.neighbors[cell];
+        for (int k = 0; k < deg; ++k) {
+            const int32_t other = nbrs[k];
             if (visited[other]) continue;
             visited[other] = 1;
             flow.downstream[other] = cell;
-            queue.push({std::max(height, double(planet.elevation[other])), other});
+            heap.push_back({std::max(height, double(planet.elevation[other])), other});
+            std::push_heap(heap.begin(), heap.end(), heapGreater);
         }
     }
 

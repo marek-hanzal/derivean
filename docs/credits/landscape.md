@@ -34,6 +34,11 @@ Barnes, R., Callaghan, K. L., Wickert, A. D. (2021). Computing water flow throug
 - **Model:** a depression has its own storage and stage. It spills at its sill, and reservoirs merge once sufficient water connects them.
 - **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp`, `SphereSea.cpp` and `SphereLake.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#water-storage-and-routing) gives the closed-globe adaptation and the timing approximation for inland spills.
 
+### Fredman, Sedgewick, Sleator and Tarjan 1986: pairing heaps
+Fredman, M. L., Sedgewick, R., Sleator, D. D., Tarjan, R. E. (1986). The pairing heap: A new form of self-adjusting heap. *Algorithmica* 1, 111–129. doi:10.1007/BF01840439
+- **Model:** intrusive multi-way min-heaps with $O(1)$ meld and two-pass pairing `delete-min` preserving strict total key order.
+- **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp` for compact terrace and saddle event queues during Fill–Spill–Merge basin settling.
+
 ### Spherical stream power and sediment transport
 Whipple, K. X., Tucker, G. E. (1999). Dynamics of the stream-power river incision model: Implications for height limits of mountain ranges, landscape response timescales, and research needs. *Journal of Geophysical Research* 104(B8), 17661–17674. doi:10.1029/1999JB900120
 

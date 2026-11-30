@@ -1,5 +1,5 @@
 // Landform evolution shares one layer balance and capacity constraint across
-// advection, fluvial redistribution and changes in the regional bed (357 lines).
+// advection, fluvial redistribution and changes in the regional bed (361 lines).
 #include "sphere/fn/SphereLandform.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -31,27 +31,31 @@ struct RegionalColumn {
 };
 
 std::vector<RegionalColumn> readRegionalColumns(const SpherePlanet& planet, const SphereDetailGrid& detail,
-                                               bool routing) {
+                                               bool routing, Workers* workers) {
     const auto& grid = *planet.grid;
-    std::vector<RegionalColumn> columns(grid.cells);
-    for (int i = 0; i < grid.cells; ++i) {
-        const double inverseArea = 1.0 / grid.area[i];
-        auto& column = columns[i];
-        column.base = {
-            float(planet.felsic[i] * inverseArea), float(planet.basalt[i] * inverseArea),
-            float(planet.sediment[i] * inverseArea * BulkScale[2]),
-            float(planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[i] * inverseArea * BulkScale[3]),
-        };
-        const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[i];
-        column.head = std::max(marineLevelAt(planet, i), fresh > planet.elevation[i] ? fresh : DryWaterLevel);
-        column.solid = planet.magmaShare[i] < 0.35f ? 1.0f : 0.0f;
-        column.stable = column.solid > 0.0f && (column.head != DryWaterLevel
-            || planet.seaLevel == DryWaterLevel || planet.elevation[i] > planet.seaLevel);
-        if (!routing) continue;
-        const float kelvin = planet.temperature[i];
-        if (column.head > planet.elevation[i] || kelvin <= 273.15f || planet.surfaceWater <= 0.0) continue;
-        column.runoff = runoffOf(planet.precipitation[i], kelvin - 273.15f) * detail.runoffAreaScale[i];
-    }
+    std::vector<RegionalColumn> columns(size_t(grid.cells));
+    const auto build = [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            const double inverseArea = 1.0 / grid.area[i];
+            auto& column = columns[i];
+            column.base = {
+                float(planet.felsic[i] * inverseArea), float(planet.basalt[i] * inverseArea),
+                float(planet.sediment[i] * inverseArea * BulkScale[2]),
+                float(planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[i] * inverseArea * BulkScale[3]),
+            };
+            const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[i];
+            column.head = std::max(marineLevelAt(planet, i), fresh > planet.elevation[i] ? fresh : DryWaterLevel);
+            column.solid = planet.magmaShare[i] < 0.35f ? 1.0f : 0.0f;
+            column.stable = column.solid > 0.0f && (column.head != DryWaterLevel
+                || planet.seaLevel == DryWaterLevel || planet.elevation[i] > planet.seaLevel);
+            if (!routing) continue;
+            const float kelvin = planet.temperature[i];
+            if (column.head > planet.elevation[i] || kelvin <= 273.15f || planet.surfaceWater <= 0.0) continue;
+            column.runoff = runoffOf(planet.precipitation[i], kelvin - 273.15f) * detail.runoffAreaScale[i];
+        }
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, build, 2048);
+    else build(0, grid.cells);
     return columns;
 }
 
@@ -213,7 +217,7 @@ void reconcileLandform(SpherePlanet& planet, Workers* workers) {
     if (!previous) return;
     const auto& detail = *previous->grid;
     const int owners = planet.grid->cells;
-    const auto regional = readRegionalColumns(planet, detail, false);
+    const auto regional = readRegionalColumns(planet, detail, false, workers);
     constexpr LandformLayers Full{1, 1, 1, 1};
     std::vector<LandformLayers> scale(owners, Full);
     const auto limits = [&](int begin, int end) {
@@ -286,7 +290,7 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
     next->years = routing ? planet.time : previous->years;
     next->active.resize(coarseCount);
     next->relief.resize(n);
-    const auto regional = readRegionalColumns(planet, detail, routing);
+    const auto regional = readRegionalColumns(planet, detail, routing, workers);
     const auto parallel = [&](int count, const auto& work) {
         if (workers && count >= 8192) workers->parallelFor(count, work, 4096);
         else work(0, count);

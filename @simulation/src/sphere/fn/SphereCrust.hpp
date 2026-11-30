@@ -15,6 +15,6 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
 std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr,
                                         std::span<const double> compression = {}, std::span<const uint8_t> openedCells = {},
                                         std::span<double> edgeFlux = {});
-void exchangeSphereCrust(SpherePlanet& planet, double dtYears);
+void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
 
 } // namespace derivean::sim

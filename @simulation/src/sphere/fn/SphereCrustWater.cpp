@@ -52,6 +52,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
     const bool hasAlteredCrust = !planet.alteredCrust.empty();
     const bool localStock = !planet.marineCellM3.empty();
     const bool hasDamage = !planet.tectonics.damage.empty();
+    const double bendReacted = -exact::expm1(-dtYears / (5.0 * Myr));
     std::vector<double> shallowDemands(size_t(grid.cells), 0.0);
     std::vector<double> buriedDemands(size_t(grid.cells), 0.0);
     const auto request = [&](int begin, int end) {
@@ -114,8 +115,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
                         const double deepCap = bendDepth * exposedArea
                             * (MantleDensity * SerpentiniteWaterFraction / LiquidEquivalentDensity);
                         const double existingBuried = hasAlteredCrust ? planet.alteredCrust[i].buriedWater : 0.0;
-                        const double reacted = -exact::expm1(-dtYears / (5.0 * Myr));
-                        buriedReq = std::max(0.0, deepCap - existingBuried) * reacted;
+                        buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
                     }
                 }
             }

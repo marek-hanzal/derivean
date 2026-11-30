@@ -1,3 +1,5 @@
+// Water saturation curve, boiling point, dry/moist enthalpy and atmosphere-ocean
+// phase partitioning share one thermodynamic owner (288 lines).
 #include "sphere/fn/WaterPhase.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -230,7 +232,46 @@ double waterLatentJm2(const WaterEnergyCurve& curve, double vaporKgM2) {
 
 WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {
     if (kelvin >= WaterCriticalKelvin || waterInventoryPa <= 0.0) return {0.0, waterInventoryPa};
-    const double vaporPa = std::min(waterInventoryPa, saturatedPressure(kelvin));
+    constexpr int Bins = 512;
+    constexpr double BinWidthK = (WaterCriticalKelvin - TripleKelvin) / double(Bins);
+    struct PsatKnot {
+        double p, dp; // P_sat (Pa) and dP_sat/dbin (Pa/bin)
+    };
+    static const auto psatTable = [] {
+        std::array<PsatKnot, Bins + 1> t{};
+        for (int i = 0; i <= Bins; ++i) {
+            const double k = std::lerp(TripleKelvin, WaterCriticalKelvin, double(i) / double(Bins));
+            const double r = k / WaterCriticalKelvin;
+            const double tau = std::max(0.0, 1.0 - r);
+            const double s = powerSum(VaporPressureTerms, tau);
+            const double p = WaterCriticalPressurePa * exact::exp(s / r);
+            double ds = VaporPressureTerms[0].coefficient; // exponent 1.0 -> tau^0 = 1
+            if (tau > 0.0) {
+                for (size_t j = 1; j < VaporPressureTerms.size(); ++j)
+                    ds += VaporPressureTerms[j].coefficient * VaporPressureTerms[j].exponent
+                        * exact::pow(tau, VaporPressureTerms[j].exponent - 1.0);
+            }
+            const double dpdk = -p * (ds + s / r) / k;
+            t[size_t(i)] = {p, dpdk * BinWidthK};
+        }
+        return t;
+    }();
+    double satPa;
+    if (kelvin >= TripleKelvin) {
+        const double pos = (kelvin - TripleKelvin) * (1.0 / BinWidthK);
+        const size_t i = std::min(size_t(pos), size_t(Bins - 1));
+        const double u = pos - double(i);
+        const double u2 = u * u;
+        const double u3 = u2 * u;
+        const auto& a = psatTable[i];
+        const auto& b = psatTable[i + 1];
+        // Cubic Hermite interpolation matches IAPWS Wagner-Pruss to < 1e-8 relative (~1e-4 Pa at 373 K).
+        satPa = (2.0 * u3 - 3.0 * u2 + 1.0) * a.p + (u3 - 2.0 * u2 + u) * a.dp
+              + (-2.0 * u3 + 3.0 * u2) * b.p + (u3 - u2) * b.dp;
+    } else {
+        satPa = saturatedPressure(kelvin);
+    }
+    const double vaporPa = std::min(waterInventoryPa, satPa);
     return {1.0 - vaporPa / waterInventoryPa, vaporPa};
 }
 

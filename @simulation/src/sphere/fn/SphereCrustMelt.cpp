@@ -9,8 +9,28 @@
 #include "sphere/fn/SphereLid.hpp"
 
 #include <algorithm>
+#include <array>
 
 namespace derivean::sim {
+namespace {
+
+// Deterministic exact::erfc lookup table on [0, 6] (erfc(6) < 2.2e-17).
+double fastErfc(double x) {
+    if (x <= 0.0) return 1.0;
+    if (x >= 6.0) return 0.0;
+    constexpr int Steps = 1024;
+    constexpr double Scale = Steps / 6.0;
+    static const auto table = [] {
+        std::array<double, Steps + 1> t{};
+        for (int i = 0; i <= Steps; ++i) t[size_t(i)] = exact::erfc(double(i) * (6.0 / Steps));
+        return t;
+    }();
+    const double pos = x * Scale;
+    const size_t i = std::min(size_t(pos), size_t(Steps - 1));
+    return std::lerp(table[i], table[i + 1], pos - double(i));
+}
+
+} // namespace
 
 CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const MagmaticStock& cooling,
                                     BasaltContact contact, double diffusionM, double surfaceK, double mantleK) {
@@ -52,10 +72,12 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
         const double distance = slice * sliceDepth + 0.5 * depthBelowCirculation;
         const double hostK = std::lerp(surfaceK, rootKelvin, std::clamp((contact.depthM - distance) / depth, 0.0, 1.0));
         if (intrusionKelvin <= hostK) continue;
-        const double attenuation = exact::erfc((contact.gapM + distance) / (2.0 * diffusionM));
+        const double slicePressure = contactPressure - Gravity * BasaltDensity * distance;
+        if (slicePressure < 0.80e9) continue;
+        const double attenuation = fastErfc((contact.gapM + distance) / (2.0 * diffusionM));
         const double heatedK = hostK + (intrusionKelvin - hostK) * attenuation;
-        const auto melt = crustMelt(contactPressure - Gravity * BasaltDensity * distance, heatedK,
-                                     HydratedBasaltWaterFraction);
+        if (heatedK <= 973.15) continue;
+        const auto melt = crustMelt(slicePressure, heatedK, HydratedBasaltWaterFraction);
         if (melt.felsicMassFraction <= 0.0) continue;
         const double sliceVolume = depthBelowCirculation * area * hydrated;
         const double sliceMass = sliceVolume * BasaltDensity;

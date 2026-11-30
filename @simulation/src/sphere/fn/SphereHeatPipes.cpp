@@ -267,9 +267,11 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 planet.volcanicFeed[i] = {extrusive.volume / seconds, arcVolume / seconds};
             }
             const double surfacePressure = sphereSurfaceOverburden(planet, size_t(i));
-            const double lavaCarbonCapacityPerM3 = BasaltDensity * basaltCarbonCapacityMolPerKg(surfacePressure);
-            transfer.carbonExsolved += std::max(0.0, arrival[i].carbonSourceVolume * carbonPerSourceVolume
-                - volume * CarbonDegassingShare * lavaCarbonCapacityPerM3);
+            if (arrival[i].carbonSourceVolume > 0.0) {
+                const double lavaCarbonCapacityPerM3 = BasaltDensity * basaltCarbonCapacityMolPerKg(surfacePressure);
+                transfer.carbonExsolved += std::max(0.0, arrival[i].carbonSourceVolume * carbonPerSourceVolume
+                    - volume * CarbonDegassingShare * lavaCarbonCapacityPerM3);
+            }
             const double anomaly = interpolateMantle(samples[i], mantle.temp);
             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
             const double area = grid.area[i];

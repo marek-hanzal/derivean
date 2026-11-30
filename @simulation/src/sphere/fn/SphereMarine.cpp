@@ -5,41 +5,47 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace derivean::sim {
 namespace {
 
-double storedWater(std::span<const double> volumes) {
-    // Keep the rounding bound independent of the grid resolution.
-    double sum = 0.0, remainder = 0.0;
-    for (const double volume : volumes) {
-        const double next = sum + (volume - remainder);
-        remainder = (next - sum) - (volume - remainder);
-        sum = next;
-    }
-    return sum;
+struct MarineWorkspace {
+    std::vector<double> floor;
+    std::vector<double> head;
+    std::vector<int32_t> label;
+    std::vector<int32_t> basin;
+};
+
+MarineWorkspace& marineWorkspace() {
+    static thread_local MarineWorkspace ws;
+    return ws;
 }
 
-void selectReferenceOcean(SpherePlanet& planet, std::span<const double> head) {
+void selectReferenceOcean(SpherePlanet& planet, std::span<const double> head, MarineWorkspace& ws) {
     const IcoGrid& grid = *planet.grid;
-    std::vector<int32_t> label(size_t(grid.cells), -1);
-    std::vector<int32_t> basin;
+    const int32_t n = grid.cells;
+    ws.label.assign(size_t(n), -1);
     double largest = 0.0;
     int32_t first = -1;
-    for (int32_t cell = 0; cell < grid.cells; ++cell) {
-        if (head[cell] == DryWaterLevel || label[cell] >= 0) continue;
-        basin.assign(1, cell);
-        label[cell] = cell;
+    for (int32_t cell = 0; cell < n; ++cell) {
+        if (head[size_t(cell)] == DryWaterLevel || ws.label[size_t(cell)] >= 0) continue;
+        ws.basin.assign(1, cell);
+        ws.label[size_t(cell)] = cell;
         double volume = 0.0;
-        for (size_t k = 0; k < basin.size(); ++k) {
-            const int32_t at = basin[k];
-            volume += planet.marineCellM3[at];
-            for (int s = 0; s < grid.degree[at]; ++s) {
-                const int32_t next = grid.neighbors[at][s];
-                if (label[next] >= 0 || head[next] != head[at]) continue;
-                label[next] = cell;
-                basin.push_back(next);
+        for (size_t k = 0; k < ws.basin.size(); ++k) {
+            const int32_t at = ws.basin[k];
+            const double atHead = head[size_t(at)];
+            volume += planet.marineCellM3[size_t(at)];
+            const uint8_t deg = grid.degree[size_t(at)];
+            const auto& nbrs = grid.neighbors[size_t(at)];
+            for (int s = 0; s < deg; ++s) {
+                const int32_t next = nbrs[s];
+                if (ws.label[size_t(next)] >= 0 || head[size_t(next)] != atHead) continue;
+                ws.label[size_t(next)] = cell;
+                ws.basin.push_back(next);
             }
         }
         if (volume > largest) {
@@ -49,18 +55,91 @@ void selectReferenceOcean(SpherePlanet& planet, std::span<const double> head) {
     }
     // The one-head tide model uses the largest connected volume. Its choice
     // labels an existing body and never participates in moving water.
-    planet.seaLevel = first < 0 ? DryWaterLevel : head[first];
+    planet.seaLevel = first < 0 ? DryWaterLevel : head[size_t(first)];
     planet.marineSourceCell = first;
-    for (int32_t cell = 0; cell < grid.cells; ++cell) {
-        if (label[cell] < 0) continue;
-        if (label[cell] == first) planet.oceanWet[cell] = 1;
-        else planet.marinePoolLevel[cell] = head[cell];
+    for (int32_t cell = 0; cell < n; ++cell) {
+        const int32_t lbl = ws.label[size_t(cell)];
+        if (lbl < 0) continue;
+        if (lbl == first) planet.oceanWet[size_t(cell)] = 1;
+        else planet.marinePoolLevel[size_t(cell)] = head[size_t(cell)];
     }
 }
 
 } // namespace
 
-void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides) {
+bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
+    if (planet.marineCellM3.empty() || planet.surfaceWater <= 0.0 || planet.seaLevel == DryWaterLevel) return false;
+    const IcoGrid& grid = *planet.grid;
+    const size_t n = size_t(grid.cells);
+    if (planet.oceanWet.size() != n || planet.marinePoolLevel.size() != n) return false;
+
+    // Verify no detached marine pool lost water and accumulate ocean totals in one pass.
+    double oceanVol = 0.0, oceanVolRem = 0.0;
+    double poolVol = 0.0, poolVolRem = 0.0;
+    double oceanArea = 0.0, bedWeighted = 0.0;
+    double maxOceanBed = -std::numeric_limits<double>::infinity();
+    double minOceanBed = std::numeric_limits<double>::infinity();
+    size_t lowestCell = n;
+
+    for (size_t i = 0; i < n; ++i) {
+        const double m = planet.marineCellM3[i];
+        if (planet.oceanWet[i]) {
+            const double next = oceanVol + (m - oceanVolRem);
+            oceanVolRem = (next - oceanVol) - (m - oceanVolRem);
+            oceanVol = next;
+            const double bed = double(planet.elevation[i]);
+            const double a = grid.area[i];
+            oceanArea += a;
+            bedWeighted += a * bed;
+            if (bed > maxOceanBed) maxOceanBed = bed;
+            if (bed < minOceanBed) { minOceanBed = bed; lowestCell = i; }
+        } else {
+            const double poolHead = planet.marinePoolLevel[i];
+            if (poolHead != DryWaterLevel) {
+                const double expected = std::max(0.0, poolHead - double(planet.elevation[i])) * grid.area[i];
+                if (std::abs(m - expected) > 1.0e-12 * std::max(expected, 1.0)) return false;
+                const double next = poolVol + (m - poolVolRem);
+                poolVolRem = (next - poolVol) - (m - poolVolRem);
+                poolVol = next;
+            } else if (m > 0.0) {
+                return false;
+            }
+        }
+    }
+    if (!(oceanArea > 0.0) || lowestCell >= n) return false;
+
+    const double newSeaLevel = (oceanVol + bedWeighted) / oceanArea;
+    // If every currently wet ocean cell remains strictly submerged and sea level did
+    // not rise over any shoreline sill, basin topology is mathematically invariant.
+    if (!(newSeaLevel > maxOceanBed) || newSeaLevel > planet.seaLevel) return false;
+
+    double remaining = oceanVol;
+    double storedMarine = poolVol, storedRem = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!planet.oceanWet[i]) continue;
+        const double placed = std::min(remaining, (newSeaLevel - double(planet.elevation[i])) * grid.area[i]);
+        planet.marineCellM3[i] = placed;
+        remaining -= placed;
+    }
+    if (remaining > 0.0) planet.marineCellM3[lowestCell] += remaining;
+    for (size_t i = 0; i < n; ++i) {
+        if (!planet.oceanWet[i]) continue;
+        const double v = planet.marineCellM3[i];
+        const double next = storedMarine + (v - storedRem);
+        storedRem = (next - storedMarine) - (v - storedRem);
+        storedMarine = next;
+    }
+    const double stored = storedMarine + planet.freshwaterVolume;
+    const double allowance = 1.0e-12 * std::max({planet.ledger.waterInventory, stored, planet.surfaceWater});
+    if (std::abs(stored - planet.surfaceWater) > allowance) return false;
+
+    planet.seaLevel = newSeaLevel;
+    planet.surfaceWater = stored;
+    if (publishGeometry) publishSphereMarineGeometry(planet, false);
+    return true;
+}
+
+void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry) {
     const IcoGrid& grid = *planet.grid;
     const auto n = size_t(grid.cells);
     planet.oceanWet.assign(n, 0);
@@ -79,28 +158,41 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides) {
         std::fill(planet.marineCellM3.begin(), planet.marineCellM3.end(), 0.0);
         std::fill(planet.freshwaterCellM3.begin(), planet.freshwaterCellM3.end(), 0.0);
         std::fill(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(), DryWaterLevel);
-        publishSphereMarineGeometry(planet, calculateTides);
+        if (publishGeometry || calculateTides) publishSphereMarineGeometry(planet, calculateTides);
         return;
     }
 
-    std::vector<double> floor(planet.elevation.begin(), planet.elevation.end());
-    std::vector<double> head(n);
-    settleSphereWaterBasins(grid, floor, planet.marineCellM3, planet.freshwaterCellM3, head);
+    auto& ws = marineWorkspace();
+    ws.floor.resize(n);
+    for (size_t c = 0; c < n; ++c) ws.floor[c] = double(planet.elevation[c]);
+    ws.head.resize(n);
+    settleSphereWaterBasins(grid, ws.floor, planet.marineCellM3, planet.freshwaterCellM3, ws.head);
+
+    double freshSum = 0.0, freshRem = 0.0;
+    double marineSum = 0.0, marineRem = 0.0;
     for (size_t c = 0; c < n; ++c) {
-        const bool fresh = planet.freshwaterCellM3[c] > 0.0;
-        planet.freshwaterLevel[c] = fresh ? head[c] : DryWaterLevel;
-        if (fresh) head[c] = DryWaterLevel;
+        const double f = planet.freshwaterCellM3[c];
+        const double m = planet.marineCellM3[c];
+        const bool fresh = f > 0.0;
+        planet.freshwaterLevel[c] = fresh ? ws.head[c] : DryWaterLevel;
+        if (fresh) ws.head[c] = DryWaterLevel;
+        const double fn = freshSum + (f - freshRem);
+        freshRem = (fn - freshSum) - (f - freshRem);
+        freshSum = fn;
+        const double mn = marineSum + (m - marineRem);
+        marineRem = (mn - marineSum) - (m - marineRem);
+        marineSum = mn;
     }
-    planet.freshwaterVolume = storedWater(planet.freshwaterCellM3);
-    const double stored = storedWater(planet.marineCellM3) + planet.freshwaterVolume;
+    planet.freshwaterVolume = freshSum;
+    const double stored = marineSum + freshSum;
     const double allowance = 1.0e-12 * std::max({planet.ledger.waterInventory, stored, planet.surfaceWater});
     if (std::abs(stored - planet.surfaceWater) > allowance)
         throw std::logic_error("standing water does not match the condensed inventory");
     // All physical transfers already happened at their source or sink. Close
     // the scalar phase reservoir against the spatial stock within roundoff.
     planet.surfaceWater = stored;
-    selectReferenceOcean(planet, head);
-    publishSphereMarineGeometry(planet, calculateTides);
+    selectReferenceOcean(planet, ws.head, ws);
+    if (publishGeometry || calculateTides) publishSphereMarineGeometry(planet, calculateTides);
 }
 
 void publishSphereMarineGeometry(SpherePlanet& planet, bool calculateTides) {

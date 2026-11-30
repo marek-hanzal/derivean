@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 namespace derivean::sim {
 namespace {
@@ -61,64 +63,80 @@ double strainFactor(double rate) {
             result.mantissa[i] = exact::pow(1.0 + double(i) / Intervals, StrainExponent);
         return result;
     }();
-    int exponent;
-    const double position = (2.0 * std::frexp(reduced, &exponent) - 1.0) * Intervals;
+    const uint64_t bits = std::bit_cast<uint64_t>(reduced);
+    const int exponent = int((bits >> 52) & 0x7FFu) - 1023;
+    const double mantissa = double(bits & 0x000FFFFFFFFFFFFFULL) * (1.0 / double(1ULL << 52));
+    const double position = mantissa * Intervals;
     const int interval = std::min(int(position), Intervals - 1);
-    return table.exponent[exponent - 1] * std::lerp(table.mantissa[interval], table.mantissa[interval + 1], position - interval);
+    return table.exponent[exponent] * std::lerp(table.mantissa[interval], table.mantissa[interval + 1], position - interval);
 }
 
 } // namespace
 
-LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
-                                  double cratonShare, double damage) {
-    if (thicknessM <= 0.0) return {};
-    // The same invariant that sets the dislocation rate also limits the
-    // stress by frictional yield (Moresi & Solomatov 1998, Eqs. 7–9, credits/planet.md).
-    // Dehydrated cratonic keels strengthen creep and yield resistance (Hirth & Kohlstedt 1996; Jordan 1978).
-    // Grain/fault damage weakens ductile creep (up to 100x) and brittle megathrust
-    // friction/cohesion (up to 10x, down to ~0.0025 effective pore-pressured fault
-    // friction; Gao & Wang 2014; Bercovici & Ricard 2014) inside one unified law.
+LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
+                                             double cratonShare, double damage) {
+    LidStrengthProfile profile;
+    if (thicknessM <= 0.0) return profile;
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
-    // Dehydrated cratonic interiors resist shear-damage runaway (Hirth & Kohlstedt 1996;
-    // Lenardic et al. 2003): oceanic boundaries weaken by 100x creep / 90% yield, while
-    // cratons retain structural coherence against gravitational spreading yet can still rift.
     const double effectiveDmg = dmg * (1.0 - 0.50 * craton);
-    // Intact continental cratons obey hydrostatic Byerlee friction (~0.33 = 22x wet
-    // oceanic boundary friction; Brace & Kohlstedt 1980; Kohlstedt et al. 1995;
-    // England & Molnar 1997; Ghosh et al. 2009) and dehydrated olivine creep
-    // (~100x stiffer; Hirth & Kohlstedt 1996), supporting 35-45 km continents
-    // against gravitational spreading while mountain plateaus yield near ~60 km.
     const double creepBoost = (1.0 + 100.0 * craton) / (1.0 + 99.0 * effectiveDmg);
     const double yieldBoost = (1.0 + 21.0 * craton) * (1.0 - 0.90 * effectiveDmg);
-    // Cratonic continental keels retain ~1.5e24 Pa s effective viscosity (Lenardic et al. 2003;
-    // Hirth & Kohlstedt 1996) while oceanic lithosphere caps at 3.0e23 Pa s, keeping the
-    // thin-sheet PCG condition number well bounded across L4-L6 meshes.
-    const double localMaxViscosity = MaximumViscosity * (1.0 + 4.0 * craton);
-    const double rate = std::max(MinimumStrain, strainPerSecond);
-    const double factor = strainFactor(rate);
+    profile.localMaxViscosity = MaximumViscosity * (1.0 + 4.0 * craton);
     const double frictionSpan = friction * yieldBoost * MantleDensity * Gravity * thicknessM;
     const double cohesion = CohesionPa * yieldBoost;
-    const double inverseRate = 0.5 / rate;
-    LidStrength integral;
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
         const double temp = std::lerp(surfaceKelvin, PrimordialSolidusK, depthShare);
-        const double eta = referenceViscosity(temp) * creepBoost;
+        profile.eta[size_t(layer)] = referenceViscosity(temp) * creepBoost;
+        profile.yield[size_t(layer)] = cohesion + frictionSpan * depthShare;
+    }
+    profile.valid = true;
+    return profile;
+}
+
+double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond) {
+    if (!profile.valid) return 0.0;
+    const double rate = std::max(MinimumStrain, strainPerSecond);
+    const double factor = strainFactor(rate);
+    const double inverseRate = 0.5 / rate;
+    const double cap = profile.localMaxViscosity;
+    double sum = 0.0;
+    for (int layer = 0; layer < 8; ++layer) {
+        const double ductile = profile.eta[size_t(layer)] * factor;
+        const double plastic = profile.yield[size_t(layer)] * inverseRate;
+        sum += std::min({ductile, plastic, cap});
+    }
+    return sum * (1.0 / 8.0);
+}
+
+double lidPlasticStrainForStrain(const LidStrengthProfile& profile, double strainPerSecond) {
+    if (!profile.valid) return 0.0;
+    const double rate = std::max(MinimumStrain, strainPerSecond);
+    const double factor = strainFactor(rate);
+    const double inverseRate = 0.5 / rate;
+    const double cap = profile.localMaxViscosity;
+    double sum = 0.0;
+    for (int layer = 0; layer < 8; ++layer) {
+        const double eta = profile.eta[size_t(layer)];
         const double ductile = eta * factor;
-        const double yield = cohesion + frictionSpan * depthShare;
+        const double yield = profile.yield[size_t(layer)];
         const double plastic = yield * inverseRate;
-        integral.viscosityPaS += std::min({ductile, plastic, localMaxViscosity});
-        if (plastic < std::min(ductile, localMaxViscosity)) {
-            // Invert tau = 2 eta_ref e_ref (e_dot/e_ref)^(1/n).
-            // Only deformation in excess of creep at the yield stress damages rock.
+        if (plastic < std::min(ductile, cap)) {
             const double ratio = yield / (2.0 * eta * ReferenceStrain);
             const double atYield = ReferenceStrain * ratio * ratio * ratio * std::sqrt(ratio);
-            integral.plasticStrainPerSecond += std::max(0.0, strainPerSecond - atYield);
+            sum += std::max(0.0, strainPerSecond - atYield);
         }
     }
-    return {integral.viscosityPaS / Layers, integral.plasticStrainPerSecond / Layers};
+    return sum * (1.0 / 8.0);
+}
+
+LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
+                                  double cratonShare, double damage) {
+    const auto profile = prepareLidStrengthProfile(surfaceKelvin, thicknessM, friction, cratonShare, damage);
+    if (!profile.valid) return {};
+    return {lidViscosityForStrain(profile, strainPerSecond), lidPlasticStrainForStrain(profile, strainPerSecond)};
 }
 
 double basalLidViscosity() {

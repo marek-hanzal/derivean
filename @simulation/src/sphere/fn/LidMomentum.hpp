@@ -10,6 +10,7 @@ namespace derivean::sim {
 class Workers;
 struct IcoGrid;
 struct LidMomentumGeometry;
+struct LidMomentumForcing;
 
 struct LidStrain {
     double strain{};
@@ -47,5 +48,23 @@ double lidMomentumForceError(const IcoGrid& grid, std::span<const double> length
 void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSquared,
                            std::span<const Vec3> velocity, std::span<double> compression,
                            const LidMomentumGeometry& geometry, Workers* workers);
+
+// Precompute step-invariant forcing (pressure gradients, bulk weights, RHS,
+// basal drag, and force tolerance) once per rheological step so Picard passes
+// and force-error checks reuse it without reassembling invariant terms.
+const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::span<const double> lidThickness,
+                                                    std::span<const Vec3> target,
+                                                    std::span<const LidColumnStress> columnStress,
+                                                    std::span<const Vec3> slabPull,
+                                                    const LidMomentumGeometry& geometry,
+                                                    std::span<const double> basalDragScale, Workers* workers);
+
+void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
+                              std::span<Vec3> velocity, Workers* workers, std::span<LidStrain> strain,
+                              const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing);
+
+double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
+                                     std::span<const Vec3> velocity, Workers* workers,
+                                     const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing);
 
 } // namespace derivean::sim

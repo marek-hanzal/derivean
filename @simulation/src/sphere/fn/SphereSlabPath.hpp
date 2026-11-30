@@ -1,6 +1,8 @@
 #pragma once
 
-#include <deque>
+#include <algorithm>
+#include <cstddef>
+#include <vector>
 
 namespace derivean::sim {
 
@@ -30,8 +32,41 @@ struct SlabPathParcel {
     bool operator==(const SlabPathParcel&) const = default;
 };
 
+// Contiguous head-indexed queue replacing std::deque to avoid 4 KB block
+// allocations per subduction contact while preserving queue semantics.
+struct SlabParcelQueue {
+    std::vector<SlabPathParcel> items;
+    size_t head{};
+
+    bool empty() const { return head >= items.size(); }
+    size_t size() const { return items.size() - head; }
+    SlabPathParcel& front() { return items[head]; }
+    const SlabPathParcel& front() const { return items[head]; }
+    SlabPathParcel& back() { return items.back(); }
+    const SlabPathParcel& back() const { return items.back(); }
+    auto begin() { return items.begin() + ptrdiff_t(head); }
+    auto end() { return items.end(); }
+    auto begin() const { return items.begin() + ptrdiff_t(head); }
+    auto end() const { return items.end(); }
+    void push_back(const SlabPathParcel& p) { items.push_back(p); }
+    void pop_front() {
+        ++head;
+        if (head >= items.size()) {
+            items.clear();
+            head = 0;
+        } else if (head >= 8 && head * 2 >= items.size()) {
+            items.erase(items.begin(), items.begin() + ptrdiff_t(head));
+            head = 0;
+        }
+    }
+    void clear() { items.clear(); head = 0; }
+    bool operator==(const SlabParcelQueue& other) const {
+        return size() == other.size() && std::equal(begin(), end(), other.begin());
+    }
+};
+
 struct SlabPath {
-    std::deque<SlabPathParcel> pending; // oldest and deepest first
+    SlabParcelQueue pending; // oldest and deepest first
     double signedAttachedKg{};
 
     bool operator==(const SlabPath&) const = default;

@@ -137,7 +137,7 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
             partial[block] = local;
         }
     };
-    if (workers && blocks > 1) workers->parallelFor(blocks, sumColumns);
+    if (workers && grid.cells >= 8192 && blocks > 1) workers->parallelFor(blocks, sumColumns);
     else sumColumns(0, blocks);
     return std::accumulate(partial.begin(), partial.end(), 0.0);
 }

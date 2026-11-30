@@ -1,4 +1,4 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (253 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (269 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
 #include <numbers>
 #include <vector>
 
@@ -50,19 +51,24 @@ struct ShoreCuts {
     Retreat bedrock;
 };
 
-std::vector<FetchSegment> fetchSegments(const IcoGrid& grid) {
-    const double halfCircle = std::numbers::pi * PlanetRadius;
-    const double step = 0.5 * grid.meanSpacing;
-    std::vector<FetchSegment> segments;
-    segments.reserve(size_t(halfCircle / step) + 1);
-    for (double distance = 0.0; distance < halfCircle;) {
-        const double length = std::min(step, halfCircle - distance);
-        double sine, cosine;
-        exact::sincos((distance + 0.5 * length) / PlanetRadius, sine, cosine);
-        segments.push_back({length, sine, cosine});
-        distance += length;
-    }
-    return segments;
+const std::vector<FetchSegment>& cachedFetchSegments(const IcoGrid& grid) {
+    static std::array<std::once_flag, 8> flags;
+    static std::array<std::vector<FetchSegment>, 8> table;
+    const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
+    std::call_once(flags[lvl], [&] {
+        const double halfCircle = std::numbers::pi * PlanetRadius;
+        const double step = 0.5 * grid.meanSpacing;
+        auto& segments = table[lvl];
+        segments.reserve(size_t(halfCircle / step) + 1);
+        for (double distance = 0.0; distance < halfCircle;) {
+            const double length = std::min(step, halfCircle - distance);
+            double sine, cosine;
+            exact::sincos((distance + 0.5 * length) / PlanetRadius, sine, cosine);
+            segments.push_back({length, sine, cosine});
+            distance += length;
+        }
+    });
+    return table[lvl];
 }
 
 double traceFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
@@ -146,7 +152,15 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
         else work(0, grid.cells);
     };
     const bool hasLakes = planet.freshwaterLevel.size() == n;
-    std::vector<MarineSurface> sea(n);
+    struct CoastWorkspace {
+        std::vector<MarineSurface> sea;
+        std::vector<WindWaves> waves;
+        std::vector<ShoreCuts> cuts;
+    };
+    static thread_local CoastWorkspace tlsWs;
+    CoastWorkspace& ws = tlsWs;
+    ws.sea.assign(n, MarineSurface{});
+    auto& sea = ws.sea;
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double head = marineLevelAt(planet, size_t(i));
@@ -157,9 +171,10 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
             sea[i] = {head, 1.0 - oceanIceCover(planet.salinity, temperature)};
         }
     });
-    std::vector<WindWaves> waves(n);
+    ws.waves.assign(n, WindWaves{});
+    auto& waves = ws.waves;
     // All great-circle rays use the same angular distances, regardless of heading.
-    const auto segments = fetchSegments(grid);
+    const auto& segments = cachedFetchSegments(grid);
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             if (sea[i].open <= 0.0) continue;
@@ -176,7 +191,8 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
             waves[i].fetch = traceFetch(grid, sea, segments, i, waves[i]);
         }
     });
-    std::vector<ShoreCuts> cuts(n);
+    ws.cuts.assign(n, ShoreCuts{});
+    auto& cuts = ws.cuts;
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double bed = planet.elevation[i];

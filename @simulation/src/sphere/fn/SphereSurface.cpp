@@ -1,7 +1,9 @@
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (266 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/LidBlock.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -35,48 +37,103 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, doub
     const double rigidity = YoungModulus * elasticM * elasticM * elasticM / (12.0 * (1.0 - Poisson * Poisson));
     const double response = rigidity / (MantleDensity * 9.81);
     const int n = grid.cells;
-    std::vector<double> rhs = displacement, scratch(n), applied(n), residual(n), direction(n);
-    const auto laplacian = [&](std::span<const double> in, std::span<double> out) {
-        const auto gather = [&](int begin, int end) {
-            for (int i = begin; i < end; ++i) {
-                double sum = 0.0;
-                for (int k = 0; k < grid.degree[i]; ++k) {
-                    const IcoEdge& face = grid.edges[grid.cellEdges[i][k]];
-                    sum += face.weight * (in[grid.neighbors[i][k]] - in[i]);
-                }
-                out[i] = sum / grid.area[i];
-            }
-        };
-        if (workers && n >= 8192) workers->parallelFor(n, gather, 2048);
-        else gather(0, n);
+    struct FlexWorkspace {
+        int cachedLevel{-1};
+        std::vector<std::array<double, 6>> weights;
+        std::vector<double> invArea;
+        std::vector<double> rhs, scratch, applied, residual, direction, partial;
     };
-    const auto apply = [&](std::span<const double> in) {
-        laplacian(in, scratch);
-        laplacian(scratch, applied);
-        for (int i = 0; i < n; ++i) applied[i] = in[i] + response * applied[i];
-    };
-    const auto inner = [&](std::span<const double> a, std::span<const double> b) {
+    static thread_local FlexWorkspace tlsWs;
+    FlexWorkspace& ws = tlsWs;
+    if (ws.cachedLevel != grid.level || ws.weights.size() != size_t(n)) {
+        ws.cachedLevel = grid.level;
+        ws.weights.resize(size_t(n));
+        ws.invArea.resize(size_t(n));
+        for (int i = 0; i < n; ++i) {
+            ws.invArea[size_t(i)] = 1.0 / grid.area[size_t(i)];
+            ws.weights[size_t(i)].fill(0.0);
+            for (int k = 0; k < grid.degree[size_t(i)]; ++k)
+                ws.weights[size_t(i)][k] = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].weight;
+        }
+    }
+    ws.rhs.assign(displacement.begin(), displacement.end());
+    ws.scratch.resize(size_t(n));
+    ws.applied.resize(size_t(n));
+    ws.residual.resize(size_t(n));
+    ws.direction.resize(size_t(n));
+    const size_t blocks = size_t(lidBlockCount(n));
+    ws.partial.resize(blocks);
+
+    Workers* flexWorkers = n >= 8192 ? workers : nullptr;
+    const auto reduceSum = [&] {
         double sum = 0.0;
-        for (int i = 0; i < n; ++i) sum += grid.area[i] * a[i] * b[i];
+        for (double v : ws.partial) sum += v;
         return sum;
     };
+    const auto applyAndDot = [&](std::span<const double> in, bool computeDot) {
+        forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
+            for (int i = first; i < last; ++i) {
+                double sum = 0.0;
+                const uint8_t deg = grid.degree[size_t(i)];
+                const auto& nbrs = grid.neighbors[size_t(i)];
+                const auto& w = ws.weights[size_t(i)];
+                const double ci = in[size_t(i)];
+                for (int k = 0; k < deg; ++k) sum += w[k] * (in[size_t(nbrs[k])] - ci);
+                ws.scratch[size_t(i)] = sum * ws.invArea[size_t(i)];
+            }
+        });
+        forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
+            double dotSum = 0.0;
+            for (int i = first; i < last; ++i) {
+                double sum = 0.0;
+                const uint8_t deg = grid.degree[size_t(i)];
+                const auto& nbrs = grid.neighbors[size_t(i)];
+                const auto& w = ws.weights[size_t(i)];
+                const double si = ws.scratch[size_t(i)];
+                for (int k = 0; k < deg; ++k) sum += w[k] * (ws.scratch[size_t(nbrs[k])] - si);
+                const double val = in[size_t(i)] + response * (sum * ws.invArea[size_t(i)]);
+                ws.applied[size_t(i)] = val;
+                if (computeDot) dotSum += grid.area[size_t(i)] * in[size_t(i)] * val;
+            }
+            if (computeDot) ws.partial[size_t(block)] = dotSum;
+        });
+        return computeDot ? reduceSum() : 0.0;
+    };
 
-    apply(displacement);
-    for (int i = 0; i < n; ++i) direction[i] = residual[i] = rhs[i] - applied[i];
-    double error = inner(residual, residual);
+    applyAndDot(displacement, false);
+    forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
+        double sum = 0.0;
+        for (int i = first; i < last; ++i) {
+            const double r = ws.rhs[size_t(i)] - ws.applied[size_t(i)];
+            ws.direction[size_t(i)] = ws.residual[size_t(i)] = r;
+            sum += grid.area[size_t(i)] * r * r;
+        }
+        ws.partial[size_t(block)] = sum;
+    });
+    double error = reduceSum();
     // A spatially uniform load passes through unchanged. Its large constant
     // term must not hide residual bending around a smaller local load.
     const double target = error * 1.0e-10;
     for (int iteration = 0; iteration < 24 && error > target; ++iteration) {
-        apply(direction);
-        const double step = error / inner(direction, applied);
-        for (int i = 0; i < n; ++i) {
-            displacement[i] += step * direction[i];
-            residual[i] -= step * applied[i];
-        }
-        const double next = inner(residual, residual);
+        const double denom = applyAndDot(ws.direction, true);
+        if (!(denom > 0.0)) break;
+        const double step = error / denom;
+        forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
+            double sum = 0.0;
+            for (int i = first; i < last; ++i) {
+                displacement[size_t(i)] += step * ws.direction[size_t(i)];
+                const double r = ws.residual[size_t(i)] - step * ws.applied[size_t(i)];
+                ws.residual[size_t(i)] = r;
+                sum += grid.area[size_t(i)] * r * r;
+            }
+            ws.partial[size_t(block)] = sum;
+        });
+        const double next = reduceSum();
         const double ratio = next / error;
-        for (int i = 0; i < n; ++i) direction[i] = residual[i] + ratio * direction[i];
+        forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
+            for (int i = first; i < last; ++i)
+                ws.direction[size_t(i)] = ws.residual[size_t(i)] + ratio * ws.direction[size_t(i)];
+        });
         error = next;
     }
 }

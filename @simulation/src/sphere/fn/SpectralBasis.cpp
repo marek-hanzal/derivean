@@ -1,10 +1,11 @@
-// Cohesive Gauss-Legendre quadrature, orthonormal P_lm and radix-2 FFT transform owner (~300 lines).
+// Cohesive Gauss-Legendre quadrature, orthonormal P_lm and radix-2 FFT transform owner (338 lines).
 #include "sphere/fn/SpectralBasis.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <numbers>
@@ -23,10 +24,27 @@ void fftRadix2(double* re, double* im, int n, bool inverse) {
             std::swap(im[i], im[j]);
         }
     }
+    // Precompute exact stage twiddle steps once per power-of-2 stage (up to 2^14 = 16384).
+    static const auto twiddles = [] {
+        std::array<std::pair<double, double>, 15> t{};
+        for (int s = 1; s < 15; ++s) {
+            const double ang = 2.0 * std::numbers::pi / double(1 << s);
+            t[size_t(s)] = {exact::cos(ang), exact::sin(ang)};
+        }
+        return t;
+    }();
     const double sign = inverse ? 1.0 : -1.0;
-    for (int len = 2; len <= n; len <<= 1) {
-        const double ang = sign * 2.0 * std::numbers::pi / double(len);
-        const double wStepRe = exact::cos(ang), wStepIm = exact::sin(ang);
+    int stage = 1;
+    for (int len = 2; len <= n; len <<= 1, ++stage) {
+        double wStepRe, wStepIm;
+        if (stage < 15) {
+            wStepRe = twiddles[size_t(stage)].first;
+            wStepIm = sign * twiddles[size_t(stage)].second;
+        } else {
+            const double ang = sign * 2.0 * std::numbers::pi / double(len);
+            wStepRe = exact::cos(ang);
+            wStepIm = exact::sin(ang);
+        }
         const int half = len >> 1;
         for (int i = 0; i < n; i += len) {
             double wRe = 1.0, wIm = 0.0;

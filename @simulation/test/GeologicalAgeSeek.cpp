@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1510 lines). The
+// Cohesive geological replay and material-budget suite (1639 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -12,6 +12,7 @@
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/LidMomentum.hpp"
+#include "sphere/fn/LidMultigrid.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
@@ -300,6 +301,107 @@ void checkLidForceBalance() {
     for (auto& v : velocity) v = v * -1.0;
     lidContactCompression(grid, lengthSquared, velocity, compression, *geometry, nullptr);
     require(compression[0] == 0.0, "extension supplies no compressive underthrust force");
+
+    // Verify geometric multigrid hierarchy mathematical invariants on L3 (642 cells).
+    {
+        const IcoGrid mgGrid = makeIcoGrid(3);
+        std::vector<TangentFrame> frames(size_t(mgGrid.cells));
+        for (int i = 0; i < mgGrid.cells; ++i) {
+            const Vec3 u = mgGrid.centre[size_t(i)];
+            const Vec3 axis = std::abs(u.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+            const Vec3 x = normalized(cross(axis, u));
+            frames[size_t(i)] = {x, cross(u, x)};
+        }
+        const LidMultigridHierarchy mg = buildLidMultigridHierarchy(mgGrid, frames);
+        const Vec3 omega{0.071, -0.042, 0.035};
+        // 1. Rigid-rotation prolongation exactness across all levels L0 -> L3.
+        for (int l = 0; l < mg.topLevel(); ++l) {
+            const IcoGrid& cGrid = mg.gridAt(l);
+            const IcoGrid& fGrid = mg.gridAt(l + 1);
+            const auto& tr = mg.transitions[size_t(l)];
+            std::vector<TangentVector> uc(size_t(cGrid.cells));
+            for (int i = 0; i < cGrid.cells; ++i)
+                uc[size_t(i)] = frames[size_t(i)].coordinates(cross(omega, cGrid.centre[size_t(i)]));
+            for (int m = 0; m < int(tr.midpoints.size()); ++m) {
+                const int fIdx = cGrid.cells + m;
+                const auto& mp = tr.midpoints[size_t(m)];
+                const TangentVector got = mp.ru.apply(uc[size_t(mp.u)]) + mp.rv.apply(uc[size_t(mp.v)]);
+                const TangentVector exact = frames[size_t(fIdx)].coordinates(cross(omega, fGrid.centre[size_t(fIdx)]));
+                const TangentVector diff = got - exact;
+                require(std::sqrt(dot(diff, diff)) < 1.0e-14,
+                        "multigrid prolongation reproduces 3D rigid rotations exactly");
+            }
+        }
+        // 2. Zero-fill-in Galerkin identity: v_c^T A_c v_c == (P v_c)^T A_f (P v_c).
+        std::vector<Block2x2> fDiag(size_t(mgGrid.cells));
+        std::vector<Block2x2> fInv(size_t(mgGrid.cells));
+        std::vector<Block2x2> fEdges(mgGrid.edges.size());
+        for (int i = 0; i < mgGrid.cells; ++i) {
+            const double d = 10.0 + double(i % 7) * 1.3;
+            fDiag[size_t(i)] = {d, 0.15, 0.15, d * 1.1};
+        }
+        for (size_t e = 0; e < mgGrid.edges.size(); ++e) {
+            const double w = 0.25 + 0.05 * double(e % 5);
+            fEdges[e] = {-w, 0.02, -0.01, -w * 0.9};
+            const auto& ed = mgGrid.edges[e];
+            fDiag[size_t(ed.left)].add({w + 0.1, 0.0, 0.0, w + 0.1});
+            fDiag[size_t(ed.right)].add({w + 0.1, 0.0, 0.0, w + 0.1});
+        }
+        for (int i = 0; i < mgGrid.cells; ++i) fInv[size_t(i)] = invertBlock(fDiag[size_t(i)]);
+        LidMultigridWorkspace mgWs;
+        setupLidMultigrid(mg, fDiag, fInv, fEdges, mgWs, nullptr);
+        const auto quadForm = [](const IcoGrid& g, std::span<const Block2x2> diag,
+                                 std::span<const Block2x2> edges, std::span<const TangentVector> v) {
+            double q = 0.0;
+            for (int i = 0; i < g.cells; ++i) q += dot(v[size_t(i)], diag[size_t(i)].apply(v[size_t(i)]));
+            for (size_t e = 0; e < g.edges.size(); ++e) {
+                const auto& ed = g.edges[e];
+                q += 2.0 * dot(v[size_t(ed.left)], edges[e].apply(v[size_t(ed.right)]));
+            }
+            return q;
+        };
+        for (int l = 0; l < mg.topLevel(); ++l) {
+            const IcoGrid& cGrid = mg.gridAt(l);
+            const IcoGrid& fGrid = mg.gridAt(l + 1);
+            const auto& tr = mg.transitions[size_t(l)];
+            std::vector<TangentVector> vc(size_t(cGrid.cells));
+            for (int i = 0; i < cGrid.cells; ++i)
+                vc[size_t(i)] = {std::sin(double(i + 1) * 0.7), std::cos(double(i + 1) * 1.1)};
+            std::vector<TangentVector> vf(size_t(fGrid.cells));
+            for (int i = 0; i < cGrid.cells; ++i) vf[size_t(i)] = vc[size_t(i)];
+            for (int m = 0; m < int(tr.midpoints.size()); ++m) {
+                const auto& mp = tr.midpoints[size_t(m)];
+                vf[size_t(cGrid.cells + m)] = mp.ru.apply(vc[size_t(mp.u)]) + mp.rv.apply(vc[size_t(mp.v)]);
+            }
+            const auto cDiag = std::span<const Block2x2>(mgWs.levels[size_t(l)].diag);
+            const auto cEdges = std::span<const Block2x2>(mgWs.levels[size_t(l)].edges);
+            const auto nextDiag = (l + 1 == mg.topLevel()) ? std::span<const Block2x2>(fDiag)
+                                                           : std::span<const Block2x2>(mgWs.levels[size_t(l + 1)].diag);
+            const auto nextEdges = (l + 1 == mg.topLevel()) ? std::span<const Block2x2>(fEdges)
+                                                            : std::span<const Block2x2>(mgWs.levels[size_t(l + 1)].edges);
+            const double qc = quadForm(cGrid, cDiag, cEdges, vc);
+            const double qf = quadForm(fGrid, nextDiag, nextEdges, vf);
+            require(std::abs(qc - qf) <= 1.0e-13 * std::max(1.0, std::abs(qf)),
+                    "Galerkin coarse operator satisfies v_c^T A_c v_c == (P v_c)^T A_f (P v_c)");
+        }
+        // 3. 1-vs-N thread determinism for solveLidMomentum on L4.
+        const IcoGrid l4 = makeIcoGrid(4);
+        const auto l4Geom = prepareLidMomentumGeometry(l4, nullptr);
+        std::vector<double> l4Len(size_t(l4.cells));
+        std::vector<Vec3> l4Target(size_t(l4.cells));
+        for (int i = 0; i < l4.cells; ++i) {
+            const Vec3 c = l4.centre[size_t(i)];
+            l4Len[size_t(i)] = 1.0e11 * (1.0 + 4.0 * c.z * c.z);
+            l4Target[size_t(i)] = cross(Vec3{0.05, -0.03, 0.02 * c.x}, c);
+        }
+        std::vector<Vec3> vSerial(size_t(l4.cells)), vParallel(size_t(l4.cells));
+        Workers pool(4);
+        solveLidMomentum(l4, l4Len, l4Target, vSerial, nullptr, {}, {}, {}, l4Geom.get());
+        solveLidMomentum(l4, l4Len, l4Target, vParallel, &pool, {}, {}, {}, l4Geom.get());
+        for (size_t i = 0; i < vSerial.size(); ++i)
+            require(vSerial[i].x == vParallel[i].x && vSerial[i].y == vParallel[i].y && vSerial[i].z == vParallel[i].z,
+                    "multigrid lid momentum solve is bit-identical across thread counts");
+    }
 }
 
 void checkCommittedMantleSpeed(const SpherePlanet& planet) {

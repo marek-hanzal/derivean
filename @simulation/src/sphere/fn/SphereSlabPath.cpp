@@ -133,7 +133,16 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM) {
     // layer average is then quadratic at most within each path interval.
     std::array knots{near, far, std::clamp(onset - top, near, far), std::clamp(onset - base, near, far),
                      std::clamp(onset + width - top, near, far), std::clamp(onset + width - base, near, far)};
-    std::sort(knots.begin(), knots.end());
+    // 12-op Bose-Nelson sorting network for 6 elements (avoids std::sort overhead).
+    auto cmpSwap = [&](size_t i, size_t j) {
+        if (knots[i] > knots[j]) std::swap(knots[i], knots[j]);
+    };
+    cmpSwap(1, 2); cmpSwap(4, 5);
+    cmpSwap(0, 2); cmpSwap(3, 5);
+    cmpSwap(0, 1); cmpSwap(3, 4); cmpSwap(2, 5);
+    cmpSwap(0, 3); cmpSwap(1, 4);
+    cmpSwap(2, 4); cmpSwap(1, 3);
+    cmpSwap(2, 3);
     double integral = 0.0;
     for (size_t i = 1; i < knots.size(); ++i) {
         const double a = knots[i - 1], b = knots[i];
@@ -181,6 +190,10 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         result.deliveredExcessKg += attachedExcess(moved, ArcPathM, ArcPathM);
     };
 
+    double cachedDepth = -1.0, cachedRetained = 1.0;
+    constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
+    constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
+    const double coolingYears = cooling * dtYears;
     for (auto& parcel : path.pending) {
         const double near = parcel.nearM;
         const double far = parcel.farM;
@@ -195,7 +208,15 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
             }
         }
         parcel.farM = std::min(reached, ArcPathM);
-        exchangeHeat(parcel.intake, dtYears, ambientKelvin);
+        if (parcel.nearM < ArcPathM && dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0) {
+            const double depth = parcel.intake.thermalThicknessM;
+            if (depth != cachedDepth) {
+                cachedDepth = depth;
+                cachedRetained = exact::exp(-coolingYears / (depth * depth));
+            }
+            parcel.intake.thermalExcessKg *= cachedRetained;
+            parcel.intake.basaltKelvin = std::lerp(ambientKelvin, parcel.intake.basaltKelvin, cachedRetained);
+        }
     }
     while (!path.pending.empty() && path.pending.front().nearM >= ArcPathM) path.pending.pop_front();
 

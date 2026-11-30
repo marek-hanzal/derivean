@@ -72,6 +72,9 @@ add_requires("core-math 2026.11.27")
 
 target("derivean-simulation")
     set_kind("static")
+    if is_plat("macosx") and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+        set_policy("build.optimization.lto", true)
+    end
     add_files("src/**.cpp")
     add_includedirs("src", {public = true})
     add_packages("core-math", {public = true})
@@ -102,6 +105,9 @@ target("derivean-simulation")
 target("simulation-tests")
     set_kind("binary")
     set_default(false)
+    if is_plat("macosx") and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+        set_policy("build.optimization.lto", true)
+    end
     add_files("test/**.cpp")
     add_deps("derivean-simulation")
 
@@ -109,5 +115,8 @@ target("simulation-tests")
 target("terra")
     set_kind("binary")
     set_default(false)
+    if is_plat("macosx") and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+        set_policy("build.optimization.lto", true)
+    end
     add_files("tool/**.cpp")
     add_deps("derivean-simulation")

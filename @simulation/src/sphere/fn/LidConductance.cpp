@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace derivean::sim {
 namespace {
@@ -29,12 +31,16 @@ int bandOf(float depthM) {
     if (depthM < FirstBandDepthM) return 1;
     if (depthM >= EndBandDepthM) return BandCount - 1;
 
-    // frexp supplies the octave directly. Within it the edges are
-    // 2^(1/4), 2^(2/4), and 2^(3/4) times the lower edge.
-    int exponent;
-    const float fraction = 2.0f * std::frexp(depthM, &exponent);
-    const int quarter = (fraction >= 1.189207115f) + (fraction >= 1.414213562f) + (fraction >= 1.681792831f);
-    return 2 + 4 * (exponent - 1 - FirstOctave) + quarter;
+    // Extract IEEE-754 exponent and mantissa directly without libm frexp.
+    // Within each octave, the quarter edges are 2^(1/4), 2^(2/4), and 2^(3/4).
+    const uint32_t bits = std::bit_cast<uint32_t>(depthM);
+    const int biasedExp = int((bits >> 23) & 0xFFu);
+    const uint32_t mantissa = bits & 0x7FFFFFu;
+    constexpr uint32_t Q1 = std::bit_cast<uint32_t>(1.189207115f) & 0x7FFFFFu;
+    constexpr uint32_t Q2 = std::bit_cast<uint32_t>(1.414213562f) & 0x7FFFFFu;
+    constexpr uint32_t Q3 = std::bit_cast<uint32_t>(1.681792831f) & 0x7FFFFFu;
+    const int quarter = int(mantissa >= Q1) + int(mantissa >= Q2) + int(mantissa >= Q3);
+    return 2 + 4 * (biasedExp - 127 - FirstOctave) + quarter;
 }
 
 } // namespace
@@ -75,7 +81,7 @@ LidConductance lidConductance(const SpherePlanet& planet, Workers* workers) {
             }
         }
     };
-    if (workers && blockCount > 1) workers->parallelFor(blockCount, build);
+    if (workers && cellCount >= 8192 && blockCount > 1) workers->parallelFor(blockCount, build);
     else build(0, blockCount);
 
     // A worker owns each spatial block. Merge by block index so thread count

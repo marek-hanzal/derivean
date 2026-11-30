@@ -23,7 +23,11 @@ inline void placeSphereSurfaceWater(SpherePlanet& planet, size_t cell, double vo
 
 // Remap the stored liquid after bed or inventory changes, then publish its
 // exact wet cells and, optionally, the reference basin's tide integrals.
-void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides);
+void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry = true);
+// Fast O(N) exact drawdown when marine water was only subtracted from already-wet ocean
+// cells without uncovering any sill or draining detached marine pools. Returns false if
+// full basin settling is required.
+bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry = false);
 void publishSphereMarineGeometry(SpherePlanet& planet, bool calculateTides = true);
 
 // The primary ocean and a detached salt basin each have their own head.

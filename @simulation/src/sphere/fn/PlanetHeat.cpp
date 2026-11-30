@@ -1,4 +1,4 @@
-// Coupled mantle and surface energy solve (414 lines). Both sides of the
+// Coupled mantle and surface energy solve (448 lines). Both sides of the
 // thermal boundary share one conductive flux and one volatile partition.
 #include "sphere/fn/PlanetHeat.hpp"
 
@@ -211,10 +211,44 @@ double radiogenicFlux(double age) {
 
 template<class Residual>
 double solveTemperature(double lo, double hi, Residual residual) {
+    if (hi - lo <= 1.0e-9) return std::midpoint(lo, hi);
+    double fLo = residual(lo);
+    double fHi = residual(hi);
+    if (fLo <= 0.0) return lo;
+    if (fHi >= 0.0) return hi;
+    // Safeguarded Illinois (modified regula falsi) + bisection guarantees
+    // superlinear convergence on smooth intervals and unconditional bracket
+    // halving on non-smooth phase transitions (Dowell & Jarratt 1971).
+    int stagnant = 0;
+    int lastSide = 0;
     for (int i = 0; i < 44 && hi - lo > 1.0e-9; ++i) {
-        const double mid = std::midpoint(lo, hi);
-        if (residual(mid) > 0.0) lo = mid;
-        else hi = mid;
+        double mid;
+        const double denom = fLo - fHi;
+        if (stagnant < 2 && denom > 0.0) {
+            const double secant = lo + (hi - lo) * (fLo / denom);
+            const double margin = 1.0e-3 * (hi - lo);
+            if (secant > lo + margin && secant < hi - margin) mid = secant;
+            else mid = std::midpoint(lo, hi);
+        } else {
+            mid = std::midpoint(lo, hi);
+            stagnant = 0;
+        }
+        const double fMid = residual(mid);
+        if (fMid == 0.0) return mid;
+        const double prevSpan = hi - lo;
+        if (fMid > 0.0) {
+            lo = mid;
+            fLo = fMid;
+            if (lastSide == 1) fHi *= 0.5;
+            lastSide = 1;
+        } else {
+            hi = mid;
+            fHi = fMid;
+            if (lastSide == -1) fLo *= 0.5;
+            lastSide = -1;
+        }
+        if ((hi - lo) > 0.5 * prevSpan) ++stagnant;
+        else stagnant = 0;
     }
     return std::midpoint(lo, hi);
 }

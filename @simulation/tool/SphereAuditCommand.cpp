@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (261 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (302 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -14,6 +14,7 @@
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -153,6 +154,9 @@ int sphereAuditCommand(const Arguments& arguments) {
     const std::string out = arguments.text("out", "");
     if (!out.empty()) std::filesystem::create_directories(out);
     const unsigned threads = unsigned(arguments.number("threads", 0));
+    const bool enableProfile = arguments.number("profile", 0) != 0;
+    SphereProfile profile{};
+    if (enableProfile) setActiveSphereProfile(&profile);
     Workers workers(threads);
 
     std::vector<double> ages{0.0, 1e6, 2e6, 5e6, 10e6, 25e6, 50e6, 100e6, 200e6, 500e6,
@@ -257,5 +261,42 @@ int sphereAuditCommand(const Arguments& arguments) {
         totalMagma > 0.0 ? 100.0 * planet.state.plumeMagmaKm3Yr / totalMagma : 0.0,
         divSq > 0.0 ? std::sqrt(curlSq / divSq) : 0.0,
         qAt(landHeights, 0.25), qAt(landHeights, 0.50), qAt(landHeights, 0.75), qAt(oceanDepths, 0.50));
+    if (enableProfile) {
+        setActiveSphereProfile(nullptr);
+        const uint64_t totalUs = profile.mantleUs + profile.heatPipesUs + profile.planetHeatUs
+            + profile.rheologyUs + profile.subductionUs + profile.crustTransportUs + profile.crustExchangeUs
+            + profile.elevationUs + profile.seaLevelUs + profile.climateUs + profile.riversUs
+            + profile.coastsUs + profile.crustWaterUs + profile.carbonUs + profile.impactsUs + profile.landformUs;
+        const double invTotal = totalUs > 0 ? 100.0 / double(totalUs) : 0.0;
+        const auto row = [&](const char* name, uint64_t us) {
+            std::printf("  %-18s %9.1f ms (%5.1f%%)\n", name, double(us) / 1000.0, double(us) * invTotal);
+        };
+        std::printf("Profile (%llu geo steps, total %.2f s):\n",
+            static_cast<unsigned long long>(profile.steps.load()), double(totalUs) / 1.0e6);
+        row("rheology (total)", profile.rheologyUs);
+        row("  lidSolve (CG)", profile.lidSolveUs);
+        row("seaLevel", profile.seaLevelUs);
+        row("crustTransport", profile.crustTransportUs);
+        row("landform", profile.landformUs);
+        row("climate", profile.climateUs);
+        row("heatPipes", profile.heatPipesUs);
+        row("subduction", profile.subductionUs);
+        row("rivers", profile.riversUs);
+        row("elevation", profile.elevationUs);
+        row("crustExchange", profile.crustExchangeUs);
+        row("coasts", profile.coastsUs);
+        row("crustWater", profile.crustWaterUs);
+        row("planetHeat", profile.planetHeatUs);
+        row("mantle", profile.mantleUs);
+        row("carbon", profile.carbonUs);
+        row("impacts", profile.impactsUs);
+        const uint64_t solves = profile.lidSolves.load();
+        const uint64_t cgIters = profile.lidCgIters.load();
+        std::printf("  Counters: lidSolves=%llu lidCgIters=%llu (avg %.1f/solve) | crustSubsteps=%llu | seaLevelCalls=%llu\n",
+            static_cast<unsigned long long>(solves), static_cast<unsigned long long>(cgIters),
+            solves > 0 ? double(cgIters) / double(solves) : 0.0,
+            static_cast<unsigned long long>(profile.crustSubsteps.load()),
+            static_cast<unsigned long long>(profile.seaLevelCalls.load()));
+    }
     return 0;
 }
