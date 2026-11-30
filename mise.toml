@@ -1,12 +1,11 @@
-[env]
-# macOS dirhelper purges files inside /var/folders/.../T/.xmake<uid>/ after 7 days while leaving
-# the directory behind, breaking xmake-bundle's self-extractor ("not found main script").
-# Isolating TMPDIR under .out/tmp on macOS keeps xmake's extracted Lua scripts intact permanently.
-TMPDIR = "{% if os() == 'macos' %}{{ exec(command='mkdir -p \"' ~ config_root ~ '/.out/tmp\" && printf %s \"' ~ config_root ~ '/.out/tmp\"') }}{% else %}{{ env.TMPDIR | default(value=env.TEMP | default(value='')) }}{% endif %}"
-
 [tasks.setup]
-description = "Install native build tools (xmake and Slang shader compiler)"
+description = "Install native build tools (xmake via Homebrew on macOS / mise on Windows, and Slang shader compiler)"
 run = [
+  "brew list xmake >/dev/null 2>&1 || brew install xmake",
+  "mise -C @app install",
+  "mise -C @simulation install",
+]
+run_windows = [
   "mise -C @app install",
   "mise -C @simulation install",
 ]

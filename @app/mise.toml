@@ -1,6 +1,16 @@
 [tools]
-"github:xmake-io/xmake" = "3.1.2"
 "github:shader-slang/slang" = "2026.23"
+
+# On macOS xmake comes from Homebrew (`mise run setup`) to avoid xmake-bundle's
+# self-extraction into $TMPDIR (which macOS dirhelper purges after 7 days).
+[tools."github:xmake-io/xmake"]
+version = "v3.1.2"
+os = ["windows"]
+bin_path = "."
+
+[tools."github:xmake-io/xmake".platforms.windows-x64]
+asset_pattern = "xmake-bundle-v3.1.2.win64.exe"
+checksum = "sha256:4c4da899972a431e9d340d3d2fe70bf760a5459bc1f859f5e7ef0f01700b84c9"
 
 [tasks.build]
 description = "Build standalone single-binary native DeRivean game (release)"
