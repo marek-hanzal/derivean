@@ -1625,7 +1625,32 @@ void checkMultiResolutionLidMechanics() {
     require(maxVelErr < 1.0e-4 && maxStrain < 1.0e-10,
             "multi-resolution L5->L6 mechanics preserves rigid-body plate rotations without spurious strain");
 
-    // 3. Bit-exact 1 vs 4 worker determinism on L6 multi-resolution evolution.
+    // 3. Spatially uniform mantle temperature produces exact zero convective flow
+    //    (floating-point transform roundoff must never be normalized into 6 cm/yr motion).
+    SphereMantle uniformMantle = makeSphereMantle(42, 21);
+    std::fill(uniformMantle.temp.begin(), uniformMantle.temp.end(), 1.0);
+    setMantleConvectionSpeed(uniformMantle, 0.06);
+    require(uniformMantle.rmsSpeed == 0.0 && uniformMantle.peakSpeed == 0.0 &&
+            std::all_of(uniformMantle.velEast.begin(), uniformMantle.velEast.end(), [](double v) { return v == 0.0; }) &&
+            std::all_of(uniformMantle.velNorth.begin(), uniformMantle.velNorth.end(), [](double v) { return v == 0.0; }),
+            "uniform mantle temperature yields exact zero lateral flow");
+
+    // 4. Isolated solid L6 cell with zero local traction stays at rest when surrounding
+    //    cells are open magma (coarse restriction must neither bridge melt nor leak open-magma drag).
+    SpherePlanet isolated = rigid;
+    std::fill(isolated.solidLid.begin(), isolated.solidLid.end(), 0.0f);
+    isolated.solidLid[0] = 30'000.0f;
+    std::fill(isolated.velocity.begin(), isolated.velocity.end(), Vec3{});
+    // Zero mantle velocity at the cell-0 sample corners, strong nonzero flow elsewhere.
+    const auto& s0 = (*isolated.mantleCellSamples)[0];
+    std::fill(isolated.mantle.velEast.begin(), isolated.mantle.velEast.end(), 0.10);
+    std::fill(isolated.mantle.velNorth.begin(), isolated.mantle.velNorth.end(), 0.0);
+    for (int idx : s0.nodes) isolated.mantle.velEast[size_t(idx)] = 0.0;
+    solveSphereRheology(isolated, 0.0, {}, nullptr);
+    require(length(isolated.velocity[0]) == 0.0,
+            "isolated solid L6 cell with zero local basal traction does not move from open-magma neighbors");
+
+    // 5. Bit-exact 1 vs 4 worker determinism on L6 multi-resolution evolution.
     Workers pool(4);
     const SpherePlanet serial = evolveSpherePlanet(42, 6.0e6, 6, nullptr);
     const SpherePlanet parallel = evolveSpherePlanet(42, 6.0e6, 6, &pool);

@@ -45,8 +45,11 @@ Morton, F. I. (1983). Operational estimates of areal evapotranspiration and thei
 - **Used in:** `Evaporation.cpp:31` (held); `docs/handoff/groundwater.md:124`.
 - **Approximations:** asymmetric share instead of the symmetric relationship (k = 1 gives 4.1 m/yr at Nasser, rejected).
 
-### Budyko 1974: the mean water balance
+### Budyko 1974; Peixoto and Oort 1992: the mean water balance
 Budyko, M. I. (1974). *Climate and Life*. International Geophysics Series 18. Academic Press, New York. ISBN 0-12-139450-6.
+
+Peixoto, J. P., and Oort, A. H. (1992). *Physics of Climate*. American Institute of Physics, New York. ISBN 0-88318-711-6.
+- **Global closure:** steady annual land runoff cannot exceed available open-water potential evaporation across unfrozen marine and freshwater surfaces (`SphereClimate.cpp`).
 - **Model:** how much rain is left after evaporation from the ratio of demand to rain.
 - **Used in:** `@simulation/src/landscape/fn/Forcing.hpp:51` (cited by name; the closed form there is the code's own); `docs/handoff/groundwater.md:123`.
 

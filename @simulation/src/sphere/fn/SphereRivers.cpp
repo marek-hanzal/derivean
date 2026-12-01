@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (483 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (509 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -386,12 +386,38 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         planet.ledger.deposited += sedimentVolume(laidFelsic, laidBasalt);
     }
 
-    // River-fed hyperpycnal turbidity currents incise submarine canyons across steep
-    // continental shelves/slopes and deposit abyssal turbidite fans (Mulder et al. 2003;
-    // Harris & Whiteway 2011, credits/coasts.md). Strictly mass-conserving in fixed cell order.
+    // River-fed hyperpycnal turbidity currents plunge and incise submarine canyons
+    // only when flood-peak suspended sediment concentration (~35-42 kg/m^3 critical
+    // concentration at modern salinity) overcomes the freshwater-to-seawater density
+    // deficit (~26-27 kg/m^3; Mulder & Syvitski 1995; Mulder et al. 2003; Harris &
+    // Whiteway 2011, credits/coasts.md). Hypopycnal plumes settle passively at the mouth.
+    constexpr double FreshWaterDensity = 1000.0;
+    constexpr double FloodPeakConcentrationFactor = 10.0; // Mulder & Syvitski (1995) flood/mean ratio
+    constexpr double ReferenceExcessDensityKgM3 = 40.0;
+    const double seawaterDeficitKgM3 = std::max(1.0, 0.76 * std::max(0.0, planet.salinity));
     for (size_t mouth = 0; mouth < n; ++mouth) {
         Load carried = marineMouthLoad[mouth];
-        if (carried.felsic + carried.basalt <= 0.0) continue;
+        const double carriedVol = carried.felsic + carried.basalt;
+        if (carriedVol <= 0.0) continue;
+        const double sedMassKg = carried.felsic * FelsicDensity + carried.basalt * BasaltDensity;
+        const double sedDensity = sedMassKg / carriedVol;
+        const double concKgM3 = (dtYears > 0.0 && marineMouthQ[mouth] > 0.0)
+            ? FloodPeakConcentrationFactor * (sedMassKg / dtYears) / marineMouthQ[mouth] : 0.0;
+        const double excessDensity = concKgM3 * (1.0 - FreshWaterDensity / sedDensity) - seawaterDeficitKgM3;
+        if (excessDensity <= 0.0) {
+            // Hypopycnal plume: buoyant river water spreads over denser seawater and
+            // deposits its sediment load passively at the mouth cell.
+            const double priorF = planet.sediment[mouth], priorB = planet.basaltSediment[mouth];
+            planet.sediment[mouth] = priorF + carried.felsic;
+            planet.basaltSediment[mouth] = priorB + carried.basalt;
+            if (!exchange.empty()) {
+                exchange[mouth].depositedM3[0] += planet.sediment[mouth] - priorF;
+                exchange[mouth].depositedM3[1] += planet.basaltSediment[mouth] - priorB;
+            }
+            planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
+            continue;
+        }
+        const double hyperScale = std::clamp(excessDensity / ReferenceExcessDensityKgM3, 0.0, 4.0);
         const double qRatio = std::clamp(marineMouthQ[mouth] / ReferenceDischarge, 0.05, 8.0);
         size_t cur = mouth;
         for (int hop = 0; hop < 12; ++hop) {
@@ -427,11 +453,11 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
                 break;
             }
-            // Active turbidity incision on continental slopes (>0.25% macro gradient), capped so
-            // submarine canyons carve crisp shelf notches without creating artificial pits.
+            // Active turbidity incision on continental slopes (>0.25% macro gradient), scaled
+            // continuously by hyperpycnal excess density so weak plumes never jump to full incision.
             if (bestSlope > 0.0025 && (planet.magmaShare.empty() || planet.magmaShare[cur] < 0.35f)) {
                 const double area = grid.area[cur];
-                const double fluxScale = std::sqrt(qRatio) * (bestSlope / 0.015);
+                const double fluxScale = std::sqrt(qRatio) * hyperScale * (bestSlope / 0.015);
                 const double maxCut = 0.14 * area * bestDrop;
                 const double wanted = std::min(maxCut, area * bestDrop * -exact::expm1(-0.08 * fluxScale * dtMyr));
                 if (wanted > 0.0) {

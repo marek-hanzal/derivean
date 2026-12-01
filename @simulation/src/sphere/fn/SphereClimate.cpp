@@ -1,4 +1,4 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (351 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (395 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
@@ -6,6 +6,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "landscape/fn/Forcing.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -318,6 +319,49 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, smoothPass, 4096);
             else smoothPass(0, grid.cells);
             planet.precipitation.swap(ws.smoothTmp);
+        }
+        // Global hydrological closure (Budyko 1974; Peixoto & Oort 1992): steady annual
+        // land runoff cannot exceed available open-water potential evaporation across
+        // unfrozen marine and freshwater surfaces. On ocean-rich planets this is slack
+        // (scale = 1); on arid or single-basin planets it prevents unphysical runoff creation.
+        const bool hasFresh = planet.freshwaterLevel.size() == nCells;
+        double openEvapM3Yr = 0.0;
+        double landRunoffM3Yr = 0.0;
+        for (size_t i = 0; i < nCells; ++i) {
+            const double sea = marineLevelAt(planet, i);
+            const double fresh = hasFresh ? planet.freshwaterLevel[i] : DryWaterLevel;
+            const float tK = planet.temperature[i];
+            const bool wetMarine = sea != DryWaterLevel && sea > fresh;
+            const bool wetFresh = !wetMarine && fresh > double(planet.elevation[i]);
+            if (wetMarine) {
+                if (tK > 271.35f) openEvapM3Yr += double(evaporativeDemand(tK - 273.15f)) * grid.area[i];
+            } else if (wetFresh) {
+                if (tK > 273.15f) openEvapM3Yr += double(evaporativeDemand(tK - 273.15f)) * grid.area[i];
+            } else if (tK > 273.15f) {
+                landRunoffM3Yr += double(runoffOf(planet.precipitation[i], tK - 273.15f)) * grid.area[i];
+            }
+        }
+        if (openEvapM3Yr <= 0.0) {
+            std::fill(planet.precipitation.begin(), planet.precipitation.end(), 0.0f);
+        } else if (landRunoffM3Yr > openEvapM3Yr) {
+            double lo = 0.0, hi = 1.0;
+            for (int iter = 0; iter < 24; ++iter) {
+                const double mid = 0.5 * (lo + hi);
+                const float midScale = float(mid);
+                double scaledRunoff = 0.0;
+                for (size_t i = 0; i < nCells; ++i) {
+                    const double sea = marineLevelAt(planet, i);
+                    const double fresh = hasFresh ? planet.freshwaterLevel[i] : DryWaterLevel;
+                    if (sea != DryWaterLevel || fresh > double(planet.elevation[i])) continue;
+                    const float tK = planet.temperature[i];
+                    if (tK > 273.15f)
+                        scaledRunoff += double(runoffOf(planet.precipitation[i] * midScale, tK - 273.15f)) * grid.area[i];
+                }
+                if (scaledRunoff > openEvapM3Yr) hi = mid;
+                else lo = mid;
+            }
+            const float scale = float(lo);
+            for (float& p : planet.precipitation) p *= scale;
         }
     }
 }

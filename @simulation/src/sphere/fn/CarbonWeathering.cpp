@@ -39,10 +39,12 @@ constexpr double PoreWarmingK = 9.0;
 constexpr double ReferencePoreK = ReferenceDeepK + PoreWarmingK;
 constexpr double MixedDepth = 60.0; // m, the mixed-layer scale in SphereOcean.cpp
 constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissolution
-// Stoichiometric supply limit of off-axis hydrothermal basalt carbonation scales
-// with fresh oceanic crust production: ~3 km²/yr modern seafloor × ~600 m permeable
-// upper basalt × 2990 kg/m³ × ~2.5–3 wt% alterable Ca/CO₂ ≈ 8 Tmol/yr modern
-// (Alt & Teagle 1999; Coogan & Gillis 2013; Foley 2015; Krissansen-Totton et al. 2018).
+// Stoichiometric Ca supply ceiling of off-axis hydrothermal basalt carbonation
+// scales with fresh oceanic crust production: ~3 km²/yr modern seafloor × ~600 m
+// permeable upper basalt × 2990 kg/m³ (= 5.38e12 kg/yr) × ~10 wt% CaO (~1.8 mol Ca/kg)
+// at ~80% alteration efficiency ≈ 8.0 Tmol Ca/yr (Foley 2015, Eq. 11; Krissansen-Totton
+// et al. 2018, Table S1), while modern pH-8.2 uptake stays kinetic-limited (~0.5–3 Tmol/yr;
+// Alt & Teagle 1999; Coogan & Gillis 2013).
 constexpr double MarineSupplyMaxMolYr = 8.0e12;
 constexpr double ReferenceHeatPipeFluxW = 0.014;
 constexpr double LandDissolution = 8.0e12 - MarineDissolution; // modern steady balance with outgassing

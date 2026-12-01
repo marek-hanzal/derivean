@@ -130,8 +130,10 @@ OceanCarbonEquilibrium oceanCarbonEquilibrium(double waterKg, double kelvin, dou
         + invT * (21834.37 - 1684915.0 * invT);
     const double logFresh2 = -107.8871 - 0.03252849 * freshT + 38.92561 * logT
         + invT * (5151.79 - 563713.9 * invT);
-    // Millero et al. (2006), Eqs. 14–17 and Table 5 give the seawater shift in pK
-    // over 0–50 °C and salinity 1–50. It joins the pure-water limit continuously.
+    // Millero et al. (2006), abstract and Eqs. 14–17 give the seawater shift in pK
+    // over 0–50 °C and salinity 1–50 (joining the pure-water limit continuously; pK2
+    // uses the abstract/PyCO2SYS coefficients giving pK2 = 8.9628 at 25 °C, S = 35,
+    // matching the published check value 8.9636 rather than the misprinted Table 5 row).
     const double seaT = std::min(t, 323.15);
     const double seaS = std::min(s, 50.0);
     const double rootS = std::sqrt(seaS);

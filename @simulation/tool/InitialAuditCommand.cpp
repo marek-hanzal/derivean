@@ -1,4 +1,4 @@
-// Phase 0.0 initial-condition audit CLI (280 lines): CHILI magma-ocean benchmark,
+// Phase 0.0 initial-condition audit CLI (297 lines): CHILI magma-ocean benchmark,
 // melt-fraction comparison (20/50/100%), end-to-end geological energy balance,
 // solidification time-step convergence, and initial thermal-perturbation sensitivity.
 #include "Arguments.hpp"
@@ -49,7 +49,8 @@ double magmaticEnthalpyJm2(const SpherePlanet& p) {
 }
 
 SpherePlanet makeCustomStart(uint64_t seed, int level, double tpK, double waterM3, double co2Bar,
-                             double albedo, double pertScale, Workers* workers) {
+                             double albedo, double pertScale, Workers* workers,
+                             bool totalCarbonInventory = false) {
     SpherePlanet p = evolveSpherePlanet(seed, 0.0, level, workers);
     p.state.mantlePotentialKelvin = tpK;
     p.state.co2Bar = co2Bar;
@@ -62,6 +63,22 @@ SpherePlanet makeCustomStart(uint64_t seed, int level, double tpK, double waterM
         for (double& v : p.mantle.temp) v *= pertScale;
     }
     seedPlanetCarbon(p);
+    if (totalCarbonInventory) {
+        // CHILI Protocol v1.0 prescribes 1e21 kg TOTAL planetary CO2 (atmosphere + mantle);
+        // subtract the seeded mantle CO2 share from initial atmospheric CO2 (or scale mantle
+        // down if target < mantle) so total inventory matches the protocol exactly.
+        const double targetMol = atmosphericCarbonMol(p);
+        if (targetMol >= p.carbon.mantleMol) {
+            const double atmShare = targetMol > 0.0 ? (targetMol - p.carbon.mantleMol) / targetMol : 0.0;
+            p.state.co2Bar *= atmShare;
+        } else {
+            const double mantleScale = p.carbon.mantleMol > 0.0 ? targetMol / p.carbon.mantleMol : 0.0;
+            p.state.co2Bar = 0.0;
+            p.carbon.mantleMol *= mantleScale;
+            p.carbon.equilibratingMol *= mantleScale;
+        }
+        p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.mantleMol;
+    }
     initializePlanetHeat(p);
     setMantleConvectionSpeed(p.mantle, mantleConvectionSpeed(p.state.mantlePotentialKelvin, p.surfaceKelvin));
     stepSphereTectonics(p, 0.0, {}, workers);
@@ -115,7 +132,7 @@ void runChiliBenchmark(uint64_t seed, Workers* workers) {
         {"3_EO_alb0.30", 3.0, 0.30},
     };
     for (const auto& c : cases) {
-        SpherePlanet p = makeCustomStart(seed, 2, 4000.0, c.oceans * EarthOceanM3, ChiliCo2Bar, c.albedo, 1.0, workers);
+        SpherePlanet p = makeCustomStart(seed, 2, 4000.0, c.oceans * EarthOceanM3, ChiliCo2Bar, c.albedo, 1.0, workers, true);
         double tSolid = -1.0, tOcean = -1.0;
         const auto cb = [&](const EvolutionProgress& ep) {
             if (tSolid < 0.0 && ep.magmaOceanClosed) tSolid = ep.currentYears;

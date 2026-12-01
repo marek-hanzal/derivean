@@ -1,4 +1,4 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (283 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (280 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
@@ -43,7 +43,6 @@ struct Retreat {
     std::array<double, 6> faceVolumeRate{}; // m³/yr of above-water cliff swept by each face
     double volumeRate{};
     double areaRate{};
-    double exposedLength{};
     double volume{};
 };
 
@@ -129,7 +128,6 @@ void addRetreat(Retreat& retreat, int face, const WindWaves& waves, double fetch
     retreat.faceVolumeRate[face] = volumeRate;
     retreat.volumeRate += volumeRate;
     retreat.areaRate += sweep;
-    retreat.exposedLength += exposedLength;
 }
 
 double exposedVolume(const Retreat& retreat, double solidArea) {
@@ -140,15 +138,14 @@ double exposedVolume(const Retreat& retreat, double solidArea) {
 double volumeAfter(const Retreat& retreat, double area, double exposed, double years, bool platformSheltered = false) {
     if (retreat.areaRate <= 0.0 || years <= 0.0 || exposed <= 0.0) return 0.0;
     double effectiveAreaCut = years * retreat.areaRate;
-    if (platformSheltered && retreat.exposedLength > 0.0) {
-        // As a rocky cliff retreats, its shallow wave-cut shore platform dissipates incoming
-        // storm energy by bed friction (Sunamura 1992; Trenhaile 2000, credits/coasts.md).
-        // Integrating dw/dt = v0 / (1 + w / w0) yields w(t) = w0 * (sqrt(1 + 2 v0 t / w0) - 1),
-        // matching Sunamura linear retreat at short times while preventing whole-continent planing.
-        constexpr double PlatformScaleM = 500.0;
-        const double linearRetreatM = effectiveAreaCut / retreat.exposedLength;
-        const double shelteredRetreatM = PlatformScaleM * (std::sqrt(1.0 + 2.0 * linearRetreatM / PlatformScaleM) - 1.0);
-        effectiveAreaCut = shelteredRetreatM * retreat.exposedLength;
+    if (platformSheltered) {
+        // Over Myr geological intervals, a rocky cliff retreats behind an equilibrium
+        // wave-cut shore platform that attenuates ~75% of incident storm energy by bed
+        // friction (Sunamura 1992; Trenhaile 2000, credits/coasts.md). Using the steady
+        // equilibrium shelter factor keeps retreat strictly semigroup-invariant under
+        // arbitrary step subdivision (4 * dt/4 == 1 * dt) while preventing continent planing.
+        constexpr double PlatformShelterFactor = 0.25;
+        effectiveAreaCut *= PlatformShelterFactor;
     }
     // The active shore retreats into the remaining fraction of a coarse cell.
     return exposed * -exact::expm1(-effectiveAreaCut / area);

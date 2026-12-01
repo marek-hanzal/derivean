@@ -106,4 +106,19 @@ void testSphereCoast() {
            lava.sediment[windward] == original.sediment[windward] &&
            lava.magmaticCrust[windward].lava.volume == 75.0 * grid.area[windward],
            "only emergent solid relief can contribute sediment");
+
+    // Semigroup / step-size invariance: 4 substeps of dt/4 at fixed geometry cut the same
+    // bedrock volume as 1 step of dt (equilibrium shore-platform sheltering does not reset).
+    {
+        auto oneShort = original;
+        oneShort.sediment[windward] = 0.0;
+        oneShort.basalt[windward] = 5000.0 * grid.area[windward];
+        auto fourShort = oneShort;
+        erodeSphereCoasts(oneShort, 1.0e6);
+        for (int s = 0; s < 4; ++s) erodeSphereCoasts(fourShort, 0.25e6);
+        const double c1 = 5000.0 * grid.area[windward] - oneShort.basalt[windward];
+        const double c4 = 5000.0 * grid.area[windward] - fourShort.basalt[windward];
+        expect(c1 > 0.0 && std::abs(c4 - c1) / c1 < 0.02,
+               "subdividing coastal erosion into four substeps matches a single step without platform-reset bias");
+    }
 }

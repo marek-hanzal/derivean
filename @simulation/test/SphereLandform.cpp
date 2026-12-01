@@ -227,5 +227,28 @@ void testSphereLandform() {
     require(std::any_of(prior->relief.begin(), prior->relief.end(), [](const auto& h) { return h[0] != 0.0f; }),
             "pending settlement cannot mutate the published snapshot");
     checkLayerVolumes(*one.landform);
+    // Verify strict locality: remote sediment exchange elsewhere on the planet must
+    // not synthesize cosine/Gaussian relief on a converging cell with zero local exchange.
+    {
+        auto local = slopedDrainage();
+        const int dryCell = [&] {
+            for (int i = 0; i < local.grid->cells; ++i)
+                if (!local.oceanWet[i]) return i;
+            return 0;
+        }();
+        const int remoteCell = [&] {
+            for (int i = local.grid->cells - 1; i >= 0; --i)
+                if (!local.oceanWet[i] && i != dryCell) return i;
+            return 1;
+        }();
+        local.divergence.assign(local.grid->cells, 0.0f);
+        local.shearRate.assign(local.grid->cells, 0.0f);
+        local.divergence[size_t(dryCell)] = -5.0e-8f;
+        local.landformExchange[size_t(remoteCell)].depositedM3[0] = 1.0;
+        advanceSphereLandform(local, &parallel, local.time);
+        require(local.landform && !local.landform->active[size_t(dryCell)],
+                "remote sediment exchange does not synthesize tectonic relief on an untouched cell");
+    }
+
     std::puts("PASS [SphereLandform] material conservation, sampling, shoreline, worker determinism and spent host");
 }

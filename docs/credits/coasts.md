@@ -270,14 +270,16 @@ Vatistas, G. H., Kozel, V., Mih, W. C. (1991). A simpler model for concentrated 
 Sunamura, T. (1992). *Geomorphology of Rocky Coasts*. John Wiley & Sons, Chichester. ISBN 978-0-471-91775-5.
 
 Trenhaile, A. S. (2000). Modeling the development of wave-cut shore platforms. *Marine Geology* 166(1–4), 163–178. doi:10.1016/S0025-3227(00)00013-X
-- **Model:** wave energy attenuates across a growing shallow rock shore platform, producing square-root slowdown of rocky cliff recession over geological intervals while unconsolidated sediment remains freely mobile.
+- **Model:** wave energy attenuates across an equilibrium shallow rock shore platform (~75% steady bed-friction shelter factor over geological intervals), keeping rocky cliff retreat step-size-invariant while unconsolidated sediment remains freely mobile.
 - **Used in:** `@simulation/src/sphere/fn/SphereCoast.cpp` (`volumeAfter`).
 
-### Mulder et al. 2003; Harris and Whiteway 2011: hyperpycnal turbidity currents and submarine canyons
+### Mulder and Syvitski 1995; Mulder et al. 2003; Harris and Whiteway 2011: hyperpycnal turbidity currents and submarine canyons
+Mulder, T., Syvitski, J. P. M. (1995). Turbidity currents generated at river mouths during exceptional discharges to the world oceans. *The Journal of Geology* 103(3), 285–299. [doi:10.1086/629747](https://doi.org/10.1086/629747)
+
 Mulder, T., Syvitski, J. P. M., Migeon, S., Faugères, J.-C., Savoye, B. (2003). Marine hyperpycnal flows: initiation, behavior and related deposits. A review. *Marine and Petroleum Geology* 20(6–8), 861–882. doi:10.1016/j.marpetgeo.2003.01.003
 
 Harris, P. T., Whiteway, T. (2011). Global distribution of large submarine canyons: Geomorphic differences between active and passive continental margins. *Marine Geology* 285(1–4), 69–86. doi:10.1016/j.margeo.2011.05.008
-- **Model:** river-fed hyperpycnal turbidity currents descend steep continental shelves and slopes, incising submarine canyons and depositing abyssal turbidite fans where slope flattens.
+- **Model:** river-fed hyperpycnal turbidity currents plunge only when flood-peak suspended sediment concentration (~35–42 kg/m³ critical threshold at modern salinity) overcomes the freshwater-to-seawater density deficit (~26–27 kg/m³), incising submarine canyons proportionally to excess density and depositing abyssal turbidite fans where slope flattens; hypopycnal plumes settle passively at the mouth.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` (`erodeSphereSurface`).
 
 The critical Shields stress the mouth uses is credited under [landscape](landscape.md).

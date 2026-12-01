@@ -1,9 +1,8 @@
 // Landform evolution shares one layer balance and capacity constraint across
-// advection, fluvial/tectonic redistribution and changes in the regional bed (417 lines).
+// advection, fluvial redistribution and changes in the regional bed (361 lines).
 #include "sphere/fn/SphereLandform.hpp"
 
 #include "chronology/constant/Timeline.hpp"
-#include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "landscape/fn/Forcing.hpp"
@@ -14,9 +13,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
-#include <numbers>
 
 namespace derivean::sim {
 namespace {
@@ -145,10 +142,10 @@ std::span<const int32_t> ownedVertices(const SphereDetailGrid& detail, int owner
         size_t(detail.ownerOffsets[owner]), size_t(detail.ownerOffsets[owner + 1] - detail.ownerOffsets[owner]));
 }
 
-void placeRegionalExchange(const SpherePlanet& planet, const SphereDetailGrid& detail,
+void placeRegionalExchange(const SphereDetailGrid& detail,
                            std::span<const LandformColumn> columns,
                            std::span<const LandformFlow> flow, const SphereRiverExchange& exchange,
-                           SphereLandform& output, int owner, double tectonicYears) {
+                           SphereLandform& output, int owner) {
     const auto vertices = ownedVertices(detail, owner);
     const auto columnAt = [&](size_t i) -> const LandformColumn& {
         return columns[flow.empty() ? i : size_t(vertices[i])];
@@ -169,46 +166,6 @@ void placeRegionalExchange(const SpherePlanet& planet, const SphereDetailGrid& d
     }
     if (area <= 0.0) return;
 
-    // Conservative sub-cell tectonic ridge, rift graben, and strike-slip fault redistribution
-    // aligned to the owner cell's physical strain tensor and gradient/velocity axes.
-    const double div = (!planet.divergence.empty() && tectonicYears > 0.0) ? double(planet.divergence[size_t(owner)]) : 0.0;
-    const double shear = (!planet.shearRate.empty() && tectonicYears > 0.0) ? double(planet.shearRate[size_t(owner)]) : 0.0;
-    const double absDiv = std::abs(div);
-    const bool hasCompress = div < -1.0e-9;
-    const bool hasExtend = div > 1.0e-9;
-    const bool hasStrikeSlip = shear > 1.5 * absDiv && shear > 2.0e-9;
-    const bool hasTectonic = hasCompress || hasExtend || hasStrikeSlip;
-    const Vec3 ownerUp = detail.coarse->centre[size_t(owner)];
-    Vec3 crossAxis{};
-    double tectonicAmpM = 0.0;
-    int tectonicMode = 0; // +1 ridge, -1 rift/trench, 2 strike-slip valley
-    if (hasTectonic) {
-        Vec3 dir = !planet.macroGrad.empty() ? planet.macroGrad[size_t(owner)] : Vec3{};
-        dir = dir - ownerUp * dot(dir, ownerUp);
-        if (length(dir) < 1.0e-8 && !planet.velocity.empty()) {
-            dir = planet.velocity[size_t(owner)];
-            dir = dir - ownerUp * dot(dir, ownerUp);
-        }
-        if (length(dir) > 1.0e-12) {
-            dir = normalized(dir);
-            crossAxis = hasStrikeSlip ? normalized(cross(ownerUp, dir)) : dir;
-            const double crustM = std::min(40'000.0, (planet.felsic[size_t(owner)] + planet.basalt[size_t(owner)]) / detail.coarse->area[size_t(owner)]);
-            const double crustScale = std::clamp(crustM / 25'000.0, 0.25, 1.6);
-            const bool ownerSubmerged = marineLevelAt(planet, size_t(owner)) > planet.elevation[size_t(owner)];
-            if (hasStrikeSlip) {
-                tectonicMode = 2;
-                tectonicAmpM = std::min(700.0, (shear * 1.0e8) * 240.0 * crustScale);
-            } else if (hasCompress) {
-                tectonicMode = ownerSubmerged ? -1 : 1;
-                tectonicAmpM = std::min(1200.0, (absDiv * 1.0e8) * 350.0 * crustScale);
-            } else {
-                tectonicMode = -1;
-                tectonicAmpM = std::min(950.0, (absDiv * 1.0e8) * 300.0 * crustScale);
-            }
-        }
-    }
-    const double invSpan = PlanetRadius / std::max(1.0, 0.65 * detail.coarse->meanSpacing);
-
     std::array<double, 4> surplus{}, deficit{};
     for (size_t i = 0; i < vertices.size(); ++i) {
         const int vertex = vertices[i];
@@ -216,21 +173,8 @@ void placeRegionalExchange(const SpherePlanet& planet, const SphereDetailGrid& d
         if (!column.stableBasin || !column.solid) continue;
         auto& h = output.relief[vertex];
         const auto flux = flow.empty() ? LandformFlow{} : flow[vertex];
-        const size_t rockLayer = column.base[0] > 0.0f ? 0u : 1u;
-        double tectonicTarget = 0.0;
-        if (tectonicAmpM > 0.0) {
-            const Vec3 rel = detail.centre[size_t(vertex)] - ownerUp;
-            const double s = std::clamp(dot(rel, crossAxis) * invSpan, -1.0, 1.0);
-            if (tectonicMode == 2) tectonicTarget = -tectonicAmpM * (exact::exp(-4.0 * s * s) - 0.35);
-            else tectonicTarget = double(tectonicMode) * tectonicAmpM * exact::cos(std::numbers::pi * s);
-        }
         for (size_t layer = 0; layer < h.size(); ++layer) {
             double change = h[layer];
-            if (tectonicAmpM > 0.0 && layer == rockLayer) {
-                // Bounded relaxation toward tectonic equilibrium keeps sub-cell relief physical over Gyr.
-                const double blend = -exact::expm1(-tectonicYears / (35.0 * Myr));
-                change = std::lerp(change, tectonicTarget, blend);
-            }
             // The regional bed already includes the full exchange. Subtract
             // its uniform share and apply its spatial allocation in the reach.
             if (withdrawal[layer] > 0.0)
@@ -397,7 +341,7 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
         const auto flow = routeLandformRunoff(detail, columns, next->relief, workers);
         parallel(coarseCount, [&](int begin, int end) {
             for (int i = begin; i < end; ++i)
-                placeRegionalExchange(planet, detail, columns, flow, planet.landformExchange[i], *next, i, elapsed);
+                placeRegionalExchange(detail, columns, flow, planet.landformExchange[i], *next, i);
         });
         std::fill(planet.landformExchange.begin(), planet.landformExchange.end(), SphereRiverExchange{});
     } else {
@@ -407,7 +351,7 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
                 if (!affected[i]) continue;
                 columns.clear();
                 for (int vertex : ownedVertices(detail, i)) columns.push_back(prepareVertex(vertex));
-                placeRegionalExchange(planet, detail, columns, {}, {}, *next, i, 0.0);
+                placeRegionalExchange(detail, columns, {}, {}, *next, i);
             }
         });
     }

@@ -1,5 +1,5 @@
 // Mantle heat exchange, anomaly transport and spectral velocity share one
-// step and one field on the mantle grid (348 lines).
+// step and one field on the mantle grid (380 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -63,12 +63,44 @@ void scaleMantleVelocity(SphereMantle& m, double factor) {
 
 void refreshMantleVelocity(SphereMantle& m, double speed) {
     const SpectralBasis& b = m.basis;
-    if (speed == 0.0) {
+    const auto zeroFlow = [&] {
         const size_t total = size_t(b.nLat) * size_t(b.nLon);
         m.velEast.assign(total, 0.0);
         m.velNorth.assign(total, 0.0);
         m.divergence.assign(total, 0.0);
         m.rmsSpeed = m.peakSpeed = 0.0;
+    };
+    if (!(speed > 0.0)) {
+        zeroFlow();
+        return;
+    }
+    // Spatially uniform temperature has zero horizontal buoyancy gradient; reject
+    // floating-point roundoff residuals before normalizing to target RMS speed.
+    double tempMean = 0.0, tempArea = 0.0;
+    for (int row = 0; row < b.nLat; ++row) {
+        const double weight = b.weight[row];
+        double rowSum = 0.0;
+        for (int i = row * b.nLon; i < (row + 1) * b.nLon; ++i) rowSum += m.temp[i];
+        tempMean += weight * rowSum;
+        tempArea += weight * b.nLon;
+    }
+    if (tempArea <= 0.0) {
+        zeroFlow();
+        return;
+    }
+    tempMean /= tempArea;
+    double tempVar = 0.0;
+    for (int row = 0; row < b.nLat; ++row) {
+        const double weight = b.weight[row];
+        double rowVar = 0.0;
+        for (int i = row * b.nLon; i < (row + 1) * b.nLon; ++i) {
+            const double d = m.temp[i] - tempMean;
+            rowVar += d * d;
+        }
+        tempVar += weight * rowVar;
+    }
+    if (std::sqrt(tempVar / tempArea) <= std::max(1.0e-9, 1.0e-11 * std::abs(tempMean))) {
+        zeroFlow();
         return;
     }
     // Poloidal Stokes shell flow (Kramer, Davies & Wilson 2021, credits/planet.md):

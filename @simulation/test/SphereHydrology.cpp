@@ -830,6 +830,84 @@ void checkDeepLake() {
     expect(sample.freshwaterLevel - sample.ground > 100.0, "deep standing water reaches the playable terrain query");
 }
 
+void checkHyperpycnalThresholdAndHydroClosure() {
+    // 1. Single warm marine cell on L5 must not produce global land runoff exceeding
+    //    available open-water potential evaporation (Budyko 1974; Peixoto & Oort 1992).
+    SpherePlanet dryWorld;
+    dryWorld.grid = std::make_shared<IcoGrid>(makeIcoGrid(5));
+    const auto& g = *dryWorld.grid;
+    dryWorld.mantle.omega = 7.292115e-5;
+    dryWorld.surfaceKelvin = 300.0;
+    dryWorld.state.boilingKelvin = 373.15;
+    dryWorld.salinity = 35.0;
+    dryWorld.seaLevel = 0.0;
+    dryWorld.elevation.assign(g.cells, 100.0f);
+    dryWorld.oceanWet.assign(g.cells, 0);
+    dryWorld.oceanMask.assign(g.cells, 0.0f);
+    dryWorld.mantleTemp.assign(g.cells, 0.0f);
+    dryWorld.felsic.assign(g.cells, 0.0);
+    dryWorld.basalt.assign(g.cells, 0.0);
+    dryWorld.meltTime.assign(g.cells, -1.0e9f);
+    dryWorld.temperature.assign(g.cells, 300.0f);
+    dryWorld.precipitation.assign(g.cells, 0.0f);
+    dryWorld.geotherm.assign(g.cells, 0.03f);
+    dryWorld.digFloor.assign(g.cells, 10'000.0f);
+    const int sea = locateCell(g, {1.0, 0.0, 0.0});
+    dryWorld.elevation[sea] = -100.0f;
+    dryWorld.oceanWet[sea] = 1;
+    dryWorld.oceanMask[sea] = 1.0f;
+    dryWorld.surfaceWater = 100.0 * g.area[sea];
+    updateMeanSphereRain(dryWorld);
+    const double availEvap = double(evaporativeDemand(dryWorld.temperature[sea] - 273.15f)) * g.area[sea];
+    double totalRunoff = 0.0;
+    for (int i = 0; i < g.cells; ++i) {
+        if (i == sea) continue;
+        if (dryWorld.temperature[i] > 273.15f)
+            totalRunoff += double(runoffOf(dryWorld.precipitation[i], dryWorld.temperature[i] - 273.15f)) * g.area[i];
+    }
+    expect(availEvap > 0.0 && totalRunoff <= availEvap * 1.001,
+           "global land runoff from a single warm marine cell cannot exceed its open-water potential evaporation");
+
+    // 2. Hypopycnal river mouth with dilute (1e8 m^3) sediment must NOT carve a submarine canyon
+    //    (Mulder & Syvitski 1995 density criterion).
+    SpherePlanet margin;
+    margin.grid = std::make_shared<IcoGrid>(makeIcoGrid(3));
+    const auto& mg = *margin.grid;
+    margin.surfaceKelvin = 290.0;
+    margin.salinity = 35.0;
+    margin.seaLevel = 0.0;
+    margin.elevation.assign(mg.cells, -3000.0f);
+    margin.oceanWet.assign(mg.cells, 1);
+    margin.freshwaterLevel.assign(mg.cells, DryWaterLevel);
+    margin.temperature.assign(mg.cells, 290.0f);
+    margin.precipitation.assign(mg.cells, 1.5f);
+    margin.felsic.assign(mg.cells, 0.0);
+    margin.basalt.assign(mg.cells, 0.0);
+    margin.sediment.assign(mg.cells, 0.0);
+    margin.basaltSediment.assign(mg.cells, 0.0);
+    margin.magmaShare.assign(mg.cells, 0.0f);
+    const int land = 0;
+    const int mouth = mg.neighbors[land][0];
+    const int abyss = [&] {
+        for (int k = 0; k < mg.degree[mouth]; ++k)
+            if (mg.neighbors[mouth][k] != land) return mg.neighbors[mouth][k];
+        return 1;
+    }();
+    margin.elevation[land] = 500.0f;
+    margin.oceanWet[land] = 0;
+    margin.elevation[mouth] = -100.0f;
+    margin.elevation[abyss] = -4000.0f;
+    margin.basalt[mouth] = 5000.0 * mg.area[mouth];
+    // Non-underflowing hypopycnal sediment load (1e8 m^3 -> ~1e-6 kg/m^3 << 40 kg/m^3):
+    // must reach mouth and settle passively without carving the submarine slope.
+    margin.sediment[land] = 1.0e8;
+    margin.surfaceWater = 1.0e16;
+    const double mouthBasaltBefore = margin.basalt[mouth];
+    erodeSphereSurface(margin, 1.0e6);
+    expect(margin.sediment[mouth] > 0.0 && margin.basalt[mouth] == mouthBasaltBefore,
+           "hypopycnal sediment plume below density threshold settles at the mouth without carving the submarine slope");
+}
+
 } // namespace
 
 void testSphereHydrology() {
@@ -851,4 +929,5 @@ void testSphereHydrology() {
     checkSediment();
     checkLakeSedimentOutlet();
     checkDeepLake();
+    checkHyperpycnalThresholdAndHydroClosure();
 }
