@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1739 lines). The
+// Cohesive geological replay and material-budget suite (1806 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -1575,6 +1575,72 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
             "full Hadean cooling seals the magma ocean within 5 Myr with an Earth-like ocean inventory");
 }
 
+void checkMultiResolutionLidMechanics() {
+    // 1. Nested L5 mechanics geometry is constructed for L6+ and absent for L <= 5.
+    const IcoGrid grid5 = makeIcoGrid(5);
+    const IcoGrid grid6 = makeIcoGrid(6);
+    const auto geo5 = prepareLidMomentumGeometry(grid5, nullptr);
+    const auto geo6 = prepareLidMomentumGeometry(grid6, nullptr);
+    require(lidMomentumCoarseGeometry(*geo5) == nullptr, "L5 mechanics stays on its native grid");
+    require(lidMomentumCoarseGeometry(*geo6) != nullptr &&
+            lidMomentumGrid(*lidMomentumCoarseGeometry(*geo6)).level == 5,
+            "L6 builds nested L5 coarse mechanics geometry");
+
+    // 2. Rigid-rotation invariance across L6 -> L5 restriction, solve, and L5 -> L6 prolongation:
+    // uniform solid lid forced by omega x x must reproduce omega x x with zero strain.
+    SpherePlanet rigid = evolveSpherePlanet(42, 0.0, 6);
+    rigid.surfaceKelvin = 300.0;
+    rigid.state.surfaceThermalResponse = 0.0;
+    rigid.state.mantlePotentialKelvin = 1600.0;
+    std::fill(rigid.solidLid.begin(), rigid.solidLid.end(), 50'000.0f);
+    std::fill(rigid.magmaShare.begin(), rigid.magmaShare.end(), 0.0f);
+    std::fill(rigid.basalt.begin(), rigid.basalt.end(), 0.0);
+    std::fill(rigid.primordialMafic.begin(), rigid.primordialMafic.end(), 0.0);
+    std::fill(rigid.felsic.begin(), rigid.felsic.end(), 0.0);
+    const Vec3 omega{0.015, -0.025, 0.010};
+    const int nLat = rigid.mantle.basis.nLat, nLon = rigid.mantle.basis.nLon;
+    for (int j = 0; j < nLat; ++j) {
+        const double cosLat = rigid.mantle.basis.cosLat[j];
+        const double sinLat = rigid.mantle.basis.mu[j];
+        for (int i = 0; i < nLon; ++i) {
+            const double cosLon = rigid.mantle.basis.cosLon[i];
+            const double sinLon = rigid.mantle.basis.sinLon[i];
+            const Vec3 u{cosLat * cosLon, cosLat * sinLon, sinLat};
+            const Vec3 east{-sinLon, cosLon, 0.0};
+            const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
+            const Vec3 v = cross(omega, u);
+            const size_t idx = size_t(j * nLon + i);
+            rigid.mantle.velEast[idx] = dot(v, east);
+            rigid.mantle.velNorth[idx] = dot(v, north);
+            rigid.mantle.temp[idx] = 0.0;
+        }
+    }
+    solveSphereRheology(rigid, 0.0, {}, nullptr);
+    double maxVelErr = 0.0, maxStrain = 0.0;
+    for (int i = 0; i < rigid.grid->cells; ++i) {
+        const Vec3 expected = cross(omega, rigid.grid->centre[size_t(i)]);
+        maxVelErr = std::max(maxVelErr, length(rigid.velocity[size_t(i)] - expected));
+        maxStrain = std::max(maxStrain, double(rigid.strainRate[size_t(i)]));
+    }
+    require(maxVelErr < 1.0e-4 && maxStrain < 1.0e-10,
+            "multi-resolution L5->L6 mechanics preserves rigid-body plate rotations without spurious strain");
+
+    // 3. Bit-exact 1 vs 4 worker determinism on L6 multi-resolution evolution.
+    Workers pool(4);
+    const SpherePlanet serial = evolveSpherePlanet(42, 6.0e6, 6, nullptr);
+    const SpherePlanet parallel = evolveSpherePlanet(42, 6.0e6, 6, &pool);
+    bool sameVel = serial.velocity.size() == parallel.velocity.size();
+    for (size_t i = 0; sameVel && i < serial.velocity.size(); ++i)
+        sameVel = serial.velocity[i].x == parallel.velocity[i].x &&
+                  serial.velocity[i].y == parallel.velocity[i].y &&
+                  serial.velocity[i].z == parallel.velocity[i].z;
+    require(serial.time == parallel.time && sameVel &&
+            serial.felsic == parallel.felsic && serial.basalt == parallel.basalt &&
+            serial.elevation == parallel.elevation &&
+            serial.tectonics.underthrust == parallel.tectonics.underthrust,
+            "L6 multi-resolution mechanics is bit-identical across 1 and 4 workers");
+}
+
 } // namespace
 
 void testGeologicalAgeSeek() {
@@ -1673,6 +1739,7 @@ void testGeologicalAgeSeek() {
     checkArcProjection();
     checkSlabWaterExhaustion();
     checkMantleFeedback();
+    checkMultiResolutionLidMechanics();
 
     // Post-main-sequence moist/runaway greenhouse: stratospheric H escape (Hunten 1973; Kasting 1988)
     // permanently removes atmospheric water while closing both water and surface+mantle energy budgets.

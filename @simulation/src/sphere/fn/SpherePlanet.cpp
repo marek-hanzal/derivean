@@ -1,4 +1,4 @@
-// Planet construction and geological clock (398 lines). Startup and live
+// Planet construction and geological clock (406 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -153,18 +153,26 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
                 ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
                 updateSphereElevation(planet, workers);
             }
-            if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh || planet.surfaceWater != priorSurf)
+            // Run seafloor hydrothermal hydration before the post-erosion basin settle so
+            // both surface-water changes share one Fill-Spill-Merge pass instead of two.
+            const double beforeHydration = planet.surfaceWater;
+            {
+                ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
+                stepSphereCrustWater(planet, dtYears, workers);
+            }
+            if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh
+                || planet.surfaceWater != priorSurf || planet.surfaceWater != beforeHydration)
                 settleWater(false);
         } else {
             std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
             std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);
+            const double beforeHydration = planet.surfaceWater;
+            {
+                ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
+                stepSphereCrustWater(planet, dtYears, workers);
+            }
+            if (planet.surfaceWater != beforeHydration) settleWater(true);
         }
-        const double beforeHydration = planet.surfaceWater;
-        {
-            ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
-            stepSphereCrustWater(planet, dtYears, workers);
-        }
-        if (planet.surfaceWater != beforeHydration) settleWater(true);
     }
     // The first wet endpoint can dissolve CO₂ without past wet weathering.
     {

@@ -1,5 +1,5 @@
 // The P1 membrane shares geometry, strain, and forcing between the
-// multigrid-preconditioned conjugate-gradient solve and direct force residual (1003 lines).
+// multigrid-preconditioned conjugate-gradient solve and direct force residual (1050 lines).
 #include "sphere/fn/LidMomentum.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -121,6 +121,7 @@ struct LidMomentumGeometry {
     std::vector<EdgeTri> edgeTris;
     std::vector<std::array<uint8_t, 2>> contactFlanks;
     LidMultigridHierarchy multigrid;
+    std::unique_ptr<LidMomentumGeometry> coarse; // nested L-1 mechanics geometry when level >= 6
 };
 
 namespace {
@@ -536,7 +537,53 @@ void recoverStrain(const IcoGrid& grid, const LidMomentumGeometry& geometry, std
 } // namespace
 
 std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, Workers* workers) {
-    return std::make_shared<const LidMomentumGeometry>(buildGeometry(grid, workers));
+    auto geometry = std::make_shared<LidMomentumGeometry>(buildGeometry(grid, workers));
+    if (grid.level >= 6 && !geometry->multigrid.coarseGrids.empty()) {
+        // Construct nested L-1 (~223 km) mechanics geometry at its permanent heap address
+        // so coarseGrid lifetime matches LidMomentumGeometry (Brandt 1977; Watts 2001).
+        geometry->coarse = std::make_unique<LidMomentumGeometry>(
+            buildGeometry(geometry->multigrid.coarseGrids.back(), workers));
+    }
+    return geometry;
+}
+
+const LidMomentumGeometry* lidMomentumCoarseGeometry(const LidMomentumGeometry& geometry) {
+    return geometry.coarse.get();
+}
+
+const IcoGrid& lidMomentumGrid(const LidMomentumGeometry& geometry) {
+    return *geometry.grid;
+}
+
+const MgTransition& lidMomentumCoarseTransition(const LidMomentumGeometry& geometry) {
+    return geometry.multigrid.transitions.back();
+}
+
+void recoverLidStrain(const IcoGrid& grid, std::span<const double> lidThickness,
+                      std::span<const Vec3> velocity, std::span<LidStrain> strain,
+                      const LidMomentumGeometry& geometry, Workers* workers) {
+    if (lidThickness.size() != size_t(grid.cells) || velocity.size() != size_t(grid.cells)
+        || strain.size() != size_t(grid.cells) || geometry.grid != &grid)
+        throw std::invalid_argument("lid strain fields do not match the grid");
+    const int cells = grid.cells;
+    if (cells == 0) return;
+    Workers* workPool = cells >= 4096 ? workers : nullptr;
+    auto& ws = solveWorkspace();
+    ws.tangentVelocity.resize(size_t(cells));
+    forLidBlocks(cells, workPool, [&](int, int first, int last) {
+        for (int i = first; i < last; ++i)
+            ws.tangentVelocity[size_t(i)] = geometry.frame[size_t(i)].coordinates(velocity[size_t(i)]);
+    });
+    ws.triangles.resize(grid.triangles.size());
+    forLidBlocks(int(grid.triangles.size()), workPool, [&](int, int first, int last) {
+        for (int i = first; i < last; ++i) {
+            const auto [a, b, c] = grid.triangles[size_t(i)].v;
+            const bool active = lidThickness[size_t(a)] > 0.0 && lidThickness[size_t(b)] > 0.0
+                             && lidThickness[size_t(c)] > 0.0;
+            ws.triangles[size_t(i)] = TriangleStress{{}, active ? 1.0 : 0.0, 0.0};
+        }
+    });
+    recoverStrain(grid, geometry, ws.triangles, ws.tangentVelocity, strain, ws.squared, workers);
 }
 
 void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared,

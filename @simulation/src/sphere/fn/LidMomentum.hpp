@@ -11,6 +11,7 @@ class Workers;
 struct IcoGrid;
 struct LidMomentumGeometry;
 struct LidMomentumForcing;
+struct MgTransition;
 
 struct LidStrain {
     double strain{};
@@ -72,5 +73,16 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
 double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
                                      std::span<const Vec3> velocity, Workers* workers,
                                      const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing);
+
+// Recover area-weighted RMS strain and shear rates (yr⁻¹) from a velocity field on solid triangles.
+void recoverLidStrain(const IcoGrid& grid, std::span<const double> lidThickness,
+                      std::span<const Vec3> velocity, std::span<LidStrain> strain,
+                      const LidMomentumGeometry& geometry, Workers* workers);
+
+// Nested L-1 (~223 km) mechanics geometry and transfer operators when grid.level >= 6,
+// solving plate velocities at flexural scale with rigid-rotation-exact prolongation to L6+.
+const LidMomentumGeometry* lidMomentumCoarseGeometry(const LidMomentumGeometry& geometry);
+const IcoGrid& lidMomentumGrid(const LidMomentumGeometry& geometry);
+const MgTransition& lidMomentumCoarseTransition(const LidMomentumGeometry& geometry);
 
 } // namespace derivean::sim

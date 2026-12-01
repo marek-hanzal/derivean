@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (745 lines).
+// Transit and arc projection stay in that contact's owner (810 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -260,6 +260,13 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
             }
         }
     }
+    // Extend back-trench flexural outer-rise shadow across a physical ~220 km
+    // bending wavelength (Watts 2001; Turcotte & Schubert 2014): 1 hop on L0-L5
+    // (>=223 km spacing), 2 hops on L6 (~112 km spacing) to prevent parallel
+    // ocean-ocean trench rows behind an active pulling slab.
+    const int shadowHops = std::max(1, int(std::lround(220'000.0 / std::max(1.0, grid.meanSpacing))));
+    std::vector<Vec3> shadowDir(size_t(n), Vec3{});
+    std::vector<int32_t> shadowFrontier;
     for (int i = 0; i < n; ++i) {
         if (!activeDonor[size_t(i)]) continue;
         const double dLen = length(donorDir[size_t(i)]);
@@ -271,9 +278,42 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
             const double sLen = length(step);
             if (sLen <= 0.0) continue;
             const double align = dot(step, dir) / sLen;
-            if (align < -0.35) shadowed[size_t(nb)] = 1;
-            else if (align <= 0.45 && !overridingCell[size_t(nb)]) alongStrike[size_t(nb)] = 1;
+            if (align < -0.35) {
+                if (!shadowed[size_t(nb)]) {
+                    shadowed[size_t(nb)] = 1;
+                    shadowFrontier.push_back(nb);
+                }
+                shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
+            } else if (align <= 0.45 && !overridingCell[size_t(nb)]) {
+                alongStrike[size_t(nb)] = 1;
+            }
         }
+    }
+    for (int hop = 1; hop < shadowHops && !shadowFrontier.empty(); ++hop) {
+        std::vector<int32_t> nextFrontier;
+        std::vector<uint8_t> waveAdded(size_t(n), 0);
+        for (int32_t i : shadowFrontier) {
+            const double dLen = length(shadowDir[size_t(i)]);
+            if (dLen <= 0.0) continue;
+            const Vec3 dir = shadowDir[size_t(i)] * (1.0 / dLen);
+            for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
+                const int nb = grid.neighbors[size_t(i)][k];
+                if (activeDonor[size_t(nb)] || overridingCell[size_t(nb)]) continue;
+                if (shadowed[size_t(nb)] && !waveAdded[size_t(nb)]) continue;
+                const Vec3 step = grid.centre[size_t(nb)] - grid.centre[size_t(i)];
+                const double sLen = length(step);
+                if (sLen <= 0.0) continue;
+                if (dot(step, dir) / sLen < -0.35) {
+                    if (!shadowed[size_t(nb)]) {
+                        shadowed[size_t(nb)] = 1;
+                        waveAdded[size_t(nb)] = 1;
+                        nextFrontier.push_back(nb);
+                    }
+                    shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
+                }
+            }
+        }
+        shadowFrontier.swap(nextFrontier);
     }
 
     for (size_t slot = 0; slot < paths.size(); ++slot) {
@@ -608,11 +648,20 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
     }
 
     // Phase 2: advance all active staged slab paths in parallel (each job owns a unique slot).
+    // Buoyant shallow underthrust stubs that stall with zero accepted slip (compression
+    // below bending + buoyancy resistance) thermally assimilate into the upper mantle
+    // rather than persisting indefinitely (Stern 2002; Gurnis et al. 2004).
+    std::vector<uint8_t> detachedStalled(allStaged.size(), 0);
     std::vector<SlabPathAdvance> deliveries(allStaged.size());
     const auto phase2 = [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const auto& job = allStaged[size_t(idx)];
-            deliveries[size_t(idx)] = advanceSlabPath(paths[size_t(job.slot)].path, job.depth, job.intake,
+            auto& path = paths[size_t(job.slot)].path;
+            if (hasCompression && job.depth <= 0.0 && path.signedAttachedKg <= 0.0) {
+                detachedStalled[size_t(idx)] = 1;
+                continue;
+            }
+            deliveries[size_t(idx)] = advanceSlabPath(path, job.depth, job.intake,
                                                       dtYears, job.ambientK);
         }
     };
@@ -621,6 +670,22 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
 
     for (size_t idx = 0; idx < allStaged.size(); ++idx) {
         const auto& job = allStaged[idx];
+        if (detachedStalled[idx]) {
+            auto& contact = paths[size_t(job.slot)];
+            const auto rock = slabPathInventory(contact.path);
+            recycledBasalt += rock.basalt + rock.basaltSediment + rock.residue;
+            sinkingFelsic += rock.felsicSediment;
+            const double stubWater = rock.shallowWater + rock.buriedWater;
+            if (planet.surfaceWater > 0.0 && planet.surfaceKelvin < planet.state.boilingKelvin) {
+                returnedWater += stubWater;
+                if (!planet.marineCellM3.empty())
+                    placeSphereSurfaceWater(planet, size_t(contact.donor), stubWater);
+            } else {
+                retainedWater += stubWater;
+            }
+            detachedCarbon += rock.carbonateMol;
+            contact.path.pending.clear();
+        }
         const auto& delivery = deliveries[idx];
         const auto& material = delivery.delivered;
         const int i = job.cell;

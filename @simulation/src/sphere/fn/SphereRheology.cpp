@@ -1,5 +1,5 @@
-// Viscoplastic sheet rheology, Picard viscosity update and face-flux projection
-// share one mechanical step (390 lines).
+// Viscoplastic sheet rheology, nested multi-resolution Picard solve and face-flux
+// projection share one mechanical step (542 lines).
 #include "sphere/fn/SphereRheology.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -9,6 +9,7 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/LidMomentum.hpp"
+#include "sphere/fn/LidMultigrid.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -46,12 +47,21 @@ struct RheologyWorkspace {
     std::vector<double> basalDragScale;
     std::vector<double> passiveDragScale;
     std::vector<double> cachedLid;
+    std::vector<double> cellCraton;
+    std::vector<double> cellDamage;
     std::vector<LidStrengthProfile> strengthProfiles;
     std::vector<uint32_t> pathStart;
     std::vector<double> lengthSquared, updated;
     std::vector<Vec3> bestVelocity;
     std::vector<LidStrain> bestRates;
     std::vector<double> bestLengths;
+    // Nested coarse-level (L-1) scratch for multi-resolution L6+ plate mechanics.
+    std::vector<double> cLid, cSurfaceK, cBasalDragScale, cPassiveDragScale;
+    std::vector<Vec3> cBasalTarget, cSlabPull, cVelocity, cBestVelocity;
+    std::vector<LidColumnStress> cColumnStress;
+    std::vector<LidStrain> cRates, cBestRates;
+    std::vector<LidStrengthProfile> cStrengthProfiles;
+    std::vector<double> cLengthSquared, cUpdated, cBestLengths;
 };
 
 RheologyWorkspace& rheologyWorkspace() {
@@ -158,10 +168,14 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
     ws.basalDragScale.resize(nSize);
     ws.passiveDragScale.assign(nSize, 0.0);
     ws.cachedLid.resize(nSize);
+    ws.cellCraton.resize(nSize);
+    ws.cellDamage.resize(nSize);
     ws.strengthProfiles.resize(nSize);
     auto& basalDragScale = ws.basalDragScale;
     auto& passiveDragScale = ws.passiveDragScale;
     auto& cachedLid = ws.cachedLid;
+    auto& cellCratonCache = ws.cellCraton;
+    auto& cellDamageCache = ws.cellDamage;
     auto& strengthProfiles = ws.strengthProfiles;
     // Decouple only actively pulling trenches (> 1e10 kg/m, ~0.05% of an active slab;
     // Turcotte & Schubert 2014 §6.22) so expired exponential tails never weaken plate interiors.
@@ -199,10 +213,12 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
             if (craton > 0.0) basalTarget[i] = basalTarget[i] * std::lerp(1.0, 0.55, craton);
             const double thickness = lithosphereDepthAt(planet, size_t(i));
             cachedLid[i] = thickness;
+            cellCratonCache[i] = craton;
+            const double cellDamage = activeTrenchDonor[size_t(i)]
+                ? std::max(0.85, double(planet.tectonics.damage[i]))
+                : double(planet.tectonics.damage[i]);
+            cellDamageCache[i] = cellDamage;
             if (thickness > 0.0) {
-                const double cellDamage = activeTrenchDonor[size_t(i)]
-                    ? std::max(0.85, double(planet.tectonics.damage[i]))
-                    : double(planet.tectonics.damage[i]);
                 strengthProfiles[i] = prepareLidStrengthProfile(surfaceKelvin[i], thickness, friction,
                                                                 craton, cellDamage);
             }
@@ -281,66 +297,202 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
 
     auto& geometry = planet.tectonics.lidGeometry;
     if (!geometry) geometry = prepareLidMomentumGeometry(grid, workers);
-    const auto& forcing = prepareLidMomentumForcing(grid, cachedLid, basalTarget, columnStress,
-                                                    slabPull, *geometry, basalDragScale, workers,
-                                                    passiveDragScale);
     ws.lengthSquared.resize(nSize);
-    ws.updated.resize(nSize);
     auto& lengthSquared = ws.lengthSquared;
-    auto& updated = ws.updated;
-    auto& bestVelocity = ws.bestVelocity;
-    auto& bestRates = ws.bestRates;
-    auto& bestLengths = ws.bestLengths;
-    double bestError = std::numeric_limits<double>::infinity();
-    // Damped Picard updates keep the membrane solves symmetric and prevent
-    // oscillation near the frictional yield plateau (Rudi et al. 2020).
-    // Grain/fault damage weakens both creep viscosity and frictional resistance
-    // (Bercovici & Ricard 2014), localizing strain into narrow plate boundaries.
-    constexpr int SolveBudget = 4;
-    for (int pass = 0; pass <= SolveBudget; ++pass) {
-        cells([&](int begin, int end) {
-            for (int i = begin; i < end; ++i) {
-                const double thickness = cachedLid[i];
-                if (thickness <= 0.0) { updated[i] = 0.0; continue; }
-                const double visc = lidViscosityForStrain(strengthProfiles[i], rates[i].strain / JulianYear);
-                updated[i] = thickness * visc / BasalDrag;
-            }
-        });
-        if (pass > 0) {
-            // Check forces with the constitutive response to the current
-            // velocity. A small residual of the previous linear solve alone
-            // does not establish balance near the frictional plateau.
-            const double error = lidMomentumForceErrorPrepared(grid, updated, planet.velocity, workers,
-                                                               *geometry, forcing);
-            if (error <= 1.0) {
-                lengthSquared.swap(updated);
-                break;
-            }
-            if (pass == 1 || error < bestError) {
-                bestError = error;
-                bestVelocity.assign(planet.velocity.begin(), planet.velocity.end());
-                bestRates.assign(rates.begin(), rates.end());
-                bestLengths.assign(updated.begin(), updated.end());
-            }
-            if (pass == SolveBudget) {
-                // Use the closest iterate within the regional step budget.
-                // The accepted viscosity and strain must describe that iterate.
-                planet.velocity.swap(bestVelocity);
-                rates.swap(bestRates);
-                lengthSquared.swap(bestLengths);
-                break;
-            }
-            // Log-space damping between previous and evaluated effective viscosity
-            // stabilizes shear-band localization without sacrificing symmetry.
-            cells([&](int begin, int end) {
+
+    // Shared damped Picard viscoplastic loop (Rudi et al. 2020; Bercovici & Ricard 2014).
+    const auto runPicard = [&](const IcoGrid& solveGrid, const LidMomentumGeometry& solveGeo,
+                               std::span<const double> lidIn, std::span<const Vec3> targetIn,
+                               std::span<const LidColumnStress> stressIn, std::span<const Vec3> pullIn,
+                               std::span<const double> dragIn, std::span<const double> passiveIn,
+                               std::span<const LidStrengthProfile> profilesIn,
+                               std::vector<Vec3>& velOut, std::vector<LidStrain>& ratesOut,
+                               std::vector<double>& lenSqOut, std::vector<double>& updBuf,
+                               std::vector<Vec3>& bestVelBuf, std::vector<LidStrain>& bestRatesBuf,
+                               std::vector<double>& bestLenBuf) {
+        const int sn = solveGrid.cells;
+        const size_t snSize = size_t(sn);
+        auto solveCells = [&](auto&& fn) {
+            if (workers && sn >= 4096) workers->parallelFor(sn, fn, 2048);
+            else fn(0, sn);
+        };
+        const auto& forcing = prepareLidMomentumForcing(solveGrid, lidIn, targetIn, stressIn,
+                                                        pullIn, solveGeo, dragIn, workers, passiveIn);
+        lenSqOut.resize(snSize);
+        updBuf.resize(snSize);
+        double bestError = std::numeric_limits<double>::infinity();
+        constexpr int SolveBudget = 4;
+        for (int pass = 0; pass <= SolveBudget; ++pass) {
+            solveCells([&](int begin, int end) {
                 for (int i = begin; i < end; ++i) {
-                    if (lengthSquared[i] > 0.0 && updated[i] > 0.0)
-                        updated[i] = std::sqrt(lengthSquared[i] * updated[i]);
+                    const double thickness = lidIn[size_t(i)];
+                    if (thickness <= 0.0) { updBuf[size_t(i)] = 0.0; continue; }
+                    const double visc = lidViscosityForStrain(profilesIn[size_t(i)], ratesOut[size_t(i)].strain / JulianYear);
+                    updBuf[size_t(i)] = thickness * visc / BasalDrag;
                 }
             });
+            if (pass > 0) {
+                const double error = lidMomentumForceErrorPrepared(solveGrid, updBuf, velOut, workers,
+                                                                   solveGeo, forcing);
+                if (error <= 1.0) {
+                    lenSqOut.swap(updBuf);
+                    break;
+                }
+                if (pass == 1 || error < bestError) {
+                    bestError = error;
+                    bestVelBuf.assign(velOut.begin(), velOut.end());
+                    bestRatesBuf.assign(ratesOut.begin(), ratesOut.end());
+                    bestLenBuf.assign(updBuf.begin(), updBuf.end());
+                }
+                if (pass == SolveBudget) {
+                    velOut.swap(bestVelBuf);
+                    ratesOut.swap(bestRatesBuf);
+                    lenSqOut.swap(bestLenBuf);
+                    break;
+                }
+                solveCells([&](int begin, int end) {
+                    for (int i = begin; i < end; ++i) {
+                        if (lenSqOut[size_t(i)] > 0.0 && updBuf[size_t(i)] > 0.0)
+                            updBuf[size_t(i)] = std::sqrt(lenSqOut[size_t(i)] * updBuf[size_t(i)]);
+                    }
+                });
+            }
+            lenSqOut.swap(updBuf);
+            solveLidMomentumPrepared(solveGrid, lenSqOut, velOut, workers, ratesOut, solveGeo, forcing);
         }
-        lengthSquared.swap(updated);
-        solveLidMomentumPrepared(grid, lengthSquared, planet.velocity, workers, rates, *geometry, forcing);
+    };
+
+    if (const LidMomentumGeometry* coarseGeo = lidMomentumCoarseGeometry(*geometry)) {
+        // Multi-resolution plate mechanics (Brandt 1977; Watts 2001): on fine grids (L6+,
+        // ~112 km), solve viscoplastic membrane velocities on the nested parent L-1 grid
+        // (~223 km, matching lithospheric flexural scale) with conservative area-weighted
+        // restriction and rigid-rotation-exact prolongation back to fine crust/surface cells.
+        const IcoGrid& cGrid = lidMomentumGrid(*coarseGeo);
+        const MgTransition& tr = lidMomentumCoarseTransition(*geometry);
+        const int cn = cGrid.cells;
+        const size_t cnSize = size_t(cn);
+        ws.cLid.resize(cnSize);
+        ws.cSurfaceK.resize(cnSize);
+        ws.cBasalDragScale.resize(cnSize);
+        ws.cPassiveDragScale.resize(cnSize);
+        ws.cBasalTarget.resize(cnSize);
+        ws.cColumnStress.resize(cnSize);
+        if (hasPull) ws.cSlabPull.resize(cnSize);
+        else ws.cSlabPull.clear();
+        ws.cVelocity.resize(cnSize);
+        ws.cRates.resize(cnSize);
+        ws.cStrengthProfiles.resize(cnSize);
+        constexpr double TerminalSlabSpeedMPerYear = 0.12;
+        constexpr double MaxNetSlabPullNPerM = 3.5e12;
+        auto coarseCells = [&](auto&& fn) {
+            if (workers && cn >= 4096) workers->parallelFor(cn, fn, 2048);
+            else fn(0, cn);
+        };
+        coarseCells([&](int begin, int end) {
+            for (int c = begin; c < end; ++c) {
+                const size_t cs = size_t(c);
+                const Vec3 xc = cGrid.centre[cs];
+                const double w0 = grid.area[cs];
+                double wSum = w0;
+                double lidSum = w0 * cachedLid[cs];
+                double surfSum = w0 * surfaceKelvin[cs];
+                double cratonSum = w0 * cellCratonCache[cs];
+                double dmgSum = w0 * cellDamageCache[cs];
+                double maxMidDmg = 0.0;
+                double dragSum = w0 * basalDragScale[cs];
+                double passSum = w0 * passiveDragScale[cs];
+                double potSum = w0 * columnStress[cs].potential;
+                double bulkSum = w0 * columnStress[cs].bulkLengthSquared;
+                double strainSum = w0 * rates[cs].strain;
+                Vec3 targetSum = basalTarget[cs] * w0;
+                Vec3 pullSum = hasPull ? slabPull[cs] : Vec3{};
+                const auto& vg = tr.vertexGather[cs];
+                for (int k = 0; k < vg.deg; ++k) {
+                    const size_t m = size_t(vg.midFine[k]);
+                    const double wm = 0.5 * grid.area[m];
+                    const Vec3 xm = grid.centre[m];
+                    wSum += wm;
+                    lidSum += wm * cachedLid[m];
+                    surfSum += wm * surfaceKelvin[m];
+                    cratonSum += wm * cellCratonCache[m];
+                    dmgSum += wm * cellDamageCache[m];
+                    maxMidDmg = std::max(maxMidDmg, cellDamageCache[m]);
+                    dragSum += wm * basalDragScale[m];
+                    passSum += wm * passiveDragScale[m];
+                    potSum += wm * columnStress[m].potential;
+                    bulkSum += wm * columnStress[m].bulkLengthSquared;
+                    strainSum += wm * rates[m].strain;
+                    targetSum = targetSum + parallelTransport(basalTarget[m], xm, xc) * wm;
+                    if (hasPull) pullSum = pullSum + parallelTransport(slabPull[m], xm, xc) * 0.5;
+                }
+                const double invW = 1.0 / wSum;
+                const double cLidVal = lidSum * invW;
+                ws.cLid[cs] = cLidVal;
+                ws.cSurfaceK[cs] = surfSum * invW;
+                const double cCraton = cratonSum * invW;
+                ws.cBasalDragScale[cs] = dragSum * invW;
+                double cPassive = passSum * invW;
+                Vec3 tgt = targetSum * invW;
+                ws.cBasalTarget[cs] = tgt - xc * dot(tgt, xc);
+                ws.cColumnStress[cs] = {potSum * invW, bulkSum * invW};
+                if (hasPull) {
+                    Vec3 pull = pullSum - xc * dot(pullSum, xc);
+                    const double mag = length(pull);
+                    const double coarseCap = MaxNetSlabPullNPerM * std::sqrt(cGrid.area[cs]);
+                    if (mag > coarseCap) {
+                        pull = pull * (coarseCap / mag);
+                        cPassive = std::min(cPassive, (coarseCap * JulianYear)
+                            / (cGrid.area[cs] * BasalDrag * TerminalSlabSpeedMPerYear));
+                    }
+                    ws.cSlabPull[cs] = pull;
+                }
+                ws.cPassiveDragScale[cs] = cPassive;
+                ws.cVelocity[cs] = cLidVal > 0.0 ? planet.velocity[cs] : Vec3{};
+                const double meanStrain = strainSum * invW;
+                ws.cRates[cs] = {cLidVal > 0.0 ? (meanStrain > 0.0 ? meanStrain : 1.0e-15 * JulianYear) : 0.0, 0.0};
+                if (cLidVal > 0.0) {
+                    // Preserve localized fault compliance across coarse cells (Reuss-style lower bound).
+                    const double cDmg = std::max({dmgSum * invW, cellDamageCache[cs], 0.85 * maxMidDmg});
+                    ws.cStrengthProfiles[cs] = prepareLidStrengthProfile(ws.cSurfaceK[cs], cLidVal, friction, cCraton, cDmg);
+                } else {
+                    ws.cStrengthProfiles[cs] = {};
+                }
+            }
+        });
+        runPicard(cGrid, *coarseGeo, ws.cLid, ws.cBasalTarget, ws.cColumnStress, ws.cSlabPull,
+                  ws.cBasalDragScale, ws.cPassiveDragScale, ws.cStrengthProfiles,
+                  ws.cVelocity, ws.cRates, ws.cLengthSquared, ws.cUpdated,
+                  ws.cBestVelocity, ws.cBestRates, ws.cBestLengths);
+        // Rigid-rotation-exact prolongation (omega x x preserved to machine precision).
+        cells([&](int begin, int end) {
+            const int cEnd = std::min(end, cn);
+            for (int i = begin; i < cEnd; ++i) {
+                planet.velocity[size_t(i)] = cachedLid[size_t(i)] > 0.0 ? ws.cVelocity[size_t(i)] : Vec3{};
+            }
+            const int mStart = std::max(begin, cn);
+            for (int i = mStart; i < end; ++i) {
+                const size_t is = size_t(i);
+                if (cachedLid[is] <= 0.0) { planet.velocity[is] = {}; continue; }
+                const auto& mp = tr.midpoints[size_t(i - cn)];
+                const double invNorm = 1.0 / length(grid.centre[size_t(mp.u)] + grid.centre[size_t(mp.v)]);
+                Vec3 v = (ws.cVelocity[size_t(mp.u)] + ws.cVelocity[size_t(mp.v)]) * invNorm;
+                planet.velocity[is] = v - grid.centre[is] * dot(v, grid.centre[is]);
+            }
+        });
+        recoverLidStrain(grid, cachedLid, planet.velocity, rates, *geometry, workers);
+        cells([&](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                const double thickness = cachedLid[size_t(i)];
+                if (thickness <= 0.0) { lengthSquared[size_t(i)] = 0.0; continue; }
+                const double visc = lidViscosityForStrain(strengthProfiles[size_t(i)], rates[size_t(i)].strain / JulianYear);
+                lengthSquared[size_t(i)] = thickness * visc / BasalDrag;
+            }
+        });
+    } else {
+        runPicard(grid, *geometry, cachedLid, basalTarget, columnStress, slabPull,
+                  basalDragScale, passiveDragScale, strengthProfiles,
+                  planet.velocity, rates, lengthSquared, ws.updated,
+                  ws.bestVelocity, ws.bestRates, ws.bestLengths);
     }
 
     std::vector<double> plasticFrac(nSize, 0.0);
