@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (538 lines) so every tracer follows its accepted material parcel.
+// owner (553 lines) so every tracer follows its accepted material parcel.
 // Uses compact AoS storage for 1-cache-line neighbor locality, thread_local
 // scratch, empty-host and Lid slope skipping, and density fused into gather.
 #include "sphere/fn/SphereCrust.hpp"
@@ -220,9 +220,11 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
 
             double proposed[6];
             double total = 0.0;
-            // Second-order monotonic Barth-Jespersen linear reconstruction for all rock/sediment/magma
-            // hosts: preserves graded continental shelves, foothills, and mountain flanks without
-            // two-phase interface anti-diffusion turning slopes into 1-cell mesas.
+            // Second-order monotonic Barth-Jespersen linear reconstruction preserves graded
+            // continental interiors, shelves, foothills, and mountain flanks. Strictly at the
+            // ocean-continent material contact discontinuity (low < 3.5 km felsic with > 5-11 km
+            // step), blend a bounded downwind contact flux (Gaskell & Lau 1988; Ubbink & Issa 1999) so drifting continents do not numerically diffuse across the
+            // ocean floor while continental interiors remain 100% pure Barth-Jespersen.
             double lim = 1.0;
             const double hiDiff = high - m;
             const double loDiff = low - m;
@@ -231,17 +233,30 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                 if (delta > 0.0) lim = std::min(lim, hiDiff / delta);
                 else if (delta < 0.0) lim = std::min(lim, loDiff / delta);
             }
+            double marginBlend = 0.0;
+            if (h == Felsic && low < 3'500.0 && high - low > 5'000.0) {
+                const double oceanTouch = std::clamp((3'500.0 - low) / 3'500.0, 0.0, 1.0);
+                const double stepStrength = std::clamp((high - low - 5'000.0) / 6'000.0, 0.0, 1.0);
+                marginBlend = 0.45 * oceanTouch * stepStrength;
+            }
             for (int o = 0; o < outCount; ++o) {
                 const double change = lim * (sx * outX[o] + sy * outY[o]);
                 const double bounded = std::clamp(change, loDiff, hiDiff);
-                const double p = std::max(0.0, st * outFrac[o] + bounded * outArea[o]);
+                double p = std::max(0.0, st * outFrac[o] + bounded * outArea[o]);
+                if (marginBlend > 0.0) {
+                    const double recv = ws.density[size_t(nbrs[outFace[o]])][Felsic];
+                    p = std::lerp(p, recv * outArea[o], marginBlend);
+                }
                 proposed[o] = p;
                 total += p;
             }
 
             const double uniform = st * sweptFraction;
-            const double limit = std::max(uniform, st - low * unsweptArea);
-            const double corr = total > limit ? (limit - uniform) / (total - uniform) : 1.0;
+            const double maxShip = std::max(uniform, st - low * unsweptArea);
+            const double minShip = std::min(uniform, st - high * unsweptArea);
+            double corr = 1.0;
+            if (total > maxShip) corr = (maxShip - uniform) / (total - uniform);
+            else if (total < minShip) corr = (uniform - minShip) / (uniform - total);
             double rem = st;
             for (int o = 0; o < outCount; ++o) {
                 const double u = st * outFrac[o];

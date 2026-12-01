@@ -1,4 +1,4 @@
-// Magmatic emplacement (511 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (521 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -39,10 +39,6 @@ namespace {
 // extrusive pillow + sheeted-dike section (0.35 extrusive / 0.65 intrusive; Alt et al. 1996).
 constexpr double PlumeIntrusiveShare = 0.80;
 constexpr double RidgeIntrusiveShare = 0.65;
-// Shallow crustal chambers and eruptions transfer ~15% of extracted mantle CO₂
-// to the atmosphere/ocean, with the remainder retained in lower crustal gabbros
-// and hydrothermal carbonate veins (Dixon et al. 1995; Kelemen & Manning 2015).
-constexpr double CarbonDegassingShare = 0.15;
 constexpr double ThermalDiffusivity = 1e-6; // m²/s for silicate rock, Turcotte & Schubert (2014)
 
 MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
@@ -213,8 +209,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     const double extracted = std::min(planet.ledger.interiorBasalt, requested.magma.volume);
     const double fraction = requested.magma.volume > 0.0 ? extracted / requested.magma.volume : 0.0;
     const double mantleMass = planetArea * (mantleSolidMassKgM2(potential) + mantleMeltMassKgM2(potential));
-    const double carbonPerSourceVolume = fraction * CarbonDegassingShare
-        * planet.carbon.mantleMol * BasaltDensity / mantleMass;
+    const double carbonPerSourceVolume = fraction * planet.carbon.mantleMol * BasaltDensity / mantleMass;
     // Each reacting parcel samples the bulk mantle water concentration.
     // Batch partition weights the processed mass by its local degree of melting.
     const double mantleWaterShare = std::min(1.0, fraction * requested.waterSourceVolume * BasaltDensity / mantleMass);
@@ -275,11 +270,6 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 planet.volcanicFeed[i] = {extrusive.volume / seconds, arcVolume / seconds};
             }
             const double surfacePressure = sphereSurfaceOverburden(planet, size_t(i));
-            if (arrival[i].carbonSourceVolume > 0.0) {
-                const double lavaCarbonCapacityPerM3 = BasaltDensity * basaltCarbonCapacityMolPerKg(surfacePressure);
-                transfer.carbonExsolved += std::max(0.0, arrival[i].carbonSourceVolume * carbonPerSourceVolume
-                    - volume * CarbonDegassingShare * lavaCarbonCapacityPerM3);
-            }
             const double anomaly = interpolateMantle(samples[i], mantle.temp);
             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
             const double area = grid.area[i];
@@ -291,6 +281,20 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             const double coverMass = (felsicCover * FelsicDensity + sedimentCover * SedimentDensity) / area
                                    + lavaDepth * BasaltDensity;
             const double basaltBottom = basaltTop + planet.basalt[i] / area;
+            if (arrival[i].carbonSourceVolume > 0.0) {
+                const double extractedCarbon = arrival[i].carbonSourceVolume * carbonPerSourceVolume;
+                const double extrusiveCarbon = extractedCarbon * (1.0 - intrusiveShare);
+                const double intrusiveCarbon = extractedCarbon - extrusiveCarbon;
+                // Extrusive lava equilibrates at seafloor/surface hydrostatic pressure, while
+                // intrusive plutons crystallize at mid-to-lower crustal confining pressure
+                // (Dixon et al. 1995; Dasgupta & Hirschmann 2010, credits/planet.md).
+                const double extrusiveCap = extrusive.volume * BasaltDensity * basaltCarbonCapacityMolPerKg(surfacePressure);
+                const double intrusivePressure = surfacePressure
+                    + Gravity * (coverMass + 0.5 * BasaltDensity * (planet.basalt[i] / area));
+                const double intrusiveCap = intrusive.volume * BasaltDensity * basaltCarbonCapacityMolPerKg(intrusivePressure);
+                transfer.carbonExsolved += std::max(0.0, extrusiveCarbon - extrusiveCap)
+                                         + std::max(0.0, intrusiveCarbon - intrusiveCap);
+            }
             auto* alteration = planet.alteredCrust.empty() ? nullptr : &planet.alteredCrust[i];
             // Mature arc columns (>10 km crust) differentiate hydrous mantle-wedge
             // basaltic magma by fractional crystallization into buoyant felsic/andesitic
@@ -301,14 +305,17 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             if (arrival[i].arcVolume > 0.0 && intrusive.volume > 0.0) {
                 const double felsicDepthM = planet.felsic[i] / area;
                 const double crustDepthM = (planet.felsic[i] + planet.basalt[i] + sedimentCover) / area;
-                // Intra-oceanic island arcs differentiate modestly (~6% tonalitic/felsic),
-                // whereas mature continental-margin (Andean) arcs undergo deep crustal MASH
-                // assimilation and fractional crystallization (~46% felsic + ~54% dense
-                // garnet-pyroxenite cumulate residue; Hildreth & Moorbath 1988; Jagoutz & Kelemen 2015).
-                const double edifice = std::clamp((crustDepthM - 2'000.0) / 5'000.0, 0.0, 1.0);
-                const double mashMaturity = std::clamp((felsicDepthM - 5'000.0) / 17'000.0, 0.0, 1.0);
+                // Thick Archean/oceanic plateaus (>18 km Moho depth) nucleate tonalitic
+                // proto-continents via deep amphibole/garnet MASH, while normal thin oceanic
+                // arcs remain mostly basaltic and mature continental-margin (Andean) arcs
+                // differentiate up to ~54% felsic + dense garnet-pyroxenite cumulate residue
+                // (Hildreth & Moorbath 1988; Annen et al. 2006; Jagoutz & Kelemen 2015).
+                const double edifice = std::clamp((crustDepthM - 5'000.0) / 7'000.0, 0.0, 1.0);
+                const double mohoMash = std::clamp((crustDepthM - 18'000.0) / 12'000.0, 0.0, 1.0);
+                const double felsicMash = std::clamp((felsicDepthM - 4'000.0) / 14'000.0, 0.0, 1.0);
+                const double mashMaturity = std::max(0.55 * mohoMash, felsicMash);
                 const double arcIntrusiveShare = std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
-                const double diffFrac = std::lerp(0.06, 0.46, mashMaturity) * edifice * arcIntrusiveShare;
+                const double diffFrac = std::lerp(0.04, 0.54, mashMaturity) * edifice * arcIntrusiveShare;
                 if (diffFrac > 0.0) {
                     const double reactedBasalt = intrusive.volume * diffFrac;
                     const double felsicVol = reactedBasalt * (BasaltDensity / FelsicDensity);
@@ -320,12 +327,15 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     arcFelsicIncoming = {felsicVol, felsicEnthalpy, felsicWater};
                     transfer.felsicMade += felsicVol;
                     if (alteration) {
-                        // The mafic complement of hydrous arc fractional crystallization
-                        // forms dense garnet-pyroxenite/hornblendite cumulate (~85% of the
-                        // remaining arc intrusive residue; Jagoutz & Kelemen 2015) that founders
-                        // back into the mantle without altering co-located ridge/plume basalt.
+                        // Hydrous fractional crystallization of primary arc basalt yields
+                        // ~1.2:1 ultramafic cumulate per unit felsic melt (Jagoutz & Kelemen 2015),
+                        // which is dense garnet-pyroxenite (3490 kg/m³) only above the garnet-in
+                        // pressure boundary (0.85-1.15 GPa; Green & Ringwood 1967; Alonso-Perez et al. 2009).
+                        const double mohoPressure = surfacePressure
+                            + Gravity * (coverMass + BasaltDensity * (planet.basalt[i] / area));
+                        const double garnetShare = std::clamp((mohoPressure - 0.85e9) / 0.30e9, 0.0, 1.0);
                         const double remainingArcBasalt = std::max(0.0, intrusive.volume * arcIntrusiveShare - reactedBasalt);
-                        arcCumulate = std::min(maficIntrusive.volume, remainingArcBasalt * (0.85 * edifice));
+                        arcCumulate = std::min({maficIntrusive.volume, remainingArcBasalt, 1.2 * reactedBasalt * garnetShare});
                         const double cumulateHeat = maficIntrusive.volume > 0.0
                             ? maficIntrusive.enthalpy * (arcCumulate / maficIntrusive.volume) : 0.0;
                         maficIntrusive.volume -= arcCumulate;

@@ -48,8 +48,12 @@ int bandOf(float depthM) {
 double LidConductance::inverseMetres(double boundaryDepthM) const {
     double result = 0.0;
     for (const auto [depth, share] : bands) {
-        // The mantle boundary layer and local lid are resistances in series.
-        result += share / (boundaryDepthM + depth);
+        // The solid lithosphere is the conductive upper part of the mantle thermal
+        // boundary layer rather than a second full boundary layer in series
+        // (Turcotte & Schubert 2014, §4.16; Solomatov 1995): thin or open columns
+        // are bounded by the convective TBL thickness, while thicker lids govern
+        // their own conductive resistance directly.
+        result += share / std::max(boundaryDepthM, depth);
     }
     return result;
 }

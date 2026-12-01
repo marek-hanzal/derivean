@@ -84,12 +84,14 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
-    // Dehydrated cratonic shields resist wholesale collapse while thin/juvenile margins and
-    // damaged oceanic/arc boundaries weaken sharply into localized subduction trenches, rifts,
-    // and collisional mountain belts (Lenardic et al. 2003; Bercovici & Ricard 2014).
+    // Intact wet oceanic lithosphere uses effective mobile-lid friction (~0.022;
+    // Tackley 2000, Fig. 3; Coltice et al. 2019), while dehydrated cratonic shields
+    // are 5.5x stronger in yield (~0.12; Lenardic et al. 2003) and ~20x stiffer in
+    // olivine dislocation creep (Hirth & Kohlstedt 1996). Grain-size and pore-fluid
+    // damage weakens mature plate boundaries by 85% (Bercovici & Ricard 2014; Gao & Wang 2014).
     const double effectiveDmg = dmg * (1.0 - 0.55 * craton);
-    const double creepBoost = (1.0 + 95.0 * craton) / (1.0 + 99.0 * effectiveDmg);
-    const double yieldBoost = (1.0 + 18.0 * craton) * (1.0 - 0.90 * effectiveDmg);
+    const double creepBoost = (1.0 + 20.0 * craton) / (1.0 + 99.0 * effectiveDmg);
+    const double yieldBoost = (1.0 + 4.5 * craton) * (1.0 - 0.85 * effectiveDmg);
     profile.localMaxViscosity = MaximumViscosity * (1.0 + 5.0 * craton);
     const double brittleDepth = BrittleDepthCapM * (1.0 + 0.50 * craton);
     const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;
@@ -150,6 +152,15 @@ LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, doubl
 
 double basalLidViscosity() {
     return referenceViscosity(PrimordialSolidusK);
+}
+
+double lidRootViscosity(double cratonShare) {
+    // Unstable Rayleigh-Taylor dripping nucleates across the lower lithospheric
+    // thermal boundary layer (1200-1500 K, midpoint 1350 K; Conrad & Molnar 1997, §3.2).
+    // Dehydrated cratonic keels are ~3x stiffer than damp oceanic roots (Hirth & Kohlstedt 1996;
+    // Lenardic et al. 2003; Jordan 1978), sustaining ~220 km shields vs ~92 km oceanic lids.
+    constexpr double MidRootKelvin = 1350.0;
+    return referenceViscosity(MidRootKelvin) * std::lerp(1.0, 3.0, std::clamp(cratonShare, 0.0, 1.0));
 }
 
 double lidDamageRecoveryPerYear(double surfaceKelvin) {

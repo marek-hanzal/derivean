@@ -206,19 +206,19 @@ void checkParallelLidConductance() {
     constexpr double boundary = 2'000.0;
     constexpr float thick = 98'000.0f;
     std::fill(planet.solidLid.begin(), planet.solidLid.end(), thick);
-    require(sameBudget(lidConductance(planet).inverseMetres(boundary), 1.0 / (boundary + thick)),
+    require(sameBudget(lidConductance(planet).inverseMetres(boundary), 1.0 / std::max(boundary, double(thick))),
             "a uniform lid keeps the original one-column resistance");
     double exact = 0.0, area = 0.0, thickness = 0.0;
     for (int i = 0; i < planet.grid->cells; ++i) {
         planet.solidLid[i] = i % 2 == 0 ? 0.0f : thick;
         const double column = planet.solidLid[i];
         const double weight = planet.grid->area[i];
-        exact += weight / (boundary + column);
+        exact += weight / std::max(boundary, column);
         area += weight;
         thickness += weight * column;
     }
     const double actual = lidConductance(planet).inverseMetres(boundary);
-    require(sameBudget(actual, exact / area) && actual > 1.0 / (boundary + thickness / area),
+    require(sameBudget(actual, exact / area) && actual > 1.0 / std::max(boundary, thickness / area),
             "open and thick parallel columns preserve more heat flow than the mean lid");
     constexpr double seconds = 1.0e4 * JulianYear;
     double before = planet.solidLid[1];
@@ -899,10 +899,10 @@ void checkMantleFeedback() {
     const Vec3 gradient = normalized(Vec3{1.0, 1.0, 1.0});
     constexpr double boundary = 30'000.0;
     constexpr double nominalLid = 60'000.0;
-    constexpr double nominal = SilicateConductivity / (boundary + nominalLid);
+    constexpr double nominal = SilicateConductivity / std::max(boundary, nominalLid);
     for (int cell = 0; cell < crust.cells; ++cell) {
         const double conductivity = nominal * (1.0 + 0.25 * dot(gradient, crust.centre[cell]));
-        planet.solidLid[cell] = float(SilicateConductivity / conductivity - boundary);
+        planet.solidLid[cell] = float(SilicateConductivity / conductivity);
         planet.tectonics.slabBasalt[cell][0] = 6'000.0 * crust.area[cell];
     }
     std::vector<double> conductance, cooling;
@@ -1335,7 +1335,7 @@ void checkUnstableLid() {
     planet.felsic[0] = crust * planet.grid->area[0];
     planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
-    const double cratonFirst = unstableLidAfter(thick, crust, contrast * 0.35, basal, duration);
+    const double cratonFirst = unstableLidAfter(thick, crust, contrast * 0.35, lidRootViscosity(1.0), duration);
     auto hotter = planet;
     hotter.state.mantlePotentialKelvin += 100.0;
     exchangeSphereCrust(planet, duration / JulianYear);

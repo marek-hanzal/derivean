@@ -72,22 +72,28 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     const double eclogiteGain = attachedBasaltM * MantleDensity * (1.0 - BasaltDensity / ResidualDensity);
     const double felsicBuoyancy = felsicM * (FelsicDensity - MantleDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain + felsicBuoyancy;
-    // Buoyant continental crust (> 16 km felsic; Cloos 1993) resists subduction,
-    // while thinner juvenile island arcs subduct their mafic basement and accrete
-    // their buoyant felsic crust onto the overriding continental margin.
-    sinking.continental = felsicM > 16'000.0;
+    // Buoyant continental crust (> 14 km felsic, typically ~30-35 km total crust
+    // including mafic lower crust; Cloos 1993) resists subduction, while thinner
+    // juvenile island arcs subduct their mafic basement and accrete onto margins.
+    sinking.continental = felsicM > 14'000.0;
 
     // Under Airy compensation the uniform mantle contribution cancels.
     // The root's excess mass is centred 2R/3 above its base, giving -R/3
     // relative to the overlying column (Ghosh et al. 2009, eqs. 7–8).
-    // A cold, chemically depleted cratonic tectosphere (Jordan 1978; Fleitout &
-    // Froidevaux 1982) has zero net mass anomaly (preserving Airy rise) while its
-    // deep cold-over-depleted dipole lowers the continental gravitational potential
-    // energy so 30-40 km shields remain isopycnically neutral without blocking >50 km orogens.
+    // A chemically depleted cratonic tectosphere (Jordan 1978; Fleitout & Froidevaux 1982)
+    // has zero net mass anomaly (preserving Airy rise) while its shallow-depleted-over-deep-cold
+    // density dipole lowers continental gravitational potential energy so 30-40 km shields
+    // remain isopycnically neutral without blocking >50 km orogens.
     const double rise = crust - mass / MantleDensity;
-    constexpr double CratonKeelSpanM = 225'000.0; // ~225 km depleted cratonic tectosphere (Jordan 1978)
+    // Depleted harzburgite tectosphere forms coevally with continental crust extraction
+    // (~7.5 km depleted mantle per km felsic crust, reaching ~205 km beneath mature
+    // ~27 km felsic / ~38 km total cratonic shields; Jordan 1978; Lee et al. 2011).
+    // For shallow compositional depletion balanced by deeper cold thermal densification
+    // Δρ_net(z) = Δρ_comp * (2z/L - 1), the exact dipole integral lowers GPE by
+    // (1/6) g Δρ_comp L² (Fleitout & Froidevaux 1982).
+    const double keelSpan = std::min(205'000.0, 7.5 * felsicM);
     const double keelScale = keelShare * std::clamp(contrast / 1212.0, 0.0, 1.0);
-    const double keelDipole = Gravity * (keelScale * CratonDepletionKgM3) * (0.125 * CratonKeelSpanM * CratonKeelSpanM);
+    const double keelDipole = Gravity * (keelScale * CratonDepletionKgM3) * ((1.0 / 6.0) * keelSpan * keelSpan);
     const double basePotential = Gravity * (moment - 0.5 * mass * mass / MantleDensity - root * excess / 3.0);
     // An isopycnic cratonic keel offsets positive crustal GPE toward neutrality
     // without inverting continental pressure negative or altering oceanic ridge push.

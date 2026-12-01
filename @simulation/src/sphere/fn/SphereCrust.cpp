@@ -101,7 +101,9 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 planet.basalt[idx] -= remelted;
                 res.returnedBasalt += remelted;
 
-                constexpr double transitionPressure = 1.55e9; // Pa, reduced mafic transition
+                // Garnet-granulite / eclogite densification in mafic lower crust begins
+                // above ~1.15 GPa (~39 km; Green & Ringwood 1967; Ito & Kennedy 1971; Jull & Kelemen 2001).
+                constexpr double transitionPressure = 1.15e9; // Pa
                 const double residue = altered ? altered->residue : 0.0;
                 const double basaltBasePressure = sphereSurfaceOverburden(planet, idx)
                     + Gravity * (column.basaltBaseLoadKgM2 - BasaltDensity * remelted / area);
@@ -126,7 +128,11 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     if (altered->buriedWater > 0.0 && rigidDepth > 0.0) {
                         const double spanK = std::max(1.0, PrimordialSolidusK - surfaceK);
                         const double coverM = (planet.felsic[idx] + sedimentVolume(planet, idx)) / area;
-                        const double amphDepth = rigidDepth * std::clamp((1023.15 - surfaceK) / spanK, 0.0, 1.0);
+                        // Upper amphibolite stability reaches ~800 °C (1073.15 K; Rapp & Watson
+                        // 1995; Palin et al. 2016), so normal ~30 km oceanic crust dehydrates
+                        // before melting while thickened (>36 km) Archean plateaus carry bound
+                        // water into the >= 0.72 GPa TTG partial-melting window.
+                        const double amphDepth = rigidDepth * std::clamp((1073.15 - surfaceK) / spanK, 0.0, 1.0);
                         const double buriedBasaltM = std::max(0.0,
                             std::min(planet.basalt[idx] / area, std::max(0.0, amphDepth - coverM)) - CrustHydrationDepthM);
                         constexpr double AmphiboliteWaterFraction = 0.008;
@@ -161,8 +167,9 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double crustM = std::max(0.0, column.crustM - (remelted + founderedBasalt + residueVolume(founderedResidue)) / area);
                     const double cratonShare = std::clamp((felsicM - 15'000.0) / 17'000.0, 0.0, 1.0);
                     const double effectiveContrast = std::max(0.0, (PrimordialSolidusK - surfaceK) * (1.0 - 0.65 * cratonShare));
+                    const double lidVisc = lidRootViscosity(cratonShare) * mantleSolidViscosityRatio(ambientK);
                     planet.solidLid[idx] = float(unstableLidAfter(rigidDepth, crustM,
-                                                                   effectiveContrast, rootViscosity, seconds));
+                                                                   effectiveContrast, lidVisc, seconds));
                     res.lidVolume += area * planet.solidLid[idx];
                     res.surfaceArea += area;
                 }

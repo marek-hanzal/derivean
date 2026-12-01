@@ -138,7 +138,7 @@ OceanCarbonEquilibrium oceanCarbonEquilibrium(double waterKg, double kelvin, dou
     const double seaLogT = exact::log(seaT);
     const double pKShift1 = rootS * (13.4191 - 530.1228 / seaT - 2.06950 * seaLogT)
         + seaS * (0.0331 - 6.103 / seaT - 5.33e-5 * seaS);
-    const double pKShift2 = rootS * (21.0894 - 772.483 / seaT - 3.32254 * seaLogT)
+    const double pKShift2 = rootS * (21.0894 - 772.483 / seaT - 3.3336 * seaLogT)
         + seaS * (0.1248 - 20.051 / seaT - 0.0003687 * seaS);
     return {solutionKg, bgWeight, bgMolarWeight, co2SolubilityPerPa(t, s) * solutionKg * CarbonWeightPaPerMol,
             exact::exp10(logFresh1 - pKShift1), exact::exp10(logFresh2 - pKShift2),

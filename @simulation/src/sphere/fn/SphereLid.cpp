@@ -56,26 +56,32 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     const double excess = root - stableRoot;
     if (excess <= 0.0) return thickness;
 
-    // The initial depth-mean contrast is half the span. Hold the sinking
-    // rate coefficient fixed and integrate x' = -Δρ g x² / η.
-    const double remaining = excess / (1.0 + 0.5 * buoyancyRate * excess * seconds);
+    // Viscous Rayleigh-Taylor growth rate prefactor C ~ 0.15 for a cold boundary
+    // layer over a viscous mantle half-space (Houseman & Molnar 1997; Conrad &
+    // Molnar 1997). Hold the sinking coefficient fixed and integrate x' = -C * Δρ g x² / η.
+    constexpr double ViscousRtPrefactor = 0.15;
+    const double remaining = excess / (1.0 + ViscousRtPrefactor * buoyancyRate * excess * seconds);
     return std::min(thickness, crust + stableRoot + remaining);
 }
 
 void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, double energyJm2, double seconds) {
     if (seconds <= 0.0 || planet.solidLid.empty()) return;
-    // Stefan boundary: conduction through the lid removes both latent heat
-    // and the sensible heat of cooling the newly frozen rock (Turcotte & Schubert 2014, §4.18).
-    // At deltaK == 0 this reduces strictly to pure fusion enthalpy.
+    // Open magma ocean: Stefan freezing removes both latent heat of fusion and
+    // sensible cooling of the newly solidified crust (Turcotte & Schubert 2014, §4.18).
+    // Once the magma ocean is sealed, lithospheric thickening cools already-solid
+    // asthenospheric mantle (sensible heat only, giving H(t) = 2*sqrt(kappa*t);
+    // Parsons & Sclater 1977; Turcotte & Schubert 2014, §4.16).
     const double deltaK = PrimordialSolidusK - surfaceKelvin;
-    const double fusionEnergy = SilicateDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
+    const double coolingEnergy = planet.state.magmaOceanClosed
+        ? MantleDensity * (0.5 * SilicateHeatCapacity * std::max(50.0, deltaK))
+        : SilicateDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
     const double conduction = SilicateConductivity * deltaK;
     const double thickness = planet.solidLid[cell];
     // Magmatic emplacement already heats and remelts its local host stock.
     // The cooling heat that reached the surface bypasses this Stefan front.
-    const double mantleHeat = energyJm2 / fusionEnergy;
+    const double mantleHeat = energyJm2 / coolingEnergy;
     const double netThickness = thickness - mantleHeat;
-    const double frozenArea = seconds * conduction / fusionEnergy;
+    const double frozenArea = seconds * conduction / coolingEnergy;
     double next;
     if (frozenArea > 0.0) {
         // Positive root of the implicit thickness equation H - H₀ = a/H - b.

@@ -1,4 +1,4 @@
-// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (~375 lines): Large & Pond (1981) wind stress, Ekman (1905)
+// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (394 lines): Large & Pond (1981) wind stress, Ekman (1905)
 // upwelling, Stommel (1948) barotropic gyres, Stommel (1961) thermohaline SST/salinity & Millero (1978) sea-ice feedback.
 #include "sphere/fn/SphereOcean.hpp"
 #include "core/fn/Exact.hpp"
@@ -141,8 +141,10 @@ double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin) {
     return surfaceKelvin + zonal;
 }
 
-double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin) {
-    return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), FreezeTemp, boilingKelvin);
+double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin, double salinity) {
+    const double freezing = std::clamp(273.15 - 0.054 * salinity, 270.5, 273.15);
+    const double hi = std::max(freezing, boilingKelvin);
+    return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), freezing, hi);
 }
 
 void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* workers) {
@@ -280,12 +282,20 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const double salLo = std::max(0.0, meanSal * 0.70);
     const double salHi = meanSal * 1.26;
     const double maxSst = planet.state.boilingKelvin;
-    const double deepTemp = std::clamp(DeepTemp + 0.85 * (planet.surfaceKelvin - 288.0), FreezeTemp, maxSst);
+    // Abyssal water cannot sit below the seawater freezing point for the actual
+    // salinity; in low-salinity early oceans (<24.7 psu), the temperature of maximum
+    // density sits above freezing (Millero 1978), preventing equatorial upwelling
+    // from freezing an unphysical ice belt along the equator.
+    const double meanFreeze = std::clamp(273.15 - 0.054 * meanSal, 270.5, 273.15);
+    const double tMaxDensity = std::clamp(277.13 - 0.215 * meanSal, meanFreeze, 277.15);
+    const double safeMaxSst = std::max(meanFreeze, maxSst);
+    const double deepFloor = std::min(safeMaxSst, std::max(meanFreeze + 0.5, tMaxDensity));
+    const double deepTemp = std::clamp(DeepTemp + 0.85 * (planet.surfaceKelvin - 288.0), deepFloor, safeMaxSst);
 
     const auto evalCurrents = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            eqSst[i] = equilibriumOceanSst(cosLatV[i], planet.surfaceKelvin, maxSst);
+            eqSst[i] = equilibriumOceanSst(cosLatV[i], planet.surfaceKelvin, maxSst, planet.salinity);
             sst[i] = eqSst[i];
             const double absSin = std::abs(sinLatV[i]);
             const double subtropEvap = exact::exp(-exact::pow((absSin - 0.42) / 0.20, 2.0));

@@ -21,7 +21,7 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     // Earth with a ~96–99% molten silicate mantle down to the core-mantle boundary
     // (Lebrun et al. 2013; CHILI Protocol v1.0, Lichtenberg et al. 2026).
     PlanetaryState& st = planet.state;
-    st.co2Bar = ranged(hash(s, 2), 25.0, 50.0); // initial atmospheric CO₂ before full-mantle outgassing (~80–105 bar total)
+    st.co2Bar = ranged(hash(s, 2), 10.0, 22.0); // initial atmospheric CO₂ before shallow magma-ocean outgassing (~35–47 bar post-solidification; Sleep & Zahnle 2001)
     st.mantlePotentialKelvin = ranged(hash(s, 1), 3900.0, 4100.0);
     st.bondAlbedo = 0.30;
     st.magmaOceanClosed = false;

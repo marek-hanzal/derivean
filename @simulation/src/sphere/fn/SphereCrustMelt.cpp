@@ -43,7 +43,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
 
     const double contactPressure = contact.surfacePressurePa
         + Gravity * (contact.overburdenKgM2 + BasaltDensity * (contact.depthM - contact.topM));
-    if (contactPressure < 0.80e9) return {};
+    if (contactPressure < 0.72e9) return {};
 
     // Start from the lithosphere's conductive profile. Resolve the contact
     // into a few slices from the intrusion to the edge of the diffusion layer
@@ -73,8 +73,11 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
         const double hostK = std::lerp(surfaceK, rootKelvin, std::clamp((contact.depthM - distance) / depth, 0.0, 1.0));
         if (intrusionKelvin <= hostK) continue;
         const double slicePressure = contactPressure - Gravity * BasaltDensity * distance;
-        if (slicePressure < 0.80e9) continue;
-        const double attenuation = fastErfc((contact.gapM + distance) / (2.0 * diffusionM));
+        if (slicePressure < 0.72e9) continue;
+        // Two semi-infinite half-spaces in thermal contact equilibrate at the midpoint
+        // temperature T_host + 0.5*(T_intrusion - T_host)*erfc(x / 2*sqrt(kappa*t))
+        // (Carslaw & Jaeger 1959, §2.4, Eq. 14).
+        const double attenuation = 0.5 * fastErfc((contact.gapM + distance) / (2.0 * diffusionM));
         const double heatedK = hostK + (intrusionKelvin - hostK) * attenuation;
         if (heatedK <= 973.15) continue;
         const auto melt = crustMelt(slicePressure, heatedK, HydratedBasaltWaterFraction);

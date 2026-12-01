@@ -27,6 +27,7 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
 double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond);
 double lidPlasticStrainForStrain(const LidStrengthProfile& profile, double strainPerSecond);
 double basalLidViscosity();
+double lidRootViscosity(double cratonShare = 0.0);
 
 // First-order damage annealing rate at the midpoint of the conductive lid.
 double lidDamageRecoveryPerYear(double surfaceKelvin);

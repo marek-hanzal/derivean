@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hydrology/constant/Water.hpp"
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -9,7 +10,8 @@ class Workers;
 
 // Radiative equilibrium sea surface temperature (K) before and after liquid limits.
 double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin);
-double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin);
+double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin,
+                           double salinity = MatureSalinity);
 Vec3 prevailingSphereWind(Vec3 direction, double angularSpeed);
 double oceanIceCover(double salinity, double surfaceKelvin);
 

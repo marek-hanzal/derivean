@@ -1,4 +1,4 @@
-// Planet construction and geological clock (404 lines). Startup and live
+// Planet construction and geological clock (398 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -133,34 +133,28 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
             }
         }
         if (hasDryOrFresh) {
-            // Sub-step surface landscape evolution (~1.2 Myr per pass) so fluvial valley incision,
-            // submarine canyon headward retreat, wave-cut coasts, and flexural isostatic rebound
-            // feed back into one another within each mechanical step (~3.5 Myr).
-            constexpr double MaxSurfaceSubstepYears = 1.25 * Myr;
-            const int surfacePasses = dtYears > MaxSurfaceSubstepYears
-                ? std::clamp(int(std::ceil(dtYears / MaxSurfaceSubstepYears)), 1, 4)
-                : 1;
-            const double surfaceDt = dtYears / double(surfacePasses);
-            for (int pass = 0; pass < surfacePasses; ++pass) {
-                const double priorEroded = planet.ledger.eroded;
-                const double priorFresh = planet.freshwaterVolume;
-                const double priorSurf = planet.surfaceWater;
-                {
-                    ScopedSphereTimer timer(prof ? &prof->riversUs : nullptr);
-                    erodeSphereSurface(planet, surfaceDt, planet.landformExchange);
-                }
-                {
-                    ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
-                    erodeSphereCoasts(planet, surfaceDt, workers);
-                }
-                const bool eroded = planet.ledger.eroded != priorEroded;
-                if (eroded) {
-                    ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
-                    updateSphereElevation(planet, workers);
-                }
-                if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh || planet.surfaceWater != priorSurf)
-                    settleWater(false);
+            // Single analytical SPACE fluvial incision + coastal retreat pass per
+            // geological step (<= 3.5 Myr), avoiding 3x redundant serial Priority-Flood,
+            // flexural CG, and FSM basin solves while also eliminating sub-stepped
+            // shore-platform sqrt(t) erosion inflation.
+            const double priorEroded = planet.ledger.eroded;
+            const double priorFresh = planet.freshwaterVolume;
+            const double priorSurf = planet.surfaceWater;
+            {
+                ScopedSphereTimer timer(prof ? &prof->riversUs : nullptr);
+                erodeSphereSurface(planet, dtYears, planet.landformExchange);
             }
+            {
+                ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
+                erodeSphereCoasts(planet, dtYears, workers);
+            }
+            const bool eroded = planet.ledger.eroded != priorEroded;
+            if (eroded) {
+                ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+                updateSphereElevation(planet, workers);
+            }
+            if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh || planet.surfaceWater != priorSurf)
+                settleWater(false);
         } else {
             std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
             std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);

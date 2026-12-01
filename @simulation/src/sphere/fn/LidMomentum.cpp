@@ -1,5 +1,5 @@
 // The P1 membrane shares geometry, strain, and forcing between the
-// multigrid-preconditioned conjugate-gradient solve and direct force residual (901 lines).
+// multigrid-preconditioned conjugate-gradient solve and direct force residual (1003 lines).
 #include "sphere/fn/LidMomentum.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -100,6 +100,8 @@ struct LidSolveWorkspace {
     std::vector<LidStrain> squared;
     std::vector<FaceResponse> faces;
     std::vector<PlanarStrain> traction;
+    std::vector<PlanarStrain> triStrain;
+    std::vector<double> triPlastic;
     LidMomentumForcing forcing;
     LidMultigridWorkspace mg;
 };
@@ -117,6 +119,7 @@ struct LidMomentumGeometry {
     std::vector<TriangleGeometry> triangle;
     std::vector<std::array<CellSide, 6>> cellFaces;
     std::vector<EdgeTri> edgeTris;
+    std::vector<std::array<uint8_t, 2>> contactFlanks;
     LidMultigridHierarchy multigrid;
 };
 
@@ -204,6 +207,7 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
     geometry.triangle.resize(grid.triangles.size());
     geometry.cellFaces.resize(size_t(grid.cells));
     geometry.edgeTris.resize(grid.edges.size());
+    geometry.contactFlanks.resize(grid.edges.size());
     Workers* prepWorkers = grid.cells >= 4096 ? workers : nullptr;
     forLidBlocks(grid.cells, prepWorkers, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
@@ -231,6 +235,24 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
                 uint8_t(localVertex(fA, e.left)), uint8_t(localVertex(fA, e.right)),
                 uint8_t(localVertex(fB, e.left)), uint8_t(localVertex(fB, e.right))
             };
+            const std::array endpoints{e.left, e.right};
+            const double flankTol = 0.1 * length(grid.centre[e.right] - grid.centre[e.left]);
+            for (int side = 0; side < 2; ++side) {
+                const int cell = endpoints[side];
+                const Vec3 outward = e.normal * (side == 0 ? -1.0 : 1.0);
+                uint8_t mask = 0;
+                for (int bit = 0; bit < grid.degree[cell]; ++bit) {
+                    const auto& face = grid.triangles[geometry.cellFaces[cell][bit].face];
+                    // Select flanking faces strictly inside the endpoint's halfspace
+                    // (margin 0.1 * chord avoids curved-sphere straddling vertices).
+                    if (dot(outward, grid.centre[face.v[0]]) > flankTol
+                        && dot(outward, grid.centre[face.v[1]]) > flankTol
+                        && dot(outward, grid.centre[face.v[2]]) > flankTol) {
+                        mask |= uint8_t(1u << bit);
+                    }
+                }
+                geometry.contactFlanks[i][side] = mask;
+            }
         }
     });
     geometry.multigrid = buildLidMultigridHierarchy(grid, geometry.frame);
@@ -670,8 +692,13 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
                                                     std::span<const LidColumnStress> columnStress,
                                                     std::span<const Vec3> slabPull,
                                                     const LidMomentumGeometry& geometry,
-                                                    std::span<const double> basalDragScale, Workers* workers) {
+                                                    std::span<const double> basalDragScale, Workers* workers,
+                                                    std::span<const double> passiveDragScale) {
     const int cells = grid.cells;
+    if (!passiveDragScale.empty() && passiveDragScale.size() != size_t(cells))
+        throw std::invalid_argument("passive drag scale does not match the grid");
+    for (double p : passiveDragScale)
+        if (!(p >= 0.0) || !std::isfinite(p)) throw std::invalid_argument("invalid passive drag scale");
     const size_t triCount = grid.triangles.size();
     Workers* workPool = cells >= 4096 ? workers : nullptr;
     auto& ws = solveWorkspace();
@@ -716,8 +743,13 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
         double peak = 0.0;
         for (int i = first; i < last; ++i) {
             const double area = grid.area[size_t(i)];
-            const double drag = basalDragScale.empty() ? 1.0 : basalDragScale[size_t(i)];
-            const double dragArea = area * drag;
+            const double basalDrag = basalDragScale.empty() ? 1.0 : basalDragScale[size_t(i)];
+            const double passiveDrag = passiveDragScale.empty() ? 0.0 : passiveDragScale[size_t(i)];
+            const double basalDragArea = area * basalDrag;
+            // Passive slab resistance enters the LHS diagonal only (resisting motion
+            // relative to the stationary deep mantle; Buffett & Rowley 2006) without
+            // amplifying mantle basal traction on the RHS.
+            const double totalDragArea = area * (basalDrag + passiveDrag);
             const double inverseArea = 1.0 / area;
             Vec3 pressureForce{};
             uint8_t coupled = 0;
@@ -728,10 +760,10 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
                 pressureForce = pressureForce + f.triPressureForce[size_t(triIdx)];
                 coupled = 1;
             }
-            const auto [rhs, forcing] = drivingForce(geometry.frame[size_t(i)], dragArea, inverseArea,
+            const auto [rhs, forcing] = drivingForce(geometry.frame[size_t(i)], basalDragArea, inverseArea,
                 lidThickness[size_t(i)] > 0.0, target[size_t(i)],
                 columnStress.empty() ? nullptr : &pressureForce, slabPull.empty() ? nullptr : &slabPull[size_t(i)]);
-            f.dragArea[size_t(i)] = dragArea;
+            f.dragArea[size_t(i)] = totalDragArea;
             f.invArea[size_t(i)] = inverseArea;
             f.rhs[size_t(i)] = rhs;
             f.cellCoupled[size_t(i)] = coupled;
@@ -860,8 +892,14 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
 
 void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSquared,
                            std::span<const Vec3> velocity, std::span<double> compression,
-                           const LidMomentumGeometry& geometry, Workers* workers) {
+                           const LidMomentumGeometry& geometry, Workers* workers,
+                           std::span<const double> nodalPlasticFraction,
+                           std::span<double> localizedClosing) {
     if (compression.size() != grid.edges.size()) throw std::invalid_argument("lid contact fields do not match the grid");
+    const bool wantLocalized = !localizedClosing.empty();
+    if (wantLocalized && (localizedClosing.size() != grid.edges.size()
+                          || nodalPlasticFraction.size() != size_t(grid.cells)))
+        throw std::invalid_argument("lid localization fields do not match the grid");
     validateFields(grid, lengthSquared, velocity, velocity, {}, {}, &geometry);
     Workers* workPool = grid.cells >= 4096 ? workers : nullptr;
     auto& ws = solveWorkspace();
@@ -871,6 +909,10 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
     });
     auto& traction = ws.traction;
     traction.assign(grid.triangles.size(), PlanarStrain{});
+    if (wantLocalized) {
+        ws.triStrain.assign(grid.triangles.size(), PlanarStrain{});
+        ws.triPlastic.assign(grid.triangles.size(), -1.0); // <0 marks open/unsupported face
+    }
     forLidBlocks(int(traction.size()), workPool, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             const auto [a, b, c] = grid.triangles[i].v;
@@ -882,6 +924,11 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
             const auto strain = faceStrain(grid.triangles[i], geometry.triangle[i], ws.tangentVelocity);
             traction[i] = {coefficient * (2.0 * strain.xx + strain.yy),
                            coefficient * (strain.xx + 2.0 * strain.yy), coefficient * strain.xy};
+            if (wantLocalized) {
+                ws.triStrain[i] = strain;
+                ws.triPlastic[i] = std::clamp(
+                    (nodalPlasticFraction[a] + nodalPlasticFraction[b] + nodalPlasticFraction[c]) / 3.0, 0.0, 1.0);
+            }
         }
     });
     forLidBlocks(int(grid.edges.size()), workPool, [&](int, int first, int last) {
@@ -894,6 +941,61 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
                 normalLoad += (xx * x * x + 2.0 * xy * x * y + yy * y * y) / (x * x + y * y);
             }
             compression[i] = std::max(0.0, -0.5 * normalLoad);
+            if (!wantLocalized) continue;
+            localizedClosing[i] = 0.0;
+            // Subduction initiation requires plastic convergence localized onto a fault
+            // rather than spread across a diffuse bending zone (Gurnis et al. 2004;
+            // Li & Gurnis 2024, credits/planet.md). Compare bridge shortening against
+            // the strict halfspace flanking faces on both sides of the edge.
+            auto faceShortening = [&](int face) {
+                const auto [x, y] = geometry.triangle[face].plane.coordinates(edge.normal);
+                const auto [xx, yy, xy] = ws.triStrain[face];
+                const double norm = (xx * x * x + 2.0 * xy * x * y + yy * y * y) / (x * x + y * y);
+                const double total = std::max(0.0, -norm);
+                return std::array{total, ws.triPlastic[face] * total};
+            };
+            double bridgeArea = 0.0, bridgeTotal = 0.0, bridgePlastic = 0.0;
+            for (int face : {edge.triA, edge.triB}) {
+                const double area = 0.5 * geometry.triangle[face].twiceArea;
+                bridgeArea += area;
+                if (ws.triPlastic[face] < 0.0) continue;
+                const auto [total, plastic] = faceShortening(face);
+                bridgeTotal += area * total;
+                bridgePlastic += area * plastic;
+            }
+            if (!(bridgePlastic > 0.0)) continue;
+            double flankTotal = 0.0, flankPlastic = 0.0;
+            bool bothFlanksSupported = true;
+            const std::array endpoints{edge.left, edge.right};
+            for (int side = 0; side < 2; ++side) {
+                const int cell = endpoints[side];
+                const uint8_t mask = geometry.contactFlanks[i][side];
+                double sideTotal = 0.0, sidePlastic = 0.0;
+                bool supported = false;
+                for (int bit = 0; bit < grid.degree[cell]; ++bit) {
+                    if (!(mask & (1u << bit))) continue;
+                    const int face = geometry.cellFaces[cell][bit].face;
+                    if (ws.triPlastic[face] < 0.0) continue;
+                    supported = true;
+                    const auto [total, plastic] = faceShortening(face);
+                    sideTotal = std::max(sideTotal, total);
+                    sidePlastic = std::max(sidePlastic, plastic);
+                }
+                flankTotal += sideTotal;
+                flankPlastic += sidePlastic;
+                bothFlanksSupported &= supported;
+            }
+            if (!bothFlanksSupported) continue;
+            // Require >= 10% local convergence peak above the flank average (0.55 * sum):
+            // rejects uniform/smooth compressive halos, monotonic ramps, and weaker parallel
+            // back-trench rows while firing cleanly on continental margins and ocean-ocean faults.
+            const double excessTotal = bridgeTotal / bridgeArea - 0.55 * flankTotal;
+            const double excessPlastic = bridgePlastic / bridgeArea - 0.55 * flankPlastic;
+            if (excessTotal > 1e-12 && excessPlastic > 1e-12) {
+                const double chordM = PlanetRadius * length(grid.centre[edge.right] - grid.centre[edge.left]);
+                const double rate = chordM * std::min(excessTotal, excessPlastic);
+                if (std::isfinite(rate)) localizedClosing[i] = rate;
+            }
         }
     });
 }

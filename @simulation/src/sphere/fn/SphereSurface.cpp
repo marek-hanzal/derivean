@@ -1,5 +1,6 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (271 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (316 lines).
 #include "sphere/fn/SphereSurface.hpp"
+#include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -28,21 +29,21 @@ double removeRockStock(double& stock, double volume) {
     return before - stock;
 }
 
-// Constant-thickness elastic plate on a fluid foundation, D ∇⁴w + ρgw = load.
-// The area-weighted finite-volume Laplacian is symmetric on the closed sphere.
-// See Banks et al. (1977), Eqs. 6–9, and Watts (2001), credits/planet.md.
-void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, double elasticM, Workers* workers) {
-    if (elasticM <= 0.0) return;
+// Spatially varying elastic plate on a fluid foundation, ∇²(D(x) ∇²w) + ρgw = load.
+// The area-weighted finite-volume operator is symmetric positive-definite on the closed sphere.
+// See Banks et al. (1977), Eqs. 6–9; Burov & Diament (1995); Watts (2001), credits/planet.md.
+void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
+                    std::span<const double> elasticM, Workers* workers) {
+    const int n = grid.cells;
+    if (elasticM.size() != size_t(n)) return;
     constexpr double YoungModulus = 70.0e9; // Pa
     constexpr double Poisson = 0.25;
-    const double rigidity = YoungModulus * elasticM * elasticM * elasticM / (12.0 * (1.0 - Poisson * Poisson));
-    const double response = rigidity / (MantleDensity * 9.81);
-    const int n = grid.cells;
+    constexpr double RigidityCoeff = YoungModulus / (12.0 * (1.0 - Poisson * Poisson) * MantleDensity * 9.81);
     struct FlexWorkspace {
         int cachedLevel{-1};
         std::vector<std::array<double, 6>> weights;
         std::vector<double> invArea;
-        std::vector<double> rhs, scratch, applied, residual, direction, partial;
+        std::vector<double> response, invDiag, rhs, scratch, applied, residual, precond, direction, partial;
     };
     static thread_local FlexWorkspace tlsWs;
     FlexWorkspace& ws = tlsWs;
@@ -57,10 +58,37 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, doub
                 ws.weights[size_t(i)][k] = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].weight;
         }
     }
+    ws.response.resize(size_t(n));
+    bool anyFlex = false;
+    for (int i = 0; i < n; ++i) {
+        const double te = std::max(0.0, elasticM[size_t(i)]);
+        ws.response[size_t(i)] = RigidityCoeff * te * te * te;
+        anyFlex |= te > 0.0;
+    }
+    if (!anyFlex) return;
+    // Exact diagonal of A = I + L R L for symmetric Jacobi preconditioning so
+    // spatially varying Te (up to ~10^3 rigidity contrast) converges rapidly on L6+.
+    ws.invDiag.resize(size_t(n));
+    for (int i = 0; i < n; ++i) {
+        const uint8_t deg = grid.degree[size_t(i)];
+        const auto& nbrs = grid.neighbors[size_t(i)];
+        const auto& w = ws.weights[size_t(i)];
+        double sumW = 0.0, nbrDiag = 0.0;
+        for (int k = 0; k < deg; ++k) {
+            sumW += w[k];
+            const int j = nbrs[k];
+            const double edgeTerm = w[k] * ws.invArea[size_t(j)];
+            nbrDiag += ws.response[size_t(j)] * edgeTerm * w[k];
+        }
+        const double selfTerm = sumW * ws.invArea[size_t(i)];
+        const double diag = 1.0 + ws.response[size_t(i)] * selfTerm * selfTerm + nbrDiag * ws.invArea[size_t(i)];
+        ws.invDiag[size_t(i)] = 1.0 / std::max(1.0, diag);
+    }
     ws.rhs.assign(displacement.begin(), displacement.end());
     ws.scratch.resize(size_t(n));
     ws.applied.resize(size_t(n));
     ws.residual.resize(size_t(n));
+    ws.precond.resize(size_t(n));
     ws.direction.resize(size_t(n));
     const size_t blocks = size_t(lidBlockCount(n));
     ws.partial.resize(blocks);
@@ -80,7 +108,7 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, doub
                 const auto& w = ws.weights[size_t(i)];
                 const double ci = in[size_t(i)];
                 for (int k = 0; k < deg; ++k) sum += w[k] * (in[size_t(nbrs[k])] - ci);
-                ws.scratch[size_t(i)] = sum * ws.invArea[size_t(i)];
+                ws.scratch[size_t(i)] = ws.response[size_t(i)] * (sum * ws.invArea[size_t(i)]);
             }
         });
         forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
@@ -92,7 +120,7 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, doub
                 const auto& w = ws.weights[size_t(i)];
                 const double si = ws.scratch[size_t(i)];
                 for (int k = 0; k < deg; ++k) sum += w[k] * (ws.scratch[size_t(nbrs[k])] - si);
-                const double val = in[size_t(i)] + response * (sum * ws.invArea[size_t(i)]);
+                const double val = in[size_t(i)] + (sum * ws.invArea[size_t(i)]);
                 ws.applied[size_t(i)] = val;
                 if (computeDot) dotSum += grid.area[size_t(i)] * in[size_t(i)] * val;
             }
@@ -106,16 +134,17 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, doub
         double sum = 0.0;
         for (int i = first; i < last; ++i) {
             const double r = ws.rhs[size_t(i)] - ws.applied[size_t(i)];
-            ws.direction[size_t(i)] = ws.residual[size_t(i)] = r;
-            sum += grid.area[size_t(i)] * r * r;
+            const double z = r * ws.invDiag[size_t(i)];
+            ws.residual[size_t(i)] = r;
+            ws.precond[size_t(i)] = z;
+            ws.direction[size_t(i)] = z;
+            sum += grid.area[size_t(i)] * r * z;
         }
         ws.partial[size_t(block)] = sum;
     });
     double error = reduceSum();
-    // A spatially uniform load passes through unchanged. Its large constant
-    // term must not hide residual bending around a smaller local load.
     const double target = error * 1.0e-10;
-    for (int iteration = 0; iteration < 24 && error > target; ++iteration) {
+    for (int iteration = 0; iteration < 128 && error > target; ++iteration) {
         const double denom = applyAndDot(ws.direction, true);
         if (!(denom > 0.0)) break;
         const double step = error / denom;
@@ -124,8 +153,10 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, doub
             for (int i = first; i < last; ++i) {
                 displacement[size_t(i)] += step * ws.direction[size_t(i)];
                 const double r = ws.residual[size_t(i)] - step * ws.applied[size_t(i)];
+                const double z = r * ws.invDiag[size_t(i)];
                 ws.residual[size_t(i)] = r;
-                sum += grid.area[size_t(i)] * r * r;
+                ws.precond[size_t(i)] = z;
+                sum += grid.area[size_t(i)] * r * z;
             }
             ws.partial[size_t(block)] = sum;
         });
@@ -133,7 +164,7 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement, doub
         const double ratio = next / error;
         forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i)
-                ws.direction[size_t(i)] = ws.residual[size_t(i)] + ratio * ws.direction[size_t(i)];
+                ws.direction[size_t(i)] = ws.precond[size_t(i)] + ratio * ws.direction[size_t(i)];
         });
         error = next;
     }
@@ -196,10 +227,17 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     std::vector<double> height(n), displacement(n);
     const auto evalElev = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const double invA = 1.0 / grid.area[i];
             const auto load = sphereColumnLoadAt(planet, size_t(i));
             planet.crust[i] = float(load.crustM);
-            const double slabLoad = 420.0 * (slabVolumeAt(planet, i) * invA) / MantleDensity;
+            // Dynamic trench drawdown from subducted slab suction saturates at ~5.5 km
+            // below the abyssal plain as viscous mantle shear supports the deeper slab
+            // (Zhong & Gurnis 1994; Billen & Gurnis 2001). Normalizing slab volume over
+            // at least a 200 km flexural trench width keeps trench depth mesh-independent.
+            const double slabFootprint = std::max(grid.area[i], std::sqrt(grid.area[i]) * 200'000.0);
+            const double rawSlabLoad = 420.0 * (slabVolumeAt(planet, i) / slabFootprint) / MantleDensity;
+            constexpr double MaxTrenchDrawdownM = 5'500.0;
+            const double slabLoad = rawSlabLoad > 0.0
+                ? MaxTrenchDrawdownM * exact::tanh(rawSlabLoad / MaxTrenchDrawdownM) : 0.0;
             const double thermal = LithosphereExpansion * MantleAnomalyLayerM * double(planet.mantleTemp[i]);
             const double solid = 1.0 - planet.magmaShare[i];
             height[i] = solid * load.crustM;
@@ -213,7 +251,14 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     };
     if (workers && n >= 4096) workers->parallelFor(n, evalElev, 4096);
     else evalElev(0, n);
-    flexSphereLoad(grid, displacement, std::min(22'000.0, 0.26 * planet.state.lithosphereM), workers);
+    std::vector<double> elasticM(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        // Local effective elastic thickness tracks ~26% of local lithospheric thickness
+        // (Watts 2001; Burov & Diament 1995): thin at ridges/arcs, up to ~30 km on shields.
+        const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[size_t(i)]);
+        elasticM[size_t(i)] = std::min(30'000.0, 0.26 * std::max(0.0, localLid));
+    }
+    flexSphereLoad(grid, displacement, elasticM, workers);
     for (int i = 0; i < n; ++i) height[i] += displacement[i];
     for (int i = 0; i < n; ++i) planet.elevation[i] = float(ReferenceDatum + height[i]);
 

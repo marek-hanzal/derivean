@@ -1,5 +1,5 @@
 // Mantle heat exchange, anomaly transport and spectral velocity share one
-// step and one field on the mantle grid (320 lines).
+// step and one field on the mantle grid (343 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -125,7 +125,12 @@ void exchangeLidHeat(const SpectralBasis& basis, std::span<double> anomaly, Mant
     if (cooling.conductance.empty()) return;
     if (cooling.conductance.size() != anomaly.size()) throw std::invalid_argument("lid cooling must cover the mantle grid");
 
-    constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleAnomalyLayerM; // J/(m² K)
+    // Thermal blanketing couples lid conductance contrasts to the PREM upper
+    // mantle down to the 660 km discontinuity (Dziewonski & Anderson 1981;
+    // Lenardic et al. 2005; Zhong et al. 2007), while MantleAnomalyLayerM
+    // remains the shallow dynamic-topography support layer.
+    constexpr double MantleBlanketingDepthM = 660'000.0;
+    constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleBlanketingDepthM; // J/(m² K)
     const double scale = dtYears * JulianYear * cooling.contrastKelvin / heatCapacity;
     // Isolate the contrast caused by parallel lid paths at the committed
     // bulk thermal state. The bulk solver owns the shared conductive loss.
@@ -197,8 +202,7 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     for (int mOrd = 0; mOrd <= maxSeedL; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= maxSeedL; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
-            // Weight m=0 (purely zonal lat-ring) down to 0.65 so 3D convection stays isotropic (both N-S & E-W continents!).
-            const double amp = AmpByL[l] * (mOrd == 0 ? 0.65 : 1.0);
+            const double amp = AmpByL[l];
             tRe[size_t(k)] = ranged(hash(tSeed, l, mOrd, 1), -amp, amp);
             if (mOrd > 0) tIm[size_t(k)] = ranged(hash(tSeed, l, mOrd, 2), -amp, amp);
         }
@@ -227,14 +231,40 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
 
-    // Accumulate growth, decay and spectral mixing in mantle overturns.
-    // Keep the reduced anomaly coefficients at the reference overturn rate.
-    constexpr double referenceOverturnMyr = MantleShellDepthM / (ReferenceMantleSpeedMPerYear * Myr);
+    // Accumulate spherical-shell Rayleigh-Benard growth, diffusion, and cubic
+    // saturation in mantle overturns (Chandrasekhar 1961, Ch. VI; Schubert et al.
+    // 2001, §7.4; Turcotte & Schubert 2014, §6.19). A ~30x stiffer lower mantle
+    // widens whole-mantle convective aspect ratio by ~1.35x (Bunge et al. 1996;
+    // Zhong et al. 2000), shifting peak spectral power from l = 4-5 down to Earth's
+    // observed l = 2-3 spectrum while keeping l = 1 damped and allowing continental
+    // thermal blanketing to reorganize cells across Wilson cycles (Gurnis 1988).
     const double overturns = dtYears * m.rmsSpeed / MantleShellDepthM;
-    const double elapsedAtReferenceMyr = overturns * referenceOverturnMyr;
-    const double growth = (0.28 + 0.35 * std::min(3.0, m.radiogenicHeat)) * (elapsedAtReferenceMyr / 220.0);
-    const double damping = elapsedAtReferenceMyr / 210.0;
-    const double slabCoolingK = dtYears * (440.0 / (85.0 * Myr));
+    constexpr double CoreRadiusM = PlanetRadius - MantleShellDepthM;
+    constexpr double MidRadiusM = 0.5 * (PlanetRadius + CoreRadiusM);
+    constexpr double LayeredAspectFactor = 1.35; // Bunge et al. (1996), Nature 379:436
+    constexpr double KzRm = std::numbers::pi * MidRadiusM / (LayeredAspectFactor * MantleShellDepthM);
+    constexpr double Kz2Rm2 = KzRm * KzRm;
+    constexpr double HalfKz2 = 0.5 * Kz2Rm2;
+    constexpr double ThreeHalfKz2 = 1.5 * Kz2Rm2;
+    constexpr double PeakInvRac = HalfKz2 / (ThreeHalfKz2 * ThreeHalfKz2 * ThreeHalfKz2);
+    // Supercriticality Ra/Ra_c = 1.65 keeps l = 1 slightly damped, excites l = 2..4
+    // (peaking at l = 2-3), and damps l >= 5 through physical k^2 thermal diffusion.
+    constexpr double EffectiveSupercriticality = 1.65;
+    constexpr double DiffusiveRatePerOverturn = 0.25;
+    constexpr double CharacteristicAnomalyK = 180.0; // Herzberg et al. (2007) plume/slab excess
+    std::vector<double> gainByL(static_cast<size_t>(b.truncation) + 1, 1.0);
+    double peakGrowthRate = 0.0;
+    for (int l = 1; l <= b.truncation; ++l) {
+        const double x = double(l) * double(l + 1);
+        const double totalK2 = x + Kz2Rm2;
+        const double diff = totalK2 / ThreeHalfKz2;
+        const double invRac = (x / (totalK2 * totalK2 * totalK2)) / PeakInvRac;
+        const double rate = DiffusiveRatePerOverturn * (EffectiveSupercriticality * invRac * diff - diff);
+        peakGrowthRate = std::max(peakGrowthRate, rate);
+        gainByL[size_t(l)] = overturns > 0.0 ? exact::exp(rate * overturns) : 1.0;
+    }
+    const double satScale = 2.0 * peakGrowthRate * overturns / (CharacteristicAnomalyK * CharacteristicAnomalyK);
+    const double slabCoolingK = dtYears * (120.0 / (85.0 * Myr));
 
     std::vector<double> nextTemp(total);
     for (int j = 0; j < nLat; ++j) {
@@ -245,16 +275,16 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
             double theta = m.temp[idx];
             if (overturns > 0.0) {
                 double dLat = lat, dLon = 0.0;
-                // Advect thermal anomalies at half the surface return speed so
-                // pure-gradient poloidal flow does not artificially pinch cold
-                // downwellings into razor-thin filaments before lids localize.
+                // Gentle lateral stirring prevents pure-gradient poloidal flow from
+                // pinching anomalies into artificial filaments while preserving
+                // exact overturn-rate invariance.
                 departureOnSphereTrig(sinL, cosL, b.sinLon[size_t(i)], b.cosLon[size_t(i)],
-                                      0.5 * m.velEast[idx], 0.5 * m.velNorth[idx], dtYears, dLat, dLon);
+                                      0.25 * m.velEast[idx], 0.25 * m.velNorth[idx], dtYears, dLat, dLon);
                 theta = interpolateMantle(mantleInterpolation(b, dLat, dLon), m.temp);
-                theta += theta * (growth * (1.0 - theta * theta / (180.0 * 180.0)) - damping);
+                theta /= std::sqrt(1.0 + satScale * theta * theta);
             }
             const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
-            nextTemp[idx] = std::clamp(theta - slab * slabCoolingK, -MaxMantleAnomaly, MaxMantleAnomaly);
+            nextTemp[idx] = theta - slab * slabCoolingK;
         }
     }
     exchangeLidHeat(b, nextTemp, cooling, dtYears);
@@ -263,23 +293,16 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     updateDeepTimeState(m, timeYears + dtYears);
     if (overturns == 0.0 && nextTemp == m.temp) return;
 
-    // Spectral hyperdiffusion removes grid-scale noise while preserving long-wavelength l=2..8 convection cells.
     std::vector<double> tRe, tIm;
     toSpectral(b, nextTemp, tRe, tIm);
     tRe[0] = tIm[0] = 0.0;
-    const double diffScale = 1.2e-10 * elapsedAtReferenceMyr;
-    std::vector<double> dampByL(static_cast<size_t>(b.truncation) + 1, 1.0);
-    for (int l = 1; l <= b.truncation; ++l) {
-        const double l2 = double(l) * double(l + 1);
-        dampByL[size_t(l)] = exact::exp(-diffScale * l2 * l2 * 4.5e2);
-    }
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = mOrd; l <= b.truncation; ++l) {
             if (l == 0) continue;
             const int k = spectralMode(b.truncation, l, mOrd);
-            const double dampT = dampByL[size_t(l)];
-            tRe[size_t(k)] *= dampT;
-            tIm[size_t(k)] *= dampT;
+            const double gain = gainByL[size_t(l)];
+            tRe[size_t(k)] *= gain;
+            tIm[size_t(k)] *= gain;
         }
     }
     toGrid(b, tRe, tIm, m.temp);

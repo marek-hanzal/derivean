@@ -155,7 +155,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 if (oceanTemperature) {
                     const Vec3 u = grid.centre[i];
                     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-                    ws.cellRefSst[i] = equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin);
+                    ws.cellRefSst[i] = equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity);
                 }
                 if (!useStaticUpwind) {
                     const Vec3 u = grid.centre[i];
@@ -250,7 +250,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
 
             if (isWetMarine) {
                 planet.temperature[i] = oceanTemperature ? (*oceanTemperature)[i]
-                    : float(equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin));
+                    : float(equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity));
             } else {
                 const double maritimeShift = hasWater ? (oceanFetch - 0.45) * (9.5 * absSin - 2.5) : 0.0;
                 const double oceanAdvect = hasWater ? (upwindSstAnom * (0.25 + 0.75 * oceanFetch)) : 0.0;

@@ -1,4 +1,4 @@
-// Coupled mantle and surface energy solve (454 lines). Both sides of the
+// Coupled mantle and surface energy solve (480 lines). Both sides of the
 // thermal boundary share one conductive flux and one volatile partition.
 #include "sphere/fn/PlanetHeat.hpp"
 
@@ -96,18 +96,29 @@ double lookupMantle(double value, double MantleKnot::*axis, double MantleKnot::*
 
 double mantleSolidLogViscosity(double potentialKelvin) {
     const double invT = 1.0 / std::max(500.0, potentialKelvin);
-    // Whole-mantle effective convective viscosity (~5.0e20 Pa s at Tp = 1620 K,
-    // bridging ~4.5e19 Pa s asthenosphere and ~1e21-1e22 Pa s lower mantle;
-    // Turcotte & Schubert 2014; Korenaga 2013).
-    static const double referenceLogViscosity = exact::log(5.0e20);
+    // Whole-mantle effective convective viscosity (~1.5e21 Pa s at Tp = 1600 K,
+    // bridging ~1e21 Pa s upper mantle and ~1e22 Pa s lower mantle; Mitrovica &
+    // Forte 2004; Turcotte & Schubert 2014, §6.21; Korenaga 2013), yielding
+    // Ra ~ 1.3e7, boundary layer ~61 km, and ~38 TW present mantle heat flow.
+    static const double referenceLogViscosity = exact::log(1.5e21);
     return referenceLogViscosity + (240'000.0 / 8.314462618) * (invT - 1.0 / ReferenceMantleKelvin);
 }
 
 double shallowLiquidConvectionWeight(double potentialKelvin) {
-    const auto& upper = MantleBins.front();
-    const double melt = (potentialKelvin - upper.solidus) / (upper.liquidus - upper.solidus);
-    // Interpolate around the rheological transition of the shallow shell.
-    // Monteux et al. (2016), §2.1, credits/planet.md.
+    // Mass-weighted melt fraction of the shallow upper-mantle lithosphere/asthenosphere
+    // shell (0..242 km, bins 0..1; Dziewonski & Anderson 1981). Rheological lock-up
+    // occurs at phi_c = 0.35 (Tp ~ 1821 K; Monteux et al. 2016, §2.1), extending
+    // solid-state Archean convection through the ~1800 K early-Earth window
+    // (Herzberg et al. 2010; Korenaga 2013) without premature conductive lid strangling.
+    constexpr size_t ShallowMantleBins = 2;
+    double mass = 0.0, meltMass = 0.0;
+    for (size_t i = 0; i < ShallowMantleBins; ++i) {
+        const auto& bin = MantleBins[i];
+        const double f = std::clamp((potentialKelvin - bin.solidus) / (bin.liquidus - bin.solidus), 0.0, 1.0);
+        mass += bin.mass;
+        meltMass += bin.mass * f;
+    }
+    const double melt = meltMass / mass;
     return std::clamp((melt - 0.35) / 0.15, 0.0, 1.0);
 }
 
@@ -121,8 +132,8 @@ double mantleNusselt(double deltaK, double logViscosity) {
 
 double interiorFlux(double potentialKelvin, double surfaceKelvin, const LidConductance& lid) {
     const double boundary = mantleBoundaryDepth(potentialKelvin, surfaceKelvin);
-    // Series resistance within a column and parallel flux across the sphere.
-    // See the thermal resistance entry in credits/planet.md.
+    // Conductive lid and convective TBL use the thicker controlling layer within each column,
+    // combined in parallel across the sphere. See the thermal resistance entry in credits/planet.md.
     return SilicateConductivity * (potentialKelvin - surfaceKelvin) * lid.inverseMetres(boundary);
 }
 
@@ -191,7 +202,21 @@ double outgoingLongwave(const SurfacePartition& surface, double kelvin, double s
     // The reference grid describes the total surface reservoir in partial
     // pressure units using the actual gas mixture's molar mass.
     const double waterColumnPa = Gravity * (water.vaporKgM2 + water.liquidKgM2) * pressure.waterWeightToPartial;
-    return planetLongwave(kelvin, pressure.vaporPa, pressure.carbonPa, waterColumnPa, skinKelvin);
+    const double clearSky = planetLongwave(kelvin, pressure.vaporPa, pressure.carbonPa, waterColumnPa, skinKelvin);
+    // Pair all-sky Bond albedo (0.30) with temperate cloud longwave greenhouse trapping
+    // (~16.6 W/m² net clear-sky-to-all-sky offset at 288 K / 400 ppm; Stephens et al.
+    // 2012; Loeb et al. 2018, credits/planet.md), tapering smoothly to zero in dry/frozen
+    // (<245 K) and hot steam (>440 K) regimes while keeping OLR strictly monotonic in T.
+    constexpr double CloudLongwaveW = 16.6;
+    const auto smooth = [](double x) {
+        const double t = std::clamp(x, 0.0, 1.0);
+        return t * t * (3.0 - 2.0 * t);
+    };
+    const double wetWeight = smooth((waterColumnPa - 1.0e3) / 9.0e3);
+    const double warmUp = smooth((kelvin - 245.0) / 20.0);
+    const double steamOut = 1.0 - smooth((kelvin - 360.0) / 80.0);
+    const double cloudOffset = CloudLongwaveW * wetWeight * warmUp * steamOut;
+    return std::max(1.0, clearSky - cloudOffset);
 }
 
 double absorbedShortwave(double age, double albedo) {
@@ -200,11 +225,12 @@ double absorbedShortwave(double age, double albedo) {
 }
 
 double radiogenicFlux(double age) {
-    // Bulk Silicate Earth 4-isotope radiogenic production (~20 TW = 0.039 W/m² at 4.6 Gyr;
-    // Turcotte & Schubert 2014; Korenaga 2013) plus slowly decaying core-mantle boundary
-    // cooling (~14.3 TW = 0.028 W/m² at 4.6 Gyr; Davies & Davies 2010; Jaupart et al. 2015; Nimmo 2015).
+    // Bulk Silicate Earth 4-isotope radiogenic production (~20 TW = 0.039 W/m² at
+    // 4.6 Gyr, since the bulk thermal column owns total surface conductive loss
+    // without a separate crustal heat layer; Turcotte & Schubert 2014, Table 4.2;
+    // Jaupart et al. 2015) plus ~10 TW (0.020 W/m²) CMB cooling (Nimmo 2015, §8.02.4).
     const double rad = 0.039 * radiogenicHeatAt(age);
-    const double cmb = 0.028 * exact::exp((4.6e9 - std::max(0.0, age)) / 12.0e9);
+    const double cmb = 0.020 * exact::exp((4.6e9 - std::max(0.0, age)) / 12.0e9);
     return rad + cmb;
 }
 

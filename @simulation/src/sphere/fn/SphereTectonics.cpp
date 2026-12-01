@@ -7,6 +7,7 @@
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace derivean::sim {
@@ -23,7 +24,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
     conductance.resize(samples.size());
     slabCooling.assign(samples.size(), 0.0);
     const auto localConductance = [&](size_t cell) {
-        return SilicateConductivity / (boundaryM + lithosphereDepthAt(planet, cell));
+        return SilicateConductivity / std::max(boundaryM, lithosphereDepthAt(planet, cell));
     };
     for (size_t i = 0; i < samples.size(); ++i) {
         const TriangleSample& sample = samples[i];
@@ -59,18 +60,44 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         }
         return;
     }
-    // A sinking plate takes its rock out of the surface flow at the contact.
-    // Deduct accepted subduction from edge flux so oceanic crust dives into the
-    // mantle rather than simultaneously piling onto the overriding plate.
-    auto flux = flow.flux;
-    {
-        ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
-        planet.tectonics.arcSupply = subductSphereCrust(planet, dtYears, workers, flow.compression, flow.openedCells, flux);
+    // Couple subduction withdrawal and finite-volume crust transport in substeps
+    // whenever trench/plate outflow exceeds 0.7 cell areas so trench donor cells
+    // are replenished continuously instead of gutted into 1-cell depletion pits.
+    const IcoGrid& grid = *planet.grid;
+    double maxOutflowFrac = 0.0;
+    for (int i = 0; i < grid.cells; ++i) {
+        double out = 0.0;
+        const uint8_t deg = grid.degree[size_t(i)];
+        for (uint8_t k = 0; k < deg; ++k) {
+            const int e = grid.cellEdges[size_t(i)][k];
+            const double outward = grid.edges[size_t(e)].left == i ? flow.flux[size_t(e)] : -flow.flux[size_t(e)];
+            if (outward > 0.0) out += outward;
+        }
+        maxOutflowFrac = std::max(maxOutflowFrac, out * dtYears / grid.area[size_t(i)]);
     }
-    {
-        ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
-        moveSphereCrust(planet, flux, dtYears, workers);
+    const int substeps = std::isfinite(maxOutflowFrac)
+        ? std::clamp(int(std::ceil(maxOutflowFrac / 0.7)), 1, 6) : 6;
+    const double subDt = dtYears / double(substeps);
+    std::vector<ArcSupply> totalArc(size_t(grid.cells));
+    std::vector<double> flux(flow.flux.size());
+    for (int s = 0; s < substeps; ++s) {
+        std::copy(flow.flux.begin(), flow.flux.end(), flux.begin());
+        std::vector<ArcSupply> stepArc;
+        {
+            ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
+            stepArc = subductSphereCrust(planet, subDt, workers, flow.compression, flow.openedCells, flux,
+                                         flow.localizedClosing);
+        }
+        for (size_t i = 0; i < totalArc.size(); ++i) {
+            totalArc[i].basalt += stepArc[i].basalt;
+            totalArc[i].water += stepArc[i].water;
+        }
+        {
+            ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
+            moveSphereCrust(planet, flux, subDt, workers);
+        }
     }
+    planet.tectonics.arcSupply = std::move(totalArc);
     {
         ScopedSphereTimer timer(prof ? &prof->crustExchangeUs : nullptr);
         exchangeSphereCrust(planet, dtYears, workers);

@@ -6,9 +6,9 @@ namespace derivean::sim {
 namespace {
 
 // Archean TTG continental crust forms by partial melting of hydrated basalt
-// thickened into plateaus/orogens at >= 0.80 GPa (~27 km low-P TTG onset;
+// thickened into plateaus/orogens at >= 0.72 GPa (~25 km low-P TTG onset;
 // Rapp & Watson 1995; Moyen 2011; Moyen & Martin 2012; Palin et al. 2016; Jain et al. 2019).
-constexpr double MinimumPressure = 0.80; // GPa
+constexpr double MinimumPressure = 0.72; // GPa
 constexpr double MaximumPressure = 5.0; // GPa, Jain et al. (2019), Appendix C
 constexpr double SaturationWater = 0.017; // kg/kg in the amphibolite of Pourteau et al. (2020)
 constexpr double DrySolidusOffset = 220.0; // K, dry to saturated solidus contrast in their Fig. 5a

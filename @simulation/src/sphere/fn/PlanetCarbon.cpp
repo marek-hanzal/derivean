@@ -23,8 +23,14 @@ constexpr double Area = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
 constexpr double PaPerBar = 1e5;
 constexpr double CarbonMolPerBar = PaPerBar * Area / (Gravity * CarbonDioxideMolarKg);
 constexpr double CarbonToColumnMass = CarbonDioxideMolarKg / Area;
-// Representative depleted mantle inventory (Saal et al. 2002, credits/planet.md).
-constexpr double MantleCarbonDioxideMassFraction = 72e-6;
+// Primitive Bulk Silicate Earth carbon budget (~200 ppm CO₂ equivalent; Marty 2012;
+// Dasgupta & Hirschmann 2010; Hirschmann 2018, credits/planet.md). During magma-ocean
+// solidification, only the oxidized upper mantle above the ~410 km (~14 GPa) olivine–
+// wadsleyite / Fe⁰ diamond-saturation redox boundary (spherical-shell mass fraction
+// 16.6% of the silicate mantle; Hirschmann 2012; Hier-Majumder & Hirschmann 2017)
+// equilibrates with 1-bar surface solubility, leaving ~167 ppm in the solid mantle.
+constexpr double MantleCarbonDioxideMassFraction = 200e-6;
+constexpr double MagmaDegassingMantleShare = 0.166;
 
 void addAtmosphericCarbon(SpherePlanet& planet, double moles) {
     planet.state.co2Bar += moles / CarbonMolPerBar;
@@ -75,7 +81,7 @@ void seedPlanetCarbon(SpherePlanet& planet) {
     const double melt = mantleMeltMassKgM2(potential);
     const double mantleMass = Area * (melt + mantleSolidMassKgM2(potential));
     carbon.mantleMol = mantleMass * MantleCarbonDioxideMassFraction / CarbonDioxideMolarKg;
-    carbon.equilibratingMol = melt * MantleCarbonDioxideMassFraction / CarbonToColumnMass;
+    carbon.equilibratingMol = MagmaDegassingMantleShare * melt * MantleCarbonDioxideMassFraction / CarbonToColumnMass;
     carbon.inventoryMol = atmosphericCarbonMol(planet) + carbon.mantleMol;
     carbon.silicateCalciumMol = MaficCaMolM3 * planet.ledger.initialBasalt
         + FelsicCaMolM3 * planet.ledger.initialFelsic;
@@ -193,24 +199,39 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
     };
     auto solution = equilibrate(carbon.dissolvedCalciumMol);
     if (dtYears > 0.0 && ocean.solutionKg > 0.0 && carbon.silicateCalciumMol > 0.0 && mobile > 0.0) {
-        const auto pressures = gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam);
-        const double cations = weatherableCationsMol(planet, pressures.carbonPa, solution.pH, dtYears, workers);
-        // Carbonic weathering converts two CO₂ into bicarbonate per Ca
-        // (Kojima et al. 1997, Table 2, credits/planet.md). Already neutralized
-        // bicarbonate and carbonate are products rather than fresh acid supply.
-        const double acidCapacity = 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol);
-        const double weathered = std::min({cations, carbon.silicateCalciumMol, acidCapacity});
-        carbon.silicateCalciumMol -= weathered;
-        carbon.dissolvedCalciumMol += weathered;
-        if (weathered > 0.0) solution = equilibrate(carbon.dissolvedCalciumMol);
-    }
-
-    const double extent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol);
-    if (extent != 0.0) {
-        mobile -= extent;
-        carbon.dissolvedCalciumMol -= extent;
-        carbon.carbonateMol += extent;
-        solution = equilibrate(carbon.dissolvedCalciumMol);
+        // Substep long geological intervals (<= 0.5 Myr) so carbonate equilibrium
+        // tracks rapid Hadean/Archean weathering smoothly without 0.5^N overshoot.
+        constexpr double MaxCarbonSubstepYears = 0.5e6;
+        const int substeps = std::clamp(int(std::ceil(dtYears / MaxCarbonSubstepYears)), 1, 16);
+        const double subDt = dtYears / double(substeps);
+        for (int step = 0; step < substeps; ++step) {
+            if (carbon.silicateCalciumMol <= 0.0 || mobile <= 0.0) break;
+            const auto pressures = gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam);
+            const double cations = weatherableCationsMol(planet, pressures.carbonPa, solution.pH, subDt, workers);
+            // Carbonic weathering converts two CO₂ into bicarbonate per Ca
+            // (Kojima et al. 1997, Table 2, credits/planet.md). Already neutralized
+            // bicarbonate and carbonate are products rather than fresh acid supply.
+            const double acidCapacity = 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol);
+            const double weathered = std::min({cations, carbon.silicateCalciumMol, acidCapacity});
+            carbon.silicateCalciumMol -= weathered;
+            carbon.dissolvedCalciumMol += weathered;
+            if (weathered > 0.0) solution = equilibrate(carbon.dissolvedCalciumMol);
+            const double extent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol);
+            if (extent != 0.0) {
+                mobile -= extent;
+                carbon.dissolvedCalciumMol -= extent;
+                carbon.carbonateMol += extent;
+                solution = equilibrate(carbon.dissolvedCalciumMol);
+            }
+        }
+    } else {
+        const double extent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol);
+        if (extent != 0.0) {
+            mobile -= extent;
+            carbon.dissolvedCalciumMol -= extent;
+            carbon.carbonateMol += extent;
+            solution = equilibrate(carbon.dissolvedCalciumMol);
+        }
     }
     planet.state.co2Bar = solution.atmosphereMol / CarbonMolPerBar;
     carbon.dissolvedMol = solution.dissolvedMol;

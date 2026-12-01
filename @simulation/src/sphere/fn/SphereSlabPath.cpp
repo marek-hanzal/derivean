@@ -117,11 +117,13 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM) {
     const double near = nearM * PressurePerPathMetre, far = farM * PressurePerPathMetre;
     if (base + far <= onset) return 0.0;
 
-    // Ahrens & Schubert (1975), credits/planet.md. Water allows lower-
-    // temperature reactions on a geological interval. The local bound
-    // stock limits the part treated as hydrated. A warm dry parcel can react.
+    // Ahrens & Schubert (1975); Austrheim (1987); Hacker et al. (2003), credits/planet.md.
+    // Prograde metamorphic fluid (~0.3 wt% bulk H2O) permeates grain boundaries and
+    // catalyzes full gabbro-to-eclogite conversion at 500-600 C; truly dry crust
+    // requires higher temperatures (> 873 K).
+    constexpr double CatalyticEclogiteWaterFraction = 0.003;
     const double wetMass = LiquidEquivalentDensity * (rock.shallowWater + rock.buriedWater);
-    const double wetShare = std::min(1.0, wetMass / (BasaltDensity * rock.basalt * HydratedBasaltWaterFraction));
+    const double wetShare = std::min(1.0, wetMass / (BasaltDensity * rock.basalt * CatalyticEclogiteWaterFraction));
     const double wet = std::clamp((kelvin - 423.15) / 150.0, 0.0, 1.0);
     const double dry = std::clamp((kelvin - 873.15) / 200.0, 0.0, 1.0);
     const double qualified = std::lerp(dry, wet, wetShare);

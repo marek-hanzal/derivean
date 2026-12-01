@@ -1,5 +1,5 @@
 // Viscoplastic sheet rheology, Picard viscosity update and face-flux projection
-// share one mechanical step (346 lines).
+// share one mechanical step (390 lines).
 #include "sphere/fn/SphereRheology.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -44,6 +44,7 @@ struct RheologyWorkspace {
     std::vector<LidColumnStress> columnStress;
     std::vector<Vec3> slabPull;
     std::vector<double> basalDragScale;
+    std::vector<double> passiveDragScale;
     std::vector<double> cachedLid;
     std::vector<LidStrengthProfile> strengthProfiles;
     std::vector<uint32_t> pathStart;
@@ -88,10 +89,11 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
     if (hasUnderthrust) flow.openedCells.resize(nSize);
     const double wetness = planet.ledger.waterInventory > 0.0
         ? std::clamp(planet.surfaceWater / (0.40 * planet.ledger.waterInventory), 0.0, 1.0) : 0.0;
-    // Effective wet plate-boundary friction (~0.015, pore-fluid weakened megathrusts
-    // and hydrated oceanic faults; Gao & Wang 2014; Tackley 2000; Coltice et al. 2019)
-    // vs dry stagnant-lid friction (~0.10; Moresi & Solomatov 1998).
-    const double friction = std::lerp(0.10, 0.015, wetness);
+    // Effective lithospheric Byerlee friction: dry stagnant-lid ~0.12 vs wet
+    // mobile-lid oceanic ~0.022 (Tackley 2000, Fig. 3; Coltice et al. 2019;
+    // Moresi & Solomatov 1998). Fault damage in LidStrength lowers mature plate
+    // boundaries by 85% to ~0.0033 (Gao & Wang 2014; Bercovici & Ricard 2014).
+    const double friction = std::lerp(0.12, 0.022, wetness);
     const double seconds = dtYears * JulianYear;
     double lidEnergy = 0.0;
     if (lidHeat.meanEnergy != 0.0 && lidHeat.boundaryM > 0.0) {
@@ -100,7 +102,7 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
         // own local melt and crystallization budgets.
         double conductance = 0.0, area = 0.0;
         for (int i = 0; i < n; ++i) {
-            conductance += grid.area[i] / (lidHeat.boundaryM + lithosphereDepthAt(planet, size_t(i)));
+            conductance += grid.area[i] / std::max(lidHeat.boundaryM, lithosphereDepthAt(planet, size_t(i)));
             area += grid.area[i];
         }
         lidEnergy = lidHeat.meanEnergy * area / conductance;
@@ -113,7 +115,7 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
             const double melt = primordialMeltFraction(localSurface);
             const double priorThickness = lithosphereDepthAt(planet, size_t(i));
             const double energy = lidEnergy != 0.0
-                ? lidEnergy / (lidHeat.boundaryM + priorThickness) : 0.0;
+                ? lidEnergy / std::max(lidHeat.boundaryM, priorThickness) : 0.0;
             stepSphereLid(planet, size_t(i), localSurface, energy, seconds);
             planet.mantleTemp[i] = float(mantle.temp);
             planet.magmaShare[i] = float(melt);
@@ -151,26 +153,59 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
         // arcs (<16 km) stay deformable so collision thickens them into 35-65 km continents.
         return std::clamp((planet.felsic[i] / grid.area[i] - 16'000.0) / 16'000.0, 0.0, 1.0);
     };
-    // Low-viscosity oceanic asthenosphere (dragScale = 0.45) vs deep cratonic keels projecting
-    // into stiffer, slower sub-asthenospheric mantle (Conrad & Lithgow-Bertelloni 2006):
-    // moderate passive drag (0.90) with attenuated shallow asthenospheric forcing (0.55) prevents
-    // pinning mature continents onto narrow local downwelling lines while keeping plates mobile.
+    // Temperature-dependent asthenospheric drag (Turcotte & Schubert 2014; Korenaga 2013)
+    // combined with deeper cratonic keel drag (Conrad & Lithgow-Bertelloni 2006).
     ws.basalDragScale.resize(nSize);
+    ws.passiveDragScale.assign(nSize, 0.0);
     ws.cachedLid.resize(nSize);
     ws.strengthProfiles.resize(nSize);
     auto& basalDragScale = ws.basalDragScale;
+    auto& passiveDragScale = ws.passiveDragScale;
     auto& cachedLid = ws.cachedLid;
     auto& strengthProfiles = ws.strengthProfiles;
+    // Decouple only actively pulling trenches (> 1e10 kg/m, ~0.05% of an active slab;
+    // Turcotte & Schubert 2014 §6.22) so expired exponential tails never weaken plate interiors.
+    constexpr double ActivePullKgPerM = 1.0e10;
+    std::vector<uint8_t> activeTrenchDonor(nSize, 0);
+    if (hasUnderthrust) {
+        for (const auto& p : planet.tectonics.underthrust)
+            if (p.path.signedAttachedKg > ActivePullKgPerM * grid.edges[size_t(p.edge)].length)
+                activeTrenchDonor[size_t(p.donor)] = 1;
+    }
+    if (hasDeepPull) {
+        for (int i = 0; i < n; ++i) {
+            const uint8_t deg = grid.degree[size_t(i)];
+            for (uint8_t k = 0; k < deg; ++k) {
+                const double edgeLen = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
+                if (planet.tectonics.slabPullMass[size_t(i)][k] > ActivePullKgPerM * edgeLen) {
+                    activeTrenchDonor[size_t(i)] = 1;
+                    break;
+                }
+            }
+        }
+    }
     cells([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double craton = cellCraton(i);
-            basalDragScale[i] = std::lerp(0.45, 0.90, craton);
+            const double ambientK = planet.state.mantlePotentialKelvin + double(planet.mantleTemp[i]);
+            // Convective shear boundary-layer scaling: drag D = eta / delta ~ eta^(2/3)
+            // because shear-layer thickness scales as Ra^(-1/3) ~ eta^(1/3) (Turcotte &
+            // Schubert 2014, §6.21). Low-viscosity oceanic asthenosphere (~5.5e19 Pa s / 200 km
+            // = 0.55 * BasalDrag; Paulson & Richards 2009) vs ~2.5x stiffer deep cratonic keels
+            // (~1.35e20 Pa s; Conrad & Lithgow-Bertelloni 2006).
+            const double viscRatio = mantleSolidViscosityRatio(ambientK);
+            const double dragTempScale = exact::cbrt(viscRatio * viscRatio);
+            basalDragScale[i] = dragTempScale * std::lerp(0.55, 1.35, craton);
             if (craton > 0.0) basalTarget[i] = basalTarget[i] * std::lerp(1.0, 0.55, craton);
             const double thickness = lithosphereDepthAt(planet, size_t(i));
             cachedLid[i] = thickness;
-            if (thickness > 0.0)
+            if (thickness > 0.0) {
+                const double cellDamage = activeTrenchDonor[size_t(i)]
+                    ? std::max(0.85, double(planet.tectonics.damage[i]))
+                    : double(planet.tectonics.damage[i]);
                 strengthProfiles[i] = prepareLidStrengthProfile(surfaceKelvin[i], thickness, friction,
-                                                                craton, double(planet.tectonics.damage[i]));
+                                                                craton, cellDamage);
+            }
         }
     });
     if (!slabPull.empty()) {
@@ -183,8 +218,11 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
         for (const auto& p : paths) ++pathStart[size_t(p.donor) + 1];
         for (int i = 0; i < n; ++i) pathStart[size_t(i + 1)] += pathStart[size_t(i)];
         cells([&](int begin, int end) {
-            constexpr double TerminalSlabSpeedMPerYear = 0.16;
-            constexpr double MaxNetSlabPullNPerM = 8.0e12;
+            // Maximum oceanic subduction velocity (~12 cm/yr, Zahirovic et al. 2015) and
+            // net slab pull cap (~3.5e12 N/m after bending/mantle resistance; Conrad &
+            // Lithgow-Bertelloni 2002; Schellart 2004; Turcotte & Schubert 2014, §6.22).
+            constexpr double TerminalSlabSpeedMPerYear = 0.12;
+            constexpr double MaxNetSlabPullNPerM = 3.5e12;
             constexpr double forcePerMass = 0.14 * Gravity;
             for (int i = begin; i < end; ++i) {
                 const uint32_t pBegin = pathStart[size_t(i)], pEnd = pathStart[size_t(i + 1)];
@@ -223,7 +261,8 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
                     const double localPullCap = MaxNetSlabPullNPerM * std::sqrt(grid.area[i]);
                     if (mag > localPullCap) pull = pull * (localPullCap / mag);
                     const double cappedMag = std::min(mag, localPullCap);
-                    basalDragScale[i] += (cappedMag * JulianYear)
+                    // Apply deep-mantle slab resistance passively on LHS only (never multiplying basalTarget).
+                    passiveDragScale[i] += (cappedMag * JulianYear)
                         / (grid.area[i] * BasalDrag * TerminalSlabSpeedMPerYear);
                 }
                 slabPull[i] = pull;
@@ -243,7 +282,8 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
     auto& geometry = planet.tectonics.lidGeometry;
     if (!geometry) geometry = prepareLidMomentumGeometry(grid, workers);
     const auto& forcing = prepareLidMomentumForcing(grid, cachedLid, basalTarget, columnStress,
-                                                    slabPull, *geometry, basalDragScale, workers);
+                                                    slabPull, *geometry, basalDragScale, workers,
+                                                    passiveDragScale);
     ws.lengthSquared.resize(nSize);
     ws.updated.resize(nSize);
     auto& lengthSquared = ws.lengthSquared;
@@ -303,6 +343,7 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
         solveLidMomentumPrepared(grid, lengthSquared, planet.velocity, workers, rates, *geometry, forcing);
     }
 
+    std::vector<double> plasticFrac(nSize, 0.0);
     cells([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double thickness = cachedLid[i];
@@ -312,6 +353,7 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
             planet.shearRate[i] = float(shear);
             planet.viscosity[i] = float(lengthSquared[i] * BasalDrag / (thickness * LithosphereViscosity));
             const double plasticStrain = lidPlasticStrainForStrain(strengthProfiles[i], strain / JulianYear);
+            plasticFrac[i] = strain > 0.0 ? std::clamp(plasticStrain * JulianYear / strain, 0.0, 1.0) : 0.0;
             const double damageRate = plasticStrain * JulianYear * (1.0 - planet.magmaShare[i]) / 0.12;
             const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin[i]);
             const double rate = damageRate + recoveryRate;
@@ -338,7 +380,9 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
     else projectFlux(0, edges);
     if (dtYears > 0.0) {
         flow.compression.resize(grid.edges.size());
-        lidContactCompression(grid, lengthSquared, planet.velocity, flow.compression, *geometry, workers);
+        flow.localizedClosing.resize(grid.edges.size());
+        lidContactCompression(grid, lengthSquared, planet.velocity, flow.compression, *geometry, workers,
+                              plasticFrac, flow.localizedClosing);
     }
     return flow;
 }

@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (304 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (326 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -155,6 +155,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     if (!out.empty()) std::filesystem::create_directories(out);
     const unsigned threads = unsigned(arguments.number("threads", 0));
     const bool enableProfile = arguments.number("profile", 0) != 0;
+    const bool enableTrace = arguments.number("trace", 0) != 0;
     SphereProfile profile{};
     if (enableProfile) setActiveSphereProfile(&profile);
     Workers workers(threads);
@@ -176,10 +177,31 @@ int sphereAuditCommand(const Arguments& arguments) {
     SpherePlanet planet = evolveSpherePlanet(seed, 0.0, level, &workers);
     printRow(planet, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 
+    int traceStep = 0;
+    double lastTraceYears = 0.0;
+    EvolutionProgressCallback traceCb;
+    if (enableTrace) {
+        traceCb = [&](const EvolutionProgress& ev) {
+            ++traceStep;
+            const double dt = ev.currentYears - lastTraceYears;
+            lastTraceYears = ev.currentYears;
+            if (traceStep <= 60 || traceStep % 200 == 0) {
+                const auto* p = ev.planet;
+                std::fprintf(stderr, "  [trace #%d] t=%.4f Myr dt=%.1f yr Tp=%.1f Ts=%.1f qInt=%.3g qHP=%.3g lid=%.2f km closed=%d liq=%.3g uMnt=%.3g uLid=%.3g\n",
+                    traceStep, ev.currentYears / 1e6, dt,
+                    p ? p->state.mantlePotentialKelvin : 0.0, ev.surfaceKelvin,
+                    p ? p->state.mantleHeatFlux : 0.0, p ? p->state.heatPipeFlux : 0.0,
+                    p ? p->state.lithosphereM / 1e3 : 0.0, int(ev.magmaOceanClosed),
+                    p ? p->surfaceWater : 0.0, p ? p->mantle.peakSpeed : 0.0, p ? p->peakLidSpeedMPerYear : 0.0);
+                std::fflush(stderr);
+            }
+        };
+    }
+
     for (size_t k = 1; k < ages.size(); ++k) {
         if (ages[k] > maxAge + 1.0) break;
         const auto s0 = std::chrono::steady_clock::now();
-        planet = seekSpherePlanet(planet, ages[k], &workers);
+        planet = seekSpherePlanet(planet, ages[k], &workers, traceCb);
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
         printRow(planet, sec);
         if (!out.empty() && (ages[k] == 50e6 || ages[k] == 200e6 || ages[k] == 1000e6 || ages[k] == 2500e6 ||

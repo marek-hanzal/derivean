@@ -7,6 +7,7 @@
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
 #include <algorithm>
@@ -26,7 +27,7 @@ constexpr double ReferenceRunoff = 37'288.0e9 / ReferenceLandArea; // m/yr, Dai 
 
 // Krissansen-Totton et al. (2018), Tables S1–S2, credits/planet.md.
 constexpr double ReferenceCarbonPa = 28.0;
-constexpr double ReferenceSurfaceK = 285.0;
+constexpr double ReferenceSurfaceK = 288.0;
 constexpr double ContinentalTemperatureScale = 25.0;
 constexpr double ContinentalCarbonExponent = 0.30;
 constexpr double AbioticLandShare = 0.30;
@@ -38,6 +39,12 @@ constexpr double PoreWarmingK = 9.0;
 constexpr double ReferencePoreK = ReferenceDeepK + PoreWarmingK;
 constexpr double MixedDepth = 60.0; // m, the mixed-layer scale in SphereOcean.cpp
 constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissolution
+// Stoichiometric supply limit of off-axis hydrothermal basalt carbonation scales
+// with fresh oceanic crust production: ~3 km²/yr modern seafloor × ~600 m permeable
+// upper basalt × 2990 kg/m³ × ~2.5–3 wt% alterable Ca/CO₂ ≈ 8 Tmol/yr modern
+// (Alt & Teagle 1999; Coogan & Gillis 2013; Foley 2015; Krissansen-Totton et al. 2018).
+constexpr double MarineSupplyMaxMolYr = 8.0e12;
+constexpr double ReferenceHeatPipeFluxW = 0.014;
 constexpr double LandDissolution = 8.0e12 - MarineDissolution; // modern steady balance with outgassing
 
 double releasedMolM2(double supply, double kineticRate, double years) {
@@ -73,19 +80,27 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
     const bool hasMagmaShare = planet.magmaShare.size() == n;
     const bool hasBasaltSediment = planet.basaltSediment.size() == n;
 
-    const double landRate = std::isfinite(carbonPa) ? AbioticLandShare * LandDissolution / ReferenceLandArea
+    // Biological weathering enhancement scales continental silicate dissolution
+    // from abiotic bare rock (~0.30) to vegetated modern continents (~1.0; Berner 1997).
+    const double landShare = std::lerp(AbioticLandShare, 1.0, std::clamp(planet.state.landFlora, 0.0, 1.0));
+    const double landRate = std::isfinite(carbonPa) ? landShare * LandDissolution / ReferenceLandArea
         * exact::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) : 0.0;
-    // Use ocean pH for the relative change in the exchangeable pore fluid.
+    // Use ocean pH for the relative change in the exchangeable pore fluid, scaled
+    // by fresh oceanic crust resurfacing (Coogan & Gillis 2013; Foley 2015).
+    const double spreadScale = planet.state.heatPipeFlux > 0.0
+        ? std::clamp(planet.state.heatPipeFlux / ReferenceHeatPipeFluxW, 0.20, 20.0) : 0.20;
     const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / ReferenceOceanArea
         * exact::pow(10.0, SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
     const double deepK = std::max(271.15, ReferenceDeepK + planet.surfaceKelvin - ReferenceSurfaceK);
     constexpr double FelsicReferenceMolM2 = FelsicCaMolM3 * LandReactionDepth;
     constexpr int CellsPerBlock = 2048;
     const int blocks = (grid.cells + CellsPerBlock - 1) / CellsPerBlock;
-    std::vector<double> partial(size_t(blocks), 0.0);
+    std::vector<double> partialLand(size_t(blocks), 0.0);
+    std::vector<double> partialMarineRate(size_t(blocks), 0.0);
     const auto sumColumns = [&](int begin, int end) {
         for (int block = begin; block < end; ++block) {
-            double local = 0.0;
+            double localLand = 0.0;
+            double localMarineRate = 0.0;
             const int first = block * CellsPerBlock;
             for (int i = first; i < std::min(first + CellsPerBlock, grid.cells); ++i) {
                 const double lid = lithosphereDepthAt(planet, size_t(i));
@@ -118,28 +133,37 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
                                                          CrustHydrationDepthM * coverSeal});
                     if (basaltReach <= 0.0 || marineRate <= 0.0) continue;
                     // Appendix C's empirical pore warming over the seabed;
-                    // shallow basins follow local water temperature.
+                    // shallow basins follow local water temperature. Under sea-ice cover,
+                    // sluggish cold circulation strongly attenuates pore exchange.
                     const double bottom = std::lerp(kelvin, std::min(kelvin, deepK), saltDepth / (MixedDepth + saltDepth));
                     const double poreK = bottom + PoreWarmingK;
                     if (poreK <= 0.0) continue;
-                    const double kinetics = marineRate * (basaltReach / CrustHydrationDepthM)
+                    const double iceDamp = 1.0 - 0.85 * oceanIceCover(planet.salinity, kelvin);
+                    const double kinetics = marineRate * iceDamp * (basaltReach / CrustHydrationDepthM)
                         * exact::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
-                    local += area * solidShare * releasedMolM2(MaficCaMolM3 * basaltReach, kinetics, dtYears);
+                    localMarineRate += area * solidShare * kinetics;
                 } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin && landRate > 0.0) {
                     const double runoff = runoffOf(planet.precipitation[i], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
                     const double supply = landSupplyMolM2(lid, felsic, basalt, felsicSediment, basaltSediment, cover);
                     const double kinetics = landRate * (supply / FelsicReferenceMolM2) * (runoff / ReferenceRunoff)
                         * exact::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
-                    local += area * solidShare * releasedMolM2(supply, kinetics, dtYears);
+                    localLand += area * solidShare * releasedMolM2(supply, kinetics, dtYears);
                 }
             }
-            partial[block] = local;
+            partialLand[block] = localLand;
+            partialMarineRate[block] = localMarineRate;
         }
     };
     if (workers && grid.cells >= 8192 && blocks > 1) workers->parallelFor(blocks, sumColumns);
     else sumColumns(0, blocks);
-    return std::accumulate(partial.begin(), partial.end(), 0.0);
+    const double landMol = std::accumulate(partialLand.begin(), partialLand.end(), 0.0);
+    const double marineKineticRate = std::accumulate(partialMarineRate.begin(), partialMarineRate.end(), 0.0);
+    // Smooth global supply cap tied to fresh oceanic crust production (Foley 2015; KT18).
+    const double marineCap = MarineSupplyMaxMolYr * spreadScale;
+    const double marineMol = marineKineticRate > 0.0
+        ? (marineCap * -exact::expm1(-marineKineticRate / marineCap)) * dtYears : 0.0;
+    return landMol + marineMol;
 }
 
 } // namespace derivean::sim
