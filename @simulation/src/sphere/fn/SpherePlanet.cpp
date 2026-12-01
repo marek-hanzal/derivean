@@ -1,4 +1,4 @@
-// Planet construction and geological clock (407 lines). Startup and live
+// Planet construction and geological clock (416 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -24,6 +24,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereProfile.hpp"
+#include "sphere/fn/SphereRiverWater.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -46,6 +47,7 @@ constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shal
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 
 void publishSurface(SpherePlanet& planet, Workers* workers) {
+    drainSphereRivers(planet);
     if (planet.marineCellM3.empty()) solveSphereSeaLevel(planet);
     else publishSphereMarineGeometry(planet);
     updateMeanSphereRain(planet, workers);
@@ -53,11 +55,18 @@ void publishSurface(SpherePlanet& planet, Workers* workers) {
     // Circulation and mapped climate use the same heads that the player reads.
     finalizeSphereClimate(planet, nullptr, workers);
     locateVolcanicVents(planet);
+    if (planet.surfaceWater > 0.0 && planet.landform && !planet.marineCellM3.empty()) {
+        SphereRiverFunding riverFunding;
+        erodeSphereSurface(planet, 0.0, {}, &riverFunding);
+        fillSphereRivers(planet, riverFunding, 1.0, workers);
+        if (planet.riverWater) publishSphereMarineGeometry(planet, true);
+    }
 }
 
 void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
     SphereProfile* prof = activeSphereProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
+    drainSphereRivers(planet);
     const double previous = planet.time;
     const bool wasWet = planet.surfaceWater > 0.0;
     const double potential = planet.state.mantlePotentialKelvin;

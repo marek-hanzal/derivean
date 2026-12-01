@@ -1,6 +1,6 @@
 // Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`),
 // analytic Nyquist mip-filtering (`filterMeters = edge`), per-cube thermal & water bathymetry
-// encoding, and curvature-safe merged water sheets (428 lines).
+// encoding, and curvature-safe merged water sheets (452 lines).
 #include "horizon/type/CubeChunk.hpp"
 
 #include <algorithm>
@@ -25,6 +25,7 @@ struct CubeColumnSample {
     sim::Vec3 dir;
     Material topMaterial{};
     int top{};
+    double riverStage{sim::DryWaterLevel};
     bool wet{};
     uint8_t thermal{};
 };
@@ -54,6 +55,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
 
     const double edge = edgeOf(key.level);
     const double yEdge = yEdgeOf(key.level);
+    const double riverStep = yEdge / CoverSteps;
     const double originX = key.x * CubeSide * edge;
     const double originZ = key.z * CubeSide * edge;
     const double sea = planet.seaLevel;
@@ -77,7 +79,12 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             cell.col = sim::sampleSphereTerrain(planet, cell.dir, &hint, edge);
             cell.wet = cell.col.oceanConnected && cell.col.ground < sea - WetDepth;
             cell.top = int(std::floor(cell.col.ground / yEdge + 0.5));
-            if (cell.col.oceanConnected && key.level <= 4) {
+            if (!cell.wet && cell.col.riverLevel > cell.col.ground) {
+                const double stage = std::round(cell.col.riverLevel / riverStep) * riverStep;
+                // A subpixel river can be resolved by a finer LOD. The
+                // coarser quantized terrain keeps the same solid column.
+                if (stage > std::max(cell.col.ground, cell.top * yEdge)) cell.riverStage = stage;
+            } else if (cell.col.oceanConnected && key.level <= 4) {
                 cell.top = cell.wet ? std::min(cell.top, seaAbove - 1) : std::max(cell.top, seaAbove);
             }
             cell.topMaterial = cell.col.surface;
@@ -323,11 +330,9 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
         result.chunks.back().water.push_back(std::move(sheet));
     }
 
-    // Inland freshwater lake & river WaterSheets from persisted Priority-Flood drainage (DREV-014).
-    // Suppresses uncontained overhanging edges whose dry neighbor drops below stage so lakes/rivers
-    // never hang in mid-air over carved valleys, and seals 0.5 m stage steps with vertical risers.
+    // Inland standing heads and channel sections come from the same terrain snapshot.
     if (!result.chunks.empty()) {
-        std::array<int, size_t(Side) * Side> stageGrid{};
+        std::array<double, size_t(Side) * Side> stageGrid{};
         std::array<uint8_t, size_t(Side) * Side> freshWet{};
         std::array<uint8_t, size_t(Side) * Side> freshSaline{};
         const auto sIdx = [&](int i, int j) -> size_t { return size_t(j + Halo) * Side + size_t(i + Halo); };
@@ -335,23 +340,24 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
         for (int j = -Halo; j < CubeSide + Halo; ++j) {
             for (int i = -Halo; i < CubeSide + Halo; ++i) {
                 const CubeColumnSample& cell = at(i, j);
-                if (cell.wet || cell.col.freshwaterLevel <= cell.col.ground + WetDepth) continue;
+                const bool river = cell.riverStage != sim::DryWaterLevel;
+                if (cell.wet || (!river && cell.col.freshwaterLevel <= cell.col.ground + WetDepth)) continue;
                 const size_t idx = sIdx(i, j);
                 freshWet[idx] = 1;
-                stageGrid[idx] = int(std::lround(cell.col.freshwaterLevel * 2.0));
-                freshSaline[idx] = cell.col.marinePool ? 1 : 0;
+                stageGrid[idx] = river ? cell.riverStage : std::round(cell.col.freshwaterLevel * 2.0) * 0.5;
+                freshSaline[idx] = !river && cell.col.marinePool ? 1 : 0;
                 if (i >= 0 && i < CubeSide && j >= 0 && j < CubeSide) anyFresh = true;
             }
         }
         if (anyFresh) {
-            // Two containment passes strip any hanging sheet cell next to dry lower terrain.
+            // Contain interpolated standing heads. Channel footprints are already clipped by the simulation.
             for (int pass = 0; pass < 2; ++pass) {
                 std::array<uint8_t, size_t(Side) * Side> nextWet = freshWet;
                 for (int j = 0; j < CubeSide; ++j) {
                     for (int i = 0; i < CubeSide; ++i) {
                         const size_t idx = sIdx(i, j);
-                        if (!freshWet[idx]) continue;
-                        const double stageM = double(stageGrid[idx]) * 0.5;
+                        if (!freshWet[idx] || at(i, j).riverStage != sim::DryWaterLevel) continue;
+                        const double stageM = stageGrid[idx];
                         const auto leaks = [&](int ni, int nj) {
                             const size_t nIdx = sIdx(ni, nj);
                             if (freshWet[nIdx] || at(ni, nj).wet) return false;
@@ -365,39 +371,59 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                 freshWet = nextWet;
             }
 
-            std::map<std::pair<int, bool>, std::vector<int32_t>> freshMasks;
-            std::map<std::pair<int, bool>, FaceMesh> freshRisers;
+            using SheetKey = std::pair<double, bool>;
+            std::map<SheetKey, std::vector<int32_t>> freshMasks;
+            std::map<SheetKey, FaceMesh> freshFaces;
             for (int j = 0; j < CubeSide; ++j) {
                 for (int i = 0; i < CubeSide; ++i) {
                     const size_t idx = sIdx(i, j);
                     if (!freshWet[idx]) continue;
-                    const int bin = stageGrid[idx];
+                    const CubeColumnSample& cell = at(i, j);
+                    const bool river = cell.riverStage != sim::DryWaterLevel;
                     const bool saline = freshSaline[idx] != 0;
-                    const double stageM = double(bin) * 0.5;
-                    const uint8_t bedCode = encodeBedDepthCode(stageM - at(i, j).col.ground);
-                    auto& fm = freshMasks[{bin, saline}];
-                    if (fm.empty()) fm.assign(size_t(CubeSide) * CubeSide, 0);
-                    fm[size_t(i) * CubeSide + size_t(j)] = int32_t(bedCode);
+                    const double stageM = stageGrid[idx];
+                    const SheetKey sheetKey{stageM, saline};
+                    const uint8_t bedCode = encodeBedDepthCode(stageM - cell.col.ground);
+                    if (river) {
+                        emitWaterQuads(freshFaces[sheetKey], j, i, 1, 1, bedCode);
+                    } else {
+                        auto& fm = freshMasks[sheetKey];
+                        if (fm.empty()) fm.assign(size_t(CubeSide) * CubeSide, 0);
+                        fm[size_t(i) * CubeSide + size_t(j)] = int32_t(bedCode);
+                    }
 
                     // Emit vertical waterfall/step risers onto lower adjacent river/lake bins or wet sea.
                     const auto checkStep = [&](int axis, int sign, int plane, int fixedCoord, int ni, int nj) {
                         const size_t nIdx = sIdx(ni, nj);
                         double lowerM = stageM;
                         if (freshWet[nIdx]) {
-                            if (stageGrid[nIdx] >= bin) return;
-                            lowerM = double(stageGrid[nIdx]) * 0.5;
+                            if (stageGrid[nIdx] >= stageM) return;
+                            lowerM = stageGrid[nIdx];
                         } else if (at(ni, nj).wet && sea < stageM - 0.10) {
                             lowerM = sea;
                         } else {
                             return;
                         }
-                        const int dropSteps = std::clamp(int(std::ceil((stageM - lowerM) / yEdge)), 1, 32000);
-                        const int16_t matWord = packMaterialThermal(Material::Water, bedCode);
-                        auto& risers = freshRisers[{bin, saline}];
-                        if (axis == 0) {
-                            risers.insert(risers.end(), {0, int16_t(sign), int16_t(plane), int16_t(-dropSteps), int16_t(fixedCoord), int16_t(dropSteps), 1, matWord, 0});
+                        const auto emitStep = [&](int bottom, int height, uint16_t fraction) {
+                            const int u = axis == 0 ? bottom : fixedCoord;
+                            const int v = axis == 0 ? fixedCoord : bottom;
+                            const int width = axis == 0 ? height : 1;
+                            const int depth = axis == 0 ? 1 : height;
+                            auto& faces = freshFaces[sheetKey];
+                            faces.insert(faces.end(), {int16_t(axis), int16_t(sign), int16_t(plane), int16_t(u),
+                                int16_t(v), int16_t(width), int16_t(depth),
+                                packMaterialThermal(Material::Water, bedCode), int16_t(fraction)});
+                        };
+                        if (river || at(ni, nj).riverStage != sim::DryWaterLevel) {
+                            // Clip the stepped interface to the rendered solid top face and paid bed.
+                            const double exposed = stageM - std::max(lowerM, std::min(cell.col.ground, double(cell.top) * yEdge));
+                            const int steps = std::clamp(int(std::floor(exposed / riverStep + 1e-6)), 0, 32000 * CoverSteps);
+                            const int full = steps / CoverSteps, partial = steps % CoverSteps;
+                            if (full > 0) emitStep(-full, full, 0);
+                            if (partial > 0) emitStep(-full - 1, 1, coverFace(CoverSteps - partial, CoverSteps));
                         } else {
-                            risers.insert(risers.end(), {2, int16_t(sign), int16_t(plane), int16_t(fixedCoord), int16_t(-dropSteps), 1, int16_t(dropSteps), matWord, 0});
+                            const int steps = std::clamp(int(std::ceil((stageM - lowerM) / yEdge)), 1, 32000);
+                            emitStep(-steps, steps, 0);
                         }
                     };
                     checkStep(0, -1, i,     j, i - 1, j);
@@ -408,15 +434,13 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             }
             const auto always = [](int32_t) { return true; };
             for (auto& [stage, fm] : freshMasks) {
-                const auto [bin, saline] = stage;
-                WaterSheet freshSheet{double(bin) * 0.5, {}, false, saline};
+                auto& faces = freshFaces[stage];
                 mergeMask(fm, CubeSide, CubeSide, always, always, [&](int u, int v, int width, int height, int32_t code) {
-                    emitWaterQuads(freshSheet.faces, u, v, width, height, uint8_t(code));
+                    emitWaterQuads(faces, u, v, width, height, uint8_t(code));
                 });
-                if (auto rit = freshRisers.find(stage); rit != freshRisers.end()) {
-                    freshSheet.faces.insert(freshSheet.faces.end(), rit->second.begin(), rit->second.end());
-                }
-                if (!freshSheet.faces.empty()) result.chunks.back().water.push_back(std::move(freshSheet));
+            }
+            for (auto& [stage, faces] : freshFaces) {
+                if (!faces.empty()) result.chunks.back().water.push_back({stage.first, std::move(faces), false, stage.second});
             }
         }
     }

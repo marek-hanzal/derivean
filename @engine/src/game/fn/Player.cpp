@@ -1,4 +1,4 @@
-// Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (344 lines).
+// Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (358 lines).
 #include "game/type/Player.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -97,30 +97,39 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
             footing.tsunamiVelocity = sim::ecefVectorToLocal(game.anchor, tsunami.velocity);
         }
     }
-    if (col.freshwaterLevel > col.ground + 0.05) {
-        // The persistent inland sheet has a fixed datum and only local event
-        // packets change physical height. Wind ripples are material detail.
-        const double depth = col.freshwaterLevel - col.ground;
+    const bool river = col.riverLevel > col.ground && col.riverLevel > col.freshwaterLevel;
+    const double inlandLevel = river ? col.riverLevel : col.freshwaterLevel;
+    const double depth = inlandLevel - col.ground;
+    if (depth > (river ? 0.0 : 0.05)) {
         const auto& sw = game.nature.sphere;
-        const sim::Vec3 u = sim::normalized(sim::localToEcef(game.anchor, point[0], col.freshwaterLevel, point[2]));
-        const auto air = sim::sampleSpectralAirAt(sw.air, u, col.freshwaterLevel - sim::weatherDatum(sw.planet),
+        const sim::Vec3 u = sim::normalized(sim::localToEcef(game.anchor, point[0], inlandLevel, point[2]));
+        const auto air = sim::sampleSpectralAirAt(sw.air, u, inlandLevel - sim::weatherDatum(sw.planet),
                                                  sw.activeEvents, sw.instant.seconds);
         double meanTempC = air.temperature - 273.15;
         if (sw.planet.grid && sw.planet.temperature.size() == size_t(sw.planet.grid->cells)) {
             const sim::TriangleSample tri = sim::locateTriangle(*sw.planet.grid, u, game.terrainCellHint);
             meanTempC = sim::sampleField(sw.planet.temperature, tri) - 273.15;
         }
-        const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, point[0], point[2], sim::WaterMedium::Fresh);
-        // WaterFlowGrid damps surface velocity by (1 - 0.85 * iceCover); undo lid drag to recover open-channel speed.
-        const double lidScale = std::max(0.15, 1.0 - 0.85 * std::clamp(flow.iceCover, 0.0, 1.0));
-        const double flowSpd = flow.valid ? (std::hypot(flow.velX, flow.velZ) / lidScale) : -1.0;
+        double flowSpd = sim::length(col.riverVelocity);
+        const bool saline = !river && col.marinePool;
+        if (!river) {
+            const auto flow = sim::sampleWaterFlow(game.waterFlow, point[0], point[2], sim::WaterMedium::Fresh);
+            // Recover open-water speed from the velocity already damped by the ice lid.
+            const double lidScale = std::max(0.15, 1.0 - 0.85 * std::clamp(flow.iceCover, 0.0, 1.0));
+            flowSpd = flow.valid ? std::hypot(flow.velX, flow.velZ) / lidScale : -1.0;
+        }
         const sim::FreshwaterIce fIce = sim::freshwaterIceState(
-            air.temperature - 273.15, meanTempC, col.riverDischarge, depth, col.marinePool, flowSpd);
-        const auto wave = sim::sampleWaveField(game.waves, point[0], point[2], depth, false, 0.0, &game.waterFlow);
-        const double riverSurf = std::max(col.ground, col.freshwaterLevel + wave.height * (1.0 - fIce.cover));
-        if (!footing.water || riverSurf > *footing.water) {
-            footing.water = riverSurf;
+            air.temperature - 273.15, meanTempC, river ? 0.0 : col.riverDischarge, depth, saline, flowSpd);
+        double surface = inlandLevel;
+        if (!river) {
+            const auto wave = sim::sampleWaveField(game.waves, point[0], point[2], depth, false, 0.0, &game.waterFlow);
+            surface += wave.height * (1.0 - fIce.cover);
+        }
+        if (surface > col.ground && (!footing.water || surface > *footing.water)) {
+            footing.water = surface;
             footing.overOcean = false;
+            footing.overMarinePool = saline;
+            footing.overRiver = river;
             footing.freshwaterIceCover = fIce.cover;
             footing.freshwaterIceThicknessM = fIce.thicknessM;
             footing.walkableIce = fIce.walkable;
@@ -156,6 +165,7 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     const Position wading{feet[0], feet[1] + 0.035, feet[2]};
     double depth = waterDepth(game.water, wading).value_or(0);
     double naturalDepth = 0.0;
+    std::optional<VoxelWaveSample> naturalWave;
     const bool aboveWalkableIce = footing.walkableIce && !footing.overOcean && footing.water
         && feet[1] >= *footing.water - 0.55;
     if (aboveWalkableIce) {
@@ -164,13 +174,14 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
         const bool aboveBed = feet[1] > *footing.ground - BedDepth;
         const bool openToSea = materialAt(game.world, cellAt({feet[0], feet[1] + PlayerHeight + 0.25, feet[2]})) == Material::Air;
         if (aboveBed || openToSea) {
-            if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, feet[0], feet[2]); vw && vw->surfaceY > feet[1]) {
-                naturalDepth = std::max(0.0, vw->surfaceY - feet[1]);
-                depth = std::max(depth, naturalDepth);
+            if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, feet[0], feet[2]);
+                vw && vw->surfaceY > feet[1] && (!footing.overRiver || !footing.water || vw->surfaceY > *footing.water)) {
+                naturalWave = vw;
+                naturalDepth = vw->surfaceY - feet[1];
             } else if (footing.water) {
                 naturalDepth = std::max(0.0, *footing.water - feet[1]);
-                depth = std::max(depth, naturalDepth);
             }
+            depth = std::max(depth, naturalDepth);
         }
     }
     if (depth > 0.0) {
@@ -235,10 +246,14 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
     // eddy/maelstrom tangential swirl + gentle core suction when wading or swimming in open surface water.
     const bool aboveGround = !footing.ground || feet[1] > *footing.ground - 3.0;
     if (aboveGround && naturalDepth > 0.15 && !game.held) {
-        if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, feet[0], feet[2])) {
-            const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);
-            move.velocity[0] += float(std::clamp(vw->velX * submerge, -4.5, 4.5));
-            move.velocity[2] += float(std::clamp(vw->velZ * submerge, -4.5, 4.5));
+        const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);
+        if (naturalWave) {
+            move.velocity[0] += float(std::clamp(naturalWave->velX * submerge, -4.5, 4.5));
+            move.velocity[2] += float(std::clamp(naturalWave->velZ * submerge, -4.5, 4.5));
+        } else if (footing.overRiver) {
+            const sim::Vec3 flow = sim::ecefVectorToLocal(game.anchor, footing.column.riverVelocity);
+            move.velocity[0] += float(std::clamp(flow.x * submerge, -4.5, 4.5));
+            move.velocity[2] += float(std::clamp(flow.z * submerge, -4.5, 4.5));
         } else {
             if (footing.overOcean) {
                 move.velocity[0] += float(footing.tsunamiVelocity.x);
@@ -246,7 +261,6 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
             }
             const auto medium = footing.overOcean ? sim::WaterMedium::Marine : sim::WaterMedium::Fresh;
             const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, feet[0], feet[2], medium);
-            const double submerge = std::clamp(naturalDepth / 1.15, 0.15, 0.88);
             move.velocity[0] += float(std::clamp(flow.velX * submerge, -4.5, 4.5));
             move.velocity[2] += float(std::clamp(flow.velZ * submerge, -4.5, 4.5));
             if (flow.downPull > 0.05 && move.lift > 0.05f) {

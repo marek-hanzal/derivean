@@ -3,6 +3,7 @@
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 #include "sphere/type/SphereRiverExchange.hpp"
+#include "sphere/type/SphereRiverWater.hpp"
 
 #include <span>
 
@@ -13,7 +14,8 @@ class Workers;
 void updateSphereElevation(SpherePlanet& planet, Workers* workers = nullptr);
 // Years of fluvial evolution. Zero only refreshes hydrology on the current surface.
 // If provided, exchanges accumulate into one entry per cell across positive steps.
-void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange = {});
+void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange = {},
+                        SphereRiverFunding* riverFunding = nullptr);
 void updateSphereAtmosphericDatum(SpherePlanet& planet, Workers* workers = nullptr);
 // Geological runoff forcing from the long-term wind, terrain and marine fetch.
 void updateMeanSphereRain(SpherePlanet& planet, Workers* workers = nullptr);

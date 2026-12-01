@@ -4,6 +4,7 @@
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereLandform.hpp"
+#include "sphere/fn/SphereRiverWater.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
 #include "sphere/fn/VolcanicFlow.hpp"
@@ -180,7 +181,15 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         column.rock = column.ground;
         column.surface = moltenMaterial(Material::Basalt);
     }
+    const double naturalBed = column.ground;
     applyVolcanicDeposit(column, planet, u, filterMeters);
+    if (!primordial && sphereWaterSurface(column) == DryWaterLevel && planet.riverWater) {
+        const auto channel = sampleSphereRiver(planet, tri, u, filterMeters);
+        if (channel.depthM > 0.0 && naturalBed + channel.depthM > column.ground) {
+            column.riverLevel = naturalBed + channel.depthM;
+            column.riverVelocity = channel.velocity;
+        }
+    }
     return column;
 }
 

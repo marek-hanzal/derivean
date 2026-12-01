@@ -1,0 +1,315 @@
+// Cohesive flowing river storage, finite runoff funding and channel sampling on the
+// landform detail mesh (315 lines). Filling, draining and lookup share the bank prism integral.
+#include "sphere/fn/SphereRiverWater.hpp"
+
+#include "astronomy/constant/Sky.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Metric.hpp"
+#include "sphere/fn/RiverSection.hpp"
+#include "sphere/fn/SphereDetailGrid.hpp"
+#include "sphere/fn/SphereLandformFlow.hpp"
+#include "sphere/fn/SphereMarine.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numeric>
+#include <utility>
+
+namespace derivean::sim {
+namespace {
+
+struct BankSide {
+    int32_t face{-1};
+    uint8_t bankCorner{};
+    double runM{}, riseM{}, areaM2{};
+};
+
+struct BankSlot {
+    int32_t face{-1};
+    uint8_t bankCorner{};
+};
+
+struct Reach {
+    std::array<BankSide, 2> banks;
+    RiverSection section;
+    RiverSectionFlow water;
+    Vec3 axis;
+    double lengthM{};
+    double quadratic{}, cubic{};
+};
+
+double reachVolume(const Reach& reach, double depth) {
+    return depth * depth * (reach.quadratic + depth * reach.cubic);
+}
+
+bool fitsReach(const Reach& reach, RiverSectionFlow water, double volume, double seconds) {
+    const auto& section = reach.section;
+    const double width = water.depthM * (section.leftRun / section.leftRise + section.rightRun / section.rightRise);
+    // The projected control volume is a one-dimensional reach. Wider overland
+    // flow stays in the regional solve along with any prism that cannot fill
+    // within the actual interval at its funded depth.
+    return water.depthM > 0.0 && width < reach.lengthM && volume <= water.dischargeM3ps * seconds;
+}
+
+int32_t receivingCell(const SpherePlanet& planet, int32_t outlet, float head) {
+    const auto anchor = sphereDetailAnchorAt(*planet.landform->grid, outlet);
+    int32_t best = -1;
+    double bestWeight = 0.0;
+    for (size_t k = 0; k < anchor.v.size(); ++k) {
+        const int32_t c = anchor.v[k];
+        const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[size_t(c)];
+        const double water = std::max(marineLevelAt(planet, size_t(c)), fresh);
+        if (float(water) != head || water <= planet.elevation[size_t(c)] || anchor.w[k] <= bestWeight) continue;
+        best = c;
+        bestWeight = anchor.w[k];
+    }
+    return best;
+}
+
+BankSide readBank(const SphereDetailGrid& detail, BankSlot slot, std::span<const float> z) {
+    const auto v = sphereDetailFaceAt(detail, slot.face);
+    const int32_t a = v[(slot.bankCorner + 1) % 3], b = v[(slot.bankCorner + 2) % 3], c = v[slot.bankCorner];
+    const Vec3 u = detail.centre[size_t(a)], w = detail.centre[size_t(b)], side = detail.centre[size_t(c)];
+    const Vec3 chord = w - u;
+    const double chordSq = dot(chord, chord);
+    if (!(chordSq > 0.0)) return {};
+    const double along = dot(side - u, chord) / chordSq;
+    const double rise = double(z[size_t(c)]) - std::lerp(double(z[size_t(a)]), double(z[size_t(b)]), along);
+    if (rise <= 0.0) return {};
+    const double run = length(side - (u + chord * along)) * PlanetRadius;
+    const double area = PlanetRadius * PlanetRadius * sphericalExcess(u, w, side);
+    return {slot.face, slot.bankCorner, run, rise, area};
+}
+
+std::vector<Reach> resolveReaches(const SpherePlanet& planet, double seconds, Workers* workers) {
+    const auto& detail = *planet.landform->grid;
+    const auto columns = readSphereRiverTerrain(planet, workers);
+    const auto drainage = routeLandformChannels(detail, columns, planet.landform->relief, workers);
+    const auto& z = drainage.elevation;
+    const int32_t faces = int32_t(detail.coarse->triangles.size() * 16);
+    std::vector<std::array<BankSlot, 2>> slots(columns.size());
+    const auto scan = [&](int begin, int end) {
+        for (int32_t f = begin; f < end; ++f) {
+            const auto v = sphereDetailFaceAt(detail, f);
+            if (std::any_of(v.begin(), v.end(), [&](int32_t i) {
+                    return !columns[size_t(i)].stableBasin || columns[size_t(i)].submerged;
+                })) continue;
+            // Each orientation of the selected edge has exactly one face.
+            // The scans of opposite faces write separate slots.
+            for (int k = 0; k < 3; ++k) {
+                const int32_t a = v[size_t(k)], b = v[size_t((k + 1) % 3)];
+                const uint8_t bank = uint8_t((k + 2) % 3);
+                if (drainage.reach[size_t(a)].downstream == b) slots[size_t(a)][0] = {f, bank};
+                if (drainage.reach[size_t(b)].downstream == a) slots[size_t(b)][1] = {f, bank};
+            }
+        }
+    };
+    if (workers && faces >= 8192) workers->parallelFor(faces, scan, 4096);
+    else scan(0, faces);
+
+    std::vector<Reach> reaches;
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const auto& [aSlot, bSlot] = slots[i];
+        if (aSlot.face < 0 || bSlot.face < 0) continue;
+        const BankSide left = readBank(detail, aSlot, z), right = readBank(detail, bSlot, z);
+        if (left.face < 0 || right.face < 0) continue;
+        const auto& drain = drainage.reach[i];
+        if (drain.outlet < 0) continue;
+        const int32_t outlet = receivingCell(planet, drain.outlet, columns[size_t(drain.outlet)].head);
+        if (outlet < 0) continue;
+        const int32_t j = drain.downstream;
+        const Vec3 a = detail.centre[i], b = detail.centre[size_t(j)];
+        const double lengthM = length(a - b) * PlanetRadius;
+        if (!(lengthM > 0.0)) continue;
+        Reach reach{{left, right}, {left.runM, right.runM, left.riseM, right.riseM, (double(z[i]) - z[size_t(j)]) / lengthM},
+                    {}, normalized(cross(a, b)), lengthM};
+        for (const BankSide& bank : reach.banks) {
+            reach.quadratic += bank.areaM2 / bank.riseM;
+            reach.cubic -= bank.areaM2 / (3.0 * bank.riseM * bank.riseM);
+        }
+        reach.water = solveRiverSection(reach.section, drain.dischargeM3Yr / JulianYear);
+        const double volume = reachVolume(reach, reach.water.depthM);
+        if (fitsReach(reach, reach.water, volume, seconds))
+            reaches.push_back(reach);
+    }
+
+    // At a bend or junction a face can border two candidate reaches. Assign
+    // the face once; the weaker unresolved flow remains in the regional route.
+    std::stable_sort(reaches.begin(), reaches.end(), [](const Reach& a, const Reach& b) {
+        return a.water.dischargeM3ps > b.water.dischargeM3ps;
+    });
+    std::vector<uint8_t> claimed(static_cast<size_t>(faces), 0);
+    size_t kept = 0;
+    for (const Reach& reach : reaches) {
+        const int32_t a = reach.banks[0].face, b = reach.banks[1].face;
+        if (claimed[size_t(a)] || claimed[size_t(b)]) continue;
+        claimed[size_t(a)] = claimed[size_t(b)] = 1;
+        reaches[kept++] = reach;
+    }
+    reaches.resize(kept);
+    return reaches;
+}
+
+double depthScale(std::span<const Reach> reaches, double inventory) {
+    double quadratic = 0.0, cubic = 0.0;
+    for (const Reach& reach : reaches) {
+        const double depth = reach.water.depthM;
+        quadratic += depth * depth * reach.quadratic;
+        cubic += depth * depth * depth * reach.cubic;
+    }
+    if (inventory >= quadratic + cubic) return 1.0;
+    double lo = 0.0, hi = 1.0;
+    for (int i = 0; i < 53; ++i) {
+        const double scale = std::midpoint(lo, hi);
+        const double volume = scale * scale * (quadratic + scale * cubic);
+        if (volume <= inventory) lo = scale;
+        else hi = scale;
+    }
+    return lo;
+}
+
+} // namespace
+
+void drainSphereRivers(SpherePlanet& planet) {
+    if (!planet.riverWater) return;
+    const auto river = std::exchange(planet.riverWater, {});
+    if (planet.marineCellM3.empty()) return;
+    for (const auto& receipt : river->receipts) {
+        const size_t cell = size_t(receipt.cell);
+        if (cell < planet.marineCellM3.size()) planet.marineCellM3[cell] = receipt.priorMarineM3;
+    }
+    for (const auto& restore : river->marineRestores) {
+        const size_t cell = size_t(restore.cell);
+        if (cell < planet.oceanWet.size()) planet.oceanWet[cell] = restore.priorOceanWet;
+        if (cell < planet.marinePoolLevel.size()) planet.marinePoolLevel[cell] = restore.priorPoolLevel;
+    }
+    for (const auto& restore : river->freshwaterRestores) {
+        const size_t cell = size_t(restore.cell);
+        if (cell < planet.freshwaterCellM3.size()) planet.freshwaterCellM3[cell] = restore.priorFreshM3;
+        if (cell < planet.freshwaterLevel.size()) planet.freshwaterLevel[cell] = restore.priorFreshLevel;
+    }
+    planet.surfaceWater = river->priorSurfaceWater;
+    planet.seaLevel = river->priorSeaLevel;
+    planet.freshwaterVolume = river->priorFreshwaterVolume;
+    planet.marineSourceCell = river->priorMarineSourceCell;
+}
+
+void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, double years, Workers* workers) {
+    if (!planet.landform || planet.riverWater || !(funding.availableM3 > 0.0) || !(years > 0.0)) return;
+    const auto& allowance = funding.marineAllowanceM3;
+    if (allowance.size() != planet.marineCellM3.size()) return;
+    const auto& beforeMarine = planet.marineCellM3;
+    double exposed = 0.0;
+    for (size_t i = 0; i < beforeMarine.size(); ++i) exposed += std::min(allowance[i], beforeMarine[i]);
+    if (exposed <= 0.0) return;
+    const double seconds = years * JulianYear;
+    auto reaches = resolveReaches(planet, seconds, workers);
+    const double initialScale = depthScale(reaches, std::min(funding.availableM3, exposed));
+    for (Reach& reach : reaches)
+        reach.water = riverSectionAtDepth(reach.section, reach.water.depthM * initialScale);
+    std::erase_if(reaches, [&](const Reach& reach) {
+        return !fitsReach(reach, reach.water, reachVolume(reach, reach.water.depthM), seconds);
+    });
+    std::vector<double> marine;
+    double paid = 0.0;
+    double scale = 0.0;
+    while (!reaches.empty()) {
+        double wanted = 0.0;
+        for (const Reach& reach : reaches) wanted += reachVolume(reach, reach.water.depthM);
+        if (wanted <= 0.0) return;
+        const double share = std::min({1.0, wanted / exposed, funding.availableM3 / exposed});
+        marine = beforeMarine;
+        paid = 0.0;
+        for (size_t i = 0; i < marine.size(); ++i) {
+            const double before = marine[i];
+            const double debit = share * std::min(allowance[i], before);
+            marine[i] -= debit;
+            if (before - marine[i] > debit) marine[i] = std::nextafter(marine[i], before);
+            paid += before - marine[i];
+        }
+        if (paid <= 0.0) return;
+        scale = depthScale(reaches, paid);
+        const size_t beforeCount = reaches.size();
+        std::erase_if(reaches, [&](const Reach& reach) {
+            const RiverSectionFlow water = riverSectionAtDepth(reach.section, reach.water.depthM * scale);
+            return !fitsReach(reach, water, reachVolume(reach, water.depthM), seconds);
+        });
+        if (reaches.size() == beforeCount) break;
+    }
+    if (reaches.empty()) return;
+
+    const auto savedMarine = beforeMarine;
+    const auto beforeOceanWet = planet.oceanWet;
+    const auto beforePoolLevel = planet.marinePoolLevel;
+    const auto beforeFreshM3 = planet.freshwaterCellM3;
+    const auto beforeFreshLevel = planet.freshwaterLevel;
+    auto storage = std::make_shared<SphereRiverWater>();
+    storage->priorSurfaceWater = planet.surfaceWater;
+    storage->priorSeaLevel = planet.seaLevel;
+    storage->priorFreshwaterVolume = planet.freshwaterVolume;
+    storage->priorMarineSourceCell = planet.marineSourceCell;
+    for (const Reach& reach : reaches) {
+        const RiverSectionFlow water = riverSectionAtDepth(reach.section, reach.water.depthM * scale);
+        for (const BankSide& bank : reach.banks)
+            storage->banks.push_back({bank.face, bank.bankCorner, bank.riseM, water.depthM, bank.runM,
+                                      reach.axis * water.speedMps});
+    }
+    storage->volumeM3 = paid;
+    std::sort(storage->banks.begin(), storage->banks.end(),
+        [](const SphereRiverBank& a, const SphereRiverBank& b) { return a.face < b.face; });
+    storage->coarseFaces.resize(planet.grid->triangles.size() + 1);
+    storage->supported.resize(size_t(planet.grid->cells));
+    for (const auto& bank : storage->banks) {
+        const int32_t face = bank.face / 16;
+        ++storage->coarseFaces[size_t(face + 1)];
+        for (const int32_t corner : planet.grid->triangles[size_t(face)].v) storage->supported[size_t(corner)] = 1;
+    }
+    std::partial_sum(storage->coarseFaces.begin(), storage->coarseFaces.end(), storage->coarseFaces.begin());
+    planet.marineCellM3 = std::move(marine);
+    planet.riverWater = storage;
+    if (!settleMarineDrawdownFast(planet, false))
+        settleSphereStandingWater(planet, false, false);
+    // Record exact pre-river values for every modified cell so drainSphereRivers restores
+    // the pre-river standing equilibrium bit-for-bit without pumping ocean water into lakes.
+    for (size_t i = 0; i < savedMarine.size(); ++i) {
+        if (planet.marineCellM3[i] != savedMarine[i]) storage->receipts.push_back({int32_t(i), savedMarine[i]});
+        const uint8_t priorWet = i < beforeOceanWet.size() ? beforeOceanWet[i] : 0;
+        const double priorPool = i < beforePoolLevel.size() ? beforePoolLevel[i] : DryWaterLevel;
+        if ((i < planet.oceanWet.size() && planet.oceanWet[i] != priorWet)
+            || (i < planet.marinePoolLevel.size() && planet.marinePoolLevel[i] != priorPool)) {
+            storage->marineRestores.push_back({int32_t(i), priorPool, priorWet});
+        }
+        const double priorFreshM3 = i < beforeFreshM3.size() ? beforeFreshM3[i] : 0.0;
+        const double priorFreshLvl = i < beforeFreshLevel.size() ? beforeFreshLevel[i] : DryWaterLevel;
+        if ((i < planet.freshwaterCellM3.size() && planet.freshwaterCellM3[i] != priorFreshM3)
+            || (i < planet.freshwaterLevel.size() && planet.freshwaterLevel[i] != priorFreshLvl)) {
+            storage->freshwaterRestores.push_back({int32_t(i), priorFreshM3, priorFreshLvl});
+        }
+    }
+}
+
+RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const TriangleSample& coarse,
+                                  Vec3 direction, double footprintM) {
+    if (!planet.riverWater || !planet.landform) return {};
+    const auto& storage = *planet.riverWater;
+    if (!storage.supported[size_t(coarse.v[0])] || !storage.supported[size_t(coarse.v[1])] ||
+        !storage.supported[size_t(coarse.v[2])]) return {};
+    const auto& detail = *planet.landform->grid;
+    if (footprintM > 0.5 * detail.meanSpacing) return {};
+    int32_t face = -1;
+    const auto fine = locateSphereDetailTriangle(detail, coarse, &face);
+    const auto begin = storage.banks.begin() + storage.coarseFaces[size_t(face / 16)];
+    const auto end = storage.banks.begin() + storage.coarseFaces[size_t(face / 16 + 1)];
+    const auto bank = std::lower_bound(begin, end, face,
+        [](const SphereRiverBank& candidate, int32_t id) { return candidate.face < id; });
+    if (bank == end || bank->face != face) return {};
+    const double fraction = bank->depthM / bank->riseM;
+    if (footprintM > bank->runM * fraction) return {};
+    const double depth = bank->depthM - bank->riseM * fine.w[bank->bankCorner];
+    if (depth <= 0.0) return {};
+    return {depth, cross(bank->flowAxis, direction)};
+}
+
+} // namespace derivean::sim

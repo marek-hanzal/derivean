@@ -2,7 +2,7 @@
 // shallow-water equations (Saint-Venant 1871; Audusse et al. 2004 hydrostatic reconstruction;
 // Kurganov & Petrova 2007), 3D overhanging breaking "surfer" wave barrels (McCowan 1894),
 // synchronized 1/16 foam spray cubes, river-to-sea currents, 80 kg player & debris wakes,
-// material-conserving Shields (1936) 1/16 erosion/deposition, and optics-decoupled greedy meshing (1106 lines).
+// material-conserving Shields (1936) 1/16 erosion/deposition, and optics-decoupled greedy meshing (1121 lines).
 #include "water/type/VoxelWaveField.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
@@ -218,6 +218,21 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
             // River mouth pouring directly into sea: inject outward river momentum into the coastal zone!
             out.velX += fresh.velX * 0.75;
             out.velZ += fresh.velZ * 0.75;
+        }
+    }
+    if (col.riverLevel != sim::DryWaterLevel && col.riverLevel > out.bedY + DryEps) {
+        const sim::Vec3 riverVel = sim::ecefVectorToLocal(game.anchor, col.riverVelocity);
+        if (!out.wet || col.riverLevel >= out.surfaceY) {
+            out.meanSurfaceY = col.riverLevel;
+            out.surfaceY = col.riverLevel;
+            out.openOcean = false;
+            out.saline = false;
+            out.wet = true;
+            out.velX = riverVel.x;
+            out.velZ = riverVel.z;
+        } else {
+            out.velX += riverVel.x * 0.75;
+            out.velZ += riverVel.z * 0.75;
         }
     }
     return out;

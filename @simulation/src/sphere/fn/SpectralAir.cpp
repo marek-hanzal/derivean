@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (553 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (558 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Exact.hpp"
@@ -17,6 +17,7 @@
 #include "sphere/fn/WeatherGrid.hpp"
 #include "sphere/fn/WeatherTransport.hpp"
 #include "sphere/fn/WeatherWater.hpp"
+#include "sphere/type/SphereRiverWater.hpp"
 #include <algorithm>
 #include <utility>
 #include <cmath>
@@ -148,7 +149,9 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
         }
     }
     const double uncondensed = vaporWaterVolume(planet) * LiquidEquivalentDensity;
-    const double available = air.condensedReferenceKg + uncondensed;
+    const double running = planet.riverWater ? planet.riverWater->volumeM3 * LiquidEquivalentDensity : 0.0;
+    const double exchangeableLiquid = std::max(0.0, air.condensedReferenceKg - running);
+    const double available = exchangeableLiquid + uncondensed;
     const double seeded = ledger.totalMassKg();
     if (seeded > available) {
         const double share = available / seeded;
@@ -162,7 +165,8 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     const double active = ledger.totalMassKg();
     ledger.interiorMassKg = rockWaterVolume(planet) * LiquidEquivalentDensity;
     ledger.uncondensedMassKg = std::max(0.0, uncondensed - active);
-    ledger.oceanMassKg = std::max(0.0, air.condensedReferenceKg - std::max(0.0, active - uncondensed));
+    ledger.oceanMassKg = std::max(0.0, exchangeableLiquid - std::max(0.0, active - uncondensed));
+    ledger.riverMassKg = running;
     air.waterLedger = ledger;
     syncWeatherLakes(air, std::move(lakes));
     air.waterLedger.initialMassKg = air.waterLedger.totalMassKg();
@@ -180,6 +184,7 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
     const GeologicalWaterTargets targets{
         rockWaterVolume(planet) * LiquidEquivalentDensity,
         std::max(0.0, planet.surfaceWater) * LiquidEquivalentDensity,
+        planet.riverWater ? planet.riverWater->volumeM3 * LiquidEquivalentDensity : 0.0,
     };
     syncWeatherLakes(air, projectWeatherLakes(air, planet), targets);
 }

@@ -43,7 +43,9 @@ struct SphereSample {
     double groundHeight{};   // m above PlanetRadius
     double rockHeight{};     // m above PlanetRadius
     double seaLevel{};       // m above PlanetRadius
-    double freshwaterLevel{-1e5}; // m above PlanetRadius (> groundHeight in lakes/rivers; DREV-014)
+    double freshwaterLevel{DryWaterLevel}; // m above PlanetRadius (> groundHeight in lakes; DREV-014)
+    double riverLevel{DryWaterLevel};      // m above PlanetRadius (> groundHeight in running channels)
+    Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
     double riverDischarge{}; // m³/yr persisted fluvial discharge (DREV-014)
     double waterDepth{};     // m (> 0 under ocean or freshwater)
     double geotherm{};       // K/m

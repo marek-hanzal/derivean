@@ -9,6 +9,8 @@ struct Footing {
     std::optional<double> ground;
     std::optional<double> water;
     bool overOcean{};
+    bool overMarinePool{};
+    bool overRiver{};
     double freshwaterIceCover{};
     double freshwaterIceThicknessM{};
     bool walkableIce{};

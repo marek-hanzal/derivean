@@ -55,10 +55,13 @@ Peixoto, J. P., and Oort, A. H. (1992). *Physics of Climate*. American Institute
 
 ## Flow, routing and ground water
 
-### Manning 1891: friction of open-channel flow
+### Manning 1891; Dalrymple and Benson 1967: friction and slope-area open-channel flow
 Manning, R. (1891). On the flow of water in open channels and pipes. *Transactions of the Institution of Civil Engineers of Ireland* 20, 161–207.
-- **Model:** depth-averaged flow speed against slope and bed roughness; n = 0.035 for a natural bed.
-- **Used in:** `@simulation/src/hydrology/constant/Water.hpp:9`, `@simulation/src/hydrology/fn/Surge.cpp:21`.
+
+Dalrymple, T., and Benson, M. A. (1967). Measurement of peak discharge by the slope-area method. *U.S. Geological Survey Techniques of Water-Resources Investigations*, Book 3, Chapter A2, 12 pp. doi:10.3133/twri03A2
+- **Model:** depth-averaged open-channel flow speed against friction slope, hydraulic radius $R_h = A / P$, and bed roughness $n = 0.035$ for natural gravel/cobble channels; asymmetric triangular cross-sections invert $Q = (1/n)\,A\,R_h^{2/3}\,S^{1/2}$ for bankfull-clamped depth and speed.
+- **Used in:** `@simulation/src/hydrology/constant/Water.hpp:9`, `@simulation/src/hydrology/fn/Surge.cpp:21`, `@simulation/src/sphere/fn/RiverSection.cpp:25`, `@simulation/src/sphere/fn/SphereRiverWater.cpp:132`.
+- **Checked by:** `testSphereRiverWater` in `@simulation/test/SphereRiverWater.cpp` (exact asymmetric wetted-perimeter inversion, bankfull clamping, and affine prism volume integral).
 
 ### Darcy 1856: seepage through porous ground
 Darcy, H. (1856). *Les fontaines publiques de la ville de Dijon*. Victor Dalmont, Paris. (Note D, the sand-column experiments)

@@ -1,5 +1,5 @@
 // Cohesive local water projection: wet geometry and connectivity, tidal/Ekman/river currents,
-// estuarine plumes, freshwater ice lid, and terrain-aware point queries (729 lines).
+// estuarine plumes, freshwater ice lid, and terrain-aware point queries (762 lines).
 // Building and sampling share wet faces for current and plume transport.
 #include "water/fn/WaterFlow.hpp"
 #include "core/fn/Exact.hpp"
@@ -87,23 +87,39 @@ bool matches(const WaterFlowGrid& grid, FlowCell cell, WaterMedium medium) {
     return grid.waterBody[i] != 0 && (medium == WaterMedium::Any || grid.medium[i] == medium);
 }
 
+enum class WetOwner : uint8_t { Dry, Ocean, Lake, RetainedSea, River };
+
 struct Surface {
-    WaterMedium medium{WaterMedium::Any};
-    double height{};
+    WetOwner owner{WetOwner::Dry};
+    double height{DryWaterLevel};
 };
+
+WaterMedium wetMedium(WetOwner owner) {
+    if (owner == WetOwner::Dry) return WaterMedium::Any;
+    return owner == WetOwner::Ocean ? WaterMedium::Marine : WaterMedium::Fresh;
+}
 
 Surface wetSurface(const WaterFlowTerrain::Column& col, bool hasOcean, double sea) {
     const bool marine = hasOcean && col.oceanConnected && sea > col.ground;
     const bool fresh = col.freshwaterLevel > col.ground + 0.04;
-    if (fresh && (!marine || col.freshwaterLevel > sea)) return {WaterMedium::Fresh, col.freshwaterLevel};
-    if (marine) return {WaterMedium::Marine, sea};
-    return {};
+    Surface wet;
+    if (fresh && (!marine || col.freshwaterLevel > sea))
+        wet = {col.marinePool ? WetOwner::RetainedSea : WetOwner::Lake, col.freshwaterLevel};
+    else if (marine)
+        wet = {WetOwner::Ocean, sea};
+    // At a mouth or confluence there is one upper liquid boundary. Tide
+    // applies to the ocean's candidate only, never to the river's own head.
+    if (col.riverLevel != DryWaterLevel &&
+        col.riverLevel > col.ground && col.riverLevel >= wet.height)
+        return {WetOwner::River, col.riverLevel};
+    return wet;
 }
 
 WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const TangentAnchor& anchor,
                                    double x, double z, int32_t& hint, double footprint) {
     const auto col = sampleSphereTerrain(planet, localUnitDir(anchor, x, z), &hint, footprint);
-    return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface, col.marinePool};
+    return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface, col.marinePool,
+            col.riverLevel, col.riverVelocity};
 }
 
 // Manning bed stress and a Shields onset (credits/coasts.md). A small,
@@ -238,8 +254,9 @@ WaterFlowGrid buildWaterFlowGrid(
     const bool hasRetainedSea = !hasOcean && planet.surfaceWater > 0.0 &&
         std::any_of(planet.marinePoolLevel.begin(), planet.marinePoolLevel.end(),
                     [](double height) { return height != DryWaterLevel; });
-    if (!hasOcean && !hasRetainedSea && std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
-                                                    [](double height) { return height > -50000.0; })) return g;
+    if (!hasOcean && !hasRetainedSea && !planet.riverWater &&
+        std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
+                     [](double height) { return height > -50000.0; })) return g;
     const int n = WaterFlowGridSize;
     const size_t cells = size_t(n) * size_t(n);
     g.size = n;
@@ -331,6 +348,7 @@ WaterFlowGrid buildWaterFlowGrid(
     std::vector<double> ground(cells, baseSea - 40.0);
     std::vector<double> surface(cells, 0.0);
     std::vector<double> discharge(cells, 0.0);
+    std::vector<WetOwner> owner(cells);
 
     for (size_t idx = 0; idx < cells; ++idx) {
         const auto& col = cached.centers[idx];
@@ -338,13 +356,14 @@ WaterFlowGrid buildWaterFlowGrid(
         discharge[idx] = std::max(0.0, col.riverDischarge);
         if (hasOcean && col.oceanConnected) g.bedDepth[idx] = float(baseSea - col.ground);
         const Surface wet = wetSurface(col, hasOcean, baseSea);
-        g.medium[idx] = wet.medium;
+        owner[idx] = wet.owner;
+        g.medium[idx] = wetMedium(wet.owner);
         surface[idx] = wet.height;
-        if (wet.medium != WaterMedium::Any) g.waterDepth[idx] = float(wet.height - col.ground);
+        if (wet.owner != WetOwner::Dry) g.waterDepth[idx] = float(wet.height - col.ground);
     }
 
-    // A wet face must have a shared liquid interval. Probe shallow faces at their midpoint
-    // to catch ridges between the 8 m cell centres without doubling deep-ocean terrain work.
+    // Standing water needs a shared liquid interval. Probe shallow faces and
+    // rivers at their midpoint to catch dry ground between the 8 m centres.
     for (int z = 0; z < n; ++z) {
         for (int x = 0; x < n; ++x) {
             const FlowCell here{x, z};
@@ -356,15 +375,16 @@ WaterFlowGrid buildWaterFlowGrid(
                 if (!inside(g, there)) continue;
                 const size_t next = indexOf(g, there);
                 if (g.medium[next] == WaterMedium::Any) continue;
-                const bool retainedFace = cached.centers[idx].marinePool || cached.centers[next].marinePool;
+                const bool retainedFace = owner[idx] == WetOwner::RetainedSea || owner[next] == WetOwner::RetainedSea;
                 // A retained sea only shares a face at its standing head
                 // with another inland cell. Ordinary estuaries use the wet interval.
-                if (retainedFace &&
-                    (g.medium[idx] != g.medium[next] || surface[idx] != surface[next])) continue;
+                if (retainedFace && (owner[idx] != owner[next] || surface[idx] != surface[next])) continue;
+                const bool riverHere = owner[idx] == WetOwner::River, riverThere = owner[next] == WetOwner::River;
+                const bool channelFace = riverHere && riverThere;
                 const double top = std::min(surface[idx], surface[next]);
                 const double bottom = std::max(ground[idx], ground[next]);
-                if (top <= bottom) continue;
-                if (top - bottom < 24.0 || g.medium[idx] != g.medium[next]) {
+                if (top <= bottom && !channelFace) continue;
+                if (top - bottom < 24.0 || g.medium[idx] != g.medium[next] || riverHere || riverThere) {
                     auto& column = cached.midpoints[idx * 2 + (d == 3u)];
                     if (!column) {
                         const double wx = g.originX + (x + 0.5 + 0.5 * nb.offset.x) * g.cell;
@@ -372,7 +392,12 @@ WaterFlowGrid buildWaterFlowGrid(
                         column = terrainAt(planet, anchor, wx, wz, hint, 0.0);
                     }
                     const Surface mid = wetSurface(*column, hasOcean, baseSea);
-                    if (mid.medium == WaterMedium::Any || std::min(mid.height, top) <= std::max(column->ground, bottom)) continue;
+                    if (mid.owner == WetOwner::Dry) continue;
+                    if (retainedFace && (mid.owner != WetOwner::RetainedSea || mid.height != top)) continue;
+                    // A sloping channel can be wet at the face even when
+                    // the elevations of its two centre intervals are disjoint.
+                    const bool connectedChannel = channelFace && mid.owner == WetOwner::River;
+                    if (!connectedChannel && std::min(mid.height, top) <= std::max(column->ground, bottom)) continue;
                 }
                 g.openFaces[idx] |= nb.face;
                 g.openFaces[next] |= nb.reverse;
@@ -428,7 +453,13 @@ WaterFlowGrid buildWaterFlowGrid(
             double plume = 0.0;
 
             const auto medium = g.medium[idx];
-            if (medium == WaterMedium::Marine) {
+            const bool river = owner[idx] == WetOwner::River;
+            const bool retainedSea = owner[idx] == WetOwner::RetainedSea;
+            if (river) {
+                const Vec3 velocity = ecefVectorToLocal(anchor, cached.centers[idx].riverVelocity);
+                vx = velocity.x;
+                vz = velocity.z;
+            } else if (medium == WaterMedium::Marine) {
                 // Ocean Ekman + tidal shelf current, accelerated by Bernoulli continuity in shallow/constricted channels
                 // and projected tangentially along coastlines (no-penetration boundary condition U . n = 0).
                 const double dSafe = std::max(0.35, depth);
@@ -446,13 +477,14 @@ WaterFlowGrid buildWaterFlowGrid(
                 }
             }
 
-            // Manning uses hydraulic head, not the local bed normal. In the wide-sheet
-            // approximation R_h is the actual depth, and discharge is an upper flux bound.
+            // Legacy inland sheets can infer flow from their head gradient.
+            // Resolved river velocities come directly from the channel solve.
             const double qM3s = discharge[idx] / 31557600.0;
-            if (qM3s > 0.05 && medium == WaterMedium::Fresh) {
+            if (!river && qM3s > 0.05 && medium == WaterMedium::Fresh) {
                 const FlowCell here{x, z};
                 const auto slope = [&](Face minus, Face plus, size_t stride) {
-                    const bool readMinus = allows(g, here, minus), readPlus = allows(g, here, plus);
+                    const bool readMinus = allows(g, here, minus) && owner[idx - stride] != WetOwner::River;
+                    const bool readPlus = allows(g, here, plus) && owner[idx + stride] != WetOwner::River;
                     if (readMinus && readPlus) return (surface[idx + stride] - surface[idx - stride]) * inv2Cell;
                     if (readPlus) return (surface[idx + stride] - surface[idx]) / g.cell;
                     if (readMinus) return (surface[idx] - surface[idx - stride]) / g.cell;
@@ -469,7 +501,7 @@ WaterFlowGrid buildWaterFlowGrid(
                     plume = clamp01(exact::log10(1.0 + qM3s * 0.25) * 0.42);
                 }
             }
-            if (medium == WaterMedium::Fresh && cached.centers[idx].marinePool && hasMarineCurrent) {
+            if (retainedSea && hasMarineCurrent) {
                 // A retained sea uses its own circulation and keeps inland
                 // fetch and ice. Only the connected ocean carries the tide.
                 const Vec3 direction = localUnitDir(anchor, g.originX + (x + 0.5) * g.cell,
@@ -488,8 +520,8 @@ WaterFlowGrid buildWaterFlowGrid(
             const double incomingX = vx, incomingZ = vz;
             limitNormalFlow(g, {x, z}, vx, vz);
 
-            g.velX[idx] = float(std::clamp(vx, -7.0, 7.0));
-            g.velZ[idx] = float(std::clamp(vz, -7.0, 7.0));
+            g.velX[idx] = float(river ? vx : std::clamp(vx, -7.0, 7.0));
+            g.velZ[idx] = float(river ? vz : std::clamp(vz, -7.0, 7.0));
             const double speed = exact::hypot(g.velX[idx], g.velZ[idx]);
             if (medium == WaterMedium::Fresh) {
                 const double gravitySpeed = std::sqrt(kGravity * g.waterDepth[idx]);
@@ -506,9 +538,10 @@ WaterFlowGrid buildWaterFlowGrid(
                 // fast turbulent channels remain open until deeper sub-zero temperatures.
                 const double airLapse = 6.5e-3 * (surface[idx] - refElevM);
                 const double meanLapse = 6.5e-3 * (surface[idx] - centerMacroElev);
+                const double iceFlow = river ? length(cached.centers[idx].riverVelocity) : speed;
                 const FreshwaterIce fIce = freshwaterIceState(
-                    refAirTempC - airLapse, centerMeanC - meanLapse, discharge[idx],
-                    g.waterDepth[idx], cached.centers[idx].marinePool, speed);
+                    refAirTempC - airLapse, centerMeanC - meanLapse, river ? 0.0 : discharge[idx],
+                    g.waterDepth[idx], retainedSea, iceFlow);
                 if (fIce.cover > 0.0) {
                     g.iceCover[idx] = float(fIce.cover);
                     const float openFrac = float(1.0 - fIce.cover);

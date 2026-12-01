@@ -20,6 +20,7 @@ namespace derivean::sim {
 inline constexpr double DryWaterLevel = -1e5;
 struct VolcanicDepositSnapshot;
 struct SphereLandform;
+struct SphereRiverWater;
 
 // Solid ledgers use m³ of original rock per lithology. The water ledger uses m³ of liquid equivalent.
 struct SphereLedger {
@@ -135,6 +136,7 @@ struct SpherePlanet {
     std::vector<VolcanicVent> volcanicVents;
     std::shared_ptr<const VolcanicDepositSnapshot> volcanicDeposits;
     std::shared_ptr<const SphereLandform> landform;
+    std::shared_ptr<const SphereRiverWater> riverWater;
     std::vector<SphereRiverExchange> landformExchange; // accepted fluvial exchange since the last refinement step
 
     // Conservative finite-volume crust reservoirs per Voronoi cell (m³).

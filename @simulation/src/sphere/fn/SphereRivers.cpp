@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (509 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (535 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -26,10 +26,14 @@ struct RiverNetwork {
     std::vector<double> discharge;
 };
 
-void exchangeLakeWater(SpherePlanet& planet, std::span<double> evaporation, double netToLand) {
+void exchangeLakeWater(SpherePlanet& planet, std::span<double> evaporation,
+                       std::span<double> riverAllowance, double netToLand) {
     auto& marine = planet.marineCellM3;
     if (netToLand > 0.0) {
+        const auto before = riverAllowance.empty() ? std::vector<double>{} : marine;
         const double taken = withdrawSphereLiquid(marine, evaporation, netToLand);
+        for (size_t i = 0; i < before.size(); ++i)
+            riverAllowance[i] = std::max(0.0, riverAllowance[i] - (before[i] - marine[i]));
         if (netToLand - taken > 1.0e-12 * planet.surfaceWater)
             throw std::logic_error("lake growth exceeds available marine evaporation");
         return;
@@ -60,7 +64,8 @@ void exchangeLakeWater(SpherePlanet& planet, std::span<double> evaporation, doub
     marine[last] += remaining;
 }
 
-RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = false) {
+RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = false,
+                        SphereRiverFunding* riverFunding = nullptr) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     RiverNetwork flow;
@@ -95,8 +100,11 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
     };
     const bool hasMarineStock = !planet.marineCellM3.empty();
     std::vector<double> evaporation(hasMarineStock && dtYears > 0.0 ? n : 0);
+    const double fundingYears = dtYears > 0.0 ? dtYears : 1.0;
+    if (riverFunding) riverFunding->marineAllowanceM3.assign(hasMarineStock ? n : 0, 0.0);
     double marineEvaporation = 0.0;
     double exposedEvaporation = 0.0;
+    double fundingExposedEvap = 0.0;
     bool exposedFreshwater = false;
     bool hasAnyMarine = false;
     std::vector<double> marineHead(n, DryWaterLevel);
@@ -113,9 +121,16 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
             if (!settling && head > planet.freshwaterLevel[i] && kelvin > 271.35f) {
                 const double demand = double(evaporativeDemand(kelvin - 273.15f)) * grid.area[i];
                 marineEvaporation += demand;
-                if (!evaporation.empty() && demand > 0.0) {
-                    evaporation[i] = demand;
-                    exposedEvaporation += std::min(planet.marineCellM3[i], demand * dtYears);
+                if (hasMarineStock && demand > 0.0) {
+                    const double cap = std::min(planet.marineCellM3[i], demand * fundingYears);
+                    if (!evaporation.empty()) {
+                        evaporation[i] = demand;
+                        exposedEvaporation += cap;
+                    }
+                    if (riverFunding) {
+                        riverFunding->marineAllowanceM3[i] = cap;
+                        fundingExposedEvap += cap;
+                    }
                 }
             }
         } else if (!settling && kelvin > 273.15f) {
@@ -266,10 +281,20 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
     if (storing) {
         planet.freshwaterVolume = std::accumulate(planet.freshwaterCellM3.begin(), planet.freshwaterCellM3.end(), 0.0);
         if (hasMarineStock && dtYears > 0.0)
-            exchangeLakeWater(planet, evaporation, toMarine + (planet.freshwaterVolume - priorFresh));
+            exchangeLakeWater(planet, evaporation,
+                              riverFunding ? std::span(riverFunding->marineAllowanceM3) : std::span<double>{},
+                              toMarine + (planet.freshwaterVolume - priorFresh));
     }
     if (!settling)
         for (size_t i = 0; i < n; ++i) planet.riverDischarge[i] = float(flow.discharge[i]);
+    if (riverFunding && hasMarineStock) {
+        if (!evaporation.empty()) {
+            riverFunding->availableM3 = marineTransferM3;
+        } else {
+            const double annualRunoff = std::accumulate(own.begin(), own.end(), 0.0);
+            riverFunding->availableM3 = std::min(fundingExposedEvap, annualRunoff);
+        }
+    }
     return flow;
 }
 
@@ -327,12 +352,13 @@ void settleSphereLakes(SpherePlanet& planet) {
     else settleSphereStandingWater(planet, false);
 }
 
-void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange) {
+void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange,
+                        SphereRiverFunding* riverFunding) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     if (dtYears > 0.0 && !exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("river exchanges must have one entry per cell");
-    const RiverNetwork flow = routeWater(planet, dtYears);
+    const RiverNetwork flow = routeWater(planet, dtYears, false, riverFunding);
     if (dtYears <= 0.0 || flow.order.empty()) return;
     std::vector<Load> load(n);
     std::vector<double> marineMouthQ(n, 0.0);

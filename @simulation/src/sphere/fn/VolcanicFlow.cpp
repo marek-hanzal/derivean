@@ -226,7 +226,8 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, SpherePlanet& 
                 const auto terrain = sampleSphereTerrain(planet, dir);
                 const auto& d = terrain.volcanicDeposit;
                 const double base = terrain.ground - d.lavaM - d.pyroclastM + d.iceMeltM;
-                const double water = std::max(terrain.oceanConnected ? terrain.seaLevel : DryWaterLevel, terrain.freshwaterLevel);
+                const double water = std::max({terrain.oceanConnected ? terrain.seaLevel : DryWaterLevel,
+                    terrain.freshwaterLevel, terrain.riverLevel});
                 const auto substrate = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicSurface : terrain.surface;
                 const double cover = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicCoverM : terrain.cover;
                 const double ice = substrate == Material::Snow || substrate == Material::Ice ? cover + d.iceMeltM : 0.0;

@@ -1,4 +1,4 @@
-// Midpoint topology, lumped areas and spherical lookup use the same nested mesh (281 lines).
+// Midpoint topology, lumped areas and spherical lookup use the same nested mesh (284 lines).
 #include "sphere/fn/SphereDetailGrid.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -250,7 +250,8 @@ std::array<int32_t, 3> sphereDetailFaceAt(const SphereDetailGrid& grid, int32_t 
     return childFace(parent, split.childMidpoints[first], second);
 }
 
-TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const TriangleSample& coarseSample) {
+TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const TriangleSample& coarseSample,
+                                          int32_t* faceOut) {
     const auto& coarse = *grid.coarse;
     const int32_t root = coarseFaceOf(coarse, coarseSample.v);
     const auto& face = coarse.triangles[root].v;
@@ -270,7 +271,9 @@ TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const Tr
     weights = childWeights(grid, split.childMidpoints[first], second, inside);
     const double sum = weights[0] + weights[1] + weights[2];
     for (double& weight : weights) weight /= sum;
-    return {sphereDetailFaceAt(grid, Descendants * root + Children * first + second), weights};
+    const int32_t detailFace = Descendants * root + Children * first + second;
+    if (faceOut) *faceOut = detailFace;
+    return {sphereDetailFaceAt(grid, detailFace), weights};
 }
 
 int32_t locateSphereDetailVertex(const SphereDetailGrid& grid, Vec3 direction, int32_t hint) {

@@ -573,7 +573,7 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
     } else {
         frame.waterLevel = inRoofedCave ? std::nullopt : footing.water;
         frame.overOcean = !inRoofedCave && footing.overOcean;
-        frame.overMarinePool = frame.waterLevel.has_value() && !frame.overOcean && footing.column.marinePool;
+        frame.overMarinePool = frame.waterLevel.has_value() && !frame.overOcean && footing.overMarinePool;
     }
     frame.siteReady = frame.localReady = frame.regionReady = true;
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();

@@ -13,7 +13,8 @@ TriangleSample sphereDetailAnchorAt(const SphereDetailGrid& grid, int32_t vertex
 std::array<int32_t, 3> sphereDetailFaceAt(const SphereDetailGrid& grid, int32_t face);
 
 // The coarse sample must come from locateTriangle on this grid's coarse mesh.
-TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const TriangleSample& coarseSample);
+TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const TriangleSample& coarseSample,
+                                          int32_t* faceOut = nullptr);
 int32_t locateSphereDetailVertex(const SphereDetailGrid& grid, Vec3 direction, int32_t hint = -1);
 
 } // namespace derivean::sim

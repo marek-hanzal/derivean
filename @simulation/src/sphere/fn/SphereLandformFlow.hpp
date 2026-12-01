@@ -8,6 +8,7 @@ namespace derivean::sim {
 
 class Workers;
 struct SphereDetailGrid;
+struct SpherePlanet;
 
 struct LandformColumn {
     LandformLayers base{};
@@ -24,9 +25,25 @@ struct LandformFlow {
     float rockCut{}, coverCut{}, deposit{};
 };
 
+struct LandformDrain {
+    int32_t downstream{-1};
+    int32_t outlet{-1}; // Fine vertex in a verified standing-water body.
+    double dischargeM3Yr{};
+};
+
+struct LandformDrainage {
+    std::vector<float> elevation;
+    std::vector<LandformDrain> reach;
+};
+
 std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
                                             std::span<const LandformColumn> column,
                                             std::span<const LandformLayers> advected,
                                             Workers* workers);
+
+std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, Workers* workers);
+
+LandformDrainage routeLandformChannels(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
+                                      std::span<const LandformLayers> relief, Workers* workers);
 
 } // namespace derivean::sim

@@ -21,6 +21,8 @@ struct WaterFlowTerrain {
         bool oceanConnected;
         Material material{Material::Bedrock};
         bool marinePool{false};
+        double riverLevel{DryWaterLevel};
+        Vec3 riverVelocity{};
     };
 
     uint64_t planetSeed{};

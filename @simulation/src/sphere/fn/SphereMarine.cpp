@@ -2,6 +2,7 @@
 
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/SphereWaterBasins.hpp"
+#include "sphere/type/SphereRiverWater.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -129,7 +130,8 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
         storedRem = (next - storedMarine) - (v - storedRem);
         storedMarine = next;
     }
-    const double stored = storedMarine + planet.freshwaterVolume;
+    const double running = planet.riverWater ? planet.riverWater->volumeM3 : 0.0;
+    const double stored = storedMarine + planet.freshwaterVolume + running;
     const double allowance = 1.0e-12 * std::max({planet.ledger.waterInventory, stored, planet.surfaceWater});
     if (std::abs(stored - planet.surfaceWater) > allowance) return false;
 
@@ -184,10 +186,11 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool p
         marineSum = mn;
     }
     planet.freshwaterVolume = freshSum;
-    const double stored = marineSum + freshSum;
+    const double running = planet.riverWater ? planet.riverWater->volumeM3 : 0.0;
+    const double stored = marineSum + freshSum + running;
     const double allowance = 1.0e-12 * std::max({planet.ledger.waterInventory, stored, planet.surfaceWater});
     if (std::abs(stored - planet.surfaceWater) > allowance)
-        throw std::logic_error("standing water does not match the condensed inventory");
+        throw std::logic_error("standing and running water do not match the condensed inventory");
     // All physical transfers already happened at their source or sink. Close
     // the scalar phase reservoir against the spatial stock within roundoff.
     planet.surfaceWater = stored;

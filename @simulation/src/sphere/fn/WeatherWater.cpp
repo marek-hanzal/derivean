@@ -9,9 +9,50 @@
 #include "sphere/fn/WeatherGrid.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <span>
 #include <utility>
 
 namespace derivean::sim {
+namespace {
+
+double takeWaterKg(double& stock, double requestedKg) {
+    if (!(requestedKg > 0.0)) return 0.0;
+    const double before = stock;
+    stock -= std::min(stock, requestedKg);
+    // A rounded debit must not overshoot an absolute geological target.
+    if (before - stock > requestedKg) stock = std::nextafter(stock, before);
+    return before - stock;
+}
+
+double takeColumnWaterKg(double& mass, std::vector<double>& columns, double requestedKg) {
+    if (mass <= 0.0 || columns.empty() || requestedKg <= 0.0) return 0.0;
+    const double before = mass;
+    const double taken = takeWaterKg(mass, requestedKg);
+    const double retained = mass / before;
+    for (double& column : columns) column *= retained;
+    return taken;
+}
+
+void reserveRunningWater(SpectralAir& air, double target, std::span<const double> lakeTargets) {
+    auto& water = air.waterLedger;
+    const double wanted = target - water.riverMassKg;
+    if (wanted <= 0.0) return;
+    double paid = takeWaterKg(water.oceanMassKg, wanted);
+    // Live weather can hold part of the condensed runoff supply on land and in
+    // active tropospheric vapour. Never convert uncondensed geological steam.
+    paid += takeColumnWaterKg(water.surfaceMassKg, air.surfaceWater, wanted - paid);
+    paid += takeColumnWaterKg(water.vapourMassKg, air.moisture, wanted - paid);
+    paid += takeColumnWaterKg(water.soilMassKg, air.soilMoisture, wanted - paid);
+    paid += takeColumnWaterKg(water.snowpackMassKg, air.snowpack, wanted - paid);
+    for (size_t i = 0; i < lakeTargets.size() && paid < wanted; ++i) {
+        double& lake = air.lakeWaterKg[i];
+        paid += takeWaterKg(lake, std::min(wanted - paid, lake - lakeTargets[i]));
+    }
+    water.riverMassKg += paid;
+}
+
+} // namespace
 
 void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
     const auto& b = air.basis;
@@ -112,6 +153,7 @@ void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes, std::optional<Geolog
     // exchange. The remaining budget can then fill lake targets that grew.
     water.oceanMassKg += supply;
     if (geology) {
+        water.oceanMassKg += takeWaterKg(water.riverMassKg, water.riverMassKg - geology->riverMassKg);
         const double interiorChange = std::clamp(geology->interiorMassKg - water.interiorMassKg,
             -water.interiorMassKg, water.uncondensedMassKg + water.oceanMassKg);
         const double fromOcean = std::max(0.0, interiorChange - water.uncondensedMassKg);
@@ -124,6 +166,7 @@ void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes, std::optional<Geolog
         water.uncondensedMassKg -= condensed;
         water.oceanMassKg += condensed;
         air.condensedReferenceKg += condensed;
+        reserveRunningWater(air, geology->riverMassKg, lakes.targetMassKg);
     }
     // The geological delta draws from the liquid stock. An unchanged target preserves the local
     // rain/evaporation balance, while cells whose lake disappears release their remaining water.

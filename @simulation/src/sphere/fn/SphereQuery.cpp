@@ -1,4 +1,4 @@
-// ECEF world sampling and lifecycle (352 lines). Both share the spherical calendar and weather.
+// ECEF world sampling and lifecycle (359 lines). Both share the spherical calendar and weather.
 #include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
@@ -198,7 +198,8 @@ Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers) {
 double sphereWaterSurface(const SphereTerrainColumn& column) {
     const double ocean = column.oceanConnected && column.seaLevel > column.ground ? column.seaLevel : DryWaterLevel;
     const double fresh = column.freshwaterLevel > column.ground ? column.freshwaterLevel : DryWaterLevel;
-    return std::max(ocean, fresh);
+    const double river = column.riverLevel > column.ground ? column.riverLevel : DryWaterLevel;
+    return std::max({ocean, fresh, river});
 }
 
 double sphereMarineSurface(const SphereTerrainColumn& column) {
@@ -237,10 +238,13 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.rockHeight = col.rock;
     s.seaLevel = world.planet.seaLevel;
     s.freshwaterLevel = col.freshwaterLevel;
+    s.riverLevel = col.riverLevel;
+    s.riverVelocity = col.riverVelocity;
     s.riverDischarge = col.riverDischarge;
     const double oceanDepth = col.oceanConnected ? std::max(0.0, world.planet.seaLevel - col.ground) : 0.0;
-    const double standingDepth = std::max(0.0, col.freshwaterLevel - col.ground);
-    s.waterDepth = std::max(oceanDepth, standingDepth);
+    const double inlandLevel = std::max(col.freshwaterLevel, col.riverLevel);
+    const double inlandDepth = std::max(0.0, inlandLevel - col.ground);
+    s.waterDepth = std::max(oceanDepth, inlandDepth);
     s.geotherm = col.geotherm;
     s.digFloor = col.digFloor;
     s.surface = col.surface;
@@ -255,7 +259,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     s.volcanicDeposit = col.volcanicDeposit;
     s.dayHours = world.planet.mantle.dayHours;
     const bool inOcean = col.oceanConnected && altitude <= world.planet.seaLevel;
-    const bool inFresh = !inOcean && col.freshwaterLevel > col.ground && altitude <= col.freshwaterLevel;
+    const bool inFresh = !inOcean && inlandLevel > col.ground && altitude <= inlandLevel;
     s.material = altitude > col.ground
         ? ((inOcean || inFresh) ? Material::Water : Material::Air)
         : sphereSolidAt(world.planet, col, u, altitude);
@@ -304,12 +308,15 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
         s.seaIce = 0.0;
     }
 
-    if (!col.oceanConnected && standingDepth > 0.05) {
+    if (oceanDepth <= 0.0 && inlandDepth > 0.05) {
         const double meanTempC = world.planet.temperature.size() == nCells
             ? (sampleField(world.planet.temperature, tri) - 273.15)
             : (air.temperature - 273.15);
+        const bool running = col.riverLevel > col.ground && col.riverLevel >= col.freshwaterLevel;
+        const double flowSpeed = running ? length(col.riverVelocity) : -1.0;
         const FreshwaterIce fIce = freshwaterIceState(
-            air.temperature - 273.15, meanTempC, col.riverDischarge, standingDepth, col.marinePool);
+            air.temperature - 273.15, meanTempC, running ? 0.0 : col.riverDischarge, inlandDepth,
+            !running && col.marinePool, flowSpeed);
         s.freshwaterIce = fIce.cover;
         s.freshwaterIceThicknessM = fIce.thicknessM;
     }

@@ -17,6 +17,7 @@ struct WeatherLakes {
 struct GeologicalWaterTargets {
     double interiorMassKg;
     double condensedMassKg;
+    double riverMassKg{};
 };
 
 WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& planet);

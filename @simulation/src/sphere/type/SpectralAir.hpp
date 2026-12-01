@@ -56,11 +56,12 @@ struct WaterCycleLedger {
     double uncondensedMassKg{};  // background steam available to surface condensation
     double oceanMassKg{};
     double lakeMassKg{};        // inland standing water after local weather transfers
+    double riverMassKg{};       // running channel water held outside the standing reservoirs
     double vapourMassKg{};
     double snowpackMassKg{};
     double surfaceMassKg{};
     double soilMassKg{};
-    double totalMassKg() const { return interiorMassKg + uncondensedMassKg + oceanMassKg + lakeMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
+    double totalMassKg() const { return interiorMassKg + uncondensedMassKg + oceanMassKg + lakeMassKg + riverMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
 };
 
 // Pure spectral Y_lm + FFT global atmosphere state (no cubed-sphere stencils, no CG, no seams).

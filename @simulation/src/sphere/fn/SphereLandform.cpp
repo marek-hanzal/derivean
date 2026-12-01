@@ -1,5 +1,5 @@
 // Landform evolution shares one layer balance and capacity constraint across
-// advection, fluvial redistribution and changes in the regional bed (361 lines).
+// advection, fluvial redistribution and changes in the regional bed (375 lines).
 #include "sphere/fn/SphereLandform.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -265,6 +265,20 @@ void reconcileLandform(SpherePlanet& planet, Workers* workers) {
 }
 
 } // namespace
+
+std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, Workers* workers) {
+    const auto& detail = *planet.landform->grid;
+    const auto regional = readRegionalColumns(planet, detail, true, workers);
+    std::vector<LandformColumn> columns(detail.centre.size());
+    const auto read = [&](int begin, int end) {
+        for (int i = begin; i < end; ++i)
+            columns[size_t(i)] = readColumn(planet, detail, regional, i, sphereDetailAnchorAt(detail, i));
+    };
+    const int count = int(columns.size());
+    if (workers && count >= 8192) workers->parallelFor(count, read, 4096);
+    else read(0, count);
+    return columns;
+}
 
 void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYears, bool runoffAvailable) {
     const auto& previous = planet.landform;

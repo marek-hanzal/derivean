@@ -1,4 +1,4 @@
-// End-to-end spherical world suite (1217 lines). The shared fixture exercises geology through gameplay queries.
+// End-to-end spherical world suite (1220 lines). The shared fixture exercises geology through gameplay queries.
 // checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
@@ -28,6 +28,7 @@
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
+#include "sphere/type/SphereRiverWater.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -324,8 +325,10 @@ void checkSphereWorld() {
         oceanVol += std::max(0.0, sea - std::max(bed, fresh)) * grid.area[c];
         if (std::max(sea, fresh) <= bed) landArea += grid.area[c];
     }
-    const double volErr = std::abs(oceanVol + world.planet.freshwaterVolume - world.planet.surfaceWater) / world.planet.surfaceWater;
-    expect(volErr < 1e-11, "connected sea and inland storage close the condensed water inventory", volErr);
+    const double running = world.planet.riverWater ? world.planet.riverWater->volumeM3 : 0.0;
+    const double volErr = std::abs(oceanVol + world.planet.freshwaterVolume + running - world.planet.surfaceWater) / world.planet.surfaceWater;
+    expect(volErr < 1e-11, "connected sea, lakes and running rivers close the condensed water inventory", volErr);
+    expect(world.planet.riverWater && !world.planet.riverWater->banks.empty(), "mature wet planet has resolved flowing river channels");
     const double landShare = landArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
     expect(landShare > 0.0 && landShare < 1.0, "wet ocean basins and emergent land", landShare);
 

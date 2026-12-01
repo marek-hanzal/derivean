@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1806 lines). The
+// Cohesive geological replay and material-budget suite (1945 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -28,6 +28,7 @@
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
+#include "sphere/type/SphereRiverWater.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
@@ -100,8 +101,14 @@ void equalGeology(const SpherePlanet& actual, const SpherePlanet& expected) {
             "elevation, crust, slabs and deformation are identical");
     const double marine = std::accumulate(actual.marineCellM3.begin(), actual.marineCellM3.end(), 0.0);
     const double fresh = std::accumulate(actual.freshwaterCellM3.begin(), actual.freshwaterCellM3.end(), 0.0);
-    require(std::abs(marine + fresh - actual.surfaceWater) <= 1.0e-12 * actual.ledger.waterInventory,
+    const double running = actual.riverWater ? actual.riverWater->volumeM3 : 0.0;
+    require(std::abs(marine + fresh + running - actual.surfaceWater) <= 1.0e-12 * actual.ledger.waterInventory,
             "the spatial liquid stocks close the condensed water budget");
+    require(bool(actual.riverWater) == bool(expected.riverWater) &&
+            (!actual.riverWater || (actual.riverWater->volumeM3 == expected.riverWater->volumeM3 &&
+                                    actual.riverWater->banks.size() == expected.riverWater->banks.size() &&
+                                    actual.riverWater->receipts.size() == expected.riverWater->receipts.size())),
+            "running river channel water matches across replay");
     require(actual.marineCellM3 == expected.marineCellM3 &&
             actual.seaLevel == expected.seaLevel && actual.marineSourceCell == expected.marineSourceCell &&
             actual.marinePoolLevel == expected.marinePoolLevel && actual.freshwaterLevel == expected.freshwaterLevel &&

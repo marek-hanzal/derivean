@@ -1,4 +1,4 @@
-// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (470 lines).
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (590 lines).
 // Persists all authoritative physical fields explicitly field-by-field and reconstructs
 // immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
 #include "sphere/fn/SphereCheckpoint.hpp"
@@ -9,10 +9,13 @@
 #include "sphere/fn/SphereDetailGrid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/type/SphereLandform.hpp"
+#include "sphere/type/SphereRiverWater.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <numeric>
 #include <type_traits>
 
 namespace derivean::sim {
@@ -210,7 +213,7 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
     w.pod(uint64_t(p.eventLedger.events.size()));
     for (const auto& e : p.eventLedger.events) writeEvent(w, e);
 
-    // Landform (optional fine mesh)
+    // Landform (optional fine mesh) and flowing channel water
     w.flag(p.landform != nullptr);
     if (p.landform) {
         w.pod(p.landform->years);
@@ -218,6 +221,40 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
         w.vecPod(p.landform->active);
     }
     w.vecPod(p.landformExchange);
+    w.flag(p.riverWater != nullptr);
+    if (p.riverWater) {
+        w.pod(p.riverWater->volumeM3);
+        w.pod(p.riverWater->priorSurfaceWater);
+        w.pod(p.riverWater->priorSeaLevel);
+        w.pod(p.riverWater->priorFreshwaterVolume);
+        w.pod(p.riverWater->priorMarineSourceCell);
+        w.pod(uint64_t(p.riverWater->banks.size()));
+        for (const auto& bank : p.riverWater->banks) {
+            w.pod(bank.face);
+            w.pod(bank.bankCorner);
+            w.pod(bank.riseM);
+            w.pod(bank.depthM);
+            w.pod(bank.runM);
+            w.pod(bank.flowAxis);
+        }
+        w.pod(uint64_t(p.riverWater->receipts.size()));
+        for (const auto& receipt : p.riverWater->receipts) {
+            w.pod(receipt.cell);
+            w.pod(receipt.priorMarineM3);
+        }
+        w.pod(uint64_t(p.riverWater->marineRestores.size()));
+        for (const auto& restore : p.riverWater->marineRestores) {
+            w.pod(restore.cell);
+            w.pod(restore.priorPoolLevel);
+            w.pod(restore.priorOceanWet);
+        }
+        w.pod(uint64_t(p.riverWater->freshwaterRestores.size()));
+        for (const auto& restore : p.riverWater->freshwaterRestores) {
+            w.pod(restore.cell);
+            w.pod(restore.priorFreshM3);
+            w.pod(restore.priorFreshLevel);
+        }
+    }
 
     // Per-cell reservoirs and derived fields
     w.vecPod(p.felsic);
@@ -420,6 +457,88 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
         p.landform = std::move(lf);
     }
     r.vecPod(p.landformExchange);
+    bool hasRiverWater = false;
+    r.flag(hasRiverWater);
+    if (hasRiverWater) {
+        auto rw = std::make_shared<SphereRiverWater>();
+        r.pod(rw->volumeM3);
+        r.pod(rw->priorSurfaceWater);
+        r.pod(rw->priorSeaLevel);
+        r.pod(rw->priorFreshwaterVolume);
+        r.pod(rw->priorMarineSourceCell);
+        if (!r.ok || !std::isfinite(rw->volumeM3) || rw->volumeM3 < 0.0
+            || !std::isfinite(rw->priorSurfaceWater) || rw->priorSurfaceWater < 0.0
+            || !std::isfinite(rw->priorSeaLevel)
+            || !std::isfinite(rw->priorFreshwaterVolume) || rw->priorFreshwaterVolume < 0.0
+            || rw->priorMarineSourceCell < -1 || rw->priorMarineSourceCell >= p.grid->cells)
+            return std::nullopt;
+        uint64_t bankCount = 0;
+        r.pod(bankCount);
+        const size_t coarseTriCount = p.grid->triangles.size();
+        const uint64_t maxDetailFaces = uint64_t(coarseTriCount) * 16ULL;
+        if (!r.ok || bankCount > maxDetailFaces) return std::nullopt;
+        rw->banks.resize(size_t(bankCount));
+        rw->coarseFaces.resize(coarseTriCount + 1);
+        rw->supported.resize(size_t(p.grid->cells));
+        int32_t prevFace = -1;
+        for (auto& bank : rw->banks) {
+            r.pod(bank.face);
+            r.pod(bank.bankCorner);
+            r.pod(bank.riseM);
+            r.pod(bank.depthM);
+            r.pod(bank.runM);
+            r.pod(bank.flowAxis);
+            if (!r.ok || bank.face <= prevFace || uint64_t(bank.face) >= maxDetailFaces || bank.bankCorner >= 3
+                || !std::isfinite(bank.riseM) || !(bank.riseM > 0.0)
+                || !std::isfinite(bank.depthM) || bank.depthM < 0.0 || bank.depthM > bank.riseM
+                || !std::isfinite(bank.runM) || bank.runM < 0.0
+                || !std::isfinite(bank.flowAxis.x) || !std::isfinite(bank.flowAxis.y) || !std::isfinite(bank.flowAxis.z))
+                return std::nullopt;
+            prevFace = bank.face;
+            const int32_t coarseFace = bank.face / 16;
+            ++rw->coarseFaces[size_t(coarseFace + 1)];
+            for (const int32_t corner : p.grid->triangles[size_t(coarseFace)].v)
+                rw->supported[size_t(corner)] = 1;
+        }
+        std::partial_sum(rw->coarseFaces.begin(), rw->coarseFaces.end(), rw->coarseFaces.begin());
+        uint64_t receiptCount = 0;
+        r.pod(receiptCount);
+        if (!r.ok || receiptCount > uint64_t(p.grid->cells)) return std::nullopt;
+        rw->receipts.resize(size_t(receiptCount));
+        for (auto& receipt : rw->receipts) {
+            r.pod(receipt.cell);
+            r.pod(receipt.priorMarineM3);
+            if (!r.ok || receipt.cell < 0 || receipt.cell >= p.grid->cells
+                || !std::isfinite(receipt.priorMarineM3) || receipt.priorMarineM3 < 0.0)
+                return std::nullopt;
+        }
+        uint64_t restoreCount = 0;
+        r.pod(restoreCount);
+        if (!r.ok || restoreCount > uint64_t(p.grid->cells)) return std::nullopt;
+        rw->marineRestores.resize(size_t(restoreCount));
+        for (auto& restore : rw->marineRestores) {
+            r.pod(restore.cell);
+            r.pod(restore.priorPoolLevel);
+            r.pod(restore.priorOceanWet);
+            if (!r.ok || restore.cell < 0 || restore.cell >= p.grid->cells
+                || !std::isfinite(restore.priorPoolLevel) || restore.priorOceanWet > 1)
+                return std::nullopt;
+        }
+        uint64_t freshRestoreCount = 0;
+        r.pod(freshRestoreCount);
+        if (!r.ok || freshRestoreCount > uint64_t(p.grid->cells)) return std::nullopt;
+        rw->freshwaterRestores.resize(size_t(freshRestoreCount));
+        for (auto& restore : rw->freshwaterRestores) {
+            r.pod(restore.cell);
+            r.pod(restore.priorFreshM3);
+            r.pod(restore.priorFreshLevel);
+            if (!r.ok || restore.cell < 0 || restore.cell >= p.grid->cells
+                || !std::isfinite(restore.priorFreshM3) || restore.priorFreshM3 < 0.0
+                || !std::isfinite(restore.priorFreshLevel))
+                return std::nullopt;
+        }
+        p.riverWater = std::move(rw);
+    }
 
     r.vecPod(p.felsic);
     r.vecPod(p.primordialMafic);
@@ -464,6 +583,7 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     if (!r.ok || r.pos != raw->size()) return std::nullopt;
     const size_t n = size_t(p.grid->cells);
     if (p.felsic.size() != n || p.basalt.size() != n || p.elevation.size() != n) return std::nullopt;
+    if (!p.marineCellM3.empty() && p.marineCellM3.size() != n) return std::nullopt;
     return p;
 }
 
