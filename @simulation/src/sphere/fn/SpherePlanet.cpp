@@ -1,4 +1,4 @@
-// Planet construction and geological clock (406 lines). Startup and live
+// Planet construction and geological clock (407 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -64,13 +64,14 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
     const double surface = planet.surfaceKelvin;
     {
         ScopedSphereTimer timer(prof ? &prof->mantleUs : nullptr);
-        std::vector<double> conductance, slabCooling;
-        projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface), conductance, slabCooling);
+        std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth;
+        projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface), conductance, slabCooling,
+                                        &plateVelEast, &plateVelNorth);
         // Lateral insulation of the solid lid starts when the magma ocean
         // has sealed. The liquid convection branch retains its own heat closure.
         MantleLidCooling cooling{};
         if (planet.state.magmaOceanClosed) cooling = {conductance, potential - surface};
-        stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears);
+        stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears, plateVelEast, plateVelNorth);
     }
     {
         ScopedSphereTimer timer(prof ? &prof->heatPipesUs : nullptr);

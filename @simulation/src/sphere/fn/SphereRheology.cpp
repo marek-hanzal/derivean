@@ -1,5 +1,5 @@
 // Viscoplastic sheet rheology, nested multi-resolution Picard solve and face-flux
-// projection share one mechanical step (542 lines).
+// projection share one mechanical step (589 lines).
 #include "sphere/fn/SphereRheology.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -62,6 +62,8 @@ struct RheologyWorkspace {
     std::vector<LidStrain> cRates, cBestRates;
     std::vector<LidStrengthProfile> cStrengthProfiles;
     std::vector<double> cLengthSquared, cUpdated, cBestLengths;
+    std::vector<double> cPlasticFrac, cCompression, cLocalizedClosing;
+    std::vector<double> plasticFrac;
 };
 
 RheologyWorkspace& rheologyWorkspace() {
@@ -99,11 +101,11 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
     if (hasUnderthrust) flow.openedCells.resize(nSize);
     const double wetness = planet.ledger.waterInventory > 0.0
         ? std::clamp(planet.surfaceWater / (0.40 * planet.ledger.waterInventory), 0.0, 1.0) : 0.0;
-    // Effective lithospheric Byerlee friction: dry stagnant-lid ~0.12 vs wet
-    // mobile-lid oceanic ~0.022 (Tackley 2000, Fig. 3; Coltice et al. 2019;
-    // Moresi & Solomatov 1998). Fault damage in LidStrength lowers mature plate
-    // boundaries by 85% to ~0.0033 (Gao & Wang 2014; Bercovici & Ricard 2014).
-    const double friction = std::lerp(0.12, 0.022, wetness);
+    // Effective intact lithospheric Byerlee friction: dry stagnant-lid ~0.18 vs wet
+    // intact oceanic ~0.028 (Kohlstedt et al. 1995; Moresi & Solomatov 1998; Tackley
+    // 2000, Fig. 3; Coltice et al. 2019). Fault damage in LidStrength lowers mature
+    // plate boundaries by 90% to ~0.0028 (Gao & Wang 2014; Bercovici & Ricard 2014).
+    const double friction = std::lerp(0.18, 0.028, wetness);
     const double seconds = dtYears * JulianYear;
     double lidEnergy = 0.0;
     if (lidHeat.meanEnergy != 0.0 && lidHeat.boundaryM > 0.0) {
@@ -321,7 +323,7 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
         lenSqOut.resize(snSize);
         updBuf.resize(snSize);
         double bestError = std::numeric_limits<double>::infinity();
-        constexpr int SolveBudget = 4;
+        constexpr int SolveBudget = 6;
         for (int pass = 0; pass <= SolveBudget; ++pass) {
             solveCells([&](int begin, int end) {
                 for (int i = begin; i < end; ++i) {
@@ -362,7 +364,8 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
         }
     };
 
-    if (const LidMomentumGeometry* coarseGeo = lidMomentumCoarseGeometry(*geometry)) {
+    const LidMomentumGeometry* const coarseGeo = lidMomentumCoarseGeometry(*geometry);
+    if (coarseGeo) {
         // Multi-resolution plate mechanics (Brandt 1977; Watts 2001): on fine grids (L6+,
         // ~112 km), solve viscoplastic membrane velocities on the nested parent L-1 grid
         // (~223 km, matching lithospheric flexural scale) with conservative area-weighted
@@ -495,7 +498,7 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
                   ws.bestVelocity, ws.bestRates, ws.bestLengths);
     }
 
-    std::vector<double> plasticFrac(nSize, 0.0);
+    if (!coarseGeo) ws.plasticFrac.assign(nSize, 0.0);
     cells([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double thickness = cachedLid[i];
@@ -505,7 +508,8 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
             planet.shearRate[i] = float(shear);
             planet.viscosity[i] = float(lengthSquared[i] * BasalDrag / (thickness * LithosphereViscosity));
             const double plasticStrain = lidPlasticStrainForStrain(strengthProfiles[i], strain / JulianYear);
-            plasticFrac[i] = strain > 0.0 ? std::clamp(plasticStrain * JulianYear / strain, 0.0, 1.0) : 0.0;
+            if (!coarseGeo)
+                ws.plasticFrac[i] = strain > 0.0 ? std::clamp(plasticStrain * JulianYear / strain, 0.0, 1.0) : 0.0;
             const double damageRate = plasticStrain * JulianYear * (1.0 - planet.magmaShare[i]) / 0.12;
             const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin[i]);
             const double rate = damageRate + recoveryRate;
@@ -533,8 +537,51 @@ LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHea
     if (dtYears > 0.0) {
         flow.compression.resize(grid.edges.size());
         flow.localizedClosing.resize(grid.edges.size());
-        lidContactCompression(grid, lengthSquared, planet.velocity, flow.compression, *geometry, workers,
-                              plasticFrac, flow.localizedClosing);
+        if (coarseGeo) {
+            // Linear prolongation makes triangle strain piecewise-constant across the 4
+            // fine sub-triangles of each coarse triangle, which would zero a fine-grid
+            // bridge-vs-flank contrast. Evaluate fault localization on the coarse L-1
+            // mechanical grid and scatter to the 4 exact parallel fine edges per coarse edge.
+            const IcoGrid& cGrid = lidMomentumGrid(*coarseGeo);
+            const MgTransition& tr = lidMomentumCoarseTransition(*geometry);
+            const int cn = cGrid.cells;
+            ws.cPlasticFrac.assign(size_t(cn), 0.0);
+            auto coarseCells = [&](auto&& fn) {
+                if (workers && cn >= 4096) workers->parallelFor(cn, fn, 2048);
+                else fn(0, cn);
+            };
+            coarseCells([&](int begin, int end) {
+                for (int c = begin; c < end; ++c) {
+                    const size_t cs = size_t(c);
+                    if (ws.cLid[cs] <= 0.0) continue;
+                    const double strain = ws.cRates[cs].strain;
+                    if (strain <= 0.0) continue;
+                    const double plasticStrain = lidPlasticStrainForStrain(ws.cStrengthProfiles[cs], strain / JulianYear);
+                    ws.cPlasticFrac[cs] = std::clamp(plasticStrain * JulianYear / strain, 0.0, 1.0);
+                }
+            });
+            ws.cCompression.resize(cGrid.edges.size());
+            ws.cLocalizedClosing.resize(cGrid.edges.size());
+            lidContactCompression(cGrid, ws.cLengthSquared, ws.cVelocity, ws.cCompression, *coarseGeo, workers,
+                                  ws.cPlasticFrac, ws.cLocalizedClosing);
+            lidContactCompression(grid, lengthSquared, planet.velocity, flow.compression, *geometry, workers);
+            const int cEdges = int(cGrid.edges.size());
+            const auto scatterLocalized = [&](int begin, int end) {
+                for (int ce = begin; ce < end; ++ce) {
+                    const double halfRate = 0.5 * ws.cLocalizedClosing[size_t(ce)];
+                    const auto& g = tr.edgeGather[size_t(ce)];
+                    flow.localizedClosing[size_t(g.edgeUM)] = halfRate;
+                    flow.localizedClosing[size_t(g.edgeVM)] = halfRate;
+                    flow.localizedClosing[size_t(g.wing[0].edgeUW_VW)] = halfRate;
+                    flow.localizedClosing[size_t(g.wing[1].edgeUW_VW)] = halfRate;
+                }
+            };
+            if (workers && cEdges >= 4096) workers->parallelFor(cEdges, scatterLocalized, 2048);
+            else scatterLocalized(0, cEdges);
+        } else {
+            lidContactCompression(grid, lengthSquared, planet.velocity, flow.compression, *geometry, workers,
+                                  ws.plasticFrac, flow.localizedClosing);
+        }
     }
     return flow;
 }

@@ -1,5 +1,5 @@
 // Mantle heat exchange, anomaly transport and spectral velocity share one
-// step and one field on the mantle grid (343 lines).
+// step and one field on the mantle grid (348 lines).
 #include "sphere/fn/SphereMantle.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -224,33 +224,35 @@ void setMantleConvectionSpeed(SphereMantle& m, double speedMPerYear) {
 }
 
 void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vector<double>& slabCooling,
-                      double timeYears, double dtYears) {
+                      double timeYears, double dtYears,
+                      std::span<const double> plateVelEast,
+                      std::span<const double> plateVelNorth) {
     if (dtYears <= 0.0) return;
     updateDeepTimeState(m, timeYears);
     const SpectralBasis& b = m.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
+    const bool hasPlateVel = plateVelEast.size() == total && plateVelNorth.size() == total;
 
-    // Accumulate spherical-shell Rayleigh-Benard growth, diffusion, and cubic
+    // Supercritical spherical-shell Rayleigh-Benard growth, diffusion, and cubic
     // saturation in mantle overturns (Chandrasekhar 1961, Ch. VI; Schubert et al.
-    // 2001, §7.4; Turcotte & Schubert 2014, §6.19). A ~30x stiffer lower mantle
-    // widens whole-mantle convective aspect ratio by ~1.35x (Bunge et al. 1996;
-    // Zhong et al. 2000), shifting peak spectral power from l = 4-5 down to Earth's
-    // observed l = 2-3 spectrum while keeping l = 1 damped and allowing continental
-    // thermal blanketing to reorganize cells across Wilson cycles (Gurnis 1988).
+    // 2001, §7.4; Becker & Boschi 2002; Turcotte & Schubert 2014, §6.19).
+    // Modest lower-mantle viscosity widening (1.18x; Bunge et al. 1996; Zhong et al.
+    // 2000) with supercriticality Ra/Ra_c = 2.8 excites a broad Earth-like l = 2..6
+    // convective spectrum (peaking across l = 2..4 with strong l = 5..6 secondary
+    // power) while keeping l = 1 weak and diffusing l >= 7 by physical k^2 diffusion,
+    // preventing both monochromatic l = 2-3 crystallization and over-fragmented drag.
     const double overturns = dtYears * m.rmsSpeed / MantleShellDepthM;
     constexpr double CoreRadiusM = PlanetRadius - MantleShellDepthM;
     constexpr double MidRadiusM = 0.5 * (PlanetRadius + CoreRadiusM);
-    constexpr double LayeredAspectFactor = 1.35; // Bunge et al. (1996), Nature 379:436
+    constexpr double LayeredAspectFactor = 1.18; // Bunge et al. (1996); Zhong et al. (2000)
     constexpr double KzRm = std::numbers::pi * MidRadiusM / (LayeredAspectFactor * MantleShellDepthM);
     constexpr double Kz2Rm2 = KzRm * KzRm;
     constexpr double HalfKz2 = 0.5 * Kz2Rm2;
     constexpr double ThreeHalfKz2 = 1.5 * Kz2Rm2;
     constexpr double PeakInvRac = HalfKz2 / (ThreeHalfKz2 * ThreeHalfKz2 * ThreeHalfKz2);
-    // Supercriticality Ra/Ra_c = 1.65 keeps l = 1 slightly damped, excites l = 2..4
-    // (peaking at l = 2-3), and damps l >= 5 through physical k^2 thermal diffusion.
-    constexpr double EffectiveSupercriticality = 1.65;
-    constexpr double DiffusiveRatePerOverturn = 0.25;
+    constexpr double EffectiveSupercriticality = 2.8;
+    constexpr double DiffusiveRatePerOverturn = 0.14;
     constexpr double CharacteristicAnomalyK = 180.0; // Herzberg et al. (2007) plume/slab excess
     std::vector<double> gainByL(static_cast<size_t>(b.truncation) + 1, 1.0);
     double peakGrowthRate = 0.0;
@@ -275,11 +277,14 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
             double theta = m.temp[idx];
             if (overturns > 0.0) {
                 double dLat = lat, dLon = 0.0;
-                // Gentle lateral stirring prevents pure-gradient poloidal flow from
-                // pinching anomalies into artificial filaments while preserving
-                // exact overturn-rate invariance.
+                // Couple poloidal convective stirring with toroidal Couette shearing
+                // driven by overlying tectonic plate motion (Hager & O'Connell 1979;
+                // Coltice et al. 2019) so thermal upwellings migrate and elongate
+                // instead of locking into static symmetric domes.
+                const double uEast = 0.25 * m.velEast[idx] + (hasPlateVel ? 0.35 * plateVelEast[idx] : 0.0);
+                const double vNorth = 0.25 * m.velNorth[idx] + (hasPlateVel ? 0.35 * plateVelNorth[idx] : 0.0);
                 departureOnSphereTrig(sinL, cosL, b.sinLon[size_t(i)], b.cosLon[size_t(i)],
-                                      0.25 * m.velEast[idx], 0.25 * m.velNorth[idx], dtYears, dLat, dLon);
+                                      uEast, vNorth, dtYears, dLat, dLon);
                 theta = interpolateMantle(mantleInterpolation(b, dLat, dLon), m.temp);
                 theta /= std::sqrt(1.0 + satScale * theta * theta);
             }

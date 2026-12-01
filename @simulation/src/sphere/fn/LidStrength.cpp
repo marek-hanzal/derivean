@@ -84,14 +84,16 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
-    // Intact wet oceanic lithosphere uses effective mobile-lid friction (~0.022;
-    // Tackley 2000, Fig. 3; Coltice et al. 2019), while dehydrated cratonic shields
-    // are 5.5x stronger in yield (~0.12; Lenardic et al. 2003) and ~20x stiffer in
-    // olivine dislocation creep (Hirth & Kohlstedt 1996). Grain-size and pore-fluid
-    // damage weakens mature plate boundaries by 85% (Bercovici & Ricard 2014; Gao & Wang 2014).
+    // Intact wet oceanic lithosphere uses effective mobile-lid Byerlee friction
+    // (~0.028, cohesion ~5 MPa; Kohlstedt et al. 1995; Moresi & Solomatov 1998;
+    // Tackley 2000, Fig. 3; Coltice et al. 2019), keeping oceanic plate interiors rigid
+    // while dehydrated cratonic shields are 3.5x stronger in yield (~0.098; Lenardic et al. 2003)
+    // and ~20x stiffer in olivine dislocation creep (Hirth & Kohlstedt 1996). Grain-size
+    // and pore-fluid damage weakens mature plate boundaries by 90% down to ~0.0028
+    // (Bercovici & Ricard 2014; Gao & Wang 2014), focusing strain into narrow ridges & trenches.
     const double effectiveDmg = dmg * (1.0 - 0.55 * craton);
     const double creepBoost = (1.0 + 20.0 * craton) / (1.0 + 99.0 * effectiveDmg);
-    const double yieldBoost = (1.0 + 4.5 * craton) * (1.0 - 0.85 * effectiveDmg);
+    const double yieldBoost = (1.0 + 2.5 * craton) * (1.0 - 0.90 * effectiveDmg);
     profile.localMaxViscosity = MaximumViscosity * (1.0 + 5.0 * craton);
     const double brittleDepth = BrittleDepthCapM * (1.0 + 0.50 * craton);
     const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;

@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (810 lines).
+// Transit and arc projection stay in that contact's owner (807 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -110,11 +110,11 @@ SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basa
 
 double forcedSlideM(const IcoEdge& edge, double compression, double donorLid,
                     double damage, double massExcess, double attachedExcess, double wantedM) {
-    // Intact lithosphere resists bending (~12 MPa across the ~25% elastic core;
-    // Conrad & Hager 1999; Gurnis et al. 2004), while damaged plate boundaries
-    // weaken strongly (97%, aligned with LidStrength's 90% yield weakening) so mature
-    // trenches stay open while intact plate interiors remain locked.
-    constexpr double contactStressPa = 12e6;
+    // Intact lithosphere resists bending (~20 MPa effective fiber/shear stress across
+    // the ~25% elastic core, ~0.15-0.30 TN/m; Conrad & Hager 1999; Gurnis et al. 2004),
+    // while damaged plate boundaries weaken strongly (97%) so mature trenches stay open
+    // while intact plate interiors remain locked.
+    constexpr double contactStressPa = 20e6;
     const double elasticLid = 0.25 * donorLid;
     const double hinge = contactStressPa * elasticLid * (1.0 - 0.97 * damage);
     const double slope = slabPathBurialM(1.0);
@@ -220,7 +220,6 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
     std::vector<uint8_t> overridingCell(size_t(n), 0);
     std::vector<Vec3> donorDir(size_t(n), Vec3{});
     std::vector<uint8_t> shadowed(size_t(n), 0);
-    std::vector<uint8_t> alongStrike(size_t(n), 0);
     // Snapshot pre-step established-trench bitmask per cell/side before parallel phase1
     // so concurrent slabBasalt/slabPullMass updates never race or break canOpenNewSlot antisymmetry.
     std::vector<uint8_t> establishedMask(size_t(n), 0);
@@ -284,8 +283,6 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
                     shadowFrontier.push_back(nb);
                 }
                 shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
-            } else if (align <= 0.45 && !overridingCell[size_t(nb)]) {
-                alongStrike[size_t(nb)] = 1;
             }
         }
     }
@@ -456,8 +453,6 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
                         const bool hasLocalized = !localizedClosing.empty();
                         const double localClosing = hasLocalized ? localizedClosing[size_t(edgeIndex)] : closing;
                         const bool localizedFault = !hasLocalized || localClosing > 0.0;
-                        const bool rollbackTrench = (alongStrike[size_t(i)] != 0 || overridingCell[size_t(other)] != 0)
-                            && !shadowed[size_t(i)] && localizedFault && coherentSlab && deepBuoyancy > 0.0;
                         const double deepPull = hasSlabPull ? slabPullMass[size_t(i)][k] : 0.0;
                         if (!hasCompression && !staged[k] && established && buoyancy > 0.0) {
                             swept[k] = closing * edge.length * buoyancy;
@@ -465,8 +460,10 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
                             const double damage = std::max(planet.tectonics.damage[size_t(i)], planet.tectonics.damage[size_t(other)]);
                             const double attached = deepPull + (slot >= 0 ? paths[size_t(slot)].path.signedAttachedKg : 0.0);
                             double slide = 0.0;
-                            if (slot < 0 && ((established && deepPull > 0.0 && deepBuoyancy > 0.0) ||
-                                (rollbackTrench && damage > 0.20))) {
+                            // Unified 2-stage subduction: only already-established deep-pulling slabs
+                            // pull directly; every newly nucleating trench segment must overcome the
+                            // bending/buoyancy barrier in forcedSlideM and transit SlabPath (Gurnis et al. 2004).
+                            if (slot < 0 && established && deepPull > 0.0 && deepBuoyancy > 0.0) {
                                 slide = closing * dtYears * solid * deepBuoyancy;
                                 candidateSlide[k] = slide;
                                 candidateStaged[k] = false;

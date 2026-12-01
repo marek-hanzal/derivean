@@ -19,10 +19,25 @@ double slabVolumeAt(const SpherePlanet& planet, std::size_t cell) {
 }
 
 void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundaryM,
-                                    std::vector<double>& conductance, std::vector<double>& slabCooling) {
+                                    std::vector<double>& conductance, std::vector<double>& slabCooling,
+                                    std::vector<double>* plateVelEast, std::vector<double>* plateVelNorth) {
     const auto& samples = planet.mantleSurfaceSamples;
+    const SpectralBasis& mb = planet.mantle.basis;
+    const bool basisMatches = mb.nLat > 0 && mb.nLon > 0
+        && samples.size() == size_t(mb.nLat) * size_t(mb.nLon)
+        && mb.mu.size() == size_t(mb.nLat) && mb.cosLat.size() == size_t(mb.nLat)
+        && mb.sinLon.size() == size_t(mb.nLon) && mb.cosLon.size() == size_t(mb.nLon);
+    const bool wantVel = plateVelEast != nullptr && plateVelNorth != nullptr
+        && basisMatches && planet.grid && planet.velocity.size() == size_t(planet.grid->cells);
     conductance.resize(samples.size());
     slabCooling.assign(samples.size(), 0.0);
+    if (wantVel) {
+        plateVelEast->assign(samples.size(), 0.0);
+        plateVelNorth->assign(samples.size(), 0.0);
+    } else {
+        if (plateVelEast) plateVelEast->clear();
+        if (plateVelNorth) plateVelNorth->clear();
+    }
     const auto localConductance = [&](size_t cell) {
         return SilicateConductivity / std::max(boundaryM, lithosphereDepthAt(planet, cell));
     };
@@ -34,10 +49,22 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         const double base = localConductance(a);
         conductance[i] = base + sample.w[1] * (localConductance(b) - base)
                               + sample.w[2] * (localConductance(c) - base);
+        Vec3 vel{};
         for (int k = 0; k < 3; ++k) {
             const size_t cell = size_t(sample.v[k]);
             const double area = planet.grid->area[cell];
             slabCooling[i] += sample.w[k] * std::min(1.0, slabVolumeAt(planet, cell) / (area * 12'000.0));
+            if (wantVel) vel = vel + planet.velocity[cell] * sample.w[k];
+        }
+        if (wantVel) {
+            const int j = int(i) / mb.nLon;
+            const int lonIdx = int(i) - j * mb.nLon;
+            const double sinLat = mb.mu[size_t(j)], cosLat = mb.cosLat[size_t(j)];
+            const double sinLon = mb.sinLon[size_t(lonIdx)], cosLon = mb.cosLon[size_t(lonIdx)];
+            const Vec3 east{-sinLon, cosLon, 0.0};
+            const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
+            (*plateVelEast)[i] = dot(vel, east);
+            (*plateVelNorth)[i] = dot(vel, north);
         }
     }
 }

@@ -24,9 +24,12 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation = 21);
 // Sets the speed from the committed thermal state. Divergence scales with the same velocity.
 void setMantleConvectionSpeed(SphereMantle& mantle, double speedMPerYear);
 
-// Advances advective and mixing terms over coherent overturns. Local lid and slab cooling use elapsed years.
+// Advances advective and mixing terms over coherent overturns. Local lid, slab cooling,
+// and optional overlying plate velocity (Couette toroidal stirring) use elapsed years.
 void stepSphereMantle(SphereMantle& mantle, MantleLidCooling cooling, const std::vector<double>& slabCooling,
-                      double timeYears, double dtYears);
+                      double timeYears, double dtYears,
+                      std::span<const double> plateVelEast = {},
+                      std::span<const double> plateVelNorth = {});
 
 // Samples mantle temperature anomaly, ECEF basal flow velocity and divergence on S².
 MantleSample sampleMantleAt(const SphereMantle& mantle, Vec3 unitDir);
