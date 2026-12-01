@@ -1,4 +1,4 @@
-// World and globe input. Both share SDL pointer ownership and the same control state (329 lines).
+// World and globe input. Both share SDL pointer ownership and the same control state (378 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -56,10 +56,42 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
         if (key == SDLK_M && !in.menuOpen && worldActive) {
             in.digHolding = false;
             in.lastSpaceDownSec = -1e9;
-            in.globeOpen = !in.globeOpen;
             in.globeDragging = false;
+            if (!in.globeOpen) {
+                in.globeOpen = true;
+                in.globeMode = GlobeMode::Player;
+            } else if (in.globeMode != GlobeMode::Player) {
+                in.globeMode = GlobeMode::Player;
+            } else {
+                in.globeOpen = false;
+            }
             SDL_SetWindowRelativeMouseMode(window, !in.globeOpen);
             return;
+        }
+        if (key == SDLK_I && !in.menuOpen) {
+            if (shift && worldActive && !in.globeOpen) {
+                in.showInspect = !in.showInspect;
+                return;
+            }
+            if (!shift && worldActive) {
+                in.digHolding = false;
+                in.lastSpaceDownSec = -1e9;
+                in.globeDragging = false;
+                if (!in.globeOpen) {
+                    in.globeOpen = true;
+                    in.globeMode = GlobeMode::Inspector;
+                } else if (in.globeMode != GlobeMode::Inspector) {
+                    in.globeMode = GlobeMode::Inspector;
+                } else {
+                    in.globeOpen = false;
+                }
+                SDL_SetWindowRelativeMouseMode(window, !in.globeOpen);
+                return;
+            }
+            if (!shift && !worldActive && in.globeOpen) {
+                in.globeMode = (in.globeMode == GlobeMode::Inspector) ? GlobeMode::Player : GlobeMode::Inspector;
+                return;
+            }
         }
         if (key == SDLK_F3) {
             in.showPerf = !in.showPerf;
@@ -67,25 +99,27 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
         }
         if (in.menuOpen) return;
         if (in.globeOpen) {
+            const bool inspector = (in.globeMode == GlobeMode::Inspector);
             switch (key) {
-                case SDLK_1: in.globeView.lens = 0; break;
-                case SDLK_2: in.globeView.lens = 1; break;
-                case SDLK_3: in.globeView.lens = 2; break;
-                case SDLK_4: in.globeView.lens = 3; break;
-                case SDLK_5: in.globeView.lens = 4; break;
-                case SDLK_6: in.globeView.lens = 5; break;
-                case SDLK_7: in.globeView.lens = 6; break;
-                case SDLK_8: in.globeView.lens = 7; break;
-                case SDLK_T: in.globeView.showPlates = !in.globeView.showPlates; break;
-                case SDLK_W: in.globeView.showWeatherPins = !in.globeView.showWeatherPins; break;
+                case SDLK_P: in.globeView.flatMap = !in.globeView.flatMap; break;
                 case SDLK_R: in.globeView.showScale = !in.globeView.showScale; break;
                 case SDLK_G: in.globeView.showGrid = !in.globeView.showGrid; break;
-                case SDLK_F: in.globeView.unlit = !in.globeView.unlit; break;
                 case SDLK_C: if (worldActive) in.globeCentreRequested = true; break;
-                case SDLK_V: if (worldActive) in.globeVolcanoes = !in.globeVolcanoes; break;
                 case SDLK_SPACE:
                     if (!worldActive) in.globeStopResumeRequested = true;
                     break;
+                case SDLK_1: if (inspector) in.globeView.lens = 0; break;
+                case SDLK_2: if (inspector) in.globeView.lens = 1; break;
+                case SDLK_3: if (inspector) in.globeView.lens = 2; break;
+                case SDLK_4: if (inspector) in.globeView.lens = 3; break;
+                case SDLK_5: if (inspector) in.globeView.lens = 4; break;
+                case SDLK_6: if (inspector) in.globeView.lens = 5; break;
+                case SDLK_7: if (inspector) in.globeView.lens = 6; break;
+                case SDLK_8: if (inspector) in.globeView.lens = 7; break;
+                case SDLK_T: if (inspector) in.globeView.showPlates = !in.globeView.showPlates; break;
+                case SDLK_W: if (inspector) in.globeView.showWeatherPins = !in.globeView.showWeatherPins; break;
+                case SDLK_F: if (inspector) in.globeView.unlit = !in.globeView.unlit; break;
+                case SDLK_V: if (inspector && worldActive) in.globeVolcanoes = !in.globeVolcanoes; break;
                 default: break;
             }
             return;
@@ -115,9 +149,6 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
                 in.flashlight = derivean::render::FlashlightMode(next);
                 break;
             }
-            case SDLK_I:
-                in.showInspect = !in.showInspect;
-                break;
             case SDLK_Z:
                 in.zoomHold = true;
                 break;
@@ -161,13 +192,24 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
                 if (std::hypot(ev.motion.x - in.globeDragStartX, ev.motion.y - in.globeDragStartY) > 4.0f) {
                     in.globeDragged = true;
                 }
-                // Geodesic surface-locked drag speed scaled by altitude above globe & viewport height (gentle & precise).
-                const float radPerPx = (2.0f * std::max(0.08f, in.globeView.distance - 0.92f)
-                                        * derivean::render::GlobeRenderer::kTanHalfFov)
-                                     / float(std::max(lh, 1));
-                const float dragScale = radPerPx * 0.72f;
-                in.globeView.yaw -= ev.motion.xrel * dragScale;
-                in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * dragScale, -1.48f, 1.48f);
+                if (in.globeView.flatMap) {
+                    constexpr float kPi = 3.14159265358979323846f;
+                    const float aspect = float(std::max(lw, 1)) / float(std::max(lh, 1));
+                    const glm::vec2 scale = derivean::render::GlobeRenderer::flatMapScale(aspect, in.globeView);
+                    const float dLon = (ev.motion.xrel / float(std::max(lw, 1))) * (2.0f / std::max(scale.x, 1e-4f)) * kPi;
+                    const float dLat = (ev.motion.yrel / float(std::max(lh, 1))) * (2.0f / std::max(scale.y, 1e-4f)) * (kPi * 0.5f);
+                    in.globeView.flatCenterLon = std::remainder(in.globeView.flatCenterLon - dLon, 2.0f * kPi);
+                    const float maxLat = std::max(0.0f, (kPi * 0.5f) * (1.0f - 1.0f / std::max(in.globeView.flatZoom, 1.0f)));
+                    in.globeView.flatCenterLat = std::clamp(in.globeView.flatCenterLat + dLat, -maxLat, maxLat);
+                } else {
+                    // Geodesic surface-locked drag speed scaled by altitude above globe & viewport height (gentle & precise).
+                    const float radPerPx = (2.0f * std::max(0.08f, in.globeView.distance - 0.92f)
+                                            * derivean::render::GlobeRenderer::kTanHalfFov)
+                                         / float(std::max(lh, 1));
+                    const float dragScale = radPerPx * 0.72f;
+                    in.globeView.yaw -= ev.motion.xrel * dragScale;
+                    in.globeView.pitch = std::clamp(in.globeView.pitch + ev.motion.yrel * dragScale, -1.48f, 1.48f);
+                }
             }
         } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT && !overUi) {
             in.globeDragging = true;
@@ -191,7 +233,14 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
             }
             in.globeDragging = false;
         } else if (ev.type == SDL_EVENT_MOUSE_WHEEL && !overUi) {
-            in.globeView.distance = std::clamp(in.globeView.distance * std::pow(0.90f, ev.wheel.y), 1.18f, 5.2f);
+            if (in.globeView.flatMap) {
+                constexpr float kPi = 3.14159265358979323846f;
+                in.globeView.flatZoom = std::clamp(in.globeView.flatZoom * std::pow(1.12f, ev.wheel.y), 1.0f, 8.0f);
+                const float maxLat = std::max(0.0f, (kPi * 0.5f) * (1.0f - 1.0f / std::max(in.globeView.flatZoom, 1.0f)));
+                in.globeView.flatCenterLat = std::clamp(in.globeView.flatCenterLat, -maxLat, maxLat);
+            } else {
+                in.globeView.distance = std::clamp(in.globeView.distance * std::pow(0.90f, ev.wheel.y), 1.18f, 5.2f);
+            }
         }
         return;
     }

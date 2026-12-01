@@ -1,4 +1,4 @@
-// Cohesive 1:1 3D orbital globe surface fragment shader (~475 lines): all 8 analytical lenses (Natural, Sub-Sea/Elev,
+// Cohesive 1:1 3D orbital globe & 2:1 flat equirectangular map surface fragment shader (477 lines): all 8 analytical lenses (Natural, Sub-Sea/Elev,
 // Slope/Mtns, Holes/Ridges TPI, Climate Belts, Crust/Plates, Weather/Radar LIC, Ocean Currents / SST / Sea Ice LIC),
 // exact 2-half stacked GlobalWeatherMap decoding, 3-tier contours, graticule, tectonic plates & OVATION aurora.
 import Common;
@@ -18,6 +18,8 @@ struct GlobeUniforms {
     float4 inspectParams;
     float4 playerEcef;
     float4 weatherParams;
+    float4 flatParams;
+    float4 flatScale;
 };
 
 [[vk::binding(0, 3)]] ConstantBuffer<GlobeUniforms> u : register(b0, space3);
@@ -32,7 +34,7 @@ struct FSIn {
     float3 heightWater : TEXCOORD5; // x = bed elevation, y = water head times wet, z = wet [0/1]
     float4 oceanFlow   : TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
     float4 deformation : TEXCOORD7; // compression, extension, dominant shear (% / Myr), melt share
-
+    float2 mapCoord    : TEXCOORD8; // x = relLon from central meridian (rad), y = lat (rad)
 };
 
 float3 srgbToLin(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
@@ -73,6 +75,8 @@ float3 rotOctave(float3 p) {
 
 [shader("fragment")]
 float4 fsMain(FSIn input) : SV_Target0 {
+    bool isFlat = u.flatParams.x > 0.5;
+    if (isFlat && (abs(input.mapCoord.x) > PI || abs(input.mapCoord.y) > PI * 0.5)) discard;
     bool hasSeaDatum = u.sun.w > -100000.0; // DryWaterLevel
     int lens = int(round(u.inspectParams.x));
     bool showGrid = u.inspectParams.y > 0.5;
@@ -115,10 +119,18 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float presHpa = 930.0 + wTop.b * 120.0;
     float isobarLine = contourLine(presHpa, 4.0, 1.05);
 
-    float3 toEye = normalize(u.eye.xyz - input.worldPos);
+    float3 toEye = isFlat ? sphereN : normalize(u.eye.xyz - input.worldPos);
     float sunSphere = dot(sphereN, u.sun.xyz);
     float sunSlope = max(dot(normal, u.sun.xyz), 0.0);
     float3 keyDir = normalize(-u.forward.xyz * 0.72 + u.up.xyz * 0.52 - u.right.xyz * 0.45);
+    if (isFlat) {
+        // Local NW cartographic hillshade on the flat projection so relief reads evenly across all longitudes.
+        float3 rEast = float3(-sphereN.y, sphereN.x, 0.0);
+        float rEastLen = length(rEast);
+        float3 locEast = (rEastLen > 1e-4) ? (rEast / rEastLen) : float3(1.0, 0.0, 0.0);
+        float3 locNorth = normalize(cross(sphereN, locEast));
+        keyDir = normalize(sphereN * 0.72 + locNorth * 0.45 - locEast * 0.45);
+    }
     float reliefHill = max(dot(normal, keyDir), 0.0);
 
     float dayMask = flatLit ? 1.0 : smoothstep(-0.16, 0.18, sunSphere);
@@ -384,11 +396,11 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float magmaHeat = pow(saturate(input.deformation.w), 1.7) * (1.0 - isWater);
     float3 magmaGlow = float3(1.65, 0.22, 0.015) * magmaHeat * (0.75 + 0.55 * inColor.r) * ((lens == 0 || !hasSeaDatum) ? 1.0 : 0.0);
 
-    float fresnel = pow(saturate(1.0 - dot(sphereN, toEye)), 3.2);
+    float fresnel = isFlat ? 0.0 : pow(saturate(1.0 - dot(sphereN, toEye)), 3.2);
     float3 earthRim = lerp(float3(0.012, 0.038, 0.14), float3(0.06, 0.28, 0.95), dayMask) + float3(0.75, 0.16, 0.03) * twilightBelt * 0.40;
     float3 rim = lerp(earthRim, float3(0.92, 0.16, 0.02), u.up.w) * fresnel * (0.14 + 0.72 * dayMask + 0.28 * twilightBelt) * ((lens == 0 && !flatLit) ? 1.0 : 0.32);
 
-    float camAlt = max(length(u.eye.xyz) - 1.0, 0.01);
+    float camAlt = isFlat ? (1.6 / max(u.flatScale.z, 1.0)) : max(length(u.eye.xyz) - 1.0, 0.01);
     float fineZoom = 1.0 - smoothstep(0.14, 0.48, camAlt);
     float midZoom = 1.0 - smoothstep(0.55, 1.40, camAlt);
     float landMask = 1.0 - isWater;

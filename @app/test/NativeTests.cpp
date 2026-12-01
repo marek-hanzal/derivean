@@ -145,6 +145,33 @@ void testGlobeRaycast() {
     }
     const auto miss = derivean::render::GlobeRenderer::raycast(0.02f, 0.02f, 16.0f / 9.0f, view);
     expect(!miss.has_value(), "corner space click misses globe");
+
+    // Flat 2:1 equirectangular strip map raycast & projection round-trip (including antimeridian wrap).
+    derivean::render::GlobeView flatView{};
+    flatView.flatMap = true;
+    flatView.flatCenterLon = 0.0f;
+    flatView.flatCenterLat = 0.0f;
+    flatView.flatZoom = 1.0f;
+    const auto flatCenter = derivean::render::GlobeRenderer::raycast(0.5f, 0.5f, 16.0f / 9.0f, flatView);
+    expect(flatCenter.has_value() && std::abs(flatCenter->x - 1.0) < 1e-4
+           && std::abs(flatCenter->y) < 1e-4 && std::abs(flatCenter->z) < 1e-4,
+           "flat map center at lon=0 lat=0 hits (+1, 0, 0)");
+    const auto flatMarginMiss = derivean::render::GlobeRenderer::raycast(0.5f, 0.01f, 16.0f / 9.0f, flatView);
+    expect(!flatMarginMiss.has_value(), "flat map top margin outside [-90, +90] returns miss");
+
+    // Round-trip projection <-> raycast across eastern and western hemispheres with non-zero pan & zoom.
+    flatView.flatCenterLon = 2.6f; // near antimeridian
+    flatView.flatCenterLat = 0.25f;
+    flatView.flatZoom = 2.0f;
+    const derivean::sim::Vec3 wrapDir{std::cos(0.3) * std::cos(-3.0), std::cos(0.3) * std::sin(-3.0), std::sin(0.3)};
+    const auto flatProj = derivean::render::GlobeRenderer::project(wrapDir, 16.0f / 9.0f, flatView);
+    expect(flatProj.visible, "antimeridian point projects visibly when flat map pans near +150E");
+    const auto flatBack = derivean::render::GlobeRenderer::raycast(flatProj.normX, flatProj.normY, 16.0f / 9.0f, flatView);
+    expect(flatBack.has_value()
+           && std::abs(flatBack->x - wrapDir.x) < 1e-3
+           && std::abs(flatBack->y - wrapDir.y) < 1e-3
+           && std::abs(flatBack->z - wrapDir.z) < 1e-3,
+           "flat map project() and raycast() round-trip cleanly across the antimeridian");
 }
 
 void testPolarParallelTransport() {
@@ -526,28 +553,59 @@ void testInspectorAndEpochs() {
            && rml.find("5.0 m/s") != std::string::npos,
            "formatInspectionRml escapes values and includes geology, ocean, sea ice, seismic/volcanic, and atmosphere metrics");
 
-    // Verify SDLK_I toggles showInspect only during live play (ignored when menu or globe is open).
+    // Verify Shift+I toggles in-field HUD inspector, M opens Player Map (no analysis tools),
+    // I opens Planet Inspector (with analysis tools), and P toggles flat 2:1 map projection.
     InputState in{};
     SDL_Event ev{};
     ev.type = SDL_EVENT_KEY_DOWN;
     ev.key.key = SDLK_I;
+    ev.key.mod = SDL_KMOD_LSHIFT;
     handleInputEvent(in, ev, nullptr);
-    expect(in.showInspect, "pressing I toggles Field Inspector on");
+    expect(in.showInspect && !in.globeOpen, "pressing Shift+I toggles Field Inspector HUD on");
     handleInputEvent(in, ev, nullptr);
-    expect(!in.showInspect, "pressing I again toggles Field Inspector off");
+    expect(!in.showInspect, "pressing Shift+I again toggles Field Inspector HUD off");
     in.menuOpen = true;
     handleInputEvent(in, ev, nullptr);
-    expect(!in.showInspect, "pressing I while menu is open does not toggle Field Inspector");
+    expect(!in.showInspect, "pressing Shift+I while menu is open does not toggle Field Inspector");
     in.menuOpen = false;
-    in.globeOpen = true;
+
+    // M opens Player Map mode; analytical keys (1-8, T, F, V) are ignored, while P/G/R/C work.
+    ev.key.mod = 0;
+    ev.key.key = SDLK_M;
     handleInputEvent(in, ev, nullptr);
-    expect(!in.showInspect, "pressing I while globe is open does not toggle Field Inspector");
+    expect(in.globeOpen && in.globeMode == GlobeMode::Player, "pressing M opens Player Map mode");
     ev.key.key = SDLK_8;
     handleInputEvent(in, ev, nullptr);
-    expect(in.globeView.lens == 7, "pressing 8 on globe selects Ocean / Ice lens #8 (index 7)");
+    expect(in.globeView.lens == 0, "analytical lens hotkeys (1-8) are ignored in Player Map mode");
     ev.key.key = SDLK_V;
     handleInputEvent(in, ev, nullptr);
-    expect(in.globeVolcanoes, "pressing V on the globe opens volcanic forecasts");
+    expect(!in.globeVolcanoes, "V volcano forecast hotkey is ignored in Player Map mode");
+    ev.key.key = SDLK_P;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.globeView.flatMap, "pressing P toggles flat 2:1 strip map in Player Map mode");
+
+    // I switches Player Map -> Planet Inspector without closing, enabling analysis hotkeys.
+    ev.key.key = SDLK_I;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.globeOpen && in.globeMode == GlobeMode::Inspector, "pressing I switches Player Map to Planet Inspector");
+    ev.key.mod = SDL_KMOD_LSHIFT;
+    handleInputEvent(in, ev, nullptr);
+    expect(!in.showInspect, "pressing Shift+I while globe is open does not toggle Field Inspector");
+    ev.key.mod = 0;
+    ev.key.key = SDLK_8;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.globeView.lens == 7, "pressing 8 in Planet Inspector selects Ocean / Ice lens #8 (index 7)");
+    ev.key.key = SDLK_V;
+    handleInputEvent(in, ev, nullptr);
+    expect(in.globeVolcanoes, "pressing V in Planet Inspector opens volcanic forecasts");
+    ev.key.key = SDLK_P;
+    handleInputEvent(in, ev, nullptr);
+    expect(!in.globeView.flatMap, "pressing P toggles back to 3D Globe in Planet Inspector");
+    ev.key.key = SDLK_I;
+    handleInputEvent(in, ev, nullptr);
+    expect(!in.globeOpen, "pressing I while already in Planet Inspector closes the globe");
+    in.globeOpen = true;
+    in.globeMode = GlobeMode::Inspector;
     in.timeRate = 0.0;
     in.queuedCalendarTarget = 425123.125;
     const auto jump = buildEngineCommand(in, 0.016, false);

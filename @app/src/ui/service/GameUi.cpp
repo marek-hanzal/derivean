@@ -1,4 +1,4 @@
-// RmlUi HUD and globe binding (1069 lines). Shared UI state keeps event routing and frame updates consistent.
+// RmlUi HUD and globe binding (1153 lines). Shared UI state keeps event routing and frame updates consistent.
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -190,12 +190,19 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
         std::snprintf(id, sizeof(id), "btn-lens-%d", l);
         bindClick(id, [this, l] { if (callbacks_.onSetGlobeLens) callbacks_.onSetGlobeLens(l); });
     }
+    bindClick("btn-globe-proj", [this] { if (callbacks_.onToggleGlobeProjection) callbacks_.onToggleGlobeProjection(); });
     bindClick("btn-globe-plates", [this] { if (callbacks_.onToggleGlobePlates) callbacks_.onToggleGlobePlates(); });
     bindClick("btn-globe-pins", [this] { if (callbacks_.onToggleGlobePins) callbacks_.onToggleGlobePins(); });
     bindClick("btn-globe-scale", [this] { if (callbacks_.onToggleGlobeScale) callbacks_.onToggleGlobeScale(); });
     bindClick("btn-globe-grid", [this] { if (callbacks_.onToggleGlobeGrid) callbacks_.onToggleGlobeGrid(); });
     bindClick("btn-globe-unlit", [this] { if (callbacks_.onToggleGlobeUnlit) callbacks_.onToggleGlobeUnlit(); });
     bindClick("btn-globe-centre", [this] { if (callbacks_.onGlobeCentre) callbacks_.onGlobeCentre(); });
+    bindClick("btn-player-proj", [this] { if (callbacks_.onToggleGlobeProjection) callbacks_.onToggleGlobeProjection(); });
+    bindClick("btn-player-grid", [this] { if (callbacks_.onToggleGlobeGrid) callbacks_.onToggleGlobeGrid(); });
+    bindClick("btn-player-scale", [this] { if (callbacks_.onToggleGlobeScale) callbacks_.onToggleGlobeScale(); });
+    bindClick("btn-player-centre", [this] { if (callbacks_.onGlobeCentre) callbacks_.onGlobeCentre(); });
+    bindClick("btn-player-inspect", [this] { if (callbacks_.onToggleGlobeMode) callbacks_.onToggleGlobeMode(); });
+    bindClick("btn-evo-proj", [this] { if (callbacks_.onToggleGlobeProjection) callbacks_.onToggleGlobeProjection(); });
     bindVolcanoInspector();
 
     bindClick("btn-wx-all", [this] { wxFilter_ = 0; });
@@ -454,11 +461,11 @@ void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t world
     }
 
     if (isPaused) {
-        setText("evo-hint", "Click anywhere on the globe to land there, or use Land (Auto)");
+        setText("evo-hint", "Click anywhere on the map to land there · P Flat/Globe · I Panels");
     } else if (ph == LoaderPhase::Landing) {
         setText("evo-hint", "Spinning up global atmosphere &amp; ocean at landing site...");
     } else {
-        setText("evo-hint", "Drag to orbit · Scroll to zoom · 1-8 layers · Space to pause");
+        setText("evo-hint", "Drag to orbit/pan · Scroll to zoom · P Flat/Globe · 1-8 layers · Space to pause");
     }
 }
 
@@ -569,6 +576,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         trackerHasTarget_.fill(false);
     }
     const bool globeVisible = (ready || liveGlobeActive) && input.globeOpen && !input.menuOpen;
+    const bool inspectorMode = (input.globeMode == GlobeMode::Inspector);
     const bool showEvoBar = globeVisible && !ready && loadProgress != nullptr;
 
     setVisible("loading-overlay", !ready && !liveGlobeActive);
@@ -579,21 +587,24 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
     setText("btn-resume", ready ? "Resume (Esc)" : "Back to Globe (Esc)");
     setVisible("perf-panel", ready && input.showPerf);
     setVisible("inspect-panel", ready && input.showInspect && !input.globeOpen && !input.menuOpen);
-    setVisible("globe-panel", globeVisible);
-    setVisible("globe-controls", globeVisible);
+    setVisible("globe-panel", globeVisible && (ready || inspectorMode));
+    setVisible("globe-controls", globeVisible && inspectorMode);
+    setVisible("globe-player-bar", ready && globeVisible && !inspectorMode);
     setVisible("globe-evo-bar", showEvoBar);
-    setVisible("globe-geology-card", ready);
-    setVisible("globe-time-card", ready);
-    setVisible("globe-weather-card", ready);
+    setVisible("globe-geology-card", ready && inspectorMode);
+    setVisible("globe-time-card", ready && inspectorMode);
+    setVisible("globe-weather-card", ready && inspectorMode && !input.globeVolcanoes);
+    setVisible("globe-events-card", globeVisible && inspectorMode);
     setVisible("btn-globe-pins", ready);
     setVisible("btn-globe-scale", ready);
     setVisible("btn-globe-centre", ready);
     setVisible("btn-globe-volcanoes", ready);
-    setVisible("globe-pins", ready && globeVisible && !input.globeVolcanoes && input.globeView.showWeatherPins);
+    setVisible("globe-pins", ready && globeVisible && inspectorMode && !input.globeVolcanoes && input.globeView.showWeatherPins);
     setVisible("globe-scale", ready && globeVisible && !showEvoBar && input.globeView.showScale);
-    if (!ready || !input.globeOpen || input.menuOpen) {
+    if (!ready || !input.globeOpen || input.menuOpen || !inspectorMode) {
         wasVolcanoInspectorOpen_ = false;
         setVisible("globe-volcano-pin", false);
+        setVisible("globe-volcano-card", false);
     }
     if (!ready && !liveGlobeActive) {
         char lbuf[160];
@@ -656,6 +667,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                 std::snprintf(lid, sizeof(lid), "btn-lens-%d", l);
                 setActiveClass(lid, l == lens);
             }
+            setActiveClass("btn-globe-proj", input.globeView.flatMap);
+            setText("btn-globe-proj", input.globeView.flatMap ? "P 3D Globe" : "P Flat Map");
+            setActiveClass("btn-evo-proj", input.globeView.flatMap);
+            setText("btn-evo-proj", input.globeView.flatMap ? "3D Globe (P)" : "Flat Map (P)");
             setActiveClass("btn-globe-plates", input.globeView.showPlates);
             setVisible("globe-deformation-legend", input.globeView.showPlates);
             setActiveClass("btn-globe-grid", input.globeView.showGrid);
@@ -719,7 +734,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                             ? "Hover globe to inspect.<br/>Click any point to land there."
                             : "Hover globe to inspect.<br/>Press Space to pause &amp; choose landing site.");
             }
-            updatePlanetaryEvents(spherePlanet);
+            if (inspectorMode) updatePlanetaryEvents(spherePlanet);
             if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
         }
     }
@@ -765,7 +780,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
 
         if (input.globeOpen) {
-            updatePlanetaryEvents(spherePlanet);
+            if (inspectorMode) updatePlanetaryEvents(spherePlanet);
             if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
             setText("globe-time-rate", formatTimeRate(input.timeRate));
             char geologicalAge[64];
@@ -791,6 +806,14 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                 std::snprintf(lid, sizeof(lid), "btn-lens-%d", l);
                 setActiveClass(lid, l == lens);
             }
+            setActiveClass("btn-globe-proj", input.globeView.flatMap);
+            setText("btn-globe-proj", input.globeView.flatMap ? "P 3D Globe" : "P Flat Map");
+            setActiveClass("btn-player-proj", input.globeView.flatMap);
+            setText("btn-player-proj", input.globeView.flatMap ? "P 3D Globe" : "P Flat Map");
+            setActiveClass("btn-player-grid", input.globeView.showGrid);
+            setActiveClass("btn-player-scale", input.globeView.showScale);
+            setActiveClass("btn-evo-proj", input.globeView.flatMap);
+            setText("btn-evo-proj", input.globeView.flatMap ? "3D Globe (P)" : "Flat Map (P)");
             setActiveClass("btn-globe-plates", input.globeView.showPlates);
             setVisible("globe-deformation-legend", input.globeView.showPlates);
             setActiveClass("btn-globe-pins", input.globeView.showWeatherPins);
@@ -816,22 +839,31 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             const double dpW = double(std::max(pxW, 1u)) / std::max(double(pixelScale), 0.5);
             const double dpH = double(std::max(pxH, 1u)) / std::max(double(pixelScale), 0.5);
 
-            // Central 3-segment geodesic scale bar (1:1 with Electron WorldMap.ts ScaleStepsKm projection).
+            // Central 3-segment geodesic scale bar (supports both 3D orbital globe and 2:1 flat map).
+            const float aspect = float(std::max(pxW, 1u)) / float(std::max(pxH, 1u));
             if (input.globeView.showScale) {
                 static constexpr double kScaleStepsKm[] = {
                     0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 1500.0, 2000.0
                 };
                 const double dist = std::clamp(double(input.globeView.distance), 1.18, 5.5);
+                const glm::vec2 fScale = derivean::render::GlobeRenderer::flatMapScale(aspect, input.globeView);
+                const double flatLatCos = std::max(0.15, std::cos(double(input.globeView.flatCenterLat)));
+                constexpr double kTwoPiD = 6.28318530717958647692;
                 const double maxBarDp = std::min(340.0, dpW * 0.34);
                 const double minBarDp = std::min(140.0, maxBarDp * 0.5);
                 double chosenKm = kScaleStepsKm[0];
                 double barDp = 0.0;
                 for (double stepKm : kScaleStepsKm) {
-                    const double halfAng = (1.5 * stepKm) / radiusKm;
-                    if (halfAng > 0.52) break;
-                    const double zView = dist - std::cos(halfAng);
-                    if (zView <= 0.05) break;
-                    const double widthDp = (std::sin(halfAng) / (zView * double(derivean::render::GlobeRenderer::kTanHalfFov))) * dpH;
+                    double widthDp = 0.0;
+                    if (input.globeView.flatMap) {
+                        widthDp = (3.0 * stepKm / (kTwoPiD * radiusKm * flatLatCos)) * (double(fScale.x) * dpW);
+                    } else {
+                        const double halfAng = (1.5 * stepKm) / radiusKm;
+                        if (halfAng > 0.52) break;
+                        const double zView = dist - std::cos(halfAng);
+                        if (zView <= 0.05) break;
+                        widthDp = (std::sin(halfAng) / (zView * double(derivean::render::GlobeRenderer::kTanHalfFov))) * dpH;
+                    }
                     if (barDp > 0.0 && widthDp > maxBarDp) break;
                     chosenKm = stepKm;
                     barDp = widthDp;
@@ -876,7 +908,6 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             }
 
             const derivean::sim::Vec3 playerDir{frame->sphere.up[0], frame->sphere.up[1], frame->sphere.up[2]};
-            const float aspect = float(std::max(pxW, 1u)) / float(std::max(pxH, 1u));
             updateVolcanoInspector(*frame, spherePlanet, input, aspect, dpW, dpH);
             std::optional<derivean::sim::Vec3> hit;
             if (input.globeMouseX >= 0.0f && input.globeMouseX <= 1.0f && input.globeMouseY >= 0.0f && input.globeMouseY <= 1.0f) {
@@ -914,137 +945,164 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             }
             DecodedWeatherPoint dw{};
             if (wxPtr) dw = sampleGlobalWeatherPoint(*wxPtr, dir);
-            const WeatherMarker* nearestMk = nullptr;
-            double nearestKm = 0.0;
-            const char* phenom = classifyWeatherPhenomenon(dw, weatherDigest_, dir, radiusKm, &nearestMk, &nearestKm);
-            char nearBuf[64] = "None";
-            if (nearestMk) {
-                std::snprintf(nearBuf, sizeof(nearBuf), "%s (%.0f km)", nearestMk->badge.c_str(), nearestKm);
-            }
-            char pressure[24];
-            formatPressure(pressure, sizeof(pressure), dw.presHpa);
             char gbuf[640];
-            std::snprintf(gbuf, sizeof(gbuf),
-                          "Pos: %.2f°%c %.2f°%c<br/>"
-                          "Elev: %+.0f %s (%s)<br/>"
-                          "Wx: %s<br/>"
-                          "Temp: %.1f°C · RH: %.0f%%<br/>"
-                          "Wind: %.1f m/s · %s<br/>"
-                          "Cloud: %.0f%% · Precip: %.1f mm/h<br/>"
-                          "Nearest: %s",
-                          std::abs(gLat), gLat >= 0.0 ? 'N' : 'S',
-                          std::abs(gLon), gLon >= 0.0 ? 'E' : 'W',
-                          gElevAsl, globeHasOcean ? "m ASL" : "m", surfName,
-                          phenom,
-                          dw.tempC, dw.rh * 100.0f,
-                          dw.windMs, pressure,
-                          dw.cloud * 100.0f, dw.precipMmH,
-                          nearBuf);
-            setText("globe-readout", gbuf);
-
-            // Global Weather Overview summary & interactive storm/precip tracker.
-            setActiveClass("btn-wx-all", wxFilter_ == 0);
-            setActiveClass("btn-wx-severe", wxFilter_ == 1);
-            setActiveClass("btn-wx-precip", wxFilter_ == 2);
-            formatPressure(pressure, sizeof(pressure), weatherDigest_.minPresHpa);
-            char sbuf[256];
-            std::snprintf(sbuf, sizeof(sbuf),
-                          "Hurr %d · Torn %d · EQ %d · Volc %d · Imp %d<br/>"
-                          "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %s",
-                          weatherDigest_.hurricanes, weatherDigest_.tornadoes,
-                          weatherDigest_.earthquakes, weatherDigest_.eruptions,
-                          weatherDigest_.impacts,
-                          weatherDigest_.rainPct, weatherDigest_.snowPct,
-                          weatherDigest_.maxWindMs, pressure);
-            setText("globe-wx-summary", sbuf);
-
-            auto matchesFilter = [this](WeatherMarkerKind k) {
-                if (wxFilter_ == 1) return isSevereWeatherMarker(k);
-                if (wxFilter_ == 2) return !isSevereWeatherMarker(k);
-                return true;
-            };
-            int rowIdx = 0;
-            for (const auto& m : weatherDigest_.markers) {
-                if (rowIdx >= 6) break;
-                if (!matchesFilter(m.kind)) continue;
-                const double dotP = std::clamp(playerDir.x * m.center.x + playerDir.y * m.center.y + playerDir.z * m.center.z, -1.0, 1.0);
-                const double distKm = std::acos(dotP) * radiusKm;
-                trackerTargets_[rowIdx] = m.center;
-                trackerHasTarget_[rowIdx] = true;
-
-                char rid[28], bid[28], tid[28], tbuf[96];
-                std::snprintf(rid, sizeof(rid), "globe-wx-row-%d", rowIdx);
-                std::snprintf(bid, sizeof(bid), "globe-wx-badge-%d", rowIdx);
-                std::snprintf(tid, sizeof(tid), "globe-wx-text-%d", rowIdx);
-                setVisible(rid, true);
-                setText(bid, m.badge);
-                setClassAttr(bid, std::string("wx-badge ") + weatherMarkerBadgeClass(m.kind));
-                std::snprintf(tbuf, sizeof(tbuf), "%s · %.0f km", m.detail.c_str(), distKm);
-                setText(tid, tbuf);
-                ++rowIdx;
-            }
-            for (; rowIdx < 6; ++rowIdx) {
-                trackerHasTarget_[rowIdx] = false;
-                char rid[28];
-                std::snprintf(rid, sizeof(rid), "globe-wx-row-%d", rowIdx);
-                setVisible(rid, false);
-            }
-
-            // Live 3D-projected weather pins over the visible planet hemisphere (click-through to teleport).
-            if (!input.globeVolcanoes && input.globeView.showWeatherPins) {
-                struct PlacedPin { float x; float y; };
-                PlacedPin placed[16]{};
-                int pinIdx = 0;
-                for (const auto& m : weatherDigest_.markers) {
-                    if (pinIdx >= 16) break;
-                    if (!matchesFilter(m.kind)) continue;
-                    if (lens != 6 && wxFilter_ == 0 && !isSevereWeatherMarker(m.kind)) continue;
-                    const auto proj = derivean::render::GlobeRenderer::project(m.center, aspect, input.globeView);
-                    if (!proj.visible) continue;
-                    const float px = float(proj.normX * dpW);
-                    const float py = float(proj.normY * dpH);
-                    if (px < 56.0f || px > float(dpW) - 328.0f || py < 68.0f || py > float(dpH) - 54.0f) continue;
-
-                    bool overlaps = false;
-                    for (int j = 0; j < pinIdx; ++j) {
-                        if (std::abs(px - placed[j].x) < 92.0f && std::abs(py - placed[j].y) < 22.0f) {
-                            overlaps = true;
-                            break;
-                        }
-                    }
-                    if (overlaps) continue;
-                    placed[pinIdx] = {px, py};
-
-                    char pid[24], lbuf[24], tbuf[24], mlbuf[24];
-                    std::snprintf(pid, sizeof(pid), "globe-pin-%d", pinIdx);
-                    setVisible(pid, true);
-                    setText(pid, m.pinLabel);
-                    setClassAttr(pid, std::string("globe-pin ") + weatherMarkerPinClass(m.kind));
-                    const float halfW = float(m.pinLabel.size()) * 3.15f + 8.0f;
-                    auto& prev = pinPosCache_[pinIdx];
-                    if (std::abs(px - prev.x) > 0.25f || std::abs(py - prev.y) > 0.25f || std::abs(halfW - prev.halfW) > 0.25f) {
-                        if (auto* pel = doc_->GetElementById(pid)) {
-                            std::snprintf(lbuf, sizeof(lbuf), "%.1fdp", px);
-                            std::snprintf(tbuf, sizeof(tbuf), "%.1fdp", py - 9.0f);
-                            std::snprintf(mlbuf, sizeof(mlbuf), "-%.1fdp", halfW);
-                            pel->SetProperty("left", lbuf);
-                            pel->SetProperty("top", tbuf);
-                            pel->SetProperty("margin-left", mlbuf);
-                            prev = {px, py, halfW};
-                        }
-                    }
-                    ++pinIdx;
+            if (!inspectorMode) {
+                // Clean, player-appropriate map readout (position, elevation/surface, realistic weather).
+                const char* skyLabel = dw.precipMmH > 0.2f
+                    ? (dw.tempC <= 0.5f ? "Snowing" : "Raining")
+                    : (dw.cloud > 0.78f ? "Overcast" : (dw.cloud > 0.38f ? "Partly Cloudy" : "Clear"));
+                if (wxPtr) {
+                    std::snprintf(gbuf, sizeof(gbuf),
+                                  "Pos: %.2f°%c %.2f°%c<br/>"
+                                  "Elev: %+.0f %s (%s)<br/>"
+                                  "Sky: %s · %.1f°C<br/>"
+                                  "Wind: %.1f m/s",
+                                  std::abs(gLat), gLat >= 0.0 ? 'N' : 'S',
+                                  std::abs(gLon), gLon >= 0.0 ? 'E' : 'W',
+                                  gElevAsl, globeHasOcean ? "m ASL" : "m", surfName,
+                                  skyLabel, dw.tempC, dw.windMs);
+                } else {
+                    std::snprintf(gbuf, sizeof(gbuf),
+                                  "Pos: %.2f°%c %.2f°%c<br/>"
+                                  "Elev: %+.0f %s (%s)",
+                                  std::abs(gLat), gLat >= 0.0 ? 'N' : 'S',
+                                  std::abs(gLon), gLon >= 0.0 ? 'E' : 'W',
+                                  gElevAsl, globeHasOcean ? "m ASL" : "m", surfName);
                 }
-                for (; pinIdx < 16; ++pinIdx) {
-                    char pid[24];
-                    std::snprintf(pid, sizeof(pid), "globe-pin-%d", pinIdx);
-                    setVisible(pid, false);
+                setText("globe-readout", gbuf);
+            } else {
+                const WeatherMarker* nearestMk = nullptr;
+                double nearestKm = 0.0;
+                const char* phenom = classifyWeatherPhenomenon(dw, weatherDigest_, dir, radiusKm, &nearestMk, &nearestKm);
+                char nearBuf[64] = "None";
+                if (nearestMk) {
+                    std::snprintf(nearBuf, sizeof(nearBuf), "%s (%.0f km)", nearestMk->badge.c_str(), nearestKm);
+                }
+                char pressure[24];
+                formatPressure(pressure, sizeof(pressure), dw.presHpa);
+                std::snprintf(gbuf, sizeof(gbuf),
+                              "Pos: %.2f°%c %.2f°%c<br/>"
+                              "Elev: %+.0f %s (%s)<br/>"
+                              "Wx: %s<br/>"
+                              "Temp: %.1f°C · RH: %.0f%%<br/>"
+                              "Wind: %.1f m/s · %s<br/>"
+                              "Cloud: %.0f%% · Precip: %.1f mm/h<br/>"
+                              "Nearest: %s",
+                              std::abs(gLat), gLat >= 0.0 ? 'N' : 'S',
+                              std::abs(gLon), gLon >= 0.0 ? 'E' : 'W',
+                              gElevAsl, globeHasOcean ? "m ASL" : "m", surfName,
+                              phenom,
+                              dw.tempC, dw.rh * 100.0f,
+                              dw.windMs, pressure,
+                              dw.cloud * 100.0f, dw.precipMmH,
+                              nearBuf);
+                setText("globe-readout", gbuf);
+
+                // Global Weather Overview summary & interactive storm/precip tracker.
+                setActiveClass("btn-wx-all", wxFilter_ == 0);
+                setActiveClass("btn-wx-severe", wxFilter_ == 1);
+                setActiveClass("btn-wx-precip", wxFilter_ == 2);
+                formatPressure(pressure, sizeof(pressure), weatherDigest_.minPresHpa);
+                char sbuf[256];
+                std::snprintf(sbuf, sizeof(sbuf),
+                              "Hurr %d · Torn %d · EQ %d · Volc %d · Imp %d<br/>"
+                              "Rain %.0f%% · Snow %.0f%% · %.0f m/s · %s",
+                              weatherDigest_.hurricanes, weatherDigest_.tornadoes,
+                              weatherDigest_.earthquakes, weatherDigest_.eruptions,
+                              weatherDigest_.impacts,
+                              weatherDigest_.rainPct, weatherDigest_.snowPct,
+                              weatherDigest_.maxWindMs, pressure);
+                setText("globe-wx-summary", sbuf);
+
+                auto matchesFilter = [this](WeatherMarkerKind k) {
+                    if (wxFilter_ == 1) return isSevereWeatherMarker(k);
+                    if (wxFilter_ == 2) return !isSevereWeatherMarker(k);
+                    return true;
+                };
+                int rowIdx = 0;
+                for (const auto& m : weatherDigest_.markers) {
+                    if (rowIdx >= 6) break;
+                    if (!matchesFilter(m.kind)) continue;
+                    const double dotP = std::clamp(playerDir.x * m.center.x + playerDir.y * m.center.y + playerDir.z * m.center.z, -1.0, 1.0);
+                    const double distKm = std::acos(dotP) * radiusKm;
+                    trackerTargets_[rowIdx] = m.center;
+                    trackerHasTarget_[rowIdx] = true;
+
+                    char rid[28], bid[28], tid[28], tbuf[96];
+                    std::snprintf(rid, sizeof(rid), "globe-wx-row-%d", rowIdx);
+                    std::snprintf(bid, sizeof(bid), "globe-wx-badge-%d", rowIdx);
+                    std::snprintf(tid, sizeof(tid), "globe-wx-text-%d", rowIdx);
+                    setVisible(rid, true);
+                    setText(bid, m.badge);
+                    setClassAttr(bid, std::string("wx-badge ") + weatherMarkerBadgeClass(m.kind));
+                    std::snprintf(tbuf, sizeof(tbuf), "%s · %.0f km", m.detail.c_str(), distKm);
+                    setText(tid, tbuf);
+                    ++rowIdx;
+                }
+                for (; rowIdx < 6; ++rowIdx) {
+                    trackerHasTarget_[rowIdx] = false;
+                    char rid[28];
+                    std::snprintf(rid, sizeof(rid), "globe-wx-row-%d", rowIdx);
+                    setVisible(rid, false);
+                }
+
+                // Live projected weather pins over the visible globe or flat map (click-through to teleport).
+                if (!input.globeVolcanoes && input.globeView.showWeatherPins) {
+                    struct PlacedPin { float x; float y; };
+                    PlacedPin placed[16]{};
+                    int pinIdx = 0;
+                    for (const auto& m : weatherDigest_.markers) {
+                        if (pinIdx >= 16) break;
+                        if (!matchesFilter(m.kind)) continue;
+                        if (lens != 6 && wxFilter_ == 0 && !isSevereWeatherMarker(m.kind)) continue;
+                        const auto proj = derivean::render::GlobeRenderer::project(m.center, aspect, input.globeView);
+                        if (!proj.visible) continue;
+                        const float px = float(proj.normX * dpW);
+                        const float py = float(proj.normY * dpH);
+                        const float halfW = float(m.pinLabel.size()) * 3.15f + 8.0f;
+                        const float minLeft = input.globeView.flatMap ? (320.0f + halfW) : (56.0f + halfW);
+                        if (px < minLeft || px + halfW > float(dpW) - 320.0f || py < 68.0f || py > float(dpH) - 54.0f) continue;
+
+                        bool overlaps = false;
+                        for (int j = 0; j < pinIdx; ++j) {
+                            if (std::abs(px - placed[j].x) < 92.0f && std::abs(py - placed[j].y) < 22.0f) {
+                                overlaps = true;
+                                break;
+                            }
+                        }
+                        if (overlaps) continue;
+                        placed[pinIdx] = {px, py};
+
+                        char pid[24], lbuf[24], tbuf[24], mlbuf[24];
+                        std::snprintf(pid, sizeof(pid), "globe-pin-%d", pinIdx);
+                        setVisible(pid, true);
+                        setText(pid, m.pinLabel);
+                        setClassAttr(pid, std::string("globe-pin ") + weatherMarkerPinClass(m.kind));
+                        auto& prev = pinPosCache_[pinIdx];
+                        if (std::abs(px - prev.x) > 0.25f || std::abs(py - prev.y) > 0.25f || std::abs(halfW - prev.halfW) > 0.25f) {
+                            if (auto* pel = doc_->GetElementById(pid)) {
+                                std::snprintf(lbuf, sizeof(lbuf), "%.1fdp", px);
+                                std::snprintf(tbuf, sizeof(tbuf), "%.1fdp", py - 9.0f);
+                                std::snprintf(mlbuf, sizeof(mlbuf), "-%.1fdp", halfW);
+                                pel->SetProperty("left", lbuf);
+                                pel->SetProperty("top", tbuf);
+                                pel->SetProperty("margin-left", mlbuf);
+                                prev = {px, py, halfW};
+                            }
+                        }
+                        ++pinIdx;
+                    }
+                    for (; pinIdx < 16; ++pinIdx) {
+                        char pid[24];
+                        std::snprintf(pid, sizeof(pid), "globe-pin-%d", pinIdx);
+                        setVisible(pid, false);
+                    }
                 }
             }
         }
 
         if (input.showInspect && !input.globeOpen && !input.menuOpen && inspection) {
-            setText("inspect-body", formatInspectionRml(*inspection) + "<br/><br/>Volcano forecasts in Globe (M → V)");
+            setText("inspect-body", formatInspectionRml(*inspection) + "<br/><br/>Volcano forecasts in Inspector (I → V)");
         }
 
         if (input.showPerf) {

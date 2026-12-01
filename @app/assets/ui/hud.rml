@@ -39,7 +39,7 @@
     </div>
 
     <div id="inspect-panel" class="hidden mono">
-        <div class="perf-title">Field Inspector (I)</div>
+        <div class="perf-title">Field Inspector (Shift+I)</div>
         <div id="inspect-body">Sampling site...</div>
     </div>
 
@@ -79,6 +79,16 @@
     </div>
 
     <div id="globe-volcano-pin" class="hidden">▲</div>
+
+    <div id="globe-player-bar" class="hidden">
+        <span id="globe-player-hint" class="label">Click map to teleport</span>
+        <span class="sep">|</span>
+        <button id="btn-player-proj" class="chip">P Flat Map</button>
+        <button id="btn-player-grid" class="chip active">G Grid</button>
+        <button id="btn-player-scale" class="chip active">R Scale</button>
+        <button id="btn-player-centre" class="chip">C Centre</button>
+        <button id="btn-player-inspect" class="chip">I Inspector</button>
+    </div>
 
     <div id="globe-controls" class="globe-sidebar hidden">
         <div id="globe-geology-card" class="globe-card">
@@ -166,6 +176,7 @@
                 </div>
             </div>
             <div class="globe-toggle-row">
+                <button id="btn-globe-proj" class="chip">P Flat Map</button>
                 <button id="btn-globe-plates" class="chip">T Deformation</button>
                 <button id="btn-globe-pins" class="chip active">W Pins</button>
                 <button id="btn-globe-scale" class="chip active">R Scale</button>
@@ -289,8 +300,9 @@
                 <button id="btn-evo-step-9" class="chip mono">+50M</button>
             </div>
             <div class="evo-actions">
-                <span id="evo-hint" class="label">Drag to orbit · Scroll to zoom · Space to pause</span>
+                <span id="evo-hint" class="label">Drag to orbit · Scroll to zoom · P Flat/Globe · Space to pause</span>
                 <div class="evo-btn-group">
+                    <button id="btn-evo-proj" class="chip">Flat Map (P)</button>
                     <button id="btn-evo-stop" class="chip">Stop (Space)</button>
                     <button id="btn-evo-resume" class="chip hidden">Continue (Space)</button>
                     <button id="btn-evo-land-auto" class="primary chip hidden">Land (Auto)</button>
@@ -300,7 +312,7 @@
     </div>
 
     <div id="hint-bar">
-        WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Globe · I Inspect · L Light · Z Zoom · F3 Perf · Esc Menu
+        WASD Move · 2xSpace Fly · Ctrl Turbo · Shift Down/Sprint · M Map · I Inspector · L Light · Z Zoom · F3 Perf · Esc Menu
     </div>
 
     <div id="loading-overlay">

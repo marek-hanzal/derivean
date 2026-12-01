@@ -1,4 +1,4 @@
-/* Cohesive RmlUi HUD, loading overlay, compact Esc world menu, F3 diagnostics, Field Inspector (I) & 3D globe stylesheet (767 lines). */
+/* Cohesive RmlUi HUD, loading overlay, compact Esc world menu, F3 diagnostics, Field Inspector (Shift+I) & 3D globe / flat map stylesheet (793 lines). */
 body {
     font-family: Inter;
     font-size: 13dp;
@@ -380,11 +380,11 @@ button.danger:hover {
     background-color: rgba(175, 54, 62, 230);
 }
 
-/* 3D Orbital Globe Inspector Sidebar */
+/* 3D Orbital Globe & Flat Map Inspector Sidebar */
 .globe-sidebar {
     position: absolute;
     top: 16dp;
-    bottom: 16dp;
+    max-height: 95%;
     width: 26%;
     max-width: 304dp;
     display: block;
@@ -398,6 +398,20 @@ button.danger:hover {
 
 #globe-panel {
     right: 14dp;
+}
+
+#globe-player-bar {
+    position: absolute;
+    top: 16dp;
+    left: 16dp;
+    display: flex;
+    align-items: center;
+    gap: 6dp;
+    padding: 7dp 11dp;
+    background-color: rgba(10, 15, 24, 214);
+    border: 1dp rgba(255, 255, 255, 38);
+    border-radius: 10dp;
+    pointer-events: auto;
 }
 
 #globe-volcano-pin {

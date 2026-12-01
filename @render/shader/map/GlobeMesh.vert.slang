@@ -1,4 +1,6 @@
-// 1:1 Slang port of GlobeMeshWgsl vertex projection (5x relief exaggeration on subdivided icosahedral mesh).
+// 1:1 Slang port of GlobeMeshWgsl vertex projection (5x relief exaggeration on 3D globe + 2:1 equirectangular flat strip projection).
+import Common;
+
 struct GlobeUniforms {
     float4x4 viewProj;
     float4 eye;
@@ -14,6 +16,8 @@ struct GlobeUniforms {
     float4 inspectParams;
     float4 playerEcef;
     float4 weatherParams;
+    float4 flatParams;
+    float4 flatScale;
 };
 
 [[vk::binding(0, 1)]] ConstantBuffer<GlobeUniforms> u : register(b0, space1);
@@ -25,6 +29,7 @@ struct VSIn {
     float4 diag     : TEXCOORD3; // x = slope, y = tpi, z = tempC (SST on ocean), w = precip
     float4 deformation : TEXCOORD4; // compression, extension, dominant shear (% / Myr), melt share
     float4 oceanFlow: TEXCOORD5; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
+    float4 mapMeta  : TEXCOORD6; // x = lon (rad), y = lat (rad), z = 0, w = 0
 };
 
 struct VSOut {
@@ -37,7 +42,7 @@ struct VSOut {
     float3 heightWater : TEXCOORD5; // x = bed elevation, y = water head times wet, z = wet [0/1]
     float4 oceanFlow   : TEXCOORD6; // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
     float4 deformation : TEXCOORD7; // compression, extension, dominant shear (% / Myr), melt share
-
+    float2 mapCoord    : TEXCOORD8; // x = relLon from central meridian (rad), y = lat (rad)
 };
 
 [shader("vertex")]
@@ -48,7 +53,17 @@ VSOut vsMain(VSIn v) {
     float3 pos = v.posElev.xyz * r;
 
     VSOut o;
-    o.clip = mul(u.viewProj, float4(pos, 1.0));
+    if (u.flatParams.x > 0.5) {
+        float relLon = (v.mapMeta.x + u.flatParams.w) - u.flatParams.y;
+        float relLat = v.mapMeta.y - u.flatParams.z;
+        float ndcX = (relLon / PI) * u.flatScale.x;
+        float ndcY = (relLat / (PI * 0.5)) * u.flatScale.y;
+        o.clip = float4(ndcX, ndcY, 0.5, 1.0);
+        o.mapCoord = float2(relLon, v.mapMeta.y);
+    } else {
+        o.clip = mul(u.viewProj, float4(pos, 1.0));
+        o.mapCoord = float2(0.0, 0.0);
+    }
     o.worldPos = pos;
     o.unitDir = v.posElev.xyz;
     o.smoothN = v.normWater.xyz;

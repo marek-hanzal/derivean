@@ -21,6 +21,10 @@ struct GlobeView {
     bool showScale{true};
     bool showGrid{true};
     bool unlit{false};
+    bool flatMap{false};      // false = 3D orbital globe, true = 2:1 equirectangular flat strip map
+    float flatCenterLon{0.0f};// central meridian (rad, [-pi, pi]) in flat map mode
+    float flatCenterLat{0.0f};// vertical center latitude (rad) in flat map mode
+    float flatZoom{1.0f};     // zoom factor (1.0..8.0) in flat map mode
 };
 
 struct GlobeScreenPin {
@@ -49,10 +53,13 @@ public:
     // Uploads live 2-half stacked GlobalWeatherMap atlas in-place into `copy` (reusing GPU texture & staging buffer).
     void syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& weather);
 
-    // Raycasts normalized screen coordinates [0..1] onto the unit ECEF planet sphere (for hover telemetry & teleport).
+    // Computes NDC half-extents (scaleX, scaleY) of the 2:1 equirectangular flat map for the current aspect & zoom.
+    [[nodiscard]] static glm::vec2 flatMapScale(float aspect, const GlobeView& view);
+
+    // Raycasts normalized screen coordinates [0..1] onto the unit ECEF planet sphere (works in both 3D globe & flat map modes).
     [[nodiscard]] static std::optional<derivean::sim::Vec3> raycast(float normX, float normY, float aspect, const GlobeView& view);
 
-    // Projects a unit ECEF point on the planet onto normalized screen coordinates [0..1], culling the far hemisphere.
+    // Projects a unit ECEF point on the planet onto normalized screen coordinates [0..1] (culls far hemisphere on 3D globe).
     [[nodiscard]] static GlobeScreenPin project(const derivean::sim::Vec3& unitEcef, float aspect, const GlobeView& view);
 
     void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
@@ -62,9 +69,13 @@ public:
 private:
     SDL_GPUGraphicsPipeline* backdropPipeline_{};
     SDL_GPUGraphicsPipeline* meshPipeline_{};
+    SDL_GPUGraphicsPipeline* flatMeshPipeline_{};
     SDL_GPUBuffer* vertexBuf_{};
     SDL_GPUBuffer* indexBuf_{};
     uint32_t indexCount_{};
+    SDL_GPUBuffer* flatVertexBuf_{};
+    SDL_GPUBuffer* flatIndexBuf_{};
+    uint32_t flatIndexCount_{};
 
     SDL_GPUTexture* weatherAtlas_{};
     SDL_GPUTransferBuffer* weatherStaging_{};

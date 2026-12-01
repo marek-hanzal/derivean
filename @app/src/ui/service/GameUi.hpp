@@ -40,6 +40,8 @@ struct UiCallbacks {
     std::function<void()> onToggleGlobeScale;
     std::function<void()> onToggleGlobeGrid;
     std::function<void()> onToggleGlobeUnlit;
+    std::function<void()> onToggleGlobeProjection;
+    std::function<void()> onToggleGlobeMode;
     std::function<void()> onToggleGlobeVolcanoes;
     std::function<void(double)> onJumpToEruption;
     std::function<void()> onGlobeCentre;

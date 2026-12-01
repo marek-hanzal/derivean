@@ -13,8 +13,11 @@ struct GlobeUniforms {
     float4 j2000Z;       // xyz = J2000 +Z in ECEF, w = showTectonicPlates (0/1)
     float4 auroraDipole; // xyz = magnetic north dipole ECEF, w = ovalLatRad
     float4 auroraParams; // x = ovalWidthRad, y = intensity, z = oxygenShare, w = timeSec
-    float4 inspectParams;// x = lens (0..6), y = showGrid (0/1), z = flatLit (0/1), w = hasWeather (0/1)
+    float4 inspectParams;// x = lens (0..7), y = showGrid (0/1), z = flatLit (0/1), w = hasWeather (0/1)
     float4 playerEcef;   // xyz = player unit ECEF, w = showPlayer (0/1)
+    float4 weatherParams;// x = weatherTemperatureScale
+    float4 flatParams;   // x = isFlat (0/1), y = flatCenterLon, z = flatCenterLat, w = tileShiftRad
+    float4 flatScale;    // x = scaleX, y = scaleY, z = flatZoom, w = 0
 };
 
 [[vk::binding(0, 3)]] ConstantBuffer<GlobeUniforms> u : register(b0, space3);
@@ -26,6 +29,22 @@ struct FSIn {
 
 [shader("fragment")]
 float4 fsMain(FSIn input) : SV_Target0 {
+    if (u.flatParams.x > 0.5) {
+        // Clean cartographic space backdrop + subtle border around the 2:1 equirectangular map rect.
+        float3 bgLin = float3(0.0045, 0.0075, 0.0135) + float3(0.0025, 0.0040, 0.0070) * saturate(1.0 - length(input.ndc) * 0.65);
+        float relLon = (input.ndc.x / max(u.flatScale.x, 1e-4)) * PI;
+        float lat = (input.ndc.y / max(u.flatScale.y, 1e-4)) * (PI * 0.5) + u.flatParams.z;
+        float pxLon = (2.0 / max(u.j2000X.w * u.flatScale.x, 1.0)) * PI;
+        float pxLat = (2.0 / max(u.j2000Y.w * u.flatScale.y, 1.0)) * (PI * 0.5);
+        float dx = abs(relLon) - PI;
+        float dy = abs(lat) - (PI * 0.5);
+        float borderX = (1.0 - smoothstep(0.0, pxLon * 1.8, abs(dx))) * step(dy, pxLat * 1.8);
+        float borderY = (1.0 - smoothstep(0.0, pxLat * 1.8, abs(dy))) * step(dx, pxLon * 1.8);
+        float border = max(borderX, borderY);
+        bgLin = lerp(bgLin, float3(0.16, 0.28, 0.44), border * 0.75);
+        return float4(pow(max(bgLin, float3(0.0)), float3(1.0 / 2.2)), 1.0);
+    }
+
     float sx = input.ndc.x * u.eye.w * u.right.w;
     float sy = input.ndc.y * u.right.w;
     float3 ray = normalize(u.forward.xyz + u.right.xyz * sx + u.up.xyz * sy);

@@ -51,10 +51,11 @@ void GameUi::selectVolcano(int step) {
 
 void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean::sim::SpherePlanet* planet,
                                     const InputState& input, float aspect, double widthDp, double heightDp) {
-    const bool open = input.globeVolcanoes;
+    const bool inspectorMode = (input.globeMode == GlobeMode::Inspector);
+    const bool open = inspectorMode && input.globeVolcanoes;
     setActiveClass("btn-globe-volcanoes", open);
     setVisible("globe-volcano-card", open);
-    setVisible("globe-weather-card", !open);
+    setVisible("globe-weather-card", inspectorMode && !open);
     if (!open) {
         wasVolcanoInspectorOpen_ = false;
         setVisible("globe-volcano-pin", false);

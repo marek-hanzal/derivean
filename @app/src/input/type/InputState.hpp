@@ -11,11 +11,17 @@
 
 namespace derivean::app {
 
+enum class GlobeMode : uint8_t {
+    Player = 0,    // M: clean player map/globe with realistic location info and click-to-teleport
+    Inspector = 1, // I: full planetary inspector with lenses 1-8, geology/time/weather/volcano tools
+};
+
 struct InputState {
     float yaw{0.0f};
     float pitch{-0.035f};
     bool menuOpen{false};
     bool globeOpen{false};
+    GlobeMode globeMode{GlobeMode::Inspector};
     bool globeVolcanoes{false};
     bool globeDragging{false};
     float globeDragStartX{};

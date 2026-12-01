@@ -1,4 +1,4 @@
-// Native SDL startup, input dispatch and pipelined simulation/render loop (533 lines).
+// Native SDL startup, input dispatch and pipelined simulation/render loop (573 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "runtime/fn/FrameBench.hpp"
@@ -56,10 +56,12 @@ int main(int argc, char** argv) {
     bool openInspectOnStart = false;
     bool openMenuOnStart = false;
     bool openGlobeOnStart = false;
+    bool openPlayerMapOnStart = false;
     bool openVolcanoesOnStart = false;
     int startGlobeLens = 0;
     bool startGlobePlates = false;
     bool startGlobeUnlit = false;
+    bool startGlobeFlat = false;
     derivean::app::FrameBench bench{};
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
@@ -92,10 +94,12 @@ int main(int argc, char** argv) {
         else if (arg == "--inspect") openInspectOnStart = true;
         else if (arg == "--menu") openMenuOnStart = true;
         else if (arg == "--globe") openGlobeOnStart = true;
+        else if (arg == "--map") { openGlobeOnStart = true; openPlayerMapOnStart = true; }
         else if (arg == "--volcanoes") { openGlobeOnStart = true; openVolcanoesOnStart = true; }
         else if (arg == "--lens" && i + 1 < argc) startGlobeLens = std::clamp(std::atoi(argv[++i]), 0, 7);
         else if (arg == "--plates") startGlobePlates = true;
         else if (arg == "--unlit") startGlobeUnlit = true;
+        else if (arg == "--flat") startGlobeFlat = true;
         else if (arg == "--bench" && i + 1 < argc) { bench.targetFrames = std::max(1, std::atoi(argv[++i])); smokeExit = true; }
         else if (arg == "--bench-fly") bench.fly = true;
     }
@@ -155,10 +159,12 @@ int main(int argc, char** argv) {
     input.showInspect = openInspectOnStart;
     input.menuOpen = openMenuOnStart;
     input.globeOpen = openGlobeOnStart || !autoLandOnStart;
+    input.globeMode = openPlayerMapOnStart ? derivean::app::GlobeMode::Player : derivean::app::GlobeMode::Inspector;
     input.globeVolcanoes = openVolcanoesOnStart;
     input.globeView.lens = startGlobeLens;
     input.globeView.showPlates = startGlobePlates;
     input.globeView.unlit = startGlobeUnlit;
+    input.globeView.flatMap = startGlobeFlat;
     input.timeRate = startTimeRate;
     input.queuedTimeJump = jumpHours * 3600.0;
     derivean::app::SimThread simThread;
@@ -202,6 +208,7 @@ int main(int argc, char** argv) {
         input.geologicalLoadFailed = false;
         input.menuOpen = false;
         input.globeOpen = true;
+        input.globeMode = derivean::app::GlobeMode::Inspector;
         releaseCurrentWorld();
         loader.start(worldSeed, worldAge, /*autoLand=*/false);
     };
@@ -249,6 +256,12 @@ int main(int argc, char** argv) {
     uiCb.onToggleGlobeScale = [&] { input.globeView.showScale = !input.globeView.showScale; };
     uiCb.onToggleGlobeGrid = [&] { input.globeView.showGrid = !input.globeView.showGrid; };
     uiCb.onToggleGlobeUnlit = [&] { input.globeView.unlit = !input.globeView.unlit; };
+    uiCb.onToggleGlobeProjection = [&] { input.globeView.flatMap = !input.globeView.flatMap; };
+    uiCb.onToggleGlobeMode = [&] {
+        input.globeMode = (input.globeMode == derivean::app::GlobeMode::Inspector)
+            ? derivean::app::GlobeMode::Player
+            : derivean::app::GlobeMode::Inspector;
+    };
     uiCb.onToggleGlobeVolcanoes = [&] { input.globeVolcanoes = !input.globeVolcanoes; };
     uiCb.onJumpToEruption = [&](double seconds) {
         input.timeRate = 0.0;
@@ -256,9 +269,18 @@ int main(int argc, char** argv) {
     };
     uiCb.onGlobeCentre = [&] { input.globeCentreRequested = true; };
     uiCb.onFocusGlobeTarget = [&](derivean::sim::Vec3 dir) {
-        input.globeView.yaw = float(std::atan2(dir.y, dir.x));
-        input.globeView.pitch = std::clamp(float(std::asin(std::clamp(dir.z, -1.0, 1.0))), -1.48f, 1.48f);
+        const float lon = float(std::atan2(dir.y, dir.x));
+        const float lat = std::clamp(float(std::asin(std::clamp(dir.z, -1.0, 1.0))), -1.48f, 1.48f);
+        input.globeView.yaw = lon;
+        input.globeView.pitch = lat;
         input.globeView.distance = std::min(input.globeView.distance, 1.85f);
+        if (input.globeView.flatMap) {
+            constexpr float kPi = 3.14159265358979323846f;
+            input.globeView.flatZoom = std::max(input.globeView.flatZoom, 2.0f);
+            input.globeView.flatCenterLon = lon;
+            const float maxLat = std::max(0.0f, (kPi * 0.5f) * (1.0f - 1.0f / input.globeView.flatZoom));
+            input.globeView.flatCenterLat = std::clamp(lat, -maxLat, maxLat);
+        }
     };
     uiCb.onTeleportGlobeTarget = [&](derivean::sim::Vec3 dir) {
         input.queuedTeleportSphere = dir;
@@ -368,8 +390,16 @@ int main(int argc, char** argv) {
             input.geologicalLoadFailed = true;
         }
         if (simThread.active() && input.globeCentreRequested) {
-            input.globeView.yaw = float(std::atan2(lastAnchorUp.y, lastAnchorUp.x));
-            input.globeView.pitch = std::clamp(float(std::asin(std::clamp(lastAnchorUp.z, -1.0, 1.0))), -1.48f, 1.48f);
+            const float lon = float(std::atan2(lastAnchorUp.y, lastAnchorUp.x));
+            const float lat = std::clamp(float(std::asin(std::clamp(lastAnchorUp.z, -1.0, 1.0))), -1.48f, 1.48f);
+            input.globeView.yaw = lon;
+            input.globeView.pitch = lat;
+            if (input.globeView.flatMap) {
+                constexpr float kPi = 3.14159265358979323846f;
+                input.globeView.flatCenterLon = lon;
+                const float maxLat = std::max(0.0f, (kPi * 0.5f) * (1.0f - 1.0f / std::max(input.globeView.flatZoom, 1.0f)));
+                input.globeView.flatCenterLat = std::clamp(lat, -maxLat, maxLat);
+            }
             input.globeCentreRequested = false;
         }
 
@@ -443,6 +473,13 @@ int main(int argc, char** argv) {
         derivean::render::RenderOptions rOpts{};
         rOpts.globeMode = input.globeOpen;
         rOpts.globeView = input.globeView;
+        if (input.globeMode == derivean::app::GlobeMode::Player) {
+            // Player map (M) always renders natural terrain/sky without analytical lenses or deformation overlays.
+            rOpts.globeView.lens = 0;
+            rOpts.globeView.showPlates = false;
+            rOpts.globeView.showWeatherPins = false;
+            rOpts.globeView.unlit = false;
+        }
         rOpts.flashlight = input.flashlight;
         rOpts.elapsedSec = elapsedSec;
         rOpts.pixelScale = pixelScale;
