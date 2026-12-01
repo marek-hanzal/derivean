@@ -16,7 +16,8 @@ enum class CrustWaterDestination { Surface, Vapor, Mantle, MantleMelt, Slab, Mag
 // Commit a withdrawal already made from the columns, in m³ of liquid equivalent.
 void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestination destination);
 // Reconcile the updated contacts after the new slab load has been credited.
-void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained);
+void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained,
+                      double reattached = 0.0);
 double boundCrustWaterVolume(const SpherePlanet& planet);
 double slabWaterVolume(const SpherePlanet& planet);
 

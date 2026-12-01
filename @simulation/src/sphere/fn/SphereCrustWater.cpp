@@ -1,5 +1,5 @@
 // Seafloor hydrothermal hydration, bend-fault serpentinization and bound-water
-// ledger accounting share one spatial water owner (255 lines).
+// ledger accounting share one spatial water owner (256 lines).
 #include "sphere/fn/SphereCrustWater.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -187,14 +187,14 @@ void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestinat
     }
 }
 
-void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained) {
+void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained, double reattached) {
     const double available = planet.ledger.slabWater;
-    const double accounted = remaining + (returned + retained);
-    if (!(available >= 0.0 && remaining >= 0.0 && returned >= 0.0 && retained >= 0.0) ||
+    const double accounted = remaining + (returned + retained + reattached);
+    if (!(available >= 0.0 && remaining >= 0.0 && returned >= 0.0 && retained >= 0.0 && reattached >= 0.0) ||
         !std::isfinite(available) || !std::isfinite(accounted))
         throw std::logic_error("invalid slab water transfer");
     // Separate nonnegative sums cover the old and new contact stocks and
-    // both destinations. Bound their rounding by the mesh and current mass.
+    // all destinations. Bound their rounding by the mesh and current mass.
     double contacts = 6.0 * planet.tectonics.slabWater.size();
     for (const auto& contact : planet.tectonics.underthrust) contacts += contact.path.pending.size();
     const double roundoff = std::numeric_limits<double>::epsilon() * (4.0 + 4.0 * contacts);
@@ -203,6 +203,7 @@ void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, d
     planet.ledger.slabWater = remaining;
     planet.surfaceWater += returned;
     planet.ledger.trappedWater += retained;
+    planet.ledger.boundWater += reattached;
 }
 
 void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3) {

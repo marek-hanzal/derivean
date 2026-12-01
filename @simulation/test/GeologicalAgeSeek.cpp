@@ -814,6 +814,49 @@ void checkForcedUnderthrust() {
             detached.ledger.trappedWater > 0.0 && budgetError(detached) < 1.0e-12 && waterBudgetError(detached) < 1.0e-12,
             "remelting a contact returns the shallow stock to the mantle without duplicating it on refreeze");
 
+    auto stalled = planet;
+    stalled.velocity[0] = {};
+    std::vector<double> zeroCompression(grid.edges.size());
+    subductSphereCrust(stalled, 1.0, nullptr, zeroCompression);
+    const auto stalledOneYear = stalled.tectonics.underthrust.empty()
+        ? SlabPathMaterial{}
+        : slabPathInventory(stalled.tectonics.underthrust.front().path);
+    require(stalled.tectonics.underthrust.size() == 1 &&
+            stalledOneYear.basalt > 0.99 * shallow.basalt &&
+            stalled.basalt[0] > planet.basalt[0] &&
+            stalled.ledger.interiorBasalt == planet.ledger.interiorBasalt &&
+            stalled.carbon.mantleMol == planet.carbon.mantleMol &&
+            budgetError(stalled) < 1.0e-12 && waterBudgetError(stalled) < 1.0e-12 &&
+            carbonBudgetError(stalled) < 1.0e-12 && calciumBudgetError(stalled) < 1.0e-12,
+            "a 1-year trench stall preserves the shallow slab instead of teleporting it to the mantle");
+
+    subductSphereCrust(stalled, 5.0e6, nullptr, zeroCompression);
+    require(stalled.tectonics.underthrust.empty() &&
+            std::abs(stalled.basalt[0] - basalt) <= 1.0e-9 * basalt &&
+            std::abs(double(stalled.solidLid[0]) - 60'000.0) <= 1.0 &&
+            stalled.ledger.slabWater == 0.0 &&
+            std::abs(stalled.ledger.boundWater - 3.0e12) <= 1.0e-9 * 3.0e12 &&
+            std::abs(stalled.carbon.carbonateMol - carbonate) <= 1.0e-9 * carbonate &&
+            stalled.ledger.interiorBasalt == planet.ledger.interiorBasalt &&
+            budgetError(stalled) < 1.0e-12 && waterBudgetError(stalled) < 1.0e-12 &&
+            carbonBudgetError(stalled) < 1.0e-12 && calciumBudgetError(stalled) < 1.0e-12,
+            "an unforced buoyant shallow slab exhumes back to its donor plate with full rock, water and carbonate");
+
+    auto held = planet;
+    held.velocity[0] = {};
+    const double initialFarM = held.tectonics.underthrust.front().path.pending.front().farM;
+    const double initialBasaltK = held.tectonics.underthrust.front().path.pending.front().intake.basaltKelvin;
+    std::vector<double> holdCompression(grid.edges.size());
+    holdCompression[edgeIndex] = 2.0e12;
+    subductSphereCrust(held, 2.0e6, nullptr, holdCompression);
+    require(held.tectonics.underthrust.size() == 1 &&
+            held.tectonics.underthrust.front().path.pending.front().farM == initialFarM &&
+            held.tectonics.underthrust.front().path.pending.front().intake.basaltKelvin > initialBasaltK &&
+            held.basalt[0] == planet.basalt[0] &&
+            budgetError(held) < 1.0e-12 && waterBudgetError(held) < 1.0e-12 &&
+            carbonBudgetError(held) < 1.0e-12 && calciumBudgetError(held) < 1.0e-12,
+            "trench compression above buoyancy holds a stalled shallow slab in place while it conducts heat");
+
     bool arrived = false;
     for (int step = 0; step < 32 && !arrived; ++step) {
         subductSphereCrust(planet, years, nullptr, compression);

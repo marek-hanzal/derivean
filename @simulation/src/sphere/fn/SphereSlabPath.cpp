@@ -1,3 +1,5 @@
+// Shallow slab parcel advection, conductive heating, eclogite phase buoyancy,
+// and buoyant up-dip exhumation share one ordered path representation (272 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -237,6 +239,33 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
     path.signedAttachedKg = 0.0;
     for (const auto& parcel : path.pending)
         path.signedAttachedKg += attachedExcess(parcel.intake, parcel.nearM, parcel.farM);
+    return result;
+}
+
+SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLengthM,
+                               double dtYears, double ambientKelvin) {
+    if (!(distanceM > 0.0 && trenchLengthM > 0.0 && dtYears >= 0.0 && ambientKelvin > 0.0) ||
+        !std::isfinite(distanceM) || !std::isfinite(trenchLengthM) || !std::isfinite(dtYears) || !std::isfinite(ambientKelvin))
+        throw std::invalid_argument("invalid slab path retreat");
+
+    SlabPathReturn result;
+    for (auto& parcel : path.pending) {
+        const double width = parcel.farM - parcel.nearM;
+        const double returned = std::clamp(distanceM - parcel.nearM, 0.0, width);
+        const bool complete = distanceM >= parcel.farM;
+        if (complete || returned > 0.0) {
+            const double share = complete ? 1.0 : (width > 0.0 ? returned / width : 1.0);
+            const auto part = takePortion(parcel.intake, share);
+            const double area = returned * trenchLengthM;
+            result.areaM2 += area;
+            result.lidVolumeM3 += area * part.thermalThicknessM;
+            addMaterial(result.material, part.material);
+        }
+        parcel.nearM = std::max(0.0, parcel.nearM - distanceM);
+        parcel.farM = std::max(0.0, parcel.farM - distanceM);
+    }
+    while (!path.pending.empty() && path.pending.back().farM <= 0.0) path.pending.pop_back();
+    advanceSlabPath(path, 0.0, {}, dtYears, ambientKelvin);
     return result;
 }
 

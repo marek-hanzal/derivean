@@ -59,6 +59,13 @@ struct SlabParcelQueue {
             head = 0;
         }
     }
+    void pop_back() {
+        items.pop_back();
+        if (head >= items.size()) {
+            items.clear();
+            head = 0;
+        }
+    }
     void clear() { items.clear(); head = 0; }
     bool operator==(const SlabParcelQueue& other) const {
         return size() == other.size() && std::equal(begin(), end(), other.begin());
@@ -77,6 +84,12 @@ struct SlabPathAdvance {
     double deliveredExcessKg{};
 };
 
+struct SlabPathReturn {
+    SlabPathMaterial material;
+    double areaM2{};
+    double lidVolumeM3{};
+};
+
 // Syracuse & Abers (2006), credits/planet.md. Shares the arc footprint geometry.
 inline constexpr double SlabArcOffsetM = 227'500.0;
 
@@ -87,5 +100,10 @@ SlabPathMaterial slabPathInventory(const SlabPath& path);
 // Only the portion that passes the represented arc depth enters deep transit.
 SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPathIntake intake,
                                 double dtYears, double ambientKelvin);
+
+// Buoyant exhumation back up the dipping interface when net buoyancy exceeds
+// trench compression plus attached deep pull, conserving rock, water, carbon, and lid.
+SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLengthM,
+                               double dtYears, double ambientKelvin);
 
 } // namespace derivean::sim
