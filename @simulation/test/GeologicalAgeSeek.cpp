@@ -9,6 +9,7 @@
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/CrustPetrology.hpp"
+#include "sphere/fn/DikeAscent.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/LidMomentum.hpp"
@@ -1279,8 +1280,6 @@ void checkPassiveRidgeMelting() {
             "opening a cold column below the peridotite solidus produces zero basalt");
 
     const auto column = decompressionMelting(planet.state.mantlePotentialKelvin, planet.solidLid[ridge]);
-    const auto axialColumn = decompressionMelting(planet.state.mantlePotentialKelvin,
-                                                  std::min(double(planet.solidLid[ridge]), 6'000.0));
     const auto erodedLid = decompressionMelting(planet.state.mantlePotentialKelvin, 5'000.0);
     const auto warmer = decompressionMelting(planet.state.mantlePotentialKelvin + 80.0, planet.solidLid[ridge]);
     require(column.meltColumnM > 0.0 && column.waterEquivalentColumnM > column.meltColumnM &&
@@ -1290,9 +1289,74 @@ void checkPassiveRidgeMelting() {
             "the dry adiabat responds to heat, available melt depth and latent cooling");
     const auto supply = mantleMeltSupply(planet, ridge, {}, years);
     const auto expected = planet.grid->area[ridge] * years * committedOpening * (MantleDensity / BasaltDensity)
-                        * axialColumn.meltColumnM;
-    require(sameBudget(supply.magma.volume, expected) && supply.magma.enthalpy > 0.0 && supply.waterSourceVolume > 0.0,
-            "passive spreading carries melt mass, sensible heat and water in one source");
+                        * column.meltColumnM;
+    require(sameBudget(supply.magma.volume, expected) && supply.magma.enthalpy > 0.0 && supply.waterSourceVolume > 0.0 &&
+            supply.ridgeOpenVolume == 0.0,
+            "undamaged passive stretching uses the actual solid lid depth and carries melt, heat and water");
+
+    // External-audit ridge probe: an intact 100 km lid with 6 km basalt and weak
+    // positive divergence produces zero melt and zero lava.
+    auto thickProbe = evolveSpherePlanet(42, 0.0, 1);
+    thickProbe.state.lithosphereM = 100'000.0;
+    thickProbe.state.mantlePotentialKelvin = 1570.0;
+    thickProbe.state.surfaceThermalResponse = 0.0;
+    thickProbe.surfaceKelvin = 288.0;
+    thickProbe.solidLid[0] = 100'000.0f;
+    thickProbe.basalt[0] = thickProbe.grid->area[0] * 6'000.0;
+    thickProbe.divergence[0] = 1.0e-8f;
+    std::fill(thickProbe.mantle.temp.begin(), thickProbe.mantle.temp.end(), 0.0);
+    std::fill(thickProbe.mantle.divergence.begin(), thickProbe.mantle.divergence.end(), 0.0);
+    const auto thickSupply = mantleMeltSupply(thickProbe, 0, {}, years);
+    stepSphereHeatPipes(thickProbe, years);
+    require(thickSupply.magma.volume == 0.0 && thickProbe.ledger.erupted == 0.0,
+            "weak divergence beneath an intact 100 km lid produces zero melt and zero lava");
+
+    // Ultraslow localized spreading (~1.1 mm/yr on L6) is shut off by axial conductive cooling
+    // (2*kappa/U0 > 100 km; Bown & White 1994; Montési & Behn 2007), whereas fast localized
+    // spreading (~4 cm/yr) opens a Moho-limited axial rift that delivers finite dike lava.
+    auto ridgeGrid = evolveSpherePlanet(42, 0.0, 6);
+    const double l6Area = ridgeGrid.grid->area[0];
+    ridgeGrid.state.lithosphereM = 100'000.0;
+    ridgeGrid.state.mantlePotentialKelvin = 1605.0;
+    ridgeGrid.state.surfaceThermalResponse = 0.0;
+    ridgeGrid.surfaceKelvin = 288.0;
+    ridgeGrid.solidLid[0] = 100'000.0f;
+    ridgeGrid.basalt[0] = l6Area * 7'000.0;
+    ridgeGrid.tectonics.damage[0] = 1.0f;
+    ridgeGrid.divergence[0] = 1.0e-8f;
+    std::fill(ridgeGrid.mantle.temp.begin(), ridgeGrid.mantle.temp.end(), 0.0);
+    std::fill(ridgeGrid.mantle.divergence.begin(), ridgeGrid.mantle.divergence.end(), 0.0);
+    require(mantleMeltSupply(ridgeGrid, 0, {}, years).magma.volume == 0.0,
+            "ultraslow localized spreading freezes its axial upwelling zone conductively");
+
+    ridgeGrid.divergence[0] = float(0.04 / std::sqrt(l6Area));
+    const auto fastSupply = mantleMeltSupply(ridgeGrid, 0, {}, years);
+    const double expectedMoho = (sphereSurfaceOverburden(ridgeGrid, 0) / Gravity + 7'000.0 * BasaltDensity) / MantleDensity;
+    require(fastSupply.ridgeOpenVolume > 0.0 && fastSupply.ridgeDikeRoofM >= CrustHydrationDepthM &&
+            std::abs(fastSupply.ridgeOpenRoofM - expectedMoho) < 1.0,
+            "fast localized spreading caps axial decompression at the local Moho pressure depth");
+    auto fastRun = ridgeGrid;
+    stepSphereHeatPipes(fastRun, years);
+    auto fastHalf = ridgeGrid;
+    stepSphereHeatPipes(fastHalf, 0.5 * years);
+    const double fullExtFrac = fastRun.ledger.erupted / fastSupply.magma.volume;
+    const double halfExtFrac = fastHalf.ledger.erupted / (0.5 * fastSupply.magma.volume);
+    require(fastRun.ledger.erupted > 0.0 && fastRun.ledger.erupted < fastSupply.magma.volume &&
+            std::abs(fullExtFrac - halfExtFrac) < 1.0e-9,
+            "fast axial ridge melt erupts via dt-invariant buoyant dike ascent while retaining gabbroic intrusion");
+
+    // Dike ascent freezes weak flux through a cold 100 km lid, erupts through a thin hot ridge,
+    // and stalls dry basalt beneath a thick low-density sediment blanket (Taisne & Jaupart 2009).
+    const std::array coldTall{DikeRoofLayer{6'000.0, BasaltDensity, 400.0},
+                              DikeRoofLayer{94'000.0, MantleDensity, 900.0}};
+    const std::array hotThin{DikeRoofLayer{6'000.0, BasaltDensity, 900.0}};
+    const std::array thickSed{DikeRoofLayer{4'000.0, SedimentDensity, 400.0},
+                              DikeRoofLayer{6'000.0, BasaltDensity, 950.0}};
+    const double tallShare = dikeExtrusiveShare({1.0e10, 5.0e11, 0.0, 1550.0, years * JulianYear, MantleDensity}, coldTall);
+    const double thinShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * JulianYear, MantleDensity}, hotThin);
+    const double sedShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * JulianYear, MantleDensity}, thickSed);
+    require(tallShare == 0.0 && thinShare > 0.0 && thinShare < 1.0 && sedShare == 0.0,
+            "dike ascent freezes weak flux through thick cold lids, erupts at thin ridges, and arrests under thick sediment");
     auto closed = planet;
     closed.divergence[ridge] = 0.0f;
     require(mantleMeltSupply(closed, ridge, {}, years).magma.volume == 0.0,

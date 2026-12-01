@@ -10,6 +10,10 @@ struct MeltSupply {
     double waterSourceVolume{}; // m³ basalt equivalent weighted by batch water extraction
     double carbonSourceVolume{}; // m³ basalt equivalent weighted by batch carbon extraction
     double buoyantVolume{};     // m³ basalt equivalent from active thermal ascent
+    double ridgeOpenVolume{};   // m³ basalt equivalent from localized axial ridge opening
+    double ridgeOpenRoofM{};    // m axial melting roof depth (max of Moho load and conductive lid)
+    double ridgeDikeRoofM{};    // m axial brittle dike roof above the spreading-axis magma lens
+    double arcDissolvedWaterM3{}; // m³ slab-derived H2O dissolved in primary hydrous arc melt
 };
 
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears);

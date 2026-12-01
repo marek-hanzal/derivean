@@ -1,17 +1,22 @@
 #include "sphere/fn/SphereMeltSupply.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/ArcPetrology.hpp"
+#include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/MagmaticWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereSurface.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::sim {
 namespace {
@@ -70,7 +75,7 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
 
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears) {
     const double lid = planet.solidLid[cell];
-    if (lid <= 0.0) return {};
+    if (!(lid > 0.0) || !(dtYears > 0.0)) return {};
     const auto& mantle = planet.mantle;
     const auto& sample = (*planet.mantleCellSamples)[cell];
     const double mantleDivergence = interpolateMantle(sample, mantle.divergence);
@@ -95,17 +100,49 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.
-    const double sweptArea = planet.grid->area[cell] * dtYears * (MantleDensity / BasaltDensity);
-    // At a spreading ridge, mantle rises passively to the base of the newly
-    // formed axial oceanic crust (~6-7 km; McKenzie & Bickle 1988; White et al. 1992).
-    // Beneath intact continental crust, passive decompression remains capped by
-    // the overlying continental lithosphere until rifting thins it.
     const double area = planet.grid->area[cell];
+    const double sweptArea = area * dtYears * (MantleDensity / BasaltDensity);
     const double felsicM = planet.felsic[cell] / area;
     const double basaltM = planet.basalt[cell] / area;
+    const double sedM = sedimentVolume(planet, size_t(cell)) / area;
+    const double crustLoadKgM2 = felsicM * FelsicDensity + basaltM * BasaltDensity + sedM * SedimentDensity;
+    const double surfaceOverburdenM = sphereSurfaceOverburden(planet, size_t(cell)) / (Gravity * MantleDensity);
+    const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / MantleDensity;
+    // Localized plate-boundary rifting (damage) opens an axial oceanic spreading
+    // strip where passive upwelling competes with downward thermal conduction
+    // (Bown & White 1994; Montési & Behn 2007, credits/planet.md). Intact plates
+    // and thick continental crust remain capped by their full solid lid until
+    // rifting thins them.
+    const double damage = planet.tectonics.damage.empty()
+        ? 0.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
     const double contCover = std::clamp((felsicM - 4'000.0) / 12'000.0, 0.0, 1.0);
-    const double axialRoofM = std::min(lid, std::lerp(std::max(6'000.0, basaltM), lid, contCover));
-    const auto ridge = decompressionSupply(sweptArea * passive, ridgePotential, surface, axialRoofM);
+    const double riftShare = damage * (1.0 - contCover);
+    constexpr double ThermalDiffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
+    const double halfSpreadingMps = 0.5 * passive * std::sqrt(area) / JulianYear;
+    const double conductiveRoofM = halfSpreadingMps > 0.0
+        ? (2.0 * ThermalDiffusivity) / halfSpreadingMps
+        : lid;
+    // McKenzie & Bickle (1988), §4, credits/planet.md: axial decompression stops
+    // at or below the base of the newly generated oceanic crust (self-consistent
+    // Moho load z >= surfaceOverburdenM + meltColumnM, preventing thin-crust cells
+    // from over-melting all the way to the seafloor).
+    double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
+    if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid) {
+        double z = axialRoofM;
+        for (int it = 0; it < 6; ++it) {
+            const double nextZ = std::max(axialRoofM, surfaceOverburdenM + decompressionMelting(ridgePotential, z, 0.0).meltColumnM);
+            z = 0.5 * (z + nextZ);
+        }
+        axialRoofM = z;
+    }
+    const double riftRoofM = std::min(lid, axialRoofM);
+    // Above the axial magma lens, hydrothermal cooling maintains a brittle dike
+    // lid at least CrustHydrationDepthM (~2 km; Alt et al. 1996) thick, thickening
+    // with the mean axial conductive boundary layer (0.5 * conductiveRoofM) at slow
+    // and ultraslow ridges (Bown & White 1994; Montési & Behn 2007).
+    const double ridgeDikeRoofM = std::min(riftRoofM, std::max(CrustHydrationDepthM, 0.5 * conductiveRoofM));
+    const auto riftRidge = decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM);
+    const auto intactRidge = decompressionSupply(sweptArea * passive * (1.0 - riftShare), ridgePotential, surface, lid);
     const auto plume = (buoyant > 0.0 && anomaly > 0.0)
         ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly) : MeltSupply{};
     // Corner flow in the sub-arc mantle wedge draws ambient asthenosphere from
@@ -117,14 +154,24 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double wedgeSensible = SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
     const double wedgeHeat = BasaltDensity * wedge.volume * (SilicateFusionJkg + wedgeSensible);
     const double wedgeFraction = wedgeThroughput > 0.0 ? std::min(1.0, wedge.volume / wedgeThroughput) : 0.0;
-    return {.magma = {ridge.magma.volume + plume.magma.volume + wedge.volume,
-                      ridge.magma.enthalpy + plume.magma.enthalpy + wedgeHeat},
+    // Slab-derived H2O partitioned into primary hydrous arc basalt (Grove et al. 2012),
+    // capped at the 4.2 wt% Almeev et al. (2007) calibration range for dike buoyancy/liquidus.
+    constexpr double MaxArcWaterVolRatio = 0.042 * BasaltDensity / LiquidEquivalentDensity;
+    const double arcDissolvedWater = wedge.volume > 0.0
+        ? std::min(arc.water * batchMeltWaterFraction(wedgeFraction), wedge.volume * MaxArcWaterVolRatio)
+        : 0.0;
+    return {.magma = {riftRidge.magma.volume + intactRidge.magma.volume + plume.magma.volume + wedge.volume,
+                      riftRidge.magma.enthalpy + intactRidge.magma.enthalpy + plume.magma.enthalpy + wedgeHeat},
             .arcVolume = wedge.volume,
-            .waterSourceVolume = ridge.waterSourceVolume + plume.waterSourceVolume
+            .waterSourceVolume = riftRidge.waterSourceVolume + intactRidge.waterSourceVolume + plume.waterSourceVolume
                                + wedgeThroughput * batchMeltWaterFraction(wedgeFraction),
-            .carbonSourceVolume = ridge.carbonSourceVolume + plume.carbonSourceVolume
+            .carbonSourceVolume = riftRidge.carbonSourceVolume + intactRidge.carbonSourceVolume + plume.carbonSourceVolume
                                 + wedgeThroughput * batchMeltCarbonFraction(wedgeFraction),
-            .buoyantVolume = plume.magma.volume};
+            .buoyantVolume = plume.magma.volume,
+            .ridgeOpenVolume = riftRidge.magma.volume,
+            .ridgeOpenRoofM = riftRidge.magma.volume > 0.0 ? riftRoofM : 0.0,
+            .ridgeDikeRoofM = riftRidge.magma.volume > 0.0 ? ridgeDikeRoofM : 0.0,
+            .arcDissolvedWaterM3 = arcDissolvedWater};
 }
 
 } // namespace derivean::sim

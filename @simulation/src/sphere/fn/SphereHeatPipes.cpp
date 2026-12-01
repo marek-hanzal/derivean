@@ -1,4 +1,4 @@
-// Magmatic emplacement (521 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (587 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -11,6 +11,7 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
+#include "sphere/fn/DikeAscent.hpp"
 #include "sphere/fn/MagmaticWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -23,6 +24,7 @@
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -34,12 +36,34 @@
 namespace derivean::sim {
 namespace {
 
-// Lourenço et al. (2020), section 2.2, and Crisp (1984), credits/planet.md.
-// Plumes/arcs are predominantly intrusive (0.80); spreading ridges emplace a larger
-// extrusive pillow + sheeted-dike section (0.35 extrusive / 0.65 intrusive; Alt et al. 1996).
-constexpr double PlumeIntrusiveShare = 0.80;
-constexpr double RidgeIntrusiveShare = 0.65;
 constexpr double ThermalDiffusivity = 1e-6; // m²/s for silicate rock, Turcotte & Schubert (2014)
+// Syracuse & Abers (2006) & Grove et al. (2012), credits/planet.md. Hydrous
+// sub-arc wedge melt originates at ~55 km and feeds focused volcanic conduits
+// along the arc front.
+constexpr double ArcSourceDepthM = 55'000.0;
+// Active ridge/arc neovolcanic dike-injection zone width (~1.5 km, matching the
+// dike-head catchment scale 2*R in DikeAscent.cpp), keeping axial flux per
+// unit strike length independent of mesh spacing and time-step size.
+constexpr double NeovolcanicBeltWidthM = 1'500.0;
+
+size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM,
+                       double surfaceKelvin, std::array<DikeRoofLayer, 4>& layers) {
+    if (!(roofM > 0.0)) return 0;
+    size_t count = 0;
+    double cursor = 0.0;
+    const auto push = [&](double rawThickness, double density) {
+        const double thick = std::min(rawThickness, roofM - cursor);
+        if (!(thick > 0.0)) return;
+        const double mid = (cursor + 0.5 * thick) / roofM;
+        layers[count++] = {thick, density, std::lerp(surfaceKelvin, PrimordialSolidusK, std::clamp(mid, 0.0, 1.0))};
+        cursor += thick;
+    };
+    push(sedM, SedimentDensity);
+    push(felsicM, FelsicDensity);
+    push(basaltM, BasaltDensity);
+    push(roofM - cursor, MantleDensity);
+    return count;
+}
 
 MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
                         double depth, double surfaceKelvin, double seconds,
@@ -251,36 +275,79 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             const double enthalpy = fraction * arrival[i].magma.enthalpy;
             const double water = waterPerSourceVolume * arrival[i].waterSourceVolume;
             if (volume <= 0.0 && hot.intrusion.volume <= 0.0 && hot.lava.volume <= 0.0 && hot.felsic.volume <= 0.0) continue;
-            const double ridgeShare = volume > 0.0
-                ? std::clamp(1.0 - (arrival[i].buoyantVolume + arrival[i].arcVolume) / arrival[i].magma.volume, 0.0, 1.0)
-                : 0.0;
-            if (volume > 0.0) {
-                const double arcPart = volume * std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
-                const double plumePart = volume * std::clamp(arrival[i].buoyantVolume / arrival[i].magma.volume, 0.0, 1.0);
-                transfer.arcVolume += arcPart;
-                transfer.plumeVolume += plumePart;
-                transfer.ridgeVolume += std::max(0.0, volume - arcPart - plumePart);
-            }
-            const double intrusiveShare = std::lerp(PlumeIntrusiveShare, RidgeIntrusiveShare, ridgeShare);
-            const MagmaticStock intrusive{volume * intrusiveShare, enthalpy * intrusiveShare, water * intrusiveShare};
-            const MagmaticStock extrusive{volume - intrusive.volume, enthalpy - intrusive.enthalpy, water - intrusive.water};
-            localErupted += extrusive.volume;
-            if (extrusive.volume > 0.0) {
-                const double arcVolume = extrusive.volume * (arrival[i].arcVolume / arrival[i].magma.volume);
-                planet.volcanicFeed[i] = {extrusive.volume / seconds, arcVolume / seconds};
-            }
             const double surfacePressure = sphereSurfaceOverburden(planet, size_t(i));
             const double anomaly = interpolateMantle(samples[i], mantle.temp);
             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
             const double area = grid.area[i];
-            const double lavaDepth = (hot.lava.volume + 0.5 * extrusive.volume) / area;
             const double felsicCover = planet.felsic[i];
             const double felsicMeltDepth = hot.felsic.volume / area;
             const double sedimentCover = sedimentVolume(planet, i);
+            const double sedM = sedimentCover / area;
+            const double felsicM = felsicCover / area;
+            const double basaltM = planet.basalt[i] / area;
+            const double arcPart = volume > 0.0 ? std::min(volume, fraction * arrival[i].arcVolume) : 0.0;
+            const double plumePart = volume > 0.0 ? std::min(volume - arcPart, fraction * arrival[i].buoyantVolume) : 0.0;
+            const double ridgePart = std::max(0.0, volume - arcPart - plumePart);
+            if (volume > 0.0) {
+                transfer.arcVolume += arcPart;
+                transfer.plumeVolume += plumePart;
+                transfer.ridgeVolume += ridgePart;
+            }
+            const double ridgeOpenPart = volume > 0.0
+                ? std::min(ridgePart, fraction * arrival[i].ridgeOpenVolume) : 0.0;
+            const double bgPart = std::max(0.0, volume - ridgeOpenPart - arcPart);
+            double extrusiveVol = 0.0;
+            double arcExtrusiveVol = 0.0;
+            if (volume > 0.0) {
+                const double magmaK = localSurface
+                    + std::max(0.0, enthalpy / (volume * BasaltDensity) - SilicateFusionJkg) / SilicateHeatCapacity;
+                const auto streamExtrusive = [&](double partVol, double streamArea, double roofM,
+                                                 double rSed, double rFel, double rBas, double extraWater = 0.0) {
+                    if (!(partVol > 0.0) || !(streamArea > 0.0)) return 0.0;
+                    std::array<DikeRoofLayer, 4> layers{};
+                    const size_t nLayers = buildColumnRoof(roofM, rSed, rFel, rBas, localSurface, layers);
+                    const double partWater = std::max(water * (partVol / volume), extraWater);
+                    return partVol * dikeExtrusiveShare({streamArea, partVol, partWater, magmaK, seconds, MantleDensity},
+                                                        std::span(layers.data(), nLayers));
+                };
+                const double beltArea = std::min(area, NeovolcanicBeltWidthM * std::sqrt(area));
+                if (ridgeOpenPart > 0.0) {
+                    const double meltRoof = arrival[i].ridgeOpenRoofM;
+                    const double dikeRoof = arrival[i].ridgeDikeRoofM;
+                    // Below the axial brittle lid (dikeRoof), melt fills the opening lower-crustal
+                    // gabbroic section intrusively (Alt et al. 1996); only the upper-crustal share
+                    // ascends through dikeRoof to feed seafloor dikes and pillow lavas.
+                    const double upperShare = meltRoof > 0.0 ? std::clamp(dikeRoof / meltRoof, 0.0, 1.0) : 1.0;
+                    extrusiveVol += streamExtrusive(ridgeOpenPart * upperShare, beltArea,
+                                                    dikeRoof, 0.0, 0.0, basaltM);
+                }
+                if (arcPart > 0.0) {
+                    const double arcColumnM = std::min(depth, ArcSourceDepthM);
+                    const double arcDikeRoofM = std::min(arcColumnM, CrustHydrationDepthM);
+                    // Deep arc columns crystallize predominantly as lower/mid-crustal MASH plutons
+                    // (Crisp 1984; Hildreth & Moorbath 1988); only the shallow brittle-lid share
+                    // ascends through focused volcanic conduits along the arc front.
+                    const double upperArcShare = arcColumnM > 0.0 ? std::clamp(arcDikeRoofM / arcColumnM, 0.0, 1.0) : 1.0;
+                    const double arcUpperWater = fraction * arrival[i].arcDissolvedWaterM3 * upperArcShare;
+                    arcExtrusiveVol = streamExtrusive(arcPart * upperArcShare, beltArea, arcDikeRoofM,
+                                                      sedM, felsicM, basaltM, arcUpperWater);
+                    extrusiveVol += arcExtrusiveVol;
+                }
+                if (bgPart > 0.0)
+                    extrusiveVol += streamExtrusive(bgPart, area, depth, sedM, felsicM, basaltM);
+            }
+            const double extrusiveShare = volume > 0.0 ? std::clamp(extrusiveVol / volume, 0.0, 1.0) : 0.0;
+            const double intrusiveShare = 1.0 - extrusiveShare;
+            const MagmaticStock extrusive{volume * extrusiveShare, enthalpy * extrusiveShare, water * extrusiveShare};
+            const MagmaticStock intrusive{volume - extrusive.volume, enthalpy - extrusive.enthalpy, water - extrusive.water};
+            localErupted += extrusive.volume;
+            if (extrusive.volume > 0.0)
+                planet.volcanicFeed[i] = {extrusive.volume / seconds, std::min(extrusive.volume, arcExtrusiveVol) / seconds};
+            const double lavaDepth = (hot.lava.volume + 0.5 * extrusive.volume) / area;
             const double basaltTop = (felsicCover + sedimentCover) / area + lavaDepth;
             const double coverMass = (felsicCover * FelsicDensity + sedimentCover * SedimentDensity) / area
                                    + lavaDepth * BasaltDensity;
-            const double basaltBottom = basaltTop + planet.basalt[i] / area;
+            const double basaltBottom = basaltTop + basaltM;
             if (arrival[i].carbonSourceVolume > 0.0) {
                 const double extractedCarbon = arrival[i].carbonSourceVolume * carbonPerSourceVolume;
                 const double extrusiveCarbon = extractedCarbon * (1.0 - intrusiveShare);
@@ -423,8 +490,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             }
             if (extrusive.volume > 0.05 * area) {
                 planet.meltTime[i] = float(planet.time + dtYears);
-                const bool arcDominated = arrival[i].magma.volume > 0.0
-                    && extrusive.volume * (arrival[i].arcVolume / arrival[i].magma.volume) > 0.05 * area;
+                const bool arcDominated = std::min(extrusive.volume, arcExtrusiveVol) > 0.05 * area;
                 if (arcDominated) {
                     planet.basement[i] = Basement::Arc;
                 } else if (planet.basement[i] == Basement::Arc) {
