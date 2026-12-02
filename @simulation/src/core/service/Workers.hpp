@@ -94,11 +94,48 @@ public:
         parallelForRaw(count, &body, invoker, grain, priority);
     }
 
+    // Reusable spin barrier for persistent-team algorithms (`runTeam`).
+    class TeamBarrier {
+    public:
+        void sync(int teamSize);
+
+    private:
+        friend class Workers;
+#if defined(__APPLE__) && defined(__aarch64__)
+        static constexpr size_t BarrierPad = 128;
+#else
+        static constexpr size_t BarrierPad = 64;
+#endif
+        alignas(BarrierPad) std::atomic<int> arrived{0};
+        alignas(BarrierPad) std::atomic<uint64_t> epoch{0};
+        void reset() {
+            arrived.store(0, std::memory_order_relaxed);
+            epoch.store(0, std::memory_order_relaxed);
+        }
+    };
+
+    // Runs `body(int tid, int teamSize, TeamBarrier& barrier)` once per participating thread
+    // (tid = 0 on the caller, tid = 1..teamSize-1 on pool workers) with static thread identity
+    // and sub-microsecond spin barriers across phases. Falls back to teamSize=1 if another team
+    // is already active on this pool. `body` must be noexcept and reach the same barrier sequence
+    // on every thread.
+    template<class Fn>
+    void runTeam(int maxThreads, Fn&& body, int priority = Leaf) {
+        auto invoker = +[](const void* ctx, int tid, int teamSize, TeamBarrier& barrier) {
+            (*static_cast<const std::remove_reference_t<Fn>*>(ctx))(tid, teamSize, barrier);
+        };
+        runTeamRaw(maxThreads, &body, invoker, priority);
+    }
+
+    // Applies thread QoS and optional name hints to the calling thread (e.g. coordinator thread).
+    static void setCurrentThreadHints(WorkerQos qos, const char* name = nullptr);
+
     // Wakes helpers that poll a completion flag owned by the caller.
     void notify();
 
 private:
     static constexpr int MaxParallelSlots = 16;
+    static constexpr uint32_t TeamSlotBit = 1u << 31;
 #if defined(__APPLE__) && defined(__aarch64__)
     static constexpr size_t WorkerCacheLine = 128;
 #else
@@ -127,7 +164,19 @@ private:
         alignas(WorkerCacheLine) std::atomic<bool> callerWaiting{false};
     };
 
+    struct alignas(WorkerCacheLine) TeamSlot {
+        std::atomic<uint64_t> header{0};
+        int maxThreads{1};
+        int priority{Leaf};
+        const void* body{nullptr};
+        void (*invoke)(const void*, int, int, TeamBarrier&){nullptr};
+        alignas(WorkerCacheLine) std::atomic<uint32_t> enroll{0};
+        alignas(WorkerCacheLine) std::atomic<int> finished{0};
+        TeamBarrier barrier{};
+    };
+
     void parallelForRaw(int count, const void* body, void (*invoke)(const void*, int, int), int grain, int priority);
+    void runTeamRaw(int maxThreads, const void* body, void (*invoke)(const void*, int, int, TeamBarrier&), int priority);
     bool tryWorkSlot(int ceiling);
     void runSlotParts(ParallelSlot& slot, int slotIndex, bool applyClaim);
     void wakeWorkers(int needed);
@@ -149,7 +198,9 @@ private:
     alignas(WorkerCacheLine) std::atomic<uint32_t> parkEpoch_{0};
     alignas(WorkerCacheLine) std::atomic<int> sleepingWorkers_{0};
     alignas(WorkerCacheLine) std::atomic<int> helpWaiters_{0};
+    alignas(WorkerCacheLine) std::atomic<bool> teamBusy_{false};
     std::array<ParallelSlot, MaxParallelSlots> slots_{};
+    TeamSlot team_{};
 };
 
 } // namespace derivean::sim

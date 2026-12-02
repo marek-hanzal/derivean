@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (359 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (360 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -161,6 +161,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     const bool checkHypso = arguments.number("check-hypsometry", 0) != 0;
     SphereProfile profile{};
     if (enableProfile) setActiveSphereProfile(&profile);
+    Workers::setCurrentThreadHints(WorkerQos::Interactive, "terra-main");
     Workers workers(threads, WorkerQos::Interactive, "terra");
 
     std::vector<double> ages{0.0, 1e6, 2e6, 5e6, 10e6, 25e6, 50e6, 100e6, 200e6, 500e6,

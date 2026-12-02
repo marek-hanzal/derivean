@@ -36,12 +36,12 @@ struct CellSide {
     uint8_t localVert{};
 };
 
-// Sequential edge stiffness blocks pre-transposed to edge orientation (eliminates random
-// gathers into triangle AoS during every Picard assembly pass).
-struct EdgeShearBlocks {
-    int32_t triA{}, triB{};
+// Sequential edge stiffness blocks pre-transposed to edge orientation (64 B, 1 cache line).
+// Incident triangle indices live in edgeTris (8 B/edge) so delta assembly skips unchanged edges cleanly.
+struct alignas(64) EdgeShearBlocks {
     Block2x2 shearA{}, shearB{};
 };
+static_assert(sizeof(EdgeShearBlocks) == 64);
 
 struct EdgeBulkBlocks {
     Block2x2 bulkA{}, bulkB{};
@@ -80,15 +80,18 @@ struct LidMomentumGeometry {
     const IcoGrid* grid{};
     std::vector<TangentFrame> frame;
     std::vector<TangentFrame> triPlane;
+    std::vector<std::array<int32_t, 3>> triVerts;
     std::vector<double> triTwiceArea;
     std::vector<TriBasis> triBasis;
     std::vector<TriDiv> triDiv;
     std::vector<TriGrad> triGrad;
     std::vector<std::array<CellSide, 6>> cellFaces;
+    std::vector<std::array<int32_t, 6>> cellFaceIdx;
     std::vector<std::array<BasisStrain, 6>> cellTriBasis;
     std::vector<std::array<double, 6>> cellTriHalfArea;
     std::vector<std::array<SymBlock2x2, 6>> cellDiagShear;
     std::vector<std::array<SymBlock2x2, 6>> cellDiagBulk;
+    std::vector<std::array<int32_t, 2>> edgeTris;
     std::vector<EdgeShearBlocks> edgeShear;
     std::vector<EdgeBulkBlocks> edgeBulk;
     std::vector<std::array<uint8_t, 2>> contactFlanks;
@@ -103,9 +106,8 @@ struct LidMomentumWorkspace {
     std::vector<uint8_t> cellChanged;
     std::vector<TriangleStress> triangles;
     std::vector<Block2x2> edgeBlocks;
-    std::vector<Block2x2> diag;
     std::vector<LidRow> rows;
-    std::vector<LidRowF32> rowsF32;
+    std::vector<LidRow4F32> rows4F32;
     std::vector<ColBlock2x2F32> invDiagF32;
     std::vector<TangentVector> tangentVelocity, bestTangentVelocity;
     std::vector<double> peakSquared;
@@ -139,11 +141,11 @@ inline double harmonicTriLength(double a, double b, double c) {
     return 3.0 / (1.0 / a + 1.0 / b + 1.0 / c);
 }
 
-inline PlanarStrain computeFaceStrain(const IcoTriangle& face, const TriBasis& basis,
+inline PlanarStrain computeFaceStrain(const std::array<int32_t, 3>& verts, const TriBasis& basis,
                                       std::span<const TangentVector> velocity) {
     PlanarStrain result;
     for (int j = 0; j < 3; ++j) {
-        const auto [x, y] = velocity[size_t(face.v[j])];
+        const auto [x, y] = velocity[size_t(verts[j])];
         const auto [a, b] = basis.basis[j];
         result.xx += a.xx * x + b.xx * y;
         result.yy += a.yy * x + b.yy * y;

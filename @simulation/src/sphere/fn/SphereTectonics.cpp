@@ -334,8 +334,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                         if (hasClosing) {
                             const double locClose = sc.flow.localizedClosing[e];
                             if (locClose > rate) {
-                                const auto& edge = grid.edges[e];
-                                const double closing = std::max(0.0, dot(planet.velocity[size_t(edge.left)] - planet.velocity[size_t(edge.right)], edge.normal));
+                                const double closing = std::max(0.0, sc.edgeClosing[e]);
                                 const double edgeRate = std::min(locClose, closing);
                                 if (edgeRate > rate) rate = edgeRate;
                             }
@@ -346,6 +345,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                         }
                     }
                 }
+                if (history[size_t(i)] == 0.0f && rate == 0.0) continue;
                 const double anomaly = hasMantleTemp ? double(planet.mantleTemp[size_t(i)]) : 0.0;
                 const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
                 const double ambientK = planet.state.mantlePotentialKelvin + anomaly;

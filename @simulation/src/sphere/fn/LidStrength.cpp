@@ -1,4 +1,4 @@
-// Lithospheric yield-strength envelope (295 lines): unified 2 K L1 lookup for olivine creep,
+// Lithospheric yield-strength envelope (336 lines): unified 2 K L1 lookup for olivine creep,
 // wet-quartz lower-crustal creep, and smooth Mei/Evans-Goetze Peierls plasticity plus damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 
@@ -37,6 +37,8 @@ constexpr double IntactDamageWorkFloorWm3 = 1.5e-8;
 constexpr double StressExponent = 3.5;
 constexpr double StrainExponent = 1.0 / StressExponent - 1.0;
 constexpr double MaxProfileEta = 1.0e30;
+
+inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
 struct TempStrengthRow {
     double olivineEta{};
@@ -99,9 +101,9 @@ TempStrengthRow tempStrengthAt(double kelvin) {
     const double f = bin - double(i);
     const auto& lo = table[i];
     const auto& hi = table[i + 1];
-    return {std::lerp(lo.olivineEta, hi.olivineEta, f),
-            std::lerp(lo.quartzEta, hi.quartzEta, f),
-            std::lerp(lo.peierlsYield, hi.peierlsYield, f)};
+    return {flerp(lo.olivineEta, hi.olivineEta, f),
+            flerp(lo.quartzEta, hi.quartzEta, f),
+            flerp(lo.peierlsYield, hi.peierlsYield, f)};
 }
 
 double strainFactor(double rate) {
@@ -127,17 +129,20 @@ double strainFactor(double rate) {
     const double mantissa = double(bits & 0x000FFFFFFFFFFFFFULL) * (1.0 / double(1ULL << 52));
     const double position = mantissa * Intervals;
     const int interval = std::min(int(position), Intervals - 1);
-    return table.exponent[exponent] * std::lerp(table.mantissa[interval], table.mantissa[interval + 1], position - interval);
+    return table.exponent[exponent] * flerp(table.mantissa[interval], table.mantissa[interval + 1], position - interval);
 }
 
 } // namespace
 
-LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
-                                             double cratonShare, double damage, double baseKelvin,
-                                             double felsicM, double minMaxViscosity,
-                                             double inheritedFaultYieldShare) {
-    LidStrengthProfile profile;
-    if (thicknessM <= 0.0) return profile;
+void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, double friction,
+                                   LidStrengthMeta& meta, LidStrengthLayers& layers,
+                                   double cratonShare, double damage, double baseKelvin,
+                                   double felsicM, double minMaxViscosity,
+                                   double inheritedFaultYieldShare) {
+    if (thicknessM <= 0.0) {
+        meta = {};
+        return;
+    }
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
@@ -152,7 +157,7 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     const double yieldBoost = (1.0 + 0.35 * craton) * brittleWeakening;
     const double quartzScale = (1.0 + 4.0 * craton) * damageWeakening;
     const double baseCap = std::max(MaximumViscosity, minMaxViscosity);
-    profile.localMaxViscosity = float(std::min(MaxProfileEta, baseCap * (1.0 + 2.0 * craton) / (1.0 + 99.0 * dmg)));
+    meta.localMaxViscosity = float(std::min(MaxProfileEta, baseCap * (1.0 + 2.0 * craton) / (1.0 + 99.0 * dmg)));
     const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;
     const double cohesion = CohesionPa * yieldBoost;
     const double crustDepth = std::max(0.0, felsicM);
@@ -161,7 +166,7 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
         const double z = thicknessM * depthShare;
-        const double temp = std::lerp(surfaceKelvin, lidBaseK, depthShare);
+        const double temp = flerp(surfaceKelvin, lidBaseK, depthShare);
         const auto row = tempStrengthAt(temp);
         double eta = row.olivineEta * creepBoost;
         if (z < crustDepth) eta = std::min(eta, row.quartzEta * quartzScale);
@@ -169,40 +174,57 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
         const double peierls = row.peierlsYield * yieldBoost;
         const float fEta = float(std::min(MaxProfileEta, eta));
         const float fYield = float(std::max(cohesion * 0.25, std::min(byerlee, peierls)));
-        profile.eta[size_t(layer)] = fEta;
-        profile.yield[size_t(layer)] = fYield;
+        layers.eta[size_t(layer)] = fEta;
+        layers.yield[size_t(layer)] = fYield;
         if (fEta < minEta) minEta = fEta;
         if (fYield < minYield) minYield = fYield;
     }
-    profile.minEta = minEta;
-    profile.minYield = minYield;
-    profile.valid = true;
+    meta.minEta = minEta;
+    meta.minYield = minYield;
+    meta.valid = 1;
+}
+
+LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
+                                             double cratonShare, double damage, double baseKelvin,
+                                             double felsicM, double minMaxViscosity,
+                                             double inheritedFaultYieldShare) {
+    LidStrengthProfile profile;
+    prepareLidStrengthProfileInto(surfaceKelvin, thicknessM, friction, profile.meta, profile.layers,
+                                  cratonShare, damage, baseKelvin, felsicM, minMaxViscosity,
+                                  inheritedFaultYieldShare);
     return profile;
 }
 
-double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
-    if (!profile.valid) return 0.0;
+double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
+                             double strainPerSecond, double extensionShare) {
+    if (!meta.valid) return 0.0;
     const double rate = std::max(MinimumStrain, strainPerSecond);
     const double factor = strainFactor(rate);
     const double inverseRate = 0.5 / rate;
-    const double cap = double(profile.localMaxViscosity);
-    const double anderson = std::lerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
+    const double cap = double(meta.localMaxViscosity);
+    const double anderson = flerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
     // Bit-identical cap fast-path: if the softest layer still exceeds cap, all 8 layers clamp to cap
-    // and (8 * cap) * (1/8) == cap exactly in IEEE-754.
-    if (double(profile.minEta) * factor >= cap && (double(profile.minYield) * anderson) * inverseRate >= cap)
+    // and (8 * cap) * (1/8) == cap exactly in IEEE-754 (never touches the 64 B layers cache line).
+    if (double(meta.minEta) * factor >= cap && (double(meta.minYield) * anderson) * inverseRate >= cap)
         return cap;
     double sum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double ductile = double(profile.eta[size_t(layer)]) * factor;
-        const double plastic = (double(profile.yield[size_t(layer)]) * anderson) * inverseRate;
+        const double ductile = double(layers.eta[size_t(layer)]) * factor;
+        const double plastic = (double(layers.yield[size_t(layer)]) * anderson) * inverseRate;
         sum += std::min({ductile, plastic, cap});
     }
     return sum * (1.0 / 8.0);
 }
 
+double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
+    return lidViscosityForStrain(profile.meta, profile.layers, strainPerSecond, extensionShare);
+}
+
 void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
-                                  const LidStrain* rates, const LidStrengthProfile* profiles,
-                                  double* outLengthSquared) {
+                                  const LidStrain* rates, const LidStrengthMeta* metas,
+                                  const LidStrengthLayers* layers, double* outLengthSquared) {
+    constexpr double InvJulianYear = 1.0 / JulianYear;
+    constexpr double InvBasalDrag = 1.0 / BasalDrag;
     for (int i = begin; i < end; ++i) {
         const double thickness = cachedLid[size_t(i)];
         if (thickness <= 0.0) {
@@ -213,24 +235,29 @@ void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
         const double extShare = (r.strain > 1.0e-18)
             ? std::clamp(0.5 + 0.5 * (r.divergence / r.strain), 0.0, 1.0)
             : 0.5;
-        const double visc = lidViscosityForStrain(profiles[size_t(i)], r.strain / JulianYear, extShare);
-        outLengthSquared[size_t(i)] = thickness * visc / BasalDrag;
+        const double visc = lidViscosityForStrain(metas[size_t(i)], layers[size_t(i)],
+                                                  r.strain * InvJulianYear, extShare);
+        outLengthSquared[size_t(i)] = thickness * visc * InvBasalDrag;
     }
 }
 
-LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
-    if (!profile.valid || !(strainPerSecond > 0.0)) return {};
+LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
+                                      double strainPerSecond, double extensionShare) {
+    if (!meta.valid || !(strainPerSecond > 0.0)) return {};
     const double rate = std::max(MinimumStrain, strainPerSecond);
-    const double factor = strainFactor(rate);
     const double inverseRate = 0.5 / rate;
-    const double cap = double(profile.localMaxViscosity);
-    const double anderson = std::lerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
+    const double cap = double(meta.localMaxViscosity);
+    const double anderson = flerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
+    // Bit-identical cap fast-path: if even the weakest layer has plastic >= cap,
+    // no layer can satisfy plastic < std::min(ductile, cap).
+    if ((double(meta.minYield) * anderson) * inverseRate >= cap) return {};
+    const double factor = strainFactor(rate);
     double strainSum = 0.0;
     double workSum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double eta = double(profile.eta[size_t(layer)]);
+        const double eta = double(layers.eta[size_t(layer)]);
         const double ductile = eta * factor;
-        const double yield = double(profile.yield[size_t(layer)]) * anderson;
+        const double yield = double(layers.yield[size_t(layer)]) * anderson;
         const double plastic = yield * inverseRate;
         if (plastic < std::min(ductile, cap)) {
             const double atCap = cap > 0.0 ? yield / (2.0 * cap) : 0.0;
@@ -246,13 +273,20 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double 
     return {strainSum * (1.0 / 8.0), workSum * (1.0 / 8.0)};
 }
 
-LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
+LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
+    return lidPlasticResponse(profile.meta, profile.layers, strainPerSecond, extensionShare);
+}
+
+LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
+                                      double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
                                       double dtYears, double magmaShare) {
     const double old = std::clamp(currentDamage, 0.0, 1.0);
-    const auto resp = lidPlasticResponse(profile, strainPerSecond, extensionShare);
+    const auto resp = lidPlasticResponse(meta, layers, strainPerSecond, extensionShare);
     const double workFloorWm3 = IntactDamageWorkFloorWm3 * (1.0 - DamageYieldDrop * old);
     const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
+    if (old == 0.0 && netWorkWm3 == 0.0)
+        return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, 0.0, 0.0, 0.0, 0.0};
     const double damageRate = (netWorkWm3 * JulianYear / DamageWorkScaleJm3) * std::clamp(1.0 - magmaShare, 0.0, 1.0);
     const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
     const double totalRate = damageRate + recoveryRate;
@@ -263,13 +297,20 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double 
     return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, damageRate, recoveryRate, equilibrium, next};
 }
 
+LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
+                                      double surfaceKelvin, double baseKelvin, double currentDamage,
+                                      double dtYears, double magmaShare) {
+    return lidDamageEvolution(profile.meta, profile.layers, strainPerSecond, extensionShare,
+                              surfaceKelvin, baseKelvin, currentDamage, dtYears, magmaShare);
+}
+
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
                                   double cratonShare, double damage, double baseKelvin,
                                   double felsicM, double minMaxViscosity, double extensionShare,
                                   double inheritedFaultYieldShare) {
     const auto profile = prepareLidStrengthProfile(surfaceKelvin, thicknessM, friction, cratonShare, damage,
                                                    baseKelvin, felsicM, minMaxViscosity, inheritedFaultYieldShare);
-    if (!profile.valid) return {};
+    if (!profile.meta.valid) return {};
     return {lidViscosityForStrain(profile, strainPerSecond, extensionShare),
             lidPlasticResponse(profile, strainPerSecond, extensionShare).plasticStrainPerSecond};
 }
@@ -280,7 +321,7 @@ double basalLidViscosity() {
 
 double lidRootViscosity(double cratonShare) {
     constexpr double MidRootKelvin = 1350.0;
-    return tempStrengthAt(MidRootKelvin).olivineEta * std::lerp(1.0, 3.0, std::clamp(cratonShare, 0.0, 1.0));
+    return tempStrengthAt(MidRootKelvin).olivineEta * flerp(1.0, 3.0, std::clamp(cratonShare, 0.0, 1.0));
 }
 
 double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {

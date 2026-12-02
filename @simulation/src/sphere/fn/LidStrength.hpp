@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 
 namespace derivean::sim {
 
@@ -18,19 +19,31 @@ struct LidDamageEvolution {
     double plasticStrainPerSecond{};
     double plasticWorkWm3{};
     double damageRatePerYear{};
-    double recoveryRatePerYear{};
+    double recoveryRatePerYear{}; // 0 when fast-pathed (currentDamage == 0 && netWork == 0)
     double equilibrium{};
     double nextDamage{};
 };
 
-// Precomputed depth-layer viscosity and yield profile for one column across Picard passes (80 B).
-struct LidStrengthProfile {
-    std::array<float, 8> eta{};
-    std::array<float, 8> yield{};
+// Hot 16-byte header for rigid-plate cap fast-path (avoids streaming 64 B layers on ~80% of cells).
+struct LidStrengthMeta {
     float localMaxViscosity{};
     float minEta{};
     float minYield{};
-    bool valid{false};
+    uint32_t valid{0};
+};
+static_assert(sizeof(LidStrengthMeta) == 16);
+
+// Cold 64-byte depth-layer viscosity and yield arrays (1 cache line, fetched only on yielding cells).
+struct alignas(64) LidStrengthLayers {
+    std::array<float, 8> eta{};
+    std::array<float, 8> yield{};
+};
+static_assert(sizeof(LidStrengthLayers) == 64);
+
+// Combined profile convenience struct for standalone callers/tests.
+struct LidStrengthProfile {
+    LidStrengthMeta meta{};
+    LidStrengthLayers layers{};
 };
 
 // Local strain invariant is in s⁻¹. Both outputs are averages through the lid.
@@ -43,20 +56,33 @@ LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, doubl
                                   double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
                                   double felsicM = 0.0, double minMaxViscosity = 0.0, double extensionShare = 0.0,
                                   double inheritedFaultYieldShare = 1.0);
+void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, double friction,
+                                   LidStrengthMeta& meta, LidStrengthLayers& layers,
+                                   double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
+                                   double felsicM = 0.0, double minMaxViscosity = 0.0,
+                                   double inheritedFaultYieldShare = 1.0);
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
                                              double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
                                              double felsicM = 0.0, double minMaxViscosity = 0.0,
                                              double inheritedFaultYieldShare = 1.0);
+double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
+                             double strainPerSecond, double extensionShare = 0.0);
 double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
-// Batched lengthSquared = thickness * visc / BasalDrag over [begin, end) keeping strainFactor and
-// the 8-layer yield envelope fully inlined within LidStrength.cpp.
+// Batched lengthSquared = thickness * visc / BasalDrag over [begin, end) streaming 16 B meta first
+// and fetching 64 B layers only when a column yields below its localMaxViscosity cap.
 struct LidStrain;
 void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
-                                  const LidStrain* rates, const LidStrengthProfile* profiles,
-                                  double* outLengthSquared);
+                                  const LidStrain* rates, const LidStrengthMeta* metas,
+                                  const LidStrengthLayers* layers, double* outLengthSquared);
 // Single-pass depth-averaged plastic strain rate (s⁻¹) and plastic work rate Ψ = τ_y * ε̇_p (W/m³).
+LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
+                                      double strainPerSecond, double extensionShare = 0.0);
 LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
 // Authoritative Bercovici & Ricard (2014) plastic-work damage evolution over dtYears.
+LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
+                                      double strainPerSecond, double extensionShare,
+                                      double surfaceKelvin, double baseKelvin, double currentDamage,
+                                      double dtYears, double magmaShare = 0.0);
 LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
                                       double dtYears, double magmaShare = 0.0);

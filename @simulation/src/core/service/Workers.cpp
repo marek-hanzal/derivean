@@ -1,4 +1,4 @@
-// Lock-free spin-then-park worker pool and priority-ordered task queue (380 lines).
+// Lock-free spin-then-park worker pool, persistent teams and priority-ordered task queue (489 lines).
 #include "core/service/Workers.hpp"
 
 #include <algorithm>
@@ -98,6 +98,38 @@ void applyWorkerThreadHints(WorkerQos qos, const std::string& baseName, unsigned
 }
 
 } // namespace
+
+void Workers::setCurrentThreadHints(WorkerQos qos, const char* name) {
+#if defined(__APPLE__)
+    if (name && name[0] != '\0') pthread_setname_np(name);
+    if (qos == WorkerQos::Interactive) {
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+    } else if (qos == WorkerQos::Background) {
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+    }
+#elif defined(_WIN32)
+    (void)name;
+    if (qos == WorkerQos::Interactive) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    } else if (qos == WorkerQos::Background) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+#else
+    (void)qos;
+    (void)name;
+#endif
+}
+
+void Workers::TeamBarrier::sync(int teamSize) {
+    if (teamSize <= 1) return;
+    const uint64_t next = epoch.load(std::memory_order_relaxed) + 1;
+    if (arrived.fetch_add(1, std::memory_order_acq_rel) + 1 == teamSize) {
+        arrived.store(0, std::memory_order_relaxed);
+        epoch.store(next, std::memory_order_release);
+    } else {
+        while (epoch.load(std::memory_order_acquire) < next) cpuPause();
+    }
+}
 
 Workers::Claim::Claim(int ceiling) : previous_(claimCeiling) { claimCeiling = std::max(previous_, ceiling); }
 
@@ -230,6 +262,42 @@ void Workers::runSlotParts(ParallelSlot& slot, int slotIndex, bool applyClaim) {
 
 bool Workers::tryWorkSlot(int ceiling) {
     uint32_t mask = activeSlotsMask_.load(std::memory_order_acquire);
+    if (mask & TeamSlotBit) {
+        mask &= ~TeamSlotBit;
+        if ((team_.header.load(std::memory_order_relaxed) & 3ULL) == 3ULL) {
+            const uint64_t h = team_.header.fetch_add(4ULL, std::memory_order_acquire);
+            bool ran = false;
+            if ((h & 3ULL) == 3ULL && team_.priority > ceiling) {
+                uint32_t cur = team_.enroll.load(std::memory_order_relaxed);
+                int tid = -1;
+                while ((cur & 0x80000000u) == 0 && cur < uint32_t(team_.maxThreads)) {
+                    if (team_.enroll.compare_exchange_weak(
+                            cur, cur + 1u, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                        tid = int(cur);
+                        break;
+                    }
+                }
+                if (tid >= 0) {
+                    if (tid + 1 == team_.maxThreads)
+                        activeSlotsMask_.fetch_and(~TeamSlotBit, std::memory_order_release);
+                    uint32_t e = team_.enroll.load(std::memory_order_acquire);
+                    while ((e & 0x80000000u) == 0) {
+                        cpuPause();
+                        e = team_.enroll.load(std::memory_order_acquire);
+                    }
+                    const int teamSize = int(e & 0x7FFFFFFFu);
+                    {
+                        const Claim claim(team_.priority);
+                        [&]() noexcept { team_.invoke(team_.body, tid, teamSize, team_.barrier); }();
+                    }
+                    team_.finished.fetch_add(1, std::memory_order_release);
+                    ran = true;
+                }
+            }
+            team_.header.fetch_sub(4ULL, std::memory_order_release);
+            if (ran) return true;
+        }
+    }
     while (mask != 0) {
         const int idx = std::countr_zero(mask);
         mask &= mask - 1;
@@ -373,8 +441,49 @@ void Workers::parallelForRaw(int count, const void* body, void (*invoke)(const v
 
     // Retire slot asynchronously: clearing active+claimed lets the last departing worker
     // release the slot naturally without stalling the caller on a tail spin.
-    activeSlotsMask_.fetch_and(~(1u << slotIndex), std::memory_order_release);
+    if (activeSlotsMask_.load(std::memory_order_relaxed) & (1u << slotIndex))
+        activeSlotsMask_.fetch_and(~(1u << slotIndex), std::memory_order_release);
     slot.header.fetch_and(~3ULL, std::memory_order_release);
+}
+
+void Workers::runTeamRaw(int maxThreads, const void* body,
+                         void (*invoke)(const void*, int, int, TeamBarrier&), int priority) {
+    const int maxP = std::clamp(maxThreads, 1, int(threads_.size()) + 1);
+    if (maxP <= 1 || teamBusy_.exchange(true, std::memory_order_acquire)) {
+        TeamBarrier local;
+        [&]() noexcept { invoke(body, 0, 1, local); }();
+        return;
+    }
+    while ((team_.header.load(std::memory_order_acquire) & 0x3FFFFULL) != 0) cpuPause();
+    team_.header.fetch_add((1ULL << 18) + 2ULL, std::memory_order_relaxed);
+    team_.maxThreads = maxP;
+    team_.priority = priority;
+    team_.body = body;
+    team_.invoke = invoke;
+    team_.enroll.store(1u, std::memory_order_relaxed);
+    team_.finished.store(0, std::memory_order_relaxed);
+    team_.barrier.reset();
+    team_.header.fetch_or(1ULL, std::memory_order_release);
+    const int sleepingBefore = sleepingWorkers_.load(std::memory_order_relaxed);
+    activeSlotsMask_.fetch_or(TeamSlotBit, std::memory_order_seq_cst);
+    wakeWorkers(maxP - 1);
+
+    const int spinBudget = sleepingBefore > 0 ? 32768 : 4096;
+    for (int s = 0; s < spinBudget; ++s) {
+        if ((team_.enroll.load(std::memory_order_acquire) & 0x7FFFFFFFu) >= uint32_t(maxP)) break;
+        cpuPause();
+    }
+    const uint32_t closedVal = team_.enroll.fetch_or(0x80000000u, std::memory_order_acq_rel);
+    const int teamSize = int(closedVal & 0x7FFFFFFFu);
+    if (activeSlotsMask_.load(std::memory_order_relaxed) & TeamSlotBit)
+        activeSlotsMask_.fetch_and(~TeamSlotBit, std::memory_order_release);
+
+    [&]() noexcept { invoke(body, 0, teamSize, team_.barrier); }();
+
+    const int helpers = teamSize - 1;
+    while (team_.finished.load(std::memory_order_acquire) < helpers) cpuPause();
+    team_.header.fetch_and(~3ULL, std::memory_order_release);
+    teamBusy_.store(false, std::memory_order_release);
 }
 
 } // namespace derivean::sim

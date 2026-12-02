@@ -22,7 +22,7 @@ struct LidFlow {
     std::vector<double> flux; // m²/yr, positive from IcoEdge::left to IcoEdge::right
     std::vector<double> compression; // N/m of available normal compression at a closed contact
     std::vector<double> localizedClosing; // m/yr of excess plastic shortening localized on each edge
-    std::vector<double> localizedOpening; // m/yr of excess plastic extension localized on each edge
+    std::vector<double> localizedOpening; // m/yr of excess plastic extension on planets with continental crust (>= 10 km felsic), empty otherwise
     std::vector<uint8_t> openedCells; // throughgoing mechanical attachments break during an open phase
     std::vector<SphereColumnLoad> columnLoads; // cached per-cell column loads for substep 0 subduction
 };

@@ -1,6 +1,6 @@
 // Cohesive P1 thin-sheet membrane assembly (sequential shear + step-invariant bulk, fused row
 // build), mixed-precision GMG-PCG solve with lazy V-cycle reuse and Eisenstat-Walker tolerance
-// scaling, and delta-only cached-strain force-residual evaluation (889 lines).
+// scaling, and delta-only cached-strain force-residual evaluation (971 lines).
 #include "sphere/fn/LidMomentumInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -81,8 +81,6 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
     ws.direction.resize(size_t(n));
     ws.preconditioned.resize(size_t(n));
 
-    const auto& diag = ws.diag;
-    const auto& edgeBlocks = ws.edgeBlocks;
     auto& velocity = ws.tangentVelocity;
     auto& applied = ws.applied;
     auto& residual = ws.residual;
@@ -91,7 +89,6 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
     auto& partial = ws.partialScalar;
 
     Workers* cgWorkers = n >= LidParallelCells ? workers : nullptr;
-    const auto sweep = [&](const auto& work) { forLidBlocks(n, cgWorkers, work); };
 
     SphereProfile* prof = activeSphereProfile();
     ScopedSphereTimer solveTimer(prof ? &prof->lidSolveUs : nullptr);
@@ -106,6 +103,7 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
     TangentVector* __restrict resPtr = residual.data();
     TangentVector* __restrict dirPtr = direction.data();
     TangentVector* __restrict prePtr = preconditioned.data();
+    const ColBlock2x2F32* __restrict invDiagF32Ptr = ws.invDiagF32.data();
 
     const auto reduceSum = [&] {
         double sum = 0.0;
@@ -118,58 +116,23 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
         return peak;
     };
 
-    const auto apply = [&](std::span<const TangentVector> input) {
-        const TangentVector* __restrict uPtr = input.data();
-        sweep([&](int block, int first, int last) {
-            double q = 0.0;
-            int i = first;
-            for (; i + 2 <= last; i += 2) {
-                TangentVector v0, v1;
-                applyLidRow2(rowPtr[i], rowPtr[i + 1], nbrPtr[i], nbrPtr[i + 1], uPtr, i, i + 1, v0, v1);
-                appPtr[i] = v0;
-                appPtr[i + 1] = v1;
-                q += dot(uPtr[i], v0);
-                q += dot(uPtr[i + 1], v1);
-            }
-            for (; i < last; ++i) {
-                const TangentVector value = applyLidRow(rowPtr[i], nbrPtr[i], uPtr, i);
-                appPtr[i] = value;
-                q += dot(uPtr[i], value);
-            }
-            partial[size_t(block)] = q;
-        });
-        return reduceSum();
-    };
-
     if (rebuildMg) ws.mgReady = false;
     bool mgBuiltThisSolve = ws.mgReady && ws.mgGrid == &grid;
-    const bool hasMgFineLevel = geometry.multigrid.topLevel() >= 1;
-    const ColBlock2x2F32* __restrict invDiagF32Ptr = ws.invDiagF32.data();
+    ws.residualExact = true;
 
-    // Fused A*velocity + residual = rhs - A*velocity + max ||r/A||² in a single sweep.
-    // When fuseStep1 is true, also populates L6 float32 b and step-1 pre-smooth tmp in registers.
-    const auto applyAndResidual = [&](bool fuseStep1) {
-        const TangentVector* __restrict uPtr = velPtr;
-        TangentVectorF32* __restrict mgBPtr = fuseStep1 ? ws.mg.levels.back().b.data() : nullptr;
-        TangentVectorF32* __restrict mgTmpPtr = fuseStep1 ? ws.mg.levels.back().tmp.data() : nullptr;
-        sweep([&](int block, int first, int last) {
+    bool initialResDone = false;
+    if (!mgBuiltThisSolve) {
+        // Check initial residual before paying Galerkin coarsening when already converged.
+        forLidBlocks(n, cgWorkers, [&](int block, int first, int last) {
             double peak = 0.0;
             int i = first;
             for (; i + 2 <= last; i += 2) {
                 TangentVector v0, v1;
-                applyLidRow2(rowPtr[i], rowPtr[i + 1], nbrPtr[i], nbrPtr[i + 1], uPtr, i, i + 1, v0, v1);
+                applyLidRow2(rowPtr[i], rowPtr[i + 1], nbrPtr[i], nbrPtr[i + 1], velPtr, i, i + 1, v0, v1);
                 const TangentVector r0 = rhsPtr[i] - v0;
                 const TangentVector r1 = rhsPtr[i + 1] - v1;
                 resPtr[i] = r0;
                 resPtr[i + 1] = r1;
-                if (fuseStep1) {
-                    const TangentVectorF32 b0{float(r0.x), float(r0.y)};
-                    const TangentVectorF32 b1{float(r1.x), float(r1.y)};
-                    mgBPtr[i] = b0;
-                    mgBPtr[i + 1] = b1;
-                    mgTmpPtr[i] = invDiagF32Ptr[i].apply(b0) * LidChebOmega1;
-                    mgTmpPtr[i + 1] = invDiagF32Ptr[i + 1].apply(b1) * LidChebOmega1;
-                }
                 const double ia0 = invAreaPtr[i], ia1 = invAreaPtr[i + 1];
                 const double sq0 = dot(r0, r0) * ia0 * ia0;
                 const double sq1 = dot(r1, r1) * ia1 * ia1;
@@ -177,138 +140,252 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
                 peak = std::isfinite(sq1) ? std::max(peak, sq1) : std::numeric_limits<double>::infinity();
             }
             for (; i < last; ++i) {
-                const TangentVector value = applyLidRow(rowPtr[i], nbrPtr[i], uPtr, i);
-                const TangentVector r = rhsPtr[i] - value;
+                const TangentVector r = rhsPtr[i] - applyLidRow(rowPtr[i], nbrPtr[i], velPtr, i);
                 resPtr[i] = r;
-                if (fuseStep1) {
-                    const TangentVectorF32 bi{float(r.x), float(r.y)};
-                    mgBPtr[i] = bi;
-                    mgTmpPtr[i] = invDiagF32Ptr[i].apply(bi) * LidChebOmega1;
-                }
                 const double invA = invAreaPtr[i];
                 const double resSq = dot(r, r) * invA * invA;
                 peak = std::isfinite(resSq) ? std::max(peak, resSq) : std::numeric_limits<double>::infinity();
             }
             partial[size_t(block)] = peak;
         });
-        return reduceMax();
-    };
-
-    const auto ensureMg = [&] {
-        if (mgBuiltThisSolve) return;
+        if (reduceMax() <= toleranceSquared) return 0;
         if (prof) prof->mgRebuilds.fetch_add(1, std::memory_order_relaxed);
-        setupLidMultigrid(geometry.multigrid, diag, edgeBlocks, ws.mg, workers);
+        setupLidMultigrid(geometry.multigrid, ws.rows, ws.edgeBlocks, ws.mg, workers);
         ws.mgReady = true;
         ws.mgGrid = &grid;
         mgBuiltThisSolve = true;
-    };
+        initialResDone = true;
+    }
 
-    // Mixed-precision float32 SPD V-cycle preconditioner with exact double fused dot(r, z).
-    const auto precondition = [&](std::span<const TangentVector> r, std::span<TangentVector> z, bool preStep1Ready) {
-        ensureMg();
-        double rz = applyLidMultigridVcycle(geometry.multigrid, ws.rowsF32, ws.invDiagF32, ws.mg, r, z, cgWorkers, preStep1Ready);
-        if (!(rz > 0.0) || !std::isfinite(rz)) {
-            const TangentVector* __restrict rIn = r.data();
-            TangentVector* __restrict zOut = z.data();
-            sweep([&](int block, int first, int last) {
+    const bool hasMgFineLevel = geometry.multigrid.topLevel() >= 1;
+    const bool loopFuse = hasMgFineLevel
+        && ws.mg.levels.size() == size_t(geometry.multigrid.topLevel()) + 1
+        && ws.mg.levels.back().b.size() >= size_t(n)
+        && ws.mg.levels.back().u.size() >= size_t(n)
+        && ws.mg.levels.back().tmp.size() >= size_t(n);
+    const bool fineSingleSmooth = lidUseSingleFineSmooth(n);
+    const float fineStep1Omega = fineSingleSmooth ? LidSingleStepOmega : LidChebOmega1;
+    TangentVectorF32* __restrict mgBPtr = loopFuse ? ws.mg.levels.back().b.data() : nullptr;
+    TangentVectorF32* __restrict mgStep1Ptr = loopFuse
+        ? (fineSingleSmooth ? ws.mg.levels.back().u.data() : ws.mg.levels.back().tmp.data())
+        : nullptr;
+
+    // Shared scalars broadcast by tid=0 between team barriers.
+    double sharedMaxSq = 0.0;
+    double sharedWork = 0.0;
+    double sharedPreDot = 0.0;
+    double sharedRz = 0.0;
+    double sharedStep = 0.0;
+    double sharedBeta = 0.0;
+    int sharedIters = 0;
+    int sharedAction = 0; // 0 = continue, 1 = done, 2 = restart-continue, 3 = error
+    const char* sharedError = nullptr;
+
+    auto runSolverBody = [&](int tid, int teamSize, Workers::TeamBarrier& barrier) {
+        auto applyTeam = [&](const TangentVector* __restrict uPtr) {
+            forLidBlocksTeam(n, tid, teamSize, [&](int block, int first, int last) {
                 double q = 0.0;
-                for (int i = first; i < last; ++i) {
-                    const ColBlock2x2& d = rowPtr[i].diag;
-                    const Block2x2 invD = invertBlock({d.c0x, d.c1x, d.c0y, d.c1y});
-                    const TangentVector zi = invD.apply(rIn[i]);
-                    zOut[i] = zi;
-                    q += dot(rIn[i], zi);
+                int i = first;
+                for (; i + 2 <= last; i += 2) {
+                    TangentVector v0, v1;
+                    applyLidRow2(rowPtr[i], rowPtr[i + 1], nbrPtr[i], nbrPtr[i + 1], uPtr, i, i + 1, v0, v1);
+                    appPtr[i] = v0;
+                    appPtr[i + 1] = v1;
+                    q += dot(uPtr[i], v0);
+                    q += dot(uPtr[i + 1], v1);
+                }
+                for (; i < last; ++i) {
+                    const TangentVector value = applyLidRow(rowPtr[i], nbrPtr[i], uPtr, i);
+                    appPtr[i] = value;
+                    q += dot(uPtr[i], value);
                 }
                 partial[size_t(block)] = q;
             });
-            rz = reduceSum();
-        }
-        return rz;
-    };
+            barrier.sync(teamSize);
+            if (tid == 0) sharedWork = reduceSum();
+            barrier.sync(teamSize);
+        };
 
-    const auto canFuseMg = [&] {
-        return hasMgFineLevel
-            && ws.mg.levels.size() == size_t(geometry.multigrid.topLevel()) + 1
-            && ws.mg.levels.back().b.size() == size_t(n)
-            && ws.mg.levels.back().tmp.size() == size_t(n);
-    };
-
-    auto restart = [&](double& speedSqOut) {
-        const bool fuseStep1 = mgBuiltThisSolve && canFuseMg();
-        speedSqOut = applyAndResidual(fuseStep1);
-        if (speedSqOut <= toleranceSquared) return 0.0;
-        return precondition(residual, direction, fuseStep1);
-    };
-
-    ws.residualExact = true;
-    const bool initFuse = mgBuiltThisSolve && canFuseMg();
-    if (applyAndResidual(initFuse) <= toleranceSquared) return 0;
-    double rz = precondition(residual, direction, initFuse);
-    if (!std::isfinite(rz) || !(rz > 0.0))
-        throw std::runtime_error("lid membrane preconditioner returned non-positive or non-finite dot product");
-
-    const bool loopFuse = canFuseMg();
-    TangentVectorF32* __restrict loopMgBPtr = loopFuse ? ws.mg.levels.back().b.data() : nullptr;
-    TangentVectorF32* __restrict loopMgTmpPtr = loopFuse ? ws.mg.levels.back().tmp.data() : nullptr;
-
-    constexpr int MaxIterations = 4096;
-    int iterations = 0;
-    for (int iteration = 0; iteration < MaxIterations; ++iteration) {
-        ++iterations;
-        if (prof) prof->lidCgIters.fetch_add(1, std::memory_order_relaxed);
-        const double work = apply(direction);
-        const double step = rz / work;
-        if (!(step > 0.0) || !std::isfinite(step) || !(work > 0.0) || !std::isfinite(work)) {
-            double speedSq = 0.0;
-            rz = restart(speedSq);
-            if (speedSq <= toleranceSquared) return iterations;
-            throw std::runtime_error("lid membrane lost positive conjugate-gradient descent");
-        }
-        sweep([&](int block, int first, int last) {
-            double peak = 0.0;
-            for (int i = first; i < last; ++i) {
-                velPtr[i] = velPtr[i] + dirPtr[i] * step;
-                const auto r = resPtr[i] - appPtr[i] * step;
-                resPtr[i] = r;
-                if (loopFuse) {
-                    const TangentVectorF32 bi{float(r.x), float(r.y)};
-                    loopMgBPtr[i] = bi;
-                    loopMgTmpPtr[i] = invDiagF32Ptr[i].apply(bi) * LidChebOmega1;
+        auto applyAndResidualTeam = [&](bool fuseStep1) {
+            forLidBlocksTeam(n, tid, teamSize, [&](int block, int first, int last) {
+                double peak = 0.0;
+                int i = first;
+                for (; i + 2 <= last; i += 2) {
+                    TangentVector v0, v1;
+                    applyLidRow2(rowPtr[i], rowPtr[i + 1], nbrPtr[i], nbrPtr[i + 1], velPtr, i, i + 1, v0, v1);
+                    const TangentVector r0 = rhsPtr[i] - v0;
+                    const TangentVector r1 = rhsPtr[i + 1] - v1;
+                    resPtr[i] = r0;
+                    resPtr[i + 1] = r1;
+                    if (fuseStep1) {
+                        const TangentVectorF32 b0{float(r0.x), float(r0.y)};
+                        const TangentVectorF32 b1{float(r1.x), float(r1.y)};
+                        mgBPtr[i] = b0;
+                        mgBPtr[i + 1] = b1;
+                        mgStep1Ptr[i] = invDiagF32Ptr[i].apply(b0) * fineStep1Omega;
+                        mgStep1Ptr[i + 1] = invDiagF32Ptr[i + 1].apply(b1) * fineStep1Omega;
+                    }
+                    const double ia0 = invAreaPtr[i], ia1 = invAreaPtr[i + 1];
+                    const double sq0 = dot(r0, r0) * ia0 * ia0;
+                    const double sq1 = dot(r1, r1) * ia1 * ia1;
+                    peak = std::isfinite(sq0) ? std::max(peak, sq0) : std::numeric_limits<double>::infinity();
+                    peak = std::isfinite(sq1) ? std::max(peak, sq1) : std::numeric_limits<double>::infinity();
                 }
-                const double invA = invAreaPtr[i];
-                const double resSq = dot(r, r) * invA * invA;
-                peak = std::isfinite(resSq) ? std::max(peak, resSq) : std::numeric_limits<double>::infinity();
+                for (; i < last; ++i) {
+                    const TangentVector r = rhsPtr[i] - applyLidRow(rowPtr[i], nbrPtr[i], velPtr, i);
+                    resPtr[i] = r;
+                    if (fuseStep1) {
+                        const TangentVectorF32 bi{float(r.x), float(r.y)};
+                        mgBPtr[i] = bi;
+                        mgStep1Ptr[i] = invDiagF32Ptr[i].apply(bi) * fineStep1Omega;
+                    }
+                    const double invA = invAreaPtr[i];
+                    const double resSq = dot(r, r) * invA * invA;
+                    peak = std::isfinite(resSq) ? std::max(peak, resSq) : std::numeric_limits<double>::infinity();
+                }
+                partial[size_t(block)] = peak;
+            });
+            barrier.sync(teamSize);
+            if (tid == 0) sharedMaxSq = reduceMax();
+            barrier.sync(teamSize);
+        };
+
+        auto preconditionTeam = [&](std::span<const TangentVector> r, std::span<TangentVector> z, bool preStep1Ready) {
+            applyLidMultigridVcycleTeam(geometry.multigrid, ws.rows4F32, ws.invDiagF32, ws.mg,
+                                        r, z, tid, teamSize, barrier, sharedPreDot, preStep1Ready);
+            if (!(sharedPreDot > 0.0) || !std::isfinite(sharedPreDot)) {
+                const TangentVector* __restrict rIn = r.data();
+                TangentVector* __restrict zOut = z.data();
+                forLidBlocksTeam(n, tid, teamSize, [&](int block, int first, int last) {
+                    double q = 0.0;
+                    for (int i = first; i < last; ++i) {
+                        const ColBlock2x2& d = rowPtr[i].diag;
+                        const Block2x2 invD = invertBlock({d.c0x, d.c1x, d.c0y, d.c1y});
+                        const TangentVector zi = invD.apply(rIn[i]);
+                        zOut[i] = zi;
+                        q += dot(rIn[i], zi);
+                    }
+                    partial[size_t(block)] = q;
+                });
+                barrier.sync(teamSize);
+                if (tid == 0) sharedPreDot = reduceSum();
+                barrier.sync(teamSize);
             }
-            partial[size_t(block)] = peak;
-        });
-        if (reduceMax() <= toleranceSquared) {
-            // Short inexact inner Picard solves (< 8 CG steps) have negligible recursive-residual drift;
-            // skip the verification restart SpMV unless tolScale == 1.0 (final tight solve) or iterations >= 8.
-            // Mark residualExact = false so lidMomentumForceErrorPrepared verifies exact b - A u before any
-            // early Picard convergence exit.
-            if (tolScale > 1.0 && iterations < 8) {
-                ws.residualExact = false;
-                return iterations;
-            }
-            double speedSq = 0.0;
-            rz = restart(speedSq);
-            ws.residualExact = true;
-            if (speedSq <= toleranceSquared) return iterations;
-            continue;
+        };
+
+        if (!initialResDone) {
+            applyAndResidualTeam(loopFuse);
+            if (sharedMaxSq <= toleranceSquared) return;
         }
-        const double nextRz = precondition(residual, preconditioned, loopFuse);
-        const double beta = nextRz / rz;
-        sweep([&](int, int first, int last) {
-            for (int i = first; i < last; ++i)
-                dirPtr[i] = prePtr[i] + dirPtr[i] * beta;
-        });
-        rz = nextRz;
+        preconditionTeam(residual, direction, !initialResDone && loopFuse);
+        if (tid == 0) {
+            sharedRz = sharedPreDot;
+            if (!std::isfinite(sharedRz) || !(sharedRz > 0.0)) {
+                sharedError = "lid membrane preconditioner returned non-positive or non-finite dot product";
+                sharedAction = 3;
+            }
+        }
+        barrier.sync(teamSize);
+        if (sharedAction == 3) return;
+
+        constexpr int MaxIterations = 4096;
+        for (int iteration = 0; iteration < MaxIterations; ++iteration) {
+            if (tid == 0) {
+                ++sharedIters;
+                if (prof) prof->lidCgIters.fetch_add(1, std::memory_order_relaxed);
+            }
+            applyTeam(dirPtr);
+            if (tid == 0) {
+                sharedStep = sharedRz / sharedWork;
+                const bool bad = !(sharedStep > 0.0) || !std::isfinite(sharedStep)
+                              || !(sharedWork > 0.0) || !std::isfinite(sharedWork);
+                sharedAction = bad ? 3 : 0;
+            }
+            barrier.sync(teamSize);
+            if (sharedAction == 3) {
+                applyAndResidualTeam(loopFuse);
+                if (sharedMaxSq <= toleranceSquared) return;
+                if (tid == 0) sharedError = "lid membrane lost positive conjugate-gradient descent";
+                return;
+            }
+
+            const double step = sharedStep;
+            forLidBlocksTeam(n, tid, teamSize, [&](int block, int first, int last) {
+                double peak = 0.0;
+                for (int i = first; i < last; ++i) {
+                    velPtr[i] = velPtr[i] + dirPtr[i] * step;
+                    const auto r = resPtr[i] - appPtr[i] * step;
+                    resPtr[i] = r;
+                    if (loopFuse) {
+                        const TangentVectorF32 bi{float(r.x), float(r.y)};
+                        mgBPtr[i] = bi;
+                        mgStep1Ptr[i] = invDiagF32Ptr[i].apply(bi) * fineStep1Omega;
+                    }
+                    const double invA = invAreaPtr[i];
+                    const double resSq = dot(r, r) * invA * invA;
+                    peak = std::isfinite(resSq) ? std::max(peak, resSq) : std::numeric_limits<double>::infinity();
+                }
+                partial[size_t(block)] = peak;
+            });
+            barrier.sync(teamSize);
+            if (tid == 0) {
+                sharedMaxSq = reduceMax();
+                if (sharedMaxSq <= toleranceSquared) {
+                    if (tolScale > 1.0 && sharedIters < 8) {
+                        ws.residualExact = false;
+                        sharedAction = 1;
+                    } else {
+                        sharedAction = 2;
+                    }
+                } else {
+                    sharedAction = 0;
+                }
+            }
+            barrier.sync(teamSize);
+            if (sharedAction == 1) return;
+            if (sharedAction == 2) {
+                applyAndResidualTeam(loopFuse);
+                if (tid == 0) ws.residualExact = true;
+                if (sharedMaxSq <= toleranceSquared) return;
+                preconditionTeam(residual, direction, loopFuse);
+                if (tid == 0) {
+                    sharedRz = sharedPreDot;
+                    sharedAction = 0;
+                }
+                barrier.sync(teamSize);
+                continue;
+            }
+
+            preconditionTeam(residual, preconditioned, loopFuse);
+            if (tid == 0) {
+                sharedBeta = sharedPreDot / sharedRz;
+                sharedRz = sharedPreDot;
+            }
+            barrier.sync(teamSize);
+            const double beta = sharedBeta;
+            forLidBlocksTeam(n, tid, teamSize, [&](int, int first, int last) {
+                for (int i = first; i < last; ++i)
+                    dirPtr[i] = prePtr[i] + dirPtr[i] * beta;
+            });
+            barrier.sync(teamSize);
+        }
+
+        applyAndResidualTeam(false);
+        if (tid == 0 && sharedMaxSq > toleranceSquared)
+            sharedError = "lid membrane did not converge to the force tolerance";
+    };
+
+    if (cgWorkers) {
+        // Cap spin-barrier persistent team at 8 threads: divides L6's 80 blocks evenly (10/thread)
+        // and leaves OS/compositor headroom on 10-12 P-core desktops to prevent barrier preemption convoys.
+        const int maxP = std::min(8, int(cgWorkers->threads()) + 1);
+        cgWorkers->runTeam(maxP, runSolverBody);
+    } else {
+        Workers::TeamBarrier local;
+        runSolverBody(0, 1, local);
     }
-    double finalSpeedSq = 0.0;
-    restart(finalSpeedSq);
-    if (finalSpeedSq > toleranceSquared)
-        throw std::runtime_error("lid membrane did not converge to the force tolerance");
-    return iterations;
+    if (sharedError) throw std::runtime_error(sharedError);
+    return sharedIters;
 }
 
 } // namespace
@@ -375,10 +452,10 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
     if (hasColumn) {
         forLidBlocks(int(edgeCount), workPool, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
-                const EdgeShearBlocks& es = geometry.edgeShear[size_t(i)];
+                const auto [triA, triB] = geometry.edgeTris[size_t(i)];
                 const EdgeBulkBlocks& eb = geometry.edgeBulk[size_t(i)];
-                const double bA = f.triBulkWeight[size_t(es.triA)];
-                const double bB = f.triBulkWeight[size_t(es.triB)];
+                const double bA = f.triBulkWeight[size_t(triA)];
+                const double bB = f.triBulkWeight[size_t(triB)];
                 f.edgeBulk[size_t(i)] = {
                     bA * eb.bulkA.xx + bB * eb.bulkB.xx,
                     bA * eb.bulkA.xy + bB * eb.bulkB.xy,
@@ -454,6 +531,7 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
         ScopedSphereTimer asmTimer(prof ? &prof->lidAssembleUs : nullptr);
         const size_t triCount = grid.triangles.size();
         const size_t edgeCount = grid.edges.size();
+        const size_t row4Groups = size_t((cells + 3) / 4);
         const bool canDeltaAsm = options.reuseTangentVelocity
             && ws.assembledGrid == &grid
             && &forcing == &ws.forcing
@@ -461,9 +539,8 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
             && ws.invLengthSquared.size() == size_t(cells)
             && ws.triangles.size() == triCount
             && ws.edgeBlocks.size() == edgeCount
-            && ws.diag.size() == size_t(cells)
             && ws.rows.size() == size_t(cells)
-            && ws.rowsF32.size() == size_t(cells)
+            && ws.rows4F32.size() == row4Groups
             && ws.invDiagF32.size() == size_t(cells);
 
         ws.assembledLenSq.resize(size_t(cells));
@@ -498,6 +575,7 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
 
         ws.triangles.resize(triCount);
         if (canDeltaAsm) ws.triChanged.resize(triCount);
+        const auto* __restrict triVertsPtr = geometry.triVerts.data();
         forLidBlocks(int(triCount), asmWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
                 if (!forcing.triActive[size_t(i)]) {
@@ -509,7 +587,7 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
                     ws.triangles[size_t(i)] = {};
                     continue;
                 }
-                const auto [a, b, c] = grid.triangles[size_t(i)].v;
+                const auto [a, b, c] = triVertsPtr[i];
                 if (canDeltaAsm && !cellChangedPtr[a] && !cellChangedPtr[b] && !cellChangedPtr[c]) {
                     ws.triChanged[size_t(i)] = 0;
                     continue;
@@ -527,18 +605,20 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
             }
         });
 
-        // Sequential edge-shear assembly (skips unchanged edges inside rigid plate interiors on pass > 0).
+        // Sequential edge-shear assembly: unchanged rigid-plate edges only touch 8 B edgeTris.
         ws.edgeBlocks.resize(edgeCount);
+        const auto* __restrict edgeTrisPtr = geometry.edgeTris.data();
         const EdgeShearBlocks* __restrict edgeShearPtr = geometry.edgeShear.data();
         const Block2x2* __restrict edgeBulkPtr = forcing.edgeBulk.data();
         const TriangleStress* __restrict triPtr = ws.triangles.data();
         const uint8_t* __restrict triChangedPtr = canDeltaAsm ? ws.triChanged.data() : nullptr;
         forLidBlocks(int(edgeCount), asmWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
+                const auto [triA, triB] = edgeTrisPtr[i];
+                if (canDeltaAsm && !triChangedPtr[size_t(triA)] && !triChangedPtr[size_t(triB)]) continue;
                 const EdgeShearBlocks& es = edgeShearPtr[size_t(i)];
-                if (canDeltaAsm && !triChangedPtr[size_t(es.triA)] && !triChangedPtr[size_t(es.triB)]) continue;
-                const double wA = triPtr[size_t(es.triA)].weight;
-                const double wB = triPtr[size_t(es.triB)].weight;
+                const double wA = triPtr[size_t(triA)].weight;
+                const double wB = triPtr[size_t(triB)].weight;
                 const Block2x2& bk = edgeBulkPtr[size_t(i)];
                 ws.edgeBlocks[size_t(i)] = {
                     bk.xx + wA * es.shearA.xx + wB * es.shearB.xx,
@@ -549,24 +629,25 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
             }
         });
 
-        // Fused cell assembly: keep ws.diag, ws.rows, ws.rowsF32, and ws.invDiagF32 in sync,
+        // Fused cell assembly: keep ws.rows, AoSoA-4 ws.rows4F32, and ws.invDiagF32 in sync,
         // skipping unchanged rigid plate interior cells when none of their incident triangles changed
         // (every incident edge shares its 2 triangles with vertex i, so anyFaceChanged is exact).
-        ws.diag.resize(size_t(cells));
         ws.rows.resize(size_t(cells));
-        ws.rowsF32.resize(size_t(cells));
+        ws.rows4F32.resize(row4Groups);
+        if (!canDeltaAsm && row4Groups > 0 && (cells & 3) != 0) ws.rows4F32.back() = {};
         ws.invDiagF32.resize(size_t(cells));
         const bool reuseVel = options.reuseTangentVelocity && ws.tangentVelocity.size() == size_t(cells);
         ws.tangentVelocity.resize(size_t(cells));
         const Block2x2* __restrict edgeBlocksPtr = ws.edgeBlocks.data();
+        const auto* __restrict cellFaceIdxPtr = geometry.cellFaceIdx.data();
         forLidBlocks(cells, asmWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
-                const auto& faces = geometry.cellFaces[size_t(i)];
+                const auto& faceIdx = cellFaceIdxPtr[i];
                 const uint8_t deg = grid.degree[size_t(i)];
                 bool anyChanged = !canDeltaAsm;
                 if (!anyChanged) {
                     for (int side = 0; side < deg; ++side) {
-                        if (triChangedPtr[size_t(faces[side].face)]) { anyChanged = true; break; }
+                        if (triChangedPtr[size_t(faceIdx[side])]) { anyChanged = true; break; }
                     }
                 }
                 if (anyChanged) {
@@ -574,18 +655,17 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
                     double dxx = base.xx, dxy = base.xy, dyy = base.yy;
                     const auto& dShear = geometry.cellDiagShear[size_t(i)];
                     for (int side = 0; side < deg; ++side) {
-                        const double w = triPtr[size_t(faces[side].face)].weight;
+                        const double w = triPtr[size_t(faceIdx[side])].weight;
                         dxx += w * dShear[side].xx;
                         dxy += w * dShear[side].xy;
                         dyy += w * dShear[side].yy;
                     }
                     const Block2x2 diagonal{dxx, dxy, dxy, dyy};
-                    ws.diag[size_t(i)] = diagonal;
-
                     LidRow& row = ws.rows[size_t(i)];
-                    LidRowF32& row32 = ws.rowsF32[size_t(i)];
+                    LidRow4F32& grp = ws.rows4F32[size_t(i >> 2)];
+                    const int lane = i & 3;
                     row.diag = ColBlock2x2::fromNormal(diagonal);
-                    row32.diag = ColBlock2x2F32::fromNormal(diagonal);
+                    writeLidRow4Tap(grp, 0, lane, ColBlock2x2F32::fromNormal(diagonal));
                     ws.invDiagF32[size_t(i)] = invertBlockToColF32(diagonal);
                     const auto& nbrs = grid.neighbors[size_t(i)];
                     const auto& cEdges = grid.cellEdges[size_t(i)];
@@ -594,15 +674,15 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
                         const Block2x2& e = edgeBlocksPtr[size_t(cEdges[k])];
                         if (i < j) {
                             row.off[size_t(k)] = ColBlock2x2::fromNormal(e);
-                            row32.off[size_t(k)] = ColBlock2x2F32::fromNormal(e);
+                            writeLidRow4Tap(grp, k + 1, lane, ColBlock2x2F32::fromNormal(e));
                         } else {
                             row.off[size_t(k)] = ColBlock2x2::fromTransposed(e);
-                            row32.off[size_t(k)] = ColBlock2x2F32::fromTransposed(e);
+                            writeLidRow4Tap(grp, k + 1, lane, ColBlock2x2F32::fromTransposed(e));
                         }
                     }
                     for (int k = deg; k < 6; ++k) {
                         row.off[size_t(k)] = {};
-                        row32.off[size_t(k)] = {};
+                        zeroLidRow4Tap(grp, k + 1, lane);
                     }
                 }
 
@@ -686,10 +766,11 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
         }
         ws.triDeltaStress.resize(triCount);
         ws.triChanged.resize(triCount);
+        const auto* __restrict triVertsPtr = geometry.triVerts.data();
         forLidBlocks(int(triCount), workPool, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
                 if (!forcing.triActive[size_t(i)]) { ws.triChanged[size_t(i)] = 0; continue; }
-                const auto [a, b, c] = grid.triangles[size_t(i)].v;
+                const auto [a, b, c] = triVertsPtr[i];
                 if (canReuseAsm && !cellChangedPtr[a] && !cellChangedPtr[b] && !cellChangedPtr[c]) {
                     ws.triChanged[size_t(i)] = 0;
                     continue;
@@ -714,6 +795,7 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
 
         const auto evalDeltaResidual = [&] {
             ws.partialScalar.assign(size_t(lidBlockCount(grid.cells)), 0.0);
+            const auto* __restrict cellFaceIdxPtr = geometry.cellFaceIdx.data();
             const auto* __restrict cellBasisPtr = geometry.cellTriBasis.data();
             const PlanarStrain* __restrict deltaStressPtr = ws.triDeltaStress.data();
             const uint8_t* __restrict triChgPtr = ws.triChanged.data();
@@ -721,11 +803,11 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
                 double maxResSq = 0.0;
                 for (int i = first; i < last; ++i) {
                     TangentVector residual = ws.residual[size_t(i)];
-                    const auto& cellFaces = geometry.cellFaces[size_t(i)];
+                    const auto& faceIdx = cellFaceIdxPtr[i];
                     const auto& cBasis = cellBasisPtr[size_t(i)];
                     const uint8_t deg = grid.degree[size_t(i)];
                     for (int side = 0; side < deg; ++side) {
-                        const int face = cellFaces[side].face;
+                        const int face = faceIdx[side];
                         if (!triChgPtr[size_t(face)]) continue;
                         const PlanarStrain& s = deltaStressPtr[size_t(face)];
                         const auto& [x, y] = cBasis[side];
@@ -781,11 +863,11 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
     forLidBlocks(int(triCount), workPool, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             if (!forcing.triActive[size_t(i)]) { ws.triangles[size_t(i)] = {}; continue; }
-            const auto [a, b, c] = grid.triangles[size_t(i)].v;
+            const auto [a, b, c] = geometry.triVerts[size_t(i)];
             const double scaledLen = harmonicTriLength(lengthSquared[size_t(a)], lengthSquared[size_t(b)], lengthSquared[size_t(c)])
                                    * forcing.triCompliance[size_t(i)];
             ws.triangles[size_t(i)] = {geometry.triTwiceArea[size_t(i)] * scaledLen, scaledLen};
-            ws.triStrain[size_t(i)] = computeFaceStrain(grid.triangles[size_t(i)], geometry.triBasis[size_t(i)], ws.tangentVelocity);
+            ws.triStrain[size_t(i)] = computeFaceStrain(geometry.triVerts[size_t(i)], geometry.triBasis[size_t(i)], ws.tangentVelocity);
         }
     });
 

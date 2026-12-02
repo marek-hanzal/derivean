@@ -80,7 +80,7 @@ void checkRheologyLawsAndContinuity() {
     for (int tK = 1040; tK <= 1070; ++tK) {
         // Uniform-T probe via surfaceKelvin = baseKelvin = tK at large thickness (Byerlee >> Peierls).
         const auto pT = prepareLidStrengthProfile(double(tK), 200'000.0, 0.60, 0.0, 0.0, double(tK), 0.0, 1.5e24);
-        const double y = pT.yield[7];
+        const double y = pT.layers.yield[7];
         require(y > 0.0 && y <= prevYield + 1.0,
                 "Peierls yield stress decreases smoothly and remains strictly positive across 1054 K");
         if (tK > 1040)

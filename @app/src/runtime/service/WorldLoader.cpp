@@ -1,4 +1,4 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (613 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (615 lines).
 #include "runtime/service/WorldLoader.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -241,6 +241,8 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
         bool stopped = false;
 
         try {
+            // Match coordinator thread QoS to Interactive pool workers so tid=0 stays on P-cores.
+            sim::Workers::setCurrentThreadHints(sim::WorkerQos::Interactive, "derivean-ldr");
             // Workers participates on the calling thread, so spawn P-1 helpers (total P threads = P-cores)
             // instead of P+1 to prevent an E-core straggler from stalling every multigrid/CG barrier.
             const unsigned threads = backgroundThreads();

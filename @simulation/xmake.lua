@@ -72,8 +72,8 @@ add_requires("core-math 2026.11.27")
 
 target("derivean-simulation")
     set_kind("static")
-    -- LTO is macOS-only: native Windows clang-cl links with MSVC link.exe, which cannot read LLVM bitcode.
-    if is_plat("macosx") and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+    -- LTO on macOS and LLVM cross-compiled Windows (native Windows clang-cl links with MSVC link.exe).
+    if (is_plat("macosx") or (is_plat("windows") and not is_host("windows"))) and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
         set_policy("build.optimization.lto", true)
     end
     add_files("src/**.cpp")

@@ -48,15 +48,18 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
     const size_t nEdges = grid.edges.size();
     geometry.frame.resize(nCells);
     geometry.cellFaces.resize(nCells);
+    geometry.cellFaceIdx.resize(nCells);
     geometry.cellTriBasis.resize(nCells);
     geometry.cellTriHalfArea.resize(nCells);
     geometry.cellDiagShear.resize(nCells);
     geometry.cellDiagBulk.resize(nCells);
     geometry.triPlane.resize(nTris);
+    geometry.triVerts.resize(nTris);
     geometry.triTwiceArea.resize(nTris);
     geometry.triBasis.resize(nTris);
     geometry.triDiv.resize(nTris);
     geometry.triGrad.resize(nTris);
+    geometry.edgeTris.resize(nEdges);
     geometry.edgeShear.resize(nEdges);
     geometry.edgeBulk.resize(nEdges);
     geometry.contactFlanks.resize(nEdges);
@@ -69,9 +72,11 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
             const Vec3 axis = std::abs(u.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
             const Vec3 x = normalized(cross(axis, u));
             geometry.frame[size_t(i)] = {x, cross(u, x)};
+            geometry.cellFaceIdx[size_t(i)].fill(0);
             for (int side = 0; side < grid.degree[size_t(i)]; ++side) {
                 const int face = incidentFace(grid, i, side);
                 geometry.cellFaces[size_t(i)][side] = {face, uint8_t(localVertex(grid.triangles[size_t(face)], i))};
+                geometry.cellFaceIdx[size_t(i)][side] = face;
             }
         }
     });
@@ -80,6 +85,7 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
     forLidBlocks(int(nTris), prepWorkers, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             const auto& face = grid.triangles[size_t(i)];
+            geometry.triVerts[size_t(i)] = face.v;
             const auto [a, b, c] = face.v;
             const Vec3 ab = (grid.centre[size_t(b)] - grid.centre[size_t(a)]) * PlanetRadius;
             const Vec3 ac = (grid.centre[size_t(c)] - grid.centre[size_t(a)]) * PlanetRadius;
@@ -144,8 +150,8 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
             const auto& tbB = geometry.triBasis[size_t(e.triB)];
             const auto& tdA = geometry.triDiv[size_t(e.triA)];
             const auto& tdB = geometry.triDiv[size_t(e.triB)];
+            geometry.edgeTris[size_t(i)] = {e.triA, e.triB};
             geometry.edgeShear[size_t(i)] = {
-                e.triA, e.triB,
                 shearBlockOf(tbA.basis[lA], tbA.basis[rA]),
                 shearBlockOf(tbB.basis[lB], tbB.basis[rB])
             };

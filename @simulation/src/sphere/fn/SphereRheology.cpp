@@ -1,4 +1,4 @@
-// Cohesive viscoplastic sheet rheology (765 lines): column prep, slab pull, Eisenstat-Walker
+// Cohesive viscoplastic sheet rheology (803 lines): column prep, slab pull, Eisenstat-Walker
 // Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
@@ -44,7 +44,8 @@ struct SphereRheologyWorkspace {
     std::vector<double> passiveDragScale;
     std::vector<double> triCompliance;
     std::vector<double> cachedLid;
-    std::vector<LidStrengthProfile> strengthProfiles;
+    std::vector<LidStrengthMeta> strengthMeta;
+    std::vector<LidStrengthLayers> strengthLayers;
     std::vector<uint32_t> pathStart;
     std::vector<double> lengthSquared, updated;
     std::vector<LidStrain> bestRates;
@@ -52,12 +53,13 @@ struct SphereRheologyWorkspace {
     std::vector<double> plasticFrac;
     std::vector<float> damageScratch;
     std::vector<uint8_t> damageActive;
-    std::vector<std::array<double, MaxAnderson>> aaX;
-    std::vector<std::array<double, MaxAnderson>> aaF;
+    std::vector<std::array<float, MaxAnderson>> aaX;
+    std::vector<std::array<float, MaxAnderson>> aaF;
     std::vector<double> aaLogX, aaPrevX, aaPrevF;
     std::vector<uint8_t> aaActive;
     std::vector<std::array<double, GramEntries>> gramBlocks;
     std::vector<double> deltaSqBlocks;
+    bool anyContinentalRiftCandidate{false};
 };
 
 void SphereRheologyWorkspaceDeleter::operator()(SphereRheologyWorkspace* ws) const noexcept {
@@ -71,6 +73,8 @@ SphereRheologyWorkspacePtr makeSphereRheologyWorkspace() {
 }
 
 namespace {
+
+inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
 LidColumnStress columnStressFromLoad(const SpherePlanet& planet, int cell, const SphereColumnLoad& load) {
     const double potential = load.potential * JulianYear / BasalDrag;
@@ -201,7 +205,8 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     ws.passiveDragScale.assign(nSize, 0.0);
     ws.triCompliance.assign(grid.triangles.size(), 1.0);
     ws.cachedLid.resize(nSize);
-    ws.strengthProfiles.resize(nSize);
+    ws.strengthMeta.resize(nSize);
+    ws.strengthLayers.resize(nSize);
 
     // Inter-plate megathrust interface compliance (Gao & Wang 2014; Bercovici & Ricard 2014).
     constexpr double ActivePullKgPerM = 1.0e10;
@@ -276,7 +281,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                 // giving ~0.165 in extension so 35 km continents support their own GPE; Byerlee
                 // 1978; Kohlstedt et al. 1995) vs hydrated oceanic lithosphere ~0.11 under elevated
                 // pore pressure and phyllosilicate/serpentinite gouge (Tackley 2000; Saffer & Tobin 2011).
-                const double localFriction = std::lerp(0.55, 0.11, localHydration);
+                const double localFriction = flerp(0.55, 0.11, localHydration);
                 const double felsicM = planet.felsic[size_t(i)] / grid.area[size_t(i)];
                 // Inherited localized shear-zone slip weakens brittle yield down to the
                 // physical fault-gouge friction floor (~0.04; Li & Gurnis 2024; Gao & Wang 2014).
@@ -284,9 +289,12 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                 const double inheritedFault = hasFaultSlip
                     ? std::max(faultFloor, inheritedFaultStrengthShare(double(planet.tectonics.faultPlasticSlipM[size_t(i)])))
                     : 1.0;
-                ws.strengthProfiles[size_t(i)] = prepareLidStrengthProfile(
-                    ws.surfaceKelvin[size_t(i)], thickness, localFriction, craton, cellDamage,
-                    ambientK, felsicM, minLidMaxVisc, inheritedFault);
+                prepareLidStrengthProfileInto(
+                    ws.surfaceKelvin[size_t(i)], thickness, localFriction,
+                    ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
+                    craton, cellDamage, ambientK, felsicM, minLidMaxVisc, inheritedFault);
+            } else {
+                ws.strengthMeta[size_t(i)] = {};
             }
         }
     });
@@ -387,13 +395,15 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     int baseCgIters = 0, prevCgIters = 0;
     double rmsDeltaLogSinceMg = 0.0;
     bool stateMatchesBest = false;
+    bool hasSavedBest = false;
 
     SphereProfile* prof = activeSphereProfile();
     for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
         if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
         forCells(n, workers, [&](int begin, int end) {
             computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
-                                         ws.strengthProfiles.data(), ws.updated.data());
+                                         ws.strengthMeta.data(), ws.strengthLayers.data(),
+                                         ws.updated.data());
         });
 
         if (pass > 0) {
@@ -406,17 +416,23 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                 stateMatchesBest = true;
                 break;
             }
-            const bool improved = error < bestError;
+            // Defer saving 3x N-cell backup arrays until pass >= 20 so the >95% of steps
+            // converging in < 20 passes never pay per-pass memcpy traffic. Gate bestError
+            // tracking to pass >= 20 as well so an unsaved earlier minimum cannot prevent
+            // saving a valid pass-20..47 fallback.
+            const bool improved = (pass >= 20) && (error < bestError);
             if (improved) {
                 bestError = error;
                 if (pass < MaxPicardPasses) {
                     saveLidBestPicardState(lidWs, ws.rates, ws.bestRates, ws.updated, ws.bestLengths, workPool);
+                    hasSavedBest = true;
                 }
             }
             if (pass == MaxPicardPasses) {
-                if (improved) {
+                if (improved || !hasSavedBest) {
                     ws.lengthSquared.swap(ws.updated);
                     stateMatchesBest = true;
+                    bestError = error;
                 } else if (std::isfinite(bestError)) {
                     restoreLidBestTangentVelocity(lidWs);
                     ws.rates.swap(ws.bestRates);
@@ -429,7 +445,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
             }
 
             // Fused residual-difference update (dX, dF) + parallel block-reduced Anderson Gram matrix.
-            // Interleaved per-cell history (aaX/aaF) streams 2 contiguous arrays instead of 12.
+            // Interleaved float32 history (aaX/aaF) halves DRAM traffic while keeping Gram in double.
             bool usedAnderson = false;
             std::array<double, AndersonM> gamma{};
             const bool spike = error > 2.5 * prevError;
@@ -462,17 +478,17 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                         if (valid) {
                             const double xk = ws.aaLogX[size_t(i)];
                             fp = !moved ? 0.0 : (approx::log(ws.updated[size_t(i)]) - xk);
-                            xRow[size_t(slot)] = xk - ws.aaPrevX[size_t(i)];
-                            fVec[size_t(slot)] = fp - ws.aaPrevF[size_t(i)];
+                            xRow[size_t(slot)] = float(xk - ws.aaPrevX[size_t(i)]);
+                            fVec[size_t(slot)] = float(fp - ws.aaPrevF[size_t(i)]);
                             ws.aaPrevX[size_t(i)] = xk;
                             ws.aaPrevF[size_t(i)] = fp;
                         } else {
-                            xRow[size_t(slot)] = fVec[size_t(slot)] = 0.0;
+                            xRow[size_t(slot)] = fVec[size_t(slot)] = 0.0f;
                             ws.aaPrevX[size_t(i)] = ws.aaPrevF[size_t(i)] = 0.0;
                         }
                         if (!spike) {
                             double fRow[AndersonM];
-                            for (int r = 0; r < aaCount; ++r) fRow[r] = fVec[size_t(aaOrder[size_t(r)])];
+                            for (int r = 0; r < aaCount; ++r) fRow[r] = double(fVec[size_t(aaOrder[size_t(r)])]);
                             int idx = 0;
                             for (int r = 0; r < aaCount; ++r) acc[size_t(idx++)] += fRow[r] * fp;
                             for (int r = 0; r < aaCount; ++r)
@@ -522,7 +538,8 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                 });
             }
 
-            const double beta = spike ? 0.35 : (error > prevError ? 0.40 : 0.75);
+            const double beta = spike ? 0.35
+                : (error > prevError ? 0.40 : (usedAnderson && error < 10.0 ? 1.0 : 0.75));
             ws.deltaSqBlocks.assign(size_t(blocks), 0.0);
             if (usedAnderson) {
                 const double stepBound = error > prevError ? 1.0 : 2.0;
@@ -537,7 +554,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             const auto& fVec = ws.aaF[size_t(i)];
                             for (int r = 0; r < aaCount; ++r) {
                                 const int s = aaOrder[size_t(r)];
-                                nextLog -= gamma[size_t(r)] * (xRow[size_t(s)] + beta * fVec[size_t(s)]);
+                                nextLog -= gamma[size_t(r)] * (double(xRow[size_t(s)]) + beta * double(fVec[size_t(s)]));
                             }
                             const double lo = std::min(prevLog, prevLog + ws.aaPrevF[size_t(i)]) - stepBound;
                             const double hi = std::max(prevLog, prevLog + ws.aaPrevF[size_t(i)]) + stepBound;
@@ -589,7 +606,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
         // Eisenstat-Walker adaptive linear tolerance (including loose pass 0) & lazy SPD GMG reuse.
         // Pass 0 always rebuilds GMG deterministically so seekSpherePlanet is bit-identical to evolve.
         const double tolScale = (pass == 0) ? 12.0
-            : (pass < MaxPicardPasses - 1 && prevError > 5.0) ? std::clamp(0.15 * prevError, 1.0, 16.0)
+            : (pass < MaxPicardPasses - 1 && prevError > 2.0) ? std::clamp(0.30 * prevError, 1.0, 16.0)
             : 1.0;
         const bool rebuildMg = (pass == 0) || (rmsDeltaLogSinceMg > 0.5)
                             || (baseCgIters > 0 && prevCgIters > std::max(10, baseCgIters * 2))
@@ -645,10 +662,11 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
                 ++nbrSolid;
             }
             const double nbrMeanStrain = nbrSolid > 0 ? (nbrStrainSum / double(nbrSolid)) : r.strain;
-            const double effStrain = std::max(r.strain, std::lerp(r.strain, nbrMeanStrain, nonlocalNbrWeight));
+            const double effStrain = std::max(r.strain, flerp(r.strain, nbrMeanStrain, nonlocalNbrWeight));
             const double extShare = extensionShareFor(r);
             const double old = hasDamage ? std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0) : 0.0;
-            const auto evo = lidDamageEvolution(ws.strengthProfiles[size_t(i)], effStrain / JulianYear, extShare,
+            const auto evo = lidDamageEvolution(ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
+                                                effStrain / JulianYear, extShare,
                                                 ws.surfaceKelvin[size_t(i)], ws.localMantleK[size_t(i)],
                                                 old, dtYears, double(planet.magmaShare[size_t(i)]));
             ws.plasticFrac[size_t(i)] = r.strain > 0.0 ? std::clamp(evo.plasticStrainPerSecond * JulianYear / r.strain, 0.0, 1.0) : 0.0;
@@ -658,6 +676,25 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
             }
         }
     });
+    ws.anyContinentalRiftCandidate = false;
+    {
+        // Transport-safe continental-crust gate (>= 10 km felsic anywhere on the planet):
+        // skips localizedOpening across pre-continental oceanic epochs while staying conservative
+        // against moveSphereCrust advecting damage or thickening margins across 14 km / 22 km.
+        const int blocks = lidBlockCount(n);
+        ws.deltaSqBlocks.assign(size_t(blocks), 0.0);
+        forLidBlocks(n, n >= 2048 ? workers : nullptr, [&](int block, int first, int last) {
+            for (int i = first; i < last; ++i) {
+                if (planet.felsic[size_t(i)] >= 10'000.0 * grid.area[size_t(i)]) {
+                    ws.deltaSqBlocks[size_t(block)] = 1.0;
+                    break;
+                }
+            }
+        });
+        for (double flag : ws.deltaSqBlocks) {
+            if (flag > 0.0) { ws.anyContinentalRiftCandidate = true; break; }
+        }
+    }
     if (hasDamage) {
         const double regWeight = dtYears > 0.0 ? std::clamp(dtYears / 12.0e6, 0.0, 0.12) * gridNonlocal : 0.0;
         forCells(n, workers, [&](int begin, int end) {
@@ -674,7 +711,7 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
                         nbrSum += double(ws.damageScratch[size_t(nb)]);
                         ++nbrCount;
                     }
-                    if (nbrCount >= 2) d = std::lerp(d, nbrSum / double(nbrCount), regWeight);
+                    if (nbrCount >= 2) d = flerp(d, nbrSum / double(nbrCount), regWeight);
                 }
                 planet.tectonics.damage[size_t(i)] = float(std::clamp(d, 0.0, 1.0));
             }
@@ -705,7 +742,8 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
 
     flow.compression.resize(size_t(edgeCount));
     flow.localizedClosing.resize(size_t(edgeCount));
-    flow.localizedOpening.resize(size_t(edgeCount));
+    if (ws.anyContinentalRiftCandidate) flow.localizedOpening.resize(size_t(edgeCount));
+    else flow.localizedOpening.clear();
     lidContactCompression(grid, ws.lengthSquared, planet.velocity, flow.compression, geometry, workers,
                           ws.plasticFrac, flow.localizedClosing, ws.lidWs.get(), reuseCachedState,
                           flow.localizedOpening);

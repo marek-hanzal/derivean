@@ -1,4 +1,4 @@
-// Cohesive 2x2 tangent-block SIMD SpMV types (double LidRow + float32 LidRowF32) and deterministic block parallelization (398 lines).
+// Cohesive 2x2 tangent-block SIMD SpMV types (double LidRow + AoSoA-4 LidRow4F32) and deterministic block parallelization (395 lines).
 #pragma once
 
 #include "core/service/Workers.hpp"
@@ -193,111 +193,88 @@ struct ColBlock2x2F32 {
     TangentVectorF32 apply(TangentVectorF32 v) const { return {c0x * v.x + c1x * v.y, c0y * v.x + c1y * v.y}; }
 };
 
-// Contiguous 112-byte float32 row for mixed-precision SPD GMG V-cycle (invDiag stored separately
-// so pre-smooth step 1 streams 16 B/cell and residual SpMV skips diagonal inverses).
-// Neighbor indices live in immutable levelNbr[l] on the hierarchy so rebuilds never copy them.
-struct alignas(16) LidRowF32 {
-    ColBlock2x2F32 diag;
-    std::array<ColBlock2x2F32, 6> off;
+// AoSoA-4 packed float32 row group (448 B, 64 B aligned) for contiguous NEON ldp / AVX2 256-bit
+// loads without 64-bit gather shuffles. Tap 0 = diag, taps 1..6 = off[0..5].
+// c0[t] = {r0.c0x, r0.c0y, r1.c0x, r1.c0y, r2.c0x, r2.c0y, r3.c0x, r3.c0y}
+// c1[t] = {r0.c1x, r0.c1y, r1.c1x, r1.c1y, r2.c1x, r2.c1y, r3.c1x, r3.c1y}
+struct alignas(64) LidRow4F32 {
+    float c0[7][8]{};
+    float c1[7][8]{};
 };
-static_assert(sizeof(LidRowF32) == 112);
+static_assert(sizeof(LidRow4F32) == 448);
 
-inline TangentVectorF32 applyLidRowF32(const LidRowF32& row, const std::array<int32_t, 6>& nbr,
-                                       const TangentVectorF32* __restrict u, int i) {
-#if defined(__aarch64__)
-    const float32x2_t ui = vld1_f32(&u[i].x);
-    float32x2_t acc = vmul_lane_f32(vld1_f32(&row.diag.c0x), ui, 0);
-    acc = vfma_lane_f32(acc, vld1_f32(&row.diag.c1x), ui, 1);
-    for (int k = 0; k < 6; ++k) {
-        const float32x2_t uj = vld1_f32(&u[nbr[size_t(k)]].x);
-        acc = vfma_lane_f32(acc, vld1_f32(&row.off[size_t(k)].c0x), uj, 0);
-        acc = vfma_lane_f32(acc, vld1_f32(&row.off[size_t(k)].c1x), uj, 1);
-    }
-    TangentVectorF32 out;
-    vst1_f32(&out.x, acc);
-    return out;
-#else
-    float rx = std::fmaf(row.diag.c1x, u[i].y, row.diag.c0x * u[i].x);
-    float ry = std::fmaf(row.diag.c1y, u[i].y, row.diag.c0y * u[i].x);
-    for (int k = 0; k < 6; ++k) {
-        const TangentVectorF32 uj = u[nbr[size_t(k)]];
-        const ColBlock2x2F32& b = row.off[size_t(k)];
-        rx = std::fmaf(b.c1x, uj.y, std::fmaf(b.c0x, uj.x, rx));
-        ry = std::fmaf(b.c1y, uj.y, std::fmaf(b.c0y, uj.x, ry));
-    }
-    return {rx, ry};
-#endif
+// Packed neighbor indices for 4 consecutive rows (96 B): idx[k][r] = neighbor k of row base+r.
+struct alignas(16) LidNbr4 {
+    int32_t idx[6][4]{};
+};
+static_assert(sizeof(LidNbr4) == 96);
+
+inline void writeLidRow4Tap(LidRow4F32& grp, int tap, int lane, const ColBlock2x2F32& blk) {
+    const int o = lane * 2;
+    grp.c0[tap][o] = blk.c0x;
+    grp.c0[tap][o + 1] = blk.c0y;
+    grp.c1[tap][o] = blk.c1x;
+    grp.c1[tap][o + 1] = blk.c1y;
 }
 
-// 4-row SIMD float32 SpMV (2x 128-bit NEON / 2x 128-bit AVX2+FMA) preserving exact per-lane FMA order.
-inline void applyLidRowF32_4(const LidRowF32* __restrict rows,
-                             const std::array<int32_t, 6>* __restrict nbrs,
-                             const TangentVectorF32* __restrict u, int i,
-                             TangentVectorF32* __restrict out) {
+inline void zeroLidRow4Tap(LidRow4F32& grp, int tap, int lane) {
+    const int o = lane * 2;
+    grp.c0[tap][o] = 0.0f;
+    grp.c0[tap][o + 1] = 0.0f;
+    grp.c1[tap][o] = 0.0f;
+    grp.c1[tap][o + 1] = 0.0f;
+}
+
+// 4-row AoSoA-4 SIMD float32 SpMV (2x 128-bit NEON ldp / 1x 256-bit AVX2+FMA) preserving
+// bit-identical per-lane FMA rounding order across ARM64 and Windows x64.
+// Caller must pad `u` to at least ((n + 3) & ~3) elements so baseIdx + 3 is always in bounds.
+inline void applyLidRow4F32(const LidRow4F32& row4, const LidNbr4& nbr4,
+                            const TangentVectorF32* __restrict u, int baseIdx,
+                            TangentVectorF32* __restrict out) {
 #if defined(__aarch64__)
-    const LidRowF32& r0 = rows[i];
-    const LidRowF32& r1 = rows[i + 1];
-    const LidRowF32& r2 = rows[i + 2];
-    const LidRowF32& r3 = rows[i + 3];
-    const auto& n0 = nbrs[i];
-    const auto& n1 = nbrs[i + 1];
-    const auto& n2 = nbrs[i + 2];
-    const auto& n3 = nbrs[i + 3];
-    const float32x4_t ui01 = vld1q_f32(&u[i].x);
-    const float32x4_t ui23 = vld1q_f32(&u[i + 2].x);
-    float32x4_t acc01 = vmulq_f32(vcombine_f32(vld1_f32(&r0.diag.c0x), vld1_f32(&r1.diag.c0x)),
-                                  vtrn1q_f32(ui01, ui01));
-    float32x4_t acc23 = vmulq_f32(vcombine_f32(vld1_f32(&r2.diag.c0x), vld1_f32(&r3.diag.c0x)),
-                                  vtrn1q_f32(ui23, ui23));
-    acc01 = vfmaq_f32(acc01, vcombine_f32(vld1_f32(&r0.diag.c1x), vld1_f32(&r1.diag.c1x)),
-                      vtrn2q_f32(ui01, ui01));
-    acc23 = vfmaq_f32(acc23, vcombine_f32(vld1_f32(&r2.diag.c1x), vld1_f32(&r3.diag.c1x)),
-                      vtrn2q_f32(ui23, ui23));
+    const float32x4_t ui01 = vld1q_f32(&u[baseIdx].x);
+    const float32x4_t ui23 = vld1q_f32(&u[baseIdx + 2].x);
+    float32x4_t acc01 = vmulq_f32(vld1q_f32(&row4.c0[0][0]), vtrn1q_f32(ui01, ui01));
+    float32x4_t acc23 = vmulq_f32(vld1q_f32(&row4.c0[0][4]), vtrn1q_f32(ui23, ui23));
+    acc01 = vfmaq_f32(acc01, vld1q_f32(&row4.c1[0][0]), vtrn2q_f32(ui01, ui01));
+    acc23 = vfmaq_f32(acc23, vld1q_f32(&row4.c1[0][4]), vtrn2q_f32(ui23, ui23));
     for (int k = 0; k < 6; ++k) {
-        const float32x4_t uj01 = vcombine_f32(vld1_f32(&u[n0[size_t(k)]].x), vld1_f32(&u[n1[size_t(k)]].x));
-        const float32x4_t uj23 = vcombine_f32(vld1_f32(&u[n2[size_t(k)]].x), vld1_f32(&u[n3[size_t(k)]].x));
-        acc01 = vfmaq_f32(acc01, vcombine_f32(vld1_f32(&r0.off[size_t(k)].c0x), vld1_f32(&r1.off[size_t(k)].c0x)),
-                          vtrn1q_f32(uj01, uj01));
-        acc23 = vfmaq_f32(acc23, vcombine_f32(vld1_f32(&r2.off[size_t(k)].c0x), vld1_f32(&r3.off[size_t(k)].c0x)),
-                          vtrn1q_f32(uj23, uj23));
-        acc01 = vfmaq_f32(acc01, vcombine_f32(vld1_f32(&r0.off[size_t(k)].c1x), vld1_f32(&r1.off[size_t(k)].c1x)),
-                          vtrn2q_f32(uj01, uj01));
-        acc23 = vfmaq_f32(acc23, vcombine_f32(vld1_f32(&r2.off[size_t(k)].c1x), vld1_f32(&r3.off[size_t(k)].c1x)),
-                          vtrn2q_f32(uj23, uj23));
+        const int32_t* nk = nbr4.idx[k];
+        const float32x4_t uj01 = vcombine_f32(vld1_f32(&u[nk[0]].x), vld1_f32(&u[nk[1]].x));
+        const float32x4_t uj23 = vcombine_f32(vld1_f32(&u[nk[2]].x), vld1_f32(&u[nk[3]].x));
+        acc01 = vfmaq_f32(acc01, vld1q_f32(&row4.c0[k + 1][0]), vtrn1q_f32(uj01, uj01));
+        acc23 = vfmaq_f32(acc23, vld1q_f32(&row4.c0[k + 1][4]), vtrn1q_f32(uj23, uj23));
+        acc01 = vfmaq_f32(acc01, vld1q_f32(&row4.c1[k + 1][0]), vtrn2q_f32(uj01, uj01));
+        acc23 = vfmaq_f32(acc23, vld1q_f32(&row4.c1[k + 1][4]), vtrn2q_f32(uj23, uj23));
     }
     vst1q_f32(&out[0].x, acc01);
     vst1q_f32(&out[2].x, acc23);
 #elif defined(__AVX2__) && (defined(__FMA__) || defined(_MSC_VER))
-    const auto loadPair = [](const float* a, const float* b) -> __m128 {
-        return _mm_castsi128_ps(_mm_unpacklo_epi64(_mm_loadu_si64(a), _mm_loadu_si64(b)));
-    };
-    const LidRowF32& r0 = rows[i];
-    const LidRowF32& r1 = rows[i + 1];
-    const LidRowF32& r2 = rows[i + 2];
-    const LidRowF32& r3 = rows[i + 3];
-    const auto& n0 = nbrs[i];
-    const auto& n1 = nbrs[i + 1];
-    const auto& n2 = nbrs[i + 2];
-    const auto& n3 = nbrs[i + 3];
-    const __m128 ui01 = _mm_loadu_ps(&u[i].x);
-    const __m128 ui23 = _mm_loadu_ps(&u[i + 2].x);
-    __m128 acc01 = _mm_mul_ps(loadPair(&r0.diag.c0x, &r1.diag.c0x), _mm_moveldup_ps(ui01));
-    __m128 acc23 = _mm_mul_ps(loadPair(&r2.diag.c0x, &r3.diag.c0x), _mm_moveldup_ps(ui23));
-    acc01 = _mm_fmadd_ps(loadPair(&r0.diag.c1x, &r1.diag.c1x), _mm_movehdup_ps(ui01), acc01);
-    acc23 = _mm_fmadd_ps(loadPair(&r2.diag.c1x, &r3.diag.c1x), _mm_movehdup_ps(ui23), acc23);
+    const __m256 ui = _mm256_loadu_ps(&u[baseIdx].x);
+    __m256 acc = _mm256_mul_ps(_mm256_load_ps(&row4.c0[0][0]), _mm256_moveldup_ps(ui));
+    acc = _mm256_fmadd_ps(_mm256_load_ps(&row4.c1[0][0]), _mm256_movehdup_ps(ui), acc);
     for (int k = 0; k < 6; ++k) {
-        const __m128 uj01 = loadPair(&u[n0[size_t(k)]].x, &u[n1[size_t(k)]].x);
-        const __m128 uj23 = loadPair(&u[n2[size_t(k)]].x, &u[n3[size_t(k)]].x);
-        acc01 = _mm_fmadd_ps(loadPair(&r0.off[size_t(k)].c0x, &r1.off[size_t(k)].c0x), _mm_moveldup_ps(uj01), acc01);
-        acc23 = _mm_fmadd_ps(loadPair(&r2.off[size_t(k)].c0x, &r3.off[size_t(k)].c0x), _mm_moveldup_ps(uj23), acc23);
-        acc01 = _mm_fmadd_ps(loadPair(&r0.off[size_t(k)].c1x, &r1.off[size_t(k)].c1x), _mm_movehdup_ps(uj01), acc01);
-        acc23 = _mm_fmadd_ps(loadPair(&r2.off[size_t(k)].c1x, &r3.off[size_t(k)].c1x), _mm_movehdup_ps(uj23), acc23);
+        const int32_t* nk = nbr4.idx[k];
+        const __m128 lo = _mm_castsi128_ps(_mm_unpacklo_epi64(_mm_loadu_si64(&u[nk[0]].x), _mm_loadu_si64(&u[nk[1]].x)));
+        const __m128 hi = _mm_castsi128_ps(_mm_unpacklo_epi64(_mm_loadu_si64(&u[nk[2]].x), _mm_loadu_si64(&u[nk[3]].x)));
+        const __m256 uj = _mm256_insertf128_ps(_mm256_castps128_ps256(lo), hi, 1);
+        acc = _mm256_fmadd_ps(_mm256_load_ps(&row4.c0[k + 1][0]), _mm256_moveldup_ps(uj), acc);
+        acc = _mm256_fmadd_ps(_mm256_load_ps(&row4.c1[k + 1][0]), _mm256_movehdup_ps(uj), acc);
     }
-    _mm_storeu_ps(&out[0].x, acc01);
-    _mm_storeu_ps(&out[2].x, acc23);
+    _mm256_storeu_ps(&out[0].x, acc);
 #else
-    for (int r = 0; r < 4; ++r)
-        out[r] = applyLidRowF32(rows[i + r], nbrs[i + r], u, i + r);
+    for (int r = 0; r < 4; ++r) {
+        const int o = r * 2;
+        const TangentVectorF32 ui = u[baseIdx + r];
+        float rx = std::fmaf(row4.c1[0][o], ui.y, row4.c0[0][o] * ui.x);
+        float ry = std::fmaf(row4.c1[0][o + 1], ui.y, row4.c0[0][o + 1] * ui.x);
+        for (int k = 0; k < 6; ++k) {
+            const TangentVectorF32 uj = u[nbr4.idx[k][r]];
+            rx = std::fmaf(row4.c1[k + 1][o], uj.y, std::fmaf(row4.c0[k + 1][o], uj.x, rx));
+            ry = std::fmaf(row4.c1[k + 1][o + 1], uj.y, std::fmaf(row4.c0[k + 1][o + 1], uj.x, ry));
+        }
+        out[r] = {rx, ry};
+    }
 #endif
 }
 
@@ -346,9 +323,11 @@ inline ColBlock2x2F32 invertBlockToColF32(Block2x2 d) {
 }
 
 inline constexpr int LidItemsPerBlock = 512;
+static_assert(LidItemsPerBlock % 4 == 0);
 
 // Use 256-item blocks on L5 (10,242 cells -> 41 blocks instead of 21) to eliminate the 2:1 tail
 // across 16 cores while keeping 512-item blocks (80 blocks = 5 x 16) on L6 (40,962 cells).
+// Both block sizes are multiples of 4 so AoSoA-4 LidRow4F32 groups never span block boundaries.
 inline int lidBlockSize(int items) { return items <= 16384 ? 256 : LidItemsPerBlock; }
 
 inline int lidBlockCount(int items) {
@@ -370,17 +349,34 @@ inline void forLidBlocks(int count, Workers* workers, const Work& work) {
     else range(0, blocks);
 }
 
-inline void buildLidRowsF32(const IcoGrid& grid, std::span<const Block2x2> diag,
-                            std::span<const Block2x2> edges, std::vector<LidRowF32>& rows,
-                            std::vector<ColBlock2x2F32>& invDiag, Workers* workers) {
-    rows.resize(size_t(grid.cells));
+// Static L2-resident block partition for persistent-team solves (`Workers::runTeam`).
+// Keeps identical block indices to `forLidBlocks` for bit-exact block reductions.
+template<class Work>
+inline void forLidBlocksTeam(int count, int tid, int teamSize, const Work& work) {
+    const int bs = lidBlockSize(count);
+    const int blocks = (count + bs - 1) / bs;
+    const int b0 = (blocks * tid) / teamSize;
+    const int b1 = (blocks * (tid + 1)) / teamSize;
+    for (int block = b0; block < b1; ++block) {
+        const int first = block * bs;
+        work(block, first, std::min(first + bs, count));
+    }
+}
+
+inline void buildLidRows4F32(const IcoGrid& grid, std::span<const Block2x2> diag,
+                             std::span<const Block2x2> edges, std::vector<LidRow4F32>& rows4,
+                             std::vector<ColBlock2x2F32>& invDiag, Workers* workers) {
+    const size_t groups = size_t((grid.cells + 3) / 4);
+    rows4.resize(groups);
+    if (groups > 0 && (grid.cells & 3) != 0) rows4.back() = {};
     invDiag.resize(size_t(grid.cells));
     Workers* rowWorkers = grid.cells >= 2048 ? workers : nullptr;
     forLidBlocks(grid.cells, rowWorkers, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
-            LidRowF32& row = rows[size_t(i)];
+            LidRow4F32& grp = rows4[size_t(i >> 2)];
+            const int lane = i & 3;
             const Block2x2& d = diag[size_t(i)];
-            row.diag = ColBlock2x2F32::fromNormal(d);
+            writeLidRow4Tap(grp, 0, lane, ColBlock2x2F32::fromNormal(d));
             invDiag[size_t(i)] = invertBlockToColF32(d);
             const uint8_t deg = grid.degree[size_t(i)];
             const auto& nbrs = grid.neighbors[size_t(i)];
@@ -388,9 +384,10 @@ inline void buildLidRowsF32(const IcoGrid& grid, std::span<const Block2x2> diag,
             for (int k = 0; k < deg; ++k) {
                 const int j = nbrs[k];
                 const Block2x2& e = edges[size_t(cEdges[k])];
-                row.off[size_t(k)] = (i < j) ? ColBlock2x2F32::fromNormal(e) : ColBlock2x2F32::fromTransposed(e);
+                writeLidRow4Tap(grp, k + 1, lane,
+                                (i < j) ? ColBlock2x2F32::fromNormal(e) : ColBlock2x2F32::fromTransposed(e));
             }
-            for (int k = deg; k < 6; ++k) row.off[size_t(k)] = {};
+            for (int k = deg; k < 6; ++k) zeroLidRow4Tap(grp, k + 1, lane);
         }
     });
 }

@@ -63,6 +63,7 @@ struct LidMultigridHierarchy {
     std::vector<IcoGrid> coarseGrids; // levels 0 .. L-1
     std::vector<MgTransition> transitions; // transition l maps coarse level l <-> fine level l+1
     std::vector<std::vector<std::array<int32_t, 6>>> levelNbr; // immutable padded neighbor table per level 0 .. L
+    std::vector<std::vector<LidNbr4>> levelNbr4; // AoSoA-4 packed neighbor table per level 0 .. L
 
     const IcoGrid& gridAt(int level) const {
         return level == int(coarseGrids.size()) ? *fineGrid : coarseGrids[size_t(level)];
@@ -72,11 +73,11 @@ struct LidMultigridHierarchy {
 
 struct MgLevelData {
     // Double-precision coarse Galerkin operators (levels 0..L-1) preserve basal drag M
-    // even at K/M > 1e7 (cold planets, Tp <= 1050 K); V-cycle smoothers stream 112 B LidRowF32 + 16 B invDiag.
+    // even at K/M > 1e7 (cold planets, Tp <= 1050 K); V-cycle smoothers stream AoSoA-4 LidRow4F32 + invDiag.
     std::vector<Block2x2> diag, edges;
-    std::vector<LidRowF32> rows;
+    std::vector<LidRow4F32> rows4;
     std::vector<ColBlock2x2F32> invDiag;
-    std::vector<TangentVectorF32> u, b, tmp, res;
+    std::vector<TangentVectorF32> u, b, tmp, res; // padded to ((cells + 3) & ~3) for branchless 4-wide SIMD
 };
 
 struct LidMultigridWorkspace {
@@ -91,19 +92,40 @@ struct LidMultigridWorkspace {
 LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::span<const TangentFrame> frames);
 
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
+                       std::span<const LidRow> fineRows,
+                       std::span<const Block2x2> fineEdges,
+                       LidMultigridWorkspace& ws, Workers* workers);
+void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const Block2x2> fineDiag,
                        std::span<const Block2x2> fineEdges,
                        LidMultigridWorkspace& ws, Workers* workers);
 
-// First-step Chebyshev smoother weight exported so solvePcg can fuse L6 float32 RHS conversion
-// and step-1 pre-smoothing into the residual update sweep without an extra barrier.
+// Smoother weights exported so solvePcg can fuse fine-level float32 RHS conversion and
+// step-1 pre-smoothing into the residual update sweep without an extra barrier.
+// On L6 (>= 20,000 cells), a single symmetric damped-Jacobi pre/post step (nu = 1, omega = 0.58 < 2/3)
+// cuts fine-level SpMV count in half while remaining strictly SPD (lambda_max(D^-1 A) <= 3.0).
 inline constexpr float LidChebOmega1 = float(1.0 / (1.70 + 1.35 * 0.70710678118654752440));
+inline constexpr float LidSingleStepOmega = 0.58f;
+inline constexpr int LidSingleSmoothMinCells = 20000;
 
-// Applies mixed-precision float32 symmetric SPD V-cycle preconditioner out = M_V^-1 rhs
-// and returns exact double fused dot(rhs, out). When finePreStep1Ready is true, levels[L].b
-// and levels[L].tmp already hold float(rhs) and invDiag * float(rhs) * LidChebOmega1.
+inline bool lidUseSingleFineSmooth(int cells) { return cells >= LidSingleSmoothMinCells; }
+
+// Persistent-team V-cycle preconditioner called from inside `Workers::runTeam`.
+// Writes exact double dot(rhs, out) into `outDot` before the final team barrier so every
+// thread reads the identical result on return.
+void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
+                                 std::span<const LidRow4F32> fineRows4,
+                                 std::span<const ColBlock2x2F32> fineInvDiag,
+                                 LidMultigridWorkspace& ws,
+                                 std::span<const TangentVector> rhs,
+                                 std::span<TangentVector> out,
+                                 int tid, int teamSize, Workers::TeamBarrier& barrier,
+                                 double& outDot,
+                                 bool finePreStep1Ready = false);
+
+// Standalone wrapper for callers outside an active team.
 double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
-                               std::span<const LidRowF32> fineRows,
+                               std::span<const LidRow4F32> fineRows4,
                                std::span<const ColBlock2x2F32> fineInvDiag,
                                LidMultigridWorkspace& ws,
                                std::span<const TangentVector> rhs,
