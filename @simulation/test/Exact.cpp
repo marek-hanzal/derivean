@@ -1,11 +1,13 @@
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
+#include "core/fn/RootFind.hpp"
 
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 namespace {
 
@@ -114,5 +116,43 @@ void testExact() {
     if (got != Expected) {
         std::fprintf(stderr, "testExact: digest %016llx, expected %016llx\n", (unsigned long long)got, (unsigned long long)Expected);
         std::exit(1);
+    }
+
+    // Safeguarded illinoisRoot convergence and NaN resilience (RootFind.hpp).
+    {
+        int evals = 0;
+        const auto linear = [&](double x) { ++evals; return 1000.0 - x; };
+        const double rLin = illinoisRoot(300.0, 12000.0, 700.0, -11000.0, linear, 32, 1.0e-9);
+        expect(std::abs(rLin - 1000.0) <= 1.0e-9 && evals <= 6, "illinoisRoot linear convergence");
+
+        evals = 0;
+        const double target = exact::exp(20.0 - 5000.0 / 373.15);
+        const auto expRes = [&](double k) { ++evals; return target - exact::exp(20.0 - 5000.0 / k); };
+        const double rExp = illinoisRoot(372.5, 373.5, expRes(372.5), expRes(373.5), expRes, 32, 1.0e-9);
+        expect(std::abs(rExp - 373.15) <= 1.0e-9 && evals <= 10, "illinoisRoot smooth exponential convergence");
+
+        // Piecewise kinked curve (solid + latent ramp, similar to coreEnthalpyJm2 around 2200 K).
+        evals = 0;
+        const auto enthalpy = [](double k) {
+            const double latent = (k > 2000.0) ? 1.5e6 * std::min(1.0, (k - 2000.0) / 3000.0) : 0.0;
+            return 800.0 * k + latent;
+        };
+        const double eTarget = enthalpy(2200.0);
+        const auto coreRes = [&](double k) { ++evals; return eTarget - enthalpy(k); };
+        const double rCore = illinoisRoot(300.0, 12000.0, eTarget - enthalpy(300.0), eTarget - enthalpy(12000.0),
+                                          coreRes, 48, 1.0e-9);
+        expect(std::abs(rCore - 2200.0) <= 1.0e-9 && evals <= 32, "illinoisRoot kinked curve convergence");
+
+        // NaN residual at secant trial must not collapse the bracket to lo.
+        bool injected = false;
+        const auto nanOnce = [&](double x) {
+            if (!injected && std::abs(x - 1000.0) < 1.0) {
+                injected = true;
+                return std::numeric_limits<double>::quiet_NaN();
+            }
+            return 1000.0 - x;
+        };
+        const double rNan = illinoisRoot(300.0, 12000.0, 700.0, -11000.0, nanOnce, 32, 1.0e-9);
+        expect(std::isfinite(rNan) && std::abs(rNan - 1000.0) <= 1.0e-9, "illinoisRoot NaN fallback");
     }
 }

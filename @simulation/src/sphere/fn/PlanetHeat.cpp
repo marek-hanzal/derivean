@@ -241,7 +241,7 @@ double solveCoreKelvin(double targetEnergyJm2) {
     const double eMax = coreEnthalpyJm2(MaxCoreK);
     if (targetEnergyJm2 >= eMax) return MaxCoreK;
     return illinoisRoot(MinCoreK, MaxCoreK, targetEnergyJm2 - eMin, targetEnergyJm2 - eMax,
-                        [&](double k) { return targetEnergyJm2 - coreEnthalpyJm2(k); }, 32, 1.0e-9);
+                        [&](double k) { return targetEnergyJm2 - coreEnthalpyJm2(k); }, 48, 1.0e-9);
 }
 
 // Surface geodynamo dipole intensity (µT) from convective buoyancy power

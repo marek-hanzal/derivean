@@ -1,4 +1,4 @@
-// Cohesive Gauss-Legendre quadrature, N-S parity P_lm, paired real radix-2 FFT, curl and Helmholtz owner (517 lines).
+// Cohesive Gauss-Legendre quadrature, N-S parity P_lm, paired real radix-2 FFT, curl and Helmholtz owner (524 lines).
 #include "sphere/fn/SpectralBasis.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -248,11 +248,15 @@ void toSpectral(const SpectralBasis& b, const std::vector<double>& grid,
                 const double* __restrict p0 = b.P.data() + size_t(idx0) * size_t(halfLat);
                 const double* __restrict p1 = b.P.data() + size_t(idx1) * size_t(halfLat);
                 double r0 = 0.0, i0 = 0.0, r1 = 0.0, i1 = 0.0;
+                // Explicit std::fma keeps identical single-rounding FMA across ARM64 and x86-64
+                // (prevents ARM64 auto-vectorization from splitting reduction products into fmul+fadd).
                 for (int j = 0; j < halfLat; ++j) {
                     const double fr = fRe[j], fi = fIm[j];
                     const double q0 = p0[j], q1 = p1[j];
-                    r0 += q0 * fr; i0 += q0 * fi;
-                    r1 += q1 * fr; i1 += q1 * fi;
+                    r0 = std::fma(q0, fr, r0);
+                    i0 = std::fma(q0, fi, i0);
+                    r1 = std::fma(q1, fr, r1);
+                    i1 = std::fma(q1, fi, i1);
                 }
                 re[size_t(idx0)] = r0;
                 im[size_t(idx0)] = (m == 0) ? 0.0 : i0;
@@ -264,8 +268,9 @@ void toSpectral(const SpectralBasis& b, const std::vector<double>& grid,
                 const double* __restrict p = b.P.data() + size_t(idx) * size_t(halfLat);
                 double accRe = 0.0, accIm = 0.0;
                 for (int j = 0; j < halfLat; ++j) {
-                    accRe += p[j] * fRe[j];
-                    accIm += p[j] * fIm[j];
+                    const double q = p[j];
+                    accRe = std::fma(q, fRe[j], accRe);
+                    accIm = std::fma(q, fIm[j], accIm);
                 }
                 re[size_t(idx)] = accRe;
                 im[size_t(idx)] = (m == 0) ? 0.0 : accIm;
@@ -304,8 +309,8 @@ void toGrid(const SpectralBasis& b, const std::vector<double>& re, const std::ve
                 const double* __restrict p1 = b.P.data() + size_t(idx1) * size_t(halfLat);
                 for (int j = 0; j < halfLat; ++j) {
                     const double q0 = p0[j], q1 = p1[j];
-                    fRe[j] = (fRe[j] + cRe0 * q0) + cRe1 * q1;
-                    fIm[j] = (fIm[j] + cIm0 * q0) + cIm1 * q1;
+                    fRe[j] = std::fma(cRe1, q1, std::fma(cRe0, q0, fRe[j]));
+                    fIm[j] = std::fma(cIm1, q1, std::fma(cIm0, q0, fIm[j]));
                 }
             }
             for (; l <= T; l += 2) {
@@ -313,8 +318,9 @@ void toGrid(const SpectralBasis& b, const std::vector<double>& re, const std::ve
                 const double cRe = re[size_t(idx)], cIm = im[size_t(idx)];
                 const double* __restrict p = b.P.data() + size_t(idx) * size_t(halfLat);
                 for (int j = 0; j < halfLat; ++j) {
-                    fRe[j] += cRe * p[j];
-                    fIm[j] += cIm * p[j];
+                    const double q = p[j];
+                    fRe[j] = std::fma(cRe, q, fRe[j]);
+                    fIm[j] = std::fma(cIm, q, fIm[j]);
                 }
             }
         };
@@ -378,10 +384,10 @@ void windFromStream(const SpectralBasis& b, const std::vector<double>& psiRe, co
             double* __restrict fvIm = oddP ? vAIm : vSIm;
             for (int j = 0; j < halfLat; ++j) {
                 const double pv = P[j], dpv = dP[j];
-                fuRe[j] -= pRe * dpv;
-                fuIm[j] -= pIm * dpv;
-                fvRe[j] -= dmPIm * pv;
-                fvIm[j] += dmPRe * pv;
+                fuRe[j] = std::fma(-pRe, dpv, fuRe[j]);
+                fuIm[j] = std::fma(-pIm, dpv, fuIm[j]);
+                fvRe[j] = std::fma(-dmPIm, pv, fvRe[j]);
+                fvIm[j] = std::fma(dmPRe, pv, fvIm[j]);
             }
         }
     }
@@ -488,10 +494,11 @@ void curlToSpectral(const SpectralBasis& b, std::span<const double> east, std::s
             const double* __restrict vr = oddP ? vAReP : vSReP;
             const double* __restrict vi = oddP ? vAImP : vSImP;
             double sRe = 0.0, sIm = 0.0;
+            // Explicit std::fma keeps identical single-rounding contraction across ARM64 and x86-64.
             for (int j = 0; j < halfLat; ++j) {
                 const double pv = dm * P[j], dpv = dP[j];
-                sRe += dpv * ur[j] - pv * vi[j];
-                sIm += dpv * ui[j] + pv * vr[j];
+                sRe = std::fma(-pv, vi[j], std::fma(dpv, ur[j], sRe));
+                sIm = std::fma(pv, vr[j], std::fma(dpv, ui[j], sIm));
             }
             zetaRe[size_t(idx)] = sRe;
             zetaIm[size_t(idx)] = (m == 0) ? 0.0 : sIm;
