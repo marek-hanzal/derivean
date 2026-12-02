@@ -1,4 +1,4 @@
-// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (590 lines).
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (600 lines).
 // Persists all authoritative physical fields explicitly field-by-field and reconstructs
 // immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
 #include "sphere/fn/SphereCheckpoint.hpp"
@@ -183,12 +183,15 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
     w.vecPod(p.mantle.divergence);
     w.pod(p.mantle.rmsSpeed);
     w.pod(p.mantle.peakSpeed);
+    w.pod(p.mantle.lastStokesScale);
     w.pod(p.mantle.omega);
     w.pod(p.mantle.dayHours);
     w.pod(p.mantle.radiogenicHeat);
 
     // Tectonics
     w.flag(p.tectonics.nucleated);
+    w.pod(p.tectonics.lastForceError);
+    w.flag(p.tectonics.lastSolveConverged);
     w.vecPod(p.tectonics.damage);
     w.vecPod(p.tectonics.slabBasalt);
     w.vecPod(p.tectonics.slabPullMass);
@@ -265,6 +268,7 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
     w.vecPod(p.magmaticCrust);
     w.vecPod(p.alteredCrust);
     w.vecPod(p.solidLid);
+    w.vecPod(p.cratonKeel);
     w.vecPod(p.crustAge);
     w.vecPod(p.meltTime);
     w.vecPod(p.magmaShare);
@@ -375,23 +379,25 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     p.mantle = makeSphereMantle(p.seed);
     {
         const IcoGrid& grid = *p.grid;
-        const SpectralBasis& mb = p.mantle.basis;
+        const SpectralBasis& mb = p.mantle.spectralBasis();
         auto samples = std::make_shared<std::vector<MantleInterpolation>>();
         samples->reserve(size_t(grid.cells));
         for (Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
         p.mantleCellSamples = std::move(samples);
 
-        p.mantleSurfaceSamples.reserve(size_t(mb.nLat) * size_t(mb.nLon));
+        auto surfSamples = std::make_shared<std::vector<TriangleSample>>();
+        surfSamples->reserve(size_t(mb.nLat) * size_t(mb.nLon));
         int32_t hint = -1;
         for (int j = 0; j < mb.nLat; ++j) {
             const double cosLat = mb.cosLat[size_t(j)];
             for (int i = 0; i < mb.nLon; ++i) {
                 const Vec3 u{cosLat * mb.cosLon[size_t(i)], cosLat * mb.sinLon[size_t(i)], mb.mu[size_t(j)]};
                 const TriangleSample sample = locateTriangle(grid, u, hint);
-                p.mantleSurfaceSamples.push_back(sample);
+                surfSamples->push_back(sample);
                 hint = sample.v[0];
             }
         }
+        p.mantleSurfaceSamples = std::move(surfSamples);
     }
 
     r.vecPod(p.mantle.temp);
@@ -400,11 +406,14 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     r.vecPod(p.mantle.divergence);
     r.pod(p.mantle.rmsSpeed);
     r.pod(p.mantle.peakSpeed);
+    r.pod(p.mantle.lastStokesScale);
     r.pod(p.mantle.omega);
     r.pod(p.mantle.dayHours);
     r.pod(p.mantle.radiogenicHeat);
 
     r.flag(p.tectonics.nucleated);
+    r.pod(p.tectonics.lastForceError);
+    r.flag(p.tectonics.lastSolveConverged);
     r.vecPod(p.tectonics.damage);
     r.vecPod(p.tectonics.slabBasalt);
     r.vecPod(p.tectonics.slabPullMass);
@@ -548,6 +557,7 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     r.vecPod(p.magmaticCrust);
     r.vecPod(p.alteredCrust);
     r.vecPod(p.solidLid);
+    r.vecPod(p.cratonKeel);
     r.vecPod(p.crustAge);
     r.vecPod(p.meltTime);
     r.vecPod(p.magmaShare);

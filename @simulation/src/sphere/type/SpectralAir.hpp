@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "sphere/type/SpectralBasis.hpp"
 #include "sphere/type/StormCell.hpp"
 #include "sphere/type/VolcanicAir.hpp"
 
@@ -8,29 +9,6 @@
 #include <vector>
 
 namespace derivean::sim {
-
-// Triangular spectral truncation T on a Gauss-Legendre grid (nLat × nLon, nLon power of 2).
-// Mode index for 0 <= m <= l <= T: modeIndex(l, m) = m * (T + 1) - m * (m - 1) / 2 + (l - m).
-struct SpectralBasis {
-    int truncation{};      // T (e.g. 42)
-    int nLat{};            // Gauss-Legendre latitudes (even, >= (3*T + 1) / 2)
-    int nLon{};            // longitudes (power of 2, >= 2 * nLat)
-    int modes{};           // (T + 1) * (T + 2) / 2
-
-    std::vector<double> mu;        // sin(lat), descending from north (+1) to south (-1)
-    std::vector<double> lat;       // rad, asin(mu)
-    std::vector<double> cosLat;    // sqrt(1 - mu²)
-    std::vector<double> cosLon;    // cos(2π i / nLon) precomputed per longitude column
-    std::vector<double> sinLon;    // sin(2π i / nLon) precomputed per longitude column
-    std::vector<double> weight;    // Gauss-Legendre weights, Σ weight = 2.0
-    // Orthonormal P_lm(mu_j) with ∫_{-1}^1 P_lm² dμ = 2, indexed [mode * nLat + j].
-    std::vector<double> P;
-    // (1 - mu²) dP_lm/dmu = cosLat * dP_lm/dlat, indexed [mode * nLat + j].
-    std::vector<double> dP;
-    std::vector<double> lapInv;    // -R² / (l(l+1)) for l >= 1, 0 for l == 0 (exact Poisson!)
-    std::vector<double> lapSq;     // (l(l+1) / R²)² for exact analytic hyperdamping!
-    std::vector<int> modeL, modeM;
-};
 
 // Point sample of the global atmosphere at any 3D point (unitDir, altitude) in ECEF ℝ³.
 struct AirSample {
@@ -103,9 +81,5 @@ struct SpectralAir {
     std::vector<StormCell> storms;
     uint64_t stormRng{};
 };
-
-inline int spectralMode(int truncation, int l, int m) {
-    return m * (truncation + 1) - (m * (m - 1)) / 2 + (l - m);
-}
 
 } // namespace derivean::sim

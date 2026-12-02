@@ -1,3 +1,4 @@
+// Cohesive marine drawdown fast-path, global-ocean fast-path, standing-water settling and wet-tide geometry (315 lines).
 #include "sphere/fn/SphereMarine.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -84,11 +85,13 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
 
     for (size_t i = 0; i < n; ++i) {
         const double m = planet.marineCellM3[i];
+        if (!std::isfinite(m) || m < 0.0) return false;
         if (planet.oceanWet[i]) {
             const double next = oceanVol + (m - oceanVolRem);
             oceanVolRem = (next - oceanVol) - (m - oceanVolRem);
             oceanVol = next;
             const double bed = double(planet.elevation[i]);
+            if (!std::isfinite(bed)) return false;
             const double a = grid.area[i];
             oceanArea += a;
             bedWeighted += a * bed;
@@ -107,12 +110,18 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
             }
         }
     }
-    if (!(oceanArea > 0.0) || lowestCell >= n) return false;
+    if (!(oceanArea > 0.0) || lowestCell >= n || oceanVol < poolVol) return false;
 
     const double newSeaLevel = (oceanVol + bedWeighted) / oceanArea;
     // If every currently wet ocean cell remains strictly submerged and sea level did
     // not rise over any shoreline sill, basin topology is mathematically invariant.
-    if (!(newSeaLevel > maxOceanBed) || newSeaLevel > planet.seaLevel) return false;
+    if (!std::isfinite(newSeaLevel) || !(newSeaLevel > maxOceanBed) || newSeaLevel > planet.seaLevel
+        || !((newSeaLevel - maxOceanBed) * oceanArea > 1.0e-9 * oceanVol)) return false;
+
+    const double running = planet.riverWater ? planet.riverWater->volumeM3 : 0.0;
+    const double preStored = oceanVol + poolVol + planet.freshwaterVolume + running;
+    const double preAllowance = 1.0e-12 * std::max({planet.ledger.waterInventory, preStored, planet.surfaceWater});
+    if (std::abs(preStored - planet.surfaceWater) > preAllowance) return false;
 
     double remaining = oceanVol;
     double storedMarine = poolVol, storedRem = 0.0;
@@ -130,11 +139,7 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
         storedRem = (next - storedMarine) - (v - storedRem);
         storedMarine = next;
     }
-    const double running = planet.riverWater ? planet.riverWater->volumeM3 : 0.0;
     const double stored = storedMarine + planet.freshwaterVolume + running;
-    const double allowance = 1.0e-12 * std::max({planet.ledger.waterInventory, stored, planet.surfaceWater});
-    if (std::abs(stored - planet.surfaceWater) > allowance) return false;
-
     planet.seaLevel = newSeaLevel;
     planet.surfaceWater = stored;
     if (publishGeometry) publishSphereMarineGeometry(planet, false);
@@ -153,7 +158,7 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool p
             for (size_t c = 0; c < n; ++c)
                 planet.freshwaterCellM3[c] = std::max(0.0, planet.freshwaterLevel[c] - planet.elevation[c]) * grid.area[c];
     }
-    planet.freshwaterLevel.resize(n, DryWaterLevel);
+    planet.freshwaterLevel.assign(n, DryWaterLevel);
     planet.freshwaterVolume = 0.0;
     if (planet.surfaceWater <= 0.0 || n == 0) {
         planet.marineSourceCell = -1;
@@ -162,6 +167,73 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool p
         std::fill(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(), DryWaterLevel);
         if (publishGeometry || calculateTides) publishSphereMarineGeometry(planet, calculateTides);
         return;
+    }
+
+    // O(N) fast-path for a fully submerged global ocean (zero freshwater, sea level strictly
+    // above highest topography): mathematically identical to single-basin Fill-Spill-Merge.
+    if (planet.marineCellM3.size() == n && planet.freshwaterCellM3.size() == n && planet.elevation.size() == n) {
+        double marineSum = 0.0, marineRem = 0.0;
+        double totalArea = 0.0, areaRem = 0.0;
+        double bedWeighted = 0.0, bedRem = 0.0;
+        double maxBed = -std::numeric_limits<double>::infinity();
+        double minBed = std::numeric_limits<double>::infinity();
+        size_t lowestCell = 0;
+        bool validFast = true;
+        for (size_t c = 0; c < n; ++c) {
+            const double f = planet.freshwaterCellM3[c];
+            const double m = planet.marineCellM3[c];
+            const double bed = double(planet.elevation[c]);
+            if (!std::isfinite(f) || f != 0.0 || !std::isfinite(m) || m < 0.0 || !std::isfinite(bed)) {
+                validFast = false;
+                break;
+            }
+            const double mn = marineSum + (m - marineRem);
+            marineRem = (mn - marineSum) - (m - marineRem);
+            marineSum = mn;
+            const double a = grid.area[c];
+            const double an = totalArea + (a - areaRem);
+            areaRem = (an - totalArea) - (a - areaRem);
+            totalArea = an;
+            const double ab = a * bed;
+            const double bn = bedWeighted + (ab - bedRem);
+            bedRem = (bn - bedWeighted) - (ab - bedRem);
+            bedWeighted = bn;
+            if (bed > maxBed) maxBed = bed;
+            if (bed < minBed) { minBed = bed; lowestCell = c; }
+        }
+        if (validFast && marineSum > 0.0 && totalArea > 0.0) {
+            const double newSeaLevel = (marineSum + bedWeighted) / totalArea;
+            const double running = planet.riverWater ? planet.riverWater->volumeM3 : 0.0;
+            const double preStored = marineSum + running;
+            const double allowance = 1.0e-12 * std::max({planet.ledger.waterInventory, preStored, planet.surfaceWater});
+            if (std::isfinite(newSeaLevel) && newSeaLevel > maxBed
+                && (newSeaLevel - maxBed) * totalArea > 1.0e-9 * marineSum
+                && std::abs(preStored - planet.surfaceWater) <= allowance) {
+                double remaining = marineSum;
+                double storedMarine = 0.0, storedRem = 0.0;
+                for (size_t c = 0; c < n; ++c) {
+                    const double placed = std::min(remaining, (newSeaLevel - double(planet.elevation[c])) * grid.area[c]);
+                    planet.marineCellM3[c] = placed;
+                    planet.oceanWet[c] = placed > 0.0 ? 1 : 0;
+                    remaining -= placed;
+                }
+                if (remaining > 0.0) {
+                    planet.marineCellM3[lowestCell] += remaining;
+                    planet.oceanWet[lowestCell] = 1;
+                }
+                for (size_t c = 0; c < n; ++c) {
+                    const double v = planet.marineCellM3[c];
+                    const double next = storedMarine + (v - storedRem);
+                    storedRem = (next - storedMarine) - (v - storedRem);
+                    storedMarine = next;
+                }
+                planet.seaLevel = newSeaLevel;
+                planet.marineSourceCell = int32_t(lowestCell);
+                planet.surfaceWater = storedMarine + running;
+                if (publishGeometry || calculateTides) publishSphereMarineGeometry(planet, calculateTides);
+                return;
+            }
+        }
     }
 
     auto& ws = marineWorkspace();

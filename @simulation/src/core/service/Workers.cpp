@@ -1,4 +1,4 @@
-// Lock-free spin-then-park worker pool and priority-ordered task queue (355 lines).
+// Lock-free spin-then-park worker pool and priority-ordered task queue (372 lines).
 #include "core/service/Workers.hpp"
 
 #include <algorithm>
@@ -21,6 +21,8 @@
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
+#elif defined(_M_ARM64)
+#include <intrin.h>
 #endif
 
 namespace derivean::sim {
@@ -29,8 +31,10 @@ namespace {
 thread_local int claimCeiling = INT_MIN;
 
 inline void cpuPause() {
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__aarch64__)
     asm volatile("isb" ::: "memory");
+#elif defined(_M_ARM64)
+    __isb(_ARM64_BARRIER_SY);
 #elif defined(__x86_64__) || defined(_M_X64)
     _mm_pause();
 #endif
@@ -193,34 +197,31 @@ void Workers::runSlotParts(ParallelSlot& slot, int slotIndex, bool applyClaim) {
     const void* body = slot.body;
     const auto invoke = slot.invoke;
     const uint32_t clearMask = ~(1u << slotIndex);
+    auto finishPart = [&]() {
+        if (slot.remainingParts.fetch_sub(1, std::memory_order_seq_cst) == 1
+            && slot.callerWaiting.load(std::memory_order_seq_cst))
+            slot.remainingParts.notify_one();
+    };
     if (applyClaim) {
         const Claim claim(slot.priority);
         while (true) {
             const int part = slot.nextPart.fetch_add(1, std::memory_order_relaxed);
-            if (part >= parts) {
-                activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
-                return;
-            }
+            if (part >= parts) return;
             if (part + 1 == parts) activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
             const int begin = int(int64_t(count) * part / parts);
             const int end = int(int64_t(count) * (part + 1) / parts);
             [&]() noexcept { invoke(body, begin, end); }();
-            if (slot.remainingParts.fetch_sub(1, std::memory_order_acq_rel) == 1)
-                slot.remainingParts.notify_one();
+            finishPart();
         }
     } else {
         while (true) {
             const int part = slot.nextPart.fetch_add(1, std::memory_order_relaxed);
-            if (part >= parts) {
-                activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
-                return;
-            }
+            if (part >= parts) return;
             if (part + 1 == parts) activeSlotsMask_.fetch_and(clearMask, std::memory_order_release);
             const int begin = int(int64_t(count) * part / parts);
             const int end = int(int64_t(count) * (part + 1) / parts);
             [&]() noexcept { invoke(body, begin, end); }();
-            if (slot.remainingParts.fetch_sub(1, std::memory_order_acq_rel) == 1)
-                slot.remainingParts.notify_one();
+            finishPart();
         }
     }
 }
@@ -253,17 +254,18 @@ void Workers::loop(unsigned workerIndex) {
             std::unique_lock lock(mutex_);
             if (runOne(lock)) continue;
         }
-        // Brief spin window (~2-4 us) absorbs consecutive parallelFor barriers
-        // without burning CPU under oversubscribed host loads.
+        // Active spin window (~250-350 us for interactive/default, shorter for background) bridges
+        // consecutive CG/multigrid barriers without kernel __ulock_wait / wake latency; idle pools park to 0% CPU.
+        const int spinLimit = qos_ == WorkerQos::Background ? 1024 : 16384;
         bool found = false;
-        for (int spin = 0; spin < 128; ++spin) {
-            cpuPause();
+        for (int spin = 0; spin < spinLimit; ++spin) {
             if (activeSlotsMask_.load(std::memory_order_relaxed) != 0 ||
                 hasQueued_.load(std::memory_order_relaxed) ||
                 stopping_.load(std::memory_order_relaxed)) {
                 found = true;
                 break;
             }
+            cpuPause();
         }
         if (found) continue;
         const uint32_t epoch = parkEpoch_.load(std::memory_order_acquire);
@@ -333,22 +335,37 @@ void Workers::parallelForRaw(int count, const void* body, void (*invoke)(const v
     slot.invoke = invoke;
     slot.nextPart.store(0, std::memory_order_relaxed);
     slot.remainingParts.store(parts, std::memory_order_relaxed);
+    slot.callerWaiting.store(false, std::memory_order_relaxed);
     slot.state.store(1u, std::memory_order_release);
     activeSlotsMask_.fetch_or(1u << slotIndex, std::memory_order_seq_cst);
     wakeWorkers(parts - 1);
 
     runSlotParts(slot, slotIndex, false);
 
-    for (int spin = 0; spin < 256 && slot.remainingParts.load(std::memory_order_acquire) > 0; ++spin)
+    // Spin briefly over sub-ms CG/multigrid barriers (zero futex on the hot path), then park
+    // cleanly via atomic::wait on long jobs (Jolt/meshing) so the caller never burns 100% CPU.
+    int waitSpins = 0;
+    while (slot.remainingParts.load(std::memory_order_acquire) > 0 && waitSpins < 16384) {
+        ++waitSpins;
         cpuPause();
-    int rem;
-    while ((rem = slot.remainingParts.load(std::memory_order_acquire)) > 0)
-        slot.remainingParts.wait(rem, std::memory_order_acquire);
+    }
+    if (slot.remainingParts.load(std::memory_order_acquire) > 0) {
+        slot.callerWaiting.store(true, std::memory_order_seq_cst);
+        for (int rem = slot.remainingParts.load(std::memory_order_seq_cst);
+             rem > 0;
+             rem = slot.remainingParts.load(std::memory_order_acquire)) {
+            slot.remainingParts.wait(rem, std::memory_order_acquire);
+        }
+        slot.callerWaiting.store(false, std::memory_order_relaxed);
+    }
 
     activeSlotsMask_.fetch_and(~(1u << slotIndex), std::memory_order_release);
     slot.state.store(2u, std::memory_order_seq_cst);
-    while (slot.activeWorkers.load(std::memory_order_seq_cst) > 0)
-        cpuPause();
+    int drainSpins = 0;
+    while (slot.activeWorkers.load(std::memory_order_seq_cst) > 0) {
+        if (drainSpins < 4096) { ++drainSpins; cpuPause(); }
+        else std::this_thread::yield();
+    }
     slot.state.store(0u, std::memory_order_release);
 }
 

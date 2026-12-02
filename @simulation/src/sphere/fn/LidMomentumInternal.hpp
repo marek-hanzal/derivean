@@ -1,0 +1,146 @@
+#pragma once
+
+#include "sphere/fn/LidBlock.hpp"
+#include "sphere/fn/LidMomentum.hpp"
+#include "sphere/fn/LidMultigrid.hpp"
+#include "sphere/type/IcoGrid.hpp"
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace derivean::sim {
+
+struct PlanarStrain {
+    double xx{}, yy{}, xy{};
+};
+
+using BasisStrain = std::array<PlanarStrain, 2>;
+
+// Split hot P1 strain basis (144 B) from cold divergence vector (48 B) for tighter cache footprint.
+struct TriBasis {
+    std::array<BasisStrain, 3> basis{};
+};
+
+struct TriDiv {
+    std::array<TangentVector, 3> div{};
+};
+
+struct TriGrad {
+    TangentVector gradB, gradC;
+};
+
+struct CellSide {
+    int32_t face{};
+    uint8_t localVert{};
+};
+
+// Sequential edge stiffness blocks pre-transposed to edge orientation (eliminates random
+// gathers into triangle AoS during every Picard assembly pass).
+struct EdgeShearBlocks {
+    int32_t triA{}, triB{};
+    Block2x2 shearA{}, shearB{};
+};
+
+struct EdgeBulkBlocks {
+    Block2x2 bulkA{}, bulkB{};
+};
+
+// Precomputed deduplicated 2nd-ring intact-plate triangles flanking each side of a dual edge.
+// Up to 10 unique triangles flank a degree-6 node (4 + 3 + 3); 12 gives safe headroom.
+struct EdgeSecondRing {
+    std::array<std::array<int32_t, 12>, 2> tris{};
+    std::array<uint8_t, 2> count{};
+};
+
+struct TriangleStress {
+    double weight{};    // triTwiceArea * harmonicTriLength * compliance
+    double scaledLen{}; // harmonicTriLength * compliance (for division-free Reuss strain recovery)
+};
+
+struct LidMomentumForcing {
+    const IcoGrid* grid{};
+    std::vector<double> triBulkWeight;
+    std::vector<Vec3> triPressureForce;
+    std::vector<double> triCompliance;
+    std::vector<uint8_t> triActive;
+    std::vector<double> dragArea;
+    std::vector<double> invArea;
+    std::vector<TangentVector> rhs;
+    std::vector<uint8_t> cellCoupled;
+    std::vector<Block2x2> diagBase; // step-invariant dragArea * I + bulk diagonal contribution
+    std::vector<Block2x2> edgeBulk; // step-invariant bulk off-diagonal contribution per edge
+    double toleranceSquared{};
+};
+
+// SoA geometry layout keeps sequential shear/bulk blocks, contact plane frames, and P1 basis
+// cleanly separated for high DRAM bandwidth utilization on native L6 (40,962 cells / 81,920 tris).
+struct LidMomentumGeometry {
+    const IcoGrid* grid{};
+    std::vector<TangentFrame> frame;
+    std::vector<TangentFrame> triPlane;
+    std::vector<double> triTwiceArea;
+    std::vector<TriBasis> triBasis;
+    std::vector<TriDiv> triDiv;
+    std::vector<TriGrad> triGrad;
+    std::vector<std::array<CellSide, 6>> cellFaces;
+    std::vector<std::array<SymBlock2x2, 6>> cellDiagShear;
+    std::vector<std::array<SymBlock2x2, 6>> cellDiagBulk;
+    std::vector<EdgeShearBlocks> edgeShear;
+    std::vector<EdgeBulkBlocks> edgeBulk;
+    std::vector<std::array<uint8_t, 2>> contactFlanks;
+    std::vector<EdgeSecondRing> contactSecondRing;
+    LidMultigridHierarchy multigrid;
+};
+
+struct LidMomentumWorkspace {
+    std::vector<TriangleStress> triangles;
+    std::vector<Block2x2> edgeBlocks;
+    std::vector<Block2x2> diag, inv;
+    std::vector<LidRow> rows;
+    std::vector<LidRowF32> rowsF32;
+    std::vector<TangentVector> tangentVelocity, bestTangentVelocity;
+    std::vector<double> peakSquared;
+    std::vector<TangentVector> applied, residual, direction, preconditioned;
+    std::vector<double> partialScalar;
+    std::vector<LidStrain> squared;
+    std::vector<PlanarStrain> triStrain;
+    std::vector<PlanarStrain> triDeltaStress;
+    std::vector<uint8_t> triChanged;
+    std::vector<PlanarStrain> traction;
+    std::vector<double> triPlastic;
+    LidMomentumForcing forcing;
+    LidMultigridWorkspace mg;
+    const IcoGrid* mgGrid{};
+    bool mgReady{false};
+};
+
+inline double harmonicTriLength(double a, double b, double c) {
+    // Reuss serial (harmonic) triangle compliance allows a single 1-cell fault to
+    // realize its full viscosity drop instead of hitting the Voigt 3:1 arithmetic floor,
+    // while reducing identically to lambda_0 on uniform plates (Reuss 1929).
+    if (!(a > 0.0 && b > 0.0 && c > 0.0)) return 0.0;
+    return 3.0 / (1.0 / a + 1.0 / b + 1.0 / c);
+}
+
+inline PlanarStrain computeFaceStrain(const IcoTriangle& face, const TriBasis& basis,
+                                      std::span<const TangentVector> velocity) {
+    PlanarStrain result;
+    for (int j = 0; j < 3; ++j) {
+        const auto [x, y] = velocity[size_t(face.v[j])];
+        const auto [a, b] = basis.basis[j];
+        result.xx += a.xx * x + b.xx * y;
+        result.yy += a.yy * x + b.yy * y;
+        result.xy += a.xy * x + b.xy * y;
+    }
+    return result;
+}
+
+void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+                              std::span<const TriangleStress> triangles,
+                              std::span<const TangentVector> velocity, std::span<LidStrain> strain,
+                              std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
+                              Workers* workers, std::span<const double> lengthSquared);
+
+} // namespace derivean::sim

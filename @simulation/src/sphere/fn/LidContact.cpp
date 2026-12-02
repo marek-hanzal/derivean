@@ -1,0 +1,223 @@
+// Reuss strain recovery and SoA dual-edge contact compression & plastic-localization diagnostics.
+#include "sphere/fn/LidMomentumInternal.hpp"
+
+#include "astronomy/constant/Sky.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "sphere/constant/Crust.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <stdexcept>
+
+namespace derivean::sim {
+
+void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+                              std::span<const TriangleStress> triangles,
+                              std::span<const TangentVector> velocity, std::span<LidStrain> strain,
+                              std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
+                              Workers* workers, std::span<const double> lengthSquared) {
+    const size_t triCount = triangles.size();
+    triStrain.resize(triCount);
+    squared.resize(triCount);
+    Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
+    forLidBlocks(int(triCount), workPool, [&](int, int first, int last) {
+        for (int i = first; i < last; ++i) {
+            if (triangles[size_t(i)].weight == 0.0) {
+                triStrain[size_t(i)] = {};
+                squared[size_t(i)] = {};
+                continue;
+            }
+            const auto local = computeFaceStrain(grid.triangles[size_t(i)], geometry.triBasis[size_t(i)], velocity);
+            triStrain[size_t(i)] = local;
+            const double shear = 0.5 * (local.xx - local.yy);
+            const double div = local.xx + local.yy;
+            const double vertical = -div;
+            squared[size_t(i)] = {
+                0.5 * (local.xx * local.xx + local.yy * local.yy + vertical * vertical) + local.xy * local.xy,
+                shear * shear + local.xy * local.xy,
+                div
+            };
+        }
+    });
+    const bool useReuss = lengthSquared.size() == size_t(grid.cells);
+    forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
+        for (int i = first; i < last; ++i) {
+            double area = 0.0, totalStrain = 0.0, totalShear = 0.0, totalDiv = 0.0;
+            const double nodeLenSq = useReuss ? lengthSquared[size_t(i)] : 0.0;
+            const double invNodeLenSq = nodeLenSq > 0.0 ? (1.0 / nodeLenSq) : 0.0;
+            const auto& faces = geometry.cellFaces[size_t(i)];
+            const uint8_t deg = grid.degree[size_t(i)];
+            for (int side = 0; side < deg; ++side) {
+                const int face = faces[side].face;
+                const TriangleStress ts = triangles[size_t(face)];
+                if (ts.weight <= 0.0) continue;
+                const double weight = 0.5 * geometry.triTwiceArea[size_t(face)];
+                area += weight;
+                // Reuss stress-consistent nodal strain partitioning (Reuss 1929):
+                // sigma_T = 2 c_T H_T eps_T => eps_k = (c_T H_T / lambda_k^2) eps_T.
+                const double share = invNodeLenSq > 0.0 ? (ts.scaledLen * invNodeLenSq) : 1.0;
+                const double shareSq = share * share;
+                const LidStrain& sq = squared[size_t(face)];
+                totalStrain += weight * shareSq * sq.strain;
+                totalShear += weight * shareSq * sq.shear;
+                totalDiv += weight * share * sq.divergence;
+            }
+            strain[size_t(i)] = area > 0.0
+                ? LidStrain{std::sqrt(totalStrain / area), std::sqrt(totalShear / area), totalDiv / area}
+                : LidStrain{};
+        }
+    });
+}
+
+void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSquared,
+                           std::span<const Vec3> velocity, std::span<double> compression,
+                           const LidMomentumGeometry& geometry, Workers* workers,
+                           std::span<const double> nodalPlasticFraction,
+                           std::span<double> localizedClosing,
+                           LidMomentumWorkspace* externalWs,
+                           bool reuseCachedState) {
+    if (compression.size() != grid.edges.size() || velocity.size() != size_t(grid.cells)
+        || lengthSquared.size() != size_t(grid.cells) || geometry.grid != &grid)
+        throw std::invalid_argument("lid contact fields do not match the grid");
+    const bool wantLocalized = !localizedClosing.empty();
+    if (wantLocalized && (localizedClosing.size() != grid.edges.size()
+                          || nodalPlasticFraction.size() != size_t(grid.cells)))
+        throw std::invalid_argument("lid localization fields do not match the grid");
+    for (double length : lengthSquared)
+        if (!(length >= 0.0) || !std::isfinite(length)) throw std::invalid_argument("invalid squared lid screening length");
+
+    std::optional<LidMomentumWorkspace> localWs;
+    if (!externalWs) localWs.emplace();
+    LidMomentumWorkspace& ws = externalWs ? *externalWs : *localWs;
+    Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
+    const bool canReuse = externalWs && reuseCachedState
+        && ws.tangentVelocity.size() == size_t(grid.cells)
+        && ws.triStrain.size() == grid.triangles.size();
+    if (!canReuse) {
+        ws.tangentVelocity.resize(size_t(grid.cells));
+        forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
+            for (int i = first; i < last; ++i)
+                ws.tangentVelocity[size_t(i)] = geometry.frame[size_t(i)].coordinates(velocity[size_t(i)]);
+        });
+        ws.triStrain.assign(grid.triangles.size(), PlanarStrain{});
+    }
+    auto& traction = ws.traction;
+    traction.assign(grid.triangles.size(), PlanarStrain{});
+    if (wantLocalized) ws.triPlastic.assign(grid.triangles.size(), -1.0);
+
+    // Use the uncomplied harmonicTriLength (without MegathrustCompliance = 0.025): triCompliance
+    // decouples continuous P1 nodes so plates can slip across an active megathrust, whereas
+    // contact compression measures the intact plate-convergence load driving trench closure and
+    // opposing shallow buoyant slab retraction (applying triCompliance here drops normal load 40x
+    // and prematurely ejects newly subducting basalt before eclogite transformation).
+    forLidBlocks(int(traction.size()), workPool, [&](int, int first, int last) {
+        for (int i = first; i < last; ++i) {
+            const auto [a, b, c] = grid.triangles[size_t(i)].v;
+            if (lengthSquared[size_t(a)] == 0.0 || lengthSquared[size_t(b)] == 0.0 || lengthSquared[size_t(c)] == 0.0)
+                continue;
+            const double length = harmonicTriLength(lengthSquared[size_t(a)], lengthSquared[size_t(b)], lengthSquared[size_t(c)]);
+            const double coefficient = 2.0 * BasalDrag * length / JulianYear;
+            const PlanarStrain strain = canReuse
+                ? ws.triStrain[size_t(i)]
+                : computeFaceStrain(grid.triangles[size_t(i)], geometry.triBasis[size_t(i)], ws.tangentVelocity);
+            if (!canReuse && wantLocalized) ws.triStrain[size_t(i)] = strain;
+            traction[size_t(i)] = {coefficient * (2.0 * strain.xx + strain.yy),
+                                   coefficient * (strain.xx + 2.0 * strain.yy),
+                                   coefficient * strain.xy};
+            if (wantLocalized) {
+                ws.triPlastic[size_t(i)] = std::clamp(
+                    (nodalPlasticFraction[size_t(a)] + nodalPlasticFraction[size_t(b)] + nodalPlasticFraction[size_t(c)]) / 3.0,
+                    0.0, 1.0);
+            }
+        }
+    });
+
+    const auto* __restrict planes = geometry.triPlane.data();
+    const auto* __restrict tractions = traction.data();
+    forLidBlocks(int(grid.edges.size()), workPool, [&](int, int first, int last) {
+        for (int i = first; i < last; ++i) {
+            const auto& edge = grid.edges[size_t(i)];
+            const auto normalStressOn = [&](int face) {
+                const auto [x, y] = planes[size_t(face)].coordinates(edge.normal);
+                const auto [xx, yy, xy] = tractions[size_t(face)];
+                return (xx * x * x + 2.0 * xy * x * y + yy * y * y) / (x * x + y * y);
+            };
+            const double bridgeLoad = 0.5 * (normalStressOn(edge.triA) + normalStressOn(edge.triB));
+            double comp = std::max(0.0, -bridgeLoad);
+            // Force continuity across a shear-weakened fault: sample intact 1st- and precomputed
+            // deduplicated 2nd-ring plate triangles behind the converging edge (SoA triPlane only).
+            if (bridgeLoad < 0.0) {
+                const std::array endpoints{edge.left, edge.right};
+                const auto& secondRing = geometry.contactSecondRing[size_t(i)];
+                double flankSide[2] = {0.0, 0.0};
+                for (int side = 0; side < 2; ++side) {
+                    const int cell = endpoints[side];
+                    const uint8_t mask = geometry.contactFlanks[size_t(i)][size_t(side)];
+                    for (int bit = 0; bit < grid.degree[size_t(cell)]; ++bit) {
+                        if (!(mask & (1u << bit))) continue;
+                        const int face = geometry.cellFaces[size_t(cell)][bit].face;
+                        flankSide[side] = std::max(flankSide[side], std::max(0.0, -normalStressOn(face)));
+                    }
+                    const uint8_t n2 = secondRing.count[size_t(side)];
+                    const auto& ring2 = secondRing.tris[size_t(side)];
+                    for (uint8_t s = 0; s < n2; ++s)
+                        flankSide[side] = std::max(flankSide[side], std::max(0.0, -normalStressOn(ring2[s])));
+                }
+                comp = std::max(comp, 0.5 * (flankSide[0] + flankSide[1]));
+            }
+            compression[size_t(i)] = comp;
+            if (!wantLocalized) continue;
+            localizedClosing[size_t(i)] = 0.0;
+            auto faceShortening = [&](int face) {
+                const auto [x, y] = planes[size_t(face)].coordinates(edge.normal);
+                const auto [xx, yy, xy] = ws.triStrain[size_t(face)];
+                const double norm = (xx * x * x + 2.0 * xy * x * y + yy * y * y) / (x * x + y * y);
+                const double total = std::max(0.0, -norm);
+                return std::array{total, ws.triPlastic[size_t(face)] * total};
+            };
+            double bridgeArea = 0.0, bridgeTotal = 0.0, bridgePlastic = 0.0;
+            for (int face : {edge.triA, edge.triB}) {
+                const double area = 0.5 * geometry.triTwiceArea[size_t(face)];
+                bridgeArea += area;
+                if (ws.triPlastic[size_t(face)] < 0.0) continue;
+                const auto [total, plastic] = faceShortening(face);
+                bridgeTotal += area * total;
+                bridgePlastic += area * plastic;
+            }
+            if (!(bridgePlastic > 0.0)) continue;
+            double flankTotal = 0.0, flankPlastic = 0.0;
+            bool bothFlanksSupported = true;
+            const std::array endpoints{edge.left, edge.right};
+            for (int side = 0; side < 2; ++side) {
+                const int cell = endpoints[side];
+                const uint8_t mask = geometry.contactFlanks[size_t(i)][size_t(side)];
+                double sideTotal = 0.0, sidePlastic = 0.0;
+                bool supported = false;
+                for (int bit = 0; bit < grid.degree[size_t(cell)]; ++bit) {
+                    if (!(mask & (1u << bit))) continue;
+                    const int face = geometry.cellFaces[size_t(cell)][bit].face;
+                    if (ws.triPlastic[size_t(face)] < 0.0) continue;
+                    supported = true;
+                    const auto [total, plastic] = faceShortening(face);
+                    sideTotal = std::max(sideTotal, total);
+                    sidePlastic = std::max(sidePlastic, plastic);
+                }
+                flankTotal += sideTotal;
+                flankPlastic += sidePlastic;
+                bothFlanksSupported &= supported;
+            }
+            if (!bothFlanksSupported) continue;
+            const double excessTotal = bridgeTotal / bridgeArea - 0.55 * flankTotal;
+            const double excessPlastic = bridgePlastic / bridgeArea - 0.55 * flankPlastic;
+            if (excessTotal > 1e-12 && excessPlastic > 1e-12) {
+                const double chordM = PlanetRadius * length(grid.centre[size_t(edge.right)] - grid.centre[size_t(edge.left)]);
+                const double rate = chordM * std::min(excessTotal, excessPlastic);
+                if (std::isfinite(rate)) localizedClosing[size_t(i)] = rate;
+            }
+        }
+    });
+}
+
+} // namespace derivean::sim

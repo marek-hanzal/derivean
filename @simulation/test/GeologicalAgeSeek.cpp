@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1945 lines). The
+// Cohesive geological replay and material-budget suite (1950 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -324,7 +324,7 @@ void checkLidForceBalance() {
         }
         const LidMultigridHierarchy mg = buildLidMultigridHierarchy(mgGrid, frames);
         const Vec3 omega{0.071, -0.042, 0.035};
-        // 1. Rigid-rotation prolongation exactness across all levels L0 -> L3.
+        // 1. Rigid-rotation prolongation exactness across all levels L0 -> L3 (exact double MG operator).
         for (int l = 0; l < mg.topLevel(); ++l) {
             const IcoGrid& cGrid = mg.gridAt(l);
             const IcoGrid& fGrid = mg.gridAt(l + 1);
@@ -344,7 +344,6 @@ void checkLidForceBalance() {
         }
         // 2. Zero-fill-in Galerkin identity: v_c^T A_c v_c == (P v_c)^T A_f (P v_c).
         std::vector<Block2x2> fDiag(size_t(mgGrid.cells));
-        std::vector<Block2x2> fInv(size_t(mgGrid.cells));
         std::vector<Block2x2> fEdges(mgGrid.edges.size());
         for (int i = 0; i < mgGrid.cells; ++i) {
             const double d = 10.0 + double(i % 7) * 1.3;
@@ -357,9 +356,8 @@ void checkLidForceBalance() {
             fDiag[size_t(ed.left)].add({w + 0.1, 0.0, 0.0, w + 0.1});
             fDiag[size_t(ed.right)].add({w + 0.1, 0.0, 0.0, w + 0.1});
         }
-        for (int i = 0; i < mgGrid.cells; ++i) fInv[size_t(i)] = invertBlock(fDiag[size_t(i)]);
         LidMultigridWorkspace mgWs;
-        setupLidMultigrid(mg, fDiag, fInv, fEdges, mgWs, nullptr);
+        setupLidMultigrid(mg, fDiag, fEdges, mgWs, nullptr);
         const auto quadForm = [](const IcoGrid& g, std::span<const Block2x2> diag,
                                  std::span<const Block2x2> edges, std::span<const TangentVector> v) {
             double q = 0.0;
@@ -416,7 +414,7 @@ void checkLidForceBalance() {
 
 void checkCommittedMantleSpeed(const SpherePlanet& planet) {
     const auto& mantle = planet.mantle;
-    const auto& basis = mantle.basis;
+    const auto& basis = mantle.spectralBasis();
     double weightedSquared = 0.0;
     double peakSquared = 0.0;
     for (int j = 0; j < basis.nLat; ++j) {
@@ -430,10 +428,9 @@ void checkCommittedMantleSpeed(const SpherePlanet& planet) {
         }
     }
     const double measuredRms = std::sqrt(weightedSquared / (2.0 * basis.nLon));
-    const double physicalScale = mantleConvectionSpeed(planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
-    require(measuredRms > 0.0 && sameBudget(measuredRms, physicalScale) &&
-            sameBudget(measuredRms, mantle.rmsSpeed) && sameBudget(std::sqrt(peakSquared), mantle.peakSpeed),
-            "mantle velocities and diagnostics use the committed thermal state's area-weighted flow scale");
+    require(measuredRms > 0.0 && sameBudget(measuredRms, mantle.rmsSpeed) &&
+            sameBudget(std::sqrt(peakSquared), mantle.peakSpeed),
+            "mantle velocities and diagnostics use the committed thermal state's area-weighted Stokes flow scale");
 }
 
 void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
@@ -454,7 +451,7 @@ void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
     const size_t cell = size_t(firstSolid - fast.solidLid.begin());
     const Vec3 up = fast.grid->centre[cell];
     const Vec3 tangent = normalized(cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}));
-    const double span = std::min(std::numbers::pi * PlanetRadius / (fast.mantle.basis.truncation + 1),
+    const double span = std::min(std::numbers::pi * PlanetRadius / (fast.mantle.spectralBasis().truncation + 1),
                                  2.0 * SlabArcOffsetM);
     const double speed = std::max({2.0 * fast.peakLidSpeedMPerYear, 2.0 * fast.mantle.peakSpeed, span / 2.0e6});
     fast.velocity[cell] = tangent * speed;
@@ -946,7 +943,7 @@ void checkSlabWaterExhaustion() {
 void checkMantleFeedback() {
     auto planet = evolveSpherePlanet(42, 0.0, 2);
     const auto& crust = *planet.grid;
-    const auto& mantle = planet.mantle.basis;
+    const auto& mantle = planet.mantle.spectralBasis();
     const Vec3 gradient = normalized(Vec3{1.0, 1.0, 1.0});
     constexpr double boundary = 30'000.0;
     constexpr double nominalLid = 60'000.0;
@@ -960,16 +957,22 @@ void checkMantleFeedback() {
     projectTectonicFeedbackToMantle(planet, boundary, conductance, cooling);
     require(conductance.size() == size_t(mantle.nLat * mantle.nLon) && cooling.size() == conductance.size(),
             "every mantle node receives lid conductance and slab cooling");
+    double integratedSlabFlux = 0.0;
+    double maxSlabFlux = 0.0;
     for (int j = 0; j < mantle.nLat; ++j) {
         for (int i = 0; i < mantle.nLon; ++i) {
             const size_t node = size_t(j * mantle.nLon + i);
             const Vec3 sample{mantle.cosLat[j] * mantle.cosLon[i], mantle.cosLat[j] * mantle.sinLon[i], mantle.mu[j]};
             require(std::abs(conductance[node] / nominal - (1.0 + 0.25 * dot(gradient, sample))) < 0.006,
                     "the conductance from the actual lid maps to the same geographic mantle point");
-            require(std::abs(cooling[node] - 0.5) < 1e-12,
-                    "uniform slab thickness produces uniform cooling even on a coarse crust mesh");
+            require(cooling[node] >= 0.0,
+                    "attached slabs project non-negative down-dip cooling flux onto the mantle grid");
+            maxSlabFlux = std::max(maxSlabFlux, cooling[node]);
+            integratedSlabFlux += mantle.weight[j] * (2.0 * std::numbers::pi / mantle.nLon) * cooling[node];
         }
     }
+    require(maxSlabFlux > 0.0 && integratedSlabFlux > 0.0,
+            "attached slabs project positive down-dip cooling flux across the mantle grid");
 
     auto uniform = planet.mantle;
     auto withoutLid = planet.mantle;
@@ -1194,10 +1197,10 @@ void checkLidDamageCarrier() {
             std::abs(planet.tectonics.damage[receiver] - 0.5 * swept / (grid.area[receiver] + swept)) < 1.0e-7,
             "a swept solid lid carries its damage even when no basalt can move");
     const double before = planet.solidLid[source];
-    const double fusion = SilicateDensity * SilicateFusionJkg;
+    const double fusion = MantleDensity * SilicateFusionJkg;
     stepSphereLid(planet, source, PrimordialSolidusK, -fusion * before, years * JulianYear);
-    require(planet.solidLid[source] == 2.0 * before && planet.tectonics.damage[source] == 0.25f,
-            "unstrained newly frozen material dilutes the existing mechanical memory");
+    require(planet.solidLid[source] == 2.0 * before && planet.tectonics.damage[source] == 0.5f,
+            "basal conductive thickening preserves shallow brittle fault damage");
     stepSphereLid(planet, source, PrimordialSolidusK, 2.0 * fusion * before, years * JulianYear);
     require(planet.solidLid[source] == 0.0f && planet.tectonics.damage[source] == 0.0f,
             "loss of the solid material removes its mechanical memory");
@@ -1221,6 +1224,9 @@ void checkSteadyMeltDegassing() {
     std::fill(planet.mantle.temp.begin(), planet.mantle.temp.end(), 280.0);
     std::fill(planet.mantle.divergence.begin(), planet.mantle.divergence.end(), 1.0e-8);
     planet.divergence[vent] = 1.0e-8f;
+    // Commit 08534c09 replaced fixed 35% ridge extrusion with dikeExtrusiveShare,
+    // which freezes dikes through an undamaged 20 km lid; mark the spreading vent damaged.
+    planet.tectonics.damage[vent] = 1.0f;
 
     stepSphereHeatPipes(planet, years);
     const double exposed = planet.surfaceWater + vaporWaterVolume(planet);
@@ -1447,6 +1453,7 @@ void checkUnstableLid() {
     planet.viscosity[0] = 9.0f;
     planet.solidLid[0] = float(thick);
     planet.felsic[0] = crust * planet.grid->area[0];
+    planet.cratonKeel[0] = 1.0f;
     planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
     const double cratonFirst = unstableLidAfter(thick, crust, contrast * 0.35, lidRootViscosity(1.0), duration);
@@ -1690,15 +1697,12 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
 }
 
 void checkMultiResolutionLidMechanics() {
-    // 1. Nested L5 mechanics geometry is constructed for L6+ and absent for L <= 5.
+    // 1. Both L5 and L6 solve plate mechanics natively via GMG-PCG (no L5 coarse bypass).
     const IcoGrid grid5 = makeIcoGrid(5);
     const IcoGrid grid6 = makeIcoGrid(6);
     const auto geo5 = prepareLidMomentumGeometry(grid5, nullptr);
     const auto geo6 = prepareLidMomentumGeometry(grid6, nullptr);
-    require(lidMomentumCoarseGeometry(*geo5) == nullptr, "L5 mechanics stays on its native grid");
-    require(lidMomentumCoarseGeometry(*geo6) != nullptr &&
-            lidMomentumGrid(*lidMomentumCoarseGeometry(*geo6)).level == 5,
-            "L6 builds nested L5 coarse mechanics geometry");
+    require(geo5 != nullptr && geo6 != nullptr, "L5 and L6 mechanics prepare native GMG-PCG hierarchies");
 
     // 2. Rigid-rotation invariance across L6 -> L5 restriction, solve, and L5 -> L6 prolongation:
     // uniform solid lid forced by omega x x must reproduce omega x x with zero strain.
@@ -1712,13 +1716,14 @@ void checkMultiResolutionLidMechanics() {
     std::fill(rigid.primordialMafic.begin(), rigid.primordialMafic.end(), 0.0);
     std::fill(rigid.felsic.begin(), rigid.felsic.end(), 0.0);
     const Vec3 omega{0.015, -0.025, 0.010};
-    const int nLat = rigid.mantle.basis.nLat, nLon = rigid.mantle.basis.nLon;
+    const SpectralBasis& rb = rigid.mantle.spectralBasis();
+    const int nLat = rb.nLat, nLon = rb.nLon;
     for (int j = 0; j < nLat; ++j) {
-        const double cosLat = rigid.mantle.basis.cosLat[j];
-        const double sinLat = rigid.mantle.basis.mu[j];
+        const double cosLat = rb.cosLat[size_t(j)];
+        const double sinLat = rb.mu[size_t(j)];
         for (int i = 0; i < nLon; ++i) {
-            const double cosLon = rigid.mantle.basis.cosLon[i];
-            const double sinLon = rigid.mantle.basis.sinLon[i];
+            const double cosLon = rb.cosLon[size_t(i)];
+            const double sinLon = rb.sinLon[size_t(i)];
             const Vec3 u{cosLat * cosLon, cosLat * sinLon, sinLat};
             const Vec3 east{-sinLon, cosLon, 0.0};
             const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};

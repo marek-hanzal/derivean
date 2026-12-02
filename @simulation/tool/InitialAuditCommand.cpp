@@ -80,7 +80,7 @@ SpherePlanet makeCustomStart(uint64_t seed, int level, double tpK, double waterM
         p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.mantleMol;
     }
     initializePlanetHeat(p);
-    setMantleConvectionSpeed(p.mantle, mantleConvectionSpeed(p.state.mantlePotentialKelvin, p.surfaceKelvin));
+    refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.surfaceKelvin);
     stepSphereTectonics(p, 0.0, {}, workers);
     updateSphereElevation(p, workers);
     solveSphereSeaLevel(p, false);

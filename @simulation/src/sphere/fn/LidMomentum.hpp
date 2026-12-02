@@ -11,17 +11,34 @@ class Workers;
 struct IcoGrid;
 struct LidMomentumGeometry;
 struct LidMomentumForcing;
-struct MgTransition;
+struct LidMomentumWorkspace;
+
+struct LidMomentumWorkspaceDeleter {
+    void operator()(LidMomentumWorkspace* ws) const noexcept;
+};
+using LidMomentumWorkspacePtr = std::unique_ptr<LidMomentumWorkspace, LidMomentumWorkspaceDeleter>;
 
 struct LidStrain {
     double strain{};
     double shear{};
+    double divergence{}; // yr⁻¹, positive in extension / negative in compression (Anderson 1951)
 };
 
 struct LidColumnStress {
     double potential{};         // GPE per area divided by basal drag, converted to m²/yr
     double bulkLengthSquared{}; // m², the linear pressure response over this step
 };
+
+struct LidSolveOptions {
+    double tolScale{1.0};            // Eisenstat-Walker linear tolerance multiplier (>= 1.0)
+    bool rebuildPreconditioner{true}; // false reuses lagged SPD Galerkin V-cycle preconditioner
+    bool reuseTangentVelocity{false}; // true skips Vec3 -> TangentVector projection
+    bool writeBackVelocity{true};     // false keeps solved velocity in workspace tangent coordinates
+    int* cgItersOut{nullptr};         // optional output of PCG iterations performed
+};
+
+// Allocates a reusable solve workspace whose lifetime is tied to the caller (no persistent thread_local RAM).
+LidMomentumWorkspacePtr makeLidMomentumWorkspace();
 
 // The geometry is reusable for solves on this same immutable grid.
 std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, Workers* workers);
@@ -53,7 +70,9 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
                            std::span<const Vec3> velocity, std::span<double> compression,
                            const LidMomentumGeometry& geometry, Workers* workers,
                            std::span<const double> nodalPlasticFraction = {},
-                           std::span<double> localizedClosing = {});
+                           std::span<double> localizedClosing = {},
+                           LidMomentumWorkspace* ws = nullptr,
+                           bool reuseCachedState = false);
 
 // Precompute step-invariant forcing (pressure gradients, bulk weights, RHS,
 // basal drag, and force tolerance) once per rheological step so Picard passes
@@ -64,25 +83,23 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
                                                     std::span<const Vec3> slabPull,
                                                     const LidMomentumGeometry& geometry,
                                                     std::span<const double> basalDragScale, Workers* workers,
-                                                    std::span<const double> passiveDragScale = {});
+                                                    LidMomentumWorkspace& ws,
+                                                    std::span<const double> passiveDragScale = {},
+                                                    std::span<const double> triCompliance = {});
 
 void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
                               std::span<Vec3> velocity, Workers* workers, std::span<LidStrain> strain,
-                              const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing);
+                              const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
+                              LidMomentumWorkspace& ws, const LidSolveOptions& options = {});
 
 double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
                                      std::span<const Vec3> velocity, Workers* workers,
-                                     const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing);
+                                     const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
+                                     LidMomentumWorkspace& ws, bool reuseCachedState = false);
 
-// Recover area-weighted RMS strain and shear rates (yr⁻¹) from a velocity field on solid triangles.
-void recoverLidStrain(const IcoGrid& grid, std::span<const double> lidThickness,
-                      std::span<const Vec3> velocity, std::span<LidStrain> strain,
-                      const LidMomentumGeometry& geometry, Workers* workers);
-
-// Nested L-1 (~223 km) mechanics geometry and transfer operators when grid.level >= 6,
-// solving plate velocities at flexural scale with rigid-rotation-exact prolongation to L6+.
-const LidMomentumGeometry* lidMomentumCoarseGeometry(const LidMomentumGeometry& geometry);
-const IcoGrid& lidMomentumGrid(const LidMomentumGeometry& geometry);
-const MgTransition& lidMomentumCoarseTransition(const LidMomentumGeometry& geometry);
+void saveLidBestTangentVelocity(LidMomentumWorkspace& ws);
+void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws);
+void projectLidVelocity(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+                        const LidMomentumWorkspace& ws, std::span<Vec3> velocity, Workers* workers);
 
 } // namespace derivean::sim

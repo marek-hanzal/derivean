@@ -1,5 +1,5 @@
 // Shallow slab parcel advection, conductive heating, eclogite phase buoyancy,
-// and buoyant up-dip exhumation share one ordered path representation (272 lines).
+// and buoyant up-dip exhumation share one ordered path representation (271 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -80,14 +80,23 @@ SlabPathIntake takePortion(SlabPathIntake& intake, double share) {
 
 void exchangeHeat(SlabPathIntake& intake, double years, double ambientKelvin) {
     if (years <= 0.0 || intake.thermalThicknessM <= 0.0) return;
-    // Thermal conduction into a descending slab of thickness H (insulated on its
-    // cold upper surface during shallow underthrusting; Turcotte & Schubert 2014).
+    // Conductive warming of the full lithospheric mantle root (H ~ 60-90 km; Turcotte &
+    // Schubert 2014) preserves negative thermal buoyancy through deep transit, while the
+    // thin upper oceanic basalt layer (~7 km) warms on the shorter slab–mantle-wedge
+    // interface skin depth (~18-22 km; Syracuse et al. 2010; van Keken et al. 2011) so
+    // mature slabs reach ~650-950 K and transform to eclogite (60-90%) by 100 km depth.
     constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
-    const double depth = intake.thermalThicknessM;
-    const double retained = exact::exp(-cooling * years / (depth * depth));
-    intake.thermalExcessKg *= retained;
-    intake.basaltKelvin = std::lerp(ambientKelvin, intake.basaltKelvin, retained);
+    const double rootDepth = intake.thermalThicknessM;
+    const double rootRetained = exact::exp(-cooling * years / (rootDepth * rootDepth));
+    intake.thermalExcessKg *= rootRetained;
+
+    const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
+        ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) / (BasaltDensity * Gravity)
+        : 7'000.0;
+    const double interfaceDepth = std::min(rootDepth, std::max(2.0 * crustSpanM, 20'000.0));
+    const double crustRetained = exact::exp(-cooling * years / (interfaceDepth * interfaceDepth));
+    intake.basaltKelvin = std::lerp(ambientKelvin, intake.basaltKelvin, crustRetained);
 }
 
 double rampMean(double left, double right, double onset, double width) {
@@ -194,10 +203,6 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         result.deliveredExcessKg += attachedExcess(moved, ArcPathM, ArcPathM);
     };
 
-    double cachedDepth = -1.0, cachedRetained = 1.0;
-    constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
-    constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
-    const double coolingYears = cooling * dtYears;
     for (auto& parcel : path.pending) {
         const double near = parcel.nearM;
         const double far = parcel.farM;
@@ -213,13 +218,7 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         }
         parcel.farM = std::min(reached, ArcPathM);
         if (parcel.nearM < ArcPathM && dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0) {
-            const double depth = parcel.intake.thermalThicknessM;
-            if (depth != cachedDepth) {
-                cachedDepth = depth;
-                cachedRetained = exact::exp(-coolingYears / (depth * depth));
-            }
-            parcel.intake.thermalExcessKg *= cachedRetained;
-            parcel.intake.basaltKelvin = std::lerp(ambientKelvin, parcel.intake.basaltKelvin, cachedRetained);
+            exchangeHeat(parcel.intake, dtYears, ambientKelvin);
         }
     }
     while (!path.pending.empty() && path.pending.front().nearM >= ArcPathM) path.pending.pop_front();

@@ -2,6 +2,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
+#include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace derivean::sim {
 namespace {
@@ -27,10 +29,10 @@ struct ArcMelt {
 };
 
 MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double surfaceKelvin,
-                                double lidM, double plumeExcessK = 0.0) {
+                                double lidM, double plumeExcessK, const MantleWaterSliceLookup& water) {
     if (sweptArea <= 0.0) return {};
     const bool active = plumeExcessK > 0.0;
-    const auto column = decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0);
+    const auto column = decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0, water);
     if (column.meltColumnM <= 0.0) return {};
     const double sensible = SilicateHeatCapacity * std::max(0.0, column.meltPotentialK - surfaceKelvin);
     const double magmaHeat = BasaltDensity * column.meltColumnM * (SilicateFusionJkg + sensible);
@@ -60,7 +62,10 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
     static const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * WedgeCoreDepthM / SilicateHeatCapacity);
     const double wedgeAdiabatK = potentialKelvin * adiabaticFactor;
     const double conductK = std::lerp(surfaceKelvin, wedgeAdiabatK, std::min(1.0, WedgeCoreDepthM / lidM));
-    const double kelvin = std::max(conductK, 0.99 * wedgeAdiabatK);
+    // Sub-arc corner flow warms the mantle wedge beneath normal (<120 km) overriding plates
+    // (Grove et al. 2012), while a thick cold cratonic keel (>140 km) suppresses shallow wedge heating.
+    const double cornerFlowShare = std::clamp((140'000.0 - lidM) / 80'000.0, 0.0, 1.0);
+    const double kelvin = std::lerp(conductK, std::max(conductK, 0.99 * wedgeAdiabatK), cornerFlowShare);
     constexpr double TargetWedgeWaterFraction = 0.0018; // 0.18 wt% bulk H2O in reactive wedge column (Grove et al. 2012)
     const double waterMassKg = arc.water * LiquidEquivalentDensity;
     const double fluidFluxedVolume = waterMassKg / (BasaltDensity * TargetWedgeWaterFraction);
@@ -73,7 +78,8 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
 
 } // namespace
 
-MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears) {
+MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
+                            const MantleWaterSliceLookup* externalWaterLookup) {
     const double lid = planet.solidLid[cell];
     if (!(lid > 0.0) || !(dtYears > 0.0)) return {};
     const auto& mantle = planet.mantle;
@@ -86,10 +92,10 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double opening = std::max(0.0, lidRate);
     const double passive = opening;
     // Active plume ascent beneath a non-opening lid requires a genuine hot
-    // thermal plume anomaly rather than broad ambient mantle upwelling
-    // (Davies 1988; Sleep 1990; Crisp 1984, credits/planet.md).
+    // thermal plume anomaly (> +70 K tail above ambient upper-mantle convection;
+    // Davies 1988; Sleep 1990; Crisp 1984; Herzberg et al. 2007, credits/planet.md).
     const double anomaly = interpolateMantle(sample, mantle.temp);
-    const double plumeFocus = std::clamp((anomaly - 40.0) / 140.0, 0.0, 1.0);
+    const double plumeFocus = std::clamp((anomaly - 70.0) / 110.0, 0.0, 1.0);
     const double buoyant = std::max(0.0, mantleDivergence - opening) * plumeFocus;
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
     const double potential = planet.state.mantlePotentialKelvin + anomaly;
@@ -108,15 +114,14 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double crustLoadKgM2 = felsicM * FelsicDensity + basaltM * BasaltDensity + sedM * SedimentDensity;
     const double surfaceOverburdenM = sphereSurfaceOverburden(planet, size_t(cell)) / (Gravity * MantleDensity);
     const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / MantleDensity;
-    // Localized plate-boundary rifting (damage) opens an axial oceanic spreading
-    // strip where passive upwelling competes with downward thermal conduction
-    // (Bown & White 1994; Montési & Behn 2007, credits/planet.md). Intact plates
-    // and thick continental crust remain capped by their full solid lid until
-    // rifting thins them.
+    // Localized plate-boundary rifting (damage) opens a spreading or continental-rift
+    // strip where passive upwelling competes with downward thermal conduction and actual
+    // crustal Moho load (White & McKenzie 1989; Bown & White 1994; Montési & Behn 2007).
+    // Intact plates stay capped by their full solid lid; rifting continental crust melts
+    // naturally once crustal thinning lowers mohoDepthM below the peridotite solidus.
     const double damage = planet.tectonics.damage.empty()
         ? 0.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
-    const double contCover = std::clamp((felsicM - 4'000.0) / 12'000.0, 0.0, 1.0);
-    const double riftShare = damage * (1.0 - contCover);
+    const double riftShare = damage;
     constexpr double ThermalDiffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
     const double halfSpreadingMps = 0.5 * passive * std::sqrt(area) / JulianYear;
     const double conductiveRoofM = halfSpreadingMps > 0.0
@@ -126,25 +131,29 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // at or below the base of the newly generated oceanic crust (self-consistent
     // Moho load z >= surfaceOverburdenM + meltColumnM, preventing thin-crust cells
     // from over-melting all the way to the seafloor).
-    double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
-    if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid) {
-        double z = axialRoofM;
-        for (int it = 0; it < 6; ++it) {
-            const double nextZ = std::max(axialRoofM, surfaceOverburdenM + decompressionMelting(ridgePotential, z, 0.0).meltColumnM);
-            z = 0.5 * (z + nextZ);
-        }
-        axialRoofM = z;
+    MantleWaterSliceLookup localWaterLookup;
+    if (!externalWaterLookup) {
+        const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
+            * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        const double mantleWaterFraction = solidMantleMass > 0.0
+            ? std::clamp(planet.ledger.trappedWater * LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
+            : 0.0;
+        localWaterLookup = prepareMantleWaterLookup(mantleWaterFraction);
     }
+    const MantleWaterSliceLookup& waterLookup = externalWaterLookup ? *externalWaterLookup : localWaterLookup;
+    double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
+    if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)
+        axialRoofM = solveSelfConsistentMeltRoofM(ridgePotential, axialRoofM, lid, surfaceOverburdenM, waterLookup);
     const double riftRoofM = std::min(lid, axialRoofM);
     // Above the axial magma lens, hydrothermal cooling maintains a brittle dike
     // lid at least CrustHydrationDepthM (~2 km; Alt et al. 1996) thick, thickening
     // with the mean axial conductive boundary layer (0.5 * conductiveRoofM) at slow
     // and ultraslow ridges (Bown & White 1994; Montési & Behn 2007).
     const double ridgeDikeRoofM = std::min(riftRoofM, std::max(CrustHydrationDepthM, 0.5 * conductiveRoofM));
-    const auto riftRidge = decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM);
-    const auto intactRidge = decompressionSupply(sweptArea * passive * (1.0 - riftShare), ridgePotential, surface, lid);
+    const auto riftRidge = decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM, 0.0, waterLookup);
+    const auto intactRidge = decompressionSupply(sweptArea * passive * (1.0 - riftShare), ridgePotential, surface, lid, 0.0, waterLookup);
     const auto plume = (buoyant > 0.0 && anomaly > 0.0)
-        ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly) : MeltSupply{};
+        ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly, waterLookup) : MeltSupply{};
     // Corner flow in the sub-arc mantle wedge draws ambient asthenosphere from
     // the back-arc side rather than the cold deep-slab anomaly beneath the trench
     // (Syracuse et al. 2010; Grove et al. 2012).
@@ -168,6 +177,9 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
             .carbonSourceVolume = riftRidge.carbonSourceVolume + intactRidge.carbonSourceVolume + plume.carbonSourceVolume
                                 + wedgeThroughput * batchMeltCarbonFraction(wedgeFraction),
             .buoyantVolume = plume.magma.volume,
+            .buoyantEnthalpy = plume.magma.enthalpy,
+            .buoyantWaterSource = plume.waterSourceVolume,
+            .buoyantCarbonSource = plume.carbonSourceVolume,
             .ridgeOpenVolume = riftRidge.magma.volume,
             .ridgeOpenRoofM = riftRidge.magma.volume > 0.0 ? riftRoofM : 0.0,
             .ridgeDikeRoofM = riftRidge.magma.volume > 0.0 ? ridgeDikeRoofM : 0.0,

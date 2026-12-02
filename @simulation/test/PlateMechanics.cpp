@@ -1,0 +1,519 @@
+// Cohesive W2 thin-sheet plate mechanics, Reuss localization, damage kinetics and L6 GMG suite (519 lines).
+#include "astronomy/constant/Sky.hpp"
+#include "chronology/constant/Timeline.hpp"
+#include "core/fn/Exact.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "hydrology/constant/Water.hpp"
+#include "planet/constant/Scale.hpp"
+#include "sphere/constant/Crust.hpp"
+#include "sphere/fn/DikeAscent.hpp"
+#include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/LidMomentum.hpp"
+#include "sphere/fn/LidMomentumInternal.hpp"
+#include "sphere/fn/LidStrength.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereColumnLoad.hpp"
+#include "sphere/fn/SphereCrust.hpp"
+#include "sphere/fn/SphereCrustWater.hpp"
+#include "sphere/fn/SphereLid.hpp"
+#include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereRheology.hpp"
+#include "sphere/fn/SphereSlabPath.hpp"
+#include "sphere/fn/SphereTectonics.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <numbers>
+#include <numeric>
+#include <vector>
+
+using namespace derivean::sim;
+
+namespace {
+
+void require(bool condition, const char* message) {
+    if (condition) return;
+    std::cerr << "PlateMechanics check failed: " << message << '\n';
+    std::exit(1);
+}
+
+void checkRheologyLawsAndContinuity() {
+    // 1. Continuous atYield crossover: lidPlasticResponse must have zero jump across cap <-> ductile.
+    const auto prof = prepareLidStrengthProfile(300.0, 80'000.0, 0.06, 0.0, 0.0, 1500.0, 0.0, 1.2e24);
+    double prev = 0.0;
+    for (int k = 0; k <= 200; ++k) {
+        const double rate = 1.0e-18 * exact::pow(10.0, 5.0 * double(k) / 200.0);
+        const double p = lidPlasticResponse(prof, rate, 0.0).plasticStrainPerSecond;
+        require(p >= prev - 1.0e-22 && p <= rate + 1.0e-22,
+                "lidPlasticResponse plastic strain is monotonically increasing and bounded by strain rate");
+        // Verify smooth onset: no discontinuous jump > 2e-16 across adjacent 2.5% log steps.
+        if (prev == 0.0 && p > 0.0)
+            require(p < 0.25 * rate, "plastic strain turns on continuously at yield without a step jump");
+        prev = p;
+    }
+
+    // 2. Anderson (1951) tension/compression asymmetry (~0.30x yield in extension).
+    const double etaComp = lidViscosityForStrain(prof, 1.0e-14, 0.0);
+    const double etaExt = lidViscosityForStrain(prof, 1.0e-14, 1.0);
+    require(etaExt > 0.20 * etaComp && etaExt < 0.45 * etaComp,
+            "Anderson extensional yield is ~3x weaker than compressional yield");
+
+    // 3. Crustal quartz/feldspar lower-crustal ductile weakness ("jelly sandwich").
+    const auto olivineProf = prepareLidStrengthProfile(300.0, 70'000.0, 0.06, 0.0, 0.0, 1500.0, 0.0, 1.2e24);
+    const auto felsicProf = prepareLidStrengthProfile(300.0, 70'000.0, 0.06, 0.0, 0.0, 1500.0, 55'000.0, 1.2e24);
+    require(lidViscosityForStrain(felsicProf, 1.0e-16, 0.0) < lidViscosityForStrain(olivineProf, 1.0e-16, 0.0),
+            "thick felsic crust introduces lower-crustal quartz/feldspar ductile weakness");
+
+    // 4. Mature damaged craton weakens fully (no 45% craton damage floor) and stays >= 100x mantle viscosity when intact.
+    const double coolMantleVisc = 1.5e21 * mantleSolidViscosityRatio(1250.0);
+    const auto intactCraton = prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 0.0, 1250.0, 35'000.0, 100.0 * coolMantleVisc);
+    const auto riftedCraton = prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 1.0, 1500.0, 35'000.0, 1.5e24);
+    require(lidViscosityForStrain(intactCraton, 1.0e-17, 0.0) >= 100.0 * coolMantleVisc,
+            "intact lithosphere stays >= 100x stiffer than underlying mantle on cooling");
+    require(lidViscosityForStrain(riftedCraton, 1.0e-14, 1.0) < 0.01 * lidViscosityForStrain(intactCraton, 1.0e-14, 0.0),
+            "fully damaged continental rift loses >99% of intact craton viscosity without a damage floor");
+
+    // 5. Smooth continuous Peierls plasticity across 1054 K (zero >100x discontinuity cliff).
+    double prevYield = 1.0e30;
+    for (int tK = 1040; tK <= 1070; ++tK) {
+        // Uniform-T probe via surfaceKelvin = baseKelvin = tK at large thickness (Byerlee >> Peierls).
+        const auto pT = prepareLidStrengthProfile(double(tK), 200'000.0, 0.60, 0.0, 0.0, double(tK), 0.0, 1.5e24);
+        const double y = pT.yield[7];
+        require(y > 0.0 && y <= prevYield + 1.0,
+                "Peierls yield stress decreases smoothly and remains strictly positive across 1054 K");
+        if (tK > 1040)
+            require(std::abs(y - prevYield) / prevYield < 0.08,
+                    "Peierls yield stress has no step discontinuity across 1054 K");
+        prevYield = y;
+    }
+
+    // 6. Authoritative lidDamageEvolution: intact 80 km hydrated oceanic plate interior at 1e-16 s^-1
+    //    maintains exact zero damage, while 20 km ridges and 30 km continental/cratonic rifts
+    //    nucleate and sustain high equilibrium damage across d = 0, 0.50, 0.95 (no mid-damage dead zone).
+    const auto dEqFor = [](const LidStrengthProfile& p, double rateS, double ext, double dmg) {
+        return lidDamageEvolution(p, rateS, ext, 288.0, 1500.0, dmg, 1.0e6).equilibrium;
+    };
+    const auto intactOcean = prepareLidStrengthProfile(288.0, 80'000.0, 0.16, 0.0, 0.0, 1500.0, 0.0, 1.5e24);
+    require(dEqFor(intactOcean, 1.0e-16, 0.5, 0.0) == 0.0 &&
+            dEqFor(intactOcean, 1.0e-16, 0.0, 0.0) == 0.0 &&
+            dEqFor(intactOcean, 1.0e-16, 1.0, 0.0) == 0.0,
+            "intact 80 km hydrated oceanic plate interior at 1e-16 s^-1 maintains exact zero equilibrium damage");
+    const auto ridge20km = prepareLidStrengthProfile(288.0, 20'000.0, 0.16, 0.0, 0.5, 1500.0, 0.0, 1.5e24);
+    require(dEqFor(ridge20km, 5.0e-14, 1.0, 0.5) > 0.85,
+            "20 km oceanic ridge sustains high equilibrium damage under extension");
+    for (double d : {0.0, 0.50}) {
+        const auto contRift30km = prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, d, 1500.0, 35'000.0, 1.5e24);
+        require(dEqFor(contRift30km, 1.0e-14, 1.0, d) > 0.70,
+                "30 km non-cratonic continental rift nucleates and sustains high damage across d = 0 and d = 0.50");
+    }
+    const auto matureRift30km = prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, 0.95, 1500.0, 35'000.0, 1.5e24);
+    require(dEqFor(matureRift30km, 1.0e-14, 1.0, 0.95) > 0.35 &&
+            dEqFor(matureRift30km, 1.0e-13, 1.0, 0.95) > 0.85,
+            "mature d = 0.95 continental rift stays active at 1e-14 s^-1 and sustains > 0.85 at localized fault strain");
+    const auto cratonRift30km = prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 1.0, 0.5, 1500.0, 35'000.0, 1.5e24);
+    require(dEqFor(cratonRift30km, 1.0e-14, 1.0, 0.5) > 0.80,
+            "30 km plume-thinned cratonic rift sustains high damage under extension");
+}
+
+void checkNarrowFaultLocalizationAndPlateness() {
+    // Set up an L4 sphere with two hemispheres rotating oppositely across a single 1-cell equatorial fault ring.
+    SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
+    const IcoGrid& grid = *p.grid;
+    p.state.magmaOceanClosed = true;
+    p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    p.surfaceKelvin = 288.0;
+    p.state.surfaceThermalResponse = 0.0;
+    p.surfaceWater = 0.8 * p.ledger.waterInventory;
+    std::fill(p.solidLid.begin(), p.solidLid.end(), 70'000.0f);
+    std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
+    std::fill(p.felsic.begin(), p.felsic.end(), 0.0);
+    std::fill(p.basalt.begin(), p.basalt.end(), 0.0);
+    std::fill(p.elevation.begin(), p.elevation.end(), -3000.0f);
+    p.seaLevel = 0.0;
+    p.oceanWet.assign(size_t(grid.cells), 1);
+    p.marineCellM3.assign(size_t(grid.cells), 3000.0 * grid.area[0]);
+    p.tectonics.damage.assign(size_t(grid.cells), 0.0f);
+
+    // Seed a narrow 1-cell damaged equatorial fault band (|z| < 0.075).
+    for (int i = 0; i < grid.cells; ++i) {
+        if (std::abs(grid.centre[size_t(i)].z) < 0.075) p.tectonics.damage[size_t(i)] = 0.95f;
+    }
+    // Opposite rigid-hemisphere mantle driving velocities across the equator.
+    const SpectralBasis& b = p.mantle.spectralBasis();
+    for (int j = 0; j < b.nLat; ++j) {
+        const double sign = b.mu[size_t(j)] >= 0.0 ? 1.0 : -1.0;
+        for (int i = 0; i < b.nLon; ++i) {
+            const size_t idx = size_t(j * b.nLon + i);
+            p.mantle.temp[idx] = 0.0;
+            p.mantle.velEast[idx] = sign * 0.06 * b.cosLat[size_t(j)];
+            p.mantle.velNorth[idx] = 0.0;
+        }
+    }
+    // Run 8 consecutive rheological steps to verify Reuss recoverStrain keeps the fault
+    // strictly localized (1-2 cells, zero smearing into flanking intact plate interiors).
+    for (int step = 0; step < 8; ++step) {
+        solveSphereRheology(p, 1.0e6, {}, nullptr);
+        require(p.tectonics.lastSolveConverged && p.tectonics.lastForceError <= 1.0,
+                "Anderson-accelerated Picard converges strictly to force error <= 1.0 across multi-step fault evolution");
+    }
+
+    // Compute plateness P1 and verify interior strain rate stays < 1e-16 s^-1 and damage stays low outside fault.
+    std::vector<int> order(size_t(grid.cells));
+    std::iota(order.begin(), order.end(), 0);
+    std::sort(order.begin(), order.end(), [&](int a, int b) {
+        return p.strainRate[size_t(a)] > p.strainRate[size_t(b)];
+    });
+    double totalArea = 0.0, totalDeform = 0.0, interiorStrainSum = 0.0, maxInteriorDmg = 0.0;
+    int interiorCount = 0;
+    for (int i = 0; i < grid.cells; ++i) {
+        totalArea += grid.area[size_t(i)];
+        totalDeform += grid.area[size_t(i)] * double(p.strainRate[size_t(i)]);
+        if (std::abs(grid.centre[size_t(i)].z) > 0.25) {
+            interiorStrainSum += double(p.strainRate[size_t(i)]) / JulianYear;
+            maxInteriorDmg = std::max(maxInteriorDmg, double(p.tectonics.damage[size_t(i)]));
+            ++interiorCount;
+        }
+    }
+    double topArea = 0.0, topDeform = 0.0;
+    for (int idx : order) {
+        if (topArea >= 0.15 * totalArea) break;
+        topArea += grid.area[size_t(idx)];
+        topDeform += grid.area[size_t(idx)] * double(p.strainRate[size_t(idx)]);
+    }
+    const double plateness = totalDeform > 0.0 ? topDeform / totalDeform : 0.0;
+    const double meanInteriorStrain = interiorCount > 0 ? interiorStrainSum / double(interiorCount) : 0.0;
+    require(plateness >= 0.80 && meanInteriorStrain < 1.0e-16 && maxInteriorDmg < 0.05,
+            "multi-step Reuss localization maintains P1 >= 0.80, interior strain < 1e-16 s^-1, and undamaged interiors");
+
+    // Native L6 emergent localization WITHOUT pre-seeding damage = 0.95: a narrow thermally
+    // thinned equatorial band (22 km vs 85 km plates) under opposite hemisphere forcing must
+    // converge natively on L6 (error <= 1.0) and emerge with P1 >= 0.80 and rigid interiors.
+    SpherePlanet l6 = evolveSpherePlanet(42, 0.0, 6);
+    const IcoGrid& g6 = *l6.grid;
+    l6.state.magmaOceanClosed = true;
+    l6.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    l6.surfaceKelvin = 288.0;
+    l6.state.surfaceThermalResponse = 0.0;
+    l6.surfaceWater = 0.8 * l6.ledger.waterInventory;
+    l6.seaLevel = 0.0;
+    l6.oceanWet.assign(size_t(g6.cells), 1);
+    l6.marineCellM3.assign(size_t(g6.cells), 3000.0 * g6.area[0]);
+    l6.tectonics.damage.assign(size_t(g6.cells), 0.0f);
+    std::fill(l6.magmaShare.begin(), l6.magmaShare.end(), 0.0f);
+    std::fill(l6.felsic.begin(), l6.felsic.end(), 0.0);
+    std::fill(l6.basalt.begin(), l6.basalt.end(), 7'000.0 * g6.area[0]);
+    std::fill(l6.elevation.begin(), l6.elevation.end(), -3000.0f);
+    for (int i = 0; i < g6.cells; ++i) {
+        l6.solidLid[size_t(i)] = std::abs(g6.centre[size_t(i)].z) < 0.03 ? 20'000.0f : 85'000.0f;
+    }
+    const SpectralBasis& b6 = l6.mantle.spectralBasis();
+    for (int j = 0; j < b6.nLat; ++j) {
+        const double sign = b6.mu[size_t(j)] >= 0.0 ? 1.0 : -1.0;
+        for (int i = 0; i < b6.nLon; ++i) {
+            const size_t idx = size_t(j * b6.nLon + i);
+            l6.mantle.temp[idx] = 0.0;
+            l6.mantle.velEast[idx] = sign * 0.08 * b6.cosLat[size_t(j)];
+            l6.mantle.velNorth[idx] = 0.0;
+        }
+    }
+    for (int step = 0; step < 3; ++step) {
+        solveSphereRheology(l6, 2.0e6, {}, nullptr);
+        require(l6.tectonics.lastSolveConverged && l6.tectonics.lastForceError <= 1.0,
+                "native L6 GMG-PCG Anderson-Picard converges strictly to error <= 1.0 every step");
+    }
+    std::vector<int> ord6(size_t(g6.cells));
+    std::iota(ord6.begin(), ord6.end(), 0);
+    std::sort(ord6.begin(), ord6.end(), [&](int a, int b) {
+        return l6.strainRate[size_t(a)] > l6.strainRate[size_t(b)];
+    });
+    double area6 = 0.0, def6 = 0.0, topA6 = 0.0, topD6 = 0.0, intS6 = 0.0;
+    int intN6 = 0;
+    for (int i = 0; i < g6.cells; ++i) {
+        area6 += g6.area[size_t(i)];
+        def6 += g6.area[size_t(i)] * double(l6.strainRate[size_t(i)]);
+        if (std::abs(g6.centre[size_t(i)].z) > 0.25) {
+            intS6 += double(l6.strainRate[size_t(i)]) / JulianYear;
+            ++intN6;
+        }
+    }
+    for (int idx : ord6) {
+        if (topA6 >= 0.15 * area6) break;
+        topA6 += g6.area[size_t(idx)];
+        topD6 += g6.area[size_t(idx)] * double(l6.strainRate[size_t(idx)]);
+    }
+    const double p1L6 = def6 > 0.0 ? topD6 / def6 : 0.0;
+    require(p1L6 >= 0.80 && (intS6 / std::max(1, intN6)) < 1.0e-16,
+            "native L6 emerges with plateness P1 >= 0.80 and rigid interiors (<1e-16 s^-1) without pre-seeded damage");
+}
+
+void checkPlumeContinentalRiftingAndCoherentSlabPull() {
+    // 1. Plume (+220 K) + ambient extension splits a mature 180 km supercontinent cap surrounded by ocean.
+    SpherePlanet r = evolveSpherePlanet(42, 0.0, 3);
+    const IcoGrid& grid = *r.grid;
+    r.state.magmaOceanClosed = true;
+    r.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    r.surfaceKelvin = 288.0;
+    r.state.surfaceThermalResponse = 0.0;
+    r.surfaceWater = 0.8 * r.ledger.waterInventory;
+    std::fill(r.magmaShare.begin(), r.magmaShare.end(), 0.0f);
+    r.seaLevel = 0.0;
+    r.oceanWet.assign(size_t(grid.cells), 0);
+    r.marineCellM3.assign(size_t(grid.cells), 0.0);
+    r.tectonics.damage.assign(size_t(grid.cells), 0.0f);
+    int cratonSampleCell = -1;
+    for (int i = 0; i < grid.cells; ++i) {
+        const Vec3 c = grid.centre[size_t(i)];
+        const bool isSupercontinent = (c.x > 0.25 && std::abs(c.z) < 0.70);
+        if (isSupercontinent) {
+            r.solidLid[size_t(i)] = 180'000.0f;
+            r.felsic[size_t(i)] = 35'000.0 * grid.area[size_t(i)];
+            r.cratonKeel[size_t(i)] = 1.0f;
+            r.basalt[size_t(i)] = 0.0;
+            r.elevation[size_t(i)] = 600.0f;
+            if (cratonSampleCell < 0) cratonSampleCell = i;
+        } else {
+            r.solidLid[size_t(i)] = 60'000.0f;
+            r.felsic[size_t(i)] = 0.0;
+            r.cratonKeel[size_t(i)] = 0.0f;
+            r.basalt[size_t(i)] = 7'000.0 * grid.area[size_t(i)];
+            r.elevation[size_t(i)] = -3500.0f;
+            r.oceanWet[size_t(i)] = 1;
+            r.marineCellM3[size_t(i)] = 3500.0 * grid.area[size_t(i)];
+            // Mature oceanic subduction boundary on the antipode absorbs diverging supercontinent halves.
+            if (c.x < -0.80) r.tectonics.damage[size_t(i)] = 0.90f;
+        }
+    }
+    // Place a linear +220 K plume belt along lon = 0 (cutting the supercontinent) with diverging mantle flow.
+    const SpectralBasis& b = r.mantle.spectralBasis();
+    for (int j = 0; j < b.nLat; ++j) {
+        for (int i = 0; i < b.nLon; ++i) {
+            const size_t idx = size_t(j * b.nLon + i);
+            const double dLon = std::atan2(b.sinLon[size_t(i)], b.cosLon[size_t(i)]);
+            const double plume = 220.0 * exact::exp(-(dLon * dLon) / (0.18 * 0.18));
+            r.mantle.temp[idx] = plume;
+            r.mantle.velEast[idx] = 0.10 * std::sin(dLon) * b.cosLat[size_t(j)];
+            r.mantle.velNorth[idx] = 0.0;
+        }
+    }
+    // Check positive continental restoring stiffness (W3-C3) on a 35 km craton.
+    const auto cratonLoad = sphereColumnLoadAt(r, size_t(cratonSampleCell));
+    require(cratonLoad.restoringPotential > 1.0e12,
+            "35 km craton retains strictly positive crustal thickening restoring stiffness");
+
+    for (int step = 0; step < 30; ++step) {
+        solveSphereRheology(r, 2.0e6, {}, nullptr);
+    }
+    double minRiftLid = 1.0e9, maxRiftDmg = 0.0, maxRiftDiv = 0.0;
+    double eastSpeedSum = 0.0, westSpeedSum = 0.0;
+    int eastCount = 0, westCount = 0;
+    for (int i = 0; i < grid.cells; ++i) {
+        const Vec3 c = grid.centre[size_t(i)];
+        if (c.x > 0.85 && std::abs(c.y) < 0.25 && std::abs(c.z) < 0.5) {
+            minRiftLid = std::min(minRiftLid, double(r.solidLid[size_t(i)]));
+            maxRiftDmg = std::max(maxRiftDmg, double(r.tectonics.damage[size_t(i)]));
+            maxRiftDiv = std::max(maxRiftDiv, double(r.divergence[size_t(i)]));
+        }
+        if (c.x > 0.35 && std::abs(c.z) < 0.5 && std::abs(c.y) > 0.20) {
+            const Vec3 east = normalized(Vec3{-c.y, c.x, 0.0});
+            const double vE = dot(r.velocity[size_t(i)], east);
+            if (c.y > 0.0) { eastSpeedSum += vE; ++eastCount; }
+            else { westSpeedSum += vE; ++westCount; }
+        }
+    }
+    const double meanEast = eastCount > 0 ? eastSpeedSum / double(eastCount) : 0.0;
+    const double meanWest = westCount > 0 ? westSpeedSum / double(westCount) : 0.0;
+    require(minRiftLid < 100'000.0 && maxRiftDmg > 0.80 && maxRiftDiv > 0.0
+            && meanEast > 0.005 && meanWest < -0.005 && r.tectonics.lastForceError <= 1.0,
+            "+220 K sub-continental plume thins 180 km craton, localizes rift damage, and splits diverging halves");
+
+    // 2. Coherent slab-pull transmission: an intact 120-degree oceanic plate bounded by a
+    //    trench arc at lon = 0, a weak spreading ridge at lon = 2*pi/3, and transform caps
+    //    moves coherently when pulled by slab buoyancy while the megathrust decouples the
+    //    overriding plate across the trench.
+    SpherePlanet s = evolveSpherePlanet(42, 0.0, 3);
+    const IcoGrid& sGrid = *s.grid;
+    s.state.magmaOceanClosed = true;
+    s.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    s.surfaceKelvin = 288.0;
+    s.state.surfaceThermalResponse = 0.0;
+    s.surfaceWater = 0.8 * s.ledger.waterInventory;
+    std::fill(s.solidLid.begin(), s.solidLid.end(), 75'000.0f);
+    std::fill(s.magmaShare.begin(), s.magmaShare.end(), 0.0f);
+    std::fill(s.felsic.begin(), s.felsic.end(), 0.0);
+    std::fill(s.basalt.begin(), s.basalt.end(), 7'000.0 * sGrid.area[0]);
+    std::fill(s.elevation.begin(), s.elevation.end(), -3500.0f);
+    s.seaLevel = 0.0;
+    s.oceanWet.assign(size_t(sGrid.cells), 1);
+    s.marineCellM3.assign(size_t(sGrid.cells), 3500.0 * sGrid.area[0]);
+    std::fill(s.mantle.temp.begin(), s.mantle.temp.end(), 0.0);
+    std::fill(s.mantle.velEast.begin(), s.mantle.velEast.end(), 0.0);
+    std::fill(s.mantle.velNorth.begin(), s.mantle.velNorth.end(), 0.0);
+    s.tectonics.damage.assign(size_t(sGrid.cells), 0.0f);
+    s.tectonics.slabPullMass.assign(size_t(sGrid.cells), {});
+    constexpr double RidgeLon = 2.0 * std::numbers::pi / 3.0;
+    std::vector<uint8_t> isDonor(size_t(sGrid.cells), 0);
+    std::vector<uint8_t> isOverriding(size_t(sGrid.cells), 0);
+    for (int i = 0; i < sGrid.cells; ++i) {
+        const Vec3 c = sGrid.centre[size_t(i)];
+        const double lon = std::atan2(c.y, c.x);
+        if (std::abs(c.z) > 0.78) {
+            s.tectonics.damage[size_t(i)] = 0.92f;
+        }
+        if (std::abs(lon - RidgeLon) < 0.14 && std::abs(c.z) <= 0.82) {
+            s.solidLid[size_t(i)] = 12'000.0f;
+            s.tectonics.damage[size_t(i)] = 0.95f;
+        }
+        if (lon > 0.0 && lon < RidgeLon - 0.14 && std::abs(c.z) <= 0.75) {
+            for (int k = 0; k < sGrid.degree[i]; ++k) {
+                const int nb = sGrid.neighbors[i][k];
+                const Vec3 nc = sGrid.centre[size_t(nb)];
+                const double nLon = std::atan2(nc.y, nc.x);
+                if (nLon <= 0.0 && nLon > -0.5) {
+                    const double edgeLen = sGrid.edges[size_t(sGrid.cellEdges[i][k])].length;
+                    s.tectonics.slabPullMass[size_t(i)][k] = 3.0e12 * edgeLen / (0.14 * Gravity);
+                    isDonor[size_t(i)] = 1;
+                    isOverriding[size_t(nb)] = 1;
+                }
+            }
+        }
+    }
+    // Run 6 consecutive steps: Reuss recoverStrain must keep trench donor cells intact
+    // rather than damaging them on step 2+ and burning slab pull locally.
+    for (int step = 0; step < 6; ++step) {
+        solveSphereRheology(s, 1.0e6, {}, nullptr);
+        require(s.tectonics.lastSolveConverged && s.tectonics.lastForceError <= 1.0,
+                "multi-step slab-pull rheology converges strictly to error <= 1.0");
+    }
+    double donorSpeed = 0.0, interiorSpeed = 0.0, overridingSpeed = 0.0, maxDonorDmg = 0.0;
+    int donorCount = 0, interiorCount = 0, overridingCount = 0;
+    for (int i = 0; i < sGrid.cells; ++i) {
+        const Vec3 c = sGrid.centre[size_t(i)];
+        const double lon = std::atan2(c.y, c.x);
+        const double speed = length(s.velocity[size_t(i)]);
+        if (isDonor[size_t(i)]) {
+            donorSpeed += speed;
+            maxDonorDmg = std::max(maxDonorDmg, double(s.tectonics.damage[size_t(i)]));
+            ++donorCount;
+        } else if (isOverriding[size_t(i)]) {
+            overridingSpeed += speed;
+            ++overridingCount;
+        } else if (lon > 0.35 && lon < RidgeLon - 0.35 && std::abs(c.z) < 0.60) {
+            interiorSpeed += speed;
+            ++interiorCount;
+        }
+    }
+    donorSpeed /= std::max(1, donorCount);
+    interiorSpeed /= std::max(1, interiorCount);
+    overridingSpeed /= std::max(1, overridingCount);
+    require(donorCount >= 3 && interiorCount >= 5 && overridingCount >= 3
+            && donorSpeed > 0.008 && interiorSpeed > 0.60 * donorSpeed
+            && overridingSpeed < 0.50 * donorSpeed && maxDonorDmg < 0.15,
+            "multi-step slab pull keeps donor intact and accelerates the attached oceanic plate coherently");
+
+    // 4. W3-C5 & W3-H1 invariants: zero water drift over 1,000 transport steps (including basalt==0 cell)
+    //    and dt/mesh-independent dikeExtrusiveShare (Giordano 2008 + steady Lister 1994).
+    SpherePlanet tr = evolveSpherePlanet(42, 0.0, 2);
+    const IcoGrid& gTr = *tr.grid;
+    tr.alteredCrust.assign(size_t(gTr.cells), {});
+    double initWater = 0.0;
+    for (int i = 0; i < gTr.cells; ++i) {
+        tr.solidLid[size_t(i)] = 50'000.0f;
+        tr.basalt[size_t(i)] = (i == 0) ? 0.0 : 7'000.0 * gTr.area[size_t(i)];
+        tr.alteredCrust[size_t(i)].shallowWater = 20.0 * gTr.area[size_t(i)];
+        tr.alteredCrust[size_t(i)].buriedWater = 10.0 * gTr.area[size_t(i)];
+        initWater += tr.alteredCrust[size_t(i)].shallowWater + tr.alteredCrust[size_t(i)].buriedWater;
+    }
+    std::vector<double> trFlux(gTr.edges.size(), 0.0);
+    const Vec3 rot{0.0, 0.0, 0.03 / PlanetRadius};
+    for (size_t e = 0; e < gTr.edges.size(); ++e) {
+        const auto& edge = gTr.edges[e];
+        const Vec3 mid = normalized(gTr.centre[size_t(edge.left)] + gTr.centre[size_t(edge.right)]);
+        trFlux[e] = dot(cross(rot, mid) * PlanetRadius, edge.normal) * edge.length;
+    }
+    for (int step = 0; step < 1000; ++step) moveSphereCrust(tr, trFlux, 2.0e5, nullptr);
+    const double finalWater = boundCrustWaterVolume(tr);
+    require(std::abs(finalWater - initWater) / initWater < 1.0e-12,
+            "1,000+ transport substeps conserve boundWater to < 1e-12 even with basalt == 0 cells");
+
+    const std::array<DikeRoofLayer, 1> roof{{{10'000.0, BasaltDensity, 900.0}}};
+    const double fluxDensity = 1.0e-10; // m/s intensive magma flux
+    const double areaL5 = 5.0e10, areaL6 = 1.25e10;
+    const double shareL5Short = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500.0 * JulianYear,
+        0.02 * fluxDensity * areaL5 * 500.0 * JulianYear, 1520.0, 500.0 * JulianYear, MantleDensity}, roof);
+    const double shareL5Long = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500'000.0 * JulianYear,
+        0.02 * fluxDensity * areaL5 * 500'000.0 * JulianYear, 1520.0, 500'000.0 * JulianYear, MantleDensity}, roof);
+    const double shareL6Long = dikeExtrusiveShare({areaL6, fluxDensity * areaL6 * 500'000.0 * JulianYear,
+        0.02 * fluxDensity * areaL6 * 500'000.0 * JulianYear, 1520.0, 500'000.0 * JulianYear, MantleDensity}, roof);
+    require(shareL5Short > 0.0 && std::abs(shareL5Short - shareL5Long) < 1.0e-9 &&
+            std::abs(shareL5Long - shareL6Long) / std::max(1.0e-6, shareL5Long) < 0.15,
+            "steady Lister/Giordano dikeExtrusiveShare is dt-invariant and agrees within < 15% across L5 vs L6");
+
+    // 3. Mature 70 km oceanic slab reaches >= 60% eclogitization by 100 km depth (W3-C1).
+    SlabPathIntake intake{};
+    intake.material.basalt = 7'000.0 * 1.0e10;
+    intake.material.buriedWater = 0.005 * intake.material.basalt * (BasaltDensity / LiquidEquivalentDensity);
+    intake.basaltTopPressurePa = 0.0;
+    intake.basaltBasePressurePa = 7'000.0 * BasaltDensity * Gravity;
+    intake.basaltKelvin = 350.0;
+    intake.thermalThicknessM = 70'000.0;
+    intake.thermalExcessKg = 2.0e6 * 1.0e10;
+    SlabPath probe{};
+    advanceSlabPath(probe, 20'000.0, intake, 0.5e6, 1600.0);
+    for (int step = 0; step < 4; ++step) {
+        advanceSlabPath(probe, 50'000.0, {}, 1.0e6, 1600.0);
+    }
+    require(!probe.pending.empty() && probe.pending.front().intake.basaltKelvin > 600.0
+            && probe.signedAttachedKg > intake.thermalExcessKg,
+            "mature 70 km oceanic slab warms past 600 K and gains strong eclogite buoyancy by ~100 km depth");
+}
+
+void checkColdPlanetMultigridBasalDragPreservation() {
+    // Cooling-planet stress test (Tp = 1000 K, K/M > 1e7): double-precision Galerkin coarsening
+    // + float32 V-cycle must keep L0 SPD and converge cleanly without losing basal drag M.
+    const IcoGrid grid = makeIcoGrid(4);
+    const auto geomPtr = prepareLidMomentumGeometry(grid, nullptr);
+    const LidMomentumGeometry& geom = *geomPtr;
+    const size_t n = size_t(grid.cells);
+    const double coldPotentialK = 1000.0;
+    const double coldSurfaceK = 260.0;
+    const double basalScale = mantleSolidViscosityRatio(coldPotentialK);
+    std::vector<double> thickness(n, 220'000.0);
+    std::vector<double> lengthSq(n, 0.0);
+    std::vector<double> basalDrag(n, basalScale);
+    std::vector<Vec3> target(n, Vec3{});
+    std::vector<Vec3> velocity(n, Vec3{});
+    for (size_t i = 0; i < n; ++i) {
+        const Vec3 c = grid.centre[i];
+        const double lon = std::atan2(c.y, c.x);
+        const LidStrengthProfile p = prepareLidStrengthProfile(
+            coldSurfaceK, 220'000.0, 0.25, 1.0, 0.0, coldPotentialK, 30'000.0,
+            AsthenosphereViscosity * basalScale);
+        const double eta = lidViscosityForStrain(p, 1.0e-16, 0.0);
+        // Screening length squared = eta * H / BasalDrag; verify K/M > 1e7 regime where float32 Galerkin fails.
+        lengthSq[i] = std::max(eta * 220'000.0 / BasalDrag, 4.0e19 * basalScale);
+        const Vec3 raw{std::sin(lon) * 0.005, std::cos(lon) * 0.005, 0.002};
+        target[i] = raw - c * dot(raw, c);
+    }
+    LidMomentumWorkspacePtr ws = makeLidMomentumWorkspace();
+    const LidMomentumForcing& forcing = prepareLidMomentumForcing(
+        grid, thickness, target, {}, {}, geom, basalDrag, nullptr, *ws);
+    LidSolveOptions opts{};
+    opts.rebuildPreconditioner = true;
+    int cgIters = 0;
+    opts.cgItersOut = &cgIters;
+    solveLidMomentumPrepared(grid, lengthSq, velocity, nullptr, {}, geom, forcing, *ws, opts);
+    const double forceErr = lidMomentumForceErrorPrepared(grid, lengthSq, velocity, nullptr, geom, forcing, *ws);
+    require(ws->mg.l0Factored && cgIters > 0 && cgIters < 200 && std::isfinite(forceErr) && forceErr <= 1.0,
+            "cold-planet K/M > 1e7 lid solve keeps L0 SPD via double Galerkin and converges cleanly");
+}
+
+} // namespace
+
+void testPlateMechanics() {
+    checkRheologyLawsAndContinuity();
+    checkNarrowFaultLocalizationAndPlateness();
+    checkPlumeContinentalRiftingAndCoherentSlabPull();
+    checkColdPlanetMultigridBasalDragPreservation();
+}

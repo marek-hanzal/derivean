@@ -1,10 +1,11 @@
-// Coupled mantle and surface energy solve (480 lines). Both sides of the
+// Coupled mantle and surface energy solve (449 lines). Both sides of the
 // thermal boundary share one conductive flux and one volatile partition.
 #include "sphere/fn/PlanetHeat.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Exact.hpp"
+#include "core/fn/RootFind.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Mantle.hpp"
@@ -48,7 +49,7 @@ const auto MantleBins = [] {
         // PREM depth-averaged mantle density (Dziewonski & Anderson 1981, credits/planet.md):
         // upper mantle ~3380 kg/m³, transition zone (410-660 km) ~3850 kg/m³, lower mantle
         // (660-2900 km) compressing linearly from 4380 to 5560 kg/m³ (~4.01e24 kg total mass).
-        const double density = z < 410'000.0 ? 3380.0
+        const double density = z < 410'000.0 ? UpperMantleDensity
             : z < 660'000.0 ? 3850.0
             : std::lerp(4380.0, 5560.0, (z - 660'000.0) / (MantleShellDepthM - 660'000.0));
         const double mass = density * dz * (outer * outer + outer * inner + inner * inner) / 3.0;
@@ -237,45 +238,7 @@ double radiogenicFlux(double age) {
 template<class Residual>
 double solveTemperature(double lo, double hi, Residual residual) {
     if (hi - lo <= 1.0e-9) return std::midpoint(lo, hi);
-    double fLo = residual(lo);
-    double fHi = residual(hi);
-    if (fLo <= 0.0) return lo;
-    if (fHi >= 0.0) return hi;
-    // Safeguarded Illinois (modified regula falsi) + bisection guarantees
-    // superlinear convergence on smooth intervals and unconditional bracket
-    // halving on non-smooth phase transitions (Dowell & Jarratt 1971).
-    int stagnant = 0;
-    int lastSide = 0;
-    for (int i = 0; i < 60 && hi - lo > 1.0e-12; ++i) {
-        double mid;
-        const double denom = fLo - fHi;
-        if (stagnant < 2 && denom > 0.0) {
-            const double secant = lo + (hi - lo) * (fLo / denom);
-            const double margin = 1.0e-3 * (hi - lo);
-            if (secant > lo + margin && secant < hi - margin) mid = secant;
-            else mid = std::midpoint(lo, hi);
-        } else {
-            mid = std::midpoint(lo, hi);
-            stagnant = 0;
-        }
-        const double fMid = residual(mid);
-        if (fMid == 0.0) return mid;
-        const double prevSpan = hi - lo;
-        if (fMid > 0.0) {
-            lo = mid;
-            fLo = fMid;
-            if (lastSide == 1) fHi *= 0.5;
-            lastSide = 1;
-        } else {
-            hi = mid;
-            fHi = fMid;
-            if (lastSide == -1) fLo *= 0.5;
-            lastSide = -1;
-        }
-        if ((hi - lo) > 0.5 * prevSpan) ++stagnant;
-        else stagnant = 0;
-    }
-    return std::midpoint(lo, hi);
+    return illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 60, 1.0e-12);
 }
 
 template<class Residual>
@@ -330,6 +293,10 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidCond
 }
 
 } // namespace
+
+double mantleSolidFraction(double potentialKelvin) {
+    return 1.0 - shallowLiquidConvectionWeight(potentialKelvin);
+}
 
 double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin) {
     const double deltaK = potentialKelvin - surfaceKelvin;
@@ -427,12 +394,14 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
         double residual;
     };
     const auto stateAt = [&](double kelvin) {
-        // Conduction moves the heated mantle toward the surface temperature.
-        // The thermal solution sets both that flux and the active melt mass
-        // used for the volatile partition at this same candidate surface.
+        // Conductive flux cools the bulk mantle and heats the surface column; down-dip
+        // slabCooling in SphereMantle redistributes oceanic cooling laterally with zero
+        // global mean rather than double-counting bulk heat loss or heating the atmosphere.
         const double potential = solveTemperature(std::min(kelvin, drivingTemperature),
                                                    std::max(kelvin, drivingTemperature),
-            [&](double t) { return drivingEnergy - mantleEnthalpyJm2(t) - seconds * interiorFlux(t, kelvin, lid); });
+            [&](double t) {
+                return drivingEnergy - mantleEnthalpyJm2(t) - seconds * interiorFlux(t, kelvin, lid);
+            });
         const double conductive = (drivingEnergy - mantleEnthalpyJm2(potential)) / seconds;
         const auto mantle = mantleWaterAt(planet, potential);
         const auto carbon = magmaCarbonAt(planet, mantle.meltKgM2);

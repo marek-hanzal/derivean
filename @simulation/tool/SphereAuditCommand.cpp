@@ -158,7 +158,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     const bool enableTrace = arguments.number("trace", 0) != 0;
     SphereProfile profile{};
     if (enableProfile) setActiveSphereProfile(&profile);
-    Workers workers(threads);
+    Workers workers(threads, WorkerQos::Interactive, "terra");
 
     std::vector<double> ages{0.0, 1e6, 2e6, 5e6, 10e6, 25e6, 50e6, 100e6, 200e6, 500e6,
                              1000e6, 1500e6, 2000e6, 2500e6, 3000e6, 3500e6, 4000e6, 4600e6};

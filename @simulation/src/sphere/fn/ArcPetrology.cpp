@@ -1,6 +1,7 @@
 #include "sphere/fn/ArcPetrology.hpp"
 
 #include "core/fn/Exact.hpp"
+#include "core/fn/RootFind.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,15 +19,32 @@ double equilibriumPeridotiteMeltFraction(const PeridotiteMeltingCurve& curve, do
 }
 
 PeridotiteMeltingCurve dryPeridotiteCurve(double pressurePa) {
-    // Katz et al. (2003), Eqs. 1–10 and Table 2, credits/planet.md.
-    // Fig. 2 uses 15 mass percent clinopyroxene. The pressure fit omits
-    // the change in its melting reaction above about 3.5 GPa.
+    // Katz et al. (2003), Eqs. 1–10 and Table 2, credits/planet.md up to 3.5 GPa;
+    // C1-smooth rational continuation above 3.5 GPa calibrated to KLB-1 high-pressure
+    // peridotite experiments to >= 10 GPa (Herzberg et al. 2000; Hirschmann 2000).
     constexpr double ModalCpx = 0.15;
     constexpr double CelsiusZero = 273.15;
+    constexpr double JoinGPa = 3.5;
     const double p = pressurePa * 1e-9;
-    const double solidus = CelsiusZero + 1085.7 + p * (132.9 - 5.1 * p);
-    const double lherzolite = CelsiusZero + 1475.0 + p * (80.0 - 3.2 * p);
-    const double liquidus = CelsiusZero + 1780.0 + p * (45.0 - 2.0 * p);
+    double solidus, lherzolite, liquidus;
+    if (p <= JoinGPa) {
+        solidus = CelsiusZero + 1085.7 + p * (132.9 - 5.1 * p);
+        lherzolite = CelsiusZero + 1475.0 + p * (80.0 - 3.2 * p);
+        liquidus = CelsiusZero + 1780.0 + p * (45.0 - 2.0 * p);
+    } else {
+        const double dp = p - JoinGPa;
+        constexpr double solJoin = CelsiusZero + 1085.7 + JoinGPa * (132.9 - 5.1 * JoinGPa);
+        constexpr double solSlope = 132.9 - 10.2 * JoinGPa;
+        solidus = solJoin + solSlope * dp / (1.0 + 0.11 * dp);
+
+        constexpr double lhzJoin = CelsiusZero + 1475.0 + JoinGPa * (80.0 - 3.2 * JoinGPa);
+        constexpr double lhzSlope = 80.0 - 6.4 * JoinGPa;
+        lherzolite = std::max(solidus + 80.0, lhzJoin + lhzSlope * dp / (1.0 + 0.08 * dp));
+
+        constexpr double liqJoin = CelsiusZero + 1780.0 + JoinGPa * (45.0 - 2.0 * JoinGPa);
+        constexpr double liqSlope = 45.0 - 4.0 * JoinGPa;
+        liquidus = std::max(lherzolite + 80.0, liqJoin + liqSlope * dp / (1.0 + 0.04 * dp));
+    }
     const double cpxOutFraction = ModalCpx / (0.50 + 0.08 * p);
     const double cpxOut = solidus + (lherzolite - solidus) * exact::cbrt(cpxOutFraction * cpxOutFraction);
     return {solidus, lherzolite - solidus, cpxOut, liquidus, cpxOutFraction};
@@ -65,38 +83,8 @@ double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bul
     double lo = predictedMelt(hi);
     if (lo == hi) return hi - dry;
     // Safeguarded Illinois-bisection on f(m) = predictedMelt(m) - m (strictly decreasing).
-    double fLo = predictedMelt(lo) - lo;
-    double fHi = predictedMelt(hi) - hi;
-    if (fLo <= 0.0) return lo - dry;
-    if (fHi >= 0.0) return hi - dry;
-    int stagnant = 0, lastSide = 0;
-    for (int i = 0; i < 24 && hi - lo > 1.0e-8; ++i) {
-        double mid;
-        const double denom = fLo - fHi;
-        if (stagnant < 2 && denom > 0.0) {
-            const double sec = lo + (hi - lo) * (fLo / denom);
-            const double margin = 1.0e-3 * (hi - lo);
-            mid = (sec > lo + margin && sec < hi - margin) ? sec : std::midpoint(lo, hi);
-        } else {
-            mid = std::midpoint(lo, hi);
-            stagnant = 0;
-        }
-        const double fMid = predictedMelt(mid) - mid;
-        if (fMid == 0.0) return mid - dry;
-        const double prev = hi - lo;
-        if (fMid > 0.0) {
-            lo = mid; fLo = fMid;
-            if (lastSide == 1) fHi *= 0.5;
-            lastSide = 1;
-        } else {
-            hi = mid; fHi = fMid;
-            if (lastSide == -1) fLo *= 0.5;
-            lastSide = -1;
-        }
-        if ((hi - lo) > 0.5 * prev) ++stagnant;
-        else stagnant = 0;
-    }
-    return std::midpoint(lo, hi) - dry;
+    const auto residual = [&](double melt) { return predictedMelt(melt) - melt; };
+    return illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 24, 1.0e-8) - dry;
 }
 
 } // namespace derivean::sim

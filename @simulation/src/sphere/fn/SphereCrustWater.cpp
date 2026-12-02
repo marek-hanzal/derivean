@@ -1,5 +1,5 @@
 // Seafloor hydrothermal hydration, bend-fault serpentinization and bound-water
-// ledger accounting share one spatial water owner (256 lines).
+// ledger accounting share one spatial water owner (263 lines).
 #include "sphere/fn/SphereCrustWater.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -206,11 +206,18 @@ void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, d
     planet.ledger.boundWater += reattached;
 }
 
-void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3) {
+void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3, double totalBasaltM3) {
     if (areaM2 <= 0.0 || placedBasaltM3 <= 0.0 || crust.shallowWater <= 0.0) return;
-    // Exposed crust is a mixed reactive layer. Its connected volume turns
-    // over as new basalt takes its place, conserving the old water.
-    const double share = -exact::expm1(-placedBasaltM3 / (areaM2 * CrustHydrationDepthM));
+    // Only bury shallow water into the deep gabbroic layer once total basalt thickness
+    // actually extends below the CrustHydrationDepthM (2 km) circulation zone.
+    const double upperVol = areaM2 * CrustHydrationDepthM;
+    double buriedBasalt = placedBasaltM3;
+    if (totalBasaltM3 >= 0.0) {
+        const double deepVol = std::max(0.0, totalBasaltM3 - upperVol);
+        if (deepVol <= 0.0) return;
+        buriedBasalt = std::min(placedBasaltM3, deepVol);
+    }
+    const double share = -exact::expm1(-buriedBasalt / upperVol);
     const double water = crust.shallowWater * share;
     crust.shallowWater -= water;
     crust.buriedWater += water;

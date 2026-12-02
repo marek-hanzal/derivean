@@ -10,7 +10,8 @@ struct SphereSinkingLoad {
     double sedimentShare{}; // each sinking layer's fraction inside the conductive lid
     double basaltShare{};
     double residueShare{};
-    double excessKgM2{};    // attached layers and cold root relative to displaced mantle (surface densities)
+    double excessKgM2{};    // attached sinking layers and cold root relative to displaced mantle (surface densities)
+    double wholeColumnExcessKgM2{}; // excessKgM2 including buoyant felsic cap resistance to underthrusting (Cloos 1993)
     double thermalExcessKgM2{}; // component of excess carried by the cold mantle root
     double eclogiteExcessKgM2{}; // deep subduction excess mass after basalt -> eclogite densification
     bool continental{};     // buoyant felsic crust that resists subduction (Cloos 1993)
@@ -18,14 +19,16 @@ struct SphereSinkingLoad {
 
 struct SphereColumnLoad {
     double crustM;
-    double airyM;       // m relative to background mantle at the same pressure
-    double potential;   // J/m² relative to a mantle column of the same mass
-    double sinkingLidM;  // m of conductive lid attached to sinking layers
-    double basaltBaseM;  // depth to the base of the solid basalt layer
+    double airyM;              // m relative to background mantle at the same pressure
+    double potential;          // J/m² relative to a mantle column of the same mass
+    double restoringPotential; // J/m² positive crustal thickening stiffness ∂G/∂ln(h_c)
+    double sinkingLidM;        // m of conductive lid attached to sinking layers
+    double basaltBaseM;        // depth to the base of the solid basalt layer
     double basaltBaseLoadKgM2; // rock above that base, excluding air and water
     SphereSinkingLoad sinking;
 };
 
+double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
 SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell);
 
 } // namespace derivean::sim

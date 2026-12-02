@@ -1,4 +1,4 @@
-// Planet construction and geological clock (416 lines). Startup and live
+// Planet construction and geological clock (430 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -63,7 +63,8 @@ void publishSurface(SpherePlanet& planet, Workers* workers) {
     }
 }
 
-void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
+void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
+                       SphereTectonicsScratch* tectonicsScratch, SpectralWorkspace* spectralWs) {
     SphereProfile* prof = activeSphereProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
     drainSphereRivers(planet);
@@ -73,14 +74,18 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
     const double surface = planet.surfaceKelvin;
     {
         ScopedSphereTimer timer(prof ? &prof->mantleUs : nullptr);
-        std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth;
+        std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth, crustalHeatFlux;
         projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface), conductance, slabCooling,
-                                        &plateVelEast, &plateVelNorth);
+                                        &plateVelEast, &plateVelNorth, &crustalHeatFlux);
         // Lateral insulation of the solid lid starts when the magma ocean
         // has sealed. The liquid convection branch retains its own heat closure.
-        MantleLidCooling cooling{};
-        if (planet.state.magmaOceanClosed) cooling = {conductance, potential - surface};
-        stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears, plateVelEast, plateVelNorth);
+        MantleLidCooling cooling{{}, 0.0, potential, surface, planet.state.magmaOceanClosed, {}};
+        if (planet.state.magmaOceanClosed) {
+            cooling.conductance = conductance;
+            cooling.contrastKelvin = potential - surface;
+            cooling.crustalHeatFlux = crustalHeatFlux;
+        }
+        stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears, plateVelEast, plateVelNorth, spectralWs);
     }
     {
         ScopedSphereTimer timer(prof ? &prof->heatPipesUs : nullptr);
@@ -91,9 +96,9 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers) {
         ScopedSphereTimer timer(prof ? &prof->planetHeatUs : nullptr);
         lidHeat = stepPlanetaryState(planet, dtYears, workers);
     }
-    setMantleConvectionSpeed(planet.mantle, mantleConvectionSpeed(planet.state.mantlePotentialKelvin, planet.surfaceKelvin));
+    rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
     planet.time += dtYears;
-    stepSphereTectonics(planet, dtYears, lidHeat, workers);
+    stepSphereTectonics(planet, dtYears, lidHeat, workers, tectonicsScratch);
     // Measure once per geological commit. Live weather ticks only read the summary.
     double peakLidSpeedSquared = 0.0;
     for (size_t i = 0; i < planet.solidLid.size(); ++i) {
@@ -252,6 +257,8 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
                     const EvolutionProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr) {
     bool changed = false;
+    SphereTectonicsScratch tectonicsScratch;
+    SpectralWorkspace spectralWs;
     const double startYears = planet.time;
     const auto report = [&] {
         if (!onProgress) return;
@@ -267,12 +274,16 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
             const bool rapidlyCooling = planet.state.mantleHeatFlux > 1.0;
             double nominal = rapidlyCooling ? RapidCoolingStepYears
                 : steamReservoir ? CoolingStepYears : SolidStepYears;
-            const double peakSpeed = std::max(planet.mantle.peakSpeed, planet.peakLidSpeedMPerYear);
+            // Cap extreme transient single-cell lid speeds from collapsing the outer geological
+            // clock; local advection already substeps cells up to CFL <= 0.5 in stepSphereTectonics.
+            const double cappedLidPeak = std::min(planet.peakLidSpeedMPerYear, 0.75);
+            const double peakSpeed = std::max(planet.mantle.peakSpeed, cappedLidPeak);
             if (peakSpeed > 0.0) {
                 // Keep each committed mechanical step within both the mantle spectral
                 // half-wavelength and twice the trench-to-arc transit distance (2 * 227.5 km;
                 // Syracuse & Abers 2006) so slabs, faults, and uplift-erosion stay coupled.
-                const double spectralSpan = std::numbers::pi * PlanetRadius / (planet.mantle.basis.truncation + 1);
+                // Local crust transport substeps to CFL <= 0.5 inside stepSphereTectonics.
+                const double spectralSpan = std::numbers::pi * PlanetRadius / (planet.mantle.spectralBasis().truncation + 1);
                 const double cflSpanM = std::min(spectralSpan, 2.0 * SlabArcOffsetM);
                 nominal = std::min(nominal, cflSpanM / peakSpeed);
             }
@@ -285,7 +296,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
             planet.nextStepYears = adaptive ? condensationStepYears(planet, nominal, workers) : nominal;
         }
         if (remaining < planet.nextStepYears) break;
-        runGeologicalStep(planet, planet.nextStepYears, workers);
+        runGeologicalStep(planet, planet.nextStepYears, workers, &tectonicsScratch, &spectralWs);
         planet.nextStepYears = 0.0;
         changed = true;
         report();
@@ -324,23 +335,25 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     // The molten surface has a uniform mafic inventory and no rigid continents.
     planet.mantle = makeSphereMantle(seed);
     {
-        const SpectralBasis& mb = planet.mantle.basis;
+        const SpectralBasis& mb = planet.mantle.spectralBasis();
         auto samples = std::make_shared<std::vector<MantleInterpolation>>();
         samples->reserve(n);
         for (Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
         planet.mantleCellSamples = std::move(samples);
 
-        planet.mantleSurfaceSamples.reserve(size_t(mb.nLat) * size_t(mb.nLon));
+        auto surfSamples = std::make_shared<std::vector<TriangleSample>>();
+        surfSamples->reserve(size_t(mb.nLat) * size_t(mb.nLon));
         int32_t hint = -1;
         for (int j = 0; j < mb.nLat; ++j) {
-            const double cosLat = mb.cosLat[j];
+            const double cosLat = mb.cosLat[size_t(j)];
             for (int i = 0; i < mb.nLon; ++i) {
-                const Vec3 u{cosLat * mb.cosLon[i], cosLat * mb.sinLon[i], mb.mu[j]};
+                const Vec3 u{cosLat * mb.cosLon[size_t(i)], cosLat * mb.sinLon[size_t(i)], mb.mu[size_t(j)]};
                 const TriangleSample sample = locateTriangle(grid, u, hint);
-                planet.mantleSurfaceSamples.push_back(sample);
+                surfSamples->push_back(sample);
                 hint = sample.v[0];
             }
         }
+        planet.mantleSurfaceSamples = std::move(surfSamples);
     }
     planet.tectonics.damage.assign(n, 0.0f);
     planet.tectonics.slabBasalt.resize(n);
@@ -348,6 +361,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.primordialMafic.resize(n);
     planet.basalt.assign(n, 0.0);
     planet.solidLid.assign(n, 0.0f);
+    planet.cratonKeel.assign(n, 0.0f);
     planet.sediment.assign(n, 0.0);
     planet.basaltSediment.assign(n, 0.0);
     planet.crustAge.assign(n, 0.0f);
@@ -392,7 +406,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     planet.ledger.interiorBasalt = TotalBasaltInventory - primordialMafic;
 
     seedInitialPlanetaryState(planet);
-    setMantleConvectionSpeed(planet.mantle, mantleConvectionSpeed(planet.state.mantlePotentialKelvin, planet.surfaceKelvin));
+    refreshMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
     stepSphereTectonics(planet, 0.0, {}, workers);
     updateSphereElevation(planet, workers);
     solveSphereSeaLevel(planet, false);

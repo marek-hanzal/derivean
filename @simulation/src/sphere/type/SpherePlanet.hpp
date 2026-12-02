@@ -149,6 +149,7 @@ struct SpherePlanet {
     std::vector<CrustAlteration> alteredCrust; // hydrated basalt and dense residue, allocated after wetting
     // Continuous physical state fields per cell.
     std::vector<float> solidLid;      // m local conductive lid thickness
+    std::vector<float> cratonKeel;    // 0..1 advected depleted lithospheric keel / cratonization state (Jordan 1978)
     std::vector<float> crustAge;      // yr since ridge/magma resurfacing
     std::vector<float> meltTime;      // yr of last magmatic event
     std::vector<float> magmaShare;    // 0..1 surface molten fraction (1.0 in Hadean magma ocean)
@@ -189,7 +190,7 @@ struct SpherePlanet {
     std::vector<float> seaIce;        // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
 
     // Static per-cell cached factors (derived purely from seed/grid/mantle basis; immutable after init).
-    std::vector<TriangleSample> mantleSurfaceSamples; // crust interpolation at each mantle grid node
+    std::shared_ptr<const std::vector<TriangleSample>> mantleSurfaceSamples; // crust interpolation at each mantle grid node
     std::shared_ptr<const std::vector<MantleInterpolation>> mantleCellSamples; // mantle stencil at each crust cell
 
     // Preserved geological impact craters & multi-ring basins accumulated across deep time (Holsapple 1993; Neukum & Ivanov 1994).

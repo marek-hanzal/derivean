@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (558 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (560 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Exact.hpp"
@@ -125,14 +125,15 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
         }
     }
 
-    toSpectral(b, air.vorticity, air.zetaRe, air.zetaIm);
+    SpectralWorkspace ws;
+    toSpectral(b, air.vorticity, air.zetaRe, air.zetaIm, &ws);
     std::vector<double> psiRe(static_cast<size_t>(b.modes)), psiIm(static_cast<size_t>(b.modes));
     for (int k = 0; k < b.modes; ++k) {
         psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
         psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
     }
-    toGrid(b, psiRe, psiIm, air.stream);
-    windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind);
+    toGrid(b, psiRe, psiIm, air.stream, &ws);
+    windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind, &ws);
 
     // Initialize closed global hydrologic mass ledger across ocean, vapour, snowpack, surface water & soil (DREV-014).
     const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(b.nLon);
@@ -195,14 +196,15 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const size_t total = size_t(nLat) * size_t(nLon);
 
     // 1. Reuse streamfunction & winds already synced by makeSpectralAir / end of prior step (DREV-026).
+    SpectralWorkspace ws;
     std::vector<double> psiRe(static_cast<size_t>(b.modes)), psiIm(static_cast<size_t>(b.modes));
     if (air.stream.size() != total || air.eastWind.size() != total || air.northWind.size() != total) {
         for (int k = 0; k < b.modes; ++k) {
             psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
             psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
         }
-        toGrid(b, psiRe, psiIm, air.stream);
-        windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind);
+        toGrid(b, psiRe, psiIm, air.stream, &ws);
+        windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind, &ws);
     }
 
     // 2. Real S2 solar geometry & TOA irradiance (W/m², L / 4πr²) at `instant`.
@@ -519,7 +521,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
 
     // 4. Transform vorticity back to spectral space & apply exact analytic Rossby-Haurwitz rotation exp(+i ω_R dt)
     //    together with exact analytic hyperdamping exp(-ν k⁴ dt) (unitary & unconditionally stable for all dt!).
-    toSpectral(b, nextVort, air.zetaRe, air.zetaIm);
+    toSpectral(b, nextVort, air.zetaRe, air.zetaIm, &ws);
     air.zetaRe[0] = 0.0;
     air.zetaIm[0] = 0.0;
     for (int k = 1; k < b.modes; ++k) {
@@ -539,14 +541,14 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             air.zetaIm[size_t(k)] = im;
         }
     }
-    toGrid(b, air.zetaRe, air.zetaIm, air.vorticity);
+    toGrid(b, air.zetaRe, air.zetaIm, air.vorticity, &ws);
     // Refresh streamfunction and winds from the newly damped vorticity so queries never lag one step.
     for (int k = 0; k < b.modes; ++k) {
         psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
         psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
     }
-    toGrid(b, psiRe, psiIm, air.stream);
-    windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind);
+    toGrid(b, psiRe, psiIm, air.stream, &ws);
+    windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind, &ws);
     air.temperature.swap(nextTemp);
     air.moisture.swap(nextMoist);
     air.cloudCover.swap(nextCloud);

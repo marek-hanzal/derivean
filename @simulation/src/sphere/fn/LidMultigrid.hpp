@@ -47,6 +47,7 @@ struct LidMultigridHierarchy {
     const IcoGrid* fineGrid{};
     std::vector<IcoGrid> coarseGrids; // levels 0 .. L-1
     std::vector<MgTransition> transitions; // transition l maps coarse level l <-> fine level l+1
+    std::vector<std::vector<std::array<int32_t, 6>>> levelNbr; // immutable padded neighbor table per level 0 .. L
 
     const IcoGrid& gridAt(int level) const {
         return level == int(coarseGrids.size()) ? *fineGrid : coarseGrids[size_t(level)];
@@ -55,13 +56,16 @@ struct LidMultigridHierarchy {
 };
 
 struct MgLevelData {
-    std::vector<Block2x2> diag, inv, edges;
-    std::vector<LidRow> rows;
-    std::vector<TangentVector> u, b, tmp, res;
+    // Double-precision coarse Galerkin operators (levels 0..L-1) preserve basal drag M
+    // even at K/M > 1e7 (cold planets, Tp <= 1050 K); V-cycle smoothers stream 128 B LidRowF32.
+    std::vector<Block2x2> diag, edges;
+    std::vector<LidRowF32> rows;
+    std::vector<TangentVectorF32> u, b, tmp, res;
 };
 
 struct LidMultigridWorkspace {
-    std::vector<MgLevelData> levels; // 0 .. L (level L only uses u, b, tmp, res)
+    std::vector<MgLevelData> levels; // 0 .. L (level L holds float u/b/tmp/res for mixed-precision V-cycle)
+    std::vector<double> blockDot;
     std::array<double, 24 * 24> l0Factor{};
     bool l0Factored{false};
 
@@ -72,16 +76,16 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
 
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const Block2x2> fineDiag,
-                       std::span<const Block2x2> fineInv,
                        std::span<const Block2x2> fineEdges,
                        LidMultigridWorkspace& ws, Workers* workers);
 
-void applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
-                             std::span<const LidRow> fineRows,
-                             std::span<const Block2x2> fineInv,
-                             LidMultigridWorkspace& ws,
-                             std::span<const TangentVector> rhs,
-                             std::span<TangentVector> out,
-                             Workers* workers);
+// Applies mixed-precision float32 symmetric SPD V-cycle preconditioner out = M_V^-1 rhs
+// and returns exact double fused dot(rhs, out).
+double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
+                               std::span<const LidRowF32> fineRows,
+                               LidMultigridWorkspace& ws,
+                               std::span<const TangentVector> rhs,
+                               std::span<TangentVector> out,
+                               Workers* workers);
 
 } // namespace derivean::sim

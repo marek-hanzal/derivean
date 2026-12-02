@@ -1,6 +1,8 @@
 #pragma once
 
 #include "sphere/fn/SphereLid.hpp"
+#include "sphere/fn/SphereRheology.hpp"
+#include "sphere/type/SphereTectonics.hpp"
 
 #include <cstddef>
 #include <vector>
@@ -10,11 +12,24 @@ namespace derivean::sim {
 class Workers;
 struct SpherePlanet;
 
+// Caller-owned scratch buffers for stepSphereTectonics (reused across advanceGeology steps,
+// released automatically on exit without retaining thread_local memory).
+struct SphereTectonicsScratch {
+    SphereRheologyWorkspacePtr rheology;
+    LidFlow flow;
+    std::vector<ArcSupply> totalArc;
+    std::vector<ArcSupply> stepArc;
+    std::vector<double> flux;
+    std::vector<double> stepEdgeSlip;
+};
+
 double slabVolumeAt(const SpherePlanet& planet, std::size_t cell);
 void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundaryM,
                                     std::vector<double>& conductance, std::vector<double>& slabCooling,
                                     std::vector<double>* plateVelEast = nullptr,
-                                    std::vector<double>* plateVelNorth = nullptr);
-void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers);
+                                    std::vector<double>* plateVelNorth = nullptr,
+                                    std::vector<double>* crustalHeatFlux = nullptr);
+void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers,
+                         SphereTectonicsScratch* scratch = nullptr);
 
 } // namespace derivean::sim

@@ -1,5 +1,8 @@
+// Lithospheric yield-strength envelope (261 lines): unified 2 K L1 lookup for olivine creep,
+// wet-quartz lower-crustal creep, and smooth Mei/Evans-Goetze Peierls plasticity plus damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
@@ -11,6 +14,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace derivean::sim {
 namespace {
@@ -18,38 +22,87 @@ namespace {
 constexpr double CohesionPa = 5.0e6;
 constexpr double ReferenceStrain = 1.0e-15;
 constexpr double MinimumStrain = 1.0e-18;
-// 3.2e23 Pa s keeps oceanic plates mobile (~3-5 cm/yr) even as the mature lithosphere thickens
-// past 60 km (Flesch et al. 2000; England & Molnar 1997), while intact cratons reach ~1.9e24 Pa s.
-constexpr double MaximumViscosity = 3.2e23;
-// Confining-pressure Byerlee friction increases with actual depth z through the upper ~50 km
-// seismogenic/semi-brittle zone (< ~700 °C; Kohlstedt et al. 1995; Zhong & Watts 2013), above the
-// Peierls plateau and ductile lower lithosphere.
-constexpr double BrittleDepthCapM = 50'000.0;
+// Rigid plate interiors (~1.5e24 Pa s oceanic, up to ~4.5e24 Pa s intact cratons;
+// Flesch et al. 2000; Rudi et al. 2020) give 10^3-10^4x plate-to-fault viscosity contrast.
+constexpr double MaximumViscosity = 1.5e24;
+// Anderson (1951) normal-vs-thrust faulting ratio: extensional yield is ~0.30x
+// compressional yield ((1 - sin phi)/(1 + sin phi)), enabling continental rifting.
+constexpr double AndersonExtensionRatio = 0.30;
+constexpr double DamageYieldDrop = 0.985;
+// Bercovici & Ricard (2014) plastic-work damage scale and intact grain-size nucleation threshold.
+constexpr double DamageWorkScaleJm3 = 8.0e6;
+constexpr double IntactDamageWorkFloorWm3 = 1.5e-8;
 constexpr double StressExponent = 3.5;
 constexpr double StrainExponent = 1.0 / StressExponent - 1.0;
+constexpr double MaxProfileEta = 1.0e30;
 
-double referenceViscosity(double kelvin) {
-    // Olivine dislocation creep at the reference strain rate. The temperature
-    // exponent is E/n (Hunter & Watts 2016, Table 3, credits/planet.md).
-    constexpr double activationKelvin = 530'000.0 / (StressExponent * 8.314462618);
-    constexpr double referenceKelvin = 1250.0;
+struct TempStrengthRow {
+    double olivineEta{};
+    double quartzEta{};
+    double peierlsYield{};
+};
+
+double computePeierlsYieldPa(double kelvin) {
+    // Low-temperature olivine Peierls plasticity with quadratic stress prefactor
+    // (Evans & Goetze 1979; Kohlstedt et al. 1995; Mei et al. 2010 Eq. 4):
+    //   ε̇_P = A_P (σ / σ_P0)² exp[-(E_P / R T) (1 - σ / σ_P0)²]
+    // Solving g(x) = 2 ln(x) - α (1 - x)² + ln(A_P / ε̇_ref) = 0 for x = σ / σ_P0 ∈ (0, 1)
+    // yields a unique, C^∞-smooth, strictly positive yield stress for all T > 0 (zero cliff at 1054 K).
+    constexpr double SigmaP0 = 8.5e9;
+    constexpr double EpOverR = 540'000.0 / 8.314462618;
+    constexpr double LogRateRatio = 61.608; // ln(5.7e11 / 1e-15)
+    const double alpha = EpOverR / std::max(150.0, kelvin);
+    double x = alpha > LogRateRatio ? std::max(0.05, 1.0 - std::sqrt(LogRateRatio / alpha)) : 0.05;
+    for (int it = 0; it < 10; ++it) {
+        const double omx = 1.0 - x;
+        const double g = 2.0 * exact::log(x) - alpha * omx * omx + LogRateRatio;
+        const double dg = 2.0 / x + 2.0 * alpha * omx;
+        const double next = std::clamp(x - g / dg, 1.0e-7, 0.999999);
+        if (std::abs(next - x) <= 1.0e-10 * x) { x = next; break; }
+        x = next;
+    }
+    constexpr double PeierlsTransitionPa = 150.0e6;
+    return exact::hypot(SigmaP0 * x, PeierlsTransitionPa);
+}
+
+// Single 851-entry 2 K lookup table (~20.4 KB, L1-resident) combining dry olivine creep
+// (Hunter & Watts 2016), wet quartz lower-crustal creep (Gleason & Tullis 1995; Burov & Watts 2006),
+// and Mei et al. (2010) / Evans & Goetze (1979) Peierls plasticity.
+TempStrengthRow tempStrengthAt(double kelvin) {
     constexpr int ColdK = 200, HotK = 1900, StepK = 2;
+    constexpr size_t Count = size_t((HotK - ColdK) / StepK + 1);
     static const auto table = [] {
-        std::array<double, (HotK - ColdK) / StepK + 1> result{};
-        for (size_t i = 0; i < result.size(); ++i) {
+        constexpr double OlivineActK = 530'000.0 / (StressExponent * 8.314462618);
+        constexpr double OlivineRefK = 1250.0;
+        constexpr double QuartzActK = 154'000.0 / (3.0 * 8.314462618);
+        constexpr double QuartzRefK = 850.0;
+        // Quartz-feldspar continental lower-crustal aggregate (~8e21 Pa s at 850 K, ~125x
+        // softer than dry olivine while resisting self-weight pancake collapse of 35 km
+        // continents; Gleason & Tullis 1995; Burov & Watts 2006; Burgmann & Dresen 2008).
+        constexpr double QuartzRefEta = 8.0e21;
+        std::array<TempStrengthRow, Count> result{};
+        for (size_t i = 0; i < Count; ++i) {
             const double t = ColdK + double(i) * StepK;
-            result[i] = LithosphereViscosity * exact::exp(activationKelvin * (1.0 / t - 1.0 / referenceKelvin));
+            const double tQ = std::max(250.0, t);
+            result[i] = {
+                std::min(MaxProfileEta, LithosphereViscosity * exact::exp(OlivineActK * (1.0 / t - 1.0 / OlivineRefK))),
+                std::min(MaxProfileEta, QuartzRefEta * exact::exp(QuartzActK * (1.0 / tQ - 1.0 / QuartzRefK))),
+                computePeierlsYieldPa(t),
+            };
         }
         return result;
     }();
     const double bin = (std::clamp(kelvin, double(ColdK), double(HotK)) - ColdK) / StepK;
-    const size_t i = std::min(size_t(bin), table.size() - 2);
-    return std::lerp(table[i], table[i + 1], bin - double(i));
+    const size_t i = std::min(size_t(bin), Count - 2);
+    const double f = bin - double(i);
+    const auto& lo = table[i];
+    const auto& hi = table[i + 1];
+    return {std::lerp(lo.olivineEta, hi.olivineEta, f),
+            std::lerp(lo.quartzEta, hi.quartzEta, f),
+            std::lerp(lo.peierlsYield, hi.peierlsYield, f)};
 }
 
 double strainFactor(double rate) {
-    // Separate the binary exponent from the significand. One small table
-    // spans the strain range resolved by a geological sheet solve.
     constexpr int Octaves = 24;
     constexpr int Intervals = 32;
     constexpr double tableRange = double(1u << Octaves);
@@ -78,100 +131,130 @@ double strainFactor(double rate) {
 } // namespace
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
-                                             double cratonShare, double damage) {
+                                             double cratonShare, double damage, double baseKelvin,
+                                             double felsicM, double minMaxViscosity) {
     LidStrengthProfile profile;
     if (thicknessM <= 0.0) return profile;
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
-    // Intact wet oceanic lithosphere uses effective mobile-lid Byerlee friction
-    // (~0.028, cohesion ~5 MPa; Kohlstedt et al. 1995; Moresi & Solomatov 1998;
-    // Tackley 2000, Fig. 3; Coltice et al. 2019), keeping oceanic plate interiors rigid
-    // while dehydrated cratonic shields are 3.5x stronger in yield (~0.098; Lenardic et al. 2003)
-    // and ~20x stiffer in olivine dislocation creep (Hirth & Kohlstedt 1996). Grain-size
-    // and pore-fluid damage weakens mature plate boundaries by 90% down to ~0.0028
-    // (Bercovici & Ricard 2014; Gao & Wang 2014), focusing strain into narrow ridges & trenches.
-    const double effectiveDmg = dmg * (1.0 - 0.55 * craton);
-    const double creepBoost = (1.0 + 20.0 * craton) / (1.0 + 99.0 * effectiveDmg);
-    const double yieldBoost = (1.0 + 2.5 * craton) * (1.0 - 0.90 * effectiveDmg);
-    profile.localMaxViscosity = MaximumViscosity * (1.0 + 5.0 * craton);
-    const double brittleDepth = BrittleDepthCapM * (1.0 + 0.50 * craton);
+    const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
+    // Intact cratonic shields have higher dry-olivine creep viscosity and friction
+    // (Hirth & Kohlstedt 1996; Lenardic et al. 2003), with no unbreakable damage floor
+    // (Bercovici & Ricard 2014; Gao & Wang 2014). Quartz lower-crustal weakening tracks
+    // damageWeakening = (1 - 0.985 * dmg) consistently with yieldBoost and workFloor so
+    // extending continental rifts never stall in a ductile-quartz dead zone at mid-damage.
+    const double damageWeakening = 1.0 - DamageYieldDrop * dmg;
+    const double creepBoost = (1.0 + 10.0 * craton) / (1.0 + 999.0 * dmg);
+    const double yieldBoost = (1.0 + 0.35 * craton) * damageWeakening;
+    const double quartzScale = (1.0 + 4.0 * craton) * damageWeakening;
+    const double baseCap = std::max(MaximumViscosity, minMaxViscosity);
+    profile.localMaxViscosity = float(std::min(MaxProfileEta, baseCap * (1.0 + 2.0 * craton) / (1.0 + 99.0 * dmg)));
     const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;
     const double cohesion = CohesionPa * yieldBoost;
+    const double crustDepth = std::max(0.0, felsicM);
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
-        const double temp = std::lerp(surfaceKelvin, PrimordialSolidusK, depthShare);
-        const double effectiveDepth = std::min(thicknessM * depthShare, brittleDepth);
-        profile.eta[size_t(layer)] = referenceViscosity(temp) * creepBoost;
-        profile.yield[size_t(layer)] = cohesion + frictionGradient * effectiveDepth;
+        const double z = thicknessM * depthShare;
+        const double temp = std::lerp(surfaceKelvin, lidBaseK, depthShare);
+        const auto row = tempStrengthAt(temp);
+        double eta = row.olivineEta * creepBoost;
+        if (z < crustDepth) eta = std::min(eta, row.quartzEta * quartzScale);
+        const double byerlee = cohesion + frictionGradient * z;
+        const double peierls = row.peierlsYield * yieldBoost;
+        profile.eta[size_t(layer)] = float(std::min(MaxProfileEta, eta));
+        profile.yield[size_t(layer)] = float(std::max(cohesion * 0.25, std::min(byerlee, peierls)));
     }
     profile.valid = true;
     return profile;
 }
 
-double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond) {
+double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
     if (!profile.valid) return 0.0;
     const double rate = std::max(MinimumStrain, strainPerSecond);
     const double factor = strainFactor(rate);
     const double inverseRate = 0.5 / rate;
-    const double cap = profile.localMaxViscosity;
+    const double cap = double(profile.localMaxViscosity);
+    const double anderson = std::lerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
     double sum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double ductile = profile.eta[size_t(layer)] * factor;
-        const double plastic = profile.yield[size_t(layer)] * inverseRate;
+        const double ductile = double(profile.eta[size_t(layer)]) * factor;
+        const double plastic = (double(profile.yield[size_t(layer)]) * anderson) * inverseRate;
         sum += std::min({ductile, plastic, cap});
     }
     return sum * (1.0 / 8.0);
 }
 
-double lidPlasticStrainForStrain(const LidStrengthProfile& profile, double strainPerSecond) {
-    if (!profile.valid) return 0.0;
+LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
+    if (!profile.valid || !(strainPerSecond > 0.0)) return {};
     const double rate = std::max(MinimumStrain, strainPerSecond);
     const double factor = strainFactor(rate);
     const double inverseRate = 0.5 / rate;
-    const double cap = profile.localMaxViscosity;
-    double sum = 0.0;
+    const double cap = double(profile.localMaxViscosity);
+    const double anderson = std::lerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
+    double strainSum = 0.0;
+    double workSum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double eta = profile.eta[size_t(layer)];
+        const double eta = double(profile.eta[size_t(layer)]);
         const double ductile = eta * factor;
-        const double yield = profile.yield[size_t(layer)];
+        const double yield = double(profile.yield[size_t(layer)]) * anderson;
         const double plastic = yield * inverseRate;
         if (plastic < std::min(ductile, cap)) {
+            const double atCap = cap > 0.0 ? yield / (2.0 * cap) : 0.0;
             const double ratio = yield / (2.0 * eta * ReferenceStrain);
-            const double atYield = ReferenceStrain * ratio * ratio * ratio * std::sqrt(ratio);
-            sum += std::max(0.0, strainPerSecond - atYield);
+            const double atDuctile = ratio < 1.0e6
+                ? ReferenceStrain * ratio * ratio * ratio * std::sqrt(ratio)
+                : std::numeric_limits<double>::infinity();
+            const double excessRate = std::max(0.0, strainPerSecond - std::max(atCap, atDuctile));
+            strainSum += excessRate;
+            workSum += yield * excessRate;
         }
     }
-    return sum * (1.0 / 8.0);
+    return {strainSum * (1.0 / 8.0), workSum * (1.0 / 8.0)};
+}
+
+LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
+                                      double surfaceKelvin, double baseKelvin, double currentDamage,
+                                      double dtYears, double magmaShare) {
+    const double old = std::clamp(currentDamage, 0.0, 1.0);
+    const auto resp = lidPlasticResponse(profile, strainPerSecond, extensionShare);
+    const double workFloorWm3 = IntactDamageWorkFloorWm3 * (1.0 - DamageYieldDrop * old);
+    const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
+    const double damageRate = (netWorkWm3 * JulianYear / DamageWorkScaleJm3) * std::clamp(1.0 - magmaShare, 0.0, 1.0);
+    const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
+    const double totalRate = damageRate + recoveryRate;
+    const double equilibrium = totalRate > 0.0 ? damageRate / totalRate : 0.0;
+    const double next = dtYears > 0.0
+        ? equilibrium + (old - equilibrium) * exact::exp(-totalRate * dtYears)
+        : old;
+    return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, damageRate, recoveryRate, equilibrium, next};
 }
 
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
-                                  double cratonShare, double damage) {
-    const auto profile = prepareLidStrengthProfile(surfaceKelvin, thicknessM, friction, cratonShare, damage);
+                                  double cratonShare, double damage, double baseKelvin,
+                                  double felsicM, double minMaxViscosity, double extensionShare) {
+    const auto profile = prepareLidStrengthProfile(surfaceKelvin, thicknessM, friction, cratonShare, damage,
+                                                   baseKelvin, felsicM, minMaxViscosity);
     if (!profile.valid) return {};
-    return {lidViscosityForStrain(profile, strainPerSecond), lidPlasticStrainForStrain(profile, strainPerSecond)};
+    return {lidViscosityForStrain(profile, strainPerSecond, extensionShare),
+            lidPlasticResponse(profile, strainPerSecond, extensionShare).plasticStrainPerSecond};
 }
 
 double basalLidViscosity() {
-    return referenceViscosity(PrimordialSolidusK);
+    return tempStrengthAt(PrimordialSolidusK).olivineEta;
 }
 
 double lidRootViscosity(double cratonShare) {
-    // Unstable Rayleigh-Taylor dripping nucleates across the lower lithospheric
-    // thermal boundary layer (1200-1500 K, midpoint 1350 K; Conrad & Molnar 1997, §3.2).
-    // Dehydrated cratonic keels are ~3x stiffer than damp oceanic roots (Hirth & Kohlstedt 1996;
-    // Lenardic et al. 2003; Jordan 1978), sustaining ~220 km shields vs ~92 km oceanic lids.
     constexpr double MidRootKelvin = 1350.0;
-    return referenceViscosity(MidRootKelvin) * std::lerp(1.0, 3.0, std::clamp(cratonShare, 0.0, 1.0));
+    return tempStrengthAt(MidRootKelvin).olivineEta * std::lerp(1.0, 3.0, std::clamp(cratonShare, 0.0, 1.0));
 }
 
-double lidDamageRecoveryPerYear(double surfaceKelvin) {
-    // Bercovici & Ricard (2014), Methods, credits/planet.md. The column's
-    // scalar damage uses the mid-lid temperature and grain-growth activation.
+double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {
     constexpr double activationKelvin = 300'000.0 / 8.314462618;
     constexpr double referenceMidpointK = 0.5 * (288.0 + PrimordialSolidusK);
     constexpr double referenceTimeYears = 160.0 * Myr;
-    const double midpointK = 0.5 * (std::max(surfaceKelvin, 0.0) + PrimordialSolidusK);
+    const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
+    const double midpointK = 0.5 * (std::max(surfaceKelvin, 0.0) + lidBaseK);
     return exact::exp(activationKelvin * (1.0 / referenceMidpointK - 1.0 / midpointK)) / referenceTimeYears;
 }
 

@@ -16,9 +16,20 @@
 namespace derivean::sim {
 namespace {
 
-// Huppert & Sparks (1988), Table 1, credits/planet.md.
+// Huppert & Sparks (1988), Table 1; Giordano et al. (2008), Table 1, credits/planet.md.
 constexpr double BasaltLiquidDensityKgM3 = 2700.0;
-constexpr double BasaltLiquidViscosityPaS = BasaltLiquidDensityKgM3 * 0.1;
+
+// Giordano et al. (2008) VFT melt viscosity for tholeiitic/arc basalt as a function
+// of actual magma temperature (K) and dissolved H2O (wt%): log10(η) = A + B(H2O)/(T - C(H2O)).
+double basaltMeltViscosityPaS(double magmaKelvin, double waterWtPct) {
+    const double w = std::clamp(waterWtPct, 0.0, 6.0);
+    const double logW = exact::log(1.0 + w);
+    const double B = std::max(1800.0, 5800.0 - 1150.0 * logW);
+    const double C = std::max(280.0, 560.0 - 95.0 * logW);
+    const double t = std::clamp(magmaKelvin, C + 120.0, 2400.0);
+    const double log10Eta = std::clamp(-4.55 + B / (t - C), 0.3, 5.0);
+    return exact::pow(10.0, log10Eta);
+}
 
 // Pansino et al. (2019), Table 2, credits/planet.md. Representative episodic
 // dike collection window over which a subcatchment assembles one batch.
@@ -151,14 +162,16 @@ double dikeExtrusiveShare(const DikeSupply& supply, std::span<const DikeRoofLaye
     const double gradient = Gravity * (supply.sourceDensityKgM3 - liquidDensity);
     if (!(gradient > 0.0) || !std::isfinite(gradient)) return 0.0;
 
-    // Davis et al. (2020), Eqs. 4–5, and (2023), Eq. 2.2, credits/planet.md.
+    // Davis et al. (2020), Eqs. 4–5, and (2023), Eq. 2.2; Lister (1994a), credits/planet.md.
+    // Steady dike flux rate (m³/s per unit strike) times episodic CollectionSeconds keeps
+    // dike propagation independent of step duration dt (no dt⁴ cutoff below 3169 yr).
     const double radius = dikeHeadRadiusM(gradient);
     const double radiusSq = radius * radius;
     const double criticalVolume = (16.0 * (1.0 - Poisson) / (9.0 * ShearModulusPa)) * gradient * radiusSq * radiusSq;
     const double strike = std::sqrt(std::min(supply.areaM2, 4.0 * radiusSq));
     if (!(strike > 0.0)) return 0.0;
-    const double timeShare = std::min(1.0, CollectionSeconds / supply.seconds);
-    const double pulseM2 = (scale / supply.areaM2) * (timeShare * strike) * liquidVol;
+    const double steadyFluxRateM2s = (scale / supply.areaM2) * (strike * liquidVol) / supply.seconds;
+    const double pulseM2 = steadyFluxRateM2s * CollectionSeconds;
     if (!(pulseM2 > criticalVolume / strike)) return 0.0;
 
     double densityContrast = 0.0;
@@ -177,11 +190,12 @@ double dikeExtrusiveShare(const DikeSupply& supply, std::span<const DikeRoofLaye
         return 0.0;
     if (cooling == 0.0) return 1.0;
 
-    // Lister (1994a), Eqs. 3.5 & 5.1; O'Neill et al. (2007), §2.4–2.5, credits/planet.md.
+    // Lister (1994a), Eqs. 3.5 & 5.1; O'Neill et al. (2007), §2.4–2.5; Giordano et al. (2008).
+    const double meltViscosityPaS = basaltMeltViscosityPaS(supply.magmaKelvin, waterWtPct);
     const double scaledHeight = height / 0.48;
     const double areaPerHeight = (0.75 * pulseM2) / scaledHeight;
     const double squared = areaPerHeight * areaPerHeight;
-    const double mobility = (Gravity / BasaltLiquidViscosityPaS) * densityContrast;
+    const double mobility = (Gravity / meltViscosityPaS) * densityContrast;
     const double reachScale = (mobility / DiffusivityM2s) * squared * squared / (scaledHeight * cooling * cooling);
     return reachScale > 1.0 ? 1.0 - exact::pow(reachScale, -0.2) : 0.0;
 }

@@ -85,21 +85,25 @@ White, R. S., McKenzie, D., O'Nions, R. K. (1992). Oceanic crustal thickness fro
 
 Foley, B. J., Bercovici, D. (2014). Scaling laws for convection with temperature-dependent viscosity and grain-damage. *Geophysical Journal International* 199(1), 580–603. [DOI](https://doi.org/10.1093/gji/ggu275) Section 3.1 gives the classical convective velocity dependence on the effective Rayleigh number to the power 2/3. `PlanetHeat.cpp` uses that mobile-lid scaling as the coherent solid-mantle velocity scale.
 
-Zahirovic, S., Müller, R. D., Seton, M., Flament, N. (2015). Tectonic speed limits from plate kinematic reconstructions. *Earth and Planetary Science Letters* 418, 40–52. The median reconstructed RMS plate speed over 200 million years supplies the reference scale of 0.04 m/yr. `SphereMantle.cpp` calibrates its reduced anomaly growth, decay and spectral damping at the corresponding 72.5 Myr reference overturn and advances them by the coherent speed divided by the mantle shell depth. Local conductive and slab heat terms integrate over elapsed time. [DOI](https://doi.org/10.1016/j.epsl.2015.02.037)
+Zahirovic, S., Müller, R. D., Seton, M., Flament, N. (2015). Tectonic speed limits from plate kinematic reconstructions. *Earth and Planetary Science Letters* 418, 40–52. The median reconstructed RMS plate speed over 200 million years supplies the reference scale of 0.04 m/yr (`ReferenceMantleSpeedMPerYear`) for `mantleConvectionSpeed`, while `SphereMantleSample.cpp` and `SphereMantle.cpp` compute physical Stokes buoyancy velocities directly from thermal anomalies and solid-mantle viscosity without RMS velocity renormalization. [DOI](https://doi.org/10.1016/j.epsl.2015.02.037)
 
-Kramer, S. C., Davies, D. R., and Wilson, C. R. (2021). Analytical solutions for mantle flow in cylindrical and spherical shells. *Geoscientific Model Development* 14(4), 1899–1919. Section 2.3 (Eqs. 27–49) gives the exact isoviscous spherical-shell poloidal Stokes solution for free-slip impermeable boundaries; `MantleStokes.cpp` and `SphereMantle.cpp` evaluate the tangential modal gains at the base of the 200 km asthenospheric channel instead of using a tuned monochromatic bandpass. [DOI](https://doi.org/10.5194/gmd-14-1899-2021)
+Kramer, S. C., Davies, D. R., and Wilson, C. R. (2021). Analytical solutions for mantle flow in cylindrical and spherical shells. *Geoscientific Model Development* 14(4), 1899–1919. Section 2.3 (Eqs. 27–49) gives the spherical-shell poloidal Stokes formulation used by `MantleStokes.cpp` and `SphereMantle.cpp` to evaluate tangential gains at the base of the 200 km asthenospheric channel and modal convective work across the mantle shell. [DOI](https://doi.org/10.5194/gmd-14-1899-2021)
+
+Hager, B. H. (1984). Subducted slabs and the geoid: Constraints on mantle rheology and flow. *Journal of Geophysical Research: Solid Earth* 89(B7), 6003–6015. A ~10–30× radial viscosity increase across the 660 km discontinuity (`LowerViscosityRatio = 20` at `MantleUpperLayerDepthM = 660 km`) informs the 2-layer free-slip Stokes kernel in `MantleStokes.cpp`, suppressing degree-1 dominance relative to whole-mantle broadband modes. [DOI](https://doi.org/10.1029/JB089iB07p06003)
 
 Bills, B. G., Adams, K. D., and Wesnousky, S. G. (2007). Viscosity structure of the crust and upper mantle in western Nevada from isostatic rebound patterns of the late Pleistocene Lake Lahontan high shoreline. *Journal of Geophysical Research: Solid Earth* 112, B06405. Equations 1 and 3 supply the hydro-isostatic surface water pressure load `-(ρ_w / ρ_m) d_w` applied to lithospheric flexure in `SphereSurface.cpp`. [DOI](https://doi.org/10.1029/2005JB003941)
 
-Zhong, S., and Watts, A. B. (2013). Lithospheric deformation induced by loading of the Hawaiian Islands and its implications for mantle rheology. *Journal of Geophysical Research: Solid Earth* 118, 6025–6048. Seismogenic/semi-brittle transition depth bounds (~40–50 km in old oceanic lithosphere) inform `BrittleDepthCapM` in `LidStrength.cpp`. [DOI](https://doi.org/10.1002/2013JB010467)
+Zhong, S., and Watts, A. B. (2013). Lithospheric deformation induced by loading of the Hawaiian Islands and its implications for mantle rheology. *Journal of Geophysical Research: Solid Earth* 118, 6025–6048. Seismogenic/semi-brittle lithospheric strength constraints alongside low-temperature olivine Peierls plasticity inform `LidStrength.cpp`. [DOI](https://doi.org/10.1002/2013JB010467)
 
 Monteux, J., Andrault, D., Samuel, H. (2016). On the cooling of a deep terrestrial magma ocean. *Earth and Planetary Science Letters* 448, 140–149. Section 2.1 models a 2,900 km mantle and discusses turbulent liquid heat transport and the sharp rheological transition near 35–40% melt. In `PlanetHeat.cpp` the effective heat-transport log-viscosity stays liquid-like above lock-up and steepens smoothly toward solid-state creep (`1 - (1 - transition)^8`) across 35–50% melt mass-averaged over the top two shallow mantle bins (`0–242 km`, lock-up at `Tp ≈ 1821 K`). The same transition weights the solid-framework contribution to coherent geological motion and gives the liquid branch zero coherent transport. [DOI](https://doi.org/10.1016/j.epsl.2016.05.010)
 
-Lenardic, A., Moresi, L.-N., Jellinek, A. M., and Manga, M. (2005). Continental insulation, mantle cooling, and the surface area of oceans and continents. *Earth and Planetary Science Letters* 234(3–4), 317–333. Section 2 treats lithospheric heat paths as a network of thermal resistances in parallel (`1 / max(boundaryM, lidM)` in `LidConductance.cpp`, `SphereRheology.cpp`, and `SphereTectonics.cpp`). `SphereMantle.cpp` couples differences in conductive flux to the 660 km PREM upper-mantle reservoir. [DOI](https://doi.org/10.1016/j.epsl.2005.01.038)
+Lenardic, A., Moresi, L.-N., Jellinek, A. M., and Manga, M. (2005). Continental insulation, mantle cooling, and the surface area of oceans and continents. *Earth and Planetary Science Letters* 234(3–4), 317–333. Section 2 treats lithospheric heat paths as a network of thermal resistances (`1 / max(boundaryM, lidM)` in `LidConductance.cpp` and `SphereRheology.cpp`, extended with series felsic crustal resistance and radiogenics in `SphereTectonics.cpp`). `SphereMantle.cpp` couples zero-mean lateral differences in mantle-base conductive flux and down-dip slab cooling to the 660 km PREM upper-mantle reservoir while `PlanetHeat.cpp` integrates global bulk conductive cooling without double-counting slabs. [DOI](https://doi.org/10.1016/j.epsl.2005.01.038)
 
-Chandrasekhar, S. (1961). *Hydrodynamic and Hydromagnetic Stability*. Oxford University Press. Chapter VI supplies the spherical-shell Rayleigh–Bénard dispersion relation used in `SphereMantle.cpp` to keep the $l=1$ dipole weak and damp grid-scale noise while exciting whole-mantle convective modes.
+Jaupart, C., and Mareschal, J.-C. (2015). Heat Flow and Thermal Structure of the Lithosphere. In *Treatise on Geophysics* (2nd ed.), vol. 6, 217–253. Representative felsic crustal thermal conductivity (`FelsicConductivity = 2.3 W/(m K)`) and upper-crustal radiogenic heat production (`CrustalRadiogenicProductionWm3 = 1.05e-6 W/m³` at 4.6 Gyr) inform continental blanketing in `SphereTectonics.cpp`. [DOI](https://doi.org/10.1016/B978-0-444-53802-4.00114-7)
 
-Bunge, H.-P., Richards, M. A., and Baumgardner, J. R. (1996). Effect of depth-dependent viscosity on the planform of mantle convection. *Nature* 379, 436–438. Lower-mantle viscosity stiffening modestly widens whole-mantle convective aspect ratio (~1.18×), balancing Earth's $l=2\text{--}4$ peak with broadband $l=5\text{--}6$ modes in `SphereMantle.cpp`. [DOI](https://doi.org/10.1038/379436a0)
+Chandrasekhar, S. (1961). *Hydrodynamic and Hydromagnetic Stability*. Oxford University Press. Chapter VI supplies the spherical-shell Rayleigh–Bénard convective stability framework used in `SphereMantle.cpp` with $Ra(t)$-dependent supercriticality so $l=1$ stays subcritical/damped while $l=2\text{--}6$ sustain broadband convection.
+
+Bunge, H.-P., Richards, M. A., and Baumgardner, J. R. (1996). Effect of depth-dependent viscosity on the planform of mantle convection. *Nature* 379, 436–438. Lower-mantle viscosity stiffening (20× at 660 km) widens whole-mantle convective planforms and balances Earth's $l=2\text{--}6$ convective spectrum against degree-1 collapse in `MantleStokes.cpp` and `SphereMantle.cpp`. [DOI](https://doi.org/10.1038/379436a0)
 
 Zhong, S., Zuber, M. T., Moresi, L., and Gurnis, M. (2000). Role of temperature-dependent viscosity and surface plates in spherical shell models of mantle convection. *Journal of Geophysical Research: Solid Earth* 105(B5), 11063–11082. Long-wavelength $l=2\text{--}3$ spherical-shell convection informs the modal growth spectrum in `SphereMantle.cpp`. [DOI](https://doi.org/10.1029/2000JB900003)
 
@@ -107,7 +111,7 @@ Zhong, S., Zhang, N., Li, Z.-X., and Roberts, J. H. (2007). Supercontinent–sup
 
 Gurnis, M. (1988). Large-scale mantle convection and the aggregation and dispersal of supercontinents. *Nature* 332, 695–699. Thermal insulation beneath continental lids reorganizing mantle downwellings into upwellings informs `exchangeLidHeat` in `SphereMantle.cpp`. [DOI](https://doi.org/10.1038/332695a0)
 
-Herzberg, C., Asimow, P. D., Arndt, N., Niu, Y., Lesher, C. M., Fitton, J. G., Cheadle, M. J., and Saunders, A. D. (2007). Temperatures in ambient mantle and plumes: Constraints from basalts, picrites, and komatiites. *Geochemistry, Geophysics, Geosystems* 8(2), Q02006. Characteristic plume/ambient thermal anomaly amplitude (~180 K) informs cubic Landau saturation in `SphereMantle.cpp`. [DOI](https://doi.org/10.1029/2006GC001390)
+Herzberg, C., Asimow, P. D., Arndt, N., Niu, Y., Lesher, C. M., Fitton, J. G., Cheadle, M. J., and Saunders, A. D. (2007). Temperatures in ambient mantle and plumes: Constraints from basalts, picrites, and komatiites. *Geochemistry, Geophysics, Geosystems* 8(2), Q02006. Characteristic plume/ambient thermal anomaly amplitude (~150–230 K peak; 60 K RMS at present Earth) informs $\Delta T_{\text{BL}}(t)$-scaled per-degree Bernoulli saturation in `SphereMantle.cpp`. [DOI](https://doi.org/10.1029/2006GC001390)
 
 ### Gravitational instability of the mantle root
 
@@ -125,13 +129,13 @@ England, P., McKenzie, D. (1983). Correction to: a thin viscous sheet model for 
 Tackley, P. J. (2000). Self-consistent generation of tectonic plates in time-dependent, three-dimensional mantle convection simulations. Part 1. Pseudoplastic yielding. *Geochemistry, Geophysics, Geosystems* 1(8), 1021. [DOI](https://doi.org/10.1029/2000GC000036)
 - **Used in** `LidMomentum.cpp` and `SphereRheology.cpp` for the spherical viscous sheet, basal drag and weakening through the effective yield stress.
 
-Moresi, L., and Solomatov, V. (1998). Mantle convection with a brittle lithosphere: thoughts on the global tectonic styles of the Earth and Venus. *Geophysical Journal International* 133(3), 669–682. Equations 7–9 give the strain-dependent effective viscosity for frictional yielding. `LidStrength.cpp` applies the stress cap alongside dislocation creep through the local conductive profile, regularizing the nearly rigid end at 10⁻¹⁸ s⁻¹ with a 3.2 × 10²³ Pa·s oceanic cap (1.92 × 10²⁴ Pa·s on cratons). [DOI](https://doi.org/10.1046/j.1365-246X.1998.00521.x)
+Moresi, L., and Solomatov, V. (1998). Mantle convection with a brittle lithosphere: thoughts on the global tectonic styles of the Earth and Venus. *Geophysical Journal International* 133(3), 669–682. Equations 7–9 give the strain-dependent effective viscosity for frictional yielding. `LidStrength.cpp` applies the stress cap alongside dislocation creep and Peierls plasticity through the local conductive profile, regularizing the nearly rigid end at 10⁻¹⁸ s⁻¹ with a 1.5 × 10²⁴ Pa·s oceanic cap (up to 4.5 × 10²⁴ Pa·s on intact cratons). [DOI](https://doi.org/10.1046/j.1365-246X.1998.00521.x)
 
 Rudi, J., Shih, Y.-H., and Stadler, G. (2020). Advanced Newton Methods for Geodynamical Models of Stokes Flow With Viscoplastic Rheologies. *Geochemistry, Geophysics, Geosystems* 21(9), e2020GC009059. Section 4.1 describes the Picard step with coefficients from the previous velocity. `SphereRheology.cpp` uses a bounded sequence of warm-started Picard solves of the thin sheet. [DOI](https://doi.org/10.1029/2020GC009059)
 
 Dziuk, G. (1988). Finite Elements for the Beltrami Operator on Arbitrary Surfaces. *Lecture Notes in Mathematics* 1357, 142–155. [DOI](https://doi.org/10.1007/BFb0082865)
 
-Dziuk, G., Elliott, C. M. (2013). Finite element methods for surface PDEs. *Acta Numerica* 22, 289–396. Section 4.3 describes continuous piecewise-linear elements on triangulated surfaces. `LidMomentum.cpp` uses the planar triangle basis and area integration for its membrane. [DOI](https://doi.org/10.1017/S0962492913000056)
+Dziuk, G., Elliott, C. M. (2013). Finite element methods for surface PDEs. *Acta Numerica* 22, 289–396. Section 4.3 describes continuous piecewise-linear elements on triangulated surfaces. `LidGeometry.cpp` and `LidMomentum.cpp` use the planar triangle basis and area integration for the thin-sheet membrane. [DOI](https://doi.org/10.1017/S0962492913000056)
 
 Hestenes, M. R., and Stiefel, E. (1952). Methods of conjugate gradients for solving linear systems. *Journal of Research of the National Bureau of Standards* 49(6), 409–436. `LidMomentum.cpp` uses preconditioned conjugate gradients for the symmetric membrane force balance. [DOI](https://doi.org/10.6028/jres.049.044)
 
@@ -139,7 +143,7 @@ Brandt, A. (1977). Multi-level adaptive solutions to boundary-value problems. *M
 
 Trottenberg, U., Oosterlee, C. W., and Schüller, A. (2001). *Multigrid*. Academic Press, ISBN 978-0-12-701070-0. Galerkin variational coarsening ($A_c = P^T A_f P$) and symmetric pre/post Chebyshev V-cycle smoothing for SPD preconditioned conjugate gradients in `LidMultigrid.cpp`.
 
-Dowell, M., and Jarratt, P. (1971). A modified regula falsi method for computing the root of an equation. *BIT Numerical Mathematics* 11(2), 168–174. `PlanetHeat.cpp` and `ArcPetrology.cpp` use safeguarded Illinois modified regula falsi with bisection fallback for monotonic thermal and hydrous-melting root solves. [DOI](https://doi.org/10.1007/BF01934364)
+Dowell, M., and Jarratt, P. (1971). A modified regula falsi method for computing the root of an equation. *BIT Numerical Mathematics* 11(2), 168–174. `RootFind.hpp` (`illinoisRoot`), used by `PlanetHeat.cpp`, `ArcPetrology.cpp`, and `MantleMelting.cpp`, applies safeguarded Illinois modified regula falsi with bisection fallback for monotonic thermal and hydrous-melting root solves. [DOI](https://doi.org/10.1007/BF01934364)
 
 ### Conductive lid strength and asthenospheric shear
 
@@ -153,7 +157,7 @@ Lenardic, A., Moresi, L. N., and Mühlhaus, H.-B. (2003). Longevity and stabilit
 
 England, P., and Molnar, P. (1997). Active deformation of Asia: From kinematics to dynamics. *Science* 278(5338), 647–650. Effective continental thin-sheet viscosity and strength scales inform `LidStrength.cpp`. [DOI](https://doi.org/10.1126/science.278.5338.647)
 
-Flesch, L. M., Holt, W. E., Haines, A. J., and Shen-Tu, B. (2000). Dynamics of the Pacific–North American plate boundary in the western United States. *Science* 287(5454), 834–836. Depth-averaged lithospheric viscosity (~10²²–10²³ Pa·s) informs the oceanic plate viscosity cap in `LidStrength.cpp`. [DOI](https://doi.org/10.1126/science.287.5454.834)
+Flesch, L. M., Holt, W. E., Haines, A. J., and Shen-Tu, B. (2000). Dynamics of the Pacific–North American plate boundary in the western United States. *Science* 287(5454), 834–836. Depth-averaged lithospheric viscosity contrasts (up to `1.5e24 Pa·s` rigid oceanic plate interiors and `4.5e24 Pa·s` intact cratons vs `10²⁰–10²¹ Pa·s` weak plate boundaries) inform the viscosity cap in `LidStrength.cpp`. [DOI](https://doi.org/10.1126/science.287.5454.834)
 
 Gao, X., and Wang, K. (2014). Strength of stick-slip and creeping subduction megathrusts from heat flow observations. *Science* 345(6200), 1038–1041. Low effective pore-pressured fault friction on mature plate boundaries informs the unified damage-weakening law in `LidStrength.cpp`. [DOI](https://doi.org/10.1126/science.1255487)
 
@@ -169,7 +173,7 @@ Höink, T., and Lenardic, A. (2010). Long wavelength convection, Poiseuille–Co
 
 Pollitz, F. F. (2019). Lithosphere and shallow asthenosphere rheology from observations of post-earthquake relaxation. *Physics of the Earth and Planetary Interiors* 293, 106271. The inferred range of steady upper-mantle viscosities contextualizes the adopted shear-layer viscosity. [DOI](https://doi.org/10.1016/j.pepi.2019.106271)
 
-Paulson, A., and Richards, M. A. (2009). On the resolution of radial viscosity structure in modelling long-wavelength postglacial rebound data. *Geophysical Journal International* 179(3), 1516–1526. Low-viscosity oceanic asthenosphere (`~5×10¹⁹ Pa·s`) informs the oceanic reference basal drag scale (`0.55 * BasalDrag`) in `SphereRheology.cpp`. [DOI](https://doi.org/10.1111/j.1365-246X.2009.04362.x)
+Paulson, A., and Richards, M. A. (2009). On the resolution of radial viscosity structure in modelling long-wavelength postglacial rebound data. *Geophysical Journal International* 179(3), 1516–1526. Low-viscosity asthenospheric channel thickness and bounded lateral viscosity contrast inform `basalDragScale` in `SphereRheology.cpp`. [DOI](https://doi.org/10.1111/j.1365-246X.2009.04362.x)
 
 Buffett, B. A., and Rowley, D. B. (2006). Plate bending at subduction zones: Consequences for the direction of plate motions. *Earth and Planetary Science Letters* 245(1–2), 359–364. Passive viscous resistance to subducting slab motion enters the LHS diagonal only (`passiveDragScale`) in `LidMomentum.cpp` and `SphereRheology.cpp`. [DOI](https://doi.org/10.1016/j.epsl.2006.03.011)
 
@@ -195,14 +199,9 @@ Ghosh, A., Holt, W. E., and Flesch, L. M. (2009). Contribution of gravitational 
 
 Jordan, T. H. (1978). Composition and development of the continental tectosphere. *Nature* 274, 544–548. The isopycnic tectosphere hypothesis (chemically depleted harzburgitic cratonic root ~200–250 km thick with ~1.5% compositional buoyancy) informs cratonic keel buoyancy and root resistance in `SphereColumnLoad.cpp` and `SphereCrust.cpp`. [DOI](https://doi.org/10.1038/274544a0)
 
-Lee, C.-T. A., Luffi, P., and Chin, E. J. (2011). Building and destroying continental mantle. *Annual Review of Earth and Planetary Sciences* 39, 59–90. Coeval extraction of depleted harzburgitic lithospheric mantle alongside felsic crust (~7.5 km depleted mantle per km felsic crust, reaching ~205 km beneath mature ~38 km cratons) informs `keelSpan` in `SphereColumnLoad.cpp`. [DOI](https://doi.org/10.1146/annurev-earth-040610-133505)
+Lee, C.-T. A., Luffi, P., and Chin, E. J. (2011). Building and destroying continental mantle. *Annual Review of Earth and Planetary Sciences* 39, 59–90. Coeval extraction of depleted harzburgitic lithospheric mantle alongside felsic crust (~7.5 km depleted mantle per km felsic crust, reaching ~205 km beneath mature ~38 km cratons), progressive keel stabilization (~250 Myr), and plume/rift keel destruction inform depleted cratonic keel buoyancy in `SphereColumnLoad.cpp` and `cratonKeel` in `SphereCrust.cpp`. [DOI](https://doi.org/10.1146/annurev-earth-040610-133505)
 
 Fleitout, L., and Froidevaux, C. (1982). Tectonics and topography for a lithosphere containing density heterogeneities. *Tectonics* 1(1), 21–56. The vertical density-moment dipole of a cold, chemically depleted cratonic root lowers continental gravitational potential energy without altering Airy elevation in `SphereColumnLoad.cpp`. [DOI](https://doi.org/10.1029/TC001i001p00021)
-
-### Kohlstedt, Evans and Mackwell 1995: strength of the lithosphere
-Kohlstedt, D. L., Evans, B., Mackwell, S. J. (1995). Strength of the lithosphere: constraints imposed by laboratory experiments. *Journal of Geophysical Research* 100(B9), 17587–17602. doi:10.1029/95JB01460
-- **Model:** the brittle–ductile transition depends on temperature, pressure, strain rate and pore conditions; the assumptions of any crust or mantle material model are to be documented against it.
-- **Used in:** planned, `.out/lead/handover/PLANET.md:241`.
 
 ## Earthquakes
 
@@ -401,7 +400,7 @@ Sammon, L. G., and McDonough, W. F. (2022). Quantifying Earth's radiogenic heat 
 
 Davies, J. H., and Davies, D. R. (2010). Earth's surface heat flux. *Solid Earth* 1, 5–24. [DOI](https://doi.org/10.5194/se-1-5-2010). Global heat-flow observations (~47 TW) constrain the present-day surface flux and core–mantle contribution in `PlanetHeat.cpp`.
 
-Dziewoński, A. M., and Anderson, D. L. (1981). Preliminary reference Earth model. *Physics of the Earth and Planetary Interiors* 25(4), 297–356. [DOI](https://doi.org/10.1016/0031-9201(81)90046-7). Upper-mantle, transition-zone, and lower-mantle depth-averaged densities supply the mantle mass and heat capacity profile (~$4.01\times 10^{24}\ \mathrm{kg}$) in `PlanetHeat.cpp`.
+Dziewoński, A. M., and Anderson, D. L. (1981). Preliminary reference Earth model. *Physics of the Earth and Planetary Interiors* 25(4), 297–356. [DOI](https://doi.org/10.1016/0031-9201(81)90046-7). Upper-mantle (`UpperMantleDensity = 3380 kg/m³`, 660 km discontinuity `MantleUpperLayerDepthM = 660 km`), transition-zone, and lower-mantle depth-averaged densities supply the mantle mass/heat capacity profile (~$4.01\times 10^{24}\ \mathrm{kg}$) in `PlanetHeat.cpp` and upper-mantle thermal blanketing in `SphereMantle.cpp`.
 
 Herzberg, C., Condie, K. C., and Korenaga, J. (2010). Thermal history of the Earth and its petrological expression. *Earth and Planetary Science Letters* 292(1–2), 79–88. [DOI](https://doi.org/10.1016/j.epsl.2010.01.022). Archean upper-mantle potential temperatures (~1850–1900 K) constrain the magma-ocean rheological lock-up depth and whole-mantle secular cooling in `PlanetHeat.cpp`.
 
@@ -461,7 +460,7 @@ Bower, D. J., Kitzmann, D., Wolf, A. S., Sanan, P., Dorn, C., and Oza, A. V. (20
 
 Carone et al. (2025), MagmOc 2.0, cited under the magma ocean energy balance above. Equations 1–4 give the coupled magma and gas mass balance and the incorporation of carbon into new crystals. Table 2 supplies a CO₂ solid-to-melt partition ratio of 0.002. `PlanetCarbon.cpp` uses this ratio and the solved candidate melt concentration for fractional crystallization. Initially solid mantle starts with its share of the seeded inventory. [DOI](https://doi.org/10.1051/0004-6361/202450307)
 
-Hamano, K., Abe, Y., and Genda, H. (2013). Emergence of two types of terrestrial planet on solidification of magma ocean. *Nature* 497, 607–610. [DOI](https://doi.org/10.1038/nature12163). The model uses a crystal partition coefficient of 10⁻⁴ and 1% trapped interstitial melt. `MantleWater.cpp` uses both fractions to retain water as silicates crystallize.
+Hamano, K., Abe, Y., and Genda, H. (2013). Emergence of two types of terrestrial planet on solidification of magma ocean. *Nature* 497, 607–610. [DOI](https://doi.org/10.1038/nature12163). The model uses a crystal partition coefficient of 10⁻⁴ and 1% trapped interstitial melt. `MantleWater.cpp` uses exact analytical Rayleigh fractionation (`1 - f^{D_eff}`) coupled to Bower et al. (2022) confining-pressure solubility crossover once the magma-ocean lid closes, ensuring step-size invariance across final freeze while retaining recycled solid-mantle water when melt is zero.
 
 #### Water partition at magmatic emplacement
 
@@ -584,7 +583,9 @@ Syracuse, E. M., van Keken, P. E., Abers, G. A., Suetsugu, D., Bina, C., Inoue, 
 
 Katz, R. F., Spiegelman, M., and Langmuir, C. H. (2003). A new parameterization of hydrous mantle melting. *Geochemistry, Geophysics, Geosystems* 4(9), 1073. Equations 1–19 and Table 2 supply the equilibrium melting curve across clinopyroxene exhaustion, water partitioning and the pressure-dependent saturation limit in `ArcPetrology.cpp`. Fig. 2 supplies the reference 15 mass percent clinopyroxene. `MagmaticWater.cpp` uses Eqs. 17–18 for the high-pressure saturation continuation and extraction of water by equilibrium batch melting with $D = 0.01$. [DOI](https://doi.org/10.1029/2002GC000433)
 
-`MantleMelting.cpp` reuses the same dry curve for decompressing mantle. It applies Eq. 23 and Table 2 with fixed solid expansivity and density and with cooling from the entropy of fusion. It integrates melt fraction, latent-cooled potential temperature weighted by melt production, and the Eq. 18 batch water extraction fraction along the available column. The 4 GPa depth bound follows the dry comparison in Table 3, which also uses data below 40% melting. Hotter columns follow the fitted phase curve through the liquidus.
+`MantleMelting.cpp` reuses the same dry curve for decompressing mantle, extended to 10 GPa (~309 km) with hydrous solidus depression (`waterMassFraction`). It applies Eq. 23 and Table 2 with fixed solid expansivity and density and with cooling from the entropy of fusion, integrating melt fraction, latent-cooled potential temperature weighted by melt production, and Eq. 18 batch water extraction independently at each tabulated column's onset depth.
+
+Herzberg, C., Raterron, P., and Zhang, J. (2000). New experimental observations on the anhydrous solidus for peridotite KLB-1. *Geochemistry, Geophysics, Geosystems* 1(11), 1051. [DOI](https://doi.org/10.1029/2000GC000089) and Hirschmann, M. M. (2000). Mantle solidus: Experimental constraints and the effects of peridotite composition. *Geochemistry, Geophysics, Geosystems* 1(10), 1042. [DOI](https://doi.org/10.1029/2000GC000070). High-pressure KLB-1 peridotite solidus/liquidus flattening above 3.5 GPa constrains the $C^1$ rational continuation to 10 GPa in `ArcPetrology.cpp` and `MantleMelting.cpp`.
 
 ### IAPWS 1992: water phase equilibrium
 
@@ -648,17 +649,19 @@ Bown, P. R., Lees, J. A., Young, J. R. (2004). Calcareous nannoplankton evolutio
 
 ### Mantle structure, stagnant-lid boundary layer and deep crustal hot zones
 
-Dziewoński, A. M., and Anderson, D. L. (1981). Preliminary reference Earth model. *Physics of the Earth and Planetary Interiors* 25(4), 297–356. Upper-mantle / 660 km discontinuity depth scale (`MantleBlanketingDepthM = 660 km`) and bulk mantle shell structure inform `PlanetHeat.cpp` and `SphereMantle.cpp`. [DOI](https://doi.org/10.1016/0031-9201(81)90046-7)
-
-Mitrovica, J. X., and Forte, A. M. (2004). A new inference of mantle viscosity based upon joint inversion of convection and glacial isostatic adjustment data. *Earth and Planetary Science Letters* 225(1–2), 177–189. Whole-mantle effective convective viscosity (`1.5e21 Pa s` at `Tp = 1600 K`, bridging ~10²¹ Pa s upper mantle and ~10²² Pa s lower mantle) informs `mantleSolidLogViscosity` in `PlanetHeat.cpp`. [DOI](https://doi.org/10.1016/j.epsl.2004.06.005)
+Mitrovica, J. X., and Forte, A. M. (2004). A new inference of mantle viscosity based upon joint inversion of convection and glacial isostatic adjustment data. *Earth and Planetary Science Letters* 225(1–2), 177–189. Whole-mantle effective convective viscosity (`1.5e21 Pa s` at `Tp = 1600 K`, bridging `UpperMantleRefViscosity = 3.5e20 Pa s` upper mantle and ~20x stiffer lower mantle) informs `mantleSolidLogViscosity` in `PlanetHeat.cpp` and Stokes buoyancy scaling in `SphereMantleSample.cpp`. [DOI](https://doi.org/10.1016/j.epsl.2004.06.005)
 
 Solomatov, V. S. (1995). Scaling of temperature- and stress-dependent viscosity convection. *Physics of Fluids* 7(2), 266–274. Conductive lid thickness as the controlling upper thermal boundary layer (`std::max(boundaryM, depth)` rather than double-counting series boundary layers) informs `LidConductance.cpp`. [DOI](https://doi.org/10.1063/1.868624)
 
 Schubert, G., Turcotte, D. L., and Olson, P. (2001). *Mantle Convection in the Earth and Planets*. Cambridge University Press. Spherical-shell Rayleigh–Bénard convective wavelength selection and mode dispersion inform `SphereMantle.cpp`. [DOI](https://doi.org/10.1017/CBO9780511612879)
 
-Becker, T. W., and Boschi, L. (2002). A comparison of tomographic and geodynamic mantle models. *Geochemistry, Geophysics, Geosystems* 3(1), 1003. Broadband spherical-harmonic mantle thermal heterogeneity spectrum across `l = 2..8` informs the supercritical Rayleigh–Bénard dispersion in `SphereMantle.cpp`. [DOI](https://doi.org/10.1029/2001GC000168)
+Becker, T. W., and Boschi, L. (2002). A comparison of tomographic and geodynamic mantle models. *Geochemistry, Geophysics, Geosystems* 3(1), 1003. Broadband spherical-harmonic mantle thermal heterogeneity spectrum across `l = 2..6` informs the supercritical Rayleigh–Bénard dispersion in `SphereMantle.cpp`. [DOI](https://doi.org/10.1029/2001GC000168)
 
-Hager, B. H., and O'Connell, R. J. (1979). Kinematic models of large-scale flow in the Earth's mantle. *Journal of Geophysical Research: Solid Earth* 84(B3), 1031–1048. Plate-driven toroidal Couette shearing of upper-mantle thermal anomalies informs the coupled plate-velocity advection in `SphereMantle.cpp` and `SphereTectonics.cpp`. [DOI](https://doi.org/10.1029/JB084iB03p01031)
+Eisenstat, S. C., and Walker, H. F. (1996). Choosing the forcing terms in an inexact Newton method. *SIAM Journal on Scientific Computing* 17(1), 16–32. Adaptive linear CG forcing tolerance (`tolScale` during early outer Picard passes) informs `SphereRheology.cpp` and `LidMomentum.cpp`. [DOI](https://doi.org/10.1137/0917003)
+
+Hager, B. H., and O'Connell, R. J. (1979). Kinematic models of large-scale flow in the Earth's mantle. *Journal of Geophysical Research: Solid Earth* 84(B3), 1031–1048. Plate-driven toroidal Couette shearing (`0.5 * v_tor`, projected via Helmholtz decomposition with zero poloidal self-advection) of upper-mantle thermal anomalies informs the coupled plate-velocity advection in `SphereMantle.cpp`, `SpectralBasis.cpp`, and `SphereTectonics.cpp`. [DOI](https://doi.org/10.1029/JB084iB03p01031)
+
+Bermejo, R., and Staniforth, A. (1992). The conversion of semi-Lagrangian advection schemes to quasi-monotone schemes. *Monthly Weather Review* 120(11), 2622–2632. Quasi-monotone transpolar bicubic semi-Lagrangian interpolation (`interpolateMantleCubic`) informs anomaly advection in `SphereMantle.cpp`. [DOI](https://doi.org/10.1175/1520-0493(1992)120<2622:TCATSL>2.0.CO;2)
 
 Ito, K., and Kennedy, G. C. (1971). An experimental study of the basalt–garnet granulite–eclogite transition. In *The Structure and Physical Properties of the Earth's Crust*, AGU Geophysical Monograph Series 14, 303–314. Together with Green & Ringwood (1967), bounds the ~1.15 GPa garnet-granulite to eclogite density transition for mafic lower-crust foundering in `SphereCrust.cpp`. [DOI](https://doi.org/10.1029/GM014p0303)
 
@@ -666,7 +669,7 @@ Annen, C., Blundy, J. D., and Sparks, R. S. J. (2006). The genesis of intermedia
 
 ### Subduction initiation, trench topography and sharp contact transport
 
-Li, Y., and Gurnis, M. (2024). Rapid shear zone weakening during subduction initiation. *Proceedings of the National Academy of Sciences* 121(22), e2404939121. Localized plastic convergence along candidate plate-boundary faults relative to flanking lithosphere informs `lidContactCompression` in `LidMomentum.cpp` and `LidMomentum.hpp`. [DOI](https://doi.org/10.1073/pnas.2404939121)
+Li, Y., and Gurnis, M. (2024). Rapid shear zone weakening during subduction initiation. *Proceedings of the National Academy of Sciences* 121(22), e2404939121. Localized plastic convergence along candidate plate-boundary faults relative to flanking lithosphere informs `lidContactCompression` in `LidContact.cpp` and `LidMomentum.hpp`. [DOI](https://doi.org/10.1073/pnas.2404939121)
 
 Sizova, E., Gerya, T., Brown, M., and Perchuk, L. L. (2010). Subduction styles in the Precambrian: Insight from numerical experiments. *Lithos* 116(3–4), 209–229. Together with van Hunen & van den Berg (2008), bounds the minimum Archean coherent oceanic slab thickness (`~22 km`) for sustained one-sided subduction in `SphereSubduction.cpp`. [DOI](https://doi.org/10.1016/j.lithos.2009.05.028)
 
@@ -677,3 +680,39 @@ Billen, M. I., and Gurnis, M. (2001). A low viscosity wedge in subduction zones.
 Gaskell, P. H., and Lau, A. K. C. (1988). Curvature-compensated convective transport: SMART, a new boundedness-preserving transport algorithm. *International Journal for Numerical Methods in Fluids* 8(6), 617–641. Bounded compressive advection at steep material discontinuities informs the ocean–continent margin flux blend in `SphereCrustTransport.cpp`. [DOI](https://doi.org/10.1002/fld.1650080602)
 
 Ubbink, O., and Issa, R. I. (1999). A method for capturing sharp fluid interfaces on arbitrary meshes. *Journal of Computational Physics* 153(1), 26–50. Bounded downwind interface-sharpening (CICSAM) blended strictly at ocean–continent material contacts informs `SphereCrustTransport.cpp`. [DOI](https://doi.org/10.1006/jcph.1999.6276)
+
+Anderson, E. M. (1951). *The Dynamics of Faulting and Dyke Formation with Applications to Britain* (2nd ed.). Oliver & Boyd, Edinburgh. Normal-versus-thrust faulting strength asymmetry (~0.30x lower yield in extension than compression) informs `LidStrength.cpp` and `SphereRheology.cpp`.
+
+Evans, B., and Goetze, C. (1979). The temperature variation of hardness of olivine and its implication for polycrystalline yield stress. *Journal of Geophysical Research* 84(B10), 5505–5524. Low-temperature olivine Peierls plasticity law informs `computePeierlsYieldPa` / `tempStrengthAt` in `LidStrength.cpp`. [DOI](https://doi.org/10.1029/JB084iB10p05505)
+
+Gleason, G. C., and Tullis, J. (1995). A flow law for dislocation creep of quartz aggregates determined with the molten salt cell. *Tectonophysics* 247(1–4), 1–23. Wet quartz/feldspar lower-crustal ductile flow law ("jelly sandwich" continental rheology) informs `tempStrengthAt` in `LidStrength.cpp`. [DOI](https://doi.org/10.1016/0040-1951(95)00011-B)
+
+Hubbert, M. K., and Rubey, W. W. (1959). Role of fluid pressure in mechanics of overthrust faulting: I. Mechanics of fluid-filled porous solids and its application to overthrust faulting. *Geological Society of America Bulletin* 70(2), 115–166. Pore-fluid reduction of effective lithospheric Byerlee friction in hydrated crust informs `SphereRheology.cpp`. [DOI](https://doi.org/10.1130/0016-7606(1959)70[115:ROFPIM]2.0.CO;2)
+
+Davies, G. F. (1994). Thermomechanical erosion of the lithosphere by mantle plumes. *Journal of Geophysical Research* 99(B8), 15,709–15,722; and Sleep, N. H. (1994). Lithospheric thinning by midplate mantle plumes and the thermal history of hot plume material ponded at sublithospheric depths. *Journal of Geophysical Research* 99(B5), 9327–9343. Basal convective plume erosion of thick cratonic lithosphere informs `SphereLid.cpp`. [DOI](https://doi.org/10.1029/94JB00119) · [DOI](https://doi.org/10.1029/94JB00240)
+
+Walker, H. F., and Ni, P. (2011). Anderson acceleration for fixed-point iterations. *SIAM Journal on Numerical Analysis* 49(4), 1715–1735; and Spiegelman, M., May, D. A., and Wilson, C. R. (2016). On the solvability of incompressible Stokes with viscoplastic rheologies in geodynamics. *Geochemistry, Geophysics, Geosystems* 17(6), 2213–2238. Safeguarded Anderson-accelerated Picard viscoplastic iteration in `log(lengthSquared)` space informs `SphereRheology.cpp`. [DOI](https://doi.org/10.1137/10078356X) · [DOI](https://doi.org/10.1002/2015GC006228)
+
+Stolper, E., Walker, D., Hager, B. H., and Hays, J. F. (1981). Melt segregation from partially molten source regions: The importance of melt density and source region size. *Journal of Geophysical Research* 86(B7), 6261–6271. Lower density of molten silicate magma (~0.90x solid) informs `SphereColumnLoad.cpp`. [DOI](https://doi.org/10.1029/JB086iB07p06261)
+
+Reuss, A. (1929). Berechnung der Fließgrenze von Mischkristallen auf Grund der Plastizitätsbedingung für Einkristalle. *Zeitschrift für Angewandte Mathematik und Mechanik* 9(1), 49–58. Reuss harmonic compliance averaging (`harmonicTriLength` in `LidMomentumInternal.hpp` / `LidMomentum.cpp`) and stress-consistent nodal strain partitioning (`recoverLidMomentumStrain` in `LidContact.cpp`) preserve narrow 1-cell fault localization. [DOI](https://doi.org/10.1002/zamm.19290090104)
+
+Burov, E. B., and Watts, A. B. (2006). The long-term strength of continental lithosphere: "jelly sandwich" or "crème brûlée"? *GSA Today* 16(1), 4–10. Weak wet-quartz lower crust between brittle upper crust and strong upper mantle ("jelly sandwich") informs `LidStrength.cpp`. [DOI](https://doi.org/10.1130/1052-5173(2006)016<4:TLTSOC>2.0.CO;2)
+
+Mei, S., Suzuki, A. M., Kohlstedt, D. L., Dixon, N. A., and Durham, W. B. (2010). Experimental constraints on the strength of the lithospheric mantle. *Journal of Geophysical Research: Solid Earth* 115, B08204. Quadratic-stress Peierls plasticity prefactor ensuring smooth positive high-stress olivine flow across all temperatures informs `computePeierlsYieldPa` / `tempStrengthAt` in `LidStrength.cpp`. [DOI](https://doi.org/10.1029/2009JB006873)
+
+Giordano, D., Russell, J. K., and Dingwell, D. B. (2008). Viscosity of magmatic liquids: A model. *Earth and Planetary Science Letters* 271(1–4), 123–134. Temperature- and dissolved-H₂O-dependent VFT silicate melt viscosity informs `basaltMeltViscosityPaS` in `DikeAscent.cpp`. [DOI](https://doi.org/10.1016/j.epsl.2008.03.038)
+
+Newman, S., and Lowenstern, J. B. (2002). VolatileCalc: a silicate melt–H₂O–CO₂ solution model written in Visual Basic for Excel. *Computers & Geosciences* 28(5), 597–604. Higher H₂O solubility in rhyolitic/felsic melts relative to basalt informs `partitionMagmaticWater` in `MagmaticWater.cpp`. [DOI](https://doi.org/10.1016/S0098-3004(01)00081-4)
+
+Bird, P. (1991). Lateral extrusion of lower crust from under high topography in the isostatic limit. *Journal of Geophysical Research: Solid Earth* 96(B6), 10275–10286; and Clark, M. K., and Royden, L. H. (2000). Topographic ooze: Building the eastern margin of Tibet by lower crustal flow. *Geology* 28(8), 703–706. Lower-crustal Poiseuille channel flow limiting overthickened hot orogens informs `exchangeSphereCrust` in `SphereCrust.cpp`. [DOI](https://doi.org/10.1029/91JB00370) · [DOI](https://doi.org/10.1130/0091-7613(2000)28<703:TOBTEM>2.0.CO;2)
+
+White, R., and McKenzie, D. (1989). Magmatism at rift zones: The generation of volcanic continental margins and flood basalts. *Journal of Geophysical Research: Solid Earth* 94(B6), 7685–7729. Decompression melting during continental lithospheric rifting and thinning informs `SphereMeltSupply.cpp`. [DOI](https://doi.org/10.1029/JB094iB06p07685)
+
+White, S. M., Crisp, J. A., and Spera, F. J. (2006). Long-term volumetric eruption rates and magma budgets. *Geochemistry, Geophysics, Geosystems* 7(3), Q03010. Arc intrusive-to-extrusive ratios and brittle-ductile conduit roofs inform `SphereHeatPipes.cpp`. [DOI](https://doi.org/10.1029/2005GC001002)
+
+Byerlee, J. (1978). Friction of rocks. *Pure and Applied Geophysics* 116(4–5), 615–626. Dry rock frictional strength gradient under hydrostatic pore pressure informs continental compressional/extensional yield in `SphereRheology.cpp`. [DOI](https://doi.org/10.1007/BF00876528)
+
+Bürgmann, R., and Dresen, G. (2008). Rheology of the lower crust and upper mantle: Evidence from rock mechanics, geodesy, and field observations. *Annual Review of Earth and Planetary Sciences* 36, 531–567. Effective quartz-feldspar continental lower-crustal viscosity supporting normal 35 km continental GPE informs `QuartzRefEta` in `LidStrength.cpp`. [DOI](https://doi.org/10.1146/annurev.earth.36.031207.124326)
+
+Saffer, D. M., and Tobin, H. J. (2011). Hydrogeology and mechanics of subduction zone forearcs: Fluid flow and pore pressure. *Annual Review of Earth and Planetary Sciences* 39, 157–186. Elevated pore-fluid pressure and weak phyllosilicate/serpentinite gouge reducing effective wet oceanic friction inform `SphereRheology.cpp`. [DOI](https://doi.org/10.1146/annurev-earth-040610-133408)

@@ -40,16 +40,20 @@ double primordialMeltExposure(double meltFraction) {
 }
 
 double chamberMeltSilica(double primitiveSilica, double basaltM3, double felsicM3,
-                         double mantleAnomalyK, bool volcanicArc) {
-    const double meltFraction = std::clamp(0.16 + mantleAnomalyK / 1800.0, 0.06, 0.30);
+                         double mantleAnomalyK, bool volcanicArc,
+                         double solvedMeltFraction, double activeFelsicMeltM3) {
+    const double meltFraction = solvedMeltFraction > 0.0
+        ? std::clamp(solvedMeltFraction, 0.02, 0.45)
+        : std::clamp(0.16 + mantleAnomalyK / 1800.0, 0.06, 0.30);
     const double mafic = partialMeltSilica(primitiveSilica, meltFraction);
-    if (!volcanicArc) return mafic;
+    if (!volcanicArc && !(activeFelsicMeltM3 > 0.0)) return mafic;
 
-    // Rooyakkers et al. (2022), credits/volcanism.md: recharge can mix a mafic melt with evolved crustal melt.
-    // The finite crustal reservoirs set the catchment mixture. Melt availability stands in for local fertility.
+    // Rooyakkers et al. (2022), credits/volcanism.md: recharge mixes mafic melt with evolved
+    // crustal melt (both active hot felsic melt stock and fertile solid felsic host).
     constexpr double crustalMelt = 0.705;
     const double maficMass = basaltM3 * definition::Basalt.density * 0.24;
-    const double felsicMass = felsicM3 * definition::Granite.density * 0.14;
+    const double felsicMass = (volcanicArc ? felsicM3 * 0.14 : 0.0) * definition::Granite.density
+                            + std::max(0.0, activeFelsicMeltM3) * definition::Granite.density;
     const double mass = maficMass + felsicMass;
     return mass > 0.0 ? (maficMass * mafic + felsicMass * crustalMelt) / mass : mafic;
 }

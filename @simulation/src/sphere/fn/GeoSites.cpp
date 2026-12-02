@@ -1,5 +1,6 @@
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
+#include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 
@@ -94,11 +95,20 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
         if (!(feed.extrusiveM3S > 0.0) || !std::isfinite(feed.extrusiveM3S)) continue;
         const double felsic = planet.felsic.size() == n ? planet.felsic[i] / grid.area[i] : 0.0;
         const double basalt = planet.basalt.size() == n ? planet.basalt[i] / grid.area[i] : 0.0;
+        const double activeFelsicMelt = planet.magmaticCrust.size() == n
+            ? planet.magmaticCrust[i].felsic.volume / grid.area[i] : 0.0;
         const double mantleAnomaly = planet.mantleTemp.size() == n ? double(planet.mantleTemp[i]) : 0.0;
-        const double maficSilica = chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic, mantleAnomaly, false);
+        const double lidM = lithosphereDepthAt(planet, i);
+        const auto meltCol = decompressionMelting(planet.state.mantlePotentialKelvin + mantleAnomaly,
+                                                  std::max(7'000.0, 0.25 * lidM));
+        const double solvedF = meltCol.sourceFluxDepthM > 0.0
+            ? std::clamp(meltCol.meltColumnM / meltCol.sourceFluxDepthM, 0.03, 0.40) : -1.0;
+        const double maficSilica = chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic,
+                                                     mantleAnomaly, false, solvedF, activeFelsicMelt);
         const double arcShare = feed.arcM3S / feed.extrusiveM3S;
         const double arcSilica = arcShare > 0.0
-            ? chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic, mantleAnomaly, true)
+            ? chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic,
+                                mantleAnomaly, true, solvedF, activeFelsicMelt)
             : maficSilica;
         const double silica = std::lerp(maficSilica, arcSilica, arcShare);
         const Material rock = volcanicRock(silica);

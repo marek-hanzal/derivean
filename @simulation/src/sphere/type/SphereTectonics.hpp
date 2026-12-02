@@ -46,6 +46,8 @@ struct SphereTectonics {
     std::vector<ArcSupply> arcSupply; // previous interval's throughput at the wedge columns
     std::shared_ptr<const ArcGeometry> arcGeometry;
     std::shared_ptr<const LidMomentumGeometry> lidGeometry;
+    double lastForceError{}; // latest viscoplastic nonlinear force residual (<= 1.0 converged)
+    bool lastSolveConverged{true}; // true when nonlinear solver met force error <= 1.0
 };
 
 } // namespace derivean::sim

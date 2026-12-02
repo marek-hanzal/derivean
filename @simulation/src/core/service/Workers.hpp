@@ -99,6 +99,11 @@ public:
 
 private:
     static constexpr int MaxParallelSlots = 16;
+#if defined(__APPLE__) && defined(__aarch64__)
+    static constexpr size_t WorkerCacheLine = 128;
+#else
+    static constexpr size_t WorkerCacheLine = 64;
+#endif
 
     struct Entry {
         int priority;
@@ -106,16 +111,19 @@ private:
         std::function<void()> task;
     };
 
-    struct alignas(64) ParallelSlot {
+    // Separate hot atomics onto distinct hardware cache lines (128 B on Apple Silicon, 64 B elsewhere)
+    // to eliminate false sharing across cores.
+    struct alignas(WorkerCacheLine) ParallelSlot {
         std::atomic<uint32_t> state{0}; // 0 = free, 1 = active, 2 = claiming/draining
-        std::atomic<int> nextPart{0};
-        std::atomic<int> remainingParts{0};
-        std::atomic<int> activeWorkers{0};
         int parts{0};
         int count{0};
         int priority{Leaf};
         const void* body{nullptr};
         void (*invoke)(const void*, int, int){nullptr};
+        alignas(WorkerCacheLine) std::atomic<int> nextPart{0};
+        alignas(WorkerCacheLine) std::atomic<int> remainingParts{0};
+        alignas(WorkerCacheLine) std::atomic<bool> callerWaiting{false};
+        alignas(WorkerCacheLine) std::atomic<int> activeWorkers{0};
     };
 
     void parallelForRaw(int count, const void* body, void (*invoke)(const void*, int, int), int grain, int priority);
@@ -134,12 +142,12 @@ private:
     std::condition_variable wake_;
     uint64_t submitted_{};
 
-    alignas(64) std::atomic<bool> stopping_{false};
-    alignas(64) std::atomic<bool> hasQueued_{false};
-    alignas(64) std::atomic<uint32_t> activeSlotsMask_{0};
-    alignas(64) std::atomic<uint32_t> parkEpoch_{0};
-    alignas(64) std::atomic<int> sleepingWorkers_{0};
-    alignas(64) std::atomic<int> helpWaiters_{0};
+    alignas(WorkerCacheLine) std::atomic<bool> stopping_{false};
+    alignas(WorkerCacheLine) std::atomic<bool> hasQueued_{false};
+    alignas(WorkerCacheLine) std::atomic<uint32_t> activeSlotsMask_{0};
+    alignas(WorkerCacheLine) std::atomic<uint32_t> parkEpoch_{0};
+    alignas(WorkerCacheLine) std::atomic<int> sleepingWorkers_{0};
+    alignas(WorkerCacheLine) std::atomic<int> helpWaiters_{0};
     std::array<ParallelSlot, MaxParallelSlots> slots_{};
 };
 

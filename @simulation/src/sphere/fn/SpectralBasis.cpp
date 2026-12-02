@@ -1,54 +1,42 @@
-// Cohesive Gauss-Legendre quadrature, orthonormal P_lm and radix-2 FFT transform owner (338 lines).
+// Cohesive Gauss-Legendre quadrature, N-S parity P_lm, paired real radix-2 FFT, curl and Helmholtz owner (477 lines).
 #include "sphere/fn/SpectralBasis.hpp"
-#include "core/fn/Exact.hpp"
 
+#include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <mutex>
 #include <numbers>
+#include <unordered_map>
 
 namespace derivean::sim {
 namespace {
 
-// In-place radix-2 Cooley-Tukey FFT on power-of-2 length n (inverse == false: forward e^{-i 2π k j / n}).
-void fftRadix2(double* re, double* im, int n, bool inverse) {
-    for (int i = 1, j = 0; i < n; ++i) {
-        int bit = n >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
+// In-place radix-2 Cooley-Tukey FFT using precomputed bit-reversal and exact twiddle tables.
+void fftRadix2(const SpectralBasis& b, double* re, double* im, bool inverse) {
+    const int n = b.nLon;
+    const int* __restrict bitRev = b.fftBitRev.data();
+    for (int i = 0; i < n; ++i) {
+        const int j = bitRev[i];
         if (i < j) {
             std::swap(re[i], re[j]);
             std::swap(im[i], im[j]);
         }
     }
-    // Precompute exact stage twiddle steps once per power-of-2 stage (up to 2^14 = 16384).
-    static const auto twiddles = [] {
-        std::array<std::pair<double, double>, 15> t{};
-        for (int s = 1; s < 15; ++s) {
-            const double ang = 2.0 * std::numbers::pi / double(1 << s);
-            t[size_t(s)] = {exact::cos(ang), exact::sin(ang)};
-        }
-        return t;
-    }();
+    const double* __restrict twRe = b.fftTwiddleRe.data();
+    const double* __restrict twIm = b.fftTwiddleIm.data();
     const double sign = inverse ? 1.0 : -1.0;
-    int stage = 1;
-    for (int len = 2; len <= n; len <<= 1, ++stage) {
-        double wStepRe, wStepIm;
-        if (stage < 15) {
-            wStepRe = twiddles[size_t(stage)].first;
-            wStepIm = sign * twiddles[size_t(stage)].second;
-        } else {
-            const double ang = sign * 2.0 * std::numbers::pi / double(len);
-            wStepRe = exact::cos(ang);
-            wStepIm = exact::sin(ang);
-        }
+    for (int len = 2; len <= n; len <<= 1) {
         const int half = len >> 1;
+        const double* __restrict wRePtr = twRe + half;
+        const double* __restrict wImPtr = twIm + half;
         for (int i = 0; i < n; i += len) {
-            double wRe = 1.0, wIm = 0.0;
             for (int j = 0; j < half; ++j) {
+                const double wRe = wRePtr[j];
+                const double wIm = sign * wImPtr[j];
                 const int u = i + j, v = u + half;
                 const double tRe = re[v] * wRe - im[v] * wIm;
                 const double tIm = re[v] * wIm + im[v] * wRe;
@@ -56,15 +44,12 @@ void fftRadix2(double* re, double* im, int n, bool inverse) {
                 im[v] = im[u] - tIm;
                 re[u] += tRe;
                 im[u] += tIm;
-                const double nwRe = wRe * wStepRe - wIm * wStepIm;
-                wIm = wRe * wStepIm + wIm * wStepRe;
-                wRe = nwRe;
             }
         }
     }
     if (!inverse) {
         const double invN = 1.0 / double(n);
-        for (int i = 0; i < n; ++i) re[i] *= invN, im[i] *= invN;
+        for (int i = 0; i < n; ++i) { re[i] *= invN; im[i] *= invN; }
     }
 }
 
@@ -73,9 +58,8 @@ void gaussLegendre(int n, std::vector<double>& mu, std::vector<double>& weight) 
     weight.resize(size_t(n));
     const int half = (n + 1) / 2;
     for (int i = 0; i < half; ++i) {
-        // Descending from north (+1) to south (-1).
         double x = exact::cos(std::numbers::pi * (double(i) + 0.75) / (double(n) + 0.5));
-        double dp = 0;
+        double dp = 0.0;
         for (int iter = 0; iter < 16; ++iter) {
             double p0 = 1.0, p1 = x;
             for (int k = 2; k <= n; ++k) {
@@ -112,6 +96,7 @@ SpectralBasis makeSpectralBasis(int truncation) {
     b.nLat = ((3 * truncation + 4) / 4) * 2;
     b.nLon = nextPowerOf2(std::max(3 * truncation + 1, 2 * b.nLat));
     b.modes = (truncation + 1) * (truncation + 2) / 2;
+    const int halfLat = b.nLat / 2;
 
     gaussLegendre(b.nLat, b.mu, b.weight);
     b.lat.resize(size_t(b.nLat));
@@ -128,8 +113,27 @@ SpectralBasis makeSpectralBasis(int truncation) {
         b.sinLon[size_t(i)] = exact::sin(lon);
     }
 
-    b.P.assign(size_t(b.modes) * size_t(b.nLat), 0.0);
-    b.dP.assign(size_t(b.modes) * size_t(b.nLat), 0.0);
+    // Precompute exact FFT bit-reversal permutation and stage twiddle tables.
+    b.fftBitRev.resize(size_t(b.nLon));
+    for (int i = 0, j = 0; i < b.nLon; ++i) {
+        b.fftBitRev[size_t(i)] = j;
+        int bit = b.nLon >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+    }
+    b.fftTwiddleRe.assign(size_t(b.nLon), 1.0);
+    b.fftTwiddleIm.assign(size_t(b.nLon), 0.0);
+    for (int len = 2; len <= b.nLon; len <<= 1) {
+        const int half = len >> 1;
+        for (int j = 0; j < half; ++j) {
+            const double ang = 2.0 * std::numbers::pi * double(j) / double(len);
+            b.fftTwiddleRe[size_t(half + j)] = exact::cos(ang);
+            b.fftTwiddleIm[size_t(half + j)] = exact::sin(ang);
+        }
+    }
+
+    b.P.assign(size_t(b.modes) * size_t(halfLat), 0.0);
+    b.dP.assign(size_t(b.modes) * size_t(halfLat), 0.0);
     b.lapInv.assign(size_t(b.modes), 0.0);
     b.lapSq.assign(size_t(b.modes), 0.0);
     b.modeL.resize(size_t(b.modes));
@@ -150,36 +154,26 @@ SpectralBasis makeSpectralBasis(int truncation) {
         }
     }
 
-    // Orthonormal associated Legendre polynomials P_lm with ∫_{-1}^1 P_lm² dμ = 2.
-    // Diagonal: P_00 = 1, P_mm = sqrt((2m+1)/(2m)) * cosLat * P_{m-1,m-1}.
-    // Column:   P_lm = a_lm * mu * P_{l-1,m} - b_lm * P_{l-2,m}
-    // Derivative: (1 - μ²) dP_lm/dμ = l * eps_{l+1,m} * P_{l+1,m} - (l + 1) * eps_{l,m} * P_{l-1,m}
-    // where eps_{l,m} = sqrt((l² - m²) / (4 l² - 1)).
+    // Northern-hemisphere orthonormal associated Legendre polynomials P_lm and (1-μ²) dP_lm/dμ.
     const auto eps = [](int l, int m) -> double {
         return l <= m ? 0.0 : std::sqrt(double(l * l - m * m) / double(4 * l * l - 1));
     };
-
-    for (int j = 0; j < b.nLat; ++j) {
+    for (int j = 0; j < halfLat; ++j) {
         const double x = b.mu[size_t(j)], c = b.cosLat[size_t(j)];
         double diag = 1.0;
         for (int m = 0; m <= truncation; ++m) {
             if (m > 0) diag *= std::sqrt(double(2 * m + 1) / double(2 * m)) * c;
             double pPrev = 0.0, pCurr = diag;
-            b.P[size_t(spectralMode(truncation, m, m)) * size_t(b.nLat) + size_t(j)] = pCurr;
+            b.P[size_t(spectralMode(truncation, m, m)) * size_t(halfLat) + size_t(j)] = pCurr;
             for (int l = m + 1; l <= truncation + 1; ++l) {
                 const double eCurr = eps(l, m);
                 const double ePrev = eps(l - 1, m);
                 const double pNext = (x * pCurr - ePrev * pPrev) / eCurr;
-                // Now we have P_{l-2,m}=pPrev, P_{l-1,m}=pCurr, P_{l,m}=pNext:
-                // Compute dP for degree (l - 1): (1-x²) dP_{l-1,m}/dx = (l-1)*eCurr*pNext - l*ePrev*pPrev?
-                // Careful: standard identity is (1-x²) dP_n/dx = -n*x*P_n + n*P_{n-1} (unnormalized)
-                // For normalized P_lm: (1-x²) dP_lm/dx = -l * eps(l+1,m) * P_{l+1,m} + (l+1) * eps(l,m) * P_{l-1,m}.
                 const int deg = l - 1;
-                b.dP[size_t(spectralMode(truncation, deg, m)) * size_t(b.nLat) + size_t(j)] =
+                b.dP[size_t(spectralMode(truncation, deg, m)) * size_t(halfLat) + size_t(j)] =
                     double(deg + 1) * ePrev * pPrev - double(deg) * eCurr * pNext;
-                if (l <= truncation) {
-                    b.P[size_t(spectralMode(truncation, l, m)) * size_t(b.nLat) + size_t(j)] = pNext;
-                }
+                if (l <= truncation)
+                    b.P[size_t(spectralMode(truncation, l, m)) * size_t(halfLat) + size_t(j)] = pNext;
                 pPrev = pCurr;
                 pCurr = pNext;
             }
@@ -188,151 +182,296 @@ SpectralBasis makeSpectralBasis(int truncation) {
     return b;
 }
 
-void toSpectral(const SpectralBasis& b, const std::vector<double>& grid, std::vector<double>& re, std::vector<double>& im) {
-    const int nLat = b.nLat, nLon = b.nLon, T = b.truncation;
+std::shared_ptr<const SpectralBasis> sharedSpectralBasis(int truncation) {
+    static std::mutex cacheMutex;
+    static std::unordered_map<int, std::shared_ptr<const SpectralBasis>> cache;
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    auto& slot = cache[truncation];
+    if (!slot) slot = std::make_shared<const SpectralBasis>(makeSpectralBasis(truncation));
+    return slot;
+}
+
+void toSpectral(const SpectralBasis& b, const std::vector<double>& grid,
+                std::vector<double>& re, std::vector<double>& im, SpectralWorkspace* externalWs) {
+    const int nLat = b.nLat, nLon = b.nLon, T = b.truncation, halfLat = nLat / 2;
     assert(int(grid.size()) == nLat * nLon);
     re.assign(size_t(b.modes), 0.0);
     im.assign(size_t(b.modes), 0.0);
 
-    // Row-wise forward FFT: f_m(lat_j) = (1/nLon) Σ_i f(lat_j, lon_i) e^{-i m lon_i}.
-    std::vector<double> fourierRe(size_t(nLat) * size_t(T + 1));
-    std::vector<double> fourierIm(size_t(nLat) * size_t(T + 1));
-    std::vector<double> bufRe(static_cast<size_t>(nLon)), bufIm(static_cast<size_t>(nLon));
-    for (int j = 0; j < nLat; ++j) {
-        const double* row = grid.data() + size_t(j) * size_t(nLon);
-        std::copy_n(row, nLon, bufRe.data());
-        std::fill(bufIm.begin(), bufIm.end(), 0.0);
-        fftRadix2(bufRe.data(), bufIm.data(), nLon, false);
+    SpectralWorkspace localWs;
+    SpectralWorkspace& ws = externalWs ? *externalWs : localWs;
+    const size_t halfGrid = size_t(T + 1) * size_t(halfLat);
+    ws.symRe.resize(halfGrid);
+    ws.symIm.resize(halfGrid);
+    ws.antiRe.resize(halfGrid);
+    ws.antiIm.resize(halfGrid);
+    ws.bufRe.resize(size_t(nLon));
+    ws.bufIm.resize(size_t(nLon));
+
+    // Pair north row j and south row (nLat-1-j) into one complex FFT (2x fewer FFTs).
+    for (int j = 0; j < halfLat; ++j) {
+        const double* rowN = grid.data() + size_t(j) * size_t(nLon);
+        const double* rowS = grid.data() + size_t(nLat - 1 - j) * size_t(nLon);
+        std::copy_n(rowN, nLon, ws.bufRe.data());
+        std::copy_n(rowS, nLon, ws.bufIm.data());
+        fftRadix2(b, ws.bufRe.data(), ws.bufIm.data(), false);
         const double w = 0.5 * b.weight[size_t(j)];
-        for (int m = 0; m <= T; ++m) {
-            fourierRe[size_t(m) * size_t(nLat) + size_t(j)] = w * bufRe[size_t(m)];
-            fourierIm[size_t(m) * size_t(nLat) + size_t(j)] = w * bufIm[size_t(m)];
+        ws.symRe[size_t(j)] = w * (ws.bufRe[0] + ws.bufIm[0]);
+        ws.symIm[size_t(j)] = 0.0;
+        ws.antiRe[size_t(j)] = w * (ws.bufRe[0] - ws.bufIm[0]);
+        ws.antiIm[size_t(j)] = 0.0;
+        for (int m = 1; m <= T; ++m) {
+            const double zrP = ws.bufRe[size_t(m)], ziP = ws.bufIm[size_t(m)];
+            const double zrM = ws.bufRe[size_t(nLon - m)], ziM = ws.bufIm[size_t(nLon - m)];
+            const double nRe = 0.5 * (zrP + zrM), nIm = 0.5 * (ziP - ziM);
+            const double sRe = 0.5 * (ziP + ziM), sIm = 0.5 * (zrM - zrP);
+            const size_t off = size_t(m) * size_t(halfLat) + size_t(j);
+            ws.symRe[off] = w * (nRe + sRe);
+            ws.symIm[off] = w * (nIm + sIm);
+            ws.antiRe[off] = w * (nRe - sRe);
+            ws.antiIm[off] = w * (nIm - sIm);
         }
     }
 
-    // Gauss-Legendre projection onto P_lm: a_lm = 0.5 * Σ_j w_j P_lm(μ_j) f_m(μ_j).
+    // N-S parity Legendre projection over halfLat rows (2x fewer FLOPs).
     for (int m = 0; m <= T; ++m) {
-        const double* fRe = fourierRe.data() + size_t(m) * size_t(nLat);
-        const double* fIm = fourierIm.data() + size_t(m) * size_t(nLat);
+        const double* sRe = ws.symRe.data() + size_t(m) * size_t(halfLat);
+        const double* sIm = ws.symIm.data() + size_t(m) * size_t(halfLat);
+        const double* aRe = ws.antiRe.data() + size_t(m) * size_t(halfLat);
+        const double* aIm = ws.antiIm.data() + size_t(m) * size_t(halfLat);
         for (int l = m; l <= T; ++l) {
             const int idx = spectralMode(T, l, m);
-            const double* p = b.P.data() + size_t(idx) * size_t(nLat);
-            double sRe = 0, sIm = 0;
-            for (int j = 0; j < nLat; ++j) {
-                const double tRe = p[j] * fRe[j], tIm = p[j] * fIm[j];
-                sRe += tRe;
-                sIm += tIm;
+            const double* p = b.P.data() + size_t(idx) * size_t(halfLat);
+            const double* fRe = ((l - m) & 1) ? aRe : sRe;
+            const double* fIm = ((l - m) & 1) ? aIm : sIm;
+            double accRe = 0.0, accIm = 0.0;
+            for (int j = 0; j < halfLat; ++j) {
+                accRe += p[j] * fRe[j];
+                accIm += p[j] * fIm[j];
             }
-            re[size_t(idx)] = sRe;
-            im[size_t(idx)] = (m == 0) ? 0.0 : sIm;
+            re[size_t(idx)] = accRe;
+            im[size_t(idx)] = (m == 0) ? 0.0 : accIm;
         }
     }
 }
 
-void toGrid(const SpectralBasis& b, const std::vector<double>& re, const std::vector<double>& im, std::vector<double>& grid) {
-    const int nLat = b.nLat, nLon = b.nLon, T = b.truncation;
+void toGrid(const SpectralBasis& b, const std::vector<double>& re, const std::vector<double>& im,
+            std::vector<double>& grid, SpectralWorkspace* externalWs) {
+    const int nLat = b.nLat, nLon = b.nLon, T = b.truncation, halfLat = nLat / 2;
     grid.resize(size_t(nLat) * size_t(nLon));
-    std::vector<double> fourierRe(size_t(nLat) * size_t(T + 1), 0.0);
-    std::vector<double> fourierIm(size_t(nLat) * size_t(T + 1), 0.0);
+    SpectralWorkspace localWs;
+    SpectralWorkspace& ws = externalWs ? *externalWs : localWs;
+    const size_t halfGrid = size_t(T + 1) * size_t(halfLat);
+    ws.symRe.assign(halfGrid, 0.0);
+    ws.symIm.assign(halfGrid, 0.0);
+    ws.antiRe.assign(halfGrid, 0.0);
+    ws.antiIm.assign(halfGrid, 0.0);
 
     for (int m = 0; m <= T; ++m) {
-        double* fRe = fourierRe.data() + size_t(m) * size_t(nLat);
-        double* fIm = fourierIm.data() + size_t(m) * size_t(nLat);
+        double* sRe = ws.symRe.data() + size_t(m) * size_t(halfLat);
+        double* sIm = ws.symIm.data() + size_t(m) * size_t(halfLat);
+        double* aRe = ws.antiRe.data() + size_t(m) * size_t(halfLat);
+        double* aIm = ws.antiIm.data() + size_t(m) * size_t(halfLat);
         for (int l = m; l <= T; ++l) {
             const int idx = spectralMode(T, l, m);
-            const double aRe = re[size_t(idx)], aIm = im[size_t(idx)];
-            const double* p = b.P.data() + size_t(idx) * size_t(nLat);
-            for (int j = 0; j < nLat; ++j) {
-                fRe[j] += aRe * p[j];
-                fIm[j] += aIm * p[j];
+            const double cRe = re[size_t(idx)], cIm = im[size_t(idx)];
+            const double* p = b.P.data() + size_t(idx) * size_t(halfLat);
+            double* fRe = ((l - m) & 1) ? aRe : sRe;
+            double* fIm = ((l - m) & 1) ? aIm : sIm;
+            for (int j = 0; j < halfLat; ++j) {
+                fRe[j] += cRe * p[j];
+                fIm[j] += cIm * p[j];
             }
         }
     }
 
-    std::vector<double> bufRe(static_cast<size_t>(nLon)), bufIm(static_cast<size_t>(nLon));
-    for (int j = 0; j < nLat; ++j) {
-        std::fill(bufRe.begin(), bufRe.end(), 0.0);
-        std::fill(bufIm.begin(), bufIm.end(), 0.0);
-        bufRe[0] = fourierRe[size_t(j)];
+    ws.bufRe.resize(size_t(nLon));
+    ws.bufIm.resize(size_t(nLon));
+    for (int j = 0; j < halfLat; ++j) {
+        std::fill(ws.bufRe.begin(), ws.bufRe.end(), 0.0);
+        std::fill(ws.bufIm.begin(), ws.bufIm.end(), 0.0);
+        ws.bufRe[0] = ws.symRe[size_t(j)] + ws.antiRe[size_t(j)];
+        ws.bufIm[0] = ws.symRe[size_t(j)] - ws.antiRe[size_t(j)];
         for (int m = 1; m <= T; ++m) {
-            const double cRe = fourierRe[size_t(m) * size_t(nLat) + size_t(j)];
-            const double cIm = fourierIm[size_t(m) * size_t(nLat) + size_t(j)];
-            bufRe[size_t(m)] = cRe;
-            bufIm[size_t(m)] = cIm;
-            // Real-field Hermitian symmetry: f_{-m} = conj(f_m).
-            bufRe[size_t(nLon - m)] = cRe;
-            bufIm[size_t(nLon - m)] = -cIm;
+            const size_t off = size_t(m) * size_t(halfLat) + size_t(j);
+            const double nRe = ws.symRe[off] + ws.antiRe[off], nIm = ws.symIm[off] + ws.antiIm[off];
+            const double sRe = ws.symRe[off] - ws.antiRe[off], sIm = ws.symIm[off] - ws.antiIm[off];
+            ws.bufRe[size_t(m)] = nRe - sIm;
+            ws.bufIm[size_t(m)] = nIm + sRe;
+            ws.bufRe[size_t(nLon - m)] = nRe + sIm;
+            ws.bufIm[size_t(nLon - m)] = -nIm + sRe;
         }
-        fftRadix2(bufRe.data(), bufIm.data(), nLon, true);
-        std::copy_n(bufRe.data(), nLon, grid.data() + size_t(j) * size_t(nLon));
+        fftRadix2(b, ws.bufRe.data(), ws.bufIm.data(), true);
+        std::copy_n(ws.bufRe.data(), nLon, grid.data() + size_t(j) * size_t(nLon));
+        std::copy_n(ws.bufIm.data(), nLon, grid.data() + size_t(nLat - 1 - j) * size_t(nLon));
     }
 }
 
 void windFromStream(const SpectralBasis& b, const std::vector<double>& psiRe, const std::vector<double>& psiIm,
-                    std::vector<double>& eastWind, std::vector<double>& northWind) {
-    const int nLat = b.nLat, nLon = b.nLon, T = b.truncation;
+                    std::vector<double>& eastWind, std::vector<double>& northWind, SpectralWorkspace* externalWs) {
+    const int nLat = b.nLat, nLon = b.nLon, T = b.truncation, halfLat = nLat / 2;
     eastWind.resize(size_t(nLat) * size_t(nLon));
     northWind.resize(size_t(nLat) * size_t(nLon));
 
-    // u = -(1/R) ∂ψ/∂φ = -(1 / (R cosLat)) * ((1-μ²) ∂ψ/∂μ)
-    // v = +(1/(R cosLat)) ∂ψ/∂λ = (1 / (R cosLat)) * (i m ψ_m)
-    std::vector<double> uRe(size_t(nLat) * size_t(T + 1), 0.0), uIm(size_t(nLat) * size_t(T + 1), 0.0);
-    std::vector<double> vRe(size_t(nLat) * size_t(T + 1), 0.0), vIm(size_t(nLat) * size_t(T + 1), 0.0);
+    SpectralWorkspace localWs;
+    SpectralWorkspace& ws = externalWs ? *externalWs : localWs;
+    const size_t halfGrid = size_t(T + 1) * size_t(halfLat);
+    ws.symRe.assign(halfGrid, 0.0);  ws.symIm.assign(halfGrid, 0.0);  // uSym (dP even: l-m odd)
+    ws.antiRe.assign(halfGrid, 0.0); ws.antiIm.assign(halfGrid, 0.0); // uAnti (dP odd: l-m even)
+    ws.sym2Re.assign(halfGrid, 0.0); ws.sym2Im.assign(halfGrid, 0.0); // vSym (P even: l-m even)
+    ws.anti2Re.assign(halfGrid, 0.0); ws.anti2Im.assign(halfGrid, 0.0); // vAnti (P odd: l-m odd)
 
     for (int m = 0; m <= T; ++m) {
-        double* fuRe = uRe.data() + size_t(m) * size_t(nLat);
-        double* fuIm = uIm.data() + size_t(m) * size_t(nLat);
-        double* fvRe = vRe.data() + size_t(m) * size_t(nLat);
-        double* fvIm = vIm.data() + size_t(m) * size_t(nLat);
+        const size_t base = size_t(m) * size_t(halfLat);
+        double* uSRe = ws.symRe.data() + base;   double* uSIm = ws.symIm.data() + base;
+        double* uARe = ws.antiRe.data() + base;  double* uAIm = ws.antiIm.data() + base;
+        double* vSRe = ws.sym2Re.data() + base;  double* vSIm = ws.sym2Im.data() + base;
+        double* vARe = ws.anti2Re.data() + base; double* vAIm = ws.anti2Im.data() + base;
         const double dm = double(m);
         for (int l = m; l <= T; ++l) {
             const int idx = spectralMode(T, l, m);
             const double pRe = psiRe[size_t(idx)], pIm = psiIm[size_t(idx)];
-            const double* P = b.P.data() + size_t(idx) * size_t(nLat);
-            const double* dP = b.dP.data() + size_t(idx) * size_t(nLat);
-            for (int j = 0; j < nLat; ++j) {
+            const double* P = b.P.data() + size_t(idx) * size_t(halfLat);
+            const double* dP = b.dP.data() + size_t(idx) * size_t(halfLat);
+            const bool oddP = ((l - m) & 1) != 0;
+            double* fuRe = oddP ? uSRe : uARe;
+            double* fuIm = oddP ? uSIm : uAIm;
+            double* fvRe = oddP ? vARe : vSRe;
+            double* fvIm = oddP ? vAIm : vSIm;
+            for (int j = 0; j < halfLat; ++j) {
                 fuRe[j] -= pRe * dP[j];
                 fuIm[j] -= pIm * dP[j];
-                // i * m * (pRe + i pIm) = (-m * pIm) + i (m * pRe)
                 fvRe[j] -= dm * pIm * P[j];
                 fvIm[j] += dm * pRe * P[j];
             }
         }
     }
 
-    std::vector<double> bufRe(static_cast<size_t>(nLon)), bufIm(static_cast<size_t>(nLon));
-    const auto synth = [&](const std::vector<double>& fRe, const std::vector<double>& fIm, std::vector<double>& out) {
-        for (int j = 0; j < nLat; ++j) {
-            const double invRCos = 1.0 / (PlanetRadius * b.cosLat[size_t(j)]);
-            std::fill(bufRe.begin(), bufRe.end(), 0.0);
-            std::fill(bufIm.begin(), bufIm.end(), 0.0);
-            bufRe[0] = fRe[size_t(j)] * invRCos;
-            for (int m = 1; m <= T; ++m) {
-                const double cRe = fRe[size_t(m) * size_t(nLat) + size_t(j)] * invRCos;
-                const double cIm = fIm[size_t(m) * size_t(nLat) + size_t(j)] * invRCos;
-                bufRe[size_t(m)] = cRe;
-                bufIm[size_t(m)] = cIm;
-                bufRe[size_t(nLon - m)] = cRe;
-                bufIm[size_t(nLon - m)] = -cIm;
-            }
-            fftRadix2(bufRe.data(), bufIm.data(), nLon, true);
-            std::copy_n(bufRe.data(), nLon, out.data() + size_t(j) * size_t(nLon));
+    ws.bufRe.resize(size_t(nLon));
+    ws.bufIm.resize(size_t(nLon));
+    const auto synthPair = [&](int latIdx, double invRCos, double signAnti, int j) {
+        std::fill(ws.bufRe.begin(), ws.bufRe.end(), 0.0);
+        std::fill(ws.bufIm.begin(), ws.bufIm.end(), 0.0);
+        ws.bufRe[0] = (ws.symRe[size_t(j)] + signAnti * ws.antiRe[size_t(j)]) * invRCos;
+        ws.bufIm[0] = (ws.sym2Re[size_t(j)] + signAnti * ws.anti2Re[size_t(j)]) * invRCos;
+        for (int m = 1; m <= T; ++m) {
+            const size_t off = size_t(m) * size_t(halfLat) + size_t(j);
+            const double uRe = (ws.symRe[off] + signAnti * ws.antiRe[off]) * invRCos;
+            const double uIm = (ws.symIm[off] + signAnti * ws.antiIm[off]) * invRCos;
+            const double vRe = (ws.sym2Re[off] + signAnti * ws.anti2Re[off]) * invRCos;
+            const double vIm = (ws.sym2Im[off] + signAnti * ws.anti2Im[off]) * invRCos;
+            ws.bufRe[size_t(m)] = uRe - vIm;
+            ws.bufIm[size_t(m)] = uIm + vRe;
+            ws.bufRe[size_t(nLon - m)] = uRe + vIm;
+            ws.bufIm[size_t(nLon - m)] = -uIm + vRe;
         }
+        fftRadix2(b, ws.bufRe.data(), ws.bufIm.data(), true);
+        std::copy_n(ws.bufRe.data(), nLon, eastWind.data() + size_t(latIdx) * size_t(nLon));
+        std::copy_n(ws.bufIm.data(), nLon, northWind.data() + size_t(latIdx) * size_t(nLon));
     };
-    synth(uRe, uIm, eastWind);
-    synth(vRe, vIm, northWind);
+    for (int j = 0; j < halfLat; ++j) {
+        const double invRCos = 1.0 / (PlanetRadius * b.cosLat[size_t(j)]);
+        synthPair(j, invRCos, 1.0, j);
+        synthPair(nLat - 1 - j, invRCos, -1.0, j);
+    }
 }
 
 void gradFromScalar(const SpectralBasis& b, const std::vector<double>& phiRe, const std::vector<double>& phiIm,
-                    std::vector<double>& eastGrad, std::vector<double>& northGrad) {
-    // By Helmholtz duality on S²: grad(φ) = (v_curl(φ), -u_curl(φ)), since
-    //   u_curl = -(1/R) ∂φ/∂lat  =>  v_grad = -u_curl = +(1/R) ∂φ/∂lat
-    //   v_curl = +(1/(R cos)) ∂φ/∂lon  =>  u_grad = +v_curl
-    std::vector<double> tmpU, tmpV;
-    windFromStream(b, phiRe, phiIm, tmpU, tmpV);
-    eastGrad.swap(tmpV);
-    northGrad.resize(tmpU.size());
-    for (size_t i = 0; i < tmpU.size(); ++i) northGrad[i] = -tmpU[i];
+                    std::vector<double>& eastGrad, std::vector<double>& northGrad, SpectralWorkspace* ws) {
+    // Helmholtz duality on S²: grad(φ) = (v_curl(φ), -u_curl(φ)) with zero extra allocations.
+    windFromStream(b, phiRe, phiIm, northGrad, eastGrad, ws);
+    for (double& v : northGrad) v = -v;
+}
+
+void curlToSpectral(const SpectralBasis& b, std::span<const double> east, std::span<const double> north,
+                    std::vector<double>& zetaRe, std::vector<double>& zetaIm, SpectralWorkspace* externalWs) {
+    const int nLat = b.nLat, nLon = b.nLon, T = b.truncation, halfLat = nLat / 2;
+    assert(int(east.size()) == nLat * nLon && int(north.size()) == nLat * nLon);
+    zetaRe.assign(size_t(b.modes), 0.0);
+    zetaIm.assign(size_t(b.modes), 0.0);
+
+    SpectralWorkspace localWs;
+    SpectralWorkspace& ws = externalWs ? *externalWs : localWs;
+    const size_t halfGrid = size_t(T + 1) * size_t(halfLat);
+    ws.symRe.resize(halfGrid);   ws.symIm.resize(halfGrid);   // uSym
+    ws.antiRe.resize(halfGrid);  ws.antiIm.resize(halfGrid);  // uAnti
+    ws.sym2Re.resize(halfGrid);  ws.sym2Im.resize(halfGrid);  // vSym
+    ws.anti2Re.resize(halfGrid); ws.anti2Im.resize(halfGrid); // vAnti
+    ws.bufRe.resize(size_t(nLon));
+    ws.bufIm.resize(size_t(nLon));
+
+    auto fftRowPair = [&](int latIdx, double* uReOut, double* uImOut, double* vReOut, double* vImOut) {
+        std::copy_n(east.data() + size_t(latIdx) * size_t(nLon), nLon, ws.bufRe.data());
+        std::copy_n(north.data() + size_t(latIdx) * size_t(nLon), nLon, ws.bufIm.data());
+        fftRadix2(b, ws.bufRe.data(), ws.bufIm.data(), false);
+        const double s = 0.5 * b.weight[size_t(latIdx)] / (PlanetRadius * b.cosLat[size_t(latIdx)]);
+        uReOut[0] = s * ws.bufRe[0]; uImOut[0] = 0.0;
+        vReOut[0] = s * ws.bufIm[0]; vImOut[0] = 0.0;
+        for (int m = 1; m <= T; ++m) {
+            const double zrP = ws.bufRe[size_t(m)], ziP = ws.bufIm[size_t(m)];
+            const double zrM = ws.bufRe[size_t(nLon - m)], ziM = ws.bufIm[size_t(nLon - m)];
+            uReOut[m] = s * 0.5 * (zrP + zrM); uImOut[m] = s * 0.5 * (ziP - ziM);
+            vReOut[m] = s * 0.5 * (ziP + ziM); vImOut[m] = s * 0.5 * (zrM - zrP);
+        }
+    };
+
+    std::array<double, 129> uNRe, uNIm, vNRe, vNIm, uSRe, uSIm, vSRe, vSIm;
+    for (int j = 0; j < halfLat; ++j) {
+        fftRowPair(j, uNRe.data(), uNIm.data(), vNRe.data(), vNIm.data());
+        fftRowPair(nLat - 1 - j, uSRe.data(), uSIm.data(), vSRe.data(), vSIm.data());
+        for (int m = 0; m <= T; ++m) {
+            const size_t off = size_t(m) * size_t(halfLat) + size_t(j);
+            ws.symRe[off] = uNRe[size_t(m)] + uSRe[size_t(m)];
+            ws.symIm[off] = uNIm[size_t(m)] + uSIm[size_t(m)];
+            ws.antiRe[off] = uNRe[size_t(m)] - uSRe[size_t(m)];
+            ws.antiIm[off] = uNIm[size_t(m)] - uSIm[size_t(m)];
+            ws.sym2Re[off] = vNRe[size_t(m)] + vSRe[size_t(m)];
+            ws.sym2Im[off] = vNIm[size_t(m)] + vSIm[size_t(m)];
+            ws.anti2Re[off] = vNRe[size_t(m)] - vSRe[size_t(m)];
+            ws.anti2Im[off] = vNIm[size_t(m)] - vSIm[size_t(m)];
+        }
+    }
+
+    for (int m = 0; m <= T; ++m) {
+        const double dm = double(m);
+        const size_t base = size_t(m) * size_t(halfLat);
+        const double* uSReP = ws.symRe.data() + base;   const double* uSImP = ws.symIm.data() + base;
+        const double* uAReP = ws.antiRe.data() + base;  const double* uAImP = ws.antiIm.data() + base;
+        const double* vSReP = ws.sym2Re.data() + base;  const double* vSImP = ws.sym2Im.data() + base;
+        const double* vAReP = ws.anti2Re.data() + base; const double* vAImP = ws.anti2Im.data() + base;
+        for (int l = m; l <= T; ++l) {
+            const int idx = spectralMode(T, l, m);
+            const double* P = b.P.data() + size_t(idx) * size_t(halfLat);
+            const double* dP = b.dP.data() + size_t(idx) * size_t(halfLat);
+            const bool oddP = ((l - m) & 1) != 0;
+            const double* ur = oddP ? uSReP : uAReP;
+            const double* ui = oddP ? uSImP : uAImP;
+            const double* vr = oddP ? vAReP : vSReP;
+            const double* vi = oddP ? vAImP : vSImP;
+            double sRe = 0.0, sIm = 0.0;
+            for (int j = 0; j < halfLat; ++j) {
+                sRe += dP[j] * ur[j] - dm * P[j] * vi[j];
+                sIm += dP[j] * ui[j] + dm * P[j] * vr[j];
+            }
+            zetaRe[size_t(idx)] = sRe;
+            zetaIm[size_t(idx)] = (m == 0) ? 0.0 : sIm;
+        }
+    }
+}
+
+void helmholtzToroidal(const SpectralBasis& b, std::span<const double> east, std::span<const double> north,
+                       std::vector<double>& toroidalEast, std::vector<double>& toroidalNorth,
+                       SpectralWorkspace* externalWs) {
+    SpectralWorkspace localWs;
+    SpectralWorkspace& ws = externalWs ? *externalWs : localWs;
+    curlToSpectral(b, east, north, ws.zetaRe, ws.zetaIm, &ws);
+    ws.psiRe.assign(size_t(b.modes), 0.0);
+    ws.psiIm.assign(size_t(b.modes), 0.0);
+    for (int k = 1; k < b.modes; ++k) {
+        ws.psiRe[size_t(k)] = ws.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
+        ws.psiIm[size_t(k)] = ws.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
+    }
+    windFromStream(b, ws.psiRe, ws.psiIm, toroidalEast, toroidalNorth, &ws);
 }
 
 } // namespace derivean::sim

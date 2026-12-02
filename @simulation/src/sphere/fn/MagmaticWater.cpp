@@ -51,14 +51,18 @@ double batchMeltWaterFraction(double meltFraction) {
 }
 
 MagmaticWaterPartition partitionMagmaticWater(double waterM3, double moltenKg, double crystallineKg,
-                                              double pressurePa, double crystalPartition) {
+                                              double pressurePa, double crystalPartition,
+                                              bool silicic) {
     if (!(waterM3 > 0.0) || !std::isfinite(waterM3)) return {};
     if (!(pressurePa > 0.0)) return {.fluid = waterM3};
 
     const double molten = dryMassEquivalent(moltenKg);
     const double crystalline = dryMassEquivalent(crystallineKg);
     const double partition = std::min(1.0, std::max(0.0, crystalPartition));
-    const double meltSaturation = basaltWaterSaturation(pressurePa);
+    // Rhyolitic/granitic melts dissolve ~1.35x more H2O than tholeiitic basalt at
+    // upper/mid-crustal pressures (Newman & Lowenstern 2002, VolatileCalc; credits/planet.md).
+    const double baseSat = basaltWaterSaturation(pressurePa);
+    const double meltSaturation = silicic ? std::min(0.20, 1.35 * baseSat) : baseSat;
     const double rockSaturation = partition * meltSaturation;
     const double meltCapacity = molten * (meltSaturation / (1.0 - meltSaturation));
     const double rockCapacity = crystalline * (rockSaturation / (1.0 - rockSaturation));

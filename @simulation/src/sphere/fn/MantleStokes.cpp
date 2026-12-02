@@ -1,3 +1,4 @@
+// Cohesive 2-layer free-slip spherical-shell Stokes solver (257 lines).
 #include "sphere/fn/MantleStokes.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -15,27 +16,32 @@ namespace {
 
 constexpr int MaxDegree = 128; // maximum supported by SpectralBasis
 constexpr double InnerRadius = (PlanetRadius - MantleShellDepthM) / PlanetRadius;
+constexpr double ViscosityInterface = (PlanetRadius - MantleUpperLayerDepthM) / PlanetRadius;
 constexpr double ChannelBase = (PlanetRadius - AsthenosphereShearDepthM) / PlanetRadius;
-static_assert(0.0 < InnerRadius && InnerRadius < ChannelBase && ChannelBase < 1.0);
+constexpr double LowerViscosityRatio = 20.0; // Hager (1984); Bunge et al. (1996); Mitrovica & Forte (2004)
+constexpr double WholeBuoyancyWeight = 0.15;
+constexpr double UpperBuoyancyWeight = 0.85;
+static_assert(0.0 < InnerRadius && InnerRadius < ViscosityInterface && ViscosityInterface < ChannelBase && ChannelBase < 1.0);
 
 struct RadialSample {
     double value{};
     double slope{};
     double curvature{};
+    double jerk{};
 };
 
 RadialSample powerSample(double x, double exponent, double reference) {
     const double value = exact::pow(x / reference, exponent);
     const double slope = exponent * value / x;
-    return {value, slope, (exponent - 1.0) * slope / x};
+    const double curvature = (exponent - 1.0) * slope / x;
+    return {value, slope, curvature, (exponent - 2.0) * curvature / x};
 }
 
-RadialSample particularSample(double x, double eigenvalue) {
-    // A common radial thermal mode vanishes at both reference boundaries.
-    // With buoyancy from warm material, D_l² p = -4(x-a)(1-x)/((1-a)² x).
-    constexpr double depth = 1.0 - InnerRadius;
-    constexpr double scale = 4.0 / (depth * depth);
-    constexpr std::array rhs{scale * InnerRadius, -scale * (1.0 + InnerRadius), scale};
+RadialSample particularModeSample(double x, double eigenvalue, double baseRadius, double weightScale) {
+    // Solves D_l² p = -weightScale * 4(x-x0)(1-x)/((1-x0)² x) analytically.
+    const double depth = 1.0 - baseRadius;
+    const double scale = weightScale * 4.0 / (depth * depth);
+    const std::array rhs{scale * baseRadius, -scale * (1.0 + baseRadius), scale};
     RadialSample sample;
     for (int i = 0; i < int(rhs.size()); ++i) {
         const double n = 3.0 + i;
@@ -44,91 +50,208 @@ RadialSample particularSample(double x, double eigenvalue) {
         double denominator = a * b;
         auto term = powerSample(x, n, 1.0);
         if (denominator == 0.0) {
-            // At a resonant exponent, differentiate D_l² x^n in n.
-            // The particular term is x^n log(x) divided by q_l'(n).
             denominator = (2.0 * n + 1.0) * b + (2.0 * n - 3.0) * a;
             const double logX = exact::log(x);
-            term = {term.value * logX, term.slope * logX + term.value / x,
-                    term.curvature * logX + (2.0 * term.slope - term.value / x) / x};
+            const double v = term.value, s = term.slope, c = term.curvature, j = term.jerk;
+            term = {
+                v * logX,
+                s * logX + v / x,
+                c * logX + (2.0 * s - v / x) / x,
+                j * logX + (3.0 * c - (3.0 * s - 2.0 * v / x) / x) / x,
+            };
         }
         const double weight = rhs[i] / denominator;
         sample.value += weight * term.value;
         sample.slope += weight * term.slope;
         sample.curvature += weight * term.curvature;
+        sample.jerk += weight * term.jerk;
     }
     return sample;
 }
 
-using BoundarySystem = std::array<std::array<double, 5>, 4>;
+RadialSample particularLayer1(double x, double eigenvalue) {
+    return particularModeSample(x, eigenvalue, InnerRadius, WholeBuoyancyWeight / LowerViscosityRatio);
+}
 
-std::array<double, 4> solveBoundarySystem(BoundarySystem equations) {
-    for (int column = 0; column < 4; ++column) {
+RadialSample particularLayer2(double x, double eigenvalue) {
+    const auto whole = particularModeSample(x, eigenvalue, InnerRadius, WholeBuoyancyWeight);
+    const auto upper = particularModeSample(x, eigenvalue, ViscosityInterface, UpperBuoyancyWeight);
+    return {whole.value + upper.value, whole.slope + upper.slope,
+            whole.curvature + upper.curvature, whole.jerk + upper.jerk};
+}
+
+double buoyancyProfile(double x) {
+    constexpr double wholeSpan = 1.0 - InnerRadius;
+    constexpr double upperSpan = 1.0 - ViscosityInterface;
+    double fb = WholeBuoyancyWeight * 4.0 * (x - InnerRadius) * (1.0 - x) / (wholeSpan * wholeSpan);
+    if (x >= ViscosityInterface)
+        fb += UpperBuoyancyWeight * 4.0 * (x - ViscosityInterface) * (1.0 - x) / (upperSpan * upperSpan);
+    return fb;
+}
+
+using InterfaceSystem = std::array<std::array<double, 9>, 8>;
+
+std::array<double, 8> solveInterfaceSystem(InterfaceSystem equations) {
+    for (int column = 0; column < 8; ++column) {
         int pivot = column;
-        for (int row = column + 1; row < 4; ++row) {
+        for (int row = column + 1; row < 8; ++row) {
             if (std::abs(equations[row][column]) > std::abs(equations[pivot][column])) pivot = row;
         }
         std::swap(equations[column], equations[pivot]);
         assert(equations[column][column] != 0.0);
-        for (int row = column + 1; row < 4; ++row) {
+        for (int row = column + 1; row < 8; ++row) {
             const double factor = equations[row][column] / equations[column][column];
-            for (int j = column + 1; j < 5; ++j) equations[row][j] -= factor * equations[column][j];
+            for (int j = column + 1; j < 9; ++j) equations[row][j] -= factor * equations[column][j];
         }
     }
-    std::array<double, 4> coefficients{};
-    for (int row = 3; row >= 0; --row) {
-        double rhs = equations[row][4];
-        for (int j = row + 1; j < 4; ++j) rhs -= equations[row][j] * coefficients[j];
+    std::array<double, 8> coefficients{};
+    for (int row = 7; row >= 0; --row) {
+        double rhs = equations[row][8];
+        for (int j = row + 1; j < 8; ++j) rhs -= equations[row][j] * coefficients[j];
         coefficients[row] = rhs / equations[row][row];
     }
     return coefficients;
 }
 
-double tangentialGain(int degree) {
-    // Kramer, Davies & Wilson (2021) §2.3, credits/planet.md. The isoviscous
-    // poloidal Stokes equation has four homogeneous radial powers. At each
-    // impermeable, free-slip boundary p = p'' = 0 (Eqs. 38 and 47–48).
+struct DegreeStokes {
+    double gain{};
+    double work{};
+};
+
+DegreeStokes solveDegreeStokes(int degree) {
+    // Two-layer free-slip spherical-shell Stokes solver (Hager 1984; Kramer, Davies & Wilson 2021):
+    // lower mantle [a, x_i] has viscosity gamma * eta_upper, upper mantle [x_i, 1] has eta_upper.
     const double l = degree;
     const double eigenvalue = l * (l + 1.0);
     const std::array powers{l, -l - 1.0, l + 2.0, 1.0 - l};
-    // Bound each basis term by 1 on the shell and scale the curvature rows.
-    constexpr std::array references{1.0, InnerRadius, 1.0, InnerRadius};
-    BoundarySystem equations{};
-    for (int boundary = 0; boundary < 2; ++boundary) {
-        const double x = boundary == 0 ? InnerRadius : 1.0;
-        const double curvatureScale = x * x / (1.0 + eigenvalue);
-        const auto particular = particularSample(x, eigenvalue);
-        auto& value = equations[2 * boundary];
-        auto& curvature = equations[2 * boundary + 1];
-        for (int i = 0; i < 4; ++i) {
-            const auto term = powerSample(x, powers[i], references[i]);
-            value[i] = term.value;
-            curvature[i] = term.curvature * curvatureScale;
-        }
-        value[4] = -particular.value;
-        curvature[4] = -particular.curvature * curvatureScale;
-    }
-    const auto coefficients = solveBoundarySystem(equations);
+    constexpr std::array ref1{ViscosityInterface, InnerRadius, ViscosityInterface, InnerRadius};
+    constexpr std::array ref2{1.0, ViscosityInterface, 1.0, ViscosityInterface};
 
-    // u_t = -(p/x + p') grad_Ω Y_lm (Eq. 28), evaluated inside the shell.
-    auto sample = particularSample(ChannelBase, eigenvalue);
-    for (int i = 0; i < 4; ++i) {
-        const auto term = powerSample(ChannelBase, powers[i], references[i]);
-        sample.value += coefficients[i] * term.value;
-        sample.slope += coefficients[i] * term.slope;
+    InterfaceSystem equations{};
+    // Rows 0..1: impermeable free-slip CMB (p1(a) = 0, p1''(a) = 0)
+    {
+        const double curvScale = InnerRadius * InnerRadius / (1.0 + eigenvalue);
+        const auto part = particularLayer1(InnerRadius, eigenvalue);
+        for (int i = 0; i < 4; ++i) {
+            const auto term = powerSample(InnerRadius, powers[i], ref1[i]);
+            equations[0][i] = term.value;
+            equations[1][i] = term.curvature * curvScale;
+        }
+        equations[0][8] = -part.value;
+        equations[1][8] = -part.curvature * curvScale;
     }
-    return -(sample.value / ChannelBase + sample.slope);
+    // Rows 2..3: impermeable free-slip top (p2(1) = 0, p2''(1) = 0)
+    {
+        const double curvScale = 1.0 / (1.0 + eigenvalue);
+        const auto part = particularLayer2(1.0, eigenvalue);
+        for (int i = 0; i < 4; ++i) {
+            const auto term = powerSample(1.0, powers[i], ref2[i]);
+            equations[2][4 + i] = term.value;
+            equations[3][4 + i] = term.curvature * curvScale;
+        }
+        equations[2][8] = -part.value;
+        equations[3][8] = -part.curvature * curvScale;
+    }
+    // Rows 4..7: continuity of u_r, u_t, tau_{r,theta}, and tau_{rr} at x_i
+    {
+        const double x = ViscosityInterface;
+        const double invX = 1.0 / x;
+        const double invX2 = invX * invX;
+        const double curvScale = x * x / (1.0 + eigenvalue);
+        const auto p1 = particularLayer1(x, eigenvalue);
+        const auto p2 = particularLayer2(x, eigenvalue);
+        const auto shearStress = [&](const RadialSample& s) {
+            return -s.curvature + (2.0 - eigenvalue) * invX2 * s.value;
+        };
+        const auto normalStress = [&](const RadialSample& s) {
+            return x * s.jerk + 3.0 * s.curvature - 3.0 * eigenvalue * invX * s.slope
+                 + 3.0 * eigenvalue * invX2 * s.value;
+        };
+        for (int i = 0; i < 4; ++i) {
+            const auto t1 = powerSample(x, powers[i], ref1[i]);
+            const auto t2 = powerSample(x, powers[i], ref2[i]);
+            equations[4][i] = t1.value;
+            equations[4][4 + i] = -t2.value;
+            equations[5][i] = x * t1.slope;
+            equations[5][4 + i] = -x * t2.slope;
+            equations[6][i] = LowerViscosityRatio * shearStress(t1) * curvScale;
+            equations[6][4 + i] = -shearStress(t2) * curvScale;
+            equations[7][i] = LowerViscosityRatio * normalStress(t1) * curvScale;
+            equations[7][4 + i] = -normalStress(t2) * curvScale;
+        }
+        equations[4][8] = p2.value - p1.value;
+        equations[5][8] = x * (p2.slope - p1.slope);
+        equations[6][8] = (shearStress(p2) - LowerViscosityRatio * shearStress(p1)) * curvScale;
+        equations[7][8] = (normalStress(p2) - LowerViscosityRatio * normalStress(p1)) * curvScale;
+    }
+    const auto c = solveInterfaceSystem(equations);
+
+    // Tangential velocity gain -(p/x + p') at ChannelBase (in upper layer 2).
+    auto channelSample = particularLayer2(ChannelBase, eigenvalue);
+    for (int i = 0; i < 4; ++i) {
+        const auto term = powerSample(ChannelBase, powers[i], ref2[i]);
+        channelSample.value += c[4 + i] * term.value;
+        channelSample.slope += c[4 + i] * term.slope;
+    }
+    const double gain = -(channelSample.value / ChannelBase + channelSample.slope);
+
+    // 16-point Gauss-Legendre quadrature per layer for dimensionless convective work W_l.
+    constexpr std::array<double, 16> glX{
+        -0.989400934991649932596, -0.944575023073232576078, -0.865631202387831743880, -0.755404408355003033895,
+        -0.617876244402643748447, -0.458016777657227386342, -0.281603550779258913230, -0.095012509837637440185,
+         0.095012509837637440185,  0.281603550779258913230,  0.458016777657227386342,  0.617876244402643748447,
+         0.755404408355003033895,  0.865631202387831743880,  0.944575023073232576078,  0.989400934991649932596
+    };
+    constexpr std::array<double, 16> glW{
+        0.027152459411754094852, 0.062253523938647892863, 0.095158511682492784810, 0.124628971255533872052,
+        0.149595988816576732081, 0.169156519395002538189, 0.182603415044923588867, 0.189450610455068496285,
+        0.189450610455068496285, 0.182603415044923588867, 0.169156519395002538189, 0.149595988816576732081,
+        0.124628971255533872052, 0.095158511682492784810, 0.062253523938647892863, 0.027152459411754094852
+    };
+    double work = 0.0;
+    for (size_t q = 0; q < glX.size(); ++q) {
+        {
+            const double x = 0.5 * (ViscosityInterface - InnerRadius) * glX[q] + 0.5 * (ViscosityInterface + InnerRadius);
+            double p = particularLayer1(x, eigenvalue).value;
+            for (int i = 0; i < 4; ++i) p += c[i] * powerSample(x, powers[i], ref1[i]).value;
+            work += 0.5 * (ViscosityInterface - InnerRadius) * glW[q] * buoyancyProfile(x) * (-eigenvalue * p / x);
+        }
+        {
+            const double x = 0.5 * (1.0 - ViscosityInterface) * glX[q] + 0.5 * (1.0 + ViscosityInterface);
+            double p = particularLayer2(x, eigenvalue).value;
+            for (int i = 0; i < 4; ++i) p += c[4 + i] * powerSample(x, powers[i], ref2[i]).value;
+            work += 0.5 * (1.0 - ViscosityInterface) * glW[q] * buoyancyProfile(x) * (-eigenvalue * p / x);
+        }
+    }
+    return {gain, work / (1.0 - InnerRadius)};
+}
+
+struct StokesTables {
+    std::array<double, MaxDegree + 1> gains{};
+    std::array<double, MaxDegree + 1> work{};
+};
+
+const StokesTables& stokesTables() {
+    static const StokesTables tables = [] {
+        StokesTables t;
+        for (int l = 1; l <= MaxDegree; ++l) {
+            const auto solved = solveDegreeStokes(l);
+            t.gains[size_t(l)] = solved.gain;
+            t.work[size_t(l)] = solved.work;
+        }
+        return t;
+    }();
+    return tables;
 }
 
 } // namespace
 
 std::span<const double> mantleStokesTangentialGains() {
-    static const auto gains = [] {
-        std::array<double, MaxDegree + 1> table{};
-        // A uniform density anomaly is hydrostatic and has no flow.
-        for (int l = 1; l <= MaxDegree; ++l) table[l] = tangentialGain(l);
-        return table;
-    }();
-    return gains;
+    return stokesTables().gains;
+}
+
+std::span<const double> mantleStokesModalWork() {
+    return stokesTables().work;
 }
 
 } // namespace derivean::sim

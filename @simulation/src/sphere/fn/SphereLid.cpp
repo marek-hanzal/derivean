@@ -4,6 +4,7 @@
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
@@ -32,8 +33,7 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     // Conrad & Molnar (1997), Eq. 61 and Fig. 12, credits/planet.md.
     // Compare thermal diffusion with RT growth using the full density span.
     constexpr double CriticalRayleigh = 100.0;
-    constexpr double ThermalDiffusivity = 1e-6; // m²/s in silicate rock
-    const double neutralCube = CriticalRayleigh * ThermalDiffusivity / bareBuoyancy;
+    const double neutralCube = CriticalRayleigh * SilicateThermalDiffusivity / bareBuoyancy;
     if (mantleShare * root * root * root <= neutralCube) return thickness;
 
     // The span diminishes as the root thins. At neutrality, d⁴/(C+d) is
@@ -64,22 +64,33 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     return std::min(thickness, crust + stableRoot + remaining);
 }
 
-void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, double energyJm2, double seconds) {
+void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, double energyJm2,
+                   double seconds, double localMantleKelvin, double plumeExcessK) {
     if (seconds <= 0.0 || planet.solidLid.empty()) return;
     // Open magma ocean: Stefan freezing removes both latent heat of fusion and
     // sensible cooling of the newly solidified crust (Turcotte & Schubert 2014, §4.18).
-    // Once the magma ocean is sealed, lithospheric thickening cools already-solid
-    // asthenospheric mantle (sensible heat only, giving H(t) = 2*sqrt(kappa*t);
-    // Parsons & Sclater 1977; Turcotte & Schubert 2014, §4.16).
-    const double deltaK = PrimordialSolidusK - surfaceKelvin;
+    // Once sealed, lithospheric thickening cools already-solid asthenosphere using the
+    // actual local mantle base temperature capped at PrimordialSolidusK, while genuine
+    // hot mantle plumes (lateral excess > +80 K above ambient Tp) thermally erode the
+    // lithospheric root from below (Davies 1994; Sleep 1994), enabling continental rifting.
+    const double baseKelvin = std::min(PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
+    const double deltaK = baseKelvin - surfaceKelvin;
     const double coolingEnergy = planet.state.magmaOceanClosed
         ? MantleDensity * (0.5 * SilicateHeatCapacity * std::max(50.0, deltaK))
-        : SilicateDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
+        : MantleDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
     const double conduction = SilicateConductivity * deltaK;
     const double thickness = planet.solidLid[cell];
+    double plumeErosionJm2 = 0.0;
+    if (planet.state.magmaOceanClosed && plumeExcessK > 80.0 && thickness > 0.0) {
+        const double activeExcessK = plumeExcessK - 80.0;
+        const double viscScale = std::max(0.05, exact::cbrt(mantleSolidViscosityRatio(localMantleKelvin)));
+        constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
+        const double plumeFluxWm2 = SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
+        plumeErosionJm2 = plumeFluxWm2 * seconds;
+    }
     // Magmatic emplacement already heats and remelts its local host stock.
     // The cooling heat that reached the surface bypasses this Stefan front.
-    const double mantleHeat = energyJm2 / coolingEnergy;
+    const double mantleHeat = (energyJm2 + plumeErosionJm2) / coolingEnergy;
     const double netThickness = thickness - mantleHeat;
     const double frozenArea = seconds * conduction / coolingEnergy;
     double next;
@@ -97,11 +108,10 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
 
     planet.solidLid[cell] = float(next);
     const double solidDepth = planet.solidLid[cell];
-    // Freshly frozen lid has no inherited deformation. Retreat removes the
-    // same share of support and its history, up to complete remelting.
-    if (!planet.tectonics.damage.empty()) {
-        if (solidDepth <= 0.0) planet.tectonics.damage[cell] = 0.0f;
-        else if (solidDepth > thickness) planet.tectonics.damage[cell] *= float(thickness / solidDepth);
+    // Total remelting into open magma wipes mechanical fault memory; conductive basal
+    // thickening at the bottom of a solid plate preserves shallow brittle rift/ridge damage.
+    if (!planet.tectonics.damage.empty() && solidDepth <= 0.0) {
+        planet.tectonics.damage[cell] = 0.0f;
     }
     // Quench a finite local mafic liquid stock. Only growth of the solid lid
     // can crystallize more of it, and it never supplies later ridge eruptions.

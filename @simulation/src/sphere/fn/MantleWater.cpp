@@ -1,7 +1,9 @@
 #include "sphere/fn/MantleWater.hpp"
 
+#include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
+#include "planet/constant/Scale.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/type/SpherePlanet.hpp"
@@ -72,32 +74,53 @@ MantleWaterPartition mantleWaterAt(const SpherePlanet& planet, double potentialK
     const double dissolved = planet.ledger.dissolvedWater * toColumnMass;
     const double trapped = planet.ledger.trappedWater * toColumnMass;
     double retained = 0.0;
-    if (melt == 0.0 && planet.state.magmaOceanClosed) {
+    double isolated = 0.0;
+    const auto confiningCapacityPerKg = [&] {
+        const double confiningPa = std::clamp(
+            planet.state.surfacePressurePa + MantleDensity * Gravity * std::max(0.0, planet.state.lithosphereM),
+            1.0e5, 2.0e9);
+        return dissolvedWaterCapacity(1.0) * std::sqrt(confiningPa);
+    };
+    if (melt == 0.0 && previous == 0.0 && planet.state.magmaOceanClosed) {
         // Water returned by local remelting can reach a mantle with no
         // connected melt. Then the solid mantle holds the returned water.
         retained = dissolved;
-    } else if (crystallized > 0.0) {
+    } else if (crystallized > 0.0 && previous > 0.0) {
         // Hamano et al. (2013): water partitions into minerals and retained
         // interstitial melt. Their fractions give this effective retention.
         constexpr double trappedMeltShare = 0.01;
         constexpr double mineralPartition = 0.0001;
         constexpr double retention = trappedMeltShare + (1.0 - trappedMeltShare) * mineralPartition;
-        retained = dissolved * (crystallized / previous) * retention;
+        if (!planet.state.magmaOceanClosed) {
+            retained = (melt > 0.0) ? dissolved * (crystallized / previous) * retention : dissolved * retention;
+        } else {
+            // Exact analytical Rayleigh fractionation until reaching Bower et al. (2022)
+            // confining-pressure saturation C_sat(P_conf), followed by saturated exsolution.
+            const double capPerKgMelt = confiningCapacityPerKg();
+            const double capPrev = previous * capPerKgMelt;
+            const double capCurr = melt * capPerKgMelt;
+            const double rayleigh = (melt > 0.0 && dissolved <= capPrev)
+                ? dissolved * exact::pow(melt / previous, retention)
+                : 0.0;
+            if (melt > 0.0 && dissolved <= capPrev && rayleigh <= capCurr) {
+                retained = dissolved - rayleigh;
+                isolated = rayleigh;
+            } else {
+                const double satMelt = (dissolved < capPrev && capPrev > 0.0)
+                    ? std::clamp(previous * exact::pow(dissolved / capPrev, 1.0 / (1.0 - retention)), melt, previous)
+                    : previous;
+                const double trappedInRayleigh = (dissolved < capPrev) ? (dissolved - satMelt * capPerKgMelt) : 0.0;
+                retained = trappedInRayleigh + retention * capPerKgMelt * (satMelt - melt);
+                isolated = capCurr;
+            }
+        }
     } else if (crystallized < 0.0) {
         const double previousSolid = mantleSolidMassKgM2(potentialKelvin) - crystallized;
-        retained = trapped * (crystallized / previousSolid);
+        if (previousSolid > 0.0)
+            retained = trapped * std::max(-1.0, crystallized / previousSolid);
     }
-    // Once the surface lid has stiffened, remaining magma-ocean melt continues
-    // to degas as it crystallizes (Hamano et al. 2013): only the fraction still
-    // molten remains dissolved/isolated in the interior, while newly frozen rock
-    // retains `retention` in cumulates and expels the rest to the surface.
-    double isolated = 0.0;
-    if (planet.state.magmaOceanClosed) {
-        if (crystallized > 0.0 && previous > 0.0)
-            isolated = dissolved * (melt / previous);
-        else if (melt > 0.0)
-            isolated = std::max(0.0, dissolved - retained);
-    }
+    if (planet.state.magmaOceanClosed && crystallized <= 0.0 && melt > 0.0)
+        isolated = std::min(melt * confiningCapacityPerKg(), std::max(0.0, dissolved - retained));
     return {melt, isolated, trapped + retained};
 }
 

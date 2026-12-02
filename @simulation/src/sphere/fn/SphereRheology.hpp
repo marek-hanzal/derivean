@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace derivean::sim {
@@ -8,6 +9,12 @@ namespace derivean::sim {
 class Workers;
 struct SpherePlanet;
 struct LidHeat;
+struct SphereRheologyWorkspace;
+
+struct SphereRheologyWorkspaceDeleter {
+    void operator()(SphereRheologyWorkspace* ws) const noexcept;
+};
+using SphereRheologyWorkspacePtr = std::unique_ptr<SphereRheologyWorkspace, SphereRheologyWorkspaceDeleter>;
 
 struct LidFlow {
     std::vector<double> flux; // m²/yr, positive from IcoEdge::left to IcoEdge::right
@@ -16,7 +23,12 @@ struct LidFlow {
     std::vector<uint8_t> openedCells; // throughgoing mechanical attachments break during an open phase
 };
 
+// Allocates a reusable rheology + GMG-PCG workspace bound to the caller's lifetime (zero thread_local RAM).
+SphereRheologyWorkspacePtr makeSphereRheologyWorkspace();
+
 // Diagnostic motion, transport and contact compression from the same force balance.
+void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers,
+                         LidFlow& flow, SphereRheologyWorkspace* ws = nullptr);
 LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers);
 
 } // namespace derivean::sim

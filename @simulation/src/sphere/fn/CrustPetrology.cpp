@@ -1,4 +1,5 @@
 #include "sphere/fn/CrustPetrology.hpp"
+#include "sphere/fn/CrustHydration.hpp"
 
 #include <algorithm>
 
@@ -10,7 +11,9 @@ namespace {
 // Rapp & Watson 1995; Moyen 2011; Moyen & Martin 2012; Palin et al. 2016; Jain et al. 2019).
 constexpr double MinimumPressure = 0.72; // GPa
 constexpr double MaximumPressure = 5.0; // GPa, Jain et al. (2019), Appendix C
-constexpr double SaturationWater = 0.017; // kg/kg in the amphibolite of Pourteau et al. (2020)
+// Unified amphibolite H2O saturation shared with SphereCrust and SphereCrustMelt (1.5 wt%;
+// Rapp & Watson 1995; Palin et al. 2016; Pourteau et al. 2020).
+constexpr double SaturationWater = HydratedBasaltWaterFraction;
 constexpr double DrySolidusOffset = 220.0; // K, dry to saturated solidus contrast in their Fig. 5a
 
 double square(double x) { return x * x; }

@@ -1,8 +1,9 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (316 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (317 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/LidBlock.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"

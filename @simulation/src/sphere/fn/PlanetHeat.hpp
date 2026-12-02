@@ -1,18 +1,18 @@
 #pragma once
 
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 namespace derivean::sim {
 
 inline constexpr double PrimordialSolidusK = 1500.0;
 inline constexpr double PrimordialLiquidusK = 2000.0;
-inline constexpr double ReferenceMantleKelvin = 1600.0;
 inline constexpr double SilicateFusionJkg = 4.0e5; // Lebrun et al. (2013), Table 1
 inline constexpr double SilicateHeatCapacity = 1000.0; // J/(kg K), Lebrun et al. (2013)
 inline constexpr double SilicateConductivity = 3.138;   // W/(m K), oceanic lithosphere thermal conductivity (Parsons & Sclater 1977; Stein & Stein 1992)
 inline constexpr double SilicateExpansion = 1.5e-5;     // 1/K, effective depth average
 inline constexpr double SilicateSolidusDepthSlope = 4450.0 / 3.0e6; // K/m, Nikolaou et al. (2019), Eq. A6
-inline constexpr double SilicateDensity = 4000.0;  // kg/m³, effective bulk mantle
+inline constexpr double SilicateDensity = 4000.0;  // kg/m³, effective bulk whole-mantle density (shallow lid uses MantleDensity = 3300)
 
 struct PlanetHeatFlux {
     double absorbed;   // W/m², stellar shortwave
@@ -27,6 +27,7 @@ struct LidConductance;
 
 void initializePlanetHeat(SpherePlanet& planet);
 PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds, const LidConductance& lid);
+double mantleSolidFraction(double potentialKelvin); // 1 - shallow melt convection lock-up transition
 double mantleEnthalpyJm2(double potentialKelvin);
 double mantleMeltMassKgM2(double potentialKelvin);
 double mantleSolidMassKgM2(double potentialKelvin);

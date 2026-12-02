@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (553 lines) so every tracer follows its accepted material parcel.
+// owner (688 lines) so every tracer follows its accepted material parcel.
 // Uses compact AoS storage for 1-cache-line neighbor locality, thread_local
 // scratch, empty-host and Lid slope skipping, and density fused into gather.
 #include "sphere/fn/SphereCrust.hpp"
@@ -37,17 +37,25 @@ struct CrustTransportGeometry {
 
 namespace {
 
-enum Host : size_t { Felsic, Basalt, FelsicSediment, BasaltSediment, Residue, Lid, Intrusion, Lava, FelsicMelt, HostCount };
+enum Host : size_t {
+    Felsic, Basalt, FelsicSediment, BasaltSediment, Residue,
+    Lid, Intrusion, Lava, FelsicMelt, HostCount
+};
 using Stocks = std::array<double, HostCount>;
 
-struct ColumnState {
-    Stocks stock{};
+struct SecondaryTracers {
     double ageMoment{};
     double damageMoment{};
+    double cratonMoment{};
     double shallowWater{};
     double buriedWater{};
     std::array<double, 3> meltEnthalpy{};
     std::array<double, 3> meltWater{};
+};
+
+struct ColumnState {
+    Stocks stock{};
+    SecondaryTracers tracers{};
 };
 
 struct Sweep {
@@ -58,7 +66,10 @@ struct Sweep {
 struct CrustTransportWorkspace {
     std::vector<ColumnState> state, nextState;
     std::vector<Stocks> density, nextDensity;
+    std::vector<double> damageVal, nextDamageVal;
+    std::vector<double> cratonVal, nextCratonVal;
     std::vector<Stocks> remaining, shipped;
+    std::vector<SecondaryTracers> remTracers, shippedTracers;
     std::vector<double> outflow;
     std::vector<Sweep> sweeps;
     std::vector<SphereRiverExchange> nextExchange;
@@ -129,16 +140,18 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
     return geometry;
 }
 
-// Compact AoS Barth-Jespersen / Lin-Rood column shipping.
-// Loads each neighbor Stocks struct once (single cache line) and only computes
-// gradients/limiters for non-zero non-Lid hosts.
+// Compact AoS Barth-Jespersen / CICSAM column shipping with exact remainder
+// conservation on all secondary tracers (water, enthalpy, age).
 void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
-                CrustTransportWorkspace& ws, const size_t* activeHosts, size_t activeHostCount) {
+                CrustTransportWorkspace& ws, const size_t* activeHosts, size_t activeHostCount,
+                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton) {
     const size_t idx = size_t(cell);
-    const Stocks& stock = ws.state[idx].stock;
+    const ColumnState& colState = ws.state[idx];
+    const Stocks& stock = colState.stock;
     const double sweptFraction = ws.outflow[idx];
     if (sweptFraction == 0.0) {
         ws.remaining[idx] = stock;
+        ws.remTracers[idx] = colState.tracers;
         return;
     }
 
@@ -165,26 +178,16 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
     }
 
     Stocks remStock{};
-    for (int o = 0; o < outCount; ++o) ws.shipped[size_t(outEdge[o])] = {};
+    for (int o = 0; o < outCount; ++o) {
+        ws.shipped[size_t(outEdge[o])] = {};
+        ws.shippedTracers[size_t(outEdge[o])] = {};
+    }
 
     size_t slopeHosts[HostCount];
     size_t slopeCount = 0;
     for (size_t hi = 0; hi < activeHostCount; ++hi) {
         const size_t h = activeHosts[hi];
-        const double st = stock[h];
-        if (st <= 0.0) continue;
-        if (h == Lid) {
-            // Lid always uses limiter == 0.0 (uniform donor-cell sweep).
-            double rem = st;
-            for (int o = 0; o < outCount; ++o) {
-                const double paid = std::min(st * outFrac[o], rem);
-                ws.shipped[size_t(outEdge[o])][Lid] = paid;
-                rem -= paid;
-            }
-            remStock[Lid] = rem;
-        } else {
-            slopeHosts[slopeCount++] = h;
-        }
+        if (stock[h] > 0.0) slopeHosts[slopeCount++] = h;
     }
 
     if (slopeCount > 0) {
@@ -220,11 +223,12 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
 
             double proposed[6];
             double total = 0.0;
-            // Second-order monotonic Barth-Jespersen linear reconstruction preserves graded
-            // continental interiors, shelves, foothills, and mountain flanks. Strictly at the
-            // ocean-continent material contact discontinuity (low < 3.5 km felsic with > 5-11 km
-            // step), blend a bounded downwind contact flux (Gaskell & Lau 1988; Ubbink & Issa 1999) so drifting continents do not numerically diffuse across the
-            // ocean floor while continental interiors remain 100% pure Barth-Jespersen.
+            // Second-order monotonic Barth-Jespersen linear reconstruction across all
+            // hosts (including Lid, damage, and cratonKeel) keeps sharp faults and
+            // craton boundaries intact. For Felsic continental margins, apply a strictly
+            // receiver-bounded CICSAM compressive limiter (Ubbink & Issa 1999) on monotone
+            // faces so sharp continent-ocean contacts stay crisp at any thickness without
+            // uphill anti-diffusion or overshoots.
             double lim = 1.0;
             const double hiDiff = high - m;
             const double loDiff = low - m;
@@ -233,20 +237,35 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                 if (delta > 0.0) lim = std::min(lim, hiDiff / delta);
                 else if (delta < 0.0) lim = std::min(lim, loDiff / delta);
             }
-            double marginBlend = 0.0;
-            if (h == Felsic && low < 3'500.0 && high - low > 5'000.0) {
-                const double oceanTouch = std::clamp((3'500.0 - low) / 3'500.0, 0.0, 1.0);
-                const double stepStrength = std::clamp((high - low - 5'000.0) / 6'000.0, 0.0, 1.0);
-                marginBlend = 0.45 * oceanTouch * stepStrength;
-            }
+            const double gradNormSq = sx * sx + sy * sy;
             for (int o = 0; o < outCount; ++o) {
                 const double change = lim * (sx * outX[o] + sy * outY[o]);
                 const double bounded = std::clamp(change, loDiff, hiDiff);
-                double p = std::max(0.0, st * outFrac[o] + bounded * outArea[o]);
-                if (marginBlend > 0.0) {
+                double faceDens = std::max(0.0, m + bounded);
+                if (h == Felsic && gradNormSq > 0.0 && low < 5'000.0
+                    && ((high - low) > 2'500.0 || (low <= 0.10 * high && high > 500.0))) {
                     const double recv = ws.density[size_t(nbrs[outFace[o]])][Felsic];
-                    p = std::lerp(p, recv * outArea[o], marginBlend);
+                    const double upw = std::clamp(2.0 * m - recv, low, high);
+                    const double span = recv - upw;
+                    if (std::abs(span) > 1.0e-6) {
+                        const double phiC = (m - upw) / span;
+                        if (phiC > 0.0 && phiC < 1.0) {
+                            const double cfl = std::clamp(sweptFraction, 1.0e-4, 1.0);
+                            const double phiHC = std::min(1.0, phiC / cfl);
+                            const double phiUQ = std::min(phiHC, (8.0 * cfl * phiC + (1.0 - cfl) * (6.0 * phiC + 3.0)) * 0.125);
+                            const auto& face = faces[outFace[o]];
+                            const double nDotG = sx * face.outwardPerM.x + sy * face.outwardPerM.y;
+                            const double nSq = face.outwardPerM.x * face.outwardPerM.x + face.outwardPerM.y * face.outwardPerM.y;
+                            const double cos2 = nSq > 0.0 ? std::clamp((nDotG * nDotG) / (gradNormSq * nSq), 0.0, 1.0) : 0.0;
+                            const double phiF = std::clamp(cos2 * phiHC + (1.0 - cos2) * phiUQ, phiC, 1.0);
+                            const double cicsamDens = upw + phiF * span;
+                            const double fLo = std::min(m, recv);
+                            const double fHi = std::max(m, recv);
+                            faceDens = std::clamp(cicsamDens, fLo, fHi);
+                        }
+                    }
                 }
+                const double p = std::max(0.0, faceDens * outArea[o]);
                 proposed[o] = p;
                 total += p;
             }
@@ -269,6 +288,106 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
         }
     }
     ws.remaining[idx] = remStock;
+
+    // Exact remainder-conserving transport of secondary tracers (water, enthalpy, age,
+    // plus 2nd-order Barth-Jespersen intensive advection for damage and cratonKeel).
+    SecondaryTracers remTr = colState.tracers;
+    const double donorSupport = hasLid ? stock[Lid] : (stock[Felsic] + stock[Basalt]);
+    const double remSupport = hasLid ? remStock[Lid] : (remStock[Felsic] + remStock[Basalt]);
+    const auto shipIntensiveField = [&](const std::vector<double>& vals, double totalMoment,
+                                        double& remMoment, auto setEdgeMoment) {
+        if (!(donorSupport > 0.0) || !(totalMoment > 0.0)) return;
+        const double m = vals[idx];
+        double low = m, high = m, sx = 0.0, sy = 0.0;
+        for (int k = 0; k < deg; ++k) {
+            const double a = vals[size_t(nbrs[k])];
+            const double diff = a - m;
+            sx += diff * faces[k].weight.x;
+            sy += diff * faces[k].weight.y;
+            low = std::min(low, a);
+            high = std::max(high, a);
+        }
+        double lim = 1.0;
+        const double hiDiff = high - m, loDiff = low - m;
+        for (int k = 0; k < deg; ++k) {
+            const double delta = sx * faces[k].centre.x + sy * faces[k].centre.y;
+            if (delta > 0.0) lim = std::min(lim, hiDiff / delta);
+            else if (delta < 0.0) lim = std::min(lim, loDiff / delta);
+        }
+        double proposed[6];
+        double uniformSum = 0.0, propSum = 0.0;
+        for (int o = 0; o < outCount; ++o) {
+            const size_t e = size_t(outEdge[o]);
+            const double pSup = hasLid ? ws.shipped[e][Lid] : (ws.shipped[e][Felsic] + ws.shipped[e][Basalt]);
+            const double fVal = std::clamp(m + std::clamp(lim * (sx * outX[o] + sy * outY[o]), loDiff, hiDiff), 0.0, 1.0);
+            proposed[o] = pSup * fVal;
+            propSum += proposed[o];
+            uniformSum += pSup * m;
+        }
+        const double maxShip = std::max(uniformSum, totalMoment - low * remSupport);
+        const double minShip = std::min(uniformSum, totalMoment - high * remSupport);
+        double corr = 1.0;
+        if (propSum > maxShip && propSum > uniformSum) corr = (maxShip - uniformSum) / (propSum - uniformSum);
+        else if (propSum < minShip && uniformSum > propSum) corr = (uniformSum - minShip) / (uniformSum - propSum);
+        for (int o = 0; o < outCount; ++o) {
+            const size_t e = size_t(outEdge[o]);
+            const double pSup = hasLid ? ws.shipped[e][Lid] : (ws.shipped[e][Felsic] + ws.shipped[e][Basalt]);
+            const double u = pSup * m;
+            const double paid = std::clamp(std::lerp(u, proposed[o], corr), 0.0, std::min(remMoment, pSup));
+            setEdgeMoment(e, paid);
+            remMoment -= paid;
+        }
+    };
+    shipIntensiveField(ws.damageVal, colState.tracers.damageMoment, remTr.damageMoment,
+                       [&](size_t e, double v) { ws.shippedTracers[e].damageMoment = v; });
+    if (hasCraton) {
+        shipIntensiveField(ws.cratonVal, colState.tracers.cratonMoment, remTr.cratonMoment,
+                           [&](size_t e, double v) { ws.shippedTracers[e].cratonMoment = v; });
+    }
+    const double donorBasalt = stock[Basalt];
+    if (donorBasalt > 0.0) {
+        const double invBasalt = 1.0 / donorBasalt;
+        for (int o = 0; o < outCount; ++o) {
+            const size_t e = size_t(outEdge[o]);
+            const double partBasalt = ws.shipped[e][Basalt];
+            if (partBasalt <= 0.0) continue;
+            const double frac = std::min(1.0, partBasalt * invBasalt);
+            auto& stTr = ws.shippedTracers[e];
+            const double agePart = std::min(remTr.ageMoment, colState.tracers.ageMoment * frac);
+            stTr.ageMoment = agePart;
+            remTr.ageMoment -= agePart;
+            if (hasAltered) {
+                const double shPart = std::min(remTr.shallowWater, colState.tracers.shallowWater * frac);
+                const double buPart = std::min(remTr.buriedWater, colState.tracers.buriedWater * frac);
+                stTr.shallowWater = shPart;
+                stTr.buriedWater = buPart;
+                remTr.shallowWater -= shPart;
+                remTr.buriedWater -= buPart;
+            }
+        }
+    }
+    if (hasMelt) {
+        for (size_t m = 0; m < 3; ++m) {
+            const size_t h = Intrusion + m;
+            const double donorMelt = stock[h];
+            if (donorMelt <= 0.0) continue;
+            const double invMelt = 1.0 / donorMelt;
+            for (int o = 0; o < outCount; ++o) {
+                const size_t e = size_t(outEdge[o]);
+                const double pm = ws.shipped[e][h];
+                if (pm <= 0.0) continue;
+                const double frac = std::min(1.0, pm * invMelt);
+                auto& stTr = ws.shippedTracers[e];
+                const double ePart = std::min(remTr.meltEnthalpy[m], colState.tracers.meltEnthalpy[m] * frac);
+                const double wPart = std::min(remTr.meltWater[m], colState.tracers.meltWater[m] * frac);
+                stTr.meltEnthalpy[m] = ePart;
+                stTr.meltWater[m] = wPart;
+                remTr.meltEnthalpy[m] -= ePart;
+                remTr.meltWater[m] -= wPart;
+            }
+        }
+    }
+    ws.remTracers[idx] = remTr;
 }
 
 } // namespace
@@ -345,6 +464,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     const auto& geometry = *planet.crustTransport;
     const bool hasAltered = !planet.alteredCrust.empty();
     const bool hasMelt = !planet.magmaticCrust.empty();
+    const bool hasCraton = !planet.cratonKeel.empty();
 
     std::array<size_t, HostCount> activeHosts{};
     size_t activeHostCount = 0;
@@ -364,8 +484,14 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     ws.nextState.resize(count);
     ws.density.resize(count);
     ws.nextDensity.resize(count);
+    ws.damageVal.resize(count);
+    ws.nextDamageVal.resize(count);
+    ws.cratonVal.resize(count);
+    ws.nextCratonVal.resize(count);
     ws.remaining.resize(count);
     ws.shipped.resize(edgeCount);
+    ws.remTracers.resize(count);
+    ws.shippedTracers.resize(edgeCount);
 
     constexpr double MaxOutflow = 0.7;
     const int steps = std::max(1, int(std::ceil(dtYears * fastest / MaxOutflow)));
@@ -395,17 +521,26 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 const auto& alt = planet.alteredCrust[idx];
                 col.stock[Residue] = alt.residue;
                 dens[Residue] = alt.residue * invA;
-                col.shallowWater = alt.shallowWater;
-                col.buriedWater = alt.buriedWater;
+                col.tracers.shallowWater = alt.shallowWater;
+                col.tracers.buriedWater = alt.buriedWater;
             }
             const double lidVol = hasLid ? mesh.area[idx] * planet.solidLid[idx] : 0.0;
             if (hasLid) {
                 col.stock[Lid] = lidVol;
                 dens[Lid] = lidVol * invA;
             }
-            col.ageMoment = basalt * (planet.crustAge[idx] + dtYears);
+            col.tracers.ageMoment = basalt * (planet.crustAge[idx] + dtYears);
             const double support = hasLid ? lidVol : (felsic + basalt);
-            col.damageMoment = support * planet.tectonics.damage[idx];
+            const double dmg = std::clamp(double(planet.tectonics.damage[idx]), 0.0, 1.0);
+            col.tracers.damageMoment = support * dmg;
+            ws.damageVal[idx] = support > 0.0 ? dmg : 0.0;
+            if (hasCraton) {
+                const double crat = std::clamp(double(planet.cratonKeel[idx]), 0.0, 1.0);
+                col.tracers.cratonMoment = support * crat;
+                ws.cratonVal[idx] = support > 0.0 ? crat : 0.0;
+            } else {
+                ws.cratonVal[idx] = 0.0;
+            }
             if (hasMelt) {
                 const auto& magma = planet.magmaticCrust[idx];
                 const std::array melts{&magma.intrusion, &magma.lava, &magma.felsic};
@@ -413,8 +548,8 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                     const double v = melts[m]->volume;
                     col.stock[Intrusion + m] = v;
                     dens[Intrusion + m] = v * invA;
-                    col.meltEnthalpy[m] = melts[m]->enthalpy;
-                    col.meltWater[m] = melts[m]->water;
+                    col.tracers.meltEnthalpy[m] = melts[m]->enthalpy;
+                    col.tracers.meltWater[m] = melts[m]->water;
                 }
             }
             ws.state[idx] = col;
@@ -446,35 +581,23 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 ColumnState acc{};
                 SphereRiverExchange ex{};
 
-                const auto collectPart = [&](size_t donor, const Stocks& part) {
+                const auto collectPart = [&](size_t donor, const Stocks& part, const SecondaryTracers& tr) {
                     const ColumnState& dState = ws.state[donor];
                     for (size_t hi = 0; hi < activeHostCount; ++hi) {
                         const size_t h = activeHosts[hi];
                         acc.stock[h] += part[h];
                     }
-                    const double partBasalt = part[Basalt];
-                    if (partBasalt > 0.0) {
-                        const double frac = partBasalt / dState.stock[Basalt];
-                        acc.ageMoment += dState.ageMoment * frac;
-                        if (hasAltered) {
-                            acc.shallowWater += dState.shallowWater * frac;
-                            acc.buriedWater += dState.buriedWater * frac;
-                        }
+                    acc.tracers.ageMoment += tr.ageMoment;
+                    acc.tracers.damageMoment += tr.damageMoment;
+                    if (hasCraton) acc.tracers.cratonMoment += tr.cratonMoment;
+                    if (hasAltered) {
+                        acc.tracers.shallowWater += tr.shallowWater;
+                        acc.tracers.buriedWater += tr.buriedWater;
                     }
-                    const double partSupport = hasLid ? part[Lid] : (part[Felsic] + partBasalt);
-                    if (partSupport > 0.0) {
-                        const double fromSupport = hasLid ? dState.stock[Lid]
-                                                          : (dState.stock[Felsic] + dState.stock[Basalt]);
-                        acc.damageMoment += dState.damageMoment * (partSupport / fromSupport);
-                    }
-                    if (hasMelt && (part[Intrusion] > 0.0 || part[Lava] > 0.0 || part[FelsicMelt] > 0.0)) {
+                    if (hasMelt) {
                         for (size_t m = 0; m < 3; ++m) {
-                            const size_t h = Intrusion + m;
-                            const double pm = part[h];
-                            if (pm <= 0.0) continue;
-                            const double frac = pm / dState.stock[h];
-                            acc.meltEnthalpy[m] += dState.meltEnthalpy[m] * frac;
-                            acc.meltWater[m] += dState.meltWater[m] * frac;
+                            acc.tracers.meltEnthalpy[m] += tr.meltEnthalpy[m];
+                            acc.tracers.meltWater[m] += tr.meltWater[m];
                         }
                     }
                     if constexpr (WithExchange) {
@@ -491,13 +614,14 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                     }
                 };
 
-                collectPart(idx, ws.remaining[idx]);
+                collectPart(idx, ws.remaining[idx], ws.remTracers[idx]);
                 const uint8_t deg = mesh.degree[idx];
                 const auto& cEdges = mesh.cellEdges[idx];
                 for (int k = 0; k < deg; ++k) {
                     const size_t e = size_t(cEdges[k]);
                     const Sweep& sw = ws.sweeps[e];
-                    if (sw.area > 0.0 && sw.donor != i) collectPart(size_t(sw.donor), ws.shipped[e]);
+                    if (sw.area > 0.0 && sw.donor != i)
+                        collectPart(size_t(sw.donor), ws.shipped[e], ws.shippedTracers[e]);
                 }
 
                 Stocks nextDens{};
@@ -507,6 +631,10 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 }
                 ws.nextState[idx] = acc;
                 ws.nextDensity[idx] = nextDens;
+                const double nextSup = hasLid ? acc.stock[Lid] : (acc.stock[Felsic] + acc.stock[Basalt]);
+                ws.nextDamageVal[idx] = nextSup > 0.0 ? std::clamp(acc.tracers.damageMoment / nextSup, 0.0, 1.0) : 0.0;
+                ws.nextCratonVal[idx] = (hasCraton && nextSup > 0.0)
+                    ? std::clamp(acc.tracers.cratonMoment / nextSup, 0.0, 1.0) : 0.0;
                 if constexpr (WithExchange) ws.nextExchange[idx] = ex;
             }
         });
@@ -516,12 +644,14 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     for (int s = 0; s < steps; ++s) {
         forCells(mesh, workers, [&](int begin, int end) {
             for (int i = begin; i < end; ++i)
-                shipColumn(mesh, geometry, i, ws, activeHosts.data(), activeHostCount);
+                shipColumn(mesh, geometry, i, ws, activeHosts.data(), activeHostCount, hasLid, hasAltered, hasMelt, hasCraton);
         });
         if (hasExchange) gather(std::true_type{});
         else gather(std::false_type{});
         ws.state.swap(ws.nextState);
         ws.density.swap(ws.nextDensity);
+        ws.damageVal.swap(ws.nextDamageVal);
+        ws.cratonVal.swap(ws.nextCratonVal);
     }
 
     // Parallel unpack
@@ -536,15 +666,20 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
             planet.sediment[idx] = col.stock[FelsicSediment];
             planet.basaltSediment[idx] = col.stock[BasaltSediment];
             if (hasLid) planet.solidLid[idx] = float(col.stock[Lid] * geometry.invArea[idx]);
-            if (hasAltered) planet.alteredCrust[idx] = {col.shallowWater, col.buriedWater, col.stock[Residue]};
-            planet.crustAge[idx] = basalt > 0.0 ? float(col.ageMoment / basalt) : 0.0f;
+            if (hasAltered) planet.alteredCrust[idx] = {col.tracers.shallowWater, col.tracers.buriedWater, col.stock[Residue]};
+            planet.crustAge[idx] = basalt > 0.0 ? float(col.tracers.ageMoment / basalt) : 0.0f;
             const double support = hasLid ? col.stock[Lid] : (felsic + basalt);
-            planet.tectonics.damage[idx] = support > 0.0 ? float(col.damageMoment / support) : 0.0f;
+            planet.tectonics.damage[idx] = support > 0.0
+                ? float(std::clamp(col.tracers.damageMoment / support, 0.0, 1.0)) : 0.0f;
+            if (hasCraton) {
+                planet.cratonKeel[idx] = support > 0.0
+                    ? float(std::clamp(col.tracers.cratonMoment / support, 0.0, 1.0)) : 0.0f;
+            }
             if (hasMelt) {
                 auto& magma = planet.magmaticCrust[idx];
-                magma.intrusion = {col.stock[Intrusion], col.meltEnthalpy[0], col.meltWater[0]};
-                magma.lava = {col.stock[Lava], col.meltEnthalpy[1], col.meltWater[1]};
-                magma.felsic = {col.stock[FelsicMelt], col.meltEnthalpy[2], col.meltWater[2]};
+                magma.intrusion = {col.stock[Intrusion], col.tracers.meltEnthalpy[0], col.tracers.meltWater[0]};
+                magma.lava = {col.stock[Lava], col.tracers.meltEnthalpy[1], col.tracers.meltWater[1]};
+                magma.felsic = {col.stock[FelsicMelt], col.tracers.meltEnthalpy[2], col.tracers.meltWater[2]};
             }
         }
     });

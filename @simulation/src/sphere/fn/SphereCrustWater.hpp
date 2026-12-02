@@ -22,7 +22,7 @@ double boundCrustWaterVolume(const SpherePlanet& planet);
 double slabWaterVolume(const SpherePlanet& planet);
 
 // Place erupted basalt above the hydrated layer, displacing its water below circulation.
-void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3);
+void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3, double totalBasaltM3 = -1.0);
 
 // Withdraw both hydrated layers with a subducted fraction of the host column.
 SlabWater takeCrustWater(CrustAlteration& crust, double fraction);
