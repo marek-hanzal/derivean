@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (354 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (359 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -11,6 +11,7 @@
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
+#include "sphere/fn/SphereHypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -157,6 +158,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     const unsigned threads = unsigned(arguments.number("threads", 0));
     const bool enableProfile = arguments.number("profile", 0) != 0;
     const bool enableTrace = arguments.number("trace", 0) != 0;
+    const bool checkHypso = arguments.number("check-hypsometry", 0) != 0;
     SphereProfile profile{};
     if (enableProfile) setActiveSphereProfile(&profile);
     Workers workers(threads, WorkerQos::Interactive, "terra");
@@ -288,6 +290,9 @@ int sphereAuditCommand(const Arguments& arguments) {
         qAt(landHeights, 0.25), qAt(landHeights, 0.50), qAt(landHeights, 0.75),
         qAt(landHeights, 0.95), qAt(landHeights, 1.0),
         qAt(oceanDepths, 0.0), qAt(oceanDepths, 0.50));
+    const SphereHypsometry hypso = measureSphereHypsometry(planet);
+    const SphereHypsometryGate hypsoGate = checkSphereHypsometry(hypso);
+    printSphereHypsometry(hypso, checkHypso ? &hypsoGate : nullptr);
     if (enableProfile) {
         setActiveSphereProfile(nullptr);
         const uint64_t totalUs = profile.mantleUs + profile.heatPipesUs + profile.planetHeatUs
@@ -350,5 +355,5 @@ int sphereAuditCommand(const Arguments& arguments) {
             static_cast<unsigned long long>(profile.crustSubsteps.load()),
             static_cast<unsigned long long>(profile.seaLevelCalls.load()));
     }
-    return 0;
+    return (checkHypso && !hypsoGate.passed) ? 1 : 0;
 }

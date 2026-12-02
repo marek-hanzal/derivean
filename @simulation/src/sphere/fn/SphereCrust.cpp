@@ -1,9 +1,10 @@
-// Cohesive crustal column budget, craton keel maturation, mafic foundering, lower-crustal
-// Poiseuille channel flow and conductive geotherm/brittle-ductile floor (311 lines).
+// Cohesive crustal column budget, craton keel maturation, burial diagenesis, mafic foundering,
+// lower-crustal Poiseuille channel flow and conductive geotherm/brittle-ductile floor (374 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
+#include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -178,19 +179,43 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 planet.basalt[idx] -= founderedBasalt;
                 res.returnedBasalt += founderedBasalt + founderedResidue;
 
+                // Burial diagenesis / greenschist compaction (Allen & Allen 2013, credits/planet.md):
+                // sediment buried deeper than ~4 km compacts and lithifies into crystalline felsic/
+                // mafic crust with exact rock-mass conservation (planet.sediment is already stored in
+                // felsic-equivalent solid volume, planet.basaltSediment in basalt-equivalent volume).
+                if (dtYears > 0.0) {
+                    constexpr double DiagenesisDepthM = 4'000.0;
+                    const double sedVol = sedimentVolume(planet, idx);
+                    const double sedM = sedVol / area;
+                    if (sedM > DiagenesisDepthM && sedVol > 0.0) {
+                        const double excessShare = (sedM - DiagenesisDepthM) / sedM;
+                        const double lithifiedShare = excessShare * (-approx::expm1(-dtYears / (20.0 * Myr)));
+                        const double fLith = planet.sediment[idx] * lithifiedShare;
+                        planet.sediment[idx] -= fLith;
+                        planet.felsic[idx] += fLith;
+                        if (!planet.basaltSediment.empty() && planet.basaltSediment[idx] > 0.0) {
+                            const double bLith = planet.basaltSediment[idx] * lithifiedShare;
+                            planet.basaltSediment[idx] -= bLith;
+                            planet.basalt[idx] += bLith;
+                        }
+                    }
+                }
+
                 const double felsicM = planet.felsic[idx] / area;
                 if (!planet.cratonKeel.empty()) {
                     // Advected cratonization / depleted harzburgite keel (Jordan 1978;
-                    // Lenardic et al. 2003; Lee et al. 2011): grows beneath buoyant TTG/felsic
-                    // nuclei as conductive lithosphere thickens, and erodes thermally over
-                    // hot plumes or thinned rifts.
-                    const double targetKeel = std::clamp((felsicM - 8'000.0) / 18'000.0, 0.0, 1.0)
-                                            * std::clamp((rigidDepth - 45'000.0) / 45'000.0, 0.0, 1.0);
+                    // Poudjom Djomani et al. 2001; Lenardic et al. 2003; Lee et al. 2011):
+                    // forms beneath genuinely thick, cold continental shield cores (>16 km felsic, >55 km lid)
+                    // so passive margins, shelves, and thin platforms stay fertile/keel-free,
+                    // and erodes thermally over hot plumes (>140 K) or thinned/rifted margins.
+                    const double coreFactor = std::clamp((felsicM - 16'000.0) / 18'000.0, 0.0, 1.0);
+                    const double coldFactor = std::clamp((rigidDepth - 55'000.0) / 65'000.0, 0.0, 1.0);
+                    const double targetKeel = coreFactor * coldFactor;
                     double keel = std::clamp(double(planet.cratonKeel[idx]), 0.0, 1.0);
                     if (targetKeel > keel) {
-                        keel += (targetKeel - keel) * (-approx::expm1(-dtYears / (250.0 * Myr)));
-                    } else if (rigidDepth < 45'000.0 || mTemp > 120.0 || felsicM < 6'000.0) {
-                        const double erodeTau = mTemp > 120.0 ? 80.0 * Myr : 180.0 * Myr;
+                        keel += (targetKeel - keel) * (-approx::expm1(-dtYears / (320.0 * Myr)));
+                    } else if (rigidDepth < 48'000.0 || mTemp > 140.0 || felsicM < 14'000.0) {
+                        const double erodeTau = mTemp > 140.0 ? 80.0 * Myr : 200.0 * Myr;
                         keel += (targetKeel - keel) * (-approx::expm1(-dtYears / erodeTau));
                     }
                     planet.cratonKeel[idx] = float(std::clamp(keel, 0.0, 1.0));
@@ -198,10 +223,17 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 const double cratonShare = cratonShareAt(planet, idx);
                 if (hasLid) {
                     const double crustM = std::max(0.0, column.crustM - (remelted + founderedBasalt + residueVolume(founderedResidue)) / area);
-                    const double effectiveContrast = std::max(0.0, (lidBaseK - surfaceK) * (1.0 - 0.65 * cratonShare));
-                    const double lidVisc = lidRootViscosity(cratonShare) * mantleSolidViscosityRatio(ambientK);
-                    planet.solidLid[idx] = float(unstableLidAfter(rigidDepth, crustM,
-                                                                   effectiveContrast, lidVisc, seconds));
+                    // Depleted cratonic harzburgite stabilizes keels up to ~250 km (Jordan 1978;
+                    // Lee et al. 2011); roots pushed deeper into the convecting asthenosphere
+                    // lose cratonic protection and detach at fertile mantle viscosity.
+                    const double deepCraton = cratonShare * std::clamp((260'000.0 - rigidDepth) / 60'000.0, 0.0, 1.0);
+                    const double effectiveContrast = std::max(0.0, (lidBaseK - surfaceK) * (1.0 - 0.65 * deepCraton));
+                    const double lidVisc = lidRootViscosity(deepCraton) * mantleSolidViscosityRatio(ambientK);
+                    // Lithospheric roots pushed deeper than the ~300 km asthenospheric shear
+                    // ceiling (Jordan 1978; Lee et al. 2011) detach into convecting mantle.
+                    constexpr double MaxLithosphereDepthM = 300'000.0;
+                    const double drippedLid = unstableLidAfter(rigidDepth, crustM, effectiveContrast, lidVisc, seconds);
+                    planet.solidLid[idx] = float(std::min(drippedLid, MaxLithosphereDepthM));
                     res.lidVolume += area * planet.solidLid[idx];
                     res.surfaceArea += area;
                 }
@@ -238,45 +270,76 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
     releaseBoundWater(planet, remeltedWater, CrustWaterDestination::MantleMelt);
     releaseBoundWater(planet, founderedWater, CrustWaterDestination::Mantle);
 
-    // Lower-crustal ductile lateral channel flow in overthickened hot orogens (>58 km felsic;
-    // Bird 1991; Clark & Royden 2000): Poiseuille channel flux q = (ρ_f g (1 - ρ_f/ρ_m) h_ch³ / (12 η_lc)) ∇h_f
-    // spreads excess mountain roots into adjacent lower-thickness continental margins while
-    // strictly conserving total felsic volume.
+    // Lower-crustal ductile lateral channel flow in overthickened continental crust (>36 km felsic;
+    // Bird 1991; Clark & Royden 2000; Rey et al. 2001; Rosenberg & Handy 2005): Poiseuille
+    // flux q = (ρ_f g (1 - ρ_f/ρ_a) h_ch³ / (12 η_lc)) ∇h_f with anatectic weakening across
+    // 52–67 km relaxes post-orogenic collision plateaus back toward Earth's ~35–37 km continental
+    // equilibrium thickness while sustaining active 4–6 km mountain belts with zero mass loss.
     if (dtYears > 0.0 && !planet.felsic.empty()) {
-        constexpr double OrogenFlowOnsetM = 58'000.0;
-        constexpr double ChannelThicknessM = 12'000.0;
-        constexpr double LowerCrustEtaPaS = 5.0e19; // hot wet-quartz lower crust (~850-950 K, Gleason & Tullis 1995)
-        constexpr double BuoyancyFactor = FelsicDensity * Gravity * (1.0 - FelsicDensity / MantleDensity);
-        constexpr double DiffusivityM2S = BuoyancyFactor * ChannelThicknessM * ChannelThicknessM * ChannelThicknessM
-                                        / (12.0 * LowerCrustEtaPaS);
-        const double diffDt = DiffusivityM2S * seconds;
-        std::vector<double> deltaFelsic(size_t(n), 0.0);
-        bool anyFlow = false;
-        for (const auto& edge : grid.edges) {
-            const size_t a = size_t(edge.left), b = size_t(edge.right);
-            const double ha = planet.felsic[a] / grid.area[a];
-            const double hb = planet.felsic[b] / grid.area[b];
-            const double peak = std::max(ha, hb);
-            if (peak <= OrogenFlowOnsetM) continue;
-            const size_t donor = ha >= hb ? a : b;
-            const size_t recv = donor == a ? b : a;
-            // Flow only into adjacent continental/margin crust (not across open abyssal ocean floor).
-            const double hDonor = planet.felsic[donor] / grid.area[donor];
-            const double hRecv = planet.felsic[recv] / grid.area[recv];
-            if (hDonor <= hRecv || hRecv < 4'000.0) continue;
-            const double excess = hDonor - OrogenFlowOnsetM;
-            const double gradScale = std::min(1.0, excess / 12'000.0);
-            const double rawVol = diffDt * gradScale * edge.weight * (hDonor - hRecv);
-            const double maxVol = 0.15 * std::min(excess * grid.area[donor],
-                                                  0.5 * (hDonor - hRecv) * std::min(grid.area[donor], grid.area[recv]));
-            const double transfer = std::min(rawVol, std::max(0.0, maxVol));
-            if (transfer > 0.0) {
-                deltaFelsic[donor] -= transfer;
-                deltaFelsic[recv] += transfer;
-                anyFlow = true;
+        constexpr double OrogenFlowOnsetM = 36'000.0;
+        constexpr double BaseLowerCrustEtaPaS = 2.0e19; // hot wet-quartz lower crust (>800 K, Bird 1991; Gleason & Tullis 1995; Rey et al. 2001)
+        constexpr double AnatecticEtaPaS = 1.5e18;      // partial-melt weakened migmatite (52-67 km ramp, Rosenberg & Handy 2005)
+        constexpr double BuoyancyFactor = FelsicDensity * Gravity * (1.0 - FelsicDensity / AsthenosphereDensity);
+        constexpr int FlowSubsteps = 4;
+        const double subSeconds = seconds / double(FlowSubsteps);
+        struct FlowEdge {
+            size_t donor{};
+            size_t recv{};
+            double proposed{};
+        };
+        std::vector<FlowEdge> flowEdges;
+        std::vector<double> proposedOut;
+        std::vector<double> deltaFelsic;
+        for (int sub = 0; sub < FlowSubsteps; ++sub) {
+            flowEdges.clear();
+            bool anyOver = false;
+            for (int i = 0; i < n; ++i) {
+                if (planet.felsic[size_t(i)] > OrogenFlowOnsetM * grid.area[size_t(i)]) {
+                    anyOver = true;
+                    break;
+                }
             }
-        }
-        if (anyFlow) {
+            if (!anyOver) break;
+            proposedOut.assign(size_t(n), 0.0);
+            for (const auto& edge : grid.edges) {
+                const size_t a = size_t(edge.left), b = size_t(edge.right);
+                const double ha = planet.felsic[a] / grid.area[a];
+                const double hb = planet.felsic[b] / grid.area[b];
+                const double peak = std::max(ha, hb);
+                if (peak <= OrogenFlowOnsetM) continue;
+                const size_t donor = ha >= hb ? a : b;
+                const size_t recv = donor == a ? b : a;
+                const double hDonor = ha >= hb ? ha : hb;
+                const double hRecv = ha >= hb ? hb : ha;
+                // Flow into continental/margin crust; only overflow onto ocean slopes above 75 km.
+                if (hDonor <= hRecv || (hRecv < 4'000.0 && hDonor < 75'000.0)) continue;
+                const double excess = hDonor - OrogenFlowOnsetM;
+                const double channelM = std::max(10'000.0, hDonor - 22'000.0);
+                const double meltRamp = std::clamp((hDonor - 52'000.0) / 15'000.0, 0.0, 1.0);
+                static const double LogEtaRatio = exact::log(AnatecticEtaPaS / BaseLowerCrustEtaPaS);
+                const double etaLc = BaseLowerCrustEtaPaS * approx::exp(meltRamp * LogEtaRatio);
+                const double diffM2S = BuoyancyFactor * channelM * channelM * channelM / (12.0 * etaLc);
+                const double gradScale = std::min(1.0, excess / 8'000.0);
+                const double rawVol = diffM2S * subSeconds * gradScale * edge.weight * (hDonor - hRecv);
+                const double pairCap = 0.40 * (hDonor - hRecv) * std::min(grid.area[donor], grid.area[recv]);
+                const double proposed = std::min(rawVol, std::max(0.0, pairCap));
+                if (proposed > 0.0) {
+                    flowEdges.push_back({donor, recv, proposed});
+                    proposedOut[donor] += proposed;
+                }
+            }
+            if (flowEdges.empty()) break;
+            deltaFelsic.assign(size_t(n), 0.0);
+            for (const auto& fe : flowEdges) {
+                const double hDonor = planet.felsic[fe.donor] / grid.area[fe.donor];
+                const double maxDonorOut = 0.45 * std::max(0.0, hDonor - OrogenFlowOnsetM) * grid.area[fe.donor];
+                const double scale = proposedOut[fe.donor] > maxDonorOut
+                    ? maxDonorOut / proposedOut[fe.donor]
+                    : 1.0;
+                const double transfer = fe.proposed * scale;
+                deltaFelsic[fe.donor] -= transfer;
+                deltaFelsic[fe.recv] += transfer;
+            }
             for (int i = 0; i < n; ++i) planet.felsic[size_t(i)] += deltaFelsic[size_t(i)];
         }
     }

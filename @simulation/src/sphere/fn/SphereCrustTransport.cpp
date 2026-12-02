@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (733 lines) so every tracer follows its accepted material parcel.
+// owner (728 lines) so every tracer follows its accepted material parcel.
 // Uses compact AoS storage for 1-cache-line neighbor locality, thread_local
 // scratch, empty-host and Lid slope skipping, and density fused into gather.
 #include "sphere/fn/SphereCrust.hpp"
@@ -234,11 +234,11 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                 }
             } else {
                 // Second-order monotonic Barth-Jespersen linear reconstruction across all
-                // hosts (including Lid, damage, and cratonKeel) keeps sharp faults and
-                // craton boundaries intact. For Felsic continental margins, apply a strictly
-                // receiver-bounded CICSAM compressive limiter (Ubbink & Issa 1999) on monotone
-                // faces so sharp continent-ocean contacts stay crisp at any thickness without
-                // uphill anti-diffusion or overshoots.
+                // hosts (including Lid, damage, and cratonKeel) keeps faults and craton
+                // boundaries intact. At the true ocean-continent toe (low < 1.5 km felsic),
+                // apply only the smooth ULTIMATE-QUICKEST blend (Ubbink & Issa 1999) without
+                // Hyper-C compression so continental edges stay coherent against abyssal
+                // smearing while passive margins and 12-26 km shelves keep natural tapers.
                 double lim = 1.0;
                 const double hiDiff = high - m;
                 const double loDiff = low - m;
@@ -257,8 +257,7 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                     const double change = lim * (sx * outX[o] + sy * outY[o]);
                     const double bounded = std::clamp(change, loDiff, hiDiff);
                     double faceDens = std::max(0.0, m + bounded);
-                    if (h == Felsic && gradNormSq > 0.0 && low < 5'000.0
-                        && ((high - low) > 2'500.0 || (low <= 0.10 * high && high > 500.0))) {
+                    if (h == Felsic && gradNormSq > 0.0 && low < 1'500.0 && high > 3'000.0) {
                         const double recv = ws.density[size_t(nbrs[outFace[o]])][Felsic];
                         const double upw = std::clamp(2.0 * m - recv, low, high);
                         const double span = recv - upw;
@@ -268,15 +267,11 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                                 const double cfl = std::clamp(sweptFraction, 1.0e-4, 1.0);
                                 const double phiHC = std::min(1.0, phiC / cfl);
                                 const double phiUQ = std::min(phiHC, (8.0 * cfl * phiC + (1.0 - cfl) * (6.0 * phiC + 3.0)) * 0.125);
-                                const auto& face = faces[outFace[o]];
-                                const double nDotG = sx * face.outwardPerM.x + sy * face.outwardPerM.y;
-                                const double nSq = face.outwardPerM.x * face.outwardPerM.x + face.outwardPerM.y * face.outwardPerM.y;
-                                const double cos2 = nSq > 0.0 ? std::clamp((nDotG * nDotG) / (gradNormSq * nSq), 0.0, 1.0) : 0.0;
-                                const double phiF = std::clamp(cos2 * phiHC + (1.0 - cos2) * phiUQ, phiC, 1.0);
-                                const double cicsamDens = upw + phiF * span;
+                                const double phiF = std::clamp(phiUQ, phiC, 1.0);
+                                const double uqDens = upw + phiF * span;
                                 const double fLo = std::min(m, recv);
                                 const double fHi = std::max(m, recv);
-                                faceDens = std::clamp(cicsamDens, fLo, fHi);
+                                faceDens = std::clamp(uqDens, fLo, fHi);
                             }
                         }
                     }

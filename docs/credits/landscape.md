@@ -47,7 +47,7 @@ Davy, P., Lague, D. (2009). Fluvial erosion/transport equation of landscape evol
 Stock, J. D., Montgomery, D. R. (1999). Geologic constraints on bedrock river incision using the stream power law. *Journal of Geophysical Research: Solid Earth* 104(B3), 4983–4993. doi:10.1029/98JB02139
 
 Baldwin, J. A., Whipple, K. X., Tucker, G. E. (2003). Implications of the shear stress river incision model for the timescale of postorogenic decay of topography. *Journal of Geophysical Research: Solid Earth* 108(B3), 2158. doi:10.1029/2001JB000550
-- **Model:** incision increases with unit discharge and slope, with bedrock erodibility calibrated to multi-tens-of-Myr post-orogenic mountain decay (`ErosionScale = 2800 m/Myr`). A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
+- **Model:** incision increases with unit discharge and slope, with bedrock rock-incision scale (`ErosionScale = 55 000 m/Myr`) accounting for Airy isostatic rebound (`1 / (1 - ρ/ρ_a) ≈ 7–9×`) to match multi-tens-of-Myr post-orogenic topographic decay, `dt`-invariant equilibrium active alluvial cover shielding (`FluvialCoverShieldingM = 100 m`), and basin/delta accommodation-space spreading. A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` and `SphereSurface.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#erosion-and-isostasy) gives the game's coefficients and approximations.
 
 ### Shobe, Tucker and Barnhart 2017 — SPACE

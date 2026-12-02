@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1454 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1577 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -1091,12 +1091,12 @@ void checkMeshIndependentFluvialErosion() {
             }
             p.ledger.initialFelsic = p.sediment[0];
             p.ledger.initialBasalt = p.basalt[0] + initRock;
-            erodeSphereSurface(p, 1.0e6);
+            std::vector<SphereRiverExchange> ex(static_cast<size_t>(count));
+            erodeSphereSurface(p, 1.0e6, ex);
             expect(budgetError(p) < 1e-12, "hyperpycnal turbidity incision conserves rock mass");
             double slopeCutM = 0.0;
             for (int i = 1; i <= slopeCells; ++i) {
-                const double cutVol = (5000.0 * g->area[size_t(i)] - p.basalt[size_t(i)])
-                    + (mudCover ? std::max(0.0, 500.0 * g->area[size_t(i)] - p.basaltSediment[size_t(i)]) : 0.0);
+                const double cutVol = ex[size_t(i)].removedM3[1] + ex[size_t(i)].removedM3[3];
                 slopeCutM += cutVol / g->area[size_t(i)];
             }
             return slopeCutM / double(slopeCells);
@@ -1427,6 +1427,128 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
     }
 }
 
+void checkTrack1FluvialLowlandsAndDeltas() {
+    // 1. dt-invariant active alluvial cover: a downstream coastal plain below a steep eroding
+    //    mountain continues incising bedrock cleanly on a 10 Myr step instead of freezing to
+    //    exposure ~ 0 under multi-Myr cumulative incoming sediment load.
+    {
+        auto makeChain = [] {
+            auto g = std::make_shared<IcoGrid>();
+            g->cells = 3; // 0 = ocean, 1 = coastal plain (500 m), 2 = mountain (3500 m)
+            g->area = {1.0e11, 1.0e11, 1.0e11};
+            g->degree = {1, 2, 1};
+            g->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+            g->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+            g->edges = {{.left = 0, .right = 1, .distance = 300'000.0},
+                        {.left = 1, .right = 2, .distance = 300'000.0}};
+            SpherePlanet p;
+            p.grid = g;
+            p.seaLevel = 0.0;
+            p.surfaceWater = 1.0e16;
+            p.salinity = 35.0;
+            p.oceanWet = {1, 0, 0};
+            p.elevation = {-100.0f, 500.0f, 3500.0f};
+            p.temperature = {290.0f, 290.0f, 285.0f};
+            p.precipitation = {0.0f, 0.8f, 1.5f};
+            p.felsic = {0.0, 25'000.0 * g->area[1], 45'000.0 * g->area[2]};
+            p.basalt = {0.0, 0.0, 0.0};
+            p.sediment = {0.0, 0.0, 0.0};
+            p.basaltSediment = {0.0, 0.0, 0.0};
+            p.ledger.initialFelsic = p.felsic[1] + p.felsic[2];
+            return p;
+        };
+        auto pShort = makeChain();
+        auto pLong = makeChain();
+        erodeSphereSurface(pShort, 1.0e6);
+        erodeSphereSurface(pLong, 10.0e6);
+        const double cutShortM = (25'000.0 * 1.0e11 - pShort.felsic[1]) / 1.0e11;
+        const double cutLongM = (25'000.0 * 1.0e11 - pLong.felsic[1]) / 1.0e11;
+        expect(cutShortM > 1.0 && cutLongM > 2.0 * cutShortM && cutLongM <= 2.0 * 500.0 + 1.0e-6 &&
+                   budgetError(pShort) < 1e-12 && budgetError(pLong) < 1e-12,
+               "dt-invariant alluvial cover keeps downstream coastal bedrock incising within the 2*drop cap",
+               cutShortM, cutLongM);
+    }
+
+    // 2. Endorheic sink ring-spreading: excess >300 m deposition in a closed basin floor spreads
+    //    into its surrounding ring while conserving rock mass and SphereRiverExchange totals.
+    {
+        auto g = std::make_shared<IcoGrid>();
+        g->cells = 4; // 0 = closed sink floor (100 m), 1..3 = steep surrounding rim (3000 m)
+        g->area = {1.0e10, 1.0e10, 1.0e10, 1.0e10};
+        g->degree = {3, 1, 1, 1};
+        g->neighbors = {{{1, 2, 3}}, {{0}}, {{0}}, {{0}}};
+        g->cellEdges = {{{0, 1, 2}}, {{0}}, {{1}}, {{2}}};
+        g->edges = {{.left = 0, .right = 1, .distance = 100'000.0},
+                    {.left = 0, .right = 2, .distance = 100'000.0},
+                    {.left = 0, .right = 3, .distance = 100'000.0}};
+        SpherePlanet p;
+        p.grid = g;
+        p.seaLevel = -5000.0;
+        p.surfaceWater = 1.0e11;
+        p.freshwaterVolume = 1.0e11;
+        p.oceanWet = {0, 0, 0, 0};
+        p.elevation = {100.0f, 3000.0f, 3000.0f, 3000.0f};
+        p.freshwaterLevel = {110.0, DryWaterLevel, DryWaterLevel, DryWaterLevel};
+        p.freshwaterCellM3 = {1.0e11, 0.0, 0.0, 0.0};
+        p.temperature = {290.0f, 285.0f, 285.0f, 285.0f};
+        p.precipitation = {0.0f, 3.0f, 3.0f, 3.0f};
+        p.felsic = {20'000.0 * 1.0e10, 40'000.0 * 1.0e10, 40'000.0 * 1.0e10, 40'000.0 * 1.0e10};
+        p.basalt = {0.0, 0.0, 0.0, 0.0};
+        p.sediment = {0.0, 0.0, 0.0, 0.0};
+        p.basaltSediment = {0.0, 0.0, 0.0, 0.0};
+        p.ledger.initialFelsic = std::accumulate(p.felsic.begin(), p.felsic.end(), 0.0);
+        std::vector<SphereRiverExchange> ex(4);
+        erodeSphereSurface(p, 5.0e6, ex);
+        double depSum = 0.0, remSum = 0.0;
+        for (const auto& cellEx : ex) {
+            depSum += cellEx.depositedM3[0];
+            remSum += cellEx.removedM3[0];
+        }
+        expect(p.sediment[0] > 0.0 && p.sediment[1] > 0.0 && p.sediment[2] > 0.0 && p.sediment[3] > 0.0 &&
+                   std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && budgetError(p) < 1e-12,
+               "overfilled endorheic sink spreads alluvial fill across its basin ring with exact mass conservation",
+               p.sediment[0] / 1.0e10, p.sediment[1] / 1.0e10);
+    }
+
+    // 3. Hypopycnal coastal delta progradation: excess shelf-mouth sediment progrades seaward
+    //    onto the deeper outer shelf instead of stacking into a single-cell mud tower.
+    {
+        auto g = std::make_shared<IcoGrid>();
+        g->cells = 3; // 0 = deep outer shelf (-1200 m), 1 = shallow mouth (-30 m), 2 = steep land (2500 m)
+        g->area = {1.0e10, 1.0e10, 1.0e10};
+        g->degree = {1, 2, 1};
+        g->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+        g->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+        g->edges = {{.left = 0, .right = 1, .distance = 100'000.0},
+                    {.left = 1, .right = 2, .distance = 100'000.0}};
+        SpherePlanet p;
+        p.grid = g;
+        p.seaLevel = 0.0;
+        p.surfaceWater = 1.0e16;
+        p.salinity = 35.0; // high seawater deficit keeps plume hypopycnal at moderate concentration
+        p.oceanWet = {1, 1, 0};
+        p.elevation = {-1200.0f, -30.0f, 2500.0f};
+        p.temperature = {290.0f, 290.0f, 285.0f};
+        p.precipitation = {0.0f, 0.0f, 4.0f};
+        p.felsic = {0.0, 0.0, 40'000.0 * 1.0e10};
+        p.basalt = {0.0, 0.0, 0.0};
+        p.sediment = {0.0, 0.0, 0.0};
+        p.basaltSediment = {0.0, 0.0, 0.0};
+        p.ledger.initialFelsic = p.felsic[2];
+        std::vector<SphereRiverExchange> ex(3);
+        erodeSphereSurface(p, 5.0e6, ex);
+        double depSum = 0.0, remSum = 0.0;
+        for (const auto& cellEx : ex) {
+            depSum += cellEx.depositedM3[0];
+            remSum += cellEx.removedM3[0];
+        }
+        expect(p.sediment[1] > 0.0 && p.sediment[0] > 0.0 &&
+                   std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && budgetError(p) < 1e-12,
+               "hypopycnal coastal delta progrades excess sediment seaward with exact mass conservation",
+               p.sediment[1] / 1.0e10, p.sediment[0] / 1.0e10);
+    }
+}
+
 } // namespace
 
 void testSphereHydrology() {
@@ -1451,4 +1573,5 @@ void testSphereHydrology() {
     checkDeepLake();
     checkHyperpycnalThresholdAndHydroClosure();
     checkW6ClimateCarbonOceanAndLavaPlumes();
+    checkTrack1FluvialLowlandsAndDeltas();
 }

@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2117 lines). The
+// Cohesive geological replay and material-budget suite (2252 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -28,6 +28,7 @@
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
+#include "sphere/fn/SphereHypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -569,12 +570,12 @@ void checkConductiveColumnLoad() {
     const auto warm = sphereColumnLoadAt(planet, 0);
     planet.surfaceKelvin -= contrast;
     const auto cold = sphereColumnLoadAt(planet, 0);
-    const double extra = MantleDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
-    const double warmPressure = 0.5 * Gravity * BasaltDensity * (1.0 - BasaltDensity / MantleDensity) * crust * crust;
+    const double extra = AsthenosphereDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
+    const double warmPressure = 0.5 * Gravity * BasaltDensity * (1.0 - BasaltDensity / AsthenosphereDensity) * crust * crust;
     const double coldPressure = warmPressure -
-        Gravity * extra * (root / 3.0 + (BasaltDensity * crust + 0.5 * extra) / MantleDensity);
+        Gravity * extra * (root / 3.0 + (BasaltDensity * crust + 0.5 * extra) / AsthenosphereDensity);
     require(sameBudget(warm.crustM, crust) && warm.crustM == cold.crustM &&
-            sameBudget(warm.airyM - cold.airyM, extra / MantleDensity) && warm.airyM > 0.0 && cold.airyM < 0.0 &&
+            sameBudget(warm.airyM - cold.airyM, extra / AsthenosphereDensity) && warm.airyM > 0.0 && cold.airyM < 0.0 &&
             sameBudget(cold.sinking.excessKgM2, extra + (BasaltDensity - MantleDensity) * crust),
             "a cold plate reaches negative buoyancy through the mantle root with its rock volume conserved");
     require(sameBudget(warm.potential, warmPressure) && sameBudget(cold.potential, coldPressure),
@@ -587,6 +588,137 @@ void checkConductiveColumnLoad() {
     const auto thin = sphereColumnLoadAt(planet, 0);
     require(sameBudget(thin.sinkingLidM, 2000.0) && sameBudget(thin.sinking.basaltShare, 2000.0 / crust),
             "a thin lid carries the enclosed basalt even when deeper magma stays in place");
+}
+
+void checkTrack1ContinentalStructure() {
+    auto planet = evolveSpherePlanet(42, 0.0, 2);
+    const IcoGrid& grid = *planet.grid;
+    const double area0 = grid.area[0];
+    planet.state.surfaceThermalResponse = 0.0;
+    planet.state.mantlePotentialKelvin = 1600.0;
+    planet.surfaceKelvin = 288.0;
+    std::fill(planet.magmaShare.begin(), planet.magmaShare.end(), 0.0f);
+    std::fill(planet.mantleTemp.begin(), planet.mantleTemp.end(), 0.0f);
+
+    // 1. Buried mafic basement densifies beneath continental felsic crust (0.85 GPa -> 3200 kg/m³,
+    //    1.65 GPa -> 3490 kg/m³), while pure oceanic basalt (felsic == 0) remains uncompressed at 2990 kg/m³.
+    planet.felsic[0] = 0.0;
+    planet.basalt[0] = 35'000.0 * area0;
+    planet.solidLid[0] = 90'000.0f;
+    const auto oceanicThick = sphereColumnLoadAt(planet, 0);
+    require(sameBudget(oceanicThick.crustM, 35'000.0),
+            "pure oceanic basalt stays at reference BasaltDensity without continental burial densification");
+
+    const double granuliteFelsicM = 0.85e9 / (Gravity * FelsicDensity);
+    planet.felsic[0] = granuliteFelsicM * area0;
+    planet.basalt[0] = 10'000.0 * area0;
+    planet.cratonKeel.assign(size_t(grid.cells), 0.0f);
+    const auto buriedGranulite = sphereColumnLoadAt(planet, 0);
+    const double expectedGranuliteBasaltM = 10'000.0 * (BasaltDensity / AsthenosphereDensity);
+    require(std::abs(buriedGranulite.crustM - (granuliteFelsicM + expectedGranuliteBasaltM)) < 1.0,
+            "mafic basement buried at 0.85 GPa continental overburden densifies mass-conservingly to AsthenosphereDensity");
+
+    const double eclogiteFelsicM = 1.65e9 / (Gravity * FelsicDensity);
+    planet.felsic[0] = eclogiteFelsicM * area0;
+    const auto buriedEclogite = sphereColumnLoadAt(planet, 0);
+    const double expectedEclogiteBasaltM = 10'000.0 * (BasaltDensity / ResidualDensity);
+    require(std::abs(buriedEclogite.crustM - (eclogiteFelsicM + expectedEclogiteBasaltM)) < 1.0,
+            "mafic basement buried at 1.65 GPa continental overburden densifies mass-conservingly to ResidualDensity");
+
+    // 2. Deep-keel-only cratonic depletion (>110 km): 95 km platform gets zero uplift from cratonKeel,
+    //    while a 200 km cold shield keel gains deep harzburgite buoyancy.
+    planet.basalt[0] = 0.0;
+    planet.felsic[0] = 35'000.0 * area0;
+    planet.solidLid[0] = 95'000.0f;
+    planet.cratonKeel[0] = 0.0f;
+    const auto platNoKeel = sphereColumnLoadAt(planet, 0);
+    planet.cratonKeel[0] = 1.0f;
+    const auto platWithKeel = sphereColumnLoadAt(planet, 0);
+    require(sameBudget(platNoKeel.airyM, platWithKeel.airyM),
+            "cratonKeel applies zero buoyancy uplift to <=110 km continental platforms");
+
+    planet.solidLid[0] = 200'000.0f;
+    planet.cratonKeel[0] = 0.0f;
+    const auto deepNoKeel = sphereColumnLoadAt(planet, 0);
+    planet.cratonKeel[0] = 1.0f;
+    const auto deepWithKeel = sphereColumnLoadAt(planet, 0);
+    require(deepWithKeel.airyM > deepNoKeel.airyM + 500.0 &&
+            deepWithKeel.sinking.thermalExcessKgM2 < deepNoKeel.sinking.thermalExcessKgM2,
+            "deep >110 km cratonic keel offsets extra thermal cooling toward isopycnicity");
+
+    // 3. Burial diagenesis (>4 km sediment compacts into crystalline rock with exact mass conservation),
+    //    MaxLithosphereDepthM = 300 km ceiling, and lower-crustal Poiseuille channel flow conservation.
+    auto ex = evolveSpherePlanet(42, 0.0, 2);
+    const auto& eg = *ex.grid;
+    ex.state.surfaceThermalResponse = 0.0;
+    ex.state.mantlePotentialKelvin = 1600.0;
+    ex.surfaceKelvin = 288.0;
+    std::fill(ex.magmaShare.begin(), ex.magmaShare.end(), 0.0f);
+    std::fill(ex.mantleTemp.begin(), ex.mantleTemp.end(), 0.0f);
+    std::fill(ex.solidLid.begin(), ex.solidLid.end(), 80'000.0f);
+    ex.solidLid[0] = 600'000.0f; // extreme runaway lid must clamp <= 300 km
+    ex.cratonKeel.assign(size_t(eg.cells), 0.0f);
+    ex.cratonKeel[0] = 1.0f;
+    const double sedFelsic = 8'000.0 * (SedimentDensity / FelsicDensity) * eg.area[0];
+    const double sedBasalt = 2'000.0 * (SedimentDensity / BasaltDensity) * eg.area[0];
+    ex.sediment[0] = sedFelsic;
+    ex.basaltSediment[0] = sedBasalt;
+    ex.ledger.initialFelsic += sedFelsic;
+    ex.ledger.interiorBasalt -= sedBasalt;
+    // Overthickened orogen next to continental neighbour exercises conservative Poiseuille flow.
+    const size_t nb = size_t(eg.neighbors[0][0]);
+    ex.felsic[0] = 70'000.0 * eg.area[0];
+    ex.felsic[nb] = 30'000.0 * eg.area[nb];
+    ex.ledger.initialFelsic += ex.felsic[0] + ex.felsic[nb];
+    const double beforeTotalFelsic = std::accumulate(ex.felsic.begin(), ex.felsic.end(), 0.0)
+        + std::accumulate(ex.sediment.begin(), ex.sediment.end(), 0.0);
+    const double beforeTotalBasalt = std::accumulate(ex.basalt.begin(), ex.basalt.end(), 0.0)
+        + std::accumulate(ex.basaltSediment.begin(), ex.basaltSediment.end(), 0.0)
+        + ex.ledger.interiorBasalt;
+    exchangeSphereCrust(ex, 10.0e6);
+    const double afterTotalFelsic = std::accumulate(ex.felsic.begin(), ex.felsic.end(), 0.0)
+        + std::accumulate(ex.sediment.begin(), ex.sediment.end(), 0.0);
+    const double afterTotalBasalt = std::accumulate(ex.basalt.begin(), ex.basalt.end(), 0.0)
+        + std::accumulate(ex.basaltSediment.begin(), ex.basaltSediment.end(), 0.0)
+        + ex.ledger.interiorBasalt;
+    require(ex.solidLid[0] <= 300'000.0f + 1.0f,
+            "asthenospheric shear ceiling caps runaway conductive lithosphere roots at <= 300 km");
+    require(ex.sediment[0] < sedFelsic && ex.basaltSediment[0] < sedBasalt &&
+            ex.felsic[nb] > 30'000.0 * eg.area[nb] + 1.0 &&
+            sameBudget(beforeTotalFelsic, afterTotalFelsic) &&
+            sameBudget(beforeTotalBasalt, afterTotalBasalt) &&
+            budgetError(ex) < 1.0e-12,
+            "burial diagenesis and lower-crustal channel flow compact deep sediment and spread overthickened orogens conservatively");
+
+    // 4. Hypsometry measurement and gate contract check.
+    SphereHypsometry ideal{};
+    ideal.hasOcean = true;
+    ideal.icoLevel = 4;
+    ideal.landShare = 0.28;
+    ideal.bands[0] = 0.26;
+    ideal.bands[1] = 0.14;
+    ideal.bands[2] = 0.20;
+    ideal.bands[3] = 0.22;
+    ideal.bands[4] = 0.10;
+    ideal.bands[5] = 0.05;
+    ideal.bands[6] = 0.03;
+    ideal.meanLandM = 850.0;
+    ideal.landQuartilesM[0] = 180.0;
+    ideal.landQuartilesM[1] = 520.0;
+    ideal.landQuartilesM[2] = 1400.0;
+    ideal.landP95M = 3400.0;
+    ideal.landMaxM = 5800.0;
+    ideal.meanOceanM = -3650.0;
+    ideal.shelfShareOfOcean = 0.06;
+    ideal.endorheicShare = 0.18;
+    ideal.plains = 0.25;
+    ideal.lowlands = 0.20;
+    ideal.hills = 0.20;
+    ideal.plateaus = 0.20;
+    ideal.mountains = 0.15;
+    require(checkSphereHypsometry(ideal).passed, "Earth-like hypsometry satisfies checkSphereHypsometry");
+    ideal.landQuartilesM[1] = 2600.0;
+    require(!checkSphereHypsometry(ideal).passed, "plateau-world median land height (2600 m) fails checkSphereHypsometry");
 }
 
 void checkFlexuralLoad() {
@@ -694,8 +826,8 @@ void checkFlexuralLoad() {
         const double seaFloor = sea.elevation[0];
         const double airyDry = sphereColumnLoadAt(sea, 0).airyM;
         constexpr double TestRefDatum = -5800.0;
-        const double expectedSubElev = TestRefDatum + (airyDry - (SeawaterDensity / MantleDensity) * (0.0 - TestRefDatum))
-            / ((MantleDensity - SeawaterDensity) / MantleDensity);
+        const double expectedSubElev = TestRefDatum + (airyDry - (SeawaterDensity / AsthenosphereDensity) * (0.0 - TestRefDatum))
+            / ((AsthenosphereDensity - SeawaterDensity) / AsthenosphereDensity);
         require(std::abs(seaFloor - expectedSubElev) < 0.05,
                 "submarine uniform floor reaches exact 1-shot Watts submarine Airy elevation without kNorm^2 bias");
         // Huge slab pull saturates at <= MaxTrenchDrawdownM (6500 m), never inflated 1.45x to 9428 m.
@@ -1553,24 +1685,26 @@ void checkUnstableLid() {
     require(thinned < 400'000.0 && rayleigh >= 100.0,
             "an unstable root approaches its neutral depth without crossing it under thick crust");
 
+    constexpr double cratonThick = 200'000.0;
+    const double fertileAtCraton = unstableLidAfter(cratonThick, crust, contrast, basal, duration);
     auto planet = evolveSpherePlanet(42, 0.0, 1);
     planet.surfaceKelvin = PrimordialSolidusK - contrast;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = ReferenceMantleKelvin;
     planet.mantleTemp[0] = 0.0f;
     planet.viscosity[0] = 9.0f;
-    planet.solidLid[0] = float(thick);
+    planet.solidLid[0] = float(cratonThick);
     planet.felsic[0] = crust * planet.grid->area[0];
     planet.cratonKeel[0] = 1.0f;
     planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
-    const double cratonFirst = unstableLidAfter(thick, crust, contrast * 0.35, lidRootViscosity(1.0), duration);
+    const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast * 0.35, lidRootViscosity(1.0), duration);
     auto hotter = planet;
     hotter.state.mantlePotentialKelvin += 100.0;
     exchangeSphereCrust(planet, duration / JulianYear);
     exchangeSphereCrust(hotter, duration / JulianYear);
     constexpr double area = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
-    require(planet.solidLid[0] == float(cratonFirst) && planet.solidLid[0] > float(first) &&
+    require(planet.solidLid[0] == float(cratonFirst) && planet.solidLid[0] > float(fertileAtCraton) &&
             hotter.solidLid[0] < planet.solidLid[0] &&
             planet.felsic[0] == crustBefore && hotter.felsic[0] == crustBefore &&
             sameBudget(planet.state.lithosphereM, planet.grid->area[0] * planet.solidLid[0] / area) &&
@@ -1907,6 +2041,7 @@ void testGeologicalAgeSeek() {
     checkParallelLidConductance();
     checkLidForceBalance();
     checkConductiveColumnLoad();
+    checkTrack1ContinentalStructure();
     checkFlexuralLoad();
     checkMagmaGasEquilibrium(molten);
     checkEarlyThermalReplay(molten);

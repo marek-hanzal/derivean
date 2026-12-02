@@ -14,7 +14,17 @@ Airy, G. B. (1855). On the computation of the effect of the attraction of mounta
 ### Christensen and Mooney 1995: average continental crust density
 Christensen, N. I., Mooney, W. D. (1995). Seismic velocity structure and composition of the continental crust: A global view. *Journal of Geophysical Research: Solid Earth* 100(B6), 9761–9788. doi:10.1029/95JB00259
 - **Reference data:** global whole-crust continental density averages 2835 kg/m³ (upper granite + lower mafic granulite).
-- **Used in:** `@simulation/src/sphere/constant/Crust.hpp` (`FelsicDensity`).
+- **Used in:** `@simulation/src/sphere/constant/Crust.hpp` (`FelsicDensity`), `@simulation/src/sphere/fn/SphereColumnLoad.cpp` (`buriedBasaltDensity`).
+
+### Lachenbruch and Morgan 1990: asthenosphere density and continental freeboard
+Lachenbruch, A. H., and Morgan, P. (1990). Continental extension, magmatism and elevation; formal relations and rules of thumb. *Tectonophysics* 174(1–2), 39–62. [DOI](https://doi.org/10.1016/0040-1951(90)90383-J)
+- **Model:** hot asthenospheric mantle density (`AsthenosphereDensity = 3200 kg/m³` at ~1300 °C) governs Airy and flexural buoyancy compensation of continental and oceanic lithosphere.
+- **Used in:** `@simulation/src/sphere/constant/Crust.hpp`, `@simulation/src/sphere/fn/SphereColumnLoad.cpp`, `@simulation/src/sphere/fn/SphereSurface.cpp`, `@simulation/src/sphere/fn/SphereRivers.cpp`.
+
+### Hacker, Kelemen and Behn 2015: continental lower-crustal densification
+Hacker, B. R., Kelemen, P. B., and Behn, M. D. (2015). Continental lower crust. *Annual Review of Earth and Planetary Sciences* 43, 167–205. [DOI](https://doi.org/10.1146/annurev-earth-050212-124117)
+- **Model:** retained mafic lower crust buried beneath continental felsic overburden densifies through mafic and garnet granulite toward asthenospheric density (~3200 kg/m³ by 0.85 GPa) before eclogitization, avoiding double-counting buoyant basalt beneath whole-crust `FelsicDensity`.
+- **Used in:** `@simulation/src/sphere/fn/SphereColumnLoad.cpp` (`buriedBasaltDensity`).
 
 ### Thermal buoyancy of the lithosphere
 
@@ -199,9 +209,11 @@ Banks, R. J., Parker, R. L., and Huestis, S. P. (1977). Isostatic compensation o
 
 Ghosh, A., Holt, W. E., and Flesch, L. M. (2009). Contribution of gravitational potential energy differences to the global stress field. *Geophysical Journal International* 179(2), 787–812. Equations 5–8 inform the depth-integrated potential in `SphereColumnLoad.cpp` and its force in `LidMomentum.cpp`. The model uses Airy-compensated crust and a conductive subcrustal mantle root, linearizes the restoring pressure over the geological step, and obtains basal traction from the evolving mantle. [DOI](https://doi.org/10.1111/j.1365-246X.2009.04326.x)
 
-Jordan, T. H. (1978). Composition and development of the continental tectosphere. *Nature* 274, 544–548. The isopycnic tectosphere hypothesis (chemically depleted harzburgitic cratonic root ~200–250 km thick with ~1.5% compositional buoyancy) informs cratonic keel buoyancy and root resistance in `SphereColumnLoad.cpp` and `SphereCrust.cpp`. [DOI](https://doi.org/10.1038/274544a0)
+Jordan, T. H. (1978). Composition and development of the continental tectosphere. *Nature* 274, 544–548. The isopycnic tectosphere hypothesis (chemically depleted harzburgitic cratonic root ~200–250 km thick with ~1.2% compositional buoyancy in the deep keel >110 km) informs deep cratonic keel buoyancy and root resistance in `SphereColumnLoad.cpp` and `SphereCrust.cpp`. [DOI](https://doi.org/10.1038/274544a0)
 
-Lee, C.-T. A., Luffi, P., and Chin, E. J. (2011). Building and destroying continental mantle. *Annual Review of Earth and Planetary Sciences* 39, 59–90. Coeval extraction of depleted harzburgitic lithospheric mantle alongside felsic crust (~7.5 km depleted mantle per km felsic crust, reaching ~205 km beneath mature ~38 km cratons), progressive keel stabilization (~250 Myr), and plume/rift keel destruction inform depleted cratonic keel buoyancy in `SphereColumnLoad.cpp` and `cratonKeel` in `SphereCrust.cpp`. [DOI](https://doi.org/10.1146/annurev-earth-040610-133505)
+Poudjom Djomani, Y. H., O'Reilly, S. Y., Griffin, W. L., and Morgan, P. (2001). The density structure of subcontinental lithosphere through time. *Earth and Planetary Science Letters* 184(3–4), 605–621. [DOI](https://doi.org/10.1016/S0012-821X(00)00362-9); and Lee, C.-T. A. (2003). Compositional variation of density and seismic velocities in natural peridotites at STP conditions: Implications for seismic imaging of compositional heterogeneities in the upper mantle. *Journal of Geophysical Research: Solid Earth* 108(B9), 2441. [DOI](https://doi.org/10.1029/2003JB002413). Secular contrast between strongly depleted Archean shield keels (~1.2% buoyancy) and fertile Phanerozoic continental platforms/margins informs deep-keel-only isopycnicity (`>110 km`) in `SphereColumnLoad.cpp` and scoped shield cratonization in `SphereCrust.cpp`.
+
+Lee, C.-T. A., Luffi, P., and Chin, E. J. (2011). Building and destroying continental mantle. *Annual Review of Earth and Planetary Sciences* 39, 59–90. Coeval extraction of depleted harzburgitic lithospheric mantle alongside felsic crust (reaching ~250–300 km max keel depth), progressive keel stabilization, and plume/rift keel destruction inform depleted cratonic keel buoyancy in `SphereColumnLoad.cpp` and `cratonKeel` / `MaxLithosphereDepthM` in `SphereCrust.cpp`. [DOI](https://doi.org/10.1146/annurev-earth-040610-133505)
 
 Fleitout, L., and Froidevaux, C. (1982). Tectonics and topography for a lithosphere containing density heterogeneities. *Tectonics* 1(1), 21–56. The vertical density-moment dipole of a cold, chemically depleted cratonic root lowers continental gravitational potential energy without altering Airy elevation in `SphereColumnLoad.cpp`. [DOI](https://doi.org/10.1029/TC001i001p00021)
 
@@ -450,7 +462,7 @@ Showman, A. P., Wordsworth, R. D., Merlis, T. M., and Kaspi, Y. (2013). Atmosphe
 
 Koll, D. D. B., and Abbot, D. S. (2016). Temperature structure and atmospheric circulation of dry tidally locked rocky exoplanets. *The Astrophysical Journal* 825(2), 99. [DOI](https://doi.org/10.3847/0004-637X/825/2/99). Together with Showman et al. (2013), informs pressure-scaled atmospheric horizontal heat-transport conductance in `surfaceThermalResponse` (`PlanetHeat.cpp`).
 
-Charette, M. A., and Smith, W. H. F. (2010). The volume of Earth's ocean. *Oceanography* 23(2), 112–114. [DOI](https://doi.org/10.5670/oceanog.2010.51). The modern ocean volume of $1.335\times 10^{18}\ \mathrm{m^3}$ (plus mantle and crustal water retention) anchors `EarthOceanVolume` in `SpherePlanet.cpp`.
+Charette, M. A., and Smith, W. H. F. (2010). The volume of Earth's ocean. *Oceanography* 23(2), 112–114. [DOI](https://doi.org/10.5670/oceanog.2010.51); and Hirschmann, M. M. (2006). Water, melting, and the deep Earth H₂O cycle. *Annual Review of Earth and Planetary Sciences* 34, 629–653. [DOI](https://doi.org/10.1146/annurev.earth.34.031405.125211). The modern ocean volume of $1.335\times 10^{18}\ \mathrm{m^3}$ plus interior mantle/crustal water retention (~$0.40\times 10^{18}\ \mathrm{m^3}$) anchors `EarthOceanVolume = 1.74e18 m³` in `SpherePlanet.cpp`.
 
 Hunten, D. M. (1973). The escape of light gases from planetary atmospheres. *Journal of the Atmospheric Sciences* 30(8), 1481–1494. [DOI](https://doi.org/10.1175/1520-0469(1973)030<1481:TEOLGF>2.0.CO;2). Diffusion-limited upper-atmospheric hydrogen escape from tropopause $f_{\text{H}_2\text{O}}$ in `PlanetHeat.cpp`.
 
@@ -729,7 +741,7 @@ Billen, M. I., and Gurnis, M. (2001). A low viscosity wedge in subduction zones.
 
 Gaskell, P. H., and Lau, A. K. C. (1988). Curvature-compensated convective transport: SMART, a new boundedness-preserving transport algorithm. *International Journal for Numerical Methods in Fluids* 8(6), 617–641. Bounded compressive advection at steep material discontinuities informs the ocean–continent margin flux blend in `SphereCrustTransport.cpp`. [DOI](https://doi.org/10.1002/fld.1650080602)
 
-Ubbink, O., and Issa, R. I. (1999). A method for capturing sharp fluid interfaces on arbitrary meshes. *Journal of Computational Physics* 153(1), 26–50. Bounded downwind interface-sharpening (CICSAM) blended strictly at ocean–continent material contacts informs `SphereCrustTransport.cpp`. [DOI](https://doi.org/10.1006/jcph.1999.6276)
+Ubbink, O., and Issa, R. I. (1999). A method for capturing sharp fluid interfaces on arbitrary meshes. *Journal of Computational Physics* 153(1), 26–50. Bounded ULTIMATE-QUICKEST normalized-variable flux reconstruction (`phiUQ`) blended strictly at the ocean–continent toe (`<1.5 km` vs `>3 km` felsic, without Hyper-C shelf compression) informs `SphereCrustTransport.cpp`. [DOI](https://doi.org/10.1006/jcph.1999.6276)
 
 Anderson, E. M. (1951). *The Dynamics of Faulting and Dyke Formation with Applications to Britain* (2nd ed.). Oliver & Boyd, Edinburgh. Normal-versus-thrust faulting strength asymmetry (~0.30x lower yield in extension than compression) informs `LidStrength.cpp` and `SphereRheology.cpp`.
 
@@ -755,7 +767,9 @@ Giordano, D., Russell, J. K., and Dingwell, D. B. (2008). Viscosity of magmatic 
 
 Newman, S., and Lowenstern, J. B. (2002). VolatileCalc: a silicate melt–H₂O–CO₂ solution model written in Visual Basic for Excel. *Computers & Geosciences* 28(5), 597–604. Higher H₂O solubility in rhyolitic/felsic melts relative to basalt informs `partitionMagmaticWater` in `MagmaticWater.cpp`. [DOI](https://doi.org/10.1016/S0098-3004(01)00081-4)
 
-Bird, P. (1991). Lateral extrusion of lower crust from under high topography in the isostatic limit. *Journal of Geophysical Research: Solid Earth* 96(B6), 10275–10286; and Clark, M. K., and Royden, L. H. (2000). Topographic ooze: Building the eastern margin of Tibet by lower crustal flow. *Geology* 28(8), 703–706. Lower-crustal Poiseuille channel flow limiting overthickened hot orogens informs `exchangeSphereCrust` in `SphereCrust.cpp`. [DOI](https://doi.org/10.1029/91JB00370) · [DOI](https://doi.org/10.1130/0091-7613(2000)28<703:TOBTEM>2.0.CO;2)
+Bird, P. (1991). Lateral extrusion of lower crust from under high topography in the isostatic limit. *Journal of Geophysical Research: Solid Earth* 96(B6), 10275–10286. [DOI](https://doi.org/10.1029/91JB00370); Clark, M. K., and Royden, L. H. (2000). Topographic ooze: Building the eastern margin of Tibet by lower crustal flow. *Geology* 28(8), 703–706. [DOI](https://doi.org/10.1130/0091-7613(2000)28<703:TOBTEM>2.0.CO;2); Rey, P., Vanderhaeghe, O., and Teyssier, C. (2001). Gravitational collapse of the continental crust: Definition, regimes and modes. *Tectonophysics* 342(3–4), 435–449. [DOI](https://doi.org/10.1016/S0040-1951(01)00174-3); and Rosenberg, C. L., and Handy, M. R. (2005). Experimental deformation of partially melted granite revisited: Implications for the continental crust. *Journal of Metamorphic Geology* 23(1), 19–28. [DOI](https://doi.org/10.1111/j.1525-1314.2005.00555.x). Substepped nonlinear Poiseuille lower-crustal channel flow above 36 km with anatectic weakening across 52–67 km informs `exchangeSphereCrust` in `SphereCrust.cpp`.
+
+Allen, P. A., and Allen, J. R. (2013). *Basin Analysis: Principles and Application to Petroleum Play Assessment* (3rd ed.). Wiley-Blackwell, ISBN 978-0-470-67376-8. Burial compaction and diagenetic/greenschist lithification of sedimentary basins deeper than ~4 km informs sediment-to-crust compaction in `SphereCrust.cpp`.
 
 White, R., and McKenzie, D. (1989). Magmatism at rift zones: The generation of volcanic continental margins and flood basalts. *Journal of Geophysical Research: Solid Earth* 94(B6), 7685–7729. Decompression melting during continental lithospheric rifting and thinning informs `SphereMeltSupply.cpp`. [DOI](https://doi.org/10.1029/JB094iB06p07685)
 

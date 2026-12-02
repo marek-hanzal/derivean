@@ -1,4 +1,4 @@
-// Planet construction and geological clock (457 lines). Startup and live
+// Planet construction and geological clock (459 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -43,7 +43,9 @@ constexpr double RapidCoolingStepYears = 0.025 * Myr;
 constexpr double CoolingStepYears = 1.0 * Myr;
 constexpr double SolidStepYears = 3.5 * Myr;
 constexpr double MinCondensationStepYears = 1.0;
-constexpr double EarthOceanVolume = 1.45e18;         // m³ finite global water inventory (1.335e18 m³ ocean, Charette & Smith 2010, plus mantle/crust retention)
+// Total planetary H2O inventory (~1.30 ocean masses): 1.335e18 m³ modern surface ocean
+// (Charette & Smith 2010) plus ~0.405e18 m³ retained in mantle, hydrated crust, slabs, and escape (Hirschmann 2006).
+constexpr double EarthOceanVolume = 1.74e18;
 constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shallow liquid stock
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 

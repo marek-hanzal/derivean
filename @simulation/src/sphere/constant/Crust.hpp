@@ -2,9 +2,10 @@
 
 namespace derivean::sim {
 
-inline constexpr double BasaltDensity = 2990.0;   // kg/m³, mafic crust
-inline constexpr double FelsicDensity = 2835.0;   // kg/m³, Christensen & Mooney (1995)
-inline constexpr double ResidualDensity = 3490.0; // kg/m³, Jain et al. (2019), credits/planet.md
+inline constexpr double BasaltDensity = 2990.0;        // kg/m³, shallow mafic crust
+inline constexpr double FelsicDensity = 2835.0;        // kg/m³, whole continental crust mean, Christensen & Mooney (1995)
+inline constexpr double AsthenosphereDensity = 3200.0; // kg/m³, hot asthenospheric mantle (~1300 °C), Lachenbruch & Morgan (1990)
+inline constexpr double ResidualDensity = 3490.0;      // kg/m³, eclogite residue, Jain et al. (2019), credits/planet.md
 inline constexpr double SedimentDensity = 2550.0; // kg/m³, bulk sedimentary rock
 inline constexpr double FelsicConductivity = 2.3; // W/(m K), felsic continental crust, Jaupart & Mareschal (2015), credits/planet.md
 inline constexpr double CrustalRadiogenicProductionWm3 = 1.05e-6; // W/m³, continental crust radiogenic heat at 4.6 Gyr, Jaupart et al. (2015), credits/planet.md

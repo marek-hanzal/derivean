@@ -409,7 +409,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
 
             const double te = effectiveElasticThicknessM(planet, idx);
             const double dFlex = FlexRigidityPerTe3 * te * te * te;
-            rigidityNorm[idx] = dFlex / (MantleDensity * Gravity);
+            rigidityNorm[idx] = dFlex / (AsthenosphereDensity * Gravity);
 
             // Exact 1-shot submarine restoring buoyancy (Watts 2001, Eq. 3.16):
             // submarine cells absorb seawater displacement into kNorm * w on the LHS
@@ -417,8 +417,8 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             // trench drawdown inflation.
             const bool submarine = hasOcean && planet.oceanWet[idx] != 0;
             const double fillDensity = submarine ? SeawaterDensity : 0.0;
-            const double restoringDensity = MantleDensity - fillDensity;
-            kNorm[idx] = restoringDensity / MantleDensity;
+            const double restoringDensity = AsthenosphereDensity - fillDensity;
+            kNorm[idx] = restoringDensity / AsthenosphereDensity;
 
             // Physical trench drawdown from actual attached slab mass excess normalized
             // over local flexural trench half-wavelength pi * alpha (Zhong & Gurnis 1994;
@@ -426,7 +426,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             double attachedExcessKg = slabMassKg[idx];
             if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
                 const double slabVol = slabVolumeAt(planet, idx);
-                if (slabVol > 0.0) attachedExcessKg = slabVol * (ResidualDensity - MantleDensity);
+                if (slabVol > 0.0) attachedExcessKg = slabVol * (ResidualDensity - AsthenosphereDensity);
             }
             double slabStressOverRhoM = 0.0;
             if (attachedExcessKg > 0.0) {
@@ -437,7 +437,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                 const double slabFootprint = std::max(area, std::sqrt(area) * trenchWidthM);
                 constexpr double ViscousSlabCoupling = 0.14;
                 constexpr double MaxTrenchDrawdownM = 6'500.0;
-                const double rawSlabNorm = (ViscousSlabCoupling * attachedExcessKg / slabFootprint) / MantleDensity;
+                const double rawSlabNorm = (ViscousSlabCoupling * attachedExcessKg / slabFootprint) / AsthenosphereDensity;
                 const double maxSlabNorm = MaxTrenchDrawdownM * kNorm[idx];
                 slabStressOverRhoM = maxSlabNorm * approx::tanh(rawSlabNorm / maxSlabNorm);
             }
@@ -457,10 +457,10 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                 double seaHead = marineLevelAt(planet, idx);
                 if (seaHead == DryWaterLevel) seaHead = planet.seaLevel;
                 rhs[idx] = (load.airyM + thermal) - kNorm[idx] * hExt - slabStressOverRhoM
-                    - (SeawaterDensity / MantleDensity) * (seaHead - ReferenceDatum);
+                    - (SeawaterDensity / AsthenosphereDensity) * (seaHead - ReferenceDatum);
             } else {
                 const double waterDepth = sphereSurfaceWaterDepth(planet, idx);
-                const double waterLoad = (LiquidEquivalentDensity / MantleDensity) * waterDepth;
+                const double waterLoad = (LiquidEquivalentDensity / AsthenosphereDensity) * waterDepth;
                 rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
             }
             const double airyGuess = rhs[idx] / kNorm[idx];

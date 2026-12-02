@@ -16,6 +16,7 @@ Dutch, S. Global topographic summary. University of Wisconsin–Green Bay. https
 ### Meybeck, Green and Vörösmarty 2001: relief classes
 Meybeck, M., Green, P., Vörösmarty, C. (2001). A new typology for mountains and other relief classes: an application to global continental water resources and population distribution. *Mountain Research and Development* 21(1), 34–45. doi:10.1659/0276-4741(2001)021[0034:ANTFMA]2.0.CO;2
 - **Reference data:** plains, lowlands, platforms and hills, plateaus and mountains by relief roughness; 13 % of non-glaciated land drains to no ocean.
+- **Compared by:** `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
 
 ### Mountains by other definitions
 Sayre, R., Frye, C., Karagulle, D., et al. (2018). A new high-resolution map of world mountains and an online tool for visualizing and comparing characterizations of global mountain distributions. *Mountain Research and Development* 38(3), 240–249. doi:10.1659/MRD-JOURNAL-D-17-00107.1

@@ -278,12 +278,14 @@ Mulder, T., Syvitski, J. P. M. (1995). Turbidity currents generated at river mou
 
 Mulder, T., Syvitski, J. P. M., Migeon, S., Faugères, J.-C., Savoye, B. (2003). Marine hyperpycnal flows: initiation, behavior and related deposits. A review. *Marine and Petroleum Geology* 20(6–8), 861–882. doi:10.1016/j.marpetgeo.2003.01.003
 
+Mulder, T., Alexander, J. (2001). The physical character of subaqueous sedimentary density flows and their deposits. *Sedimentology* 48(2), 269–299. [doi:10.1046/j.1365-3091.2001.00360.x](https://doi.org/10.1046/j.1365-3091.2001.00360.x)
+
 Harris, P. T., Whiteway, T. (2011). Global distribution of large submarine canyons: Geomorphic differences between active and passive continental margins. *Marine Geology* 285(1–4), 69–86. doi:10.1016/j.margeo.2011.05.008
 
 Parker, G., Fukushima, Y., Pantin, H. M. (1986). Self-accelerating turbidity currents. *Journal of Fluid Mechanics* 171, 145–181. [doi:10.1017/S0022112086001404](https://doi.org/10.1017/S0022112086001404)
 
 Pirmez, C., Imran, J. (2003). Reconstruction of turbidity currents in Amazon Channel. *Marine and Petroleum Geology* 20(6–8), 823–849. doi:10.1016/j.marpetgeo.2003.03.005
-- **Model:** river-fed hyperpycnal turbidity currents plunge only when flood-peak suspended sediment concentration (~35–42 kg/m³ critical threshold at modern salinity) overcomes the freshwater-to-seawater density deficit (~26–27 kg/m³), flow at Parker equilibrium speed `U = sqrt(g' H S / C_D)` over distance-integrated submarine fan runouts (<= 1,500 km), distinguish soft marine mud from hard bedrock erodibility, and settle continuously onto turbidite fans.
+- **Model:** river-fed hyperpycnal turbidity currents plunge only when flood-peak suspended sediment concentration (~35–42 kg/m³ critical threshold at modern salinity, capped at Bagnold's ~9% volume auto-suspension limit `~250 kg/m³`, Mulder & Alexander 2001) overcomes the freshwater-to-seawater density deficit (~26–27 kg/m³), flow at Parker equilibrium speed `U = sqrt(g' H S / C_D)` over distance-integrated submarine fan runouts (<= 1,500 km), distinguish soft marine mud from hard bedrock erodibility, and settle continuously onto turbidite fans.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` (`erodeSphereSurface`).
 
 ### Young 1999; Holthuijsen 2007: global ocean swell wave climate
