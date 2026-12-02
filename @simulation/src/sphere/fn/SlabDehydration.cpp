@@ -1,5 +1,5 @@
 // Cohesive Hacker (2008) P-T MORB water capacity table, Gauss-Legendre path
-// quadrature, and 2-host (shallow/buried) slab dehydration kernel (360 lines).
+// quadrature, and 2-host (shallow/buried) slab dehydration kernel (388 lines).
 #include "sphere/fn/SlabDehydration.hpp"
 
 #include "core/fn/Approx.hpp"
@@ -19,12 +19,15 @@ namespace derivean::sim {
 namespace {
 
 constexpr double PressureStepPa = 0.5e9;
+constexpr double InvPressureStepPa = 1.0 / PressureStepPa;
 constexpr double MinPressurePa = MineralWaterMinPressurePa;
 constexpr double CelsiusZeroK = 273.15;
 constexpr double WaterToBasaltVolumeRatio = BasaltDensity / LiquidEquivalentDensity;
-constexpr double PressurePerMetre = MantleDensity * Gravity;
+constexpr double PressurePerPathMetre = Gravity * MantleDensity * SlabDescent;
 constexpr double GaussOffset = 0.5773502691896258;
 constexpr double AnhydrousEclogiteFraction = 0.0003; // 0.03 wt% (300 ppm) NAMs in eclogite (Hacker 2008 Table 1)
+
+inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
 // Hacker (2008), Figure 1(a) and Table 1, credits/planet.md. MORB mineral water capacity
 // in wt% on the 0.5-4.0 GPa x 300-800 C grid. The anhydrous eclogite red bin (<0.1 wt%)
@@ -46,22 +49,27 @@ static_assert(WetSolidusC.size() == std::size(CapacityPercent));
 constexpr double MaxPressurePa = PressureStepPa * WetSolidusC.size();
 static_assert(MaxPressurePa == MineralWaterMaxPressurePa && TemperatureC.front() + CelsiusZeroK == MineralWaterMinKelvin);
 
-int pressureTile(double pressurePa) {
-    const double position = std::clamp((pressurePa - MinPressurePa) / PressureStepPa,
+inline int pressureTile(double pressurePa) {
+    const double position = std::clamp((pressurePa - MinPressurePa) * InvPressureStepPa,
                                        0.0, double(WetSolidusC.size() - 2));
     return int(position);
 }
 
-int temperatureTile(double tempC) {
-    const auto knot = std::upper_bound(TemperatureC.begin() + 1, TemperatureC.end() - 1, tempC);
-    return int(knot - TemperatureC.begin()) - 1;
+inline int temperatureTile(double tempC) {
+    // O(1) knot lookup on {300..600 by 50 C, 600..800 by 25 C} with exact boundary check.
+    int t = tempC < 600.0
+        ? int(std::clamp((tempC - 300.0) * 0.02, 0.0, 5.0))
+        : 6 + int(std::clamp((tempC - 600.0) * 0.04, 0.0, 7.0));
+    if (t < 13 && tempC >= TemperatureC[size_t(t + 1)]) ++t;
+    return t;
 }
 
-constexpr double capacityInTile(int p, int t, double pressureShare, double tempC) {
-    const double tempShare = (tempC - TemperatureC[size_t(t)]) / (TemperatureC[size_t(t + 1)] - TemperatureC[size_t(t)]);
-    const double lower = std::lerp(CapacityPercent[p][size_t(t)], CapacityPercent[p][size_t(t + 1)], tempShare);
-    const double upper = std::lerp(CapacityPercent[p + 1][size_t(t)], CapacityPercent[p + 1][size_t(t + 1)], tempShare);
-    return 0.01 * std::lerp(lower, upper, pressureShare);
+inline double capacityInTile(int p, int t, double pressureShare, double tempC) {
+    const double invDt = t < 6 ? 0.02 : 0.04;
+    const double tempShare = (tempC - TemperatureC[size_t(t)]) * invDt;
+    const double lower = flerp(CapacityPercent[p][size_t(t)], CapacityPercent[p][size_t(t + 1)], tempShare);
+    const double upper = flerp(CapacityPercent[p + 1][size_t(t)], CapacityPercent[p + 1][size_t(t + 1)], tempShare);
+    return 0.01 * flerp(lower, upper, pressureShare);
 }
 
 constexpr int temperatureTileConstexpr(double tempC) {
@@ -70,9 +78,21 @@ constexpr int temperatureTileConstexpr(double tempC) {
     return int(TemperatureC.size()) - 2;
 }
 
-constexpr double solidusCapacityAt(int p, double pShare) {
-    const double solC = std::lerp(WetSolidusC[size_t(p)], WetSolidusC[size_t(p + 1)], pShare);
-    return capacityInTile(p, temperatureTileConstexpr(solC), pShare, solC);
+constexpr double capacityInTileConstexpr(int p, int t, double pressureShare, double tempC) {
+    const double tempShare = (tempC - TemperatureC[size_t(t)]) / (TemperatureC[size_t(t + 1)] - TemperatureC[size_t(t)]);
+    const double lower = CapacityPercent[p][size_t(t)] + tempShare * (CapacityPercent[p][size_t(t + 1)] - CapacityPercent[p][size_t(t)]);
+    const double upper = CapacityPercent[p + 1][size_t(t)] + tempShare * (CapacityPercent[p + 1][size_t(t + 1)] - CapacityPercent[p + 1][size_t(t)]);
+    return 0.01 * (lower + pressureShare * (upper - lower));
+}
+
+constexpr double solidusCapacityConstexpr(int p, double pShare) {
+    const double solC = WetSolidusC[size_t(p)] + pShare * (WetSolidusC[size_t(p + 1)] - WetSolidusC[size_t(p)]);
+    return capacityInTileConstexpr(p, temperatureTileConstexpr(solC), pShare, solC);
+}
+
+inline double solidusCapacityAt(int p, double pShare) {
+    const double solC = flerp(WetSolidusC[size_t(p)], WetSolidusC[size_t(p + 1)], pShare);
+    return capacityInTile(p, temperatureTile(solC), pShare, solC);
 }
 
 // Precomputed 2-point Gauss-Legendre mean of solidus capacity across each full 0.5 GPa tile
@@ -80,14 +100,14 @@ constexpr double solidusCapacityAt(int p, double pShare) {
 constexpr std::array<double, WetSolidusC.size() - 1> TileSolidusMean = [] {
     std::array<double, WetSolidusC.size() - 1> means{};
     for (size_t p = 0; p < means.size(); ++p) {
-        means[p] = 0.5 * (solidusCapacityAt(int(p), 0.5 - 0.5 * GaussOffset)
-                        + solidusCapacityAt(int(p), 0.5 + 0.5 * GaussOffset));
+        means[p] = 0.5 * (solidusCapacityConstexpr(int(p), 0.5 - 0.5 * GaussOffset)
+                        + solidusCapacityConstexpr(int(p), 0.5 + 0.5 * GaussOffset));
     }
     return means;
 }();
 
 // Intersect a path interval with offset + slope * position <= 0.
-void clipUpper(double& first, double& last, double offset, double slope) {
+inline void clipUpper(double& first, double& last, double offset, double slope) {
     if (slope > 0.0) last = std::min(last, -offset / slope);
     else if (slope < 0.0) first = std::max(first, -offset / slope);
     else if (offset > 0.0) last = first;
@@ -98,19 +118,24 @@ struct HostPath {
     double topPa{}, basePa{}, topK{}, baseK{};
 
     double burialAt(double arclengthM) const {
-        return PressurePerMetre * slabPathBurialM(arclengthM);
+        return arclengthM * PressurePerPathMetre;
     }
 
     double retainedAt(double fraction) const {
-        return fraction > 0.0 ? approx::exp(fraction * step.thermalExponent) : 1.0;
+        if (fraction <= 0.0) return 1.0;
+        if (step.thermalRetained >= 0.0) {
+            if (fraction == 1.0) return step.thermalRetained;
+            if (fraction == 0.5) return std::sqrt(step.thermalRetained);
+        }
+        return approx::exp(fraction * step.thermalExponent);
     }
 
     MineralWaterInterval at(double fraction) const {
         const double retained = retainedAt(fraction);
-        const double upperK = std::lerp(step.ambientKelvin, topK, retained);
-        const double lowerK = std::lerp(step.ambientKelvin, baseK, retained);
-        const double nearM = std::lerp(step.enteringNearM, step.reachedNearM, fraction);
-        const double farM = std::lerp(step.enteringFarM, step.reachedFarM, fraction);
+        const double upperK = flerp(step.ambientKelvin, topK, retained);
+        const double lowerK = flerp(step.ambientKelvin, baseK, retained);
+        const double nearM = flerp(step.enteringNearM, step.reachedNearM, fraction);
+        const double farM = flerp(step.enteringFarM, step.reachedFarM, fraction);
         const double maxP = basePa + burialAt(farM);
         const double minP = topPa + burialAt(nearM);
         if (maxP < MineralWaterMinPressurePa || minP > MineralWaterMaxPressurePa ||
@@ -120,7 +145,7 @@ struct HostPath {
         if (minP >= 3.0e9 && maxP <= MineralWaterMaxPressurePa && std::min(upperK, lowerK) >= 790.0 + CelsiusZeroK)
             return {1.0, AnhydrousEclogiteFraction};
 
-        const double centre = std::midpoint(nearM, farM);
+        const double centre = 0.5 * (nearM + farM);
         const double shift = 0.5 * (farM - nearM) * GaussOffset;
         const auto capacity = [&](double position) {
             const double burial = burialAt(position);
@@ -129,8 +154,8 @@ struct HostPath {
         const auto first = capacity(centre - shift);
         if (shift == 0.0) return first;
         const auto second = capacity(centre + shift);
-        return {std::midpoint(first.supportedShare, second.supportedShare),
-                std::midpoint(first.capacityFraction, second.capacityFraction)};
+        return {0.5 * (first.supportedShare + second.supportedShare),
+                0.5 * (first.capacityFraction + second.capacityFraction)};
     }
 };
 
@@ -145,17 +170,22 @@ double reachedSurplus(const HostPath& path, double volume, double bound) {
     const double maxP = path.basePa + path.burialAt(maxFarM);
     if (maxP < MineralWaterMinPressurePa) return 0.0;
     // Exact zero-surplus bounds from CapacityPercent (Hacker 2008 Fig. 1a):
-    // every entry at P <= 1.0 GPa is >= 1.5 wt%, and every entry at T <= 550 C is >= 2.0 wt%;
-    // outside the supported region retains HydratedBasaltWaterFraction (1.5 wt%).
-    if (bound <= HydratedBasaltWaterFraction * waterScale) {
-        if (maxP <= 1.0e9) return 0.0;
-        const double retainedEnd = path.retainedAt(1.0);
-        const double maxEndK = std::max(std::lerp(step.ambientKelvin, path.topK, retainedEnd),
-                                        std::lerp(step.ambientKelvin, path.baseK, retainedEnd));
-        const double maxK = std::max({path.topK, path.baseK, maxEndK});
-        if (maxK <= 550.0 + CelsiusZeroK) return 0.0;
-        if (maxP <= 1.5e9 && maxK <= 600.0 + CelsiusZeroK) return 0.0;
-    }
+    // every entry at P <= 1.0 GPa is >= 1.5 wt%, at T <= 550 C is >= 2.0 wt%,
+    // at T <= 500 C is >= 2.5 wt%, and at T <= 450 C is >= 3.0 wt%.
+    // When boundFrac > 1.5 wt% (e.g. 2.0 wt% serpentinized buriedWater), mineralWaterSurplusM3
+    // also returns 0 whenever outside > Roundoff, so these bounds remain exact everywhere.
+    const double boundFrac = bound / waterScale;
+    if (maxP <= 1.0e9 && boundFrac <= HydratedBasaltWaterFraction) return 0.0;
+    const double retainedEnd = path.retainedAt(1.0);
+    const double maxEndK = std::max(flerp(step.ambientKelvin, path.topK, retainedEnd),
+                                    flerp(step.ambientKelvin, path.baseK, retainedEnd));
+    const double maxK = std::max({path.topK, path.baseK, maxEndK});
+    if (maxK < MineralWaterMinKelvin) return 0.0;
+    if ((maxK <= 550.0 + CelsiusZeroK && boundFrac <= 0.020)
+        || (maxK <= 500.0 + CelsiusZeroK && boundFrac <= 0.025)
+        || (maxK <= 450.0 + CelsiusZeroK && boundFrac <= 0.030)
+        || (maxP <= 1.5e9 && maxK <= 600.0 + CelsiusZeroK && boundFrac <= HydratedBasaltWaterFraction))
+        return 0.0;
     // Because crustMineralWaterInterval continues smoothly onto solidus capacity above WetSolidusC(P),
     // capacity is non-increasing with temperature. Stalled warming only needs the step endpoint.
     if (step.enteringNearM == step.reachedNearM && step.enteringFarM == step.reachedFarM
@@ -174,8 +204,8 @@ std::optional<double> crustMineralWaterCapacityFraction(double pressurePa, doubl
     if (!(pressurePa >= MinPressurePa && pressurePa <= MaxPressurePa && kelvin >= CelsiusZeroK + TemperatureC.front()))
         return std::nullopt;
     const int p = pressureTile(pressurePa);
-    const double share = (pressurePa - MinPressurePa) / PressureStepPa - p;
-    if (kelvin > CelsiusZeroK + std::lerp(WetSolidusC[size_t(p)], WetSolidusC[size_t(p + 1)], share))
+    const double share = (pressurePa - MinPressurePa) * InvPressureStepPa - p;
+    if (kelvin > CelsiusZeroK + flerp(WetSolidusC[size_t(p)], WetSolidusC[size_t(p + 1)], share))
         return std::nullopt;
     const double tempC = kelvin - CelsiusZeroK;
     return capacityInTile(p, temperatureTile(tempC), share, tempC);
@@ -184,8 +214,8 @@ std::optional<double> crustMineralWaterCapacityFraction(double pressurePa, doubl
 std::optional<double> crustMineralWaterSolidusKelvin(double pressurePa) {
     if (!(pressurePa >= MinPressurePa && pressurePa <= MaxPressurePa)) return std::nullopt;
     const int p = pressureTile(pressurePa);
-    const double share = (pressurePa - MinPressurePa) / PressureStepPa - p;
-    return CelsiusZeroK + std::lerp(WetSolidusC[size_t(p)], WetSolidusC[size_t(p + 1)], share);
+    const double share = (pressurePa - MinPressurePa) * InvPressureStepPa - p;
+    return CelsiusZeroK + flerp(WetSolidusC[size_t(p)], WetSolidusC[size_t(p + 1)], share);
 }
 
 MineralWaterInterval crustMineralWaterInterval(double topPa, double basePa, double topKelvin, double baseKelvin) {
@@ -221,7 +251,7 @@ MineralWaterInterval crustMineralWaterInterval(double topPa, double basePa, doub
             } else {
                 const double pOff = (topPa - pLoPa) * invStep;
                 const double pSlope = spanPa * invStep;
-                const double mid = std::midpoint(lo, hi);
+                const double mid = 0.5 * (lo + hi);
                 const double shift = 0.5 * width * GaussOffset;
                 const double a = std::clamp(pOff + pSlope * (mid - shift), 0.0, 1.0);
                 const double b = std::clamp(pOff + pSlope * (mid + shift), 0.0, 1.0);
@@ -238,8 +268,8 @@ MineralWaterInterval crustMineralWaterInterval(double topPa, double basePa, doub
         clipUpper(low, high, pLoPa - topPa, -spanPa);
         clipUpper(low, high, topPa - pHiPa, spanPa);
         if (high <= low) continue;
-        const double pressureOffset = (topPa - pLoPa) / PressureStepPa;
-        const double pressureSlope = spanPa / PressureStepPa;
+        const double pressureOffset = (topPa - pLoPa) * InvPressureStepPa;
+        const double pressureSlope = spanPa * InvPressureStepPa;
         const double solidusStep = WetSolidusC[size_t(p + 1)] - WetSolidusC[size_t(p)];
         const double solOff = topC - WetSolidusC[size_t(p)] - solidusStep * pressureOffset;
         const double solSlope = spanC - solidusStep * pressureSlope;
@@ -256,7 +286,7 @@ MineralWaterInterval crustMineralWaterInterval(double topPa, double basePa, doub
                 clipUpper(left, right, TemperatureC[size_t(t)] - topC, -spanC);
                 clipUpper(left, right, topC - TemperatureC[size_t(t + 1)], spanC);
                 if (right <= left) continue;
-                const double mid = std::midpoint(left, right);
+                const double mid = 0.5 * (left + right);
                 const double shift = 0.5 * (right - left) * GaussOffset;
                 const auto sample = [&](double s) {
                     return capacityInTile(p, t, pressureOffset + pressureSlope * s, topC + spanC * s);
@@ -274,12 +304,10 @@ MineralWaterInterval crustMineralWaterInterval(double topPa, double basePa, doub
             double supLow = low, supHigh = high;
             clipUpper(supLow, supHigh, -solOff, -solSlope);
             if (supHigh > supLow) {
-                const double mid = std::midpoint(supLow, supHigh);
+                const double mid = 0.5 * (supLow + supHigh);
                 const double shift = 0.5 * (supHigh - supLow) * GaussOffset;
                 const auto sampleSolidus = [&](double s) {
-                    const double pShare = std::clamp(pressureOffset + pressureSlope * s, 0.0, 1.0);
-                    const double solC = std::lerp(WetSolidusC[size_t(p)], WetSolidusC[size_t(p + 1)], pShare);
-                    return capacityInTile(p, temperatureTile(solC), pShare, solC);
+                    return solidusCapacityAt(p, std::clamp(pressureOffset + pressureSlope * s, 0.0, 1.0));
                 };
                 const double width = supHigh - supLow;
                 supportedShare += width;
@@ -329,8 +357,8 @@ void dehydrateSlabMafic(SlabPathIntake& intake, const SlabDehydrationStep& step)
     const double topK = step.enteringKelvin - 0.5 * step.enteringSpanK;
     const double baseK = step.enteringKelvin + 0.5 * step.enteringSpanK;
     if (!std::isfinite(topPa) || !std::isfinite(basePa) || !std::isfinite(topK) || !std::isfinite(baseK)) return;
-    const double boundaryPa = std::lerp(topPa, basePa, upper);
-    const double boundaryK = std::lerp(topK, baseK, upper);
+    const double boundaryPa = flerp(topPa, basePa, upper);
+    const double boundaryK = flerp(topK, baseK, upper);
     const HostPath shallow{step, topPa, boundaryPa, topK, boundaryK};
     if (upper == 1.0) {
         const double bound = material.shallowWater + material.buriedWater;
@@ -347,8 +375,8 @@ void dehydrateSlabMafic(SlabPathIntake& intake, const SlabDehydrationStep& step)
     const double buriedEndShare = upper > 0.0
         ? std::min(1.0, upper * (1.0 + MaxBuriedHydratedRatio))
         : 1.0;
-    const double buriedBasePa = std::lerp(topPa, basePa, buriedEndShare);
-    const double buriedBaseK = std::lerp(topK, baseK, buriedEndShare);
+    const double buriedBasePa = flerp(topPa, basePa, buriedEndShare);
+    const double buriedBaseK = flerp(topK, baseK, buriedEndShare);
     const HostPath buried{step, boundaryPa, buriedBasePa, boundaryK, buriedBaseK};
     const double buriedVolume = material.basalt * (buriedEndShare - upper);
     liberateMineralWater(material.shallowWater, material.shallowFluidWater,

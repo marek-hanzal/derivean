@@ -183,6 +183,10 @@ struct SlabPathReturn {
 
 // Syracuse & Abers (2006), credits/planet.md. Shares the arc footprint geometry.
 inline constexpr double SlabArcOffsetM = 227'500.0;
+inline constexpr double SlabArcDepthM = 100'000.0;
+// Exact IEEE-754 hypot(SlabArcDepthM = 100 km, SlabArcOffsetM = 227.5 km).
+inline constexpr double SlabArcPathM = 0x1.e55e062a166b0p+17;
+inline constexpr double SlabDescent = SlabArcDepthM / SlabArcPathM;
 // Li & Gurnis (2024), credits/planet.md: characteristic shear-zone weakening slip (~6 km).
 inline constexpr double SlabFaultWeakeningSlipM = 6'000.0;
 
@@ -190,9 +194,11 @@ inline constexpr double inheritedFaultStrengthShare(double slipM) {
     return 1.0 - 0.96 * std::clamp(slipM / SlabFaultWeakeningSlipM, 0.0, 1.0);
 }
 
-double slabBendRadiusM();
-double slabPathBurialM(double acceptedDistanceM);
-double slabPathDistanceM(double burialM);
+inline constexpr double slabBendRadiusM() {
+    return (SlabArcOffsetM * SlabArcOffsetM + SlabArcDepthM * SlabArcDepthM) / (2.0 * SlabArcDepthM);
+}
+inline constexpr double slabPathBurialM(double acceptedDistanceM) { return acceptedDistanceM * SlabDescent; }
+inline constexpr double slabPathDistanceM(double burialM) { return burialM / SlabDescent; }
 SlabPathMaterial slabPathInventory(const SlabPath& path);
 
 // Material enters at the trench and travels only with accepted underthrusting.

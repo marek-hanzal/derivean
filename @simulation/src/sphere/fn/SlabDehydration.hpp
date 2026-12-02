@@ -18,6 +18,7 @@ struct MineralWaterInterval {
 struct SlabDehydrationStep {
     double enteringNearM{}, enteringFarM{}, reachedNearM{}, reachedFarM{};
     double enteringKelvin{}, enteringSpanK{}, ambientKelvin{}, thermalExponent{};
+    double thermalRetained{-1.0}; // optional precomputed exp(thermalExponent) to avoid duplicate exp()
 };
 
 // Hacker (2008) MORB mineral water capacity (mass fraction of dry basalt) below the wet solidus.

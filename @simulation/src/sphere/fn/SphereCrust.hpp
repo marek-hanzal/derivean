@@ -40,7 +40,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             std::vector<double>* edgeSlipAccumM = nullptr,
                             SphereSubductionScratch* scratch = nullptr,
                             std::span<const SphereColumnLoad> cachedColumnLoads = {},
-                            bool finalizePaths = true);
+                            bool finalizePaths = true,
+                            std::span<const double> precomputedEdgeClosing = {},
+                            bool isFirstSubstep = true,
+                            bool accumulateArc = false);
 void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, Workers* workers = nullptr);
 void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
 void updateSphereCrustGeotherm(SpherePlanet& planet, Workers* workers = nullptr);

@@ -20,8 +20,8 @@ struct SphereTectonicsScratch {
     SphereSubductionScratchPtr subduction;
     LidFlow flow;
     std::vector<ArcSupply> totalArc;
-    std::vector<ArcSupply> stepArc;
     std::vector<double> flux;
+    std::vector<double> edgeClosing;
     std::vector<double> stepEdgeSlip;
 };
 

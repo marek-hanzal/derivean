@@ -1,4 +1,4 @@
-// Cohesive tectonic substep coordinator (359 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (369 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -254,22 +254,32 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     const int substeps = std::isfinite(maxOutflowFrac)
         ? std::clamp(int(std::ceil(maxOutflowFrac / 0.5)), 1, 8) : 8;
     const double subDt = dtYears / double(substeps);
-    sc.totalArc.assign(size_t(grid.cells), ArcSupply{});
     sc.flux.resize(sc.flow.flux.size());
     sc.stepEdgeSlip.assign(grid.edges.size(), 0.0);
+    // Plate velocity is constant across all subduction/transport substeps: precompute
+    // per-edge closing speed once to enable O(1) early-exits and stalled-slab deferrals.
+    const int edgeCount = int(grid.edges.size());
+    sc.edgeClosing.resize(size_t(edgeCount));
+    const auto computeClosing = [&](int begin, int end) {
+        for (int e = begin; e < end; ++e) {
+            const auto& edge = grid.edges[size_t(e)];
+            sc.edgeClosing[size_t(e)] = dot(planet.velocity[size_t(edge.left)] - planet.velocity[size_t(edge.right)], edge.normal);
+        }
+    };
+    if (workers && edgeCount >= 8192) workers->parallelFor(edgeCount, computeClosing, 4096);
+    else computeClosing(0, edgeCount);
     for (int s = 0; s < substeps; ++s) {
         std::copy(sc.flow.flux.begin(), sc.flow.flux.end(), sc.flux.begin());
         {
             ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
-            subductSphereCrustInto(planet, subDt, sc.stepArc, workers, sc.flow.compression, sc.flow.openedCells,
+            subductSphereCrustInto(planet, subDt, sc.totalArc, workers, sc.flow.compression, sc.flow.openedCells,
                                    sc.flux, sc.flow.localizedClosing, &sc.stepEdgeSlip, sc.subduction.get(),
                                    s == 0 ? std::span<const SphereColumnLoad>(sc.flow.columnLoads)
                                           : std::span<const SphereColumnLoad>{},
-                                   s + 1 == substeps);
-        }
-        for (size_t i = 0; i < sc.totalArc.size(); ++i) {
-            sc.totalArc[i].basalt += sc.stepArc[i].basalt;
-            sc.totalArc[i].water += sc.stepArc[i].water;
+                                   s + 1 == substeps,
+                                   sc.edgeClosing,
+                                   s == 0,
+                                   s > 0);
         }
         {
             ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
