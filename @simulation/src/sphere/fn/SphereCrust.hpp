@@ -41,5 +41,6 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             std::span<const SphereColumnLoad> cachedColumnLoads = {});
 void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, Workers* workers = nullptr);
 void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
+void updateSphereCrustGeotherm(SpherePlanet& planet, Workers* workers = nullptr);
 
 } // namespace derivean::sim

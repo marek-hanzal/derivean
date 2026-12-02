@@ -64,8 +64,8 @@ Named without a work or year (entries added here; the comment should cite them):
 - `@simulation/src/climate/fn/Moisture.hpp:10` "the Magnus formula" (the coefficients at `:35` are Alduchov and Eskridge 1996).
 - `@simulation/src/atmosphere/fn/Haze.cpp:44` "κ-Köhler", `:47` "Stokes"; `@simulation/src/atmosphere/fn/Haze.cpp:11` Mie theory, with no record of the code or tables the constants were computed with.
 - `@simulation/src/icesheet/constant/Ice.hpp:13` "Glen's law"; `@simulation/src/ground/constant/Ground.hpp:24` "Shields", `:27` "Hack's law"; `@simulation/src/hydrology/constant/Water.hpp:9` "Manning"; `@simulation/src/landscape/fn/Forcing.hpp:51` "Budyko".
-- `@game/src/sky/fn/skyLight.ts:55` "Koschmieder"; `@simulation/src/planet/constant/Scale.hpp:18` "Airy isostasy".
-- `@game/src/clouds/fn/marchNode.ts:88` "Henyey-Greenstein"; `@game/src/water/fn/sheetSurface.ts:36` "Schlick"; `@game/src/clouds/constant/noise.ts:60` "Perlin", "Worley" (which variant not stated).
+- `@simulation/src/planet/constant/Scale.hpp:18` "Airy isostasy".
+- `@render/shader/common/Atmosphere.slang` and `@render/src/sky/fn/SkyLight.cpp` "Henyey-Greenstein"; `@render/shader/terrain/Cube.frag.slang` and `@render/shader/common/VolcanicLava.slang` "Schlick"; `@render/src/clouds/fn/NoiseVolumes.cpp` and `@render/shader/common/CloudDensity.slang` "Perlin", "Worley" (see [rendering](credits/rendering.md)).
 - `@simulation/src/landscape/fn/Flood.cpp:11`, `Drainage.cpp:58`, `TrunkFlow.hpp:19` priority flood: no paper; Barnes et al. 2014 is credited as the standard reference.
 - `@simulation/src/hydrology/fn/Surge.cpp:20`: local-inertia shallow water with the discharge blended along the line of faces, no paper named; likely Bates, Horritt and Fewtrell 2010 (*Journal of Hydrology* 387, 33–45, doi:10.1016/j.jhydrol.2010.03.027) and de Almeida et al. 2012 (*Water Resources Research* 48; unverified), not entered until the stream confirms.
 - `@simulation/src/groundwater/constant/Hydraulics.hpp:43`: a joint set conducting by the cube of its aperture (the cubic law; likely Snow 1965 and Witherspoon et al. 1980, unverified), with no paper named and the 1 × 10⁻⁶ m/s reference unsourced.
@@ -78,7 +78,6 @@ Numbers or laws with no source at all:
 - `@simulation/src/landscape/fn/Forcing.hpp:56`: the evaporative demand 0.25 + 0.035·T m/yr of the closed-form `runoffOf`.
 - `@simulation/src/climate/fn/Zonal.cpp:59`: the cooling surface 288 + 1612·exp(−t / 24.4 Myr) K of the young planet.
 - `@simulation/src/planet/fn/Contacts.cpp:8`, `:16`: arc yield and hotspot gain, tuned to Earth's hypsometry, not taken from a source.
-- `@game/src/sky/fn/clearSky.ts:9`: the sky light falling tenfold per 2.6° of a sinking sun in civil twilight.
 - `@simulation/src/climate/fn/Zonal.cpp:86`: the zonal mean temperature 27 − 49 sin²φ °C, apparently fitted to Earth's.
 - `@simulation/src/atmosphere/fn/Heat.cpp:26` (lapse 6.5 °C/km) and `@simulation/src/atmosphere/constant/Light.hpp:17` (scale height 8 km): standard-atmosphere values (U.S. Standard Atmosphere 1976 or ISO 2533) without a citation.
 - `@simulation/src/material/definition/*.hpp` (43 materials): densities, strengths, cohesion, friction, porosity, conductivities and melting points, none with a source.

@@ -1,4 +1,4 @@
-// ECEF world sampling and lifecycle (359 lines). Both share the spherical calendar and weather.
+// ECEF world sampling and lifecycle (361 lines). Both share the spherical calendar and weather.
 #include "sphere/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
@@ -14,6 +14,7 @@
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -73,6 +74,7 @@ SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
     if (world.planet.surfaceWater > 0.0) {
         finalizeSphereClimate(world.planet, &world.air, workers);
+        updateSphereCrustGeotherm(world.planet, workers);
         syncSpectralAirSurface(world.air, world.planet);
     }
     world.air.timeSeconds = world.instant.seconds;

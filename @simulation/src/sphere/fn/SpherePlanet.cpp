@@ -1,4 +1,4 @@
-// Planet construction and geological clock (454 lines). Startup and live
+// Planet construction and geological clock (457 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -18,6 +18,7 @@
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCoast.hpp"
+#include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -54,6 +55,7 @@ void publishSurface(SpherePlanet& planet, Workers* workers) {
     erodeSphereSurface(planet, 0.0);
     // Circulation and mapped climate use the same heads that the player reads.
     finalizeSphereClimate(planet, nullptr, workers);
+    updateSphereCrustGeotherm(planet, workers);
     locateVolcanicVents(planet);
     if (planet.surfaceWater > 0.0 && planet.landform && !planet.marineCellM3.empty()) {
         SphereRiverFunding riverFunding;
@@ -142,6 +144,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             ScopedSphereTimer timer(prof ? &prof->climateUs : nullptr);
             updateMeanSphereRain(planet, workers);
         }
+        updateSphereCrustGeotherm(planet, workers);
         planet.landformExchange.resize(size_t(planet.grid->cells));
         // On a fully submerged ocean world (no dry land and no standing freshwater),
         // rivers and coastal wave erosion have no subaerial cells to act on, so avoid

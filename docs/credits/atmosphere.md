@@ -28,7 +28,7 @@ Alduchov, O. A., Eskridge, R. E. (1996). Improved Magnus form approximation of s
 ### WMO International Cloud Atlas: the ten genera
 World Meteorological Organization. *International Cloud Atlas: Manual on the Observation of Clouds and Other Meteors* (WMO-No. 407). WMO, Geneva; online edition 2017 onwards. https://cloudatlas.wmo.int/ (unverified: edition year)
 - **Model:** the ten cloud genera and their typical base and top heights.
-- **Used in:** `@simulation/src/atmosphere/type/Cloud.hpp:12`, `@game/src/clouds/fn/findWeather.ts:5`, `@game/contract/GameBridge.ts:267`; `docs/handoff/brief/clouds.md:21`.
+- **Used in:** `@simulation/src/atmosphere/type/Cloud.hpp:12`, `@engine/src/game/fn/SphereClouds.cpp`; `docs/handoff/brief/clouds.md:21`.
 - **Checked by:** `@simulation/test/Clouds.cpp:70`, one scene per genus.
 
 ## Light through clean air
@@ -36,7 +36,7 @@ World Meteorological Organization. *International Cloud Atlas: Manual on the Obs
 ### Bucholtz 1995: Rayleigh extinction of clean air
 Bucholtz, A. (1995). Rayleigh-scattering calculations for the terrestrial atmosphere. *Applied Optics* 34(15), 2765. doi:10.1364/AO.34.002765
 - **Model:** 1.16 × 10⁻⁵ /m at 550 nm at sea level.
-- **Used in:** `@simulation/src/atmosphere/constant/Light.hpp:13`; through `@napi/src/addon.cpp:131` into the renderer.
+- **Used in:** `@simulation/src/atmosphere/constant/Light.hpp:13`, `@render/src/sky/fn/SkyLight.cpp`.
 - **Checked by:** `@simulation/test/Haze.cpp:148`, clean air sees 337 km.
 - **Approximations:** the dispersion of the refractive index (about +0.05 on the exponent) is left out (`Light.hpp:15`).
 
@@ -288,7 +288,7 @@ NOAA National Weather Service. *JetStream – Air Pressure*. https://www.noaa.go
 ### NWS Glossary: meteorological wind direction
 NOAA National Weather Service. *Glossary – Wind Direction*. https://forecast.weather.gov/glossary.php?word=Wind+Direction
 - **Model:** meteorological wind direction reports the compass direction *from which* the wind is blowing (e.g. a northward flow `(u = 0, v > 0)` is a southerly `"S"` wind).
-- **Used in:** `@game/src/map/fn/weatherReadout.ts` (DREV-043).
+- **Used in:** meteorological wind convention (native C++ reports east/south wind components in `@engine/src/game/fn/Inspect.cpp` and wind speed in `@app/src/ui/fn/GlobeWeatherSummary.cpp`).
 
 ### Locally conservative vapour transport
 
@@ -309,7 +309,7 @@ Subin, Z. M., Riley, W. J., Mironov, D. (2012). An improved lake model for clima
 ### Met Office: atmospheric rainbow formation conditions
 Met Office. *Rainbows*. https://weather.metoffice.gov/learn-about/weather/optical-effects/rainbows
 - **Model:** atmospheric rainbows require unobstructed direct sunlight shining from behind the observer onto falling rain droplets ahead at the antisolar angle, so solid overcast blocking the sun behind the observer suppresses the bow and distant rain curtains start at the curtain distance.
-- **Used in:** `@game/src/sky/fn/rainbowOptics.ts`, `@game/src/sky/fn/rainbow.ts`, `@game/src/scene/service/CubeStage.ts` (DREV-027).
+- **Used in:** `@render/src/atmosphere/service/AtmospherePass.cpp`, `@render/shader/post/Fog.frag.slang`.
 
 ### NOAA NHC / Schott et al. 2012: Saffir–Simpson Hurricane Wind Scale
 Schott, T., Landsea, C., Hafele, G., Lorens, J., Taylor, A., Thurm, H., Ward, B., Willis, M., Zaleski, W. (2012). *The Saffir–Simpson Hurricane Wind Scale*. NOAA National Hurricane Center. https://www.nhc.noaa.gov/aboutsshws.php

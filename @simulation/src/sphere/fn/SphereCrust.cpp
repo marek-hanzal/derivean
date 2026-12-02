@@ -1,5 +1,5 @@
-// Cohesive crustal column budget, craton keel maturation, mafic foundering, and lower-crustal
-// Poiseuille channel flow share one rock-conserving owner (285 lines).
+// Cohesive crustal column budget, craton keel maturation, mafic foundering, lower-crustal
+// Poiseuille channel flow and conductive geotherm/brittle-ductile floor (311 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -280,6 +280,32 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
             for (int i = 0; i < n; ++i) planet.felsic[size_t(i)] += deltaFelsic[size_t(i)];
         }
     }
+}
+
+void updateSphereCrustGeotherm(SpherePlanet& planet, Workers* workers) {
+    if (!planet.grid) return;
+    const IcoGrid& grid = *planet.grid;
+    const size_t n = size_t(grid.cells);
+    planet.geotherm.resize(n);
+    planet.digFloor.resize(n);
+    const bool hasTemp = planet.temperature.size() == n;
+    const bool hasMelt = planet.meltTime.size() == n;
+    const bool hasFelsic = planet.felsic.size() == n;
+    const auto compute = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            const double hf = hasFelsic ? (planet.felsic[i] / grid.area[i]) : 0.0;
+            const bool cont = hf >= 12000.0;
+            const double recentMelt = hasMelt && (planet.time - double(planet.meltTime[i])) < 35.0 * Myr ? 0.024 : 0.0;
+            const double g = ((cont ? 0.022 : 0.032) * (0.65 + 0.35 * planet.mantle.radiogenicHeat)) + recentMelt;
+            planet.geotherm[i] = float(g);
+            const double creepTemp = cont ? 623.0 : 873.0;
+            const double surfT = std::min(580.0, hasTemp ? double(planet.temperature[i]) : planet.surfaceKelvin);
+            planet.digFloor[i] = float(std::clamp((creepTemp - surfT) / std::max(0.01, g), 500.0, 38000.0));
+        }
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, compute, 2048);
+    else compute(0, grid.cells);
 }
 
 } // namespace derivean::sim

@@ -1,4 +1,4 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (460 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (451 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
@@ -354,15 +354,6 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             } else {
                 planet.precipitation[i] = 0.0f;
             }
-
-            const double hf = planet.felsic[i] / grid.area[i];
-            const bool cont = hf >= 12000.0;
-            const double recentMelt = (planet.time - double(planet.meltTime[i])) < 35.0 * Myr ? 0.024 : 0.0;
-            const double g = ((cont ? 0.022 : 0.032) * (0.65 + 0.35 * planet.mantle.radiogenicHeat)) + recentMelt;
-            planet.geotherm[i] = float(g);
-            const double creepTemp = cont ? 623.0 : 873.0;
-            const double surfT = std::min(580.0, double(planet.temperature[i]));
-            planet.digFloor[i] = float(std::clamp((creepTemp - surfT) / std::max(0.01, g), 500.0, 38000.0));
         }
     };
     if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, evalClimate, 1024);
