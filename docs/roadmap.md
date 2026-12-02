@@ -32,37 +32,57 @@ Every phase below must uphold six non-negotiable invariants:
 
 Each phase is independently playable, verifiable against real Earth references, and establishes clean coupling seams for the next phase without requiring rewrites of earlier layers.
 
-### Phase 0 — Global Planetary Core *(completing on `drev_claude_task_audit`)*
-- Material-first planetary evolution (`0 → 12.2 Gyr`): coupled thermal/radiative/volatile ODE, continuum viscoplastic mobile-lid tectonics (`LidMomentum` + `LidMultigrid`), subduction, MASH/TTG crust differentiation, elastic flexure, abiotic carbon cycle, Fill–Spill–Merge oceans/lakes, and `SphereLandform` (`~28 km` fine mesh).
+### Phase 0 — Global Planetary Core *(implemented on `main`)*
+- Material-first planetary evolution (`0 → 12.2 Gyr`): coupled thermal/radiative/volatile ODE with explicit Fe–Ni core reservoir and dynamo, continuum viscoplastic mobile-lid tectonics (`LidMomentum` + `LidMultigrid`), subduction, MASH/TTG crust differentiation, elastic flexure, abiotic carbon cycle, dynamic ice-albedo / Snowball bistability, Fill–Spill–Merge oceans/lakes, `SpectralAir` weather, and `SphereLandform` (`~28 km` fine mesh).
 
 ---
 
-### Phase 1 — Deep-Time / Day-Time Backbone: Live Globe, Disk Checkpoints & Event Ledger
+### Phase 1 — Deep-Time / Day-Time Backbone: Live Globe, Disk Checkpoints & Event Ledger *(implemented on `main`)*
 *Goal: Replace static loading screens with interactive planetary genesis and establish deterministic disk-backed time travel.*
 
 - **Live-Evolving Interactive 3D Globe (`@app`, `@render`, `@engine`):**
-  - When starting a world or seeking a distant age, immediately open the interactive orbital globe (same controls as the map: free rotation, zoom, live planetary telemetry).
+  - When starting a world or seeking a distant age, immediately open the interactive orbital globe (3D globe and 2:1 flat map projection, Player Map `M` vs Planet Inspector `I`, live planetary telemetry).
   - Publish throttled `GlobeMesh` updates from committed geological steps so the player watches magma oceans cool, oceans condense, continents assemble/rift, and mountain belts rise in real time.
-  - Support **"Stop & Land Here"** at any committed step (finishing the current step cleanly, running surface/atmosphere spin-up, and letting the player pick a landing site on the globe).
+  - Support **"Stop & Land Here"** (`PausedOnGlobe`) at any committed step, finishing the current step cleanly, running surface/atmosphere spin-up, and letting the player pick a landing site on the globe.
 - **Versioned Disk Checkpoints (`@simulation`, `@app`):**
-  - Extend `WorldLoader`'s in-memory `SpherePlanet` checkpoints to a versioned, compressed on-disk store keyed by `(seed, schemaVersion, committedAge)`.
+  - `CheckpointStore` + `SphereCheckpoint` store versioned, compressed `.drvc` physical snapshots keyed by `(seed, icoLevel, schemaVersion, committedAge)`.
   - Seeking `500 Myr → 1 Gyr` or resuming across sessions continues directly from the nearest prior checkpoint with bit-identical history.
 - **Global `EventLedger` (`@simulation`):**
-  - Record major planetary shocks (supereruptions, Large Igneous Provinces, M8+ megathrust quakes, large impacts, extreme storms) with coordinates, time, energy, and emitted mass so both Deep-Time teleconnections (global ash marker beds, volcanic winters) and Day-Time tracking read one authoritative source.
+  - Record major planetary shocks (supereruptions, Large Igneous Provinces, M8+ megathrust quakes, large impacts, extreme storms) with coordinates, time, energy, and emitted mass so both Deep-Time teleconnections and Day-Time tracking read one authoritative source.
 
 ---
 
-### Phase 2 — The Sub-28 km Bridge: Regional/Local Cascade, Mountains & Volcanism
-*Goal: Close the resolution gap between the `~28 km` global sphere and `1 m` voxels with background E-core computation and disk caching.*
+### Phase 1.5 — Global Continental Structure: Hypsometry, Lowlands, Sub-Zero Basins & Mountain Belts
+*Goal: Turn smooth high continental domes (`1.2–4.5 km`) into Earth-like continental architecture (coastal shelves, lowlands, dry sub-sea-level basins, sharp linear mountain belts, and rift valleys) before bridging into local terrain.*
+
+- **Continental Freeboard, Lowlands & Shelves (`SphereColumnLoad`, `SphereCrust`, `SphereCrustTransport`, `SphereRivers`):**
+  - Scope depleted `cratonKeel` formation to genuinely old/cold continental shields rather than saturating 100% of continental crust `>= 26 km`, align asthenospheric mantle density (`~3200 kg/m³`), and avoid double-counting retained unfoundered mafic basement beneath `FelsicDensity`.
+  - Soften artificial cliff-sharpening at passive margins and account for Airy isostatic rebound (~7× rock-to-elevation ratio) plus cover shielding in coarse fluvial erosion so rivers bevel broad coastal plains (`0–300 m`) and shelves (`0 to -200 m`).
+  - Add a `SpherePlanet` hypsometry & relief verification gate in `terra` targeting [Reference Landscapes](reference-landscapes.md) (*Earth as a whole*: `<200 m: ~29%`, `200–500 m: ~28%`, median land `~400–600 m`, plains/lowlands/plateaus/mountains mix, endorheic share).
+- **Linear Mountain Belts, Continental Faulting & Foreland / Sub-Zero Basins (`SphereRheology`, `LidStrength`, `SphereSurface`, `SphereSubduction`):**
+  - Enable brittle-plastic fault damage nucleation along hydrated continental margins, collision sutures, and extensional rifts (resolving the intact continental strength ceiling where `F_int >> driving force`) so shortening localizes into narrow cordilleras and collision belts rather than diffuse central domes.
+  - Couple orogenic thrust loading as downward flexural load on adjacent foreland lithosphere with realistic weakened orogenic `Te` (`~15–25 km`), creating sharp linear ranges, deep foreland flexural moats, and dry sub-sea-level (`< 0 m`) rift/endorheic basins.
+  - Surface `SphereLandform` (`~28 km`) valley networks on the globe/flat map (removing the `GlobeMesh` `globeFilter = 2× detail.meanSpacing` zero-out and avoiding hard-zeroing coastal/lake-margin landform relief).
+
+---
+
+### Phase 2 — The Sub-28 km Bridge: Multi-Scale Cascade, Strata, Landforms & Volcanism
+*Goal: Close the resolution gap between the `~28 km` global sphere and `0.125 m` voxels — eliminating flat barycentric ground facets — with background E-core computation and disk caching.*
 
 - **On-Demand Hierarchical Cascade (`@simulation`, `@engine`):**
-  - Lazily simulate a deterministic multi-level cascade (`~1 km` Region → `~64 m` Local → `~4 m` Site/Ground) over the trailing geologically active window (e.g., last 10–30 Myr) around the landing/teleport zone.
+  - Lazily simulate a deterministic 4-level cascade (`~1 km` Region → `~64 m` Local → `~4 m` Site → `0.25 m` Ground + volumetric `Form`) over the trailing geologically active window (e.g., last 10–30 Myr) around the landing/teleport zone, and wire it directly into `@engine`'s `Column` voxel generator and `FarCubes` horizon LODs.
   - Prioritize the player's immediate column on performance workers; precompute surrounding tiles on low-priority background threads (macOS `QOS_CLASS_BACKGROUND` / E-cores) and offload completed physical fields to disk cache.
   - Strict top-down mass, crust, and river discharge conservation against `SpherePlanet`; teleportation simply reprioritizes the background queue.
-- **Mountains, Canyons & Waterfalls:**
-  - Port and unify proven relief mechanics from `@simulation/src/landscape/` (rock-mass stability / Culmann wedge failure, scree/talus repose, glacial U-troughs/cirques/arêtes, bedded rock strength contrasts) onto `SpherePlanet` inputs, targeting [Reference Landscapes](reference-landscapes.md) A1–B3.
+- **Stratigraphy, Rock Mass & Ore (`strata/`, `rockmass/`, `ore/`):**
+  - Port layered sedimentary beds (sandstone, limestone, shale, chalk, marl), dipping strata (cuestas/hogbacks C2–C4), unconformities, plutons, tectonic joint sets (sandstone rock cities/arches C1, granite domes/tors B2–B3), and ore veins/pipes onto `SpherePlanet` crust/basin histories (expanding beyond `SphereTerrain`'s current 5 bedrock / 2 cover materials).
+- **Mountains, Canyons, Waterfalls & Ground Micro-Relief (`landscape/`, `ground/`, `relief/`):**
+  - Port and unify proven relief mechanics from `@simulation/src/landscape/`, `@simulation/src/ground/`, and `@simulation/src/relief/` (Culmann wedge rock stability, scree/talus repose, bedded rock strength contrasts, `0.25 m` clasts/boulders, step-pool mountain cascades, frost-sorted circles/solifluction lobes, and volumetric overhangs/ledges/arches) targeting [Reference Landscapes](reference-landscapes.md) A1–C6, K.
   - **Natural waterfalls** emerge directly from resistant-over-weak rock strata (caprock undercutting) and hanging glacial tributary valleys.
-- **Deep-Time Volcanism, Fissures & Lava Lakes:**
+- **Coasts, Drylands & Glacial Landscapes (`coast/`, `aeolian/`, `icesheet/`):**
+  - **Coasts & Beaches:** wave-cut cliffs and shore platforms, longshore drift, sorted gravel/sand beaches, spits, barrier islands, and lagoons (G3–H2).
+  - **Drylands & Closed Basins:** sand seas/ergs, Werner slab dunes, loess plateaus, stone pavement/hamada, and evaporite salt pans/playas in sub-zero endorheic basins (I1–J1).
+  - **Glacial Landforms:** alpine U-troughs, cirques, arêtes, and continental ice-sheet fjords, moraines, eskers, and outwash plains (F1–F4).
+- **Deep-Time Volcanism, Fissures & Lava Lakes (`volcanic/`):**
   - Port and extend `@simulation/src/volcanic/` onto `SpherePlanet`'s `volcanicFeed` and tectonic stress fields (replacing the fixed 24-vent cap in `GeoSites.cpp` with regionally resolved centres and epochs):
     - **Subduction arcs:** chains of concave stratovolcanoes (`1–3 km`), summit/collapse calderas (`2–20 km`), lava domes, pyroclastic aprons, and eroded volcanic necks from older epochs.
     - **Extensional rifts & shield flanks:** **lava fissures** (linear multi-cell vent segments oriented perpendicular to extensional stress) evolving from curtain-of-fire eruptions into rows of spatter/cinder cones and flood-basalt plateaus.
@@ -70,8 +90,8 @@ Each phase is independently playable, verifiable against real Earth references, 
 
 ---
 
-### Phase 3 — Subsurface Hydrology, Springs & Natural Caves
-*Goal: Make rivers arise from physical catchments + groundwater and generate natural underground voids without procedural noise.*
+### Phase 3 — Subsurface Hydrology, Springs, Caves & Coarse Reactive Interventions
+*Goal: Make rivers arise from physical catchments + groundwater, generate natural underground voids without procedural noise, and feed persistent player terrain edits back into coarse simulation.*
 
 - **Groundwater & Springs:**
   - Connect `@simulation/src/groundwater/` and `@simulation/src/ground/fn/Springs.cpp` onto the Phase 2 regional/local strata and topography.
@@ -80,6 +100,8 @@ Each phase is independently playable, verifiable against real Earth references, 
   - **Karst caves:** dissolution conduits along tectonic joints in carbonate strata (limestone/chalk), sinking streams, dolines, multi-level passages, and daylight openings into voxels.
   - **Volcanic caves:** **lava tubes** formed where basaltic flow cores drain beneath solidified roofs, plus drained vent conduits and gas blisters from Phase 2 emplacement.
   - **Coastal & glacial voids:** wave-cut sea caves along fractured cliffs (`SeaVoid`) and subglacial meltwater tunnels beneath active ice.
+- **Coarse Reactive World & Player Interventions (`intervention/`, `hydrology/`):**
+  - Wire `@engine`'s `Edits` / `takeEdits` journal back into `@simulation` so persistent player excavations (dug channels, dams, breached basin rims, or straits into dry sub-zero basins / Zanclean floods) propagate into coarse drainage, lake/sea levels, and calendar time jumps prior to Phase 5 ecology.
 
 ---
 
