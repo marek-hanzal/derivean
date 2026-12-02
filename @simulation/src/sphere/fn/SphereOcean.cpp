@@ -1,4 +1,4 @@
-// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (519 lines): Large & Pond (1981) wind stress, Ekman (1905)
+// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (531 lines): Large & Pond (1981) wind stress, Ekman (1905)
 // upwelling, Stommel (1948) barotropic gyres, Stommel (1961) thermohaline SST/salinity & Millero (1978) sea-ice feedback.
 #include "sphere/fn/SphereOcean.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -447,18 +447,30 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             totalVel[i] = planet.oceanCurrent[i] + northDir[i] * (hemiAmoc * poleMod);
         }
 
+        // Precompute physical ice-albedo radiative cooling Δα * Q_sw(lat, age) / (4 ε σ T³)
+        // and subtract its per-basin wet-area mean so global mean ice cooling (already inside
+        // planet.surfaceKelvin) is not double-counted while keeping isolated basins decoupled.
+        constexpr double AlbedoDiff = 0.64 - 0.07;
+        const double tRef = std::max(220.0, std::min(320.0, planet.surfaceKelvin));
+        const double radSens = std::max(1.5, 4.0 * 0.62 * 5.670374419e-8 * tRef * tRef * tRef);
+        std::vector<double> iceCool(n, 0.0);
+        std::vector<double> basinIceCoolMean(size_t(ocean.basinCount), 0.0);
+        for (int32_t c : ocean.wet) {
+            const size_t i = size_t(c);
+            const double localSw = meanToaSw * (0.45 + 0.70 * cosLatV[i]);
+            const double cool = std::min(22.0, (AlbedoDiff * ice[i] * localSw) / radSens);
+            iceCool[i] = cool;
+            basinIceCoolMean[size_t(ocean.cells[i].basin)] += cool * grid.area[i];
+        }
+        for (size_t b = 0; b < basinIceCoolMean.size(); ++b)
+            basinIceCoolMean[b] = basinArea[b] > 0.0 ? (basinIceCoolMean[b] / basinArea[b]) : 0.0;
+
         for (int sweep = 0; sweep < 10; ++sweep) {
             for (int32_t c : ocean.wet) {
                 const size_t i = size_t(c);
                 const auto& cell = ocean.cells[i];
                 const double tFreeze = seawaterFreezeKelvin(sal[i]);
-                // Physical ice-albedo radiative cooling: Δα * Q_sw(lat, age) / (4 ε σ T³).
-                constexpr double AlbedoDiff = 0.64 - 0.07;
-                const double localSw = meanToaSw * (0.45 + 0.70 * cosLatV[i]);
-                const double tRef = std::max(220.0, std::min(320.0, planet.surfaceKelvin));
-                const double radSens = 4.0 * 0.62 * 5.670374419e-8 * tRef * tRef * tRef;
-                const double iceCoolK = std::min(22.0, (AlbedoDiff * ice[i] * localSw) / std::max(1.5, radSens));
-                const double effEqSst = eqSst[i] - iceCoolK;
+                const double effEqSst = eqSst[i] - (iceCool[i] - basinIceCoolMean[size_t(cell.basin)]);
                 const double invA = 1.0 / grid.area[i];
                 double cSum = 0.0, tRhs = effEqSst * InvTauT, sRhs = targetSal[i] * InvTauS;
                 // Localized hydrothermal lava-pool ocean plume conductance (Lister 1974; Hardee 1980):

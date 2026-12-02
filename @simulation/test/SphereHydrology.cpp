@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1426 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1454 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -1413,7 +1413,9 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         lavaSea.magmaShare.assign(n, 0.0f);
         lavaSea.magmaticCrust.assign(n, MagmaticCrust{});
         lavaSea.precipitation.assign(n, 1.0f);
-        const size_t hotCell = 0;
+        size_t hotCell = 0;
+        for (size_t i = 1; i < n; ++i)
+            if (std::abs(lavaSea.grid->centre[i].z) > std::abs(lavaSea.grid->centre[hotCell].z)) hotCell = i;
         SpherePlanet coldSea = lavaSea;
         solveSphereOcean(coldSea, nullptr);
         lavaSea.magmaticCrust[hotCell].lava.volume = 30.0 * lavaSea.grid->area[hotCell];

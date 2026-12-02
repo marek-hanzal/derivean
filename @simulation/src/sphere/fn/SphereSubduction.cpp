@@ -208,7 +208,6 @@ struct SubductionStagedJob {
 
 struct SubductionFluxDeduct {
     int32_t edgeIndex{};
-    double sign{};
     double swept{};
 };
 
@@ -605,8 +604,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         }
                         if (swept[k] > 0.0 && hasEdgeFlux) {
                             const int edgeIndex = grid.cellEdges[size_t(i)][k];
-                            const auto& edge = grid.edges[size_t(edgeIndex)];
-                            out.fluxDeducts.push_back({edgeIndex, edge.left == i ? 1.0 : -1.0, swept[k]});
+                            out.fluxDeducts.push_back({edgeIndex, swept[k]});
                         }
                         closingArea += swept[k];
                     }

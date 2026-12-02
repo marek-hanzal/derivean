@@ -339,7 +339,7 @@ Fitzpatrick, R. (2016). *Fluid Mechanics*. University of Texas at Austin. Eq. 13
 
 ### U.S. Standard Atmosphere 1976: reference tropospheric lapse and scale height
 NOAA, NASA, U.S. Air Force (1976). *U.S. Standard Atmosphere, 1976*. NOAA-S/T 76-1562, U.S. Government Printing Office, Washington, D.C.
-- **Model:** reference tropospheric lapse rate `6.5 K/km` and scale height `8.4 km` alongside gas-law $H = R T / (M g)$ and moist adiabatic lapse rate $\Gamma_m$ in `@simulation/src/sphere/constant/Weather.hpp`.
+- **Model:** reference tropospheric lapse rate `6.5 K/km` and scale height `8.4 km` alongside gas-law $H = R T / (M g)$ in `@simulation/src/sphere/constant/Weather.hpp`.
 
 ### Eady 1949: baroclinic instability
 Eady, E. T. (1949). Long waves and cyclone waves. *Tellus* 1(3), 33–52. doi:10.3402/tellusa.v1i3.8507

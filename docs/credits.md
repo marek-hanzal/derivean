@@ -75,7 +75,6 @@ Numbers or laws with no source at all:
 - `@simulation/src/landscape/fn/Process.hpp:50`, `Fluvial.cpp:50`, `Trunks.cpp:18`: stream-power incision, transport-length deposition and the erodibility by rock (sandstone 3 × 10⁻⁶, gneiss 1 × 10⁻⁶).
 - `@simulation/src/icesheet/constant/Ice.hpp`: Glen's rate factor 5 × 10⁻¹⁷ Pa⁻³/yr and the sliding coefficient 5 × 10⁻⁹ m/yr/Pa² (`docs/handoff/icesheet.md:176`).
 - `@simulation/src/hydrology/constant/Water.hpp:9`: Manning's n = 0.035 of a natural bed; `@simulation/src/ground/constant/Ground.hpp:24`: critical Shields stress 0.045; `Ground.hpp:27`: Hack's coefficient and exponent.
-- `@simulation/src/landscape/fn/Forcing.hpp:56`: the evaporative demand 0.25 + 0.035·T m/yr of the closed-form `runoffOf`.
 - `@simulation/src/climate/fn/Zonal.cpp:59`: the cooling surface 288 + 1612·exp(−t / 24.4 Myr) K of the young planet.
 - `@simulation/src/planet/fn/Contacts.cpp:8`, `:16`: arc yield and hotspot gain, tuned to Earth's hypsometry, not taken from a source.
 - `@simulation/src/climate/fn/Zonal.cpp:86`: the zonal mean temperature 27 − 49 sin²φ °C, apparently fitted to Earth's.

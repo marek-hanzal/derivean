@@ -12,7 +12,6 @@ namespace {
 
 constexpr int PageSide = 8;
 constexpr int PagesAcross = (VolcanicFlowSide + PageSide - 1) / PageSide;
-constexpr double ContactBaselineK = 288.0;
 
 std::array<uint32_t, 2> pageLocation(uint32_t cell) {
     const int x = int(cell % VolcanicFlowSide), z = int(cell / VolcanicFlowSide);
