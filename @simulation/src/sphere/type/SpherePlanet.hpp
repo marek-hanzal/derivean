@@ -40,6 +40,8 @@ struct SphereLedger {
     double erupted{};           // m³ basalt emplaced at ridges & hotspots
     double eroded{};            // m³ rock weathered into sediment
     double deposited{};         // m³ sediment transported & deposited
+    double liveVolcanicFelsic{}; // m³ felsic rock debited into live volcanic deposits and airborne ash
+    double liveVolcanicBasalt{}; // m³ basalt rock debited into live volcanic deposits and airborne ash
 };
 
 struct SphereCarbon {

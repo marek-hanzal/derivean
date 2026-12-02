@@ -9,20 +9,22 @@ double volcanicLavaSolidus(double silicaMassFraction) {
 }
 
 void heatVolcanicFloor(VolcanicDepositRegion& deposits, VolcanicFlowEdits& edits, uint32_t cell,
-                       double kelvin, double dt, double substrateTop) {
+                       double kelvin, double dt, double substrateTop, double ambientKelvin, Material substrate) {
     if (kelvin < 710.0) return;
     const auto previous = volcanicDepositCell(deposits, cell);
     auto warmed = previous;
-    if (previous.contactSeconds <= 0.0) warmed.contactBaseM = float(substrateTop);
+    if (previous.heatingSeconds <= 0.0f) warmed.contactBaseM = float(substrateTop);
     const double shielding = std::max(0.0, substrateTop - warmed.contactBaseM);
-    conductVolcanicContact(warmed, kelvin, dt, shielding);
-    if (warmed.contactSeconds == previous.contactSeconds) return;
+    conductVolcanicContact(warmed, kelvin, dt, shielding, ambientKelvin, substrate);
+    if (warmed.heatingSeconds == previous.heatingSeconds) return;
     editVolcanicDepositCell(deposits, cell) = warmed;
     const auto responseBand = [](const VolcanicDepositCell& thermal) {
         // Avoid re-streaming unchanged collision/meshes for each new second of contact.
         // The band is finer than a voxel and tracks the diffusive length and entry temperature.
         if (thermal.contactSeconds < 600.0f || thermal.peakContactK < 710.0f) return 0;
-        const int span = int(4.0 * std::sqrt(8e-7 * thermal.contactSeconds) / 0.015);
+        const auto& mat = definitionOf(thermal.substrateMaterial == Material::Air ? Material::Soil : thermal.substrateMaterial);
+        const double diff = std::max(1.0e-8, double(mat.thermalConductivity) / (double(mat.heatCapacity) * double(mat.density)));
+        const int span = int(4.0 * std::sqrt(diff * thermal.contactSeconds) / 0.015);
         const int regime = (thermal.peakContactK > 925.0f && thermal.contactSeconds >= 21'600.0f ? 1 : 0)
                          + (thermal.peakContactK > 975.0f && thermal.contactSeconds >= 21'600.0f ? 1 : 0)
                          + (thermal.peakContactK > 1000.0f && thermal.contactSeconds >= 86'400.0f ? 1 : 0);
@@ -55,7 +57,8 @@ void coolVolcanicBody(VolcanicMobile& body, VolcanicFlowRegion& region, Volcanic
         if (int(changed.iceMeltM / 0.015) != int(stamp.iceMeltM / 0.015)) edits.touch(cell);
     }
     if (cooled.groundHeatJm2 > 0.0 && waterDepth <= 0.05 && thickness > 0.015)
-        heatVolcanicFloor(deposits, edits, cell, 0.5 * (basalK + body.baseKelvin), dt, substrateTop);
+        heatVolcanicFloor(deposits, edits, cell, 0.5 * (basalK + body.baseKelvin), dt, substrateTop,
+                          floor.groundTemperatureK, floor.substrate);
 }
 
 void coolVolcanicLava(VolcanicFlowRegion& region, VolcanicDepositRegion& deposits, double dt, VolcanicFlowEdits& edits,

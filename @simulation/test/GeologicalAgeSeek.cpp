@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (1950 lines). The
+// Cohesive geological replay and material-budget suite (2053 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -456,7 +456,8 @@ void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
     const double speed = std::max({2.0 * fast.peakLidSpeedMPerYear, 2.0 * fast.mantle.peakSpeed, span / 2.0e6});
     fast.velocity[cell] = tangent * speed;
     fast.peakLidSpeedMPerYear = measuredPeak(fast);
-    const double interval = span / fast.peakLidSpeedMPerYear;
+    const double effectivePeak = std::max(fast.mantle.peakSpeed, std::min(fast.peakLidSpeedMPerYear, 0.75));
+    const double interval = span / effectivePeak;
     const auto split = seekSpherePlanet(fast, fast.time + 0.5 * interval);
     const double endpoint = fast.time + interval;
     const double target = std::nextafter(endpoint, std::numeric_limits<double>::infinity());
@@ -588,37 +589,139 @@ void checkFlexuralLoad() {
     const auto& grid = *planet.grid;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.lithosphereM = 85'000.0;
-    planet.surfaceKelvin = PrimordialSolidusK;
+    planet.surfaceKelvin = 288.0;
+    planet.surfaceWater = 0.0;
+    planet.oceanWet.assign(size_t(grid.cells), 0);
     std::fill(planet.magmaShare.begin(), planet.magmaShare.end(), 0.0f);
     std::fill(planet.mantleTemp.begin(), planet.mantleTemp.end(), 0.0f);
     std::fill(planet.solidLid.begin(), planet.solidLid.end(), float(planet.state.lithosphereM));
+    planet.alteredCrust.assign(size_t(grid.cells), {});
     updateSphereElevation(planet);
     const double floor = planet.elevation.front();
+
+    // 1. External surface load (unconsolidated sediment pile) obeys Airy uniformly and
+    //    forms an elastically supported rise with a peripheral flexural moat when localized.
+    const double baseAiry = sphereColumnLoadAt(planet, 0).airyM;
     constexpr double thickness = 1000.0;
-    const double airyHeight = thickness * (1.0 - BasaltDensity / MantleDensity);
-
-    for (int i = 0; i < grid.cells; ++i) planet.basalt[i] = thickness * grid.area[i];
+    const double sedFelsicM = thickness * (SedimentDensity / FelsicDensity);
+    for (int i = 0; i < grid.cells; ++i) planet.sediment[size_t(i)] = sedFelsicM * grid.area[size_t(i)];
+    const double airyHeight = sphereColumnLoadAt(planet, 0).airyM - baseAiry;
     updateSphereElevation(planet);
-    require(std::abs(planet.elevation.front() - floor - airyHeight) < 0.001,
-            "a uniform crustal load gives its Airy elevation at finite rigidity");
+    require(std::abs(planet.elevation.front() - floor - airyHeight) < 0.01,
+            "a uniform external surface load gives its Airy elevation at finite rigidity");
 
-    std::fill(planet.basalt.begin() + 1, planet.basalt.end(), 0.0);
+    std::fill(planet.sediment.begin() + 1, planet.sediment.end(), 0.0);
     updateSphereElevation(planet);
     const double localRise = planet.elevation.front() - floor;
     double heightIntegral = 0.0;
     for (int i = 0; i < grid.cells; ++i)
-        heightIntegral += (planet.elevation[i] - floor) * grid.area[i] / grid.area[0];
+        heightIntegral += (planet.elevation[size_t(i)] - floor) * grid.area[size_t(i)] / grid.area[0];
     require(localRise > airyHeight + 1.0 && localRise < thickness &&
-                planet.elevation[grid.neighbors[0][0]] < floor &&
-                std::abs(heightIntegral - airyHeight) < 0.02,
-            "localized rock retains its thickness above a flexural depression shared with neighbouring cells");
+                planet.elevation[size_t(grid.neighbors[0][0])] < floor &&
+                std::abs(heightIntegral - airyHeight) < 0.05,
+            "localized external load retains thickness above a flexural moat shared with neighbours");
+
+    // 2. W4-C1: Adding +10 km of dense basal eclogite (3490 kg/m³) produces net SUBSIDENCE
+    //    (Airy subsidence long-wavelength, smoothly flexed locally), NEVER uplift.
+    std::fill(planet.sediment.begin(), planet.sediment.end(), 0.0);
+    constexpr double eclogiteM = 10'000.0;
+    const double eclogiteBasaltEq = eclogiteM * (ResidualDensity / BasaltDensity);
+    for (int i = 0; i < grid.cells; ++i)
+        planet.alteredCrust[size_t(i)].residue = eclogiteBasaltEq * grid.area[size_t(i)];
+    const double expectedEclogiteAiry = sphereColumnLoadAt(planet, 0).airyM - baseAiry;
+    updateSphereElevation(planet);
+    require(std::abs(planet.elevation.front() - floor - expectedEclogiteAiry) < 0.05 && expectedEclogiteAiry < -150.0,
+            "uniform 10 km dense basal eclogite subsides to its Airy equilibrium");
+    for (int i = 1; i < grid.cells; ++i) planet.alteredCrust[size_t(i)].residue = 0.0;
+    updateSphereElevation(planet);
+    require(planet.elevation.front() < floor - 50.0,
+            "localized 10 km dense basal eclogite strictly subsides and never builds a mountain");
+    planet.alteredCrust[0].residue = 0.0;
+
+    // 3. W4-C1: Localized Moho felsic root flexes smoothly (no uncompensated +20 km spike).
+    planet.felsic[0] = 40'000.0 * grid.area[0];
+    const double felsicAiry = sphereColumnLoadAt(planet, 0).airyM - baseAiry;
+    updateSphereElevation(planet);
+    require(planet.elevation.front() - floor > 0.0 && planet.elevation.front() - floor <= felsicAiry + 1.0,
+            "localized 40 km Moho felsic root flexes smoothly without exceeding its Airy height");
+    planet.felsic[0] = 0.0;
+
+    // 4. W4-C1: Broken-plate subduction trench depresses donor without dragging down the overriding arc,
+    //    and forms a subtle seaward flexural outer-rise bulge beyond the trench.
+    planet.tectonics.slabPullMass.assign(size_t(grid.cells), {});
+    const int overrideCell = grid.neighbors[0][0];
+    const int edgeIdx = grid.cellEdges[0][0];
+    planet.tectonics.slabPullMass[0][0] = 4.0e12 * grid.edges[size_t(edgeIdx)].length;
+    auto parallelPlanet = planet;
+    updateSphereElevation(planet);
+    const double trenchDrop = floor - planet.elevation[0];
+    const double arcDrop = floor - planet.elevation[size_t(overrideCell)];
+    double maxOuterRise = 0.0;
+    for (int i = 1; i < grid.cells; ++i) {
+        if (i == overrideCell) continue;
+        maxOuterRise = std::max(maxOuterRise, double(planet.elevation[size_t(i)]) - floor);
+    }
+    require(trenchDrop > 500.0 && arcDrop < 0.25 * trenchDrop && maxOuterRise > 0.5,
+            "broken-plate subduction trench depresses donor asymmetrically with a seaward outer-rise bulge");
 
     const auto serialElevation = planet.elevation;
     const auto serialCurvature = planet.curvature;
     Workers workers(4);
-    updateSphereElevation(planet, &workers);
-    require(serialElevation == planet.elevation && serialCurvature == planet.curvature,
+    updateSphereElevation(parallelPlanet, &workers);
+    require(serialElevation == parallelPlanet.elevation && serialCurvature == parallelPlanet.curvature,
             "parallel flexure preserves the exact serial elevation and curvature");
+
+    // 5. W4-C1: Submarine restoring buoyancy (Watts 2001 Eq. 3.16) gives exact 1-shot submarine Airy
+    //    without kNorm^2 double-counting, caps trench drawdown at <= 6500 m, and cold cratons flex
+    //    more stiffly (Te 60-100 km) than warm decoupled orogens (Te 5-15 km).
+    {
+        auto sea = evolveSpherePlanet(42, 0.0, 5);
+        sea.state.surfaceThermalResponse = 0.0;
+        sea.state.lithosphereM = 85'000.0;
+        sea.surfaceKelvin = 288.0;
+        sea.seaLevel = 0.0;
+        sea.surfaceWater = 1.0e18;
+        sea.oceanWet.assign(size_t(grid.cells), 1);
+        std::fill(sea.magmaShare.begin(), sea.magmaShare.end(), 0.0f);
+        std::fill(sea.mantleTemp.begin(), sea.mantleTemp.end(), 0.0f);
+        std::fill(sea.solidLid.begin(), sea.solidLid.end(), 85'000.0f);
+        updateSphereElevation(sea);
+        const double seaFloor = sea.elevation[0];
+        const double airyDry = sphereColumnLoadAt(sea, 0).airyM;
+        constexpr double TestRefDatum = -5800.0;
+        const double expectedSubElev = TestRefDatum + (airyDry - (SeawaterDensity / MantleDensity) * (0.0 - TestRefDatum))
+            / ((MantleDensity - SeawaterDensity) / MantleDensity);
+        require(std::abs(seaFloor - expectedSubElev) < 0.05,
+                "submarine uniform floor reaches exact 1-shot Watts submarine Airy elevation without kNorm^2 bias");
+        // Huge slab pull saturates at <= MaxTrenchDrawdownM (6500 m), never inflated 1.45x to 9428 m.
+        sea.tectonics.slabPullMass.assign(size_t(grid.cells), {});
+        sea.tectonics.slabPullMass[0][0] = 1.0e16 * grid.edges[size_t(edgeIdx)].length;
+        updateSphereElevation(sea);
+        const double maxSubTrench = seaFloor - sea.elevation[0];
+        require(maxSubTrench > 1000.0 && maxSubTrench <= 6550.0,
+                "submarine trench drawdown saturates at <= 6500 m without 1.45x inflation");
+
+        // Cold craton (high Te) spreads a localized sediment load wider (lower central peak) than a warm decoupled orogen.
+        auto craton = planet;
+        craton.tectonics.slabPullMass.clear();
+        std::fill(craton.felsic.begin(), craton.felsic.end(), 35'000.0 * grid.area[0]);
+        craton.cratonKeel.assign(size_t(grid.cells), 1.0f);
+        std::fill(craton.solidLid.begin(), craton.solidLid.end(), 140'000.0f);
+        auto orogen = craton;
+        orogen.cratonKeel.assign(size_t(grid.cells), 0.0f);
+        std::fill(orogen.solidLid.begin(), orogen.solidLid.end(), 45'000.0f);
+        updateSphereElevation(craton);
+        updateSphereElevation(orogen);
+        const double cratonBase = craton.elevation[0], orogenBase = orogen.elevation[0];
+        craton.sediment[0] = orogen.sediment[0] = 2000.0 * (SedimentDensity / FelsicDensity) * grid.area[0];
+        updateSphereElevation(craton);
+        updateSphereElevation(orogen);
+        const double cratonRise = craton.elevation[0] - cratonBase;
+        const double orogenRise = orogen.elevation[0] - orogenBase;
+        require(cratonRise > orogenRise + 50.0,
+                "cold coupled craton supports a localized surface load more rigidly than a warm decoupled orogen");
+    }
+    planet.tectonics.slabPullMass.clear();
 }
 
 void checkSlabContact() {

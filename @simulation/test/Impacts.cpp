@@ -1,9 +1,12 @@
-// Impact scaling, material transfer and live-effects checks share controlled strikes (446 lines).
+// Impact scaling, material transfer and live-effects checks share controlled strikes (549 lines).
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
+#include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/Sky.hpp"
@@ -17,6 +20,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <numbers>
+#include <numeric>
 
 using namespace derivean::sim;
 
@@ -128,7 +132,7 @@ void testImpacts() {
     layered.alteredCrust.resize(layered.elevation.size());
     layered.magmaticCrust[0].lava.volume = 0.0;
     layered.sediment[0] = layered.basaltSediment[0] = 0.0;
-    layered.felsic[0] = 4000.0 * area0;
+    layered.felsic[0] = 20'000.0 * area0;
     const double intactBasalt = layered.basalt[0];
     const double felsicCover = layered.felsic[0];
     const float intactAge = layered.crustAge[0];
@@ -436,6 +440,105 @@ void testImpacts() {
     const AirSample dustyS = sampleSpectralAir(dustyAir, sunDir, 0.0);
     require(dustyS.dust > cleanS.dust * 50.0 && dustyS.temperature < cleanS.temperature - 0.15,
             "global impact ejecta dust injection increases atmospheric dust and radiatively cools sunlit air");
+
+    // 9. W4-C3: Neukum-Ivanov Chicxulub rate (~1 per 100 Myr at 2..4.6 Gyr), no 26 km Hadean cap,
+    //    and authoritative melt-sheet + lithospheric damage + ocean vaporization conservation.
+    {
+        const auto catalog = seedPrimordialImpactors(42);
+        int chicxulubLate = 0;
+        int hadeanMid = 0;
+        double maxHadeanDiam = 0.0;
+        for (const auto& b : catalog) {
+            if (b.arrivalYears >= 2.0e9 && b.arrivalYears <= 4.6e9 && b.diameterM >= 10'000.0) ++chicxulubLate;
+            if (b.arrivalYears < 0.7e9) {
+                maxHadeanDiam = std::max(maxHadeanDiam, b.diameterM);
+                if (b.diameterM >= 10'000.0 && b.diameterM <= 22'000.0) ++hadeanMid;
+            }
+        }
+        require(chicxulubLate >= 10 && chicxulubLate <= 55 && hadeanMid > 100 && maxHadeanDiam > 30'000.0,
+                "Neukum-Ivanov Poisson catalog yields ~1 Chicxulub/100 Myr in late Earth and complete 10-22+ km Hadean SFD");
+
+        // Post-Airy giant-basin relief: excavating a 640 km basin into 20 km felsic crust
+        // leaves >1500 m post-Airy depression (not rebounding to ~450 m).
+        SpherePlanet basinTest = evolveSpherePlanet(42, 0.0, 4);
+        basinTest.surfaceKelvin = 288.0;
+        basinTest.state.surfaceThermalResponse = 0.0;
+        basinTest.state.lithosphereM = 50'000.0;
+        std::fill(basinTest.solidLid.begin(), basinTest.solidLid.end(), 50'000.0f);
+        std::fill(basinTest.magmaShare.begin(), basinTest.magmaShare.end(), 0.0f);
+        std::fill(basinTest.mantleTemp.begin(), basinTest.mantleTemp.end(), 0.0f);
+        for (size_t i = 0; i < basinTest.felsic.size(); ++i) basinTest.felsic[i] = 20'000.0 * basinTest.grid->area[i];
+        updateSphereElevation(basinTest);
+        const double elevBefore = basinTest.elevation[0];
+        basinTest.craters = {synthetic};
+        require(applyCratersToPlanet(basinTest), "giant basin excavates onto L4 continental grid");
+        updateSphereElevation(basinTest);
+        require(elevBefore - basinTest.elevation[0] > 1400.0,
+                "giant basin post-Airy depression retains physical multi-km relief");
+
+        // Mach-stem airblast continuity across r1 == rm1 (Collins et al. 2005 Eqs. 55-57).
+        ImpactEvent lowBurst{};
+        lowBurst.id = 0xB1A57001ULL;
+        lowBurst.unitDir = {0.0, 0.0, 1.0};
+        lowBurst.startSeconds = 1000.0;
+        lowBurst.durationSec = 2400.0;
+        lowBurst.tntKilotons = 1000.0; // ktScale = 10
+        lowBurst.airburstAltM = 2000.0; // zb1 = 200 < 550 -> rm1 = 550*200/(1.2*350) = 261.905 -> r_m = 2619 m
+        const double rmMeters = ((550.0 * 200.0) / (1.2 * 350.0)) * 10.0;
+        const double slantL = std::hypot(rmMeters - 5.0, lowBurst.airburstAltM);
+        const double slantR = std::hypot(rmMeters + 5.0, lowBurst.airburstAltM);
+        const double pL = impactEffectAt({lowBurst}, dirAtDist(rmMeters - 5.0), 1000.0 + slantL / 340.0 + 0.4).blastOverpressurePa;
+        const double pR = impactEffectAt({lowBurst}, dirAtDist(rmMeters + 5.0), 1000.0 + slantR / 340.0 + 0.4).blastOverpressurePa;
+        require(pL > 0.0 && pR > 0.0 && std::abs(pL - pR) / std::max(pL, pR) < 0.05,
+                "airburst Mach-stem and regular-reflection overpressure join continuously at rm1");
+
+        // Brown et al. (2002) present-day live bolide cadence (~30/yr, not 306/yr) and Hadean Poisson (>8/window).
+        SpherePlanet liveModern = planet;
+        liveModern.time = 4.6e9;
+        std::vector<uint64_t> modernIds;
+        for (int step = 0; step < 60 * 48; ++step) {
+            for (const auto& ev : activeImpactEvents(liveModern, double(step) * 1800.0))
+                modernIds.push_back(ev.id);
+        }
+        std::sort(modernIds.begin(), modernIds.end());
+        modernIds.erase(std::unique(modernIds.begin(), modernIds.end()), modernIds.end());
+        SpherePlanet liveHadean = planet;
+        liveHadean.time = 0.1e9;
+        std::vector<uint64_t> hadeanIds;
+        for (int step = 0; step < 8; ++step) {
+            for (const auto& ev : activeImpactEvents(liveHadean, double(step) * 1800.0))
+                hadeanIds.push_back(ev.id);
+        }
+        std::sort(hadeanIds.begin(), hadeanIds.end());
+        hadeanIds.erase(std::unique(hadeanIds.begin(), hadeanIds.end()), hadeanIds.end());
+        require(modernIds.size() <= 18 && hadeanIds.size() > 8,
+                "Brown et al. live bolides follow present-day cadence and un-truncated Hadean Poisson rates");
+
+        SpherePlanet coupled = planet;
+        coupled.craters.clear();
+        ImpactCrater giant = synthetic;
+        giant.meltThicknessM = 600.0;
+        giant.energyJoules = 3.0e23; // Chicxulub-class strike
+        coupled.craters.push_back(giant);
+        coupled.marineCellM3.assign(coupled.grid->cells, 500.0 * coupled.grid->area[0]);
+        coupled.surfaceWater = std::accumulate(coupled.marineCellM3.begin(), coupled.marineCellM3.end(), 0.0);
+        coupled.ledger.waterInventory = coupled.surfaceWater + coupled.ledger.dissolvedWater +
+            coupled.ledger.trappedWater + coupled.ledger.boundWater + coupled.ledger.magmaticWater +
+            coupled.ledger.slabWater + coupled.ledger.escapedWater;
+        const double waterBefore = coupled.surfaceWater;
+        require(applyCratersToPlanet(coupled) &&
+                    coupled.magmaticCrust[0].lava.volume + coupled.magmaticCrust[0].felsic.volume > 0.0 &&
+                    coupled.tectonics.damage[0] >= 0.5f &&
+                    coupled.surfaceWater < waterBefore &&
+                    budgetError(coupled) < 1e-12 && waterBudgetError(coupled) < 1e-12,
+                "major impact emplaces conserved melt sheet, damages lithosphere, and vaporizes ocean water");
+        // Verify melt sheet enthalpy encodes molten solidus+superheat (>1200 K above surface, not 200 K).
+        const auto& mc0 = coupled.magmaticCrust[0];
+        if (mc0.lava.volume > 0.0) {
+            const double jPerKg = mc0.lava.enthalpy / (mc0.lava.volume * 2950.0);
+            require(jPerKg > 1.2e6, "impact basalt melt sheet carries surface-referenced solidus+superheat enthalpy");
+        }
+    }
 
     std::cout << "PASS [Impacts] chelyabinsk=" << chelyabinsk.airburstAltM * 0.001
               << "km barringerD=" << barringer.finalDiameterM

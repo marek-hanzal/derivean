@@ -120,5 +120,25 @@ void testSphereCoast() {
         const double c4 = 5000.0 * grid.area[windward] - fourShort.basalt[windward];
         expect(c1 > 0.0 && std::abs(c4 - c1) / c1 < 0.02,
                "subdividing coastal erosion into four substeps matches a single step without platform-reset bias");
+        expect(close(oneShort.ledger.eroded, sum(oneShort.basaltSediment)),
+               "coastal ledger.eroded records actual cut rock volume");
+    }
+
+    // W4-C2: Leeward coast facing an open multi-cell ocean still erodes soft cover via ocean swell.
+    {
+        auto wide = original;
+        for (int i = 0; i < grid.cells; ++i) {
+            if (grid.centre[i].x > 0.7 && i != leeward) {
+                wide.oceanWet[i] = 1;
+                wide.elevation[i] = -2000.0f;
+            }
+        }
+        wide.oceanWet[leeward] = 0;
+        wide.elevation[leeward] = 50.0f;
+        wide.sediment[leeward] = 20.0 * grid.area[leeward];
+        const double before = wide.sediment[leeward];
+        erodeSphereCoasts(wide, 1.0e6);
+        expect(wide.sediment[leeward] < before,
+               "leeward coast facing a wide open ocean erodes loose cover via distant storm swell");
     }
 }

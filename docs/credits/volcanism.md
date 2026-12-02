@@ -86,7 +86,7 @@ Mastin, L. G., Van Eaton, A. R. (2020). Comparing simulations of umbrella-cloud 
 
 - **Model:** magma specific heat 1000 J/(kg K), andesitic source temperature 1173 K and vent velocity 200 m/s from Mastin's range. Neutral buoyancy below the top, radial growth proportional to $t^{2/3}$, entrained volume flux from eruption rate and weaker umbrellas in stronger wind from Mastin and Van Eaton's equations 1–2.
 - **Used in:** `@simulation/src/sphere/fn/VolcanicSource.cpp`, `@simulation/src/sphere/fn/VolcanicOptics.cpp`.
-- **Approximations:** fixed stratification (0.020/s), simplified ash retention by grain class and ambient wind, resolved transport after the head's residence time, and short fading stem after cutoff. The model estimates local heating and steam from a Gaussian entrainment envelope with fixed source heat and vapour shares.
+- **Approximations:** Brunt–Väisälä stratification $N$ is sampled locally from `SpectralAir` across the neutral buoyancy layer, and local air density $\rho(P, T)$ and saturation specific humidity $q_{\text{sat}}(T, P)$ (IAPWS above $273.16\text{ K}$, Murphy & Koop 2005 ice sublimation below $273.16\text{ K}$) drive Gaussian plume thermal and vapour entrainment from explosive tephra flux.
 
 ### Schwaiger, Denlinger and Mastin 2012 and Van Eaton et al. 2015: ash transport and fallout
 Schwaiger, H. F., Denlinger, R. P., Mastin, L. G. (2012). Ash3d: A finite-volume, conservative numerical model for ash transport and tephra deposition. *Journal of Geophysical Research: Solid Earth* 117, B04204. doi:10.1029/2011JB008968
@@ -191,3 +191,10 @@ White, S. M., Crisp, J. A., Spera, F. J. (2006). Long-term volumetric eruption r
 Robinson, J. E., Eakins, B. W. (2006). Calculated volumes of individual shield volcanoes at the young end of the Hawaiian Ridge. *Journal of Volcanology and Geothermal Research* 151(1–3), 309–317. doi:10.1016/j.jvolgeores.2005.07.033
 - **Reference data:** Hawaii's supply, 0.095 km³/yr over 6 Myr (0.21 now).
 - **Used in:** `docs/handoff/volcanic.md:25` (comparison only).
+
+### Wallace 2005; Murphy and Koop 2005: magmatic water and stratospheric saturation
+Wallace, P. J. (2005). Volatiles in subduction zone magmas: concentrations and fluxes based on melt inclusion and volcanic gas data. *Journal of Volcanology and Geothermal Research* 140(1–3), 217–240. [doi:10.1016/j.jvolgeores.2004.07.023](https://doi.org/10.1016/j.jvolgeores.2004.07.023)
+
+Murphy, D. M., Koop, T. (2005). Review of the vapour pressures of ice and supercooled water for atmospheric applications. *Quarterly Journal of the Royal Meteorological Society* 131(608), 1539–1565. [doi:10.1256/qj.04.94](https://doi.org/10.1256/qj.04.94)
+- **Model:** explosive magmatic vapour mass flux (`~4 wt%` H₂O for silicic arc magmas vs `~0.7 wt%` for basaltic eruptions) scaled from the explosive tephra mass eruption rate, and Eq. 7 ice sublimation vapour pressure below `273.16 K` for high-altitude plume humidity.
+- **Used in:** `@simulation/src/sphere/fn/VolcanicSource.cpp` (`release`, `volcanicEffectsAt`).

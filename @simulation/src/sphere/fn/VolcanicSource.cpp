@@ -3,9 +3,12 @@
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "hydrology/constant/Water.hpp"
+#include "planet/constant/Scale.hpp"
 #include "sphere/constant/VolcanicAsh.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
+#include "sphere/fn/WaterPhase.hpp"
 #include "volcanic/constant/Rheology.hpp"
 
 #include <algorithm>
@@ -18,7 +21,6 @@ namespace {
 constexpr double DenseRockKgM3 = 2600.0;
 constexpr double HeatCapacityRock = 1000.0; // J kg⁻¹ K⁻¹ (Mastin 2014)
 constexpr double AirHeatCapacity = 1005.0;
-constexpr double AirDensity = 1.225;
 constexpr double SourceVelocity = 200.0; // m/s, mid-range of Mastin's 2014 Plumeria test sources
 constexpr double MixtureDensity = 12.0;  // kg/m³, gameplay closure for unresolved vent cross-section
 constexpr double Overpressure = 5e6;      // Pa, as in volcanic/fn/Chamber.cpp (Huppert and Woods 2002)
@@ -65,8 +67,12 @@ GeoEvent release(const GeoSite& site, double volume, double duration, double sta
         + 0.5 * event.eruptionRateKgS * event.openingDurationSec * SourceVelocity * SourceVelocity;
     const double ashFraction = 1.0 - style.lava - style.cone - (1.0 - CurrentLoft) * style.flows;
     event.ashRateKgS = site.submarine ? 0.0 : denseRate * ashFraction;
-    event.heatWatts = site.submarine ? 0.0 : denseRate * HeatCapacityRock * (event.ventTemperatureK - 288.0) * 0.15;
-    event.vapourKgS = site.submarine ? 0.0 : denseRate * (site.silicic ? 0.04 : 0.007);
+    // Explosive plume thermal flux and magmatic vapour come from the explosive tephra
+    // mass eruption rate (Mastin 2014; Wallace 2005), not total effusive + explosive flux.
+    event.heatWatts = site.submarine ? 0.0
+        : event.eruptionRateKgS * HeatCapacityRock * std::max(0.0, event.ventTemperatureK - 288.0);
+    event.vapourKgS = site.submarine ? 0.0
+        : event.eruptionRateKgS * (site.silicic ? 0.04 : 0.007);
     event.submarine = site.submarine;
     event.cell = site.cell;
     event.silicic = site.silicic;
@@ -153,9 +159,20 @@ PlinianColumn volcanicPlumeAt(const SpectralAir& air, const GeoEvent& eruption, 
     const double drift = 0.55 * std::min(feedAge, riseTime) + after;
     column.umbrellaCentre = normalized(eruption.unitDir + column.wind * (drift / PlanetRadius));
 
-    // Mastin and Van Eaton (2020), Equations 1–2. The near field only retains newly scattered ash;
-    // older material becomes part of the transported puffs. Smaller plumes bend in strong winds.
-    constexpr double stability = 0.020;
+    // Mastin and Van Eaton (2020), Equations 1–2. Sample actual Brunt-Vaisala stability N
+    // from SpectralAir across the neutral buoyancy layer rather than hardcoding 0.020 s^-1.
+    double stability = 0.014;
+    if (air.basis.nLat > 0) {
+        constexpr double dz = 2000.0;
+        const double zLow = std::max(air.volcanic.datumM, windHeight - dz);
+        const double zHigh = std::max(zLow + 200.0, windHeight + dz);
+        const auto low = sampleAmbientSpectralAir(air, eruption.unitDir, zLow - air.volcanic.datumM);
+        const auto high = sampleAmbientSpectralAir(air, eruption.unitDir, zHigh - air.volcanic.datumM);
+        const double tMid = std::max(150.0, 0.5 * (low.temperature + high.temperature));
+        const double dTdz = (high.temperature - low.temperature) / (zHigh - zLow);
+        const double nSq = (Gravity / tMid) * (dTdz + Gravity / AirHeatCapacity);
+        stability = std::clamp(std::sqrt(std::max(1.0e-5, nSq)), 0.006, 0.030);
+    }
     const double shape = 0.2 - 0.10 * std::abs(eruption.unitDir.z);
     const double mer = eruption.eruptionRateKgS;
     const double volumeFlux = 570.0 * std::sqrt(0.1) * exact::pow(mer, 0.75) / exact::pow(stability, 1.25);
@@ -205,11 +222,22 @@ VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const GeoEvent& erupti
     const Vec3 offset = chord - ambient.wind * (height / 48.0);
     const double mixingArea = 2.0 * std::numbers::pi * sigma * sigma;
     const double envelope = exact::exp(-0.5 * dot(offset, offset) / (sigma * sigma));
-    const double airflow = AirDensity * mixingArea * (std::max(2.0, length(ambient.wind)) + 8.0);
+    // Sample actual ambient air density rho = P / (R_d T) and saturation specific humidity
+    // q_sat(T, P) using Murphy & Koop (2005) Eq. 7 ice sublimation below 273.16 K and IAPWS
+    // above 273.16 K so stratospheric plumes never suffer sea-level or triple-point q_sat bias.
+    constexpr double DryAirGasConstant = 287.058;
+    const double ambT = std::max(120.0, ambient.temperature);
+    const double ambP = ambient.pressure > 1.0 ? ambient.pressure : 101325.0;
+    const double rhoAir = std::clamp(ambP / (DryAirGasConstant * ambT), 1.0e-3, 100.0);
+    const double airflow = rhoAir * mixingArea * (std::max(2.0, length(ambient.wind)) + 8.0);
     const double thermal = eruption.heatWatts / (airflow * AirHeatCapacity);
-    const double humidity = (eruption.vapourKgS / airflow) / 0.018;
-    const double condense = std::clamp((273.15 - ambient.temperature) / 25.0, 0.0, 1.0) * std::clamp(humidity * 4.0, 0.0, 1.0);
-    return {std::clamp(eruption.ventTemperatureK - ambient.temperature, 0.0, thermal) * envelope,
+    const double eSat = ambT < 273.16
+        ? exact::exp(9.550426 - 5723.265 / ambT + 3.53068 * exact::log(ambT) - 0.00728332 * ambT)
+        : waterPhaseAt(ambT, 1.0e8).vaporPa;
+    const double qSat = std::max(1.0e-7, 0.622 * eSat / std::max(100.0, ambP - 0.378 * eSat));
+    const double humidity = std::clamp((eruption.vapourKgS / airflow) / qSat, 0.0, 4.0);
+    const double condense = std::clamp((273.15 - ambT) / 25.0, 0.0, 1.0) * std::clamp(humidity * 4.0, 0.0, 1.0);
+    return {std::clamp(thermal, 0.0, std::max(0.0, eruption.ventTemperatureK - ambT)) * envelope,
             humidity * envelope, condense * envelope};
 }
 

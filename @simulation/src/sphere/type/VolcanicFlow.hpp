@@ -22,7 +22,7 @@ enum class VolcanicFlowKind : uint8_t { Lava, Pyroclastic };
 struct VolcanicDepositSample {
     double lavaM{}, pyroclastM{};
     double alterationDepthM{};  // filled for the original material by sampleSphereTerrain
-    double contactSeconds{}, contactTemperatureK{}, contactBaseM{};
+    double contactSeconds{}, contactTemperatureK{}, contactBaseM{}, ambientKelvin{288.0};
     double iceMeltM{};
     Material surfaceMaterial{Material::Air};
     Material lavaMaterial{Material::Air};
@@ -31,10 +31,12 @@ struct VolcanicDepositSample {
 };
 
 struct VolcanicDepositCell {
-    float lavaM{}, pyroclastM{}, contactSeconds{}, peakContactK{}, contactBaseM{};
+    float lavaM{}, pyroclastM{}, contactSeconds{}, heatingSeconds{}, peakContactK{}, contactBaseM{};
+    float ambientKelvin{288.0f};
     Material surfaceMaterial{Material::Air};
     Material lavaMaterial{Material::Air};
     Material pyroclastMaterial{Material::Air};
+    Material substrateMaterial{Material::Soil};
     float lavaSilicaMassFraction{};
     double lastLayerSeconds{};
     float iceMeltM{};
@@ -93,6 +95,7 @@ struct VolcanicFlowWeather {
 struct VolcanicFlowGround {
     double altitudeM{}, waterM{-1e5};
     double groundTemperatureK{288.0}, iceM{};
+    Material substrate{Material::Soil};
 };
 
 struct VolcanicFlowRegion {

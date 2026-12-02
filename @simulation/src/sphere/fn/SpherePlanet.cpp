@@ -1,4 +1,4 @@
-// Planet construction and geological clock (430 lines). Startup and live
+// Planet construction and geological clock (432 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -188,6 +188,8 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             }
             if (planet.surfaceWater != beforeHydration) settleWater(true);
         }
+    } else {
+        std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
     }
     // The first wet endpoint can dissolve CO₂ without past wet weathering.
     {

@@ -26,8 +26,10 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
 
 // Thermal pulse from the hotter body into the original floor. Buried beneath previously laid
 // volcanic products, the original floor is insulated from a later short, thin lava pass.
-void conductVolcanicContact(VolcanicDepositCell& cell, double kelvin, double seconds, double insulationM = 0.0);
-double volcanicContactDepth(Material substrate, double seconds, double interfaceK);
-Material volcanicContactAt(Material substrate, double depth, double seconds, double interfaceK);
+void conductVolcanicContact(VolcanicDepositCell& cell, double kelvin, double seconds,
+                            double insulationM = 0.0, double ambientKelvin = 288.0,
+                            Material substrate = Material::Soil);
+double volcanicContactDepth(Material substrate, double seconds, double interfaceK, double ambientKelvin = 288.0);
+Material volcanicContactAt(Material substrate, double depth, double seconds, double interfaceK, double ambientKelvin = 288.0);
 
 } // namespace derivean::sim

@@ -1,7 +1,9 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (535 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (668 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 
+#include "astronomy/constant/Sky.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -21,10 +23,31 @@
 namespace derivean::sim {
 namespace {
 
+struct Load {
+    double felsic{}, basalt{};
+};
+
 struct RiverNetwork {
     std::vector<int32_t> downstream, order;
     std::vector<double> discharge;
+    std::vector<double> lakeVolumeM3;
 };
+
+struct RiverWorkspace {
+    RiverNetwork flow;
+    std::vector<double> carried, filled, own, evaporation, marineHead;
+    std::vector<std::pair<double, int32_t>> heap;
+    std::vector<uint8_t> visited;
+    std::vector<int32_t> lakeOf, pondOf;
+    std::vector<LakeBasin> lakes;
+    std::vector<Load> load, marineMouthLoad;
+    std::vector<double> marineMouthQ;
+};
+
+RiverWorkspace& riverWorkspace() {
+    static thread_local RiverWorkspace tlsWs;
+    return tlsWs;
+}
 
 void exchangeLakeWater(SpherePlanet& planet, std::span<double> evaporation,
                        std::span<double> riverAllowance, double netToLand) {
@@ -64,14 +87,17 @@ void exchangeLakeWater(SpherePlanet& planet, std::span<double> evaporation,
     marine[last] += remaining;
 }
 
-RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = false,
-                        SphereRiverFunding* riverFunding = nullptr) {
+RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = false,
+                         SphereRiverFunding* riverFunding = nullptr) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    RiverNetwork flow;
+    RiverWorkspace& ws = riverWorkspace();
+    RiverNetwork& flow = ws.flow;
     flow.downstream.assign(n, -1);
-    flow.order.reserve(n);
+    flow.order.clear();
+    if (flow.order.capacity() < n) flow.order.reserve(n);
     flow.discharge.assign(n, 0.0);
+    flow.lakeVolumeM3.assign(n, 0.0);
     if (!settling) {
         planet.riverDischarge.assign(n, 0.0f);
         planet.riverLevel.assign(n, float(DryWaterLevel));
@@ -81,25 +107,32 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
 
     // Committed stocks move over the new bed. A head alone is accepted for
     // older worlds and fixtures with no stored freshwater field.
-    std::vector<double> carried = planet.freshwaterCellM3;
-    if (carried.empty()) {
+    auto& carried = ws.carried;
+    if (!planet.freshwaterCellM3.empty()) {
+        carried.assign(planet.freshwaterCellM3.begin(), planet.freshwaterCellM3.end());
+    } else {
         carried.resize(n);
         for (size_t i = 0; i < n; ++i)
             carried[i] = std::max(0.0, planet.freshwaterLevel[i] - planet.elevation[i]) * grid.area[i];
     }
     const double priorFresh = std::accumulate(carried.begin(), carried.end(), 0.0);
     using Entry = std::pair<double, int32_t>;
-    std::vector<Entry> heap;
-    heap.reserve(n / 2);
+    auto& heap = ws.heap;
+    heap.clear();
+    if (heap.capacity() < n / 2) heap.reserve(n / 2);
     const auto heapGreater = [](const Entry& a, const Entry& b) { return a > b; };
-    std::vector<uint8_t> visited(n, 0);
-    std::vector<double> filled(n, DryWaterLevel);
-    std::vector<double> own(n);
+    auto& visited = ws.visited;
+    auto& filled = ws.filled;
+    auto& own = ws.own;
+    visited.assign(n, 0);
+    filled.assign(n, DryWaterLevel);
+    own.assign(n, 0.0);
     const auto temperatureAt = [&](size_t cell) {
         return planet.temperature.empty() ? 288.15f : planet.temperature[cell];
     };
     const bool hasMarineStock = !planet.marineCellM3.empty();
-    std::vector<double> evaporation(hasMarineStock && dtYears > 0.0 ? n : 0);
+    auto& evaporation = ws.evaporation;
+    evaporation.assign(hasMarineStock && dtYears > 0.0 ? n : 0, 0.0);
     const double fundingYears = dtYears > 0.0 ? dtYears : 1.0;
     if (riverFunding) riverFunding->marineAllowanceM3.assign(hasMarineStock ? n : 0, 0.0);
     double marineEvaporation = 0.0;
@@ -107,7 +140,8 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
     double fundingExposedEvap = 0.0;
     bool exposedFreshwater = false;
     bool hasAnyMarine = false;
-    std::vector<double> marineHead(n, DryWaterLevel);
+    auto& marineHead = ws.marineHead;
+    marineHead.assign(n, DryWaterLevel);
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
         const double head = marineLevelAt(planet, i);
@@ -215,8 +249,10 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
         }
     }
 
-    std::vector<int32_t> lakeOf(n, -1);
-    std::vector<LakeBasin> lakes;
+    auto& lakeOf = ws.lakeOf;
+    auto& lakes = ws.lakes;
+    lakeOf.assign(n, -1);
+    lakes.clear();
     const auto hasStorage = [&](int32_t cell) {
         return (flow.downstream[cell] >= 0 || cell == dryOutlet) && filled[cell] > planet.elevation[cell];
     };
@@ -239,8 +275,9 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
         }
     }
 
-    flow.discharge = own;
-    std::vector<int32_t> pondOf(n, -1);
+    flow.discharge.assign(own.begin(), own.end());
+    auto& pondOf = ws.pondOf;
+    pondOf.assign(n, -1);
     const LakeWater lakeWater{rainRunoff, flow.discharge, carried, lakeOf, pondOf};
     double toMarine = 0.0;
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
@@ -260,6 +297,12 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
                 continue;
             }
             const auto release = advanceSphereLake(planet, lake, lakeWater, dtYears, marineTransferM3, settling);
+            double basinVol = 0.0;
+            for (int32_t member : lake.floor) {
+                const size_t mi = size_t(member);
+                basinVol += std::max(0.0, planet.freshwaterLevel[mi] - double(planet.elevation[mi])) * grid.area[mi];
+            }
+            flow.lakeVolumeM3[size_t(cell)] = basinVol;
             // Only this outlet carries the solved outer-basin overflow. Loads
             // intercepted on other floors stay there at this resolution.
             water = release.overflow;
@@ -272,10 +315,18 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
             planet.marineCellM3[cell] += stock;
             toMarine += stock;
         }
-        // Channel depth is a gameplay-scale rating curve. Standing water has its own level.
+        // Channel depth follows Leopold & Maddock (1953) hydraulic width W_c = 4 sqrt(Q_s)
+        // and Manning's equation h = (n Q_s / (W_c sqrt(S)))^(3/5) (credits/landscape.md).
         if (!settling && below >= 0 && lakeIndex < 0 && water > 5e9) {
-            const double stage = std::clamp(0.4 + 1.8 * exact::pow(water / 1e11, 0.35), 0.4, 8.0);
-            planet.riverLevel[cell] = float(planet.elevation[cell] + stage);
+            const auto& nbrs = grid.neighbors[size_t(cell)];
+            const size_t side = size_t(std::find(nbrs.begin(), nbrs.end(), below) - nbrs.begin());
+            const double reach = grid.edges[size_t(grid.cellEdges[size_t(cell)][side])].distance;
+            const double slope = std::max(1.0e-5,
+                (double(planet.elevation[size_t(cell)]) - double(planet.elevation[size_t(below)])) / std::max(reach, 1.0));
+            const double qS = water / JulianYear;
+            const double widthM = std::max(1.0, 4.0 * std::sqrt(qS));
+            const double stage = std::clamp(exact::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6), 0.3, 18.0);
+            planet.riverLevel[size_t(cell)] = float(planet.elevation[size_t(cell)] + stage);
         }
     }
     if (storing) {
@@ -298,18 +349,28 @@ RiverNetwork routeWater(SpherePlanet& planet, double dtYears, bool settling = fa
     return flow;
 }
 
-struct Load {
-    double felsic{}, basalt{};
-};
-
 constexpr double ReferenceDischarge = 1.0e11; // m³/yr
-constexpr double ReferenceReach = 110000.0;   // m, effective L6 reach length and width
+// Leopold & Maddock (1953) hydraulic channel width W_c = 4 * sqrt(Q_s) (m).
+// Keeps unit discharge q_ch = Q / W_c and channel bed area W_c * reach strictly
+// mesh-independent across L4/L5/L6/L7 (credits/landscape.md).
+double riverChannelWidthM(double dischargeM3Yr, double maxWidthM) {
+    if (!(dischargeM3Yr > 0.0)) return 0.0;
+    const double width = 4.0 * std::sqrt(dischargeM3Yr / JulianYear);
+    return maxWidthM > 0.0 ? std::min(width, maxWidthM) : width;
+}
+
+// Reference channel unit discharge Q_ref / W_c(Q_ref) at 1e11 m³/yr (≈ 3169 m³/s, W_c ≈ 225.2 m).
+constexpr double ReferenceChannelUnitQ = 4.4408e8; // m²/yr
+// Effective net in-channel/floodplain settling speed calibrated to ~500 km trunk transport
+// length at Q_ref = 1e11 m³/yr (W_c ≈ 225 m): v_s,ch * W_c * L / Q_ref = 1 at L ≈ 500 km.
+constexpr double ChannelSettlingMPerYear = 890.0;  // m/yr
 // Bedrock stream-power scale calibrated to post-orogenic e-folding ~60-120 Myr
 // (Stock & Montgomery 1999; Baldwin et al. 2003, credits/landscape.md).
 constexpr double ErosionScale = 2800.0;       // m/Myr per unit slope at reference unit discharge
 
 SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, double reach,
-                          double discharge, double dtMyr, SphereRiverExchange* exchange) {
+                          double discharge, double incomingDepositDepthM, double dtMyr,
+                          SphereRiverExchange* exchange) {
     const double area = planet.grid->area[cell];
     const double cover = sedimentVolume(planet, cell);
     const double coverSolid = planet.sediment[cell] + planet.basaltSediment[cell];
@@ -319,23 +380,46 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
                        : basement == Basement::Orogen ? 0.90
                        : basement == Basement::Arc ? 1.04
                        : 1.0;
-    // SPACE (Shobe et al. 2017, Eqs. 7–8): cover shelters rock and supplies
-    // entrainable solids. Convert solid sediment removal to geometric bed lowering.
-    const double exposure = exact::exp(-cover / (area * FluvialCoverShieldingM));
+    // SPACE (Shobe et al. 2017, Eqs. 7–8): existing plus in-step deposited alluvial cover
+    // shelters bedrock and supplies entrainable solids. Both terms are mesh-independent depths.
+    const double effectiveCoverM = cover / area + 0.5 * std::max(0.0, incomingDepositDepthM);
+    const double exposure = exact::exp(-effectiveCoverM / FluvialCoverShieldingM);
     const double rockWeight = rockK * exposure;
     const double coverWeight = 1.22 * (1.0 - exposure) * coverExpansion;
     const double weight = rockWeight + coverWeight;
-    // The unresolved fluvial bed occupies the effective L6 footprint. Freeze
-    // the receiver grade and these coefficients over this geological interval.
-    const double unitDischarge = discharge * reach / area;
-    const double power = ErosionScale * exact::pow(unitDischarge / (ReferenceDischarge / ReferenceReach), 0.45);
-    const double removed = area * drop * -exact::expm1(-weight * power * dtMyr / reach);
+    // Mesh-independent hydraulic unit discharge q_ch = Q / W_c(Q) with Whipple & Tucker (1999)
+    // stream-power exponent 0.90 on q_ch (equivalent to Q^0.45 * S, concavity theta = 0.45).
+    const double widthM = riverChannelWidthM(discharge, area / std::max(reach, 1.0));
+    const double unitDischarge = widthM > 0.0 ? discharge / widthM : 0.0;
+    const double power = unitDischarge > 0.0
+        ? ErosionScale * exact::pow(unitDischarge / ReferenceChannelUnitQ, 0.90) : 0.0;
+    const double removed = area * drop * -exact::expm1(-weight * power * dtMyr / std::max(reach, 1.0));
     const auto stocks = [&] {
-        return std::array{planet.felsic[cell], planet.basalt[cell], planet.sediment[cell], planet.basaltSediment[cell]};
+        const double res = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cell].residue;
+        return std::array{planet.felsic[cell], planet.basalt[cell] + res,
+                          planet.sediment[cell], planet.basaltSediment[cell]};
     };
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
-    const auto coverCut = cutSphereCover(planet, cell, removed * (coverWeight / weight));
-    const auto rockCut = cutSphereBedrock(planet, cell, removed * (rockWeight / weight));
+    const double coverRequest = weight > 0.0 ? removed * (coverWeight / weight) : 0.0;
+    const double rockRequest = weight > 0.0 ? removed * (rockWeight / weight) : 0.0;
+    const auto coverCut = cutSphereCover(planet, cell, coverRequest);
+    auto rockCut = cutSphereBedrock(planet, cell, rockRequest);
+    // If thin alluvial cover strips mid-step, reallocate only the newly gained bedrock
+    // exposure over the remaining step fraction (never double-counting rockCut).
+    if (cover > 0.0 && coverRequest > coverCut.volume && coverCut.volume >= 0.999999 * cover) {
+        const double remFrac = std::clamp((coverRequest - coverCut.volume) / coverRequest, 0.0, 1.0);
+        const double remDrop = std::max(0.0, drop - (coverCut.volume + rockCut.volume) / area);
+        const double postExposure = exact::exp(-0.5 * std::max(0.0, incomingDepositDepthM) / FluvialCoverShieldingM);
+        const double gainedExposure = std::max(0.0, postExposure - exposure);
+        const double extraWanted = area * remDrop * -exact::expm1(-rockK * gainedExposure * power * (remFrac * dtMyr) / std::max(reach, 1.0));
+        if (extraWanted > 0.0) {
+            const auto extraCut = cutSphereBedrock(planet, cell, extraWanted);
+            rockCut.felsic += extraCut.felsic;
+            rockCut.basalt += extraCut.basalt;
+            rockCut.water += extraCut.water;
+            rockCut.volume += extraCut.volume;
+        }
+    }
     if (exchange) {
         const auto after = stocks();
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
@@ -358,11 +442,15 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     const size_t n = size_t(grid.cells);
     if (dtYears > 0.0 && !exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("river exchanges must have one entry per cell");
-    const RiverNetwork flow = routeWater(planet, dtYears, false, riverFunding);
+    const RiverNetwork& flow = routeWater(planet, dtYears, false, riverFunding);
     if (dtYears <= 0.0 || flow.order.empty()) return;
-    std::vector<Load> load(n);
-    std::vector<double> marineMouthQ(n, 0.0);
-    std::vector<Load> marineMouthLoad(n);
+    RiverWorkspace& ws = riverWorkspace();
+    auto& load = ws.load;
+    auto& marineMouthQ = ws.marineMouthQ;
+    auto& marineMouthLoad = ws.marineMouthLoad;
+    load.assign(n, Load{});
+    marineMouthQ.assign(n, 0.0);
+    marineMouthLoad.assign(n, Load{});
     if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
     const double dtMyr = dtYears / Myr;
     double releasedWater = 0.0;
@@ -375,22 +463,50 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         Load outgoing;
         if (below >= 0 && flow.discharge[i] > 0.0) {
             const size_t j = size_t(below);
+            const auto& neighbors = grid.neighbors[i];
+            const size_t side = size_t(std::find(neighbors.begin(), neighbors.end(), below) - neighbors.begin());
+            const double reach = grid.edges[grid.cellEdges[i][side]].distance;
+            const bool isLake = planet.freshwaterLevel[i] > planet.elevation[i];
             const bool submerged = std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > planet.elevation[i];
             const double base = std::max({double(planet.elevation[j]), planet.freshwaterLevel[j], marineLevelAt(planet, j)});
             const double drop = submerged ? 0.0 : std::max(0.0, double(planet.elevation[i]) - base);
+            const double widthM = riverChannelWidthM(flow.discharge[i], grid.area[i] / std::max(reach, 1.0));
+            const double slope = drop / std::max(reach, 1.0);
+            // Smooth slope-dependent settling capacity across steep mountain gorges (>4e-3)
+            // down to gentle lowland floodplains (1e-4 .. 1e-3).
+            const double slopeFactor = std::clamp(0.001 / std::max(slope, 1.0e-4), 0.25, 4.0);
+            const double effArea = widthM * std::max(reach, 1.0) * (ChannelSettlingMPerYear / FluvialSettlingMPerYear) * slopeFactor;
+            const auto passage = sphereSedimentPassage(flow.discharge[i], effArea);
             if (drop > 0.0) {
-                const auto& neighbors = grid.neighbors[i];
-                const size_t side = size_t(std::find(neighbors.begin(), neighbors.end(), below) - neighbors.begin());
-                const double reach = grid.edges[grid.cellEdges[i][side]].distance;
-                entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], dtMyr, transfers);
+                // Normalize in-step deposited alluvial cover over the active alluvial valley belt
+                // (40 * W_c * reach, capped at cell area) so 2D catchments stay mesh-independent
+                // across L5/L6/L7 (both (1 - passage.incoming) and beltArea scale linearly with reach).
+                const double incomingVol = sedimentVolume(incoming.felsic, incoming.basalt);
+                const double valleyWidthM = std::clamp(40.0 * widthM, 500.0, 40'000.0);
+                const double beltArea = std::max(1.0, std::min(grid.area[i], valleyWidthM * std::max(reach, 1.0)));
+                const double incomingDepositM = (1.0 - passage.incoming) * incomingVol / beltArea;
+                entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], incomingDepositM, dtMyr, transfers);
                 releasedWater += entrained.water;
                 placeSphereSurfaceWater(planet, i, entrained.water);
                 planet.ledger.eroded += entrained.volume;
             }
 
-            const auto passage = sphereSedimentPassage(flow.discharge[i], grid.area[i]);
-            outgoing.felsic = passage.incoming * incoming.felsic + passage.local * entrained.felsic;
-            outgoing.basalt = passage.incoming * incoming.basalt + passage.local * entrained.basalt;
+            if (isLake) {
+                // Brune (1953) reservoir/lake trap efficiency E = tau / (tau + 0.012 yr) using
+                // total lake basin volume: lakes trap >98% of incoming sediment as deltas/beds.
+                const double lakeVol = flow.lakeVolumeM3[i] > 0.0
+                    ? flow.lakeVolumeM3[i]
+                    : std::max(0.0, planet.freshwaterLevel[i] - double(planet.elevation[i])) * grid.area[i];
+                const double tauYr = lakeVol / flow.discharge[i];
+                const double passFrac = 0.012 / (tauYr + 0.012);
+                outgoing.felsic = passFrac * incoming.felsic;
+                outgoing.basalt = passFrac * incoming.basalt;
+            } else {
+                // Mesh-independent hydraulic channel passage: bed area W_c(Q) * reach scales
+                // linearly with river length so settling e-folding length is invariant across L4-L7.
+                outgoing.felsic = passage.incoming * incoming.felsic + passage.local * entrained.felsic;
+                outgoing.basalt = passage.incoming * incoming.basalt + passage.local * entrained.basalt;
+            }
             if (!submerged && marineLevelAt(planet, j) > planet.elevation[j] && (outgoing.felsic + outgoing.basalt) > 0.0) {
                 marineMouthQ[j] += flow.discharge[i];
                 marineMouthLoad[j].felsic += outgoing.felsic;
@@ -415,11 +531,12 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     // River-fed hyperpycnal turbidity currents plunge and incise submarine canyons
     // only when flood-peak suspended sediment concentration (~35-42 kg/m^3 critical
     // concentration at modern salinity) overcomes the freshwater-to-seawater density
-    // deficit (~26-27 kg/m^3; Mulder & Syvitski 1995; Mulder et al. 2003; Harris &
-    // Whiteway 2011, credits/coasts.md). Hypopycnal plumes settle passively at the mouth.
-    constexpr double FreshWaterDensity = 1000.0;
+    // deficit (~26-27 kg/m^3; Mulder & Syvitski 1995; Mulder et al. 2003; Parker et al.
+    // 1986; Harris & Whiteway 2011, credits/coasts.md). Hypopycnal plumes settle passively.
     constexpr double FloodPeakConcentrationFactor = 10.0; // Mulder & Syvitski (1995) flood/mean ratio
-    constexpr double ReferenceExcessDensityKgM3 = 40.0;
+    constexpr double BottomDragCoeff = 0.004;             // Parker et al. (1986) C_D
+    constexpr double MaxTurbidityRunoutM = 1'500'000.0;   // 1500 km submarine fan runout (Pirmez & Imran 2003)
+    constexpr double BedrockTurbidityFactor = 0.05;       // Hard rock erodes ~20x slower than loose marine mud
     const double seawaterDeficitKgM3 = std::max(1.0, 0.76 * std::max(0.0, planet.salinity));
     for (size_t mouth = 0; mouth < n; ++mouth) {
         Load carried = marineMouthLoad[mouth];
@@ -429,7 +546,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         const double sedDensity = sedMassKg / carriedVol;
         const double concKgM3 = (dtYears > 0.0 && marineMouthQ[mouth] > 0.0)
             ? FloodPeakConcentrationFactor * (sedMassKg / dtYears) / marineMouthQ[mouth] : 0.0;
-        const double excessDensity = concKgM3 * (1.0 - FreshWaterDensity / sedDensity) - seawaterDeficitKgM3;
+        const double excessDensity = concKgM3 * (1.0 - LiquidEquivalentDensity / sedDensity) - seawaterDeficitKgM3;
         if (excessDensity <= 0.0) {
             // Hypopycnal plume: buoyant river water spreads over denser seawater and
             // deposits its sediment load passively at the mouth cell.
@@ -443,15 +560,18 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
             continue;
         }
-        const double hyperScale = std::clamp(excessDensity / ReferenceExcessDensityKgM3, 0.0, 4.0);
-        const double qRatio = std::clamp(marineMouthQ[mouth] / ReferenceDischarge, 0.05, 8.0);
+        const double qS = marineMouthQ[mouth] / JulianYear;
+        const double currentDepthM = std::clamp(5.0 * exact::pow(std::max(qS, 1.0) / 1000.0, 0.30), 5.0, 80.0);
+        const double reducedG = Gravity * (excessDensity / SeawaterDensity);
+        double runoutM = 0.0;
         size_t cur = mouth;
-        for (int hop = 0; hop < 12; ++hop) {
+        for (int guard = 0; guard < 64; ++guard) {
             const double curElev = planet.elevation[cur];
             const double curSea = marineLevelAt(planet, cur);
             int32_t steepest = -1;
             double bestSlope = 0.0;
             double bestDrop = 0.0;
+            double bestReach = 0.0;
             if (curSea > curElev) {
                 const uint8_t deg = grid.degree[cur];
                 for (uint8_t k = 0; k < deg; ++k) {
@@ -464,11 +584,12 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                     if (slope > bestSlope || (slope == bestSlope && (steepest < 0 || nb < steepest))) {
                         bestSlope = slope;
                         bestDrop = drop;
+                        bestReach = reach;
                         steepest = nb;
                     }
                 }
             }
-            if (steepest < 0 || hop == 11) {
+            if (steepest < 0 || runoutM >= MaxTurbidityRunoutM || guard == 63) {
                 const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
                 planet.sediment[cur] = priorF + carried.felsic;
                 planet.basaltSediment[cur] = priorB + carried.basalt;
@@ -479,32 +600,43 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
                 break;
             }
-            // Active turbidity incision on continental slopes (>0.25% macro gradient), scaled
-            // continuously by hyperpycnal excess density so weak plumes never jump to full incision.
-            if (bestSlope > 0.0025 && (planet.magmaShare.empty() || planet.magmaShare[cur] < 0.35f)) {
+            // Parker et al. (1986) equilibrium turbidity current velocity U = sqrt(g' H S / C_D).
+            const double speedMs = std::sqrt(reducedG * currentDepthM * bestSlope / BottomDragCoeff);
+            // Active canyon incision on continental slopes (>0.25% macro gradient), dividing
+            // by bestReach so incision depth (m/Myr) is mesh-independent across L4-L7, and
+            // distinguishing soft marine mud cover (1.0x) from hard bedrock (0.05x).
+            if (bestSlope > 0.0025 && speedMs > 0.5 && (planet.magmaShare.empty() || planet.magmaShare[cur] < 0.35f)) {
                 const double area = grid.area[cur];
-                const double fluxScale = std::sqrt(qRatio) * hyperScale * (bestSlope / 0.015);
-                const double maxCut = 0.14 * area * bestDrop;
-                const double wanted = std::min(maxCut, area * bestDrop * -exact::expm1(-0.08 * fluxScale * dtMyr));
-                if (wanted > 0.0) {
-                    const auto priorStocks = std::array{planet.felsic[cur], planet.basalt[cur],
+                const double stressScale = (speedMs * speedMs) / 4.0; // relative to ~2 m/s canyon current
+                constexpr double TurbidityErosionScale = 4400.0;      // m/Myr per unit slope at reference shear
+                const double wantedMud = area * bestDrop * -exact::expm1(-TurbidityErosionScale * stressScale * dtMyr / std::max(bestReach, 1.0));
+                if (wantedMud > 0.0) {
+                    const double priorRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
+                    const auto priorStocks = std::array{planet.felsic[cur], planet.basalt[cur] + priorRes,
                                                         planet.sediment[cur], planet.basaltSediment[cur]};
-                    const auto cut = cutSphereSurface(planet, cur, wanted);
+                    const auto coverCut = cutSphereCover(planet, cur, wantedMud);
+                    const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
+                    const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
+                    const double wantedRock = area * remDrop
+                        * -exact::expm1(-BedrockTurbidityFactor * TurbidityErosionScale * stressScale * (remFrac * dtMyr) / std::max(bestReach, 1.0));
+                    const auto rockCut = wantedRock > 0.0 ? cutSphereBedrock(planet, cur, wantedRock) : SurfaceCut{};
                     if (!exchange.empty()) {
-                        const auto afterStocks = std::array{planet.felsic[cur], planet.basalt[cur],
+                        const double afterRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
+                        const auto afterStocks = std::array{planet.felsic[cur], planet.basalt[cur] + afterRes,
                                                             planet.sediment[cur], planet.basaltSediment[cur]};
                         for (size_t part = 0; part < 4; ++part)
                             exchange[cur].removedM3[part] += priorStocks[part] - afterStocks[part];
                     }
-                    carried.felsic += cut.felsic;
-                    carried.basalt += cut.basalt;
-                    releasedWater += cut.water;
-                    placeSphereSurfaceWater(planet, cur, cut.water);
-                    planet.ledger.eroded += cut.volume;
+                    carried.felsic += coverCut.felsic + rockCut.felsic;
+                    carried.basalt += coverCut.basalt + rockCut.basalt;
+                    releasedWater += rockCut.water;
+                    placeSphereSurfaceWater(planet, cur, rockCut.water);
+                    planet.ledger.eroded += coverCut.volume + rockCut.volume;
                 }
             }
-            // Bypass steep canyon walls; progressively settle onto lower-slope turbidite fans.
-            const double settleShare = std::clamp(exact::exp(-bestSlope / 0.004), 0.05, 0.90);
+            // Mesh-independent continuous distance-based settling onto turbidite fans.
+            const double settleLengthM = std::clamp(180'000.0 * (speedMs / 1.5) * (speedMs / 1.5), 40'000.0, 2'000'000.0);
+            const double settleShare = -exact::expm1(-std::max(bestReach, 1.0) / settleLengthM);
             const double depF = carried.felsic * settleShare;
             const double depB = carried.basalt * settleShare;
             carried.felsic -= depF;
@@ -517,6 +649,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
             }
             planet.ledger.deposited += sedimentVolume(depF, depB);
+            runoutM += bestReach;
             cur = size_t(steepest);
         }
     }

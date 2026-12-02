@@ -65,25 +65,42 @@ VolcanicDepositCell& editVolcanicDepositCell(VolcanicDepositRegion& region, uint
     return page->cells[index];
 }
 
-void conductVolcanicContact(VolcanicDepositCell& cell, double kelvin, double seconds, double insulation) {
-    // Tsang et al. (2019), credits/volcanism.md: the floor heats like a diffusive half-space.
-    // Equal-temperature contact time is weighted by excess temperature at the interface;
-    // older deposited material between the still-hot flow and original soil delays heating.
-    const double contact = ContactBaselineK + std::max(0.0, kelvin - ContactBaselineK) * 0.76;
-    const double heat = std::clamp((contact - 600.0) / 340.0, 0.0, 1.65);
-    if (heat <= 0.0) return;
-    const double diffusionLength = std::sqrt(8e-7 * (cell.contactSeconds + seconds));
-    const double shielding = exact::exp(-insulation / std::max(0.02, 2.0 * diffusionLength));
-    cell.contactSeconds += float(seconds * heat * heat * shielding);
-    cell.peakContactK = std::max(cell.peakContactK, float(ContactBaselineK + (contact - ContactBaselineK) * shielding));
+void conductVolcanicContact(VolcanicDepositCell& cell, double kelvin, double seconds,
+                            double insulation, double ambientKelvin, Material substrate) {
+    // Carslaw & Jaeger (1959, credits/planet.md) / Tsang et al. (2019, credits/volcanism.md): two semi-infinite
+    // media in contact reach interface temperature weighted by thermal effusivity e = sqrt(k rho c_p).
+    // Raw heating exposure `heatingSeconds` advances thermal diffusion length across insulated ticks
+    // (avoiding any discrete Zeno trap when insulation >= 0.15 m).
+    if (!(seconds > 0.0)) return;
+    const double tAmb = std::clamp(ambientKelvin, 100.0, 600.0);
+    const Material sub = substrate == Material::Air ? Material::Soil : substrate;
+    const auto& lavaMat = definitionOf(Material::Basalt);
+    const auto& subMat = definitionOf(sub);
+    const double effLava = std::sqrt(std::max(1.0, double(lavaMat.thermalConductivity) * lavaMat.density * lavaMat.heatCapacity));
+    const double effSub = std::sqrt(std::max(1.0, double(subMat.thermalConductivity) * subMat.density * subMat.heatCapacity));
+    const double effWeight = effLava / (effLava + effSub);
+    const double contact = tAmb + std::max(0.0, kelvin - tAmb) * effWeight;
+    if (contact <= 600.0) return;
+    cell.ambientKelvin = float(tAmb);
+    cell.substrateMaterial = sub;
+    cell.heatingSeconds += float(seconds);
+    const double diffusivity = std::max(1.0e-8,
+        double(subMat.thermalConductivity) / (double(subMat.heatCapacity) * double(subMat.density)));
+    const double diffusionLength = std::sqrt(diffusivity * double(cell.heatingSeconds));
+    const double shielding = insulation > 0.0
+        ? exact::erfc(insulation / std::max(0.02, 2.0 * diffusionLength)) : 1.0;
+    cell.contactSeconds += float(seconds * shielding);
+    cell.peakContactK = std::max(cell.peakContactK, float(tAmb + (contact - tAmb) * shielding));
 }
 
-double volcanicContactDepth(Material substrate, double seconds, double interfaceK) {
+double volcanicContactDepth(Material substrate, double seconds, double interfaceK, double ambientKelvin) {
     const Alteration change = alteration(substrate);
     if (change.result == Material::Air || seconds < change.minimumSeconds || interfaceK <= change.thresholdK) return 0.0;
+    const double tAmb = std::clamp(ambientKelvin, 100.0, 600.0);
+    if (interfaceK <= tAmb) return 0.0;
     const auto& properties = definitionOf(substrate);
     const double diffusivity = properties.thermalConductivity / (properties.heatCapacity * properties.density);
-    const double argument = (change.thresholdK - ContactBaselineK) / (interfaceK - ContactBaselineK);
+    const double argument = (change.thresholdK - tAmb) / (interfaceK - tAmb);
     double lo = 0.0, hi = 2.0;
     for (int i = 0; i < 10; ++i) {
         const double mid = 0.5 * (lo + hi);
@@ -93,13 +110,14 @@ double volcanicContactDepth(Material substrate, double seconds, double interface
     return 2.0 * std::sqrt(diffusivity * seconds) * (0.5 * (lo + hi));
 }
 
-Material volcanicContactAt(Material substrate, double depth, double seconds, double interfaceK) {
+Material volcanicContactAt(Material substrate, double depth, double seconds, double interfaceK, double ambientKelvin) {
     if (depth < 0.0) return substrate;
     const Alteration change = alteration(substrate);
     if (change.result == Material::Air || seconds < change.minimumSeconds || interfaceK <= change.thresholdK) return substrate;
+    const double tAmb = std::clamp(ambientKelvin, 100.0, 600.0);
     const auto& properties = definitionOf(substrate);
     const double diffusivity = properties.thermalConductivity / (properties.heatCapacity * properties.density);
-    const double localK = ContactBaselineK + (interfaceK - ContactBaselineK) * exact::erfc(depth / (2.0 * std::sqrt(diffusivity * seconds)));
+    const double localK = tAmb + (interfaceK - tAmb) * exact::erfc(depth / (2.0 * std::sqrt(diffusivity * seconds)));
     return localK >= change.thresholdK ? change.result : substrate;
 }
 
@@ -143,6 +161,7 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
         out.contactSeconds = nearest.contactSeconds;
         out.contactTemperatureK = nearest.peakContactK;
         out.contactBaseM = nearest.contactBaseM;
+        out.ambientKelvin = nearest.ambientKelvin;
         out.iceMeltM = nearest.iceMeltM;
         out.lavaSilicaMassFraction = nearest.lavaSilicaMassFraction;
         out.surfaceMaterial = nearest.surfaceMaterial;
@@ -172,6 +191,7 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
             total.contactSeconds = out.contactSeconds;
             total.contactTemperatureK = out.contactTemperatureK;
             total.contactBaseM = out.contactBaseM;
+            total.ambientKelvin = out.ambientKelvin;
         }
         total.iceMeltM = std::max(total.iceMeltM, out.iceMeltM);
     }

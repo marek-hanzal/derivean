@@ -1,5 +1,5 @@
 // Cohesive live bolide scheduling, atmospheric ejecta dust injection, fireball thermal pulse,
-// and wind-advected local dust plume physics (323 lines):
+// and wind-advected local dust plume physics (367 lines):
 // Brown et al. (2002) bolide cadence, Collins et al. (2005) / Glasstone & Dolan (1977) blast & thermal radiation,
 // Toon et al. (1997) ejecta aerosol loading, and Pasquill-Gifford downwind plume advection.
 #include "sphere/fn/ImpactTransport.hpp"
@@ -57,24 +57,43 @@ std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double c
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const double flux = planetaryImpactFlux(planet.time);
-    // Present-day Earth gets frequent bright bolides (Brown et al. 2002); Hadean/LHB gets dramatic bombardment rate.
-    const int slots = std::clamp(int(std::ceil(1.0 + 0.55 * exact::log10(std::max(1.0, flux)))), 1, 4);
-    const double probPerSlot = std::clamp(0.14 + 0.08 * exact::log10(std::max(1.0, flux)), 0.14, 0.55);
+    // Brown et al. (2002) terrestrial bolide cadence: ~30 meter-scale (>= 1.0 m, ~0.1 kt)
+    // bolides per year globally at flux = 1.0 (~0.0137 per 4-hour window), scaling directly
+    // with deep-time bombardment flux during Hadean/LHB.
+    constexpr double PresentBolidesPerYear = 30.0;
+    constexpr double WindowsPerYear = 365.25 * (86400.0 / kLiveWindowSec);
+    constexpr double BrownSlope = 2.70; // Brown et al. (2002) N(>D) ~ D^-2.70
+    const double lambda = flux * (PresentBolidesPerYear / WindowsPerYear);
 
     const int64_t baseWin = int64_t(std::floor(calendarSeconds / kLiveWindowSec));
     for (int64_t w = baseWin - 1; w <= baseWin; ++w) {
-        for (int s = 0; s < slots; ++s) {
+        const uint64_t winKey = planet.seed ^ (uint64_t(w) * 0x517cc1b727220a95ULL) ^ 0x424f4c494445ULL;
+        int count = 0;
+        if (lambda <= 20.0) {
+            const double expNegLambda = exact::exp(-lambda);
+            double prod = 1.0;
+            const int limit = int(lambda * 6.0) + 32;
+            for (int draw = 0; draw < limit; ++draw) {
+                prod *= std::max(1.0e-15, unitHash(winKey ^ (uint64_t(draw + 1) * 0x9e3779b97f4a7c15ULL)));
+                if (prod <= expNegLambda) break;
+                ++count;
+            }
+        } else {
+            const double u1 = std::clamp(unitHash(winKey ^ 0x1111ULL), 1.0e-12, 1.0 - 1.0e-12);
+            const double u2 = unitHash(winKey ^ 0x2222ULL);
+            const double z = std::sqrt(-2.0 * exact::log(u1)) * exact::cos(2.0 * std::numbers::pi * u2);
+            count = std::clamp(int(std::llround(lambda + std::sqrt(lambda) * z)), 0, 64);
+        }
+        for (int s = 0; s < count; ++s) {
             const uint64_t key = planet.seed
                                ^ (uint64_t(w) * 0x517cc1b727220a95ULL)
                                ^ (uint64_t(s) * 0x9e3779b97f4a7c15ULL)
                                ^ 0x424f4c494445ULL;
-            if (unitHash(key ^ 0x11ULL) >= probPerSlot) continue;
 
             const double startSec = double(w) * kLiveWindowSec + unitHash(key ^ 0x22ULL) * kLiveWindowSec;
-            // Brown et al. (2002) power law: small Chelyabinsk-class airbursts common, rare Tunguska/Barringer-class on tail.
-            const double uE = std::max(1e-4, unitHash(key ^ 0x33ULL));
-            const double epochBoost = 1.0 + 0.45 * exact::log10(std::max(1.0, flux));
-            const double diamM = std::clamp(1.6 * epochBoost * exact::pow(uE, -0.37), 1.5, 160.0);
+            // Brown et al. (2002) power law N(>D) ~ D^-2.70: meter-scale bolides common, rare Tunguska tail.
+            const double uE = std::clamp(unitHash(key ^ 0x33ULL), 1e-6, 1.0);
+            const double diamM = std::clamp(1.0 * exact::pow(uE, -1.0 / BrownSlope), 1.0, 160.0);
             const double velKmS = 13.5 + 22.0 * unitHash(key ^ 0x44ULL);
             // Shoemaker (1962) sin^2(theta) uniform -> median 45 deg, ~7% shallow oblique (< 15 deg).
             const double sinSq = std::clamp(unitHash(key ^ 0x55ULL), 0.015, 1.0);
@@ -248,7 +267,9 @@ ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, Vec3 ob
         if (visibleFrac > 0.0 && peakThJ > 1.0) {
             const double atmoTrans = exact::exp(-slantM / 180000.0);
             const double effR = std::max(rf, slantM);
-            const double fluence = (peakThJ / (2.0 * std::numbers::pi * effR * effR)) * visibleFrac * atmoTrans;
+            // Airbursts radiate into a full 4*pi sphere; ground strikes into a 2*pi hemisphere (Collins et al. 2005 Eq. 33).
+            const double geomArea = (ev.airburstAltM > 0.0 ? 4.0 : 2.0) * std::numbers::pi * effR * effR;
+            const double fluence = (peakThJ / geomArea) * visibleFrac * atmoTrans;
             // Fireball radiative duration scales with R_f (Collins et al. 2005 eq. 35, ~2..45 s).
             const double tRad = std::clamp(rf / 25.0, 2.0, 45.0);
             const double tailFade = 1.0 - smooth01(3.2 * tRad, 4.5 * tRad, tau);
@@ -298,13 +319,36 @@ ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, Vec3 ob
             }
         }
 
-        // 4. Acoustic shockwave / airblast arrival at sound speed (Glasstone & Dolan 1977 / Collins et al. 2005).
+        // 4. Acoustic shockwave / airblast arrival at sound speed (Glasstone & Dolan 1977; Collins et al. 2005 Eqs. 55-58).
         const double arrivalSec = slantM / kSoundMs;
         const double blastTau = tau - arrivalSec;
         if (blastTau >= 0.0 && blastTau <= 18.0 && slantM < 600000.0) {
-            const double rScaled = std::max(50.0, slantM) / exact::cbrt(std::max(0.01, ev.tntKilotons));
-            const double rx = 290.0;
-            const double peakPa = std::clamp(75000.0 * (rx / (4.0 * rScaled)) * (1.0 + 3.0 * exact::pow(rx / rScaled, 1.3)), 0.0, 2.0e5);
+            const double ktScale = exact::cbrt(std::max(0.01, ev.tntKilotons));
+            const double zb1 = ev.airburstAltM / ktScale;
+            const double r1 = std::max(50.0, groundDistM) / ktScale;
+            constexpr double rx = 290.0;
+            const auto blastCurve = [&](double rScaled) {
+                return 75000.0 * (rx / (4.0 * rScaled)) * (1.0 + 3.0 * exact::pow(rx / rScaled, 1.3));
+            };
+            double peakPa = 0.0;
+            if (ev.airburstAltM > 0.0 && zb1 < 550.0) {
+                // Mach-stem & regular reflection regimes (Collins et al. 2005 Eqs. 55-57):
+                // exponential decay p0 * exp(-beta * r1) below rm1 joins the Mach-stem curve
+                // continuously at r1 == rm1 with zero jump.
+                const double rm1 = (550.0 * zb1) / (1.2 * std::max(1.0, 550.0 - zb1));
+                const double invCbrt2 = 1.0 / exact::cbrt(2.0);
+                if (r1 >= rm1) {
+                    peakPa = blastCurve(std::max(50.0 / ktScale, r1 * invCbrt2));
+                } else {
+                    const double pBoundary = blastCurve(std::max(50.0 / ktScale, rm1 * invCbrt2));
+                    const double p0 = std::max(pBoundary, 3.14e11 * exact::pow(std::max(10.0, zb1), -2.6));
+                    const double beta = exact::log(p0 / std::max(1.0, pBoundary)) / std::max(1.0, rm1);
+                    peakPa = p0 * exact::exp(-beta * r1);
+                }
+            } else {
+                peakPa = blastCurve(std::max(50.0, slantM) / ktScale);
+            }
+            peakPa = std::clamp(peakPa, 0.0, 2.0e5);
             const double env = smooth01(0.0, 0.18, blastTau) * exact::exp(-blastTau / 3.2);
             const double curPa = peakPa * env;
             if (curPa > out.blastOverpressurePa) {

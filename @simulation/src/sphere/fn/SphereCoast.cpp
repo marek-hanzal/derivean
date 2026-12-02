@@ -1,4 +1,4 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (280 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (331 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
@@ -89,6 +89,28 @@ double traceFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
     return std::min(fetch, reach);
 }
 
+// Distant-basin ocean swell fetch traced away from a leeward shore face (Young 1999;
+// Holthuijsen 2007). Counts only open-ocean cells beyond the immediate coastal cell so
+// enclosed 1-cell bays without distant storm fetch do not generate synthetic swell.
+double traceSwellFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
+                       const std::vector<FetchSegment>& segments, int offshoreCell,
+                       const Vec3& onshoreNormal, double windScaleSquared) {
+    const Vec3 start = grid.centre[offshoreCell];
+    const double head = sea[offshoreCell].head;
+    const double reach = 12.0 * windScaleSquared * FullSea * FullSea / FetchGrowth;
+    double fetch = 0.0;
+    int32_t hint = offshoreCell;
+    for (const auto& segment : segments) {
+        hint = locateCell(grid, start * segment.cosine - onshoreNormal * segment.sine, hint);
+        if (sea[hint].head != head || sea[hint].open <= 0.0) break;
+        if (hint != offshoreCell) {
+            fetch += sea[hint].open * segment.length;
+            if (fetch >= reach) break;
+        }
+    }
+    return std::min(fetch, reach);
+}
+
 // Integrate E[max(H-Hc,0)] as the integral of P(H>h) between the rock
 // threshold and the breaking height. For a Rayleigh U, U²/scale² is exponential.
 // The deep-water fetch fit gives H <= sqrt(k F) U and H <= FullSea U².
@@ -135,18 +157,21 @@ double exposedVolume(const Retreat& retreat, double solidArea) {
     return solidArea * (retreat.volumeRate / retreat.areaRate);
 }
 
-double volumeAfter(const Retreat& retreat, double area, double exposed, double years, bool platformSheltered = false) {
+// Integrate dH/dx = -BedFriction * H^2 / h^2 (Waves.hpp) across an equilibrium rocky
+// wave-cut shore platform (W_p ≈ 350 m, depth h_p ≈ 2 * SeaSwing; Trenhaile 2000;
+// Sunamura 1992, credits/coasts.md). Strictly semigroup-invariant across dt subdivision.
+double platformShelterFactor(double offshoreDepth) {
+    constexpr double EquilibriumPlatformWidthM = 350.0;
+    const double depth = std::clamp(std::min(offshoreDepth, 2.0 * double(SeaSwing)), 0.5, 4.0);
+    const double breaking = double(Breaker) * depth;
+    const double heightRatio = 1.0 / (1.0 + double(BedFriction) * EquilibriumPlatformWidthM * breaking / (depth * depth));
+    return heightRatio * heightRatio;
+}
+
+double volumeAfter(const Retreat& retreat, double area, double exposed, double years,
+                   double shelterFactor = 1.0) {
     if (retreat.areaRate <= 0.0 || years <= 0.0 || exposed <= 0.0) return 0.0;
-    double effectiveAreaCut = years * retreat.areaRate;
-    if (platformSheltered) {
-        // Over Myr geological intervals, a rocky cliff retreats behind an equilibrium
-        // wave-cut shore platform that attenuates ~75% of incident storm energy by bed
-        // friction (Sunamura 1992; Trenhaile 2000, credits/coasts.md). Using the steady
-        // equilibrium shelter factor keeps retreat strictly semigroup-invariant under
-        // arbitrary step subdivision (4 * dt/4 == 1 * dt) while preventing continent planing.
-        constexpr double PlatformShelterFactor = 0.25;
-        effectiveAreaCut *= PlatformShelterFactor;
-    }
+    const double effectiveAreaCut = years * retreat.areaRate * shelterFactor;
     // The active shore retreats into the remaining fraction of a coarse cell.
     return exposed * -exact::expm1(-effectiveAreaCut / area);
 }
@@ -170,24 +195,29 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
     };
     static thread_local CoastWorkspace tlsWs;
     CoastWorkspace& ws = tlsWs;
-    ws.sea.assign(n, MarineSurface{});
+    ws.sea.resize(n);
     auto& sea = ws.sea;
+    const bool hasTemp = planet.temperature.size() == n;
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
+            sea[i] = MarineSurface{};
             const double head = marineLevelAt(planet, size_t(i));
             if (head == DryWaterLevel || (hasLakes && planet.freshwaterLevel[i] >= head)) continue;
             const double z = grid.centre[i].z;
             const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
-            const double temperature = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
+            const double temperature = hasTemp
+                ? double(planet.temperature[i])
+                : oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
             sea[i] = {head, 1.0 - oceanIceCover(planet.salinity, temperature)};
         }
     });
-    ws.waves.assign(n, WindWaves{});
+    ws.waves.resize(n);
     auto& waves = ws.waves;
     // All great-circle rays use the same angular distances, regardless of heading.
     const auto& segments = cachedFetchSegments(grid);
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
+            waves[i] = WindWaves{};
             if (sea[i].open <= 0.0) continue;
             bool coastal = false;
             for (int k = 0; k < grid.degree[i]; ++k) {
@@ -202,10 +232,11 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
             waves[i].fetch = traceFetch(grid, sea, segments, i, waves[i]);
         }
     });
-    ws.cuts.assign(n, ShoreCuts{});
+    ws.cuts.resize(n);
     auto& cuts = ws.cuts;
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
+            cuts[i] = ShoreCuts{};
             const double bed = planet.elevation[i];
             if (sea[i].head != DryWaterLevel || (hasLakes && planet.freshwaterLevel[i] > bed)) continue;
             const double solid = 1.0 - double(planet.magmaShare[i]);
@@ -222,25 +253,44 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
             if (cover <= 0.0 && availableRock <= 0.0) continue;
             const double critical = cliffThreshold(planet, size_t(i), rock);
             auto& cut = cuts[i];
+            double maxOffshoreDepth = 0.0;
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const int j = grid.neighbors[i][k];
                 const double head = sea[j].head;
-                if (waves[j].windScaleSquared == 0.0 || bed <= head) continue;
-                const auto& edge = grid.edges[grid.cellEdges[i][k]];
-                const Vec3 normal = edge.left == j ? edge.normal : -edge.normal;
-                const double onshore = dot(waves[j].heading, normal);
-                if (onshore <= 0.0) continue;
+                if (head == DryWaterLevel || sea[j].open <= 0.0 || bed <= head) continue;
                 const double depth = head - planet.elevation[j], relief = bed - head;
                 const double cliff = relief - lavaM;
-                if (cliff <= 0.0) continue;
-                // Linear crossing of the two cell elevations locates the
-                // waterline between the offshore and dry column centres.
-                const double fetch = waves[j].fetch + edge.distance * depth / (depth + relief) * sea[j].open;
-                const double exposedLength = edge.length * onshore * sea[j].open;
-                if (cover > 0.0)
-                    addRetreat(cut.cover, k, waves[j], fetch, LeastWithstand, Breaker * depth, exposedLength, cliff);
-                if (availableRock > 0.0)
-                    addRetreat(cut.bedrock, k, waves[j], fetch, critical, Breaker * depth, exposedLength, cliff);
+                if (cliff <= 0.0 || depth <= 0.0) continue;
+                const auto& edge = grid.edges[grid.cellEdges[i][k]];
+                const Vec3 normal = edge.left == j ? edge.normal : -edge.normal;
+                const double onshore = waves[j].windScaleSquared > 0.0 ? dot(waves[j].heading, normal) : 0.0;
+                if (onshore > 0.0) {
+                    maxOffshoreDepth = std::max(maxOffshoreDepth, depth);
+                    // Linear crossing of the two cell elevations locates the
+                    // waterline between the offshore and dry column centres.
+                    const double fetch = waves[j].fetch + edge.distance * depth / (depth + relief) * sea[j].open;
+                    const double exposedLength = edge.length * onshore * sea[j].open;
+                    if (cover > 0.0)
+                        addRetreat(cut.cover, k, waves[j], fetch, LeastWithstand, Breaker * depth, exposedLength, cliff);
+                    if (availableRock > 0.0)
+                        addRetreat(cut.bedrock, k, waves[j], fetch, critical, Breaker * depth, exposedLength, cliff);
+                } else {
+                    // Leeward open-ocean coasts still experience swell radiated from distant
+                    // mid-latitude/trade storm tracks (Young 1999; Holthuijsen 2007).
+                    const double windSpeed = std::sqrt(waves[j].windScaleSquared * (std::numbers::pi * 0.25));
+                    const double swellSpeed = std::max(double(StormCalm), 0.40 * windSpeed);
+                    const double swellScaleSq = swellSpeed * swellSpeed * (4.0 / std::numbers::pi);
+                    const double swellFetch = traceSwellFetch(grid, sea, segments, j, normal, swellScaleSq);
+                    if (swellFetch > 0.0) {
+                        maxOffshoreDepth = std::max(maxOffshoreDepth, depth);
+                        const WindWaves swell{normal, swellScaleSq, swellFetch};
+                        const double exposedLength = edge.length * sea[j].open;
+                        if (cover > 0.0)
+                            addRetreat(cut.cover, k, swell, swellFetch, LeastWithstand, Breaker * depth, exposedLength, cliff);
+                        if (availableRock > 0.0)
+                            addRetreat(cut.bedrock, k, swell, swellFetch, critical, Breaker * depth, exposedLength, cliff);
+                    }
+                }
             }
             double remainingYears = dtYears;
             if (cover > 0.0) {
@@ -250,7 +300,8 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
                 remainingYears += exact::log1p(-cover / exposed) * area / cut.cover.areaRate;
             }
             const double exposed = std::max(0.0, exposedVolume(cut.bedrock, area * solid) - cut.cover.volume);
-            cut.bedrock.volume = std::min(availableRock, volumeAfter(cut.bedrock, area, exposed, std::max(0.0, remainingYears), true));
+            const double shelter = maxOffshoreDepth > 0.0 ? platformShelterFactor(maxOffshoreDepth) : 1.0;
+            cut.bedrock.volume = std::min(availableRock, volumeAfter(cut.bedrock, area, exposed, std::max(0.0, remainingYears), shelter));
         }
     });
 
@@ -270,7 +321,7 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
                 placeSphereSurfaceWater(planet, size_t(j), fraction * cut.water);
             }
             releasedWater += cut.water;
-            planet.ledger.eroded += result->volume;
+            planet.ledger.eroded += cut.volume;
             planet.ledger.deposited += sedimentVolume(cut.felsic, cut.basalt);
         }
     }

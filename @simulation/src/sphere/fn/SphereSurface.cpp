@@ -1,25 +1,32 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (317 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (519 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/LidBlock.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
+#include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <span>
 
 namespace derivean::sim {
 namespace {
 
 constexpr double ReferenceDatum = -5800.0;    // m baseline reference depth
+constexpr double YoungModulusPa = 70.0e9;     // Pa lithospheric Young's modulus (Watts 2001)
+constexpr double PoissonRatio = 0.25;
+constexpr double FlexRigidityPerTe3 = YoungModulusPa / (12.0 * (1.0 - PoissonRatio * PoissonRatio));
 
 double removeRockStock(double& stock, double volume) {
     const double before = stock;
@@ -30,62 +37,138 @@ double removeRockStock(double& stock, double volume) {
     return before - stock;
 }
 
-// Spatially varying elastic plate on a fluid foundation, ∇²(D(x) ∇²w) + ρgw = load.
-// The area-weighted finite-volume operator is symmetric positive-definite on the closed sphere.
-// See Banks et al. (1977), Eqs. 6–9; Burov & Diament (1995); Watts (2001), credits/planet.md.
-void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
-                    std::span<const double> elasticM, Workers* workers) {
-    const int n = grid.cells;
-    if (elasticM.size() != size_t(n)) return;
-    constexpr double YoungModulus = 70.0e9; // Pa
-    constexpr double Poisson = 0.25;
-    constexpr double RigidityCoeff = YoungModulus / (12.0 * (1.0 - Poisson * Poisson) * MantleDensity * 9.81);
-    struct FlexWorkspace {
-        int cachedLevel{-1};
-        std::vector<std::array<double, 6>> weights;
-        std::vector<double> invArea;
-        std::vector<double> response, invDiag, rhs, scratch, applied, residual, precond, direction, partial;
-    };
+// Effective elastic thickness Te (Burov & Diament 1995; Watts 2001): tracks the ~800 K
+// olivine elastic core on oceans and coupled cold cratons (60-100 km), decouples to
+// (h_uc^3 + h_ml^3)^(1/3) (5-15 km) across warm quartz-feldspar lower crust in hot
+// orogens, and weakens smoothly with fault damage and partial melt.
+double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i) {
+    const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[i]);
+    if (!(localLid > 0.0)) return 0.0;
+    const double solid = std::clamp(1.0 - double(planet.magmaShare[i]), 0.0, 1.0);
+    if (!(solid > 0.0)) return 0.0;
+    const double mTemp = planet.mantleTemp.size() == size_t(planet.grid->cells) ? double(planet.mantleTemp[i]) : 0.0;
+    const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
+    const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
+    const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfaceK + 100.0, ambientK));
+    const double spanK = std::max(100.0, lidBaseK - surfaceK);
+
+    // 800 K (~525 C) olivine elastic core isotherm (Watts 2001).
+    const double zOlivine = localLid * std::clamp((800.0 - surfaceK) / spanK, 0.0, 1.0);
+    const double felsicM = planet.felsic.size() == size_t(planet.grid->cells)
+        ? planet.felsic[i] / planet.grid->area[i] : 0.0;
+    double te = zOlivine;
+    if (felsicM > 4'000.0) {
+        const double craton = cratonShareAt(planet, i);
+        // Moho temperature controls crust-mantle mechanical decoupling: cold cratonic shields
+        // stay coupled up to 60-100 km, whereas warm thick orogens (>720 K Moho) decouple.
+        const double mohoK = std::lerp(surfaceK, lidBaseK, std::clamp(felsicM / localLid, 0.0, 1.0));
+        const double decouple = std::clamp((mohoK - 650.0) / 150.0, 0.0, 1.0) * (1.0 - 0.65 * craton);
+        const double coupled = std::min(localLid, std::lerp(zOlivine, 1.15 * zOlivine, craton));
+        if (decouple > 0.0) {
+            // Upper-crustal quartz-feldspar elastic thickness (~600 K isotherm, Burov & Diament 1995).
+            const double zQuartz = std::min(felsicM, localLid * std::clamp((600.0 - surfaceK) / spanK, 0.0, 1.0));
+            const double hMantle = std::max(0.0, zOlivine - felsicM);
+            const double teDecoupled = exact::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
+            te = std::lerp(coupled, teDecoupled, decouple);
+        } else {
+            te = coupled;
+        }
+    }
+    const double damage = planet.tectonics.damage.size() == size_t(planet.grid->cells)
+        ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
+    te *= (1.0 - 0.85 * damage) * solid;
+    return std::clamp(te, 0.0, 100'000.0);
+}
+
+struct FlexWorkspace {
+    int cachedLevel{-1};
+    std::vector<std::array<double, 6>> baseWeights;
+    std::vector<std::array<double, 6>> weights;
+    std::vector<double> invArea;
+    std::vector<double> invDiag, scratch, applied, residual, precond, direction, partial;
+    std::vector<double> slabMassKg, externalM, kNorm, rigidityNorm, rhs, flexed, height;
+    std::vector<uint8_t> brokenEdge;
+};
+
+FlexWorkspace& flexWorkspace() {
     static thread_local FlexWorkspace tlsWs;
-    FlexWorkspace& ws = tlsWs;
-    if (ws.cachedLevel != grid.level || ws.weights.size() != size_t(n)) {
+    return tlsWs;
+}
+
+// Spatially varying elastic plate on a fluid foundation,
+//   K_norm(x) w + ∇²(R(x) ∇²w) = rhs,
+// where K_norm = (ρ_m - ρ_fill) / ρ_m (submarine seawater vs air restoring buoyancy; Watts 2001)
+// and R(x) = D(x) / (ρ_m g). Active subduction megathrust edges zero their stencil coupling
+// symmetrically (broken-plate free-edge condition; Zhong & Gurnis 1994; Turcotte & Schubert 2014),
+// keeping the area-weighted operator strictly SPD on the closed sphere.
+void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
+                      std::vector<double>& solution,
+                      std::span<const double> rhsIn,
+                      std::span<const double> kNorm,
+                      std::span<const double> rigidityNorm,
+                      std::span<const uint8_t> brokenEdge,
+                      bool anyBroken,
+                      Workers* workers) {
+    const int n = grid.cells;
+    if (rigidityNorm.size() != size_t(n) || kNorm.size() != size_t(n) || rhsIn.size() != size_t(n)) return;
+    if (ws.cachedLevel != grid.level || ws.baseWeights.size() != size_t(n)) {
         ws.cachedLevel = grid.level;
+        ws.baseWeights.resize(size_t(n));
         ws.weights.resize(size_t(n));
         ws.invArea.resize(size_t(n));
         for (int i = 0; i < n; ++i) {
             ws.invArea[size_t(i)] = 1.0 / grid.area[size_t(i)];
-            ws.weights[size_t(i)].fill(0.0);
+            ws.baseWeights[size_t(i)].fill(0.0);
             for (int k = 0; k < grid.degree[size_t(i)]; ++k)
-                ws.weights[size_t(i)][k] = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].weight;
+                ws.baseWeights[size_t(i)][k] = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].weight;
         }
     }
-    ws.response.resize(size_t(n));
     bool anyFlex = false;
-    for (int i = 0; i < n; ++i) {
-        const double te = std::max(0.0, elasticM[size_t(i)]);
-        ws.response[size_t(i)] = RigidityCoeff * te * te * te;
-        anyFlex |= te > 0.0;
+    for (int i = 0; i < n; ++i) anyFlex |= rigidityNorm[size_t(i)] > 0.0;
+    if (!anyFlex) {
+        for (int i = 0; i < n; ++i) solution[size_t(i)] = rhsIn[size_t(i)] / kNorm[size_t(i)];
+        return;
     }
-    if (!anyFlex) return;
-    // Exact diagonal of A = I + L R L for symmetric Jacobi preconditioning so
-    // spatially varying Te (up to ~10^3 rigidity contrast) converges rapidly on L6+.
+
+    const bool useBroken = anyBroken && brokenEdge.size() == grid.edges.size();
+    Workers* flexWorkers = n >= 8192 ? workers : nullptr;
     ws.invDiag.resize(size_t(n));
-    for (int i = 0; i < n; ++i) {
-        const uint8_t deg = grid.degree[size_t(i)];
-        const auto& nbrs = grid.neighbors[size_t(i)];
-        const auto& w = ws.weights[size_t(i)];
-        double sumW = 0.0, nbrDiag = 0.0;
-        for (int k = 0; k < deg; ++k) {
-            sumW += w[k];
-            const int j = nbrs[k];
-            const double edgeTerm = w[k] * ws.invArea[size_t(j)];
-            nbrDiag += ws.response[size_t(j)] * edgeTerm * w[k];
-        }
-        const double selfTerm = sumW * ws.invArea[size_t(i)];
-        const double diag = 1.0 + ws.response[size_t(i)] * selfTerm * selfTerm + nbrDiag * ws.invArea[size_t(i)];
-        ws.invDiag[size_t(i)] = 1.0 / std::max(1.0, diag);
+    if (useBroken) {
+        forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
+            for (int i = first; i < last; ++i) {
+                const uint8_t deg = grid.degree[size_t(i)];
+                auto& w = ws.weights[size_t(i)];
+                const auto& bw = ws.baseWeights[size_t(i)];
+                w = bw;
+                for (int k = 0; k < deg; ++k) {
+                    if (brokenEdge[size_t(grid.cellEdges[size_t(i)][k])]) w[k] = 0.0;
+                }
+            }
+        });
     }
-    ws.rhs.assign(displacement.begin(), displacement.end());
+    const auto& activeWeights = useBroken ? ws.weights : ws.baseWeights;
+    // Exact diagonal of A = K_norm + L R L for symmetric Jacobi preconditioning.
+    forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
+        for (int i = first; i < last; ++i) {
+            const uint8_t deg = grid.degree[size_t(i)];
+            const auto& nbrs = grid.neighbors[size_t(i)];
+            const auto& w = activeWeights[size_t(i)];
+            double sumW = 0.0, nbrDiag = 0.0;
+            for (int k = 0; k < deg; ++k) {
+                const double wk = w[k];
+                if (wk == 0.0) continue;
+                sumW += wk;
+                const int j = nbrs[k];
+                const double edgeTerm = wk * ws.invArea[size_t(j)];
+                nbrDiag += rigidityNorm[size_t(j)] * edgeTerm * wk;
+            }
+            const double selfTerm = sumW * ws.invArea[size_t(i)];
+            const double diag = kNorm[size_t(i)] + rigidityNorm[size_t(i)] * selfTerm * selfTerm
+                              + nbrDiag * ws.invArea[size_t(i)];
+            ws.invDiag[size_t(i)] = 1.0 / std::max(kNorm[size_t(i)], diag);
+        }
+    });
+
     ws.scratch.resize(size_t(n));
     ws.applied.resize(size_t(n));
     ws.residual.resize(size_t(n));
@@ -94,7 +177,6 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
     const size_t blocks = size_t(lidBlockCount(n));
     ws.partial.resize(blocks);
 
-    Workers* flexWorkers = n >= 8192 ? workers : nullptr;
     const auto reduceSum = [&] {
         double sum = 0.0;
         for (double v : ws.partial) sum += v;
@@ -106,10 +188,10 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
                 double sum = 0.0;
                 const uint8_t deg = grid.degree[size_t(i)];
                 const auto& nbrs = grid.neighbors[size_t(i)];
-                const auto& w = ws.weights[size_t(i)];
+                const auto& w = activeWeights[size_t(i)];
                 const double ci = in[size_t(i)];
                 for (int k = 0; k < deg; ++k) sum += w[k] * (in[size_t(nbrs[k])] - ci);
-                ws.scratch[size_t(i)] = ws.response[size_t(i)] * (sum * ws.invArea[size_t(i)]);
+                ws.scratch[size_t(i)] = rigidityNorm[size_t(i)] * (sum * ws.invArea[size_t(i)]);
             }
         });
         forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
@@ -118,10 +200,10 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
                 double sum = 0.0;
                 const uint8_t deg = grid.degree[size_t(i)];
                 const auto& nbrs = grid.neighbors[size_t(i)];
-                const auto& w = ws.weights[size_t(i)];
+                const auto& w = activeWeights[size_t(i)];
                 const double si = ws.scratch[size_t(i)];
                 for (int k = 0; k < deg; ++k) sum += w[k] * (ws.scratch[size_t(nbrs[k])] - si);
-                const double val = in[size_t(i)] + (sum * ws.invArea[size_t(i)]);
+                const double val = kNorm[size_t(i)] * in[size_t(i)] + (sum * ws.invArea[size_t(i)]);
                 ws.applied[size_t(i)] = val;
                 if (computeDot) dotSum += grid.area[size_t(i)] * in[size_t(i)] * val;
             }
@@ -130,11 +212,31 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
         return computeDot ? reduceSum() : 0.0;
     };
 
-    applyAndDot(displacement, false);
+    // Project warm-started initial guess onto the exact global buoyancy balance
+    // sum(area * kNorm * w) == sum(area * rhs) (since integral of L(R L w) == 0 on S^2),
+    // eliminating any uniform-mode residual across 10k-40k cells before CG begins.
+    double rhsInt = 0.0, solInt = 0.0, kInt = 0.0, rhsScale = 0.0;
+    for (int i = 0; i < n; ++i) {
+        const double a = grid.area[size_t(i)];
+        const double k = kNorm[size_t(i)];
+        const double r = rhsIn[size_t(i)];
+        rhsInt += a * r;
+        solInt += a * k * solution[size_t(i)];
+        kInt += a * k;
+        rhsScale += a * r * r * ws.invDiag[size_t(i)];
+    }
+    if (kInt > 0.0) {
+        const double meanShift = (rhsInt - solInt) / kInt;
+        if (std::isfinite(meanShift) && std::abs(meanShift) > 0.0) {
+            for (int i = 0; i < n; ++i) solution[size_t(i)] += meanShift;
+        }
+    }
+
+    applyAndDot(solution, false);
     forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
         double sum = 0.0;
         for (int i = first; i < last; ++i) {
-            const double r = ws.rhs[size_t(i)] - ws.applied[size_t(i)];
+            const double r = rhsIn[size_t(i)] - ws.applied[size_t(i)];
             const double z = r * ws.invDiag[size_t(i)];
             ws.residual[size_t(i)] = r;
             ws.precond[size_t(i)] = z;
@@ -144,15 +246,17 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
         ws.partial[size_t(block)] = sum;
     });
     double error = reduceSum();
-    const double target = error * 1.0e-10;
-    for (int iteration = 0; iteration < 128 && error > target; ++iteration) {
+    const double target = rhsScale > 0.0 ? rhsScale * 1.0e-16 : error * 1.0e-12;
+    constexpr int MaxIterations = 512;
+    for (int iteration = 0; iteration < MaxIterations && error > target && std::isfinite(error); ++iteration) {
         const double denom = applyAndDot(ws.direction, true);
-        if (!(denom > 0.0)) break;
+        if (!(denom > 0.0) || !std::isfinite(denom)) break;
         const double step = error / denom;
+        if (!std::isfinite(step)) break;
         forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
             double sum = 0.0;
             for (int i = first; i < last; ++i) {
-                displacement[size_t(i)] += step * ws.direction[size_t(i)];
+                solution[size_t(i)] += step * ws.direction[size_t(i)];
                 const double r = ws.residual[size_t(i)] - step * ws.applied[size_t(i)];
                 const double z = r * ws.invDiag[size_t(i)];
                 ws.residual[size_t(i)] = r;
@@ -162,6 +266,7 @@ void flexSphereLoad(const IcoGrid& grid, std::vector<double>& displacement,
             ws.partial[size_t(block)] = sum;
         });
         const double next = reduceSum();
+        if (!std::isfinite(next)) break;
         const double ratio = next / error;
         forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i)
@@ -224,44 +329,141 @@ SurfaceCut cutSphereSurface(SpherePlanet& planet, size_t cell, double volume) {
 void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const int32_t n = grid.cells;
+    const size_t nSize = size_t(n);
+    FlexWorkspace& ws = flexWorkspace();
 
-    std::vector<double> height(n), displacement(n);
+    // Gather signed attached slab mass excess per donor cell (buoyant subducted continent
+    // offsets dense slab suction, matching SphereSubduction.cpp) and mark active megathrust
+    // edges for broken-plate free-edge flexure (Zhong & Gurnis 1994; Watts 2001).
+    auto& slabMassKg = ws.slabMassKg;
+    auto& brokenEdge = ws.brokenEdge;
+    slabMassKg.assign(nSize, 0.0);
+    brokenEdge.assign(grid.edges.size(), 0);
+    bool anyBroken = false;
+    constexpr double ActiveBreakKgPerM = 1.0e10;
+    for (const auto& contact : planet.tectonics.underthrust) {
+        if (contact.donor < 0 || contact.donor >= n || contact.edge < 0 || size_t(contact.edge) >= grid.edges.size()) continue;
+        slabMassKg[size_t(contact.donor)] += contact.path.signedAttachedKg;
+        if (contact.path.signedAttachedKg > ActiveBreakKgPerM * grid.edges[size_t(contact.edge)].length) {
+            brokenEdge[size_t(contact.edge)] = 1;
+            anyBroken = true;
+        }
+    }
+    if (planet.tectonics.slabPullMass.size() == nSize) {
+        for (int i = 0; i < n; ++i) {
+            const uint8_t deg = grid.degree[size_t(i)];
+            for (uint8_t k = 0; k < deg; ++k) {
+                const double m = planet.tectonics.slabPullMass[size_t(i)][k];
+                if (m != 0.0) {
+                    slabMassKg[size_t(i)] += m;
+                    if (m > 0.0) {
+                        const int e = grid.cellEdges[size_t(i)][k];
+                        if (m > ActiveBreakKgPerM * grid.edges[size_t(e)].length) {
+                            brokenEdge[size_t(e)] = 1;
+                            anyBroken = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel && planet.oceanWet.size() == nSize;
+    const bool hasMagma = planet.magmaticCrust.size() == nSize;
+    const bool canWarmStart = planet.elevation.size() == nSize;
+
+    auto& externalM = ws.externalM;
+    auto& kNorm = ws.kNorm;
+    auto& rigidityNorm = ws.rigidityNorm;
+    auto& rhs = ws.rhs;
+    auto& flexed = ws.flexed;
+    externalM.resize(nSize);
+    kNorm.resize(nSize);
+    rigidityNorm.resize(nSize);
+    rhs.resize(nSize);
+    flexed.resize(nSize);
+
     const auto evalElev = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const auto load = sphereColumnLoadAt(planet, size_t(i));
-            planet.crust[i] = float(load.crustM);
-            // Dynamic trench drawdown from subducted slab suction saturates at ~5.5 km
-            // below the abyssal plain as viscous mantle shear supports the deeper slab
-            // (Zhong & Gurnis 1994; Billen & Gurnis 2001). Normalizing slab volume over
-            // at least a 200 km flexural trench width keeps trench depth mesh-independent.
-            const double slabFootprint = std::max(grid.area[i], std::sqrt(grid.area[i]) * 200'000.0);
-            const double rawSlabLoad = 420.0 * (slabVolumeAt(planet, i) / slabFootprint) / MantleDensity;
-            constexpr double MaxTrenchDrawdownM = 5'500.0;
-            const double slabLoad = rawSlabLoad > 0.0
-                ? MaxTrenchDrawdownM * exact::tanh(rawSlabLoad / MaxTrenchDrawdownM) : 0.0;
-            const double thermal = LithosphereExpansion * MantleAnomalyLayerM * double(planet.mantleTemp[i]);
-            const double solid = 1.0 - planet.magmaShare[i];
-            height[i] = solid * load.crustM;
-            // The Airy surface already includes the thickness of the load.
-            // Subtract it to obtain the plate displacement under local compensation.
-            // Water contributes hydro-isostatic pressure only (Bills et al. 2007, credits/planet.md).
-            const double waterLoad = (LiquidEquivalentDensity / MantleDensity)
-                * sphereSurfaceWaterDepth(planet, size_t(i));
-            displacement[i] = solid * (load.airyM - load.crustM - slabLoad + thermal) - waterLoad;
+            const size_t idx = size_t(i);
+            const double area = grid.area[idx];
+            const auto load = sphereColumnLoadAt(planet, idx);
+            planet.crust[idx] = float(load.crustM);
+
+            const double te = effectiveElasticThicknessM(planet, idx);
+            const double dFlex = FlexRigidityPerTe3 * te * te * te;
+            rigidityNorm[idx] = dFlex / (MantleDensity * Gravity);
+
+            // Exact 1-shot submarine restoring buoyancy (Watts 2001, Eq. 3.16):
+            // submarine cells absorb seawater displacement into kNorm * w on the LHS
+            // rather than lagging waterLoad, avoiding kNorm^2 double-counting and 1.45x
+            // trench drawdown inflation.
+            const bool submarine = hasOcean && planet.oceanWet[idx] != 0;
+            const double fillDensity = submarine ? SeawaterDensity : 0.0;
+            const double restoringDensity = MantleDensity - fillDensity;
+            kNorm[idx] = restoringDensity / MantleDensity;
+
+            // Physical trench drawdown from actual attached slab mass excess normalized
+            // over local flexural trench half-wavelength pi * alpha (Zhong & Gurnis 1994;
+            // Billen & Gurnis 2001). Falls back to eclogite contrast when only slabBasalt exists.
+            double attachedExcessKg = slabMassKg[idx];
+            if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
+                const double slabVol = slabVolumeAt(planet, idx);
+                if (slabVol > 0.0) attachedExcessKg = slabVol * (ResidualDensity - MantleDensity);
+            }
+            double slabStressOverRhoM = 0.0;
+            if (attachedExcessKg > 0.0) {
+                const double alphaM = dFlex > 0.0
+                    ? std::max(30'000.0, std::sqrt(std::sqrt(4.0 * dFlex / (restoringDensity * Gravity))))
+                    : 30'000.0;
+                const double trenchWidthM = std::numbers::pi * alphaM;
+                const double slabFootprint = std::max(area, std::sqrt(area) * trenchWidthM);
+                constexpr double ViscousSlabCoupling = 0.14;
+                constexpr double MaxTrenchDrawdownM = 6'500.0;
+                const double rawSlabNorm = (ViscousSlabCoupling * attachedExcessKg / slabFootprint) / MantleDensity;
+                const double maxSlabNorm = MaxTrenchDrawdownM * kNorm[idx];
+                slabStressOverRhoM = maxSlabNorm * exact::tanh(rawSlabNorm / maxSlabNorm);
+            }
+
+            const double thermal = LithosphereExpansion * MantleAnomalyLayerM * double(planet.mantleTemp[idx]);
+
+            // Separate true external surface loads (unconsolidated sediment + extrusive lava
+            // resting atop the elastic plate) from internal subsurface buoyancy loads (Moho
+            // crustal roots, basal eclogite residue, intrusions, thermal root, dynamic slab
+            // suction). Internal loads flex smoothly without uncompensated thickness spikes;
+            // dense basal eclogite strictly produces subsidence, never uplift (W4-C1).
+            const double sedM = sedimentVolume(planet, idx) / area;
+            const double lavaM = hasMagma ? planet.magmaticCrust[idx].lava.volume / area : 0.0;
+            const double hExt = sedM + lavaM;
+            externalM[idx] = hExt;
+            if (submarine) {
+                double seaHead = marineLevelAt(planet, idx);
+                if (seaHead == DryWaterLevel) seaHead = planet.seaLevel;
+                rhs[idx] = (load.airyM + thermal) - kNorm[idx] * hExt - slabStressOverRhoM
+                    - (SeawaterDensity / MantleDensity) * (seaHead - ReferenceDatum);
+            } else {
+                const double waterDepth = sphereSurfaceWaterDepth(planet, idx);
+                const double waterLoad = (LiquidEquivalentDensity / MantleDensity) * waterDepth;
+                rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
+            }
+            const double airyGuess = rhs[idx] / kNorm[idx];
+            if (canWarmStart && std::isfinite(planet.elevation[idx])) {
+                flexed[idx] = double(planet.elevation[idx]) - ReferenceDatum - hExt;
+            } else {
+                flexed[idx] = airyGuess;
+            }
         }
     };
     if (workers && n >= 4096) workers->parallelFor(n, evalElev, 4096);
     else evalElev(0, n);
-    std::vector<double> elasticM(static_cast<size_t>(n));
+
+    flexSphereSystem(grid, ws, flexed, rhs, kNorm, rigidityNorm, brokenEdge, anyBroken, workers);
+    auto& height = ws.height;
+    height.resize(nSize);
     for (int i = 0; i < n; ++i) {
-        // Local effective elastic thickness tracks ~26% of local lithospheric thickness
-        // (Watts 2001; Burov & Diament 1995): thin at ridges/arcs, up to ~30 km on shields.
-        const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[size_t(i)]);
-        elasticM[size_t(i)] = std::min(30'000.0, 0.26 * std::max(0.0, localLid));
+        height[size_t(i)] = externalM[size_t(i)] + flexed[size_t(i)];
+        planet.elevation[size_t(i)] = float(ReferenceDatum + height[size_t(i)]);
     }
-    flexSphereLoad(grid, displacement, elasticM, workers);
-    for (int i = 0; i < n; ++i) height[i] += displacement[i];
-    for (int i = 0; i < n; ++i) planet.elevation[i] = float(ReferenceDatum + height[i]);
 
     // Gradients use the same rounded vertex elevations as the surface query.
     // The area's normalisation and tangent projection live in the grid weights.
@@ -287,8 +489,8 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
 }
 
 double budgetError(const SpherePlanet& planet) {
-    double felsic = planet.ledger.interiorFelsic;
-    double basalt = planet.ledger.interiorBasalt;
+    double felsic = planet.ledger.interiorFelsic + planet.ledger.liveVolcanicFelsic;
+    double basalt = planet.ledger.interiorBasalt + planet.ledger.liveVolcanicBasalt;
     for (size_t i = 0; i < planet.felsic.size(); ++i) {
         felsic += planet.felsic[i] + planet.sediment[i];
         basalt += planet.basalt[i] + (planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[i]);

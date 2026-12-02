@@ -1,7 +1,11 @@
+// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (252 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "sphere/constant/Crust.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereRiverWater.hpp"
@@ -45,11 +49,14 @@ Material depositMaterialAt(const VolcanicDepositSample& deposit, double depth) {
     return depth < deposit.pyroclastM ? deposit.pyroclastMaterial : deposit.lavaMaterial;
 }
 
-void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& planet, Vec3 u, double filterMeters) {
+void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& planet, Vec3 u,
+                          double filterMeters, Vec3& gradient) {
     if (!planet.volcanicDeposits) return;
     column.volcanicDeposit = volcanicFlowDepositAt(planet, u, filterMeters);
     auto& deposit = column.volcanicDeposit;
-    if ((column.surface == Material::Snow || column.surface == Material::Ice) && deposit.iceMeltM > 0.0) {
+    const bool hadIce = column.surface == Material::Snow || column.surface == Material::Ice;
+    const double iceBefore = hadIce ? column.cover : 0.0;
+    if (hadIce && deposit.iceMeltM > 0.0) {
         deposit.iceMeltM = std::min(deposit.iceMeltM, column.cover);
         column.ground -= deposit.iceMeltM;
         column.cover -= deposit.iceMeltM;
@@ -65,11 +72,25 @@ void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& plane
     } else if (deposit.contactSeconds > 0.0) {
         column.surface = volcanicContactMaterial(column.surface, column.ground, column);
     }
+    if (deposited > 0.0 || (hadIce && column.cover != iceBefore)) {
+        const double stepM = std::max(filterMeters, VolcanicFlowCellM);
+        const double stepRad = stepM / PlanetRadius;
+        const auto frame = geographicFrame(u);
+        const auto netOffset = [&](Vec3 dir) {
+            const auto s = volcanicFlowDepositAt(planet, normalized(dir), filterMeters);
+            return s.lavaM + s.pyroclastM - (hadIce ? std::min(s.iceMeltM, iceBefore) : 0.0);
+        };
+        const double dE = (netOffset(u + frame.first * stepRad) - netOffset(u - frame.first * stepRad)) / (2.0 * stepM);
+        const double dN = (netOffset(u + frame.second * stepRad) - netOffset(u - frame.second * stepRad)) / (2.0 * stepM);
+        gradient = gradient + frame.first * dE + frame.second * dN;
+        column.slope = length(gradient - u * dot(gradient, u));
+    }
     if (deposit.contactSeconds > 0.0) {
         const Material contact = deposit.contactBaseM > 0.005 && deposit.pyroclastMaterial != Material::Air
             ? deposit.pyroclastMaterial
             : column.geologicalLavaM > 0.0 ? moltenMaterial(Material::Basalt) : column.preVolcanicSurface;
-        deposit.alterationDepthM = volcanicContactDepth(contact, deposit.contactSeconds, deposit.contactTemperatureK);
+        deposit.alterationDepthM = volcanicContactDepth(contact, deposit.contactSeconds,
+                                                        deposit.contactTemperatureK, deposit.ambientKelvin);
     }
 }
 
@@ -132,12 +153,22 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         column.cover = felsicCover + basaltCover;
         if (planet.landform) {
             const auto detail = sampleSphereLandform(*planet.landform, tri, u, filterMeters);
-            const double cover = double(detail.layers[2]) + detail.layers[3];
-            column.felsicM += detail.layers[0];
-            column.basaltM += detail.layers[1];
-            column.cover += cover;
-            column.ground += double(detail.layers[0]) + detail.layers[1] + cover;
+            const double dFelsic = std::max(-column.felsicM, double(detail.layers[0]));
+            const double dBasalt = std::max(-column.basaltM, double(detail.layers[1]));
+            const double dCover = std::max(-column.cover, double(detail.layers[2]) + double(detail.layers[3]));
+            column.felsicM += dFelsic;
+            column.basaltM += dBasalt;
+            column.cover += dCover;
+            column.ground += dFelsic + dBasalt + dCover;
             gradient = gradient + detail.gradient;
+        }
+    }
+    if (!primordial && !planet.craters.empty()) {
+        const ImpactRelief impact = evaluateImpactRelief(planet.craters, u, filterMeters, planet.time);
+        if (impact.offset != 0.0 || impact.residualHeatK > 0.0) {
+            column.ground += impact.offset;
+            gradient = gradient + impact.grad;
+            column.impactHeatK = impact.residualHeatK;
         }
     }
     column.slope = length(gradient - u * dot(gradient, u));
@@ -182,7 +213,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
         column.surface = moltenMaterial(Material::Basalt);
     }
     const double naturalBed = column.ground;
-    applyVolcanicDeposit(column, planet, u, filterMeters);
+    applyVolcanicDeposit(column, planet, u, filterMeters, gradient);
     if (!primordial && sphereWaterSurface(column) == DryWaterLevel && planet.riverWater) {
         const auto channel = sampleSphereRiver(planet, tri, u, filterMeters);
         if (channel.depthM > 0.0 && naturalBed + channel.depthM > column.ground) {
@@ -196,7 +227,8 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
 Material volcanicContactMaterial(Material material, double altitude, const SphereTerrainColumn& column) {
     const auto& deposit = column.volcanicDeposit;
     const double depth = column.ground - (deposit.lavaM + deposit.pyroclastM) + deposit.contactBaseM - altitude;
-    return volcanicContactAt(material, depth, deposit.contactSeconds, deposit.contactTemperatureK);
+    return volcanicContactAt(material, depth, deposit.contactSeconds,
+                             deposit.contactTemperatureK, deposit.ambientKelvin);
 }
 
 Material sphereSolidAt(const SpherePlanet&, const SphereTerrainColumn& column, Vec3, double altitude) {

@@ -1,4 +1,4 @@
-// Magmatic emplacement (638 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (658 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -67,14 +67,17 @@ size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM
 
 MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
                         double depth, double surfaceKelvin, double seconds,
-                        double solidus = PrimordialSolidusK) {
+                        double solidus = PrimordialSolidusK, double quenchFactor = 1.0) {
     if (stock.volume <= 0.0 && incoming.volume <= 0.0) return {};
     // First conductive mode of a layer cooled through its upper face. The
     // Stefan number reduces the rate to pay the silicate latent heat.
+    // Submarine / ocean-edge hydrothermal cracking accelerates lava quenching (Lister 1974).
     const double sensible = SilicateHeatCapacity * std::max(0.0, solidus - surfaceKelvin);
     const double stefan = sensible / (sensible + SilicateFusionJkg);
     const double mode = std::numbers::pi / (2.0 * depth);
-    const double interval = stefan > 0.0 ? seconds * SilicateThermalDiffusivity * stefan * mode * mode : 0.0;
+    const double interval = stefan > 0.0
+        ? seconds * SilicateThermalDiffusivity * std::max(1.0, quenchFactor) * stefan * mode * mode
+        : 0.0;
     const double cooled = interval > 0.0 ? -exact::expm1(-interval) : 0.0;
     // An eruption supplies melt throughout the interval. Integrate uniform
     // input into the decaying stock so it cools for less time than old melt.
@@ -465,8 +468,25 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             // basalt and above the incoming mafic intrusion and dense residue.
             const double felsicBottom = basaltBottom + felsicMeltDepth;
             const double emplacementDepth = felsicBottom > 0.0 ? std::min(depth, felsicBottom) : depth;
+            // Submarine and ocean-adjacent lava pools experience hydrothermal seawater quenching
+            // (Lister 1974; Hardee 1980), solidifying lava-pool rims from the ocean edge inward
+            // while strictly conserving total enthalpy released to the surface.
+            double lavaQuench = 1.0;
+            if (planet.surfaceWater > 0.0 && planet.surfaceKelvin < planet.state.boilingKelvin
+                && planet.oceanWet.size() == size_t(cells)) {
+                if (planet.oceanWet[i] != 0) {
+                    lavaQuench = 4.0;
+                } else {
+                    const uint8_t deg = grid.degree[i];
+                    int wetNbrs = 0;
+                    for (uint8_t k = 0; k < deg; ++k)
+                        if (planet.oceanWet[size_t(grid.neighbors[i][k])] != 0) ++wetNbrs;
+                    if (wetNbrs > 0 && deg > 0) lavaQuench = 1.0 + 2.5 * (double(wetNbrs) / double(deg));
+                }
+            }
             auto crystallizedIntrusion = coolStock(hot.intrusion, maficIntrusive, emplacementDepth, localSurface, seconds);
-            auto crystallizedLava = coolStock(hot.lava, extrusive, lavaDepth, localSurface, seconds);
+            auto crystallizedLava = coolStock(hot.lava, extrusive, lavaDepth, localSurface, seconds,
+                                              PrimordialSolidusK, lavaQuench);
             auto crystallizedFelsic = coolStock(hot.felsic, arcFelsicIncoming,
                                                 std::max(1000.0, basaltBottom + 0.5 * felsicMeltDepth),
                                                 localSurface, seconds, definition::Granite.solidus);

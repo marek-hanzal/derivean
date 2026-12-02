@@ -189,7 +189,7 @@ Lin, S.-J., and Rood, R. B. (1996). Multidimensional flux-form semi-Lagrangian t
 Watts, A. B. (2001). *Isostasy and Flexure of the Lithosphere*. Cambridge University Press. [Publisher sample](https://assets.cambridge.org/97805216/22721/sample/9780521622721ws.pdf)
 
 Burov, E. B., and Diament, M. (1995). The effective elastic thickness ($T_e$) of continental lithosphere: What does it really mean? *Journal of Geophysical Research: Solid Earth* 100(B3), 3905–3927. [DOI](https://doi.org/10.1029/94JB02770)
-- **Used in** `SphereSurface.cpp` for the spatially varying elastic plate $\nabla^2(D(x)\nabla^2 w) + \rho_m g w = \text{load}$ with local effective elastic thickness $T_e(x) = \min(30\text{ km}, 0.26 H(x))$ solved by Jacobi-preconditioned conjugate gradients.
+- **Used in** `SphereSurface.cpp` for the spatially varying elastic plate $\nabla^2(D(x)\nabla^2 w) + (\rho_m - \rho_{\text{fill}}) g w = \text{load}$ with isotherm/Moho-decoupled effective elastic thickness $T_e(x)$ (`60–100 km` cold cratons, `5–15 km` warm decoupled orogens, weakened by fault damage), submarine seawater restoring buoyancy (Watts 2001 Eq. 3.16), and broken-plate free-edge subduction trenches solved by Jacobi-preconditioned conjugate gradients.
 
 Banks, R. J., Parker, R. L., and Huestis, S. P. (1977). Isostatic compensation on a continental scale: Local versus regional mechanisms. *Geophysical Journal of the Royal Astronomical Society* 51(2), 431–452. Equations 6–9 give the load and buoyancy on the plate and add the geometric height of the load to its solved displacement in `SphereSurface.cpp`. [DOI](https://doi.org/10.1111/j.1365-246X.1977.tb06927.x)
 
@@ -298,7 +298,7 @@ Neukum, G., Ivanov, B. A. (1994). Crater size distributions and impact probabili
 Hartmann, W. K. (1970). Lunar cratering chronology. *Icarus* 13(2), 299–301. doi:10.1016/0019-1035(70)90058-8
 
 Shoemaker, E. M. (1962). Interpretation of lunar craters. In *Physics and Astronomy of the Moon* (ed. Z. Kopal), Academic Press, 283–359.
-- **Model:** exponential early planetary bombardment decay plus Late Heavy Bombardment surge shaping Hadean/Archean basins, paired with uniform $\sin^2\theta$ impact-angle distribution peaking at $45^\circ$.
+- **Model:** exponential early planetary bombardment decay ($e^{6.93 T}$, smoothly capped at the Hadean Late Veneer accretion ceiling) with direct Poisson sampling from the asteroid size–frequency distribution, paired with uniform $\sin^2\theta$ impact-angle distribution peaking at $45^\circ$.
 - **Used in:** `@simulation/src/sphere/fn/ImpactHistory.cpp` (`planetaryImpactFlux`, `seedPrimordialImpactors`); `@simulation/src/sphere/fn/ImpactTransport.cpp` (`activeImpactEvents`).
 
 ### Schultz and Gault 1990; Elbeshausen, Wünnemann and Collins 2013: oblique crater ellipticity and butterfly ejecta
@@ -332,7 +332,7 @@ Gifford, F. A. (1961). Use of routine meteorological observations for estimating
 ### Carslaw and Jaeger 1959: conductive cooling of impact melt sheets
 Carslaw, H. S., Jaeger, J. C. (1959). *Conduction of Heat in Solids* (2nd ed.). Oxford University Press. ISBN 0-19-853368-3.
 - **Model:** 1D conductive cooling of a finite-thickness impact melt sheet ($\operatorname{erf}(h / (2\sqrt{\kappa t}))$) yielding post-impact surface residual thermal anomalies that cool over geological time.
-- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`evaluateImpactRelief`); `@simulation/src/sphere/fn/SphereQuery.cpp`.
+- **Used in:** `@simulation/src/sphere/fn/Impacts.cpp` (`evaluateImpactRelief`); `@simulation/src/sphere/fn/SphereTerrain.cpp` (`sampleSphereTerrain`); `@simulation/src/sphere/fn/SphereQuery.cpp`.
 - `@simulation/src/sphere/fn/SphereCrustMelt.cpp` samples the two-half-space conduction profile $T_{\text{host}} + \frac{1}{2}(T_{\text{intrusion}} - T_{\text{host}})\operatorname{erfc}(x/(2\sqrt{\kappa t}))$ (§2.4 Eq. 14) in the hydrated rock above an intrusion and caps melting by its available heat.
 
 ## Deep-time Hadean cooling, lithological and biosphere evolution
@@ -673,9 +673,9 @@ Li, Y., and Gurnis, M. (2024). Rapid shear zone weakening during subduction init
 
 Sizova, E., Gerya, T., Brown, M., and Perchuk, L. L. (2010). Subduction styles in the Precambrian: Insight from numerical experiments. *Lithos* 116(3–4), 209–229. Together with van Hunen & van den Berg (2008), bounds the minimum Archean coherent oceanic slab thickness (`~22 km`) for sustained one-sided subduction in `SphereSubduction.cpp`. [DOI](https://doi.org/10.1016/j.lithos.2009.05.028)
 
-Zhong, S., and Gurnis, M. (1994). Controls on trench topography from dynamic models of subducted slabs. *Journal of Geophysical Research: Solid Earth* 99(B8), 15683–15695. Dynamic trench drawdown saturation (~5.5 km below abyssal plain) from viscous slab suction informs `updateSphereElevation` in `SphereSurface.cpp`. [DOI](https://doi.org/10.1029/94JB00809)
+Zhong, S., and Gurnis, M. (1994). Controls on trench topography from dynamic models of subducted slabs. *Journal of Geophysical Research: Solid Earth* 99(B8), 15683–15695. Dynamic trench drawdown saturation (<= 6.5 km below abyssal plain) from viscous slab suction and free-edge broken-plate decoupling inform `updateSphereElevation` in `SphereSurface.cpp`. [DOI](https://doi.org/10.1029/94JB00809)
 
-Billen, M. I., and Gurnis, M. (2001). A low viscosity wedge in subduction zones. *Earth and Planetary Science Letters* 193(1–2), 227–236. Mantle-wedge viscous decoupling and finite flexural trench width (~200 km) controlling trench depth inform `updateSphereElevation` in `SphereSurface.cpp`. [DOI](https://doi.org/10.1016/S0012-821X(01)00482-4)
+Billen, M. I., and Gurnis, M. (2001). A low viscosity wedge in subduction zones. *Earth and Planetary Science Letters* 193(1–2), 227–236. Mantle-wedge viscous decoupling and local flexural trench half-wavelength $\pi\alpha$ controlling trench depth inform `updateSphereElevation` in `SphereSurface.cpp`. [DOI](https://doi.org/10.1016/S0012-821X(01)00482-4)
 
 Gaskell, P. H., and Lau, A. K. C. (1988). Curvature-compensated convective transport: SMART, a new boundedness-preserving transport algorithm. *International Journal for Numerical Methods in Fluids* 8(6), 617–641. Bounded compressive advection at steep material discontinuities informs the ocean–continent margin flux blend in `SphereCrustTransport.cpp`. [DOI](https://doi.org/10.1002/fld.1650080602)
 
@@ -716,3 +716,11 @@ Byerlee, J. (1978). Friction of rocks. *Pure and Applied Geophysics* 116(4–5),
 Bürgmann, R., and Dresen, G. (2008). Rheology of the lower crust and upper mantle: Evidence from rock mechanics, geodesy, and field observations. *Annual Review of Earth and Planetary Sciences* 36, 531–567. Effective quartz-feldspar continental lower-crustal viscosity supporting normal 35 km continental GPE informs `QuartzRefEta` in `LidStrength.cpp`. [DOI](https://doi.org/10.1146/annurev.earth.36.031207.124326)
 
 Saffer, D. M., and Tobin, H. J. (2011). Hydrogeology and mechanics of subduction zone forearcs: Fluid flow and pore pressure. *Annual Review of Earth and Planetary Sciences* 39, 157–186. Elevated pore-fluid pressure and weak phyllosilicate/serpentinite gouge reducing effective wet oceanic friction inform `SphereRheology.cpp`. [DOI](https://doi.org/10.1146/annurev-earth-040610-133408)
+
+UNESCO (1981). *Tenth Report of the Joint Panel on Oceanographic Tables and Standards*. UNESCO Technical Papers in Marine Science 36. Standard surface seawater density (`1025 kg/m³`) and liquid water heat capacity (`4184 J/(kg·K)`) inform `Water.hpp`, `SphereSurface.cpp`, and `Impacts.cpp`.
+
+Lister, C. R. B. (1974). On the penetration of water into hot rock. *Geophysical Journal of the Royal Astronomical Society* 39(3), 465–509; and Hardee, H. C. (1980). Solidification in Kilauea Iki lava lake. *Journal of Volcanology and Geothermal Research* 7(3–4), 211–223. Hydrothermal quenching of submarine and ocean-margin surface basalt flows informs `coolStock` in `SphereHeatPipes.cpp`. [DOI](https://doi.org/10.1111/j.1365-246X.1974.tb05468.x) · [DOI](https://doi.org/10.1016/0377-0273(80)90030-X)
+
+Neukum, G., Ivanov, B. A., and Hartmann, W. K. (2001). Cratering records in the inner Solar System in relation to the lunar reference system. *Space Science Reviews* 96, 55–86; Ivanov, B. A. (2001). Mars/Moon cratering rate ratio estimates. *Space Science Reviews* 96, 87–104; Stuart, J. S., and Binzel, R. P. (2004). Bias-corrected population, size distribution, and impact hazard for the near-Earth objects. *Icarus* 170(2), 295–311; and Marchi, S., Bottke, W. F., Elkins-Tanton, L. T., Bierhaus, M., Wuennemann, K., Morbidelli, A., and Kring, D. A. (2014). Widespread mixing and burial of Earth's Hadean crust by asteroid impacts. *Nature* 511, 578–582. Direct Poisson impactor sampling, present-day Chicxulub cadence (~1 per 100 Myr), and Hadean Late Veneer flux saturation inform `ImpactHistory.cpp`. [DOI](https://doi.org/10.1023/A:1011989004263) · [DOI](https://doi.org/10.1023/A:1011941121102) · [DOI](https://doi.org/10.1016/j.icarus.2004.03.018) · [DOI](https://doi.org/10.1038/nature13539)
+
+Sleep, N. H., Zahnle, K. J., Kasting, J. F., and Morowitz, H. J. (1989). Annihilation of ecosystems by large asteroid impacts on the early Earth. *Nature* 342, 139–142; and Zahnle, K. J., and Sleep, N. H. (2006). Impacts and the early evolution of life. In *Comets and the Origin and Evolution of Life* (eds. P. J. Thomas et al.), Springer, 207–251. Giant-impact ocean vaporization coupling informs `applyCratersToPlanet` in `Impacts.cpp`. [DOI](https://doi.org/10.1038/342139a0)

@@ -5,6 +5,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -43,30 +44,69 @@ Vec3 velocityAt(const SpherePlanet& planet, Vec3 at) {
          + planet.velocity[tri.v[2]] * tri.w[2];
 }
 
+// Deterministic exact Poisson draw: Knuth for lambda <= 25, Box-Muller normal for large Hadean lambda.
+int samplePoisson(double lambda, uint64_t key) {
+    if (!(lambda > 0.0)) return 0;
+    if (lambda <= 25.0) {
+        const double expNegLambda = exact::exp(-lambda);
+        double prod = 1.0;
+        int count = 0;
+        const int limit = int(lambda * 6.0) + 64;
+        for (int draw = 0; draw < limit; ++draw) {
+            prod *= std::max(1.0e-15, unitHash(key ^ hash(uint64_t(draw), 0x7777ULL)));
+            if (prod <= expNegLambda) break;
+            ++count;
+        }
+        return count;
+    }
+    const double u1 = std::clamp(unitHash(key ^ 0x1111ULL), 1.0e-12, 1.0 - 1.0e-12);
+    const double u2 = unitHash(key ^ 0x2222ULL);
+    const double z = std::sqrt(-2.0 * exact::log(u1)) * exact::cos(2.0 * std::numbers::pi * u2);
+    return std::max(0, int(std::llround(lambda + std::sqrt(lambda) * z)));
+}
+
 } // namespace
 
 double planetaryImpactFlux(double planetAgeYears) {
     const double tGyr = std::clamp(planetAgeYears * 1.0e-9, 0.0, 20.0);
-    // Neukum & Ivanov (1994) / Hartmann (1970) exponential accretion decay + Late Heavy Bombardment (~0.65 Gyr).
-    const double accretionTail = 420.0 * exact::exp(-4.6 * tGyr);
-    const double lhbPulse = 110.0 * exact::exp(-exact::pow((tGyr - 0.65) / 0.14, 2.0));
-    return 1.0 + accretionTail + lhbPulse;
+    // Neukum & Ivanov (1994) / Neukum et al. (2001) exponential cratering chronology
+    // dN/dt / (dN/dt)_0 = 1 + 4.50e-10 * exp(6.93 * T_Ga), smoothly capped at the
+    // Hadean Late Veneer accretion ceiling (~2500x; Marchi et al. 2014).
+    const double ageBeforePresentGyr = std::max(0.0, 4.60 - tGyr);
+    const double raw = 4.50e-10 * exact::exp(6.93 * ageBeforePresentGyr);
+    constexpr double LateVeneerCap = 2500.0;
+    return 1.0 + raw / (1.0 + raw / LateVeneerCap);
 }
 
 std::vector<PrimordialImpactor> seedPrimordialImpactors(uint64_t seed) {
     std::vector<PrimordialImpactor> bodies;
+    // Direct Poisson sampling from the present-day terrestrial impactor SFD
+    // N(>D) = 1e-8 yr^-1 * (D / 10 km)^-2.35 (Ivanov 2001; Stuart & Binzel 2004)
+    // scaled linearly by planetaryImpactFlux(t) (no sqrt compression or 26 km cap).
+    // Adapts catalog D_min(flux) only to keep catalog size compact while sampling
+    // all Chicxulub-class (>= 10 km) and giant Late Veneer (<= 350 km) bodies exactly.
+    constexpr double PresentChicxulubRatePerYr = 1.0e-8; // ~1 per 100 Myr for D >= 10 km
+    constexpr double SfdSlope = 2.35;
+    constexpr double ReferenceDiamM = 10'000.0;
+    constexpr double MaxImpactorDiamM = 350'000.0;
     for (int w = 0; w < int(HistoryYears / WindowYears); ++w) {
         const double start = w * WindowYears;
         const double flux = planetaryImpactFlux(start + 0.5 * WindowYears);
-        const int slots = std::clamp(int(std::ceil(0.45 * std::sqrt(flux))), 1, 8);
-        const double sampleShare = std::clamp(0.32 * std::sqrt(flux) / slots, 0.05, 0.85);
-        for (int s = 0; s < slots; ++s) {
+        // Cap catalog D_min at 10 km so 100% of Chicxulub-class (>= 10 km) impactors are
+        // sampled even during the Hadean/LHB peak (W4-C3).
+        const double dMinM = std::clamp(1'600.0 * exact::pow(flux, 1.0 / SfdSlope), 1'600.0, 10'000.0);
+        const double rateAboveMin = flux * PresentChicxulubRatePerYr
+            * exact::pow(ReferenceDiamM / dMinM, SfdSlope);
+        const double lambda = rateAboveMin * WindowYears;
+        const uint64_t winKey = stream(seed, 0x494d5041435453ULL) ^ hash(uint64_t(w), 0x504f4953ULL);
+        const int count = samplePoisson(lambda, winKey);
+        const double minTerm = exact::pow(dMinM, -SfdSlope);
+        const double maxTerm = exact::pow(MaxImpactorDiamM, -SfdSlope);
+        for (int s = 0; s < count; ++s) {
             const uint64_t key = stream(seed, 0x494d5041435453ULL) ^ hash(uint64_t(w), uint64_t(s));
-            if (unitHash(key ^ 0x01ULL) >= sampleShare) continue;
             const double arrival = start + unitHash(key ^ 0x02ULL) * WindowYears;
-            const double size = std::max(1.0e-4, unitHash(key ^ 0x03ULL));
-            const double early = 1.0 + 1.8 * exact::exp(-arrival / 1.1e9);
-            const double diameter = std::clamp(180.0 * early * exact::pow(size, -0.44), 140.0, 26'000.0);
+            const double u = std::clamp(unitHash(key ^ 0x03ULL), 1.0e-9, 1.0 - 1.0e-9);
+            const double diameter = exact::pow(minTerm - u * (minTerm - maxTerm), -1.0 / SfdSlope);
             const double speed = 14.0 + 16.0 * unitHash(key ^ 0x04ULL);
             const double sinSq = std::clamp(unitHash(key ^ 0x05ULL), 0.011, 1.0);
             const double angle = exact::asin(std::sqrt(sinSq)) * (180.0 / std::numbers::pi);
@@ -96,12 +136,28 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
             * (dot(crater.impactDirTangent, after) / (1.0 + dot(before, after)));
 
         const int cell = locateCell(grid, after);
-        const double melt = planet.magmaShare[cell];
-        const double radiusKm = crater.radiusM / 1000.0;
-        const double gardening = 1.0 / (1.8e9 * std::max(0.1, radiusKm));
-        const double viscous = melt * melt / (8.0 * Myr);
-        const double erased = slabVolumeAt(planet, cell) / (grid.area[cell] * 7100.0) / (28.0 * Myr);
-        crater.freshness *= exact::exp(-dt * (gardening + viscous + erased));
+        const size_t ci = size_t(cell);
+        const double melt = planet.magmaShare[ci];
+        const double radiusKm = std::max(0.2, crater.radiusM / 1000.0);
+        const double depthM = std::max(50.0, crater.depthM);
+        // Couple crater erasure to subaerial fluvial runoff (gated by !submerged so abyssal
+        // seafloor craters are not eroded by rain, using committed riverDischarge rather than
+        // publishSurface-only precipitation for bit-exact seek determinism), tectonic strain
+        // rate, subduction recycling, and warm/molten viscous relaxation (W4-C3).
+        const bool submerged = sphereExposedSurfaceAt(planet, ci) > planet.elevation[ci];
+        const double runoffMPerYr = (!submerged && planet.surfaceWater > 0.0 && planet.riverDischarge.size() == size_t(grid.cells))
+            ? std::min(5.0, std::max(0.0, double(planet.riverDischarge[ci]) / grid.area[ci])) : 0.0;
+        const double slope = planet.macroGrad.size() == size_t(grid.cells) ? length(planet.macroGrad[ci]) : 0.0;
+        const double erosiveRateMPerYr = 5.0e-6 * runoffMPerYr * (1.0 + 15.0 * slope);
+        const double erosion = erosiveRateMPerYr / depthM;
+        const double tectonicShear = planet.strainRate.size() == size_t(grid.cells)
+            ? 0.25 * std::max(0.0, double(planet.strainRate[ci])) : 0.0;
+        const double lidKm = planet.solidLid.size() == size_t(grid.cells) ? double(planet.solidLid[ci]) * 0.001 : 60.0;
+        const double thermalRelax = lidKm < 25.0 ? ((25.0 - lidKm) / 25.0) / (45.0 * Myr) : 0.0;
+        const double gardening = 1.0 / (2.5e9 * radiusKm);
+        const double viscous = melt * melt / (8.0 * Myr) + thermalRelax;
+        const double erased = slabVolumeAt(planet, ci) / (grid.area[ci] * 7100.0) / (28.0 * Myr);
+        crater.freshness *= exact::exp(-dt * (gardening + erosion + tectonicShear + viscous + erased));
     }
     std::erase_if(planet.craters, [](const ImpactCrater& crater) { return crater.freshness < 0.06; });
 
@@ -110,15 +166,20 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
     const auto first = std::upper_bound(bodies.begin(), bodies.end(), fromYears,
         [](double time, const PrimordialImpactor& body) { return time < body.arrivalYears; });
     if (first == bodies.end() || first->arrivalYears > toYears) return false;
-    updateSphereAtmosphericDatum(planet, workers);
+    bool datumUpdated = false;
     for (auto it = first; it != bodies.end() && it->arrivalYears <= toYears; ++it) {
         const auto& body = *it;
         const size_t cell = size_t(locateCell(grid, body.direction));
+        const double melt = planet.magmaShare[cell];
+        if (melt >= 1.0) continue;
+        if (!datumUpdated) {
+            updateSphereAtmosphericDatum(planet, workers);
+            datumUpdated = true;
+        }
         const auto environment = sphereImpactEnvironment(planet, cell);
         const auto sc = computeImpactScaling(body.diameterM, body.velocityKmS, body.angleDeg, body.kind, environment);
         if (sc.airburst || sc.finalDiameterM < 2000.0) continue;
-        const double melt = planet.magmaShare[cell];
-        if (melt >= 1.0 || (melt > 0.78 && sc.finalDiameterM < 60'000.0)) continue;
+        if (melt > 0.78 && sc.finalDiameterM < 60'000.0) continue;
         planet.craters.push_back(ImpactCrater{
             .id = body.id,
             .unitDir = body.direction,

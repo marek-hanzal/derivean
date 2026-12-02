@@ -1,7 +1,10 @@
-// Cohesive near-field verification (278 lines): timing, transport, thermal contact,
+// Cohesive near-field verification (313 lines): timing, transport, thermal contact,
 // overlapping deposits and immutable terrain are exercised by the same eruption contract.
-#include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MeltHeat.hpp"
+#include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/VolcanicFlow.hpp"
 #include "sphere/fn/VolcanicFlowStep.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
@@ -158,6 +161,19 @@ void checkContact() {
         && volcanicContactMaterial(Material::Clay, 8.0, column) == Material::Clay
         && volcanicContactMaterial(Material::Clay, 9.98, {}) == Material::Clay,
             "no alteration above the original ground, deep below contact, or outside the heated footprint");
+    // W4-C4: Conductive contact never inflates contactSeconds beyond physical elapsed duration,
+    // and multi-tick heating through >= 0.25 m tuff diffuses without a discrete Zeno trap.
+    VolcanicDepositCell hot;
+    conductVolcanicContact(hot, 1450.0, 1200.0, 0.0, 288.0, Material::Soil);
+    require(hot.contactSeconds > 0.0f && hot.contactSeconds <= 1200.01f && hot.peakContactK > 710.0f,
+            "analytical effusivity contact heats the floor without inflating physical contact duration",
+            hot.contactSeconds);
+    VolcanicDepositCell insulated;
+    for (int tick = 0; tick < 6000; ++tick)
+        conductVolcanicContact(insulated, 1450.0, 12.0, 0.25, 288.0, Material::Tuff);
+    require(insulated.heatingSeconds > 70'000.0f && insulated.contactSeconds > 100.0f,
+            "multi-tick conductive heating penetrates 0.25 m insulating tuff without a Zeno trap",
+            insulated.contactSeconds);
 }
 
 void checkOverlap() {
@@ -263,6 +279,25 @@ void checkFirstJump() {
     require(vent != vents.end() && std::abs(vent->site.ventElevationM + column.volcanicDeposit.lavaM +
            column.volcanicDeposit.pyroclastM - column.volcanicDeposit.iceMeltM - column.ground) < 1e-6,
            "geology refresh keeps the vent datum beneath live deposits without double counting them");
+    require(budgetError(world.planet) < 1e-12 && waterBudgetError(world.planet) < 1e-12,
+           "live volcanic flow emission strictly conserves planetary rock and water ledgers",
+           budgetError(world.planet));
+    const double debitedLive = world.planet.ledger.liveVolcanicFelsic + world.planet.ledger.liveVolcanicBasalt;
+    const double emittedSurface = world.volcanicFlows.emittedM3[0] + world.volcanicFlows.emittedM3[1];
+    require(debitedLive > emittedSurface && world.planet.felsic == old.felsic && world.planet.basalt == old.basalt,
+           "live volcanic debit tracks surface flows plus airborne ash without double-crediting macro planet crust",
+           debitedLive - emittedSurface);
+
+    // W4-C4: Stratospheric volcanic plume humidity uses sub-freezing ice q_sat (Murphy & Koop 2005)
+    // rather than clamping to 273.16 K triple point (800x too low).
+    SpectralAir stratAir = world.air;
+    std::fill(stratAir.temperature.begin(), stratAir.temperature.end(), 210.0);
+    const auto stratFx = volcanicEffectsAt(stratAir, forecast->event, source.unitDir,
+                                           source.ventElevationM + 10'000.0,
+                                           forecast->event.startSeconds + 600.0);
+    require(stratFx.humidityDelta > 0.5,
+            "stratospheric eruption plume reaches high relative humidity at 210 K using ice sublimation qSat",
+            stratFx.humidityDelta);
 }
 
 } // namespace

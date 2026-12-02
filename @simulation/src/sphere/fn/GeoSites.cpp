@@ -128,13 +128,27 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
         for (size_t k = firstVent; k < sites.size(); ++k) {
             GeoSite& site = sites[k];
             const size_t i = size_t(site.cell);
-            // Province size and silica content set the geometry of the eruptible reservoir.
-            const double crust = planet.felsic.size() == n ? planet.felsic[i] / grid.area[i] : 0.0;
-            const double crustalSpace = std::clamp(crust / 25'000.0, 0.0, 1.0);
-            const double basaltThickness = planet.basalt.size() == n ? planet.basalt[i] / grid.area[i] : 0.0;
-            const double maficSpace = std::min(1.0, std::sqrt(std::max(0.0, basaltThickness) / 19'000.0));
-            const double radius = site.silicic ? 750.0 + 2400.0 * crustalSpace * crustalSpace : 300.0 + 610.0 * maficSpace;
-            site.chamberM3 = 4.0 * std::numbers::pi / 3.0 * radius * radius * radius;
+            // Derive eruptible chamber volume from actual local crustal magma stocks when
+            // present (Mastin et al. 2009; Huppert & Woods 2002), falling back to crustal
+            // space geometry only when an active feeder has no stored magma body yet.
+            double chamberM3 = 0.0;
+            if (planet.magmaticCrust.size() == n) {
+                const auto& mc = planet.magmaticCrust[i];
+                const double localMeltM3 = site.silicic
+                    ? mc.felsic.volume
+                    : (mc.intrusion.volume + mc.lava.volume);
+                if (localMeltM3 > 0.0)
+                    chamberM3 = std::min(localMeltM3, std::clamp(0.05 * localMeltM3, 1.0e8, 2.0e11));
+            }
+            if (!(chamberM3 > 0.0)) {
+                const double crust = planet.felsic.size() == n ? planet.felsic[i] / grid.area[i] : 0.0;
+                const double crustalSpace = std::clamp(crust / 25'000.0, 0.0, 1.0);
+                const double basaltThickness = planet.basalt.size() == n ? planet.basalt[i] / grid.area[i] : 0.0;
+                const double maficSpace = std::min(1.0, std::sqrt(std::max(0.0, basaltThickness) / 19'000.0));
+                const double radius = site.silicic ? 750.0 + 2400.0 * crustalSpace * crustalSpace : 300.0 + 610.0 * maficSpace;
+                chamberM3 = 4.0 * std::numbers::pi / 3.0 * radius * radius * radius;
+            }
+            site.chamberM3 = chamberM3;
             site.chamberBirthSeconds = planet.crustAge.size() == n ? -double(planet.crustAge[i]) * YearSeconds : 0.0;
             site.ventElevationM = planet.elevation.size() == n ? planet.elevation[i] : 0.0;
         }

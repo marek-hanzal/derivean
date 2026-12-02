@@ -40,6 +40,7 @@ void coolVolcanicBody(VolcanicMobile& body, VolcanicFlowRegion& region, Volcanic
                       VolcanicFlowEdits& edits, uint32_t cell, double thickness, double waterDepthM,
                       double substrateTopM, double dt);
 void heatVolcanicFloor(VolcanicDepositRegion& deposits, VolcanicFlowEdits& edits, uint32_t cell,
-                       double kelvin, double dt, double substrateTopM);
+                       double kelvin, double dt, double substrateTopM, double ambientKelvin = 288.0,
+                       Material substrate = Material::Soil);
 
 } // namespace derivean::sim

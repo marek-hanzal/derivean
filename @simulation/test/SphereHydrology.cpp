@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (854 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1120 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -815,9 +815,195 @@ void checkLakeSedimentOutlet() {
     spilling.precipitation[OutletInlet] = 4.0f;
     erodeSphereSurface(spilling, 1.0);
     expect(spilling.riverDischarge[Outlet] > 0.0 && spilling.riverDischarge[OtherSill] == 0.0 &&
-               spilling.basaltSediment[Outlet] > 0.0 && spilling.sediment[OtherFloor] > 0.0 &&
+               spilling.basaltSediment[Outlet] > 0.0 &&
+               spilling.basaltSediment[OutletFloor] > 20.0 * spilling.basaltSediment[Outlet] &&
+               spilling.sediment[OtherFloor] > 0.0 &&
                spilling.sediment[OtherSill] == 0.0 && budgetError(spilling) < 1e-12,
-           "actual overflow carries outlet load while the other arm retains its own load");
+           "actual overflow traps >95% of incoming sediment in the lake while passing fine washload");
+}
+
+void checkMeshIndependentFluvialErosion() {
+    // Identical 1,000 km trunk river discretized at L5 (200 km), L6 (100 km), and L7 (50 km)
+    // cell spacings with identical discharge Q and slope S must yield bedrock incision depth
+    // and coastal sediment delivery agreeing within 10% across L5, L6, and L7 (W4-C2).
+    const auto runSpacing = [](int landCells) {
+        constexpr double ReachLengthM = 1'000'000.0;
+        constexpr double BasinWidthM = 200'000.0; // fixed 2D watershed width across L5, L6, L7
+        constexpr double DropM = 2000.0;
+        constexpr double HeadwaterQ = 1.0e11; // m³/yr
+        const double dx = ReachLengthM / double(landCells);
+        const int count = landCells + 1; // cell 0 = ocean mouth, 1..landCells = river reach
+        auto grid = std::make_shared<IcoGrid>();
+        grid->cells = count;
+        grid->area.assign(size_t(count), dx * BasinWidthM);
+        grid->degree.resize(size_t(count));
+        grid->neighbors.resize(size_t(count));
+        grid->cellEdges.resize(size_t(count));
+        for (int i = 0; i < landCells; ++i) {
+            const int edge = int(grid->edges.size());
+            grid->edges.push_back({.left = i, .right = i + 1, .distance = dx});
+            for (const int c : {i, i + 1}) {
+                const int slot = grid->degree[size_t(c)]++;
+                grid->neighbors[size_t(c)][size_t(slot)] = (c == i) ? (i + 1) : i;
+                grid->cellEdges[size_t(c)][size_t(slot)] = edge;
+            }
+        }
+        SpherePlanet p;
+        p.grid = grid;
+        p.seaLevel = 0.0;
+        p.surfaceWater = 1.0e16;
+        p.oceanWet.assign(size_t(count), 0);
+        p.oceanWet[0] = 1;
+        p.elevation.resize(size_t(count));
+        p.elevation[0] = -100.0f;
+        for (int i = 1; i <= landCells; ++i) p.elevation[size_t(i)] = float(DropM * double(i) / double(landCells));
+        p.temperature.assign(size_t(count), 290.0f);
+        p.precipitation.assign(size_t(count), 0.0f);
+        p.precipitation[size_t(landCells)] = float(HeadwaterQ / grid->area[size_t(landCells)]);
+        p.felsic.assign(size_t(count), 0.0);
+        p.basalt.assign(size_t(count), 0.0);
+        p.sediment.assign(size_t(count), 0.0);
+        p.basaltSediment.assign(size_t(count), 0.0);
+        double initialBasalt = 0.0;
+        for (int i = 1; i <= landCells; ++i) {
+            p.basalt[size_t(i)] = 5000.0 * grid->area[size_t(i)];
+            initialBasalt += p.basalt[size_t(i)];
+        }
+        p.ledger.initialBasalt = initialBasalt;
+        erodeSphereSurface(p, 1.0e6);
+        expect(budgetError(p) < 1e-12, "mesh-independent fluvial erosion conserves rock budget");
+        double meanCutM = 0.0;
+        for (int i = 1; i <= landCells; ++i)
+            meanCutM += (5000.0 * grid->area[size_t(i)] - p.basalt[size_t(i)]) / grid->area[size_t(i)];
+        meanCutM /= double(landCells);
+        const double deliveryFrac = p.basaltSediment[0] / std::max(1.0, initialBasalt - std::accumulate(p.basalt.begin(), p.basalt.end(), 0.0));
+        return std::pair{meanCutM, deliveryFrac};
+    };
+    const auto [d5, f5] = runSpacing(5);   // L5 (~200 km)
+    const auto [d6, f6] = runSpacing(10);  // L6 (~100 km)
+    const auto [d7, f7] = runSpacing(20);  // L7 (~50 km)
+    expect(d5 > 1.0 && std::abs(d6 - d5) / d6 < 0.10 && std::abs(d7 - d6) / d7 < 0.10,
+           "fluvial bedrock incision depth matches within 10% across L5, L6, and L7", d5, d7);
+    expect(f5 > 0.1 && std::abs(f6 - f5) / f6 < 0.10 && std::abs(f7 - f6) / f7 < 0.10,
+           "fluvial coastal sediment delivery fraction matches within 10% across L5, L6, and L7", f5, f7);
+
+    // Thin-cover stripping must never double-count bedrock incision (bedrockCut(1 m cover) <= bedrockCut(0 m cover)),
+    // and alteredCrust.residue removal must be tracked in exchange->removedM3[1].
+    {
+        auto makeReach = [](double coverM, bool residueOnly) {
+            auto g = std::make_shared<IcoGrid>();
+            g->cells = 2;
+            g->area = {1.0e10, 1.0e10};
+            g->degree = {1, 1};
+            g->neighbors = {{{1}}, {{0}}};
+            g->cellEdges = {{{0}}, {{0}}};
+            g->edges = {{.left = 0, .right = 1, .distance = 100'000.0}};
+            SpherePlanet p;
+            p.grid = g;
+            p.seaLevel = 0.0;
+            p.surfaceWater = 1.0e16;
+            p.oceanWet = {1, 0};
+            p.elevation = {-100.0f, 1500.0f};
+            p.temperature = {290.0f, 290.0f};
+            p.precipitation = {0.0f, 10.0f};
+            p.felsic = {0.0, 0.0};
+            p.basalt = {0.0, residueOnly ? 0.0 : 5000.0 * g->area[1]};
+            p.sediment = {0.0, coverM * (2550.0 / 2700.0) * g->area[1]};
+            p.basaltSediment = {0.0, 0.0};
+            p.alteredCrust.resize(2);
+            if (residueOnly) p.alteredCrust[1].residue = 5000.0 * g->area[1];
+            p.ledger.initialFelsic = p.sediment[1];
+            p.ledger.initialBasalt = p.basalt[1] + p.alteredCrust[1].residue;
+            return p;
+        };
+        auto bare = makeReach(0.0, false);
+        auto thin = makeReach(1.0, false);
+        erodeSphereSurface(bare, 1.0e6);
+        erodeSphereSurface(thin, 1.0e6);
+        const double bareCut = 5000.0 * 1.0e10 - bare.basalt[1];
+        const double thinCut = 5000.0 * 1.0e10 - thin.basalt[1];
+        expect(bareCut > 0.0 && thinCut <= bareCut && budgetError(thin) < 1e-12,
+               "thin alluvial cover stripping never increases bedrock incision above bare rock", thinCut / bareCut);
+
+        auto res = makeReach(0.0, true);
+        std::vector<SphereRiverExchange> ex(2);
+        erodeSphereSurface(res, 1.0e6, ex);
+        const double resCut = 5000.0 * 1.0e10 - res.alteredCrust[1].residue;
+        expect(resCut > 0.0 && std::abs(ex[1].removedM3[1] - resCut) < 1e-12 * resCut && budgetError(res) < 1e-12,
+               "fluvial exchange tracks removed alteredCrust residue in removedM3[1]", ex[1].removedM3[1], resCut);
+    }
+
+    // Active hyperpycnal turbidity canyon incision: distinguishes bedrock (0.05x) from soft mud
+    // and agrees across L5 vs L6 spacing while strictly conserving rock mass.
+    {
+        const auto runTurbidity = [](int slopeCells, bool mudCover) {
+            constexpr double SlopeLen = 400'000.0;
+            constexpr double WidthM = 200'000.0;
+            const double dx = SlopeLen / double(slopeCells);
+            const int count = slopeCells + 2; // 0 = high land, 1..slopeCells = marine slope, count-1 = abyss
+            auto g = std::make_shared<IcoGrid>();
+            g->cells = count;
+            g->area.assign(size_t(count), dx * WidthM);
+            g->area[0] = 2.0e11; // semi-arid mountain catchment (Yellow-River-like hyperpycnal flux)
+            g->degree.resize(size_t(count));
+            g->neighbors.resize(size_t(count));
+            g->cellEdges.resize(size_t(count));
+            for (int i = 0; i < count - 1; ++i) {
+                const int e = int(g->edges.size());
+                g->edges.push_back({.left = i, .right = i + 1, .distance = (i == 0) ? 20'000.0 : dx});
+                for (int c : {i, i + 1}) {
+                    const int slot = g->degree[size_t(c)]++;
+                    g->neighbors[size_t(c)][size_t(slot)] = (c == i) ? (i + 1) : i;
+                    g->cellEdges[size_t(c)][size_t(slot)] = e;
+                }
+            }
+            SpherePlanet p;
+            p.grid = g;
+            p.seaLevel = 0.0;
+            p.salinity = 35.0;
+            p.surfaceWater = 1.0e18;
+            p.oceanWet.assign(size_t(count), 1);
+            p.oceanWet[0] = 0;
+            p.elevation.resize(size_t(count));
+            p.elevation[0] = 6000.0f;
+            for (int i = 1; i <= slopeCells; ++i)
+                p.elevation[size_t(i)] = float(-100.0 - 4000.0 * double(i - 1) / double(slopeCells));
+            p.elevation[size_t(count - 1)] = -4200.0f;
+            p.temperature.assign(size_t(count), 290.0f);
+            p.precipitation.assign(size_t(count), 0.0f);
+            p.precipitation[0] = float(2.0e10 / g->area[0]); // hyperpycnal sediment-rich flood
+            p.felsic.assign(size_t(count), 0.0);
+            p.basalt.assign(size_t(count), 0.0);
+            p.sediment.assign(size_t(count), 0.0);
+            p.basaltSediment.assign(size_t(count), 0.0);
+            p.sediment[0] = 800.0 * g->area[0];
+            p.basalt[0] = 5000.0 * g->area[0];
+            double initRock = 0.0;
+            for (int i = 1; i <= slopeCells; ++i) {
+                if (mudCover) p.basaltSediment[size_t(i)] = 500.0 * g->area[size_t(i)];
+                p.basalt[size_t(i)] = 5000.0 * g->area[size_t(i)];
+                initRock += p.basalt[size_t(i)] + p.basaltSediment[size_t(i)];
+            }
+            p.ledger.initialFelsic = p.sediment[0];
+            p.ledger.initialBasalt = p.basalt[0] + initRock;
+            erodeSphereSurface(p, 1.0e6);
+            expect(budgetError(p) < 1e-12, "hyperpycnal turbidity incision conserves rock mass");
+            double slopeCutM = 0.0;
+            for (int i = 1; i <= slopeCells; ++i) {
+                const double cutVol = (5000.0 * g->area[size_t(i)] - p.basalt[size_t(i)])
+                    + (mudCover ? std::max(0.0, 500.0 * g->area[size_t(i)] - p.basaltSediment[size_t(i)]) : 0.0);
+                slopeCutM += cutVol / g->area[size_t(i)];
+            }
+            return slopeCutM / double(slopeCells);
+        };
+        const double rockL5 = runTurbidity(2, false);
+        const double rockL6 = runTurbidity(4, false);
+        const double mudL6 = runTurbidity(4, true);
+        expect(rockL5 > 0.01 && rockL6 > 0.01 && std::abs(rockL6 - rockL5) / std::max(rockL5, rockL6) < 0.25,
+               "hyperpycnal turbidity bedrock canyon incision is mesh-independent across L5 and L6", rockL5, rockL6);
+        expect(mudL6 > rockL6 * 2.0,
+               "turbidity currents incise loose marine mud cover much faster than hard bedrock", mudL6, rockL6);
+    }
 }
 
 void checkDeepLake() {
@@ -928,6 +1114,7 @@ void testSphereHydrology() {
     checkDryMarineSeed();
     checkSediment();
     checkLakeSedimentOutlet();
+    checkMeshIndependentFluvialErosion();
     checkDeepLake();
     checkHyperpycnalThresholdAndHydroClosure();
 }

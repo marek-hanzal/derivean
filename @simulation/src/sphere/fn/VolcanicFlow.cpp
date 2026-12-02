@@ -1,8 +1,9 @@
-// Cohesive integration owner (~275 lines): source calendar, region allocation, exact quanta
+// Cohesive integration owner (367 lines): source calendar, region allocation, exact quanta
 // and publication. Motion, cooling, geometry and rendering queries have separate owners.
 #include "sphere/fn/VolcanicFlow.hpp"
 
 #include "sphere/fn/SphereQuery.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/VolcanicFlowStep.hpp"
@@ -85,22 +86,31 @@ VolcanicDepositRegion& editRegion(VolcanicFlowState& state, size_t index) {
 
 void layProximal(VolcanicDepositRegion& deposits, double volume, double totalVolume, VolcanicFlowEdits& edits) {
     if (!(volume > 0.0)) return;
-    // Use the existing vent-centred fallout law. One normalized stencil per proximal pulse
-    // leaves exactly the allocated (dense-equivalent) ejecta volume, never airborne ash again.
-    const Fall fall = coneFall({}, totalVolume);
-    const FallLaw law = fallLaw(fall);
-    const int radius = std::min(28, std::max(1, int(std::ceil(5.0 * fall.length / VolcanicFlowCellM))));
-    std::vector<std::pair<uint32_t, double>> cells;
-    double weightSum = 0.0;
-    for (int z = -radius; z <= radius; ++z) for (int x = -radius; x <= radius; ++x) {
-        const double weight = fallThickness(fall, law, {x * VolcanicFlowCellM, z * VolcanicFlowCellM});
-        if (weight <= 0.0) continue;
-        cells.emplace_back(volcanicFlowCell(x, z), weight);
-        weightSum += weight;
+    // Use the existing vent-centred fallout law, caching the normalized stencil by totalVolume
+    // so 12 s LavaTicks do not recompute up to 3,249 fallThickness evaluations or heap-allocate.
+    struct ProximalStencilCache {
+        double cachedTotal{-1.0};
+        std::vector<std::pair<uint32_t, double>> cells;
+        double weightSum{1.0};
+    };
+    static thread_local ProximalStencilCache cache;
+    if (cache.cachedTotal != totalVolume || cache.cells.empty()) {
+        cache.cachedTotal = totalVolume;
+        cache.cells.clear();
+        cache.weightSum = 0.0;
+        const Fall fall = coneFall({}, totalVolume);
+        const FallLaw law = fallLaw(fall);
+        const int radius = std::min(28, std::max(1, int(std::ceil(5.0 * fall.length / VolcanicFlowCellM))));
+        for (int z = -radius; z <= radius; ++z) for (int x = -radius; x <= radius; ++x) {
+            const double weight = fallThickness(fall, law, {x * VolcanicFlowCellM, z * VolcanicFlowCellM});
+            if (weight <= 0.0) continue;
+            cache.cells.emplace_back(volcanicFlowCell(x, z), weight);
+            cache.weightSum += weight;
+        }
+        if (cache.cells.empty()) { cache.cells.emplace_back(SourceCell, 1.0); cache.weightSum = 1.0; }
     }
-    if (cells.empty()) { cells.emplace_back(SourceCell, 1.0); weightSum = 1.0; }
-    const double thickness = volcanicMobileHeight(VolcanicFlowKind::Pyroclastic, volume) / weightSum;
-    for (const auto& [cell, weight] : cells) {
+    const double thickness = volcanicMobileHeight(VolcanicFlowKind::Pyroclastic, volume) / cache.weightSum;
+    for (const auto& [cell, weight] : cache.cells) {
         auto& deposit = editVolcanicDepositCell(deposits, cell);
         deposit.pyroclastM += float(thickness * weight);
         deposit.pyroclastMaterial = Material::LapilliTuff;
@@ -139,17 +149,99 @@ std::vector<PlannedFlow> plan(std::span<const GeoSite> sites, double from, doubl
     return into;
 }
 
-void emit(VolcanicFlowState& state, const PlannedFlow& flow, double from, double to, bool lavaWindow,
+struct VolcanicDebit {
+    double felsicM3{};
+    double basaltM3{};
+    double total() const { return felsicM3 + basaltM3; }
+};
+
+// Conservatively debit emitted dense-rock volcanic volume (lava + pyroclast + proximal + ash)
+// from local planet.magmaticCrust (or deep mantle feeder ledger) into planet.ledger.liveVolcanic*
+// rather than double-crediting planet.felsic/basalt/sediment alongside VolcanicDepositRegion.
+// Exsolved magmatic H2O enters atmospheric vapour directly without mutating dry freshwaterCellM3.
+VolcanicDebit debitVolcanicEmission(SpherePlanet& planet, int32_t siteCell, bool silicic, double totalM3) {
+    if (!(totalM3 > 0.0) || !planet.grid || siteCell < 0) return {};
+    const size_t n = size_t(planet.grid->cells);
+    const size_t i = size_t(siteCell);
+    if (i >= n) return {};
+
+    auto takeStock = [&](MagmaticStock& stock, double wanted) {
+        if (!(wanted > 0.0) || !(stock.volume > 0.0)) return 0.0;
+        const double taken = std::min(stock.volume, wanted);
+        const double frac = taken / stock.volume;
+        stock.volume = std::max(0.0, stock.volume - taken);
+        stock.enthalpy = std::max(0.0, stock.enthalpy * (1.0 - frac));
+        const double releasedW = stock.water * frac;
+        stock.water = std::max(0.0, stock.water - releasedW);
+        if (releasedW > 0.0) {
+            // Exsolved volcanic steam enters the atmospheric vapour residual directly.
+            const double debited = std::min(planet.ledger.magmaticWater, releasedW);
+            planet.ledger.magmaticWater -= debited;
+        }
+        return taken;
+    };
+
+    double remaining = totalM3;
+    VolcanicDebit debit;
+    if (planet.magmaticCrust.size() == n) {
+        auto& mc = planet.magmaticCrust[i];
+        if (silicic) {
+            const double fromFelsic = takeStock(mc.felsic, remaining);
+            debit.felsicM3 += fromFelsic;
+            remaining -= fromFelsic;
+        } else {
+            const double fromLava = takeStock(mc.lava, remaining);
+            debit.basaltM3 += fromLava;
+            remaining -= fromLava;
+            const double fromInt = takeStock(mc.intrusion, remaining);
+            debit.basaltM3 += fromInt;
+            remaining -= fromInt;
+        }
+    }
+    if (remaining > 0.0) {
+        if (silicic && planet.ledger.interiorFelsic > 0.0) {
+            const double takeF = std::min(planet.ledger.interiorFelsic, remaining);
+            planet.ledger.interiorFelsic -= takeF;
+            debit.felsicM3 += takeF;
+            remaining -= takeF;
+        }
+        if (remaining > 0.0 && planet.ledger.interiorBasalt > 0.0) {
+            const double takeB = std::min(planet.ledger.interiorBasalt, remaining);
+            planet.ledger.interiorBasalt -= takeB;
+            debit.basaltM3 += takeB;
+            remaining -= takeB;
+        }
+    }
+    planet.ledger.liveVolcanicFelsic += debit.felsicM3;
+    planet.ledger.liveVolcanicBasalt += debit.basaltM3;
+    return debit;
+}
+
+void emit(VolcanicFlowState& state, SpherePlanet& planet, const PlannedFlow& flow, double from, double to, bool lavaWindow,
           std::map<int32_t, VolcanicFlowEdits>& changes) {
+    constexpr double DenseAshRockKgM3 = 2600.0;
     const auto& s = flow.stages;
-    const double current = s.pyroclastRateM3S * overlap(from, to, s.pyroclastStartSeconds, s.pyroclastDurationSeconds);
-    const double lava = lavaWindow ? s.lavaRateM3S * overlap(to - LavaTick, to, s.lavaStartSeconds, s.lavaDurationSeconds) : 0.0;
-    const double proximal = lavaWindow ? s.proximalRateM3S * overlap(to - LavaTick, to, flow.event.startSeconds, flow.event.durationSec) : 0.0;
+    double current = s.pyroclastRateM3S * overlap(from, to, s.pyroclastStartSeconds, s.pyroclastDurationSeconds);
+    double lava = lavaWindow ? s.lavaRateM3S * overlap(to - LavaTick, to, s.lavaStartSeconds, s.lavaDurationSeconds) : 0.0;
+    double proximal = lavaWindow ? s.proximalRateM3S * overlap(to - LavaTick, to, flow.event.startSeconds, flow.event.durationSec) : 0.0;
+    const double ash = lavaWindow ? (flow.event.ashRateKgS / DenseAshRockKgM3) * overlap(to - LavaTick, to, flow.event.startSeconds, flow.event.durationSec) : 0.0;
+    const double requested = current + lava + proximal + ash;
+    if (!(requested > 0.0)) return;
+    const VolcanicDebit debit = debitVolcanicEmission(planet, flow.event.cell, flow.event.silicic, requested);
+    const double sourced = debit.total();
+    if (!(sourced > 0.0)) return;
+    const double scale = std::min(1.0, sourced / requested);
+    current *= scale;
+    lava *= scale;
+    proximal *= scale;
     if (!(current > 0.0 || lava > 0.0 || proximal > 0.0)) return;
+    const double silica = flow.event.silicic
+        ? std::lerp(0.49, flow.event.silicaMassFraction, debit.felsicM3 / sourced)
+        : flow.event.silicaMassFraction;
     auto& region = regionFor(state, flow);
     if (lava > 0.0) {
         mixVolcanicMobile(region.mobile[0][SourceCell], {.volumeM3 = lava, .kelvin = flow.event.ventTemperatureK,
-                         .silicaMassFraction = flow.event.silicaMassFraction}, lava);
+                         .silicaMassFraction = silica}, lava);
         state.emittedM3[0] += lava;
     }
     if (current > 0.0) {
@@ -207,7 +299,7 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, SpherePlanet& 
         const double to = pyro ? from + CurrentTick : lavaEnd;
         if (to > target) { out.ready = true; break; }
         const bool lavaWindow = to == lavaEnd;
-        for (const auto& flow : flows) emit(state, flow, from, to, lavaWindow, changes);
+        for (const auto& flow : flows) emit(state, planet, flow, from, to, lavaWindow, changes);
         // Large real-world vent spacing normally leaves charts disjoint. If a second chart
         // overlaps, constrain this step with the same previous-tick terrain regardless of order.
         const std::shared_ptr<const VolcanicDepositSnapshot> otherTerrain = state.overlappingSites.empty() ? nullptr : state.deposits;
@@ -231,7 +323,7 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, SpherePlanet& 
                 const auto substrate = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicSurface : terrain.surface;
                 const double cover = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicCoverM : terrain.cover;
                 const double ice = substrate == Material::Snow || substrate == Material::Ice ? cover + d.iceMeltM : 0.0;
-                return VolcanicFlowGround{base, water, terrain.temperatureK, ice};
+                return VolcanicFlowGround{base, water, terrain.temperatureK, ice, substrate};
             };
             VolcanicExternalHeight otherHeight;
             std::unordered_map<uint32_t, double> externalCache;

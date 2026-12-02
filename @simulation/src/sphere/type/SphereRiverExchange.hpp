@@ -5,8 +5,8 @@
 namespace derivean::sim {
 
 struct SphereRiverExchange {
-    // Source-equivalent m³ of felsic and basaltic bedrock, then felsic and basaltic cover.
-    // Dense residue remains in the coarse erosion budget.
+    // Source-equivalent m³ of felsic and basaltic bedrock (including basalt-equivalent
+    // alteredCrust residue), then felsic and basaltic cover.
     std::array<double, 4> removedM3{};
     std::array<double, 2> depositedM3{}; // felsic, then basaltic cover
 

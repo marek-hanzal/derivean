@@ -279,7 +279,16 @@ Mulder, T., Syvitski, J. P. M. (1995). Turbidity currents generated at river mou
 Mulder, T., Syvitski, J. P. M., Migeon, S., Faugères, J.-C., Savoye, B. (2003). Marine hyperpycnal flows: initiation, behavior and related deposits. A review. *Marine and Petroleum Geology* 20(6–8), 861–882. doi:10.1016/j.marpetgeo.2003.01.003
 
 Harris, P. T., Whiteway, T. (2011). Global distribution of large submarine canyons: Geomorphic differences between active and passive continental margins. *Marine Geology* 285(1–4), 69–86. doi:10.1016/j.margeo.2011.05.008
-- **Model:** river-fed hyperpycnal turbidity currents plunge only when flood-peak suspended sediment concentration (~35–42 kg/m³ critical threshold at modern salinity) overcomes the freshwater-to-seawater density deficit (~26–27 kg/m³), incising submarine canyons proportionally to excess density and depositing abyssal turbidite fans where slope flattens; hypopycnal plumes settle passively at the mouth.
+
+Parker, G., Fukushima, Y., Pantin, H. M. (1986). Self-accelerating turbidity currents. *Journal of Fluid Mechanics* 171, 145–181. [doi:10.1017/S0022112086001404](https://doi.org/10.1017/S0022112086001404)
+
+Pirmez, C., Imran, J. (2003). Reconstruction of turbidity currents in Amazon Channel. *Marine and Petroleum Geology* 20(6–8), 823–849. doi:10.1016/j.marpetgeo.2003.03.005
+- **Model:** river-fed hyperpycnal turbidity currents plunge only when flood-peak suspended sediment concentration (~35–42 kg/m³ critical threshold at modern salinity) overcomes the freshwater-to-seawater density deficit (~26–27 kg/m³), flow at Parker equilibrium speed `U = sqrt(g' H S / C_D)` over distance-integrated submarine fan runouts (<= 1,500 km), distinguish soft marine mud from hard bedrock erodibility, and settle continuously onto turbidite fans.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` (`erodeSphereSurface`).
+
+### Young 1999; Holthuijsen 2007: global ocean swell wave climate
+Young, I. R. (1999). Seasonal variability of the global ocean wind and wave climate. *International Journal of Climatology* 19(9), 931–950. [doi:10.1002/(SICI)1097-0088(199907)19:9<931::AID-JOC412>3.0.CO;2-O](https://doi.org/10.1002/(SICI)1097-0088(199907)19:9<931::AID-JOC412>3.0.CO;2-O)
+- **Model:** distant storm tracks radiate background ocean swell (see also Holthuijsen 2007 above) onto leeward open-ocean coastlines whenever open-basin fetch extends beyond the immediate coastal cell.
+- **Used in:** `@simulation/src/sphere/fn/SphereCoast.cpp` (`traceSwellFetch`, `erodeSphereCoasts`).
 
 The critical Shields stress the mouth uses is credited under [landscape](landscape.md).
