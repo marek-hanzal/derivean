@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <vector>
 
@@ -32,41 +33,122 @@ struct SlabPathParcel {
     bool operator==(const SlabPathParcel&) const = default;
 };
 
-// Contiguous head-indexed queue replacing std::deque to avoid 4 KB block
-// allocations per subduction contact while preserving queue semantics.
+// Small-buffer head-indexed queue replacing std::deque and avoiding heap allocations
+// for typical 1-2 parcel shallow trenches while preserving contiguous queue semantics.
 struct SlabParcelQueue {
-    std::vector<SlabPathParcel> items;
+    static constexpr size_t InlineCap = 2;
+    std::array<SlabPathParcel, InlineCap> inlineBuf{};
+    std::vector<SlabPathParcel> heap;
     size_t head{};
+    size_t inlineSize{};
+    bool useHeap{};
 
-    bool empty() const { return head >= items.size(); }
-    size_t size() const { return items.size() - head; }
-    SlabPathParcel& front() { return items[head]; }
-    const SlabPathParcel& front() const { return items[head]; }
-    SlabPathParcel& back() { return items.back(); }
-    const SlabPathParcel& back() const { return items.back(); }
-    auto begin() { return items.begin() + ptrdiff_t(head); }
-    auto end() { return items.end(); }
-    auto begin() const { return items.begin() + ptrdiff_t(head); }
-    auto end() const { return items.end(); }
-    void push_back(const SlabPathParcel& p) { items.push_back(p); }
+    SlabParcelQueue() = default;
+    SlabParcelQueue(const SlabParcelQueue&) = default;
+    SlabParcelQueue& operator=(const SlabParcelQueue&) = default;
+    SlabParcelQueue(SlabParcelQueue&& other) noexcept
+        : inlineBuf(other.inlineBuf), heap(std::move(other.heap)),
+          head(other.head), inlineSize(other.inlineSize), useHeap(other.useHeap) {
+        other.head = 0;
+        other.inlineSize = 0;
+        other.useHeap = false;
+    }
+    SlabParcelQueue& operator=(SlabParcelQueue&& other) noexcept {
+        if (this != &other) {
+            inlineBuf = other.inlineBuf;
+            heap = std::move(other.heap);
+            other.heap.clear();
+            head = other.head;
+            inlineSize = other.inlineSize;
+            useHeap = other.useHeap;
+            other.head = 0;
+            other.inlineSize = 0;
+            other.useHeap = false;
+        }
+        return *this;
+    }
+
+    SlabPathParcel* data() { return useHeap ? heap.data() : inlineBuf.data(); }
+    const SlabPathParcel* data() const { return useHeap ? heap.data() : inlineBuf.data(); }
+    size_t totalCount() const { return useHeap ? heap.size() : inlineSize; }
+
+    bool empty() const { return head >= totalCount(); }
+    size_t size() const { return totalCount() - head; }
+    SlabPathParcel& front() { return data()[head]; }
+    const SlabPathParcel& front() const { return data()[head]; }
+    SlabPathParcel& back() { return data()[totalCount() - 1]; }
+    const SlabPathParcel& back() const { return data()[totalCount() - 1]; }
+    SlabPathParcel* begin() { return data() + head; }
+    SlabPathParcel* end() { return data() + totalCount(); }
+    const SlabPathParcel* begin() const { return data() + head; }
+    const SlabPathParcel* end() const { return data() + totalCount(); }
+    void reserve(size_t count) {
+        if (count > InlineCap && !useHeap) {
+            heap.reserve(count);
+            for (size_t i = head; i < inlineSize; ++i) heap.push_back(inlineBuf[i]);
+            head = 0;
+            inlineSize = 0;
+            useHeap = true;
+        } else if (useHeap) {
+            heap.reserve(head + count);
+        }
+    }
+    void push_back(const SlabPathParcel& p) {
+        if (!useHeap) {
+            if (inlineSize == InlineCap && head > 0) {
+                const size_t count = inlineSize - head;
+                for (size_t i = 0; i < count; ++i) inlineBuf[i] = inlineBuf[head + i];
+                inlineSize = count;
+                head = 0;
+            }
+            if (inlineSize < InlineCap) {
+                inlineBuf[inlineSize++] = p;
+                return;
+            }
+            heap.reserve(8);
+            for (size_t i = head; i < inlineSize; ++i) heap.push_back(inlineBuf[i]);
+            head = 0;
+            inlineSize = 0;
+            useHeap = true;
+        }
+        heap.push_back(p);
+    }
     void pop_front() {
         ++head;
-        if (head >= items.size()) {
-            items.clear();
+        if (!useHeap) {
+            if (head >= inlineSize) {
+                inlineSize = 0;
+                head = 0;
+            }
+        } else if (head >= heap.size()) {
+            heap.clear();
             head = 0;
-        } else if (head >= 8 && head * 2 >= items.size()) {
-            items.erase(items.begin(), items.begin() + ptrdiff_t(head));
+        } else if (head >= 8 && head * 2 >= heap.size()) {
+            heap.erase(heap.begin(), heap.begin() + ptrdiff_t(head));
             head = 0;
         }
     }
     void pop_back() {
-        items.pop_back();
-        if (head >= items.size()) {
-            items.clear();
-            head = 0;
+        if (!useHeap) {
+            --inlineSize;
+            if (head >= inlineSize) {
+                inlineSize = 0;
+                head = 0;
+            }
+        } else {
+            heap.pop_back();
+            if (head >= heap.size()) {
+                heap.clear();
+                head = 0;
+            }
         }
     }
-    void clear() { items.clear(); head = 0; }
+    void clear() {
+        heap.clear();
+        head = 0;
+        inlineSize = 0;
+        useHeap = false;
+    }
     bool operator==(const SlabParcelQueue& other) const {
         return size() == other.size() && std::equal(begin(), end(), other.begin());
     }

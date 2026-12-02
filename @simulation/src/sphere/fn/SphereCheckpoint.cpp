@@ -1,4 +1,4 @@
-// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (606 lines).
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (610 lines).
 // Persists all authoritative physical fields explicitly field-by-field and reconstructs
 // immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
 #include "sphere/fn/SphereCheckpoint.hpp"
@@ -436,9 +436,13 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
         uint64_t parcelCount = 0;
         r.pod(parcelCount);
         if (!r.ok || parcelCount > 4096) return std::nullopt;
-        c.path.pending.items.resize(size_t(parcelCount));
-        c.path.pending.head = 0;
-        for (auto& parcel : c.path.pending.items) r.pod(parcel);
+        c.path.pending.clear();
+        c.path.pending.reserve(size_t(parcelCount));
+        for (uint64_t pi = 0; pi < parcelCount; ++pi) {
+            SlabPathParcel parcel{};
+            r.pod(parcel);
+            c.path.pending.push_back(parcel);
+        }
     }
 
     uint64_t ventCount = 0;

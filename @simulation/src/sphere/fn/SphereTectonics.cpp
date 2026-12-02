@@ -1,4 +1,4 @@
-// Cohesive tectonic substep coordinator (285 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (304 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -273,6 +273,25 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
             ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
             moveSphereCrust(planet, sc.flux, subDt, workers);
         }
+    }
+    // Restore true kinematic surface divergence from the undeducted plate flux:
+    // moveSphereCrust ran on subduction-deducted sc.flux to avoid double-advecting
+    // subducted crust, which would otherwise zero planet.divergence along active trenches.
+    if (planet.divergence.size() == size_t(grid.cells) && sc.flow.flux.size() == grid.edges.size()) {
+        const auto restoreDiv = [&](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                double net = 0.0;
+                const uint8_t deg = grid.degree[size_t(i)];
+                const auto& cEdges = grid.cellEdges[size_t(i)];
+                for (uint8_t k = 0; k < deg; ++k) {
+                    const int e = cEdges[k];
+                    net += grid.edges[size_t(e)].left == i ? sc.flow.flux[size_t(e)] : -sc.flow.flux[size_t(e)];
+                }
+                planet.divergence[size_t(i)] = float(net / grid.area[size_t(i)]);
+            }
+        };
+        if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, restoreDiv, 512);
+        else restoreDiv(0, grid.cells);
     }
     recordStepMegathrustQuake(planet, sc.stepEdgeSlip, workers);
     planet.tectonics.arcSupply.swap(sc.totalArc);

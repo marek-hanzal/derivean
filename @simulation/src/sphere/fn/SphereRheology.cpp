@@ -1,4 +1,4 @@
-// Cohesive viscoplastic sheet rheology (676 lines): column prep, slab pull, Eisenstat-Walker
+// Cohesive viscoplastic sheet rheology (740 lines): column prep, slab pull, Eisenstat-Walker
 // Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
@@ -49,6 +49,8 @@ struct SphereRheologyWorkspace {
     std::vector<LidStrain> bestRates;
     std::vector<double> bestLengths;
     std::vector<double> plasticFrac;
+    std::vector<float> damageScratch;
+    std::vector<uint8_t> damageActive;
     std::array<std::vector<double>, MaxAnderson> aaX;
     std::array<std::vector<double>, MaxAnderson> aaF;
     std::vector<double> aaLogX, aaPrevX, aaPrevF;
@@ -246,13 +248,26 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
             ws.cachedLid[size_t(i)] = thickness;
             if (thickness > 0.0) {
                 const double cellDamage = hasDamage ? std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0) : 0.0;
-                const bool oceanCell = planetHasOcean && hasElevation
-                    && marineLevelAt(planet, size_t(i)) > double(planet.elevation[size_t(i)]);
+                const double localMarine = (planetHasOcean && hasElevation) ? marineLevelAt(planet, size_t(i)) : DryWaterLevel;
+                // Smooth continental-shelf / coastal pore-pressure ramp over +-400 m around sea level
+                // prevents an artificial single-cell 5x Byerlee friction cliff along shorelines while
+                // leaving dry inland endorheic depressions below sea level unhydrated.
+                double coastalWet = 0.0;
+                if (planetHasOcean && hasElevation) {
+                    if (localMarine != DryWaterLevel) {
+                        const double subDepth = std::max(0.0, localMarine - double(planet.elevation[size_t(i)]));
+                        coastalWet = std::clamp((subDepth + 400.0) / 800.0, 0.5, 1.0);
+                    } else if (planet.seaLevel > DryWaterLevel * 0.5) {
+                        const double aboveSea = double(planet.elevation[size_t(i)]) - planet.seaLevel;
+                        if (aboveSea >= 0.0) coastalWet = std::clamp((400.0 - aboveSea) / 800.0, 0.0, 0.5);
+                    }
+                }
                 const double hydratedM = hasAltered
                     ? (planet.alteredCrust[size_t(i)].shallowWater + planet.alteredCrust[size_t(i)].buriedWater) / grid.area[size_t(i)]
                     : 0.0;
-                const double localHydration = oceanCell
-                    ? 1.0 : (planetHasOcean ? std::clamp(hydratedM / 80.0, 0.25 * (1.0 - craton), 1.0) : 0.0);
+                const double alteredHydration = planetHasOcean
+                    ? std::clamp(hydratedM / 80.0, 0.25 * (1.0 - craton), 1.0) : 0.0;
+                const double localHydration = std::max(coastalWet, alteredHydration);
                 // Effective compressional Byerlee friction (Anderson 1951 extensional yield is
                 // 0.30x this value): dry continental interiors ~0.55 (hydrostatic pore pressure,
                 // giving ~0.165 in extension so 35 km continents support their own GPE; Byerlee
@@ -573,9 +588,22 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
 }
 
 void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers, SphereRheologyWorkspace& ws) {
-    const int n = planet.grid->cells;
+    const IcoGrid& grid = *planet.grid;
+    const int n = grid.cells;
     const bool hasDamage = planet.tectonics.damage.size() == size_t(n);
     ws.plasticFrac.assign(size_t(n), 0.0);
+    if (hasDamage) {
+        ws.damageScratch.assign(size_t(n), 0.0f);
+        ws.damageActive.assign(size_t(n), 0);
+    }
+    // Nonlocal integral strain regularization over a physical ~120 km fault-zone length scale
+    // (Bazant & Jirasek 2002; Bercovici & Ricard 2014, credits/planet.md): lifts Reuss-shielded
+    // cells trapped inside 2-cell checkerboard bands on fine grids (L5/L6) without reducing
+    // peak strain on narrow 1-cell continental rifts or leaking damage into rigid plate interiors.
+    constexpr double FaultNonlocalLengthM = 120'000.0;
+    const double gridNonlocal = std::clamp(FaultNonlocalLengthM / std::max(1.0, grid.meanSpacing), 0.0, 1.0);
+    const double nonlocalNbrWeight = 0.35 * gridNonlocal;
+    constexpr double ActiveStrainRateFloor = 1.0e-16 * JulianYear;
     forCells(n, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double thickness = ws.cachedLid[size_t(i)];
@@ -585,15 +613,51 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
             planet.shearRate[size_t(i)] = float(r.shear);
             planet.divergence[size_t(i)] = float(r.divergence);
             planet.viscosity[size_t(i)] = float(ws.lengthSquared[size_t(i)] * BasalDrag / (thickness * LithosphereViscosity));
+            double nbrStrainSum = 0.0;
+            int nbrSolid = 0;
+            const uint8_t deg = grid.degree[size_t(i)];
+            for (uint8_t k = 0; k < deg; ++k) {
+                const int nb = grid.neighbors[size_t(i)][k];
+                if (ws.cachedLid[size_t(nb)] <= 0.0) continue;
+                nbrStrainSum += ws.rates[size_t(nb)].strain;
+                ++nbrSolid;
+            }
+            const double nbrMeanStrain = nbrSolid > 0 ? (nbrStrainSum / double(nbrSolid)) : r.strain;
+            const double effStrain = std::max(r.strain, std::lerp(r.strain, nbrMeanStrain, nonlocalNbrWeight));
             const double extShare = extensionShareFor(r);
             const double old = hasDamage ? std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0) : 0.0;
-            const auto evo = lidDamageEvolution(ws.strengthProfiles[size_t(i)], r.strain / JulianYear, extShare,
+            const auto evo = lidDamageEvolution(ws.strengthProfiles[size_t(i)], effStrain / JulianYear, extShare,
                                                 ws.surfaceKelvin[size_t(i)], ws.localMantleK[size_t(i)],
                                                 old, dtYears, double(planet.magmaShare[size_t(i)]));
             ws.plasticFrac[size_t(i)] = r.strain > 0.0 ? std::clamp(evo.plasticStrainPerSecond * JulianYear / r.strain, 0.0, 1.0) : 0.0;
-            if (hasDamage) planet.tectonics.damage[size_t(i)] = float(evo.nextDamage);
+            if (hasDamage) {
+                ws.damageScratch[size_t(i)] = float(evo.nextDamage);
+                ws.damageActive[size_t(i)] = (effStrain >= ActiveStrainRateFloor) ? 1 : 0;
+            }
         }
     });
+    if (hasDamage) {
+        const double regWeight = dtYears > 0.0 ? std::clamp(dtYears / 12.0e6, 0.0, 0.12) * gridNonlocal : 0.0;
+        forCells(n, workers, [&](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                if (ws.cachedLid[size_t(i)] <= 0.0) continue;
+                double d = double(ws.damageScratch[size_t(i)]);
+                if (regWeight > 0.0 && ws.damageActive[size_t(i)]) {
+                    double nbrSum = 0.0;
+                    int nbrCount = 0;
+                    const uint8_t deg = grid.degree[size_t(i)];
+                    for (uint8_t k = 0; k < deg; ++k) {
+                        const int nb = grid.neighbors[size_t(i)][k];
+                        if (ws.cachedLid[size_t(nb)] <= 0.0 || !ws.damageActive[size_t(nb)]) continue;
+                        nbrSum += double(ws.damageScratch[size_t(nb)]);
+                        ++nbrCount;
+                    }
+                    if (nbrCount >= 2) d = std::lerp(d, nbrSum / double(nbrCount), regWeight);
+                }
+                planet.tectonics.damage[size_t(i)] = float(std::clamp(d, 0.0, 1.0));
+            }
+        });
+    }
 }
 
 void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeometry& geometry,
