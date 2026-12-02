@@ -412,7 +412,11 @@ Labrosse, S. (2015). Thermal evolution of the core with a high thermal conductiv
 
 Ramirez, R. M., and Kaltenegger, L. (2016). Habitable zones of post-main sequence stars. *The Astrophysical Journal* 823(1), 6. [DOI](https://doi.org/10.3847/0004-637X/823/1/6). Informs elevated post-main-sequence stellar EUV/FUV water-loss scaling in `PlanetHeat.cpp`.
 
-Kopparapu, R. K., Ramirez, R., Kasting, J. F., Eymet, V., Robinson, T. D., Mahadevan, S., Terrien, R. C., Domagal-Goldman, S., Meadows, V., and Deshpande, R. (2013). Habitable zones around main-sequence stars: New estimates. *The Astrophysical Journal* 765(2), 131. [DOI](https://doi.org/10.1088/0004-637X/765/2/131). Informs opaque >5 bar steam/CO₂ shortwave planetary Bond albedo (`~0.20`) in `PlanetHeat.cpp`.
+Kopparapu, R. K., Ramirez, R., Kasting, J. F., Eymet, V., Robinson, T. D., Mahadevan, S., Terrien, R. C., Domagal-Goldman, S., Meadows, V., and Deshpande, R. (2013). Habitable zones around main-sequence stars: New estimates. *The Astrophysical Journal* 765(2), 131. [DOI](https://doi.org/10.1088/0004-637X/765/2/131). Informs opaque >5 bar H₂O steam (`~0.20`) and dense >5 bar dry CO₂ Rayleigh (`~0.35`) planetary Bond albedo regimes in `PlanetHeat.cpp`.
+
+North, G. R. (1975). Theory of energy-balance climate models. *Journal of the Atmospheric Sciences* 32(11), 2033–2043. [DOI](https://doi.org/10.1175/1520-0469(1975)032%3C2033:TOEBCM%3E2.0.CO;2). Annual-mean meridional insolation weighting $s(\phi) = 1 - 0.482\,P_2(\sin\phi)$ weights latitude-binned sea-ice and snow albedo in `PlanetHeat.cpp` (`dynamicBondAlbedo`), keeping modern ~288 K linearly stable while preserving Snowball bistability.
+
+Veizer, J., and Jansen, S. L. (1985). Basement and sedimentary recycling—2: Time dimension to global tectonics. *The Journal of Geology* 93(6), 625–643. [DOI](https://doi.org/10.1086/628992); and Berner, R. A. (2004). *The Phanerozoic Carbon Cycle: CO₂ and O₂*. Oxford University Press, ISBN 978-0-19-517333-8. Inform reversible tectonic uplift and sedimentary carbonate exhumation (~320 Myr recycling timescale balancing ~80 Myr diagenetic burial) in `PlanetCarbon.cpp`.
 
 Pierrehumbert, R. T. (2004). High levels of atmospheric carbon dioxide necessary for the termination of global glaciation. *Nature* 429, 646–649. [DOI](https://doi.org/10.1038/nature02640). Informs Snowball Earth deglaciation CO₂ thresholds tested in `SphereHydrology.cpp` and modeled via dynamic ice-albedo feedback and ice-lid gas-exchange gating in `PlanetHeat.cpp` and `PlanetCarbon.cpp`.
 
@@ -771,7 +775,7 @@ Sleep, N. H., Zahnle, K. J., Kasting, J. F., and Morowitz, H. J. (1989). Annihil
 
 ### Dynamic albedo, hydrological scaling, weathering and carbonate kinetics
 
-Donohoe, A., and Battisti, D. S. (2011). Atmospheric and surface contributions to planetary albedo. *Journal of Climate* 24(16), 4402–4418; and Stephens, G. L., O'Brien, D., Webster, P. J., Pilewski, P., Kato, S., and Li, J. (2015). The albedo of Earth. *Reviews of Geophysics* 53(1), 141–163. Clear-sky vs cloudy planetary Bond albedo decomposition combining magma, ocean, sea-ice, snow, land, and cloud cover informs `dynamicBondAlbedo` in `PlanetHeat.cpp`. [DOI](https://doi.org/10.1175/2011JCLI3946.1) · [DOI](https://doi.org/10.1002/2014RG000449)
+Donohoe, A., and Battisti, D. S. (2011). Atmospheric and surface contributions to planetary albedo. *Journal of Climate* 24(16), 4402–4418; and Stephens, G. L., O'Brien, D., Webster, P. J., Pilewski, P., Kato, S., and Li, J. (2015). The albedo of Earth. *Reviews of Geophysics* 53(1), 141–163. Clear-sky vs cloudy planetary Bond albedo decomposition combining magma, ocean, sea-ice, snow, land, and cloud cover informs `dynamicBondAlbedo` in `PlanetHeat.cpp` and `localBondAlbedo` in `SpectralAir.cpp`. [DOI](https://doi.org/10.1175/2011JCLI3946.1) · [DOI](https://doi.org/10.1002/2014RG000449)
 
 Held, I. M., and Hou, A. Y. (1980). Nonlinear axially symmetric circulations in a nearly inviscid atmosphere. *Journal of the Atmospheric Sciences* 37(3), 515–533. Rotation-rate scaling of the Hadley cell meridional extent ($\phi_H \propto \Omega^{-1/2}$) informs wind and rainfall belts in `SphereClimate.cpp`, `SphereOcean.cpp`, and `SpectralAir.cpp`. [DOI](https://doi.org/10.1175/1520-0469(1980)037<0515:NASCIA>2.0.CO;2)
 

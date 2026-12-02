@@ -1270,6 +1270,32 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         for (int s = 0; s < 5; ++s) stepPlanetaryState(p, 1.0e6);
         expect(p.surfaceKelvin > 280.0 && p.state.bondAlbedo < 0.40,
                "volcanic CO2 buildup cleanly deglaciates Snowball Earth", p.surfaceKelvin, p.state.bondAlbedo);
+
+        // Once deglaciated on mature continents, buried carbonate slowly exhumes back into reactive carbonate
+        // (no permanent one-way carbon trap) while strictly conserving carbon & calcium budgets.
+        p.state.felsicMaturity = 1.0;
+        const double buriedBefore = p.carbon.buriedCarbonateMol;
+        stepPlanetCarbon(p, 5.0e6, nullptr);
+        expect(p.carbon.buriedCarbonateMol < buriedBefore && p.carbon.carbonateMol > 0.0
+                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+               "ice-free mature continents reversibly exhume buried limestone without leaking budgets",
+               p.carbon.buriedCarbonateMol, p.carbon.carbonateMol);
+
+        // Modern Earth warm branch around ~288 K must be linearly stable (perturbations from below
+        // and above converge to the same warm equilibrium, no 16-bin staircase attractors).
+        SpherePlanet pLo = p;
+        SpherePlanet pHi = p;
+        pLo.time = PresentAge; pLo.state.co2Bar = 4.0e-4; pLo.surfaceKelvin = 283.0;
+        pHi.time = PresentAge; pHi.state.co2Bar = 4.0e-4; pHi.surfaceKelvin = 295.0;
+        for (int s = 0; s < 6; ++s) {
+            stepPlanetaryState(pLo, 0.5e6);
+            stepPlanetaryState(pHi, 0.5e6);
+        }
+        expect(std::abs(pLo.surfaceKelvin - pHi.surfaceKelvin) < 0.5
+                   && pLo.surfaceKelvin > 280.0 && pLo.surfaceKelvin < 305.0
+                   && pLo.state.bondAlbedo >= 0.24 && pLo.state.bondAlbedo <= 0.36,
+               "modern warm branch around 288 K is linearly stable with a unique warm attractor",
+               pLo.surfaceKelvin, pHi.surfaceKelvin);
     }
 
     // 2. W6-C2 & W6-C3: Continental weathering < 5% dt-invariant across 0.025, 0.5, 3.5 Myr,

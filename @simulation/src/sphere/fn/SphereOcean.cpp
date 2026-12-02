@@ -1,6 +1,8 @@
-// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (514 lines): Large & Pond (1981) wind stress, Ekman (1905)
+// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (519 lines): Large & Pond (1981) wind stress, Ekman (1905)
 // upwelling, Stommel (1948) barotropic gyres, Stommel (1961) thermohaline SST/salinity & Millero (1978) sea-ice feedback.
 #include "sphere/fn/SphereOcean.hpp"
+#include "astronomy/constant/Sky.hpp"
+#include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/ApproxAngle.hpp"
 
@@ -408,6 +410,9 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     std::vector<double> basinMeanSst(size_t(ocean.basinCount), planet.surfaceKelvin);
     std::vector<double> basinArea(size_t(ocean.basinCount), 0.0);
     std::vector<std::array<PolarSinking, 2>> overturning(size_t(ocean.basinCount));
+    const DeepTime sky = deepTimeAt(planet.time);
+    const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : EarthOrbitAxis;
+    const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
     for (int outer = 0; outer < 3; ++outer) {
         std::fill(basinMeanSst.begin(), basinMeanSst.end(), 0.0);
         std::fill(basinArea.begin(), basinArea.end(), 0.0);
@@ -447,9 +452,9 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
                 const size_t i = size_t(c);
                 const auto& cell = ocean.cells[i];
                 const double tFreeze = seawaterFreezeKelvin(sal[i]);
-                // Physical ice-albedo radiative cooling: Δα * Q_sw(lat) / (4 ε σ T³).
+                // Physical ice-albedo radiative cooling: Δα * Q_sw(lat, age) / (4 ε σ T³).
                 constexpr double AlbedoDiff = 0.64 - 0.07;
-                const double localSw = 340.0 * (0.45 + 0.75 * cosLatV[i]);
+                const double localSw = meanToaSw * (0.45 + 0.70 * cosLatV[i]);
                 const double tRef = std::max(220.0, std::min(320.0, planet.surfaceKelvin));
                 const double radSens = 4.0 * 0.62 * 5.670374419e-8 * tRef * tRef * tRef;
                 const double iceCoolK = std::min(22.0, (AlbedoDiff * ice[i] * localSw) / std::max(1.5, radSens));

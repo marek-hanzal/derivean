@@ -1,4 +1,4 @@
-// Cohesive global carbon-calcium cycle (357 lines): magma-ocean CO2 degassing,
+// Cohesive global carbon-calcium cycle (380 lines): magma-ocean CO2 degassing,
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
@@ -236,7 +236,12 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
     double seaIceFrac = 0.0;
     if (waterKg > 0.0) {
         const double tFreeze = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
-        const double span = std::lerp(32.0, 20.0, std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0));
+        const double spanT = std::clamp((planet.surfaceKelvin - 270.0) / 100.0, 0.0, 1.0);
+        const double span = std::lerp(36.0, 20.0, spanT * spanT * (3.0 - 2.0 * spanT));
+        const auto smoothIce = [](double u) {
+            const double t = std::clamp(u, 0.0, 1.0);
+            return t * t * (3.0 - 2.0 * t);
+        };
         if (planet.grid && planet.oceanWet.size() == size_t(planet.grid->cells)) {
             double wetA = 0.0, iceA = 0.0;
             const auto& grid = *planet.grid;
@@ -247,7 +252,7 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
                 const double cosLatSq = std::max(0.0, 1.0 - z * z);
                 const double tBin = planet.surfaceKelvin + span * (cosLatSq - 2.0 / 3.0);
                 wetA += a;
-                iceA += a * std::clamp((tFreeze - tBin) / 2.5, 0.0, 1.0);
+                iceA += a * smoothIce((tFreeze - tBin) / 10.0);
             }
             if (wetA > 0.0) seaIceFrac = std::clamp(iceA / wetA, 0.0, 1.0);
         } else {
@@ -255,21 +260,25 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
             for (int b = 0; b < 16; ++b) {
                 const double s = (double(b) + 0.5) / 16.0;
                 const double tBin = planet.surfaceKelvin + span * ((1.0 - s * s) - 2.0 / 3.0);
-                iceSum += std::clamp((tFreeze - tBin) / 2.5, 0.0, 1.0);
+                iceSum += smoothIce((tFreeze - tBin) / 10.0);
             }
             seaIceFrac = iceSum / 16.0;
         }
     }
     const double openSeaFrac = std::max(0.0, 1.0 - seaIceFrac);
+    const double lidT = std::clamp((openSeaFrac - 0.01) / 0.05, 0.0, 1.0);
+    const double lidOpen = lidT * lidT * (3.0 - 2.0 * lidT);
 
-    // Under a sealed Snowball ice lid (openSeaFrac < 0.02) during geological time evolution,
+    // Under a sealed Snowball ice lid (openSeaFrac <= 0.01) during geological time evolution,
     // air-sea gas exchange is blocked so volcanic CO₂ accumulates in the atmosphere and
-    // buried continental limestone cannot neutralize it.
-    if (dtYears > 0.0 && waterKg > 0.0 && openSeaFrac < 0.02) {
+    // buried continental limestone cannot neutralize it. Across 0.01..0.06 openSeaFrac,
+    // lidOpen ramps C¹-smoothly from 0 to 1 without a discontinuous step.
+    if (dtYears > 0.0 && waterKg > 0.0 && lidOpen <= 0.0) {
         updateSurfaceBoilingPoint(planet);
         return;
     }
 
+    const double oldDissMol = carbon.dissolvedMol;
     // Equilibrate ocean carbonate chemistry against weathered dissolved Ca²⁺ alkalinity.
     const auto makeOcean = [&](double tempK) {
         return oceanCarbonEquilibrium(waterKg, tempK, planet.salinity, oxygenWeight, steam);
@@ -280,18 +289,20 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
         return equilibrateOceanCarbon(ocean, mobile, 2.0 * calcium, calcium);
     };
     auto solution = equilibrate(carbon.dissolvedCalciumMol);
-    if (dtYears > 0.0 && ocean.solutionKg > 0.0 && (carbon.silicateCalciumMol > 0.0 || carbon.carbonateMol > 0.0) && mobile > 0.0) {
+    if (dtYears > 0.0 && ocean.solutionKg > 0.0
+        && (carbon.silicateCalciumMol > 0.0 || carbon.carbonateMol > 0.0
+            || carbon.buriedCarbonateMol > 0.0 || carbon.dissolvedCalciumMol > 0.0)) {
         // Substep long geological intervals (<= 1.75 Myr) so carbonate kinetics, climate
         // temperature, and silicate weathering evolve smoothly together.
         constexpr double MaxCarbonSubstepYears = 1.75e6;
         const int substeps = std::clamp(int(std::ceil(dtYears / MaxCarbonSubstepYears)), 1, 8);
         const double subDt = dtYears / double(substeps);
+        const double effSubDt = subDt * lidOpen;
         const double initialCo2Bar = std::max(1.0e-7, planet.state.co2Bar);
-        const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0
+        const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0 && mobile > 0.0
             ? prepareCarbonWeathering(planet, workers) : CarbonWeatheringCache{};
         for (int step = 0; step < substeps; ++step) {
-            if (mobile <= 0.0) break;
-            if (step > 0) {
+            if (step > 0 && mobile > 0.0) {
                 // Track CO₂ greenhouse temperature drift across carbon substeps (~3.5 K per e-folding).
                 const double curCo2Bar = std::max(1.0e-7, solution.atmosphereMol / CarbonMolPerBar);
                 const double dT = std::clamp(3.5 * exact::log(curCo2Bar / initialCo2Bar), -40.0, 40.0);
@@ -299,9 +310,9 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
                 ocean = makeOcean(stepTempK);
                 solution = equilibrate(carbon.dissolvedCalciumMol);
             }
-            if (carbon.silicateCalciumMol > 0.0) {
+            if (mobile > 0.0 && carbon.silicateCalciumMol > 0.0) {
                 const auto pressures = gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam);
-                const double cations = weatherableCationsMol(weatheringCache, pressures.carbonPa, solution.pH, subDt);
+                const double cations = weatherableCationsMol(weatheringCache, pressures.carbonPa, solution.pH, effSubDt);
                 // Carbonic weathering converts two CO₂ into bicarbonate per Ca (Kojima et al. 1997).
                 const double acidCapacity = 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol);
                 const double weathered = std::min({cations, carbon.silicateCalciumMol, acidCapacity});
@@ -316,11 +327,11 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
             double extent = 0.0;
             if (eqExtent > 0.0) {
                 const double excessOmega = std::max(0.0, solution.calciteSaturation - 1.0);
-                const double rateFrac = -exact::expm1(-subDt * 2.0e-5 * exact::pow(excessOmega, 0.7));
+                const double rateFrac = -exact::expm1(-effSubDt * 2.0e-5 * exact::pow(excessOmega, 0.7));
                 extent = eqExtent * std::clamp(rateFrac, 0.0, 1.0);
             } else if (eqExtent < 0.0 && openSeaFrac > 0.0) {
                 const double undersat = std::max(0.0, 1.0 - solution.calciteSaturation);
-                const double rateFrac = -exact::expm1(-subDt * 5.0e-6 * undersat * openSeaFrac);
+                const double rateFrac = -exact::expm1(-effSubDt * 5.0e-6 * undersat * openSeaFrac);
                 extent = eqExtent * std::clamp(rateFrac, 0.0, 1.0);
             }
             if (extent != 0.0) {
@@ -329,13 +340,19 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
                 carbon.carbonateMol += extent;
                 solution = equilibrate(carbon.dissolvedCalciumMol);
             }
-            // Diagenetic burial & continental shelf lithification isolates mature limestone
-            // from rapid ocean redissolution (tau ~ 80 Myr / felsicMaturity, exact semigroup decay).
-            if (carbon.carbonateMol > 0.0 && planet.state.felsicMaturity > 0.0) {
-                const double buryFrac = -exact::expm1(-subDt * 0.5 * planet.state.felsicMaturity / 40.0e6);
-                const double buried = carbon.carbonateMol * buryFrac;
-                carbon.carbonateMol -= buried;
-                carbon.buriedCarbonateMol += buried;
+            // Reversible two-compartment diagenetic burial (tau ~ 80 Myr / felsicMaturity) balanced
+            // against tectonic uplift & sedimentary exhumation (tau ~ 320 Myr / felsicMaturity;
+            // Veizer & Jansen 1985; Berner 2004). Conserves carbonateMol + buriedCarbonateMol exactly
+            // while preventing a one-way carbon trap over 4.6 Gyr.
+            const double totalCarbPool = carbon.carbonateMol + carbon.buriedCarbonateMol;
+            if (totalCarbPool > 0.0 && planet.state.felsicMaturity > 0.0) {
+                const double kBury = (0.5 * planet.state.felsicMaturity) / 40.0e6;
+                const double kExhume = (0.5 * planet.state.felsicMaturity) / 160.0e6;
+                const double kSum = kBury + kExhume;
+                const double eqBuried = totalCarbPool * (kBury / kSum);
+                const double nextBuried = eqBuried + (carbon.buriedCarbonateMol - eqBuried) * exact::exp(-effSubDt * kSum);
+                carbon.buriedCarbonateMol = std::clamp(nextBuried, 0.0, totalCarbPool);
+                carbon.carbonateMol = totalCarbPool - carbon.buriedCarbonateMol;
             }
         }
     } else {
@@ -347,8 +364,14 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
             solution = equilibrate(carbon.dissolvedCalciumMol);
         }
     }
-    planet.state.co2Bar = solution.atmosphereMol / CarbonMolPerBar;
-    carbon.dissolvedMol = solution.dissolvedMol;
+    if (dtYears > 0.0 && waterKg > 0.0 && lidOpen < 1.0) {
+        const double finalDissMol = std::clamp(std::lerp(oldDissMol, solution.dissolvedMol, lidOpen), 0.0, mobile);
+        planet.state.co2Bar = std::max(0.0, mobile - finalDissMol) / CarbonMolPerBar;
+        carbon.dissolvedMol = finalDissMol;
+    } else {
+        planet.state.co2Bar = solution.atmosphereMol / CarbonMolPerBar;
+        carbon.dissolvedMol = solution.dissolvedMol;
+    }
     carbon.oceanPH = solution.pH;
     carbon.calciteSaturation = solution.calciteSaturation;
     updateSurfaceBoilingPoint(planet);

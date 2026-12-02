@@ -1,4 +1,4 @@
-// Coupled core, mantle and surface energy solve (839 lines). Core cooling,
+// Coupled core, mantle and surface energy solve (854 lines). Core cooling,
 // inner-core crystallization, crustal/mantle radiogenics, Costa suspension
 // rheology, Solomatov stagnant-lid transition, coupled SW+LW clouds, and
 // Hunten/XUV H escape with stoichiometric O₂ share one conserved solver.
@@ -423,11 +423,13 @@ PlanetHeatContext buildHeatContext(const SpherePlanet& planet) {
     return prof;
 }
 
-// Dynamic planetary Bond albedo from magma fraction (~0.10 CHILI), ocean/land/sea-ice/snow
-// (Budyko 1969; Sellers 1969; Perovich et al. 2002), and cloud cover (Donohoe & Battisti 2011;
-// Stephens et al. 2015). Reproduces ~0.10 magma ocean, ~0.30 modern Earth, and ~0.62-0.65 Snowball.
+// Dynamic planetary Bond albedo from magma fraction (~0.10 CHILI), insolation-weighted
+// ocean/land/sea-ice/snow (Budyko 1969; Sellers 1969; North 1975; Perovich et al. 2002),
+// cloud cover (Donohoe & Battisti 2011; Stephens et al. 2015), and thick steam/CO₂ atmospheres
+// (Kopparapu et al. 2013). Reproduces ~0.10 magma ocean, stable ~0.30 modern Earth, and ~0.63 Snowball.
 double dynamicBondAlbedo(const PlanetHeatContext& prof, double surfaceKelvin,
-                         double waterColumnPa, double totalPressurePa, bool hasCondensableWater) {
+                         double waterColumnPa, double steamVaporPa, double dryCo2Bar,
+                         bool hasCondensableWater) {
     constexpr double AlbedoMagma = 0.06;
     constexpr double AlbedoOcean = 0.07;
     constexpr double AlbedoSeaIce = 0.64;
@@ -435,36 +437,49 @@ double dynamicBondAlbedo(const PlanetHeatContext& prof, double surfaceKelvin,
     constexpr double AlbedoSnow = 0.72;
     const double meltMagma = smooth01((surfaceKelvin - PrimordialSolidusK) / 300.0);
     const double effMagma = std::max(prof.magmaShare, meltMagma);
-    const double solidScale = (1.0 - prof.magmaShare) > 1.0e-9
-        ? std::max(0.0, 1.0 - effMagma) / (1.0 - prof.magmaShare)
-        : 0.0;
-    const double span = std::lerp(32.0, 20.0, std::clamp((surfaceKelvin - 288.0) / 80.0, 0.0, 1.0));
+    // Smooth equator-to-pole contrast (~36 K cold/modern -> ~20 K warm humid; no kink at 288 K).
+    const double span = std::lerp(36.0, 20.0, smooth01((surfaceKelvin - 270.0) / 100.0));
     double surfAlbedo = effMagma * AlbedoMagma;
-    if (solidScale > 0.0) {
+    if ((1.0 - prof.magmaShare) > 1.0e-9 && effMagma < 1.0) {
+        double solidAlbNum = 0.0;
+        double insolWeightSum = 0.0;
         for (size_t b = 0; b < PlanetHeatContext::AlbedoBins; ++b) {
             const double sinLat = (double(b) + 0.5) / double(PlanetHeatContext::AlbedoBins);
             const double cosLatSq = std::max(0.0, 1.0 - sinLat * sinLat);
+            // Annual-mean insolation weighting s(φ) = 1 - 0.482 P₂(sin φ) (North 1975):
+            // polar ice caps receive ~0.52× mean solar flux, keeping 288 K linearly stable.
+            const double insolW = 1.241 - 0.723 * sinLat * sinLat;
             const double tBin = surfaceKelvin + span * (cosLatSq - 2.0 / 3.0);
-            const double ice = hasCondensableWater ? smooth01((prof.freezeK - tBin) / 2.5) : 0.0;
-            const double snow = hasCondensableWater ? smooth01((273.15 - tBin) / 4.0) : 0.0;
+            // 10 K transition width (>2× bin spacing) models seasonal & zonal variance without
+            // discrete 16-bin staircase equilibria.
+            const double ice = hasCondensableWater ? smooth01((prof.freezeK - tBin) / 10.0) : 0.0;
+            const double snow = hasCondensableWater ? smooth01((273.15 - tBin) / 10.0) : 0.0;
             const double oAlb = std::lerp(AlbedoOcean, AlbedoSeaIce, ice);
             const double lAlb = std::lerp(AlbedoLand, AlbedoSnow, snow);
-            surfAlbedo += solidScale * (prof.oceanShare[b] * oAlb + prof.landShare[b] * lAlb);
+            const double binShare = prof.oceanShare[b] + prof.landShare[b];
+            solidAlbNum += insolW * (prof.oceanShare[b] * oAlb + prof.landShare[b] * lAlb);
+            insolWeightSum += insolW * binShare;
         }
+        if (insolWeightSum > 0.0)
+            surfAlbedo += (1.0 - effMagma) * (solidAlbNum / insolWeightSum);
     }
     const double wetWeight = smooth01((waterColumnPa - 1.0e3) / 9.0e3);
     const double cloudCold = smooth01((surfaceKelvin - 220.0) / 45.0);
     const double cloudHot = 1.0 - smooth01((surfaceKelvin - 360.0) / 160.0);
     const double cloudFrac = 0.54 * wetWeight * cloudCold * cloudHot;
-    const double alphaClear = 0.045 + 0.88 * surfAlbedo;
+    double alphaClear = 0.045 + 0.88 * surfAlbedo;
     const double alphaCloud = 0.32 + 0.48 * surfAlbedo;
-    // Opaque >5 bar steam/CO2 atmospheres attenuate solar shortwave before it reaches the
+    // Dense >5 bar dry CO₂ atmospheres raise clear-sky Rayleigh albedo toward ~0.35 without
+    // darkening an underlying Snowball ice sheet (Kopparapu et al. 2013).
+    const double thickCo2Weight = smooth01((dryCo2Bar - 5.0) / 35.0) * (1.0 - effMagma);
+    alphaClear = std::max(alphaClear, std::lerp(alphaClear, 0.35, thickCo2Weight));
+    // Opaque >5 bar H₂O steam atmospheres attenuate solar shortwave before it reaches the
     // surface (Kopparapu et al. 2013), yielding an atmospheric Bond albedo ~0.20 independent
-    // of wet/dry seabed below while leaving <=5 bar Earth/Snowball and magma-ocean albedos exact.
-    const double thickAtmWeight = smooth01((totalPressurePa * 1.0e-5 - 5.0) / 35.0) * (1.0 - effMagma);
+    // of wet/dry seabed below while leaving <=5 bar Earth/Snowball and dry CO₂ albedos exact.
+    const double thickSteamWeight = smooth01((steamVaporPa * 1.0e-5 - 5.0) / 35.0) * (1.0 - effMagma);
     const double thinAtmAlbedo = std::lerp(alphaClear, alphaCloud, cloudFrac);
     constexpr double ThickSteamAlbedo = 0.20;
-    return std::clamp(std::lerp(thinAtmAlbedo, ThickSteamAlbedo, thickAtmWeight), 0.08, 0.75);
+    return std::clamp(std::lerp(thinAtmAlbedo, ThickSteamAlbedo, thickSteamWeight), 0.08, 0.75);
 }
 
 double bseRadiogenicFlux(double age) {
@@ -638,7 +653,7 @@ void initializePlanetHeat(SpherePlanet& planet) {
         const auto surface = surfacePartitionAt(column, mantle, carbon, candidate);
         const GasPressures p = gasPressures(surface.dry, surface.water.vaporKgM2);
         const double waterColPa = Gravity * (surface.water.vaporKgM2 + surface.water.liquidKgM2) * p.waterWeightToPartial;
-        const double alb = dynamicBondAlbedo(ctx, candidate, waterColPa, p.totalPa, hasWater);
+        const double alb = dynamicBondAlbedo(ctx, candidate, waterColPa, p.vaporPa, p.carbonPa * 1.0e-5, hasWater);
         const double absSw = absorbedShortwave(0.0, alb);
         const double skinK = radiativeSkinKelvin(absSw);
         const double res = interiorFlux(potentialK, candidate, lid, mobileShare) + absSw
@@ -732,7 +747,7 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
         const auto surface = surfacePartitionAt(column, mantle, carbon, kelvin);
         const GasPressures p = gasPressures(surface.dry, surface.water.vaporKgM2);
         const double waterColPa = Gravity * (surface.water.vaporKgM2 + surface.water.liquidKgM2) * p.waterWeightToPartial;
-        const double albedo = dynamicBondAlbedo(localCtx, kelvin, waterColPa, p.totalPa, hasWater);
+        const double albedo = dynamicBondAlbedo(localCtx, kelvin, waterColPa, p.vaporPa, p.carbonPa * 1.0e-5, hasWater);
         const double absorbed = absorbedShortwave(midAge, albedo);
         const double skinK = radiativeSkinKelvin(absorbed);
         const double outgoing = outgoingLongwave(surface, kelvin, skinK);

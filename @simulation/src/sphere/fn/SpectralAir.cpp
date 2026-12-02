@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (638 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (649 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Approx.hpp"
@@ -351,18 +351,29 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 const double oceanAlbedo = std::lerp(AlbedoOcean, AlbedoSeaIce, seaIceFrac);
                 const double landAlbedo = std::lerp(AlbedoLand, AlbedoSnow, snowFrac);
                 const double albedo = std::lerp(oceanAlbedo, landAlbedo, std::clamp(landShare, 0.0, 1.0));
-                const double volcanicTransmission = air.volcanic.gridOpticalDepth.empty() || cosZ <= 0.0 ? 1.0
+                const bool hasVolcTau = air.volcanic.gridOpticalDepth.size() == total;
+                const double volcanicTransmission = !hasVolcTau || cosZ <= 0.0 ? 1.0
                     : approx::exp(-air.volcanic.gridOpticalDepth[idx] / std::max(0.15, cosZ));
+                const double volcanicRedistTrans = !hasVolcTau ? 1.0
+                    : approx::exp(-air.volcanic.gridOpticalDepth[idx] / 0.5);
                 // Beer-Lambert shortwave attenuation by dense volcanic ash & impact ejecta aerosol (Toon et al. 1997).
                 const double excessDust = std::max(0.0, air.dust[idx] - 2.0e-6);
                 const double aerosolTau = std::min(6.0, excessDust * 4.0e4);
                 const double dustTrans = aerosolTau > 0.0 ? approx::exp(-0.55 * aerosolTau) : 1.0;
-                const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx])
-                                      * volcanicTransmission * dustTrans;
+                // Effective local TOA Bond albedo (Donohoe & Battisti 2011; matches PlanetHeat::dynamicBondAlbedo)
+                // so local-to-planetary shortwave scaling has zero clear-vs-Bond bias.
+                const double alphaClearLocal = 0.045 + 0.88 * albedo;
+                const double alphaCloudLocal = 0.32 + 0.48 * albedo;
+                const double localBondAlbedo = std::lerp(alphaClearLocal, alphaCloudLocal, std::clamp(air.cloudCover[idx], 0.0, 1.0));
+                const double absorbed = toaFlux * cosZ * (1.0 - localBondAlbedo) * volcanicTransmission * dustTrans;
                 // Meridional + diurnal atmospheric heat redistribution blended into local Stefan-Boltzmann balance.
+                // 0.65 + 0.525 * cos²(lat) has exact spherical area mean 1.0; aerosol attenuation applies to both
+                // direct and redistributed shortwave so volcanic/impact winters are never bypassed.
                 const double meridionalShare = std::clamp(0.45 + 0.25 * std::min(1.0, pressureScale), 0.35, 0.85);
-                const double qLocal = std::lerp(absorbed, qGlobalSw * (0.65 + 0.55 * cosL * cosL) * (1.0 - albedo) / std::max(0.15, 1.0 - planet.state.bondAlbedo),
-                                                meridionalShare) + qGeo;
+                const double qRedist = qGlobalSw * (0.65 + 0.525 * cosL * cosL)
+                                     * ((1.0 - localBondAlbedo) / std::max(0.15, 1.0 - planet.state.bondAlbedo))
+                                     * volcanicRedistTrans * dustTrans;
+                const double qLocal = std::lerp(absorbed, qRedist, meridionalShare) + qGeo;
                 double radEq = std::sqrt(std::sqrt(std::max(1.0, qLocal / (epsEff * StefanBoltzmann))))
                              - WeatherLapseRate * air.orography[idx];
                 // Active lava pools & magma-ocean fractures heat the overlying boundary layer.
