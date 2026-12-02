@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sphere/constant/Crust.hpp"
+
 namespace derivean::sim {
 
 struct DecompressionMelting {
@@ -26,13 +28,16 @@ MantleWaterSliceLookup prepareMantleWaterLookup(double waterMassFraction);
 // The buoyant share has zero relative divergence at the lid. It increases
 // linearly with depth through the asthenospheric shear layer.
 DecompressionMelting decompressionMelting(double potentialK, double lidM, double buoyantShare,
-                                          const MantleWaterSliceLookup& water);
+                                          const MantleWaterSliceLookup& water,
+                                          double basaltFraction = PrimordialBasaltFraction);
 DecompressionMelting decompressionMelting(double potentialK, double lidM, double buoyantShare = 0.0,
-                                          double waterMassFraction = 0.0);
+                                          double waterMassFraction = 0.0,
+                                          double basaltFraction = PrimordialBasaltFraction);
 
 // Fast self-consistent axial roof solver: solves z = max(baseRoofM, overburdenM + meltColumnM(Tp, z, 0, water))
 // reusing precomputed column pointers across all fixed-point iterations.
 double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double lidM,
-                                    double overburdenM, const MantleWaterSliceLookup& water);
+                                    double overburdenM, const MantleWaterSliceLookup& water,
+                                    double basaltFraction = PrimordialBasaltFraction);
 
 } // namespace derivean::sim

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "sphere/type/AirColumnGas.hpp"
 #include "sphere/type/SpectralBasis.hpp"
 #include "sphere/type/StormCell.hpp"
 #include "sphere/type/VolcanicAir.hpp"
@@ -16,6 +17,8 @@ struct AirSample {
     double temperature{};  // K
     double pressure{};     // Pa (local station pressure at altitude)
     double seaLevelPressure{101325.0}; // Pa (MSL synoptic pressure, DREV-020)
+    double densityKgM3{1.225};         // kg/m³, mixture air density from AirThermodynamics
+    double heatCapacityJkgK{1004.0};   // J/(kg K), NASA Glenn mixture C_p(T)
     double humidity{};     // 0..1 relative humidity
     double precipitation{};// m/s (rain + snow water equivalent)
     double snowShare{};    // 0..1
@@ -49,6 +52,8 @@ struct SpectralAir {
     double rotation{};     // rad/s planetary spin Ω
     double timeSeconds{};  // calendar seconds elapsed
     double referencePressurePa{101325.0}; // planetary mean before synoptic perturbations
+    AirColumnGas gas;
+    double tropopauseKelvin{185.0};
 
     // Spectral vorticity ζ_lm (real and imaginary parts, size == basis.modes).
     std::vector<double> zetaRe, zetaIm;

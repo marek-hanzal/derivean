@@ -1,4 +1,4 @@
-// Cohesive global carbon-calcium cycle (380 lines): magma-ocean CO2 degassing,
+// Cohesive global carbon-calcium cycle (360 lines): magma-ocean CO2 degassing,
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
@@ -156,26 +156,6 @@ double batchMeltCarbonFraction(double melt) {
     // The bulk partition coefficient for carbon in peridotite (Rosenthal et al. 2015, credits/planet.md).
     constexpr double Partition = 0.00055;
     return melt / (Partition + (1.0 - Partition) * melt);
-}
-
-double basaltCarbonCapacityMolPerKg(double pressurePa) {
-    // Dixon et al. (1995) 0.5 ppm CO₂ at 1 bar and 1200 °C with real-gas supercritical CO₂
-    // fugacity φ(P, T) from modified Redlich-Kwong hard-sphere covolume (Kerrick & Jacobs 1981;
-    // Stolper & Holloway 1988; Pan et al. 1991). Because b_CO2 (29.7 cm³/mol) > ΔV_melt (23 cm³/mol),
-    // f_CO2(P) * exp(-ΔV (P - P0)/(RT)) rises monotonically across crustal & upper-mantle pressures
-    // without the ideal-gas turnover artifact above 0.53 GPa.
-    constexpr double RT = 8.31446261815324 * 1473.15;
-    constexpr double DeltaV = 23.0e-6; // m³/mol partial molar volume of carbonate in basalt melt
-    constexpr double BCo2 = 29.7e-6;   // m³/mol MRK supercritical CO₂ repulsive covolume
-    const double p = std::max(0.0, pressurePa);
-    const double dp = std::max(0.0, p - PaPerBar);
-    // Real-gas ln(φ_CO2) = b*P/(RT) - a_eff * ln(1 + b*P/(RT)) (smooth MRK fugacity approximation
-    // valid 1 bar .. 5 GPa at 1473 K).
-    const double y = BCo2 * dp / RT;
-    const double lnPhi = y - 0.18 * exact::log1p(y);
-    const double exponent = std::clamp(lnPhi - (DeltaV * dp) / RT, -4.0, 6.0);
-    const double dissolvedMassFraction = 0.5e-6 * (p / PaPerBar) * exact::exp(exponent);
-    return dissolvedMassFraction / CarbonDioxideMolarKg;
 }
 
 void emitMantleCarbon(SpherePlanet& planet, double emittedMol) {

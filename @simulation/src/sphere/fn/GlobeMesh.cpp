@@ -144,21 +144,21 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             const bool hasSst = marineSample && planet.seaSurfaceTemp.size() == size_t(grid.cells);
             const double temp = hasSst ? sampleField(planet.seaSurfaceTemp, marine) : col.temperatureK;
             const double prec = col.precipitation;
-            double moltenDepth = 0.0;
+            const double relief = std::max(1.0, col.slope * globeFilter);
+            double lavaCover = 0.0;
             const bool lavaSurface = col.geologicalLavaM > 0.0 && voxelIsMolten(col.surface);
             if (lavaSurface) {
                 for (int k = 0; k < 3; ++k) {
                     const size_t cell = size_t(tri.v[k]);
                     const auto& lava = planet.magmaticCrust[cell].lava;
                     const double moltenVolume = std::min(lava.volume, lava.enthalpy / (BasaltDensity * SilicateFusionJkg));
-                    moltenDepth += tri.w[k] * moltenVolume / grid.area[cell];
+                    // Bound each cell's footprint before blending so a deep local lava pool
+                    // cannot bleed 100% glow across cold neighbouring cells.
+                    const double cover = std::clamp(moltenVolume / (grid.area[cell] * relief), 0.0, 1.0);
+                    lavaCover += tri.w[k] * cover;
                 }
             }
-            // Spread the lava's molten volume over the relief resolved by the
-            // globe sample. A thin flow contributes only part of its colour.
-            const double relief = std::max(1.0, col.slope * globeFilter);
-            const double lavaCover = std::clamp(moltenDepth / relief, 0.0, 1.0);
-            const float magma = float(std::max(lavaCover, sampleField(planet.magmaShare, tri)));
+            const float magma = float(std::clamp(std::max(lavaCover, sampleField(planet.magmaShare, tri)), 0.0, 1.0));
             mesh.meltShare[i] = magma;
             const Material surface = lavaSurface ? col.preVolcanicSurface : col.surface;
             const auto& material = definitionOf(surface);

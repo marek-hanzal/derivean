@@ -8,6 +8,8 @@
 
 namespace derivean::sim {
 
+inline constexpr double SphereOceanMaskCutoff = 0.30;
+
 class Workers;
 
 // A physical source has already paid this volume into surfaceWater. Record

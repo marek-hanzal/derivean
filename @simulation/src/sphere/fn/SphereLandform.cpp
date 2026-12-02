@@ -93,7 +93,7 @@ LandformColumn readColumn(const SpherePlanet& planet, const SphereDetailGrid& de
     }
     if (wetWeight <= 0.5) {
         head = DryWaterLevel;
-        if (!planet.oceanMask.empty() && sampleField(planet.oceanMask, anchor) > 0.30)
+        if (!planet.oceanMask.empty() && sampleField(planet.oceanMask, anchor) > SphereOceanMaskCutoff)
             head = planet.seaLevel;
     }
     column.solid = solid >= 0.99;

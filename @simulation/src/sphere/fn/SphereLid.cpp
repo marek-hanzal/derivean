@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace derivean::sim {
 
@@ -16,7 +17,8 @@ double lithosphereDepthAt(const SpherePlanet& planet, size_t cell) {
     return planet.solidLid.empty() ? planet.state.lithosphereM : planet.solidLid[cell];
 }
 
-double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK, double viscosityPaS, double seconds) {
+double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK, double viscosityPaS, double seconds,
+                        double chemicalDensityKgM3) {
     const double thickness = std::max(0.0, thicknessM);
     const double crust = std::max(0.0, crustDepthM);
     const double root = thickness - crust;
@@ -25,33 +27,52 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
 
     // Linear geotherm through the lid. Only the colder mantle below the
     // crust supplies the root density contrast (Houseman et al. 1981).
+    // Compositional buoyancy (Hernlund et al. 2008 Eq. 8, credits/planet.md) adds on the
+    // same basis as twice the depth-mean thermal density anomaly.
     const double bareBuoyancy = MantleDensity * LithosphereExpansion * contrastK * Gravity / viscosityPaS;
     const double mantleShare = root / thickness;
-    const double buoyancyRate = bareBuoyancy * mantleShare;
+    const double chemicalRate = 2.0 * chemicalDensityKgM3 * Gravity / viscosityPaS;
+    const double buoyancyRate = bareBuoyancy * mantleShare + chemicalRate;
     if (!(buoyancyRate > 0.0)) return thickness;
 
     // Conrad & Molnar (1997), Eq. 61 and Fig. 12, credits/planet.md.
     // Compare thermal diffusion with RT growth using the full density span.
     constexpr double CriticalRayleigh = 100.0;
-    const double neutralCube = CriticalRayleigh * SilicateThermalDiffusivity / bareBuoyancy;
-    if (mantleShare * root * root * root <= neutralCube) return thickness;
+    constexpr double NeutralRate = CriticalRayleigh * SilicateThermalDiffusivity;
+    double stableRoot;
+    if (chemicalRate == 0.0) {
+        const double neutralCube = NeutralRate / bareBuoyancy;
+        if (mantleShare * root * root * root <= neutralCube) return thickness;
 
-    // The span diminishes as the root thins. At neutrality, d⁴/(C+d) is
-    // neutralCube. Scale by the neutral thickness a of a crust-free lid.
-    const double bareRoot = approx::cbrt(neutralCube);
-    double stableRoot = bareRoot;
-    if (crust > 0.0 && bareRoot > 0.0) {
-        const double cover = crust / bareRoot;
-        // The tangent at y=1 and 1+cover^(1/4) both bound the convex root
-        // of y⁴-y-cover from above. The original unstable thickness does too.
-        double y = std::min({1.0 + cover / 3.0, 1.0 + std::sqrt(std::sqrt(cover)), root / bareRoot});
-        for (int i = 0; i < 8; ++i) {
-            const double square = y * y;
-            const double residual = square * square - y - cover;
-            if (residual <= 0.0) break;
-            y -= residual / (4.0 * square * y - 1.0);
+        // The span diminishes as the root thins. At neutrality, d⁴/(C+d) is
+        // neutralCube. Scale by the neutral thickness a of a crust-free lid.
+        const double bareRoot = approx::cbrt(neutralCube);
+        stableRoot = bareRoot;
+        if (crust > 0.0 && bareRoot > 0.0) {
+            const double cover = crust / bareRoot;
+            // The tangent at y=1 and 1+cover^(1/4) both bound the convex root
+            // of y⁴-y-cover from above. The original unstable thickness does too.
+            double y = std::min({1.0 + cover / 3.0, 1.0 + std::sqrt(std::sqrt(cover)), root / bareRoot});
+            for (int i = 0; i < 8; ++i) {
+                const double square = y * y;
+                const double residual = square * square - y - cover;
+                if (residual <= 0.0) break;
+                y -= residual / (4.0 * square * y - 1.0);
+            }
+            stableRoot *= y;
         }
-        stableRoot *= y;
+    } else {
+        if (buoyancyRate * root * root * root <= NeutralRate) return thickness;
+        // Freeze the composition at its representative pressure for this step.
+        // The positive Rayleigh number increases monotonically with root thickness.
+        double low = 0.0, high = root;
+        for (int i = 0; i < 32; ++i) {
+            const double depth = std::midpoint(low, high);
+            const double rate = bareBuoyancy * depth / (crust + depth) + chemicalRate;
+            if (rate * depth * depth * depth <= NeutralRate) low = depth;
+            else high = depth;
+        }
+        stableRoot = high;
     }
     const double excess = root - stableRoot;
     if (excess <= 0.0) return thickness;

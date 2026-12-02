@@ -43,6 +43,17 @@ double cratonShareAt(const SpherePlanet& planet, std::size_t cell) {
     return std::clamp((felsicM - 18'000.0) / 16'000.0, 0.0, 1.0);
 }
 
+double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa) {
+    if (!(meltDepletionPercent > 0.0)) return 0.0;
+    // Schutt & Lesher (2006), §5.1 [20], credits/planet.md.
+    // Divide by the fertile value at the same pressure to isolate chemistry from compressibility.
+    const double pressure = std::clamp(pressurePa * 1.0e-9, 1.0, 7.0);
+    const double meltPercent = std::min(35.0, meltDepletionPercent);
+    const double fertile = 0.972 + pressure * (0.0479 + pressure *
+                                  (-0.0221 + pressure * (0.00381 - 0.000221 * pressure)));
+    return MantleDensity * meltPercent * (-2.80e-4 - 2.53e-5 * pressure) / fertile;
+}
+
 SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell) {
     const double lid = lithosphereDepthAt(planet, cell);
     double crust = 0.0, mass = 0.0, momentFromTop = 0.0, sinkingLid = 0.0;
@@ -102,9 +113,11 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
         ? 0.5 * AsthenosphereDensity * LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
     constexpr double CratonKeelOnsetM = 110'000.0;
-    constexpr double CratonDepletionKgM3 = 38.0; // ~1.2% depleted harzburgite buoyancy in deep keel (Jordan 1978; Lee 2003)
     const double deepKeelM = std::min(root, std::max(0.0, lid - CratonKeelOnsetM));
-    const double depletionMass = std::min(0.65 * thermalExcess, cratonDepletionShare * CratonDepletionKgM3 * deepKeelM);
+    const double deepKeelMidDepthBelowCrustM = root - 0.5 * deepKeelM;
+    const double deepKeelMidPressurePa = Gravity * (mass + AsthenosphereDensity * deepKeelMidDepthBelowCrustM);
+    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(30.0 * cratonDepletionShare, deepKeelMidPressurePa);
+    const double depletionMass = std::min(0.65 * thermalExcess, depletionKgM3 * deepKeelM);
     const double excess = std::max(0.0, thermalExcess - depletionMass);
     mass += excess;
     // Sinking package excess covers layers that actually subduct into upper mantle
@@ -184,9 +197,11 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
         ? 0.5 * AsthenosphereDensity * LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
     constexpr double CratonKeelOnsetM = 110'000.0;
-    constexpr double CratonDepletionKgM3 = 38.0;
     const double deepKeelM = std::min(root, std::max(0.0, lid - CratonKeelOnsetM));
-    const double depletionMass = std::min(0.65 * thermalExcess, cratonDepletionShare * CratonDepletionKgM3 * deepKeelM);
+    const double deepKeelMidDepthBelowCrustM = root - 0.5 * deepKeelM;
+    const double deepKeelMidPressurePa = Gravity * (mass + AsthenosphereDensity * deepKeelMidDepthBelowCrustM);
+    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(30.0 * cratonDepletionShare, deepKeelMidPressurePa);
+    const double depletionMass = std::min(0.65 * thermalExcess, depletionKgM3 * deepKeelM);
     const double excess = std::max(0.0, thermalExcess - depletionMass);
     const double felsicBuoyancy = felsicM * (FelsicDensity - MantleDensity);
     sinking.excessKgM2 += excess;

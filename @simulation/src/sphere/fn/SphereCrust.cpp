@@ -1,5 +1,5 @@
 // Cohesive crustal column budget, craton keel maturation, burial diagenesis, mafic foundering,
-// lower-crustal Poiseuille channel flow and conductive geotherm/brittle-ductile floor (374 lines).
+// lower-crustal Poiseuille channel flow and conductive geotherm/brittle-ductile floor (393 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -8,6 +8,7 @@
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/fn/CrustFluidDarcy.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -67,7 +68,6 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
     constexpr double basalLayer = 8000.0;
     constexpr double meltRate = heatDiffusivity * JulianYear / (basalLayer * basalLayer);
     const double meltFraction = -approx::expm1(-dtYears * meltRate);
-    const double buriedExpelShare = -approx::expm1(-dtYears / (25.0 * Myr));
 
     constexpr int BlockSize = 2048;
     const int blockCount = (n + BlockSize - 1) / BlockSize;
@@ -166,7 +166,21 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         }
                         if (altered->buriedWater > maxBuriedWater) {
                             const double excess = altered->buriedWater - maxBuriedWater;
-                            const double expelled = excess * buriedExpelShare;
+                            // Darcy dewatering along the Ingebritsen & Manning (1999) permeability-depth
+                            // curve with Lyubetskaya & Ague (2010) pore storage (credits/planet.md).
+                            const double remBasaltM = planet.basalt[idx] / area;
+                            const double deepBasaltM = std::max(100.0, remBasaltM - CrustHydrationDepthM);
+                            const double donorDepthM = std::max({1000.0, amphDepth,
+                                coverM + CrustHydrationDepthM + 0.5 * deepBasaltM});
+                            const double surfPa = sphereSurfaceOverburden(planet, idx);
+                            const double lithoPa = surfPa + Gravity * (coverM * FelsicDensity
+                                + std::max(0.0, donorDepthM - coverM) * BasaltDensity);
+                            const double hydroPa = surfPa + Gravity * LiquidEquivalentDensity * donorDepthM;
+                            const double hostRockM3 = deepBasaltM * area;
+                            const CrustFluidPath path{donorDepthM, area, hostRockM3, hydroPa, lithoPa};
+                            const double discharged = crustFluidDischargeM3(
+                                path, excess + CrustFluidPorosity * hostRockM3, seconds);
+                            const double expelled = std::min(excess, discharged);
                             altered->buriedWater -= expelled;
                             localSurfaceWater += expelled;
                         }
@@ -223,16 +237,21 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 const double cratonShare = cratonShareAt(planet, idx);
                 if (hasLid) {
                     const double crustM = std::max(0.0, column.crustM - (remelted + founderedBasalt + residueVolume(founderedResidue)) / area);
-                    // Depleted cratonic harzburgite stabilizes keels up to ~250 km (Jordan 1978;
-                    // Lee et al. 2011); roots pushed deeper into the convecting asthenosphere
+                    // Depleted cratonic harzburgite stabilizes keels up to ~250 km via Schutt & Lesher
+                    // (2006) pressure-dependent compositional buoyancy inside Hernlund et al. (2008)
+                    // Rayleigh-Taylor stability; roots pushed deeper into the convecting asthenosphere
                     // lose cratonic protection and detach at fertile mantle viscosity.
                     const double deepCraton = cratonShare * std::clamp((260'000.0 - rigidDepth) / 60'000.0, 0.0, 1.0);
-                    const double effectiveContrast = std::max(0.0, (lidBaseK - surfaceK) * (1.0 - 0.65 * deepCraton));
+                    const double rootM = std::max(0.0, rigidDepth - crustM);
+                    const double rootMidPressurePa = Gravity * (crustM * FelsicDensity + 0.5 * MantleDensity * rootM);
+                    const double chemicalDensityKgM3 = mantleRootDensityAnomalyKgM3(30.0 * deepCraton, rootMidPressurePa);
+                    const double contrastK = std::max(0.0, lidBaseK - surfaceK);
                     const double lidVisc = lidRootViscosity(deepCraton) * mantleSolidViscosityRatio(ambientK);
                     // Lithospheric roots pushed deeper than the ~300 km asthenospheric shear
                     // ceiling (Jordan 1978; Lee et al. 2011) detach into convecting mantle.
                     constexpr double MaxLithosphereDepthM = 300'000.0;
-                    const double drippedLid = unstableLidAfter(rigidDepth, crustM, effectiveContrast, lidVisc, seconds);
+                    const double drippedLid = unstableLidAfter(rigidDepth, crustM, contrastK, lidVisc, seconds,
+                                                               chemicalDensityKgM3);
                     planet.solidLid[idx] = float(std::min(drippedLid, MaxLithosphereDepthM));
                     res.lidVolume += area * planet.solidLid[idx];
                     res.surfaceArea += area;

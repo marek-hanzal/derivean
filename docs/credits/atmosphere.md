@@ -344,3 +344,11 @@ NOAA, NASA, U.S. Air Force (1976). *U.S. Standard Atmosphere, 1976*. NOAA-S/T 76
 ### Eady 1949: baroclinic instability
 Eady, E. T. (1949). Long waves and cyclone waves. *Tellus* 1(3), 33–52. doi:10.3402/tellusa.v1i3.8507
 - **Model:** baroclinic eddy vorticity growth driven by resolved horizontal temperature gradients $\nabla_H T$ and Coriolis parameter $f$ in `@simulation/src/sphere/fn/SpectralAir.cpp`.
+
+### Ideal-gas heat capacity, ice/liquid saturation and nondilute moist pseudoadiabat
+
+McBride, B. J., Zehe, M. J., and Gordon, S. (2002). *NASA Glenn Coefficients for Calculating Thermodynamic Properties of Individual Species*. NASA/TP–2002-211556. `@simulation/src/sphere/fn/AirThermodynamics.cpp` evaluates the seven-term $C_p/R$ fit from Eq. 1 with NASA CEA coefficients for N₂, O₂, CO₂ and H₂O(g) over 200–1000 K and 1000–6000 K; the mixture heat capacity follows the species mass fractions. [Technical report](https://ntrs.nasa.gov/citations/20020085330) · [NASA CEA species data](https://github.com/nasa/cea/blob/main/data/thermo.inp)
+
+International Association for the Properties of Water and Steam (2011). *Revised Release on the Pressure along the Melting and Sublimation Curves of Ordinary Water Substance*, R14-08(2011). Eq. 6 supplies ice Ih sublimation pressure from 50 K to the triple point; `@simulation/src/sphere/fn/AirThermodynamics.cpp` derives sublimation heat from the Clausius–Clapeyron slope alongside liquid saturation from [IAPWS SR1-86(1992)](planet.md#iapws-1992-water-phase-equilibrium). [IAPWS release](https://iapws.org/technical-guidance/release/MeltSub)
+
+Ding, F., and Pierrehumbert, R. T. (2016). Convection in condensible-rich atmospheres. *The Astrophysical Journal* 822(1), 24. Eq. 12 supplies the nondilute saturated pseudoadiabat in `@simulation/src/sphere/fn/AirThermodynamics.cpp`, accounting for condensible H₂O vapour effects on mixture pressure, gas constant and heat capacity across `SphereClimate.cpp`, `SpectralAir.cpp`, `WeatherSample.cpp`, `WeatherWater.cpp`, and `PlanetEvolution.cpp`. [DOI](https://doi.org/10.3847/0004-637X/822/1/24)

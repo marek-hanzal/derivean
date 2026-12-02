@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2252 lines). The
+// Cohesive geological replay and material-budget suite (2321 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -7,7 +7,10 @@
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
+#include "sphere/fn/ArcPetrology.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
+#include "sphere/fn/CrustFluidDarcy.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/CrustPetrology.hpp"
 #include "sphere/fn/DikeAscent.hpp"
@@ -719,6 +722,58 @@ void checkTrack1ContinentalStructure() {
     require(checkSphereHypsometry(ideal).passed, "Earth-like hypsometry satisfies checkSphereHypsometry");
     ideal.landQuartilesM[1] = 2600.0;
     require(!checkSphereHypsometry(ideal).passed, "plateau-world median land height (2600 m) fails checkSphereHypsometry");
+}
+
+void checkBalik1PhysicsKernels() {
+    // 1.1 AirThermodynamics (McBride 2002; IAPWS R14-08/SR1-86; Ding & Pierrehumbert 2016)
+    const AirColumnGas earthAir = airColumnGas({40.0, 21'000.0});
+    const auto ptEarth = airPointThermodynamics(earthAir, 101'325.0, 288.15, 20.0);
+    require(ptEarth.heatCapacityJkgK > 995.0 && ptEarth.heatCapacityJkgK < 1020.0 &&
+            ptEarth.densityKgM3 > 1.18 && ptEarth.densityKgM3 < 1.26 &&
+            ptEarth.pseudoadiabatKelvinPerM > 0.0035 && ptEarth.pseudoadiabatKelvinPerM < ptEarth.dryLapseKelvinPerM,
+            "AirThermodynamics recovers Earth Cp, density, and moist pseudoadiabat < dry adiabat");
+    const AirColumnGas co2Air = airColumnGas({10.0e5, 0.0});
+    const auto ptCo2 = airPointThermodynamics(co2Air, 10.0e5, 288.15, 0.0);
+    require(ptCo2.heatCapacityJkgK < ptEarth.heatCapacityJkgK - 100.0 &&
+            airPressureAtHeight(101'325.0, 288.15, ptEarth.gasConstantJkgK, 0.0065, 5000.0, 216.0) < 60'000.0 &&
+            airTemperatureAtHeight(288.15, 0.0065, 20'000.0, 216.0) == 216.0,
+            "AirThermodynamics tracks CO2 heat capacity, hydrostatic pressure decay, and tropopause floor");
+
+    // 1.2 Mantle depletion shift & basaltic capacity cap (Nielsen & Hopper 2004; Xie & Tackley 2004)
+    require(peridotiteDepletionShiftK(PrimordialBasaltFraction) == 0.0 &&
+            peridotiteDepletionShiftK(0.12) > 20.0 && peridotiteDepletionShiftK(0.0) > 85.0,
+            "peridotiteDepletionShiftK increases monotonically with extracted basalt fraction");
+    const auto fertileMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, PrimordialBasaltFraction);
+    const auto depletedMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.10);
+    const auto barrenMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.0);
+    require(fertileMelt.meltColumnM > depletedMelt.meltColumnM && depletedMelt.meltColumnM > 0.0 &&
+            barrenMelt.meltColumnM == 0.0,
+            "mantle basalt depletion reduces decompression melting and stops at barren peridotite");
+
+    // 1.3 BasaltCarbonSolubility LUT (Duan & Zhang 2006; Pan et al. 1991)
+    require(basaltCarbonCapacityMolPerKg(0.0) == 0.0 &&
+            basaltCarbonCapacityMolPerKg(1.0e5) > 0.0 &&
+            basaltCarbonCapacityMolPerKg(1.0e8) > basaltCarbonCapacityMolPerKg(1.0e5) &&
+            basaltCarbonCapacityMolPerKg(1.0e9) > basaltCarbonCapacityMolPerKg(5.0e8) &&
+            basaltCarbonCapacityMolPerKg(2.0e9) > basaltCarbonCapacityMolPerKg(1.0e9),
+            "BasaltCarbonSolubility LUT rises monotonically from 1 bar through 2 GPa");
+
+    // 1.4 Pressure-dependent craton root buoyancy (Schutt & Lesher 2006; Hernlund et al. 2008)
+    const double rho3 = mantleRootDensityAnomalyKgM3(30.0, 3.0e9);
+    const double rho5 = mantleRootDensityAnomalyKgM3(30.0, 5.0e9);
+    require(rho3 < -25.0 && rho3 > -38.0 && rho5 < rho3 && rho5 > -48.0,
+            "Schutt-Lesher cratonic root buoyancy strengthens from ~30 kg/m3 at 3 GPa to ~42 kg/m3 at 5 GPa");
+
+    // 1.6 CrustFluidDarcy (Ingebritsen & Manning 1999; Lyubetskaya & Ague 2010)
+    const double hostRock = 5'000.0 * 1.0e10;
+    const double hydroStock = CrustFluidPorosity * hostRock;
+    const CrustFluidPath shallowPath{5'000.0, 1.0e10, hostRock, 50.0e6, 145.0e6};
+    const CrustFluidPath deepPath{30'000.0, 1.0e10, hostRock, 300.0e6, 870.0e6};
+    require(crustFluidDischargeM3(shallowPath, hydroStock, 1.0e3 * JulianYear) == 0.0 &&
+            crustFluidDischargeM3(shallowPath, hydroStock + 1.0e12, 1.0e3 * JulianYear) >
+            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * JulianYear) &&
+            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * JulianYear) > 0.0,
+            "CrustFluidDarcy holds hydrostatic pore stock and drains shallow crust faster than deep crust");
 }
 
 void checkFlexuralLoad() {
@@ -1532,9 +1587,18 @@ void checkPassiveRidgeMelting() {
             cold.ledger.erupted == 0.0 && cold.magmaticCrust.empty(),
             "opening a cold column below the peridotite solidus produces zero basalt");
 
-    const auto column = decompressionMelting(planet.state.mantlePotentialKelvin, planet.solidLid[ridge]);
-    const auto erodedLid = decompressionMelting(planet.state.mantlePotentialKelvin, 5'000.0);
-    const auto warmer = decompressionMelting(planet.state.mantlePotentialKelvin + 80.0, planet.solidLid[ridge]);
+    const auto basaltFracFor = [](const SpherePlanet& p) {
+        const double totalMantleKg = (mantleSolidMassKgM2(p.state.mantlePotentialKelvin)
+            + mantleMeltMassKgM2(p.state.mantlePotentialKelvin))
+            * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        const double extractedKg = std::max(0.0, p.ledger.initialBasalt - p.ledger.interiorBasalt) * BasaltDensity;
+        return std::clamp(PrimordialBasaltFraction - (totalMantleKg > 0.0 ? extractedKg / totalMantleKg : 0.0),
+                          0.0, PrimordialBasaltFraction);
+    };
+    const double planetBasaltFrac = basaltFracFor(planet);
+    const auto column = decompressionMelting(planet.state.mantlePotentialKelvin, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
+    const auto erodedLid = decompressionMelting(planet.state.mantlePotentialKelvin, 5'000.0, 0.0, 0.0, planetBasaltFrac);
+    const auto warmer = decompressionMelting(planet.state.mantlePotentialKelvin + 80.0, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
     require(column.meltColumnM > 0.0 && column.waterEquivalentColumnM > column.meltColumnM &&
             column.waterEquivalentColumnM <= column.sourceDepthM &&
             column.meltPotentialK < planet.state.mantlePotentialKelvin &&
@@ -1622,7 +1686,9 @@ void checkPassiveRidgeMelting() {
     constexpr double plumeAnomaly = 180.0;
     std::fill(closed.mantle.temp.begin(), closed.mantle.temp.end(), plumeAnomaly);
     const auto active = mantleMeltSupply(closed, ridge, {}, years);
-    const auto activeColumn = decompressionMelting(closed.state.mantlePotentialKelvin + plumeAnomaly, closed.solidLid[ridge], 1.0);
+    const double closedBasaltFrac = basaltFracFor(closed);
+    const auto activeColumn = decompressionMelting(closed.state.mantlePotentialKelvin + plumeAnomaly,
+                                                   closed.solidLid[ridge], 1.0, 0.0, closedBasaltFrac);
     const double sourceM = closed.grid->area[ridge] * years * opening * activeColumn.sourceFluxDepthM;
     const double heat = sourceM * MantleDensity * SilicateHeatCapacity * plumeAnomaly;
     require(active.magma.volume > 0.0 && active.magma.volume == active.buoyantVolume && active.waterSourceVolume > 0.0 &&
@@ -1698,7 +1764,9 @@ void checkUnstableLid() {
     planet.cratonKeel[0] = 1.0f;
     planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
-    const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast * 0.35, lidRootViscosity(1.0), duration);
+    const double rootMidPressurePa = Gravity * (crust * FelsicDensity + 0.5 * MantleDensity * (cratonThick - crust));
+    const double cratonChem = mantleRootDensityAnomalyKgM3(30.0, rootMidPressurePa);
+    const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast, lidRootViscosity(1.0), duration, cratonChem);
     auto hotter = planet;
     hotter.state.mantlePotentialKelvin += 100.0;
     exchangeSphereCrust(planet, duration / JulianYear);
@@ -2042,6 +2110,7 @@ void testGeologicalAgeSeek() {
     checkLidForceBalance();
     checkConductiveColumnLoad();
     checkTrack1ContinentalStructure();
+    checkBalik1PhysicsKernels();
     checkFlexuralLoad();
     checkMagmaGasEquilibrium(molten);
     checkEarlyThermalReplay(molten);

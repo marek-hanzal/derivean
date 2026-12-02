@@ -4,6 +4,7 @@
 
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
@@ -91,7 +92,9 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
                 surface += tri.w[k] * (height - datum);
             }
             const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
-            air.temperature[idx] -= WeatherLapseRate * (surface - air.orography[idx]);
+            const double floorK = air.tropopauseKelvin > 0.0 ? air.tropopauseKelvin : 185.0;
+            air.temperature[idx] = airTemperatureAtHeight(air.temperature[idx], WeatherLapseRate,
+                                                          surface - air.orography[idx], floorK);
             air.orography[idx] = surface;
             air.landMask[idx] = 1.0 - std::clamp(marineShare, 0.0, 1.0);
             double magmaFrac = sampleField(planet.magmaShare, tri);

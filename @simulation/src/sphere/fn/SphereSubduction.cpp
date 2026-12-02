@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1323 lines).
+// Transit and arc projection stay in that contact's owner (1328 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -19,6 +19,7 @@
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereProfile.hpp"
+#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -825,11 +826,15 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     basalt = attachedBasalt * sinking;
                     const double sedimentShare = sinking * rock.sedimentShare;
                     basaltSediment = planet.basaltSediment[size_t(i)] * sedimentShare;
-                    // In coupled trenches, ~80% of continental felsic sediment is scraped off
-                    // into the overriding accretionary prism rather than subducted into the mantle
-                    // (Clift & Vannucchi 2004; Scholl & von Huene 2007).
+                    // Partition trench sediment by subduction channel capacity (625 m median solid
+                    // thickness, Lallemand et al. 2024; Clift & Vannucchi 2004, credits/planet.md):
+                    // thin pelagic cover subducts while thick continental wedges scrape off into
+                    // the overriding accretionary prism.
                     const double totalFelsicSediment = planet.sediment[size_t(i)] * sedimentShare;
-                    const double scrapedFelsicSediment = hasEdgeFlux ? 0.80 * totalFelsicSediment : 0.0;
+                    const double sedM = sedimentVolume(planet, size_t(i)) / area;
+                    const double scrapedShare = sedM > TrenchSedimentCapacityM
+                        ? 1.0 - TrenchSedimentCapacityM / sedM : 0.0;
+                    const double scrapedFelsicSediment = hasEdgeFlux ? scrapedShare * totalFelsicSediment : 0.0;
                     felsicSediment = totalFelsicSediment - scrapedFelsicSediment;
                     scrapedFelsic = hasEdgeFlux ? planet.felsic[size_t(i)] * sinking + scrapedFelsicSediment : 0.0;
                     if (hasEdgeFlux) planet.felsic[size_t(i)] -= planet.felsic[size_t(i)] * sinking;

@@ -3,6 +3,7 @@
 
 #include "geometry/fn/Frame.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/VolcanicAsh.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
@@ -49,20 +50,30 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
     const StormContribution storm = sampleStormSystems(air, u);
     const Vec3 pole = rows.poleWeight > 0.0 ? poleWind(air, rows.north) : Vec3{};
     const Vec3 wind = sampleWind(air, rows, columns, frame, pole) + frame.first * storm.dEast + frame.second * storm.dNorth;
-    const double dAlt = altitude - sample(air.orography);
+    const double ground = sample(air.orography);
+    const double dAlt = altitude - ground;
     const double agl = std::max(0.0, dAlt);
     const double blScale = 0.34 + 0.66 * std::clamp(agl / 1500.0, 0.0, 1.0);
     const double jetCap = 68.0 / std::max(68.0, length(wind));
     const double windScale = blScale * jetCap * std::clamp(0.85 + 0.25 * (altitude / 4000.0), 0.75, 1.8);
 
-    const double surfT = sample(air.temperature);
-    const double temp = std::max(185.0, surfT - WeatherLapseRate * dAlt);
-    const double pressureScale = air.referencePressurePa / StandardPressurePa;
-    const double surfP = std::clamp(sample(air.pressure) + storm.dPressurePa * pressureScale,
-                                    93000.0 * pressureScale, 104800.0 * pressureScale);
-    const double pressure = surfP * exact::exp(-altitude / WeatherScaleHeight);
-    const double baseRh = std::clamp(sample(air.moisture) / std::max(0.1, vapourCapacity(surfT)), 0.0, 1.0);
+    const double surfT = std::max(50.0, sample(air.temperature));
+    const double moisture = std::max(0.0, sample(air.moisture));
+    const double pressureScale = std::max(0.0, air.referencePressurePa / StandardPressurePa);
+    const double surfP = std::max(1.0, std::clamp(sample(air.pressure) + storm.dPressurePa * pressureScale,
+                                                  93000.0 * pressureScale, 104800.0 * pressureScale));
+    const double floorK = air.tropopauseKelvin > 0.0 ? air.tropopauseKelvin : 185.0;
+    const auto station = airPointThermodynamics(air.gas, surfP, surfT, moisture);
+    const double baseRh = std::clamp(moisture / std::max(0.1, vapourCapacity(surfT)), 0.0, 1.0);
     const double rh = std::clamp(baseRh + storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18), 0.05, 1.0);
+    // Blend dry and moist pseudoadiabatic lapse rates by surface humidity (Ding & Pierrehumbert 2016).
+    const double lapse = std::clamp(std::lerp(station.dryLapseKelvinPerM, station.pseudoadiabatKelvinPerM, rh),
+                                    0.0025, 0.012);
+    const double groundPressurePa = groundPressureFromDatum(surfP, surfT, station.gasConstantJkgK, lapse, ground, floorK);
+    const double temp = airTemperatureAtHeight(surfT, lapse, dAlt, floorK);
+    const double pressure = altitude == 0.0
+        ? surfP
+        : airPressureAtHeight(groundPressurePa, surfT, station.gasConstantJkgK, lapse, dAlt, floorK);
     const double snowShare = std::clamp((275.15 - temp) / 4.0, 0.0, 1.0);
     const double baseCloud = sample(air.cloudCover);
     const double cloudCover = std::clamp(baseCloud + (storm.cloudTarget - baseCloud) * storm.cloudWeight, 0.0, 1.0);
@@ -72,6 +83,8 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
     out.temperature = temp;
     out.pressure = pressure;
     out.seaLevelPressure = surfP;
+    out.densityKgM3 = pressure / (station.gasConstantJkgK * temp);
+    out.heatCapacityJkgK = station.heatCapacityJkgK;
     out.humidity = rh;
     out.precipitation = sample(air.precipitation);
     out.snowShare = snowShare;

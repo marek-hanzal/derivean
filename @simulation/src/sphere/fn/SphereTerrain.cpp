@@ -1,4 +1,4 @@
-// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (258 lines).
+// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (259 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "sphere/constant/Crust.hpp"
@@ -8,6 +8,7 @@
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereLandform.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereRiverWater.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
@@ -196,7 +197,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     if (level != DryWaterLevel)
         for (int k = 0; k < 3; ++k) if (stillWaterAt(tri.v[k]) == level) wetShare += tri.w[k];
     column.oceanConnected = planet.surfaceWater > 0.0 && wetShare <= 0.5
-        && (planet.oceanMask.empty() || sampleField(planet.oceanMask, tri) > 0.30);
+        && (planet.oceanMask.empty() || sampleField(planet.oceanMask, tri) > SphereOceanMaskCutoff);
     column.marinePool = marine && wetShare > 0.5;
     if (wetShare > 0.5 && level > column.ground) column.freshwaterLevel = level;
     if (!planet.riverDischarge.empty()) column.riverDischarge = sampleField(planet.riverDischarge, tri);

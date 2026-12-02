@@ -17,6 +17,8 @@ void stepSphereLid(SpherePlanet& planet, std::size_t cell, double surfaceKelvin,
                    double plumeExcessK = 0.0);
 
 // Remaining lid after unstable cold mantle sinks beneath the crust.
-double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK, double viscosityPaS, double seconds);
+// Optional chemicalDensityKgM3 (< 0 for depleted cratonic harzburgite, Hernlund et al. 2008).
+double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK, double viscosityPaS, double seconds,
+                        double chemicalDensityKgM3 = 0.0);
 
 } // namespace derivean::sim

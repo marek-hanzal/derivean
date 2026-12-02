@@ -29,6 +29,9 @@ struct SphereColumnLoad {
 };
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
+// Pressure-dependent compositional density anomaly (negative = buoyant, kg/m³) of melt-depleted
+// cratonic lithospheric mantle (Schutt & Lesher 2006 §5.1 [20], credits/planet.md).
+double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa);
 SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell);
 // Lightweight column-load variant for subduction substeps: omits unused GPE/restoring moments.
 SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_t cell, double lid);

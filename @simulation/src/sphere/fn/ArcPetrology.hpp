@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sphere/constant/Crust.hpp"
+
 namespace derivean::sim {
 
 struct PeridotiteMeltingCurve {
@@ -14,7 +16,11 @@ struct PeridotiteMeltingCurve {
 PeridotiteMeltingCurve dryPeridotiteCurve(double pressurePa);
 double equilibriumPeridotiteMeltFraction(const PeridotiteMeltingCurve& curve, double kelvin);
 
+// Refractory solidus shift from mantle basalt depletion (Nielsen & Hopper 2004, credits/planet.md).
+double peridotiteDepletionShiftK(double basaltFraction);
+
 // Increase in equilibrium peridotite melt mass fraction from local wedge water.
-double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction);
+double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction,
+                                    double basaltFraction = PrimordialBasaltFraction);
 
 } // namespace derivean::sim

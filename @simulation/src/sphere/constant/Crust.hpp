@@ -6,7 +6,11 @@ inline constexpr double BasaltDensity = 2990.0;        // kg/m³, shallow mafic 
 inline constexpr double FelsicDensity = 2835.0;        // kg/m³, whole continental crust mean, Christensen & Mooney (1995)
 inline constexpr double AsthenosphereDensity = 3200.0; // kg/m³, hot asthenospheric mantle (~1300 °C), Lachenbruch & Morgan (1990)
 inline constexpr double ResidualDensity = 3490.0;      // kg/m³, eclogite residue, Jain et al. (2019), credits/planet.md
+// Extractable MORB fraction in NCFMAS-O pyrolite (Nakagawa et al. 2012, credits/planet.md).
+inline constexpr double PrimordialBasaltFraction = 0.17;
 inline constexpr double SedimentDensity = 2550.0; // kg/m³, bulk sedimentary rock
+// Solid thickness carried by a representative shallow subduction channel (Lallemand et al. 2024, credits/planet.md).
+inline constexpr double TrenchSedimentCapacityM = 625.0;
 inline constexpr double FelsicConductivity = 2.3; // W/(m K), felsic continental crust, Jaupart & Mareschal (2015), credits/planet.md
 inline constexpr double CrustalRadiogenicProductionWm3 = 1.05e-6; // W/m³, continental crust radiogenic heat at 4.6 Gyr, Jaupart et al. (2015), credits/planet.md
 inline constexpr double LithosphereExpansion = 3.0e-5; // K⁻¹ shallow mantle, Parsons & Sclater (1977), credits/planet.md

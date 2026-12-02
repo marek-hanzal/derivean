@@ -1,5 +1,5 @@
 // Cohesive adiabatic decompression melting tables (dry and hydrous to 10 GPa, ~3.4 MB float storage)
-// with unimodal hydrous solidus peak search and shared column integration (527 lines).
+// with unimodal hydrous solidus peak search and shared column integration (565 lines).
 #include "sphere/fn/MantleMelting.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -433,32 +433,61 @@ MantleWaterSliceLookup prepareMantleWaterLookup(double waterMassFraction) {
 }
 
 DecompressionMelting decompressionMelting(double potentialK, double lidM, double buoyantShare,
-                                          const MantleWaterSliceLookup& water) {
-    if (!(potentialK > 0.0) || !std::isfinite(potentialK) || !std::isfinite(lidM) ||
-        !std::isfinite(buoyantShare) || lidM >= MaximumDepth)
+                                          const MantleWaterSliceLookup& water, double basaltFraction) {
+    if (!(potentialK > 0.0) || !(basaltFraction > 0.0) || !std::isfinite(potentialK) || !std::isfinite(lidM) ||
+        !std::isfinite(buoyantShare) || !std::isfinite(basaltFraction) || lidM >= MaximumDepth)
         return {};
     const double share = std::clamp(buoyantShare, 0.0, 1.0);
+    // Nielsen & Hopper (2004): depletion raises the solidus by 440 D / (1 - D),
+    // while sensible heat uses the actual unshifted source potential temperature.
+    // Xie & Tackley (2004): scale remaining fertility smoothly to zero as extractable
+    // basalt is exhausted (preserving hot Archean komatiitic melting for fertile pyrolite).
+    const double lookupK = potentialK - peridotiteDepletionShiftK(basaltFraction);
+    if (!(lookupK > 0.0)) return {};
+    const double capacity = std::min(1.0, basaltFraction / PrimordialBasaltFraction);
+    const auto capAndFinish = [&](ColumnEvaluation eval) {
+        const double maxMelt = capacity * eval.sourceFluxDepth;
+        if (eval.meltColumn > maxMelt && eval.meltColumn > 0.0) {
+            const double scale = maxMelt / eval.meltColumn;
+            eval.meltColumn = maxMelt;
+            eval.thermalColumn *= scale;
+        }
+        return toDecompressionMelting(eval, potentialK);
+    };
     if (water.useDry)
-        return toDecompressionMelting(evaluateSlice(dryMeltingSlice(), DryPotentialSegments, potentialK, lidM, share), potentialK);
-    if (!water.tabulated)
-        return hydrousDecompressionMelting(potentialK, lidM, share, water.waterMassFraction);
-    const auto low = evaluateWaterSlice(water.lowSlice, potentialK, lidM, share);
-    const auto high = evaluateWaterSlice(water.highSlice, potentialK, lidM, share);
-    return toDecompressionMelting(blendEvaluations(low, high, water.waterFrac), potentialK);
+        return capAndFinish(evaluateSlice(dryMeltingSlice(), DryPotentialSegments, lookupK, lidM, share));
+    if (!water.tabulated) {
+        auto result = hydrousDecompressionMelting(lookupK, lidM, share, water.waterMassFraction);
+        const double maxMelt = capacity * result.sourceFluxDepthM;
+        if (result.meltColumnM > maxMelt && result.meltColumnM > 0.0) result.meltColumnM = maxMelt;
+        if (result.meltColumnM > 0.0) result.meltPotentialK *= potentialK / lookupK;
+        return result;
+    }
+    const auto low = evaluateWaterSlice(water.lowSlice, lookupK, lidM, share);
+    const auto high = evaluateWaterSlice(water.highSlice, lookupK, lidM, share);
+    return capAndFinish(blendEvaluations(low, high, water.waterFrac));
 }
 
 DecompressionMelting decompressionMelting(double potentialK, double lidM, double buoyantShare,
-                                          double waterMassFraction) {
-    return decompressionMelting(potentialK, lidM, buoyantShare, prepareMantleWaterLookup(waterMassFraction));
+                                          double waterMassFraction, double basaltFraction) {
+    return decompressionMelting(potentialK, lidM, buoyantShare, prepareMantleWaterLookup(waterMassFraction), basaltFraction);
 }
 
 double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double lidM,
-                                    double overburdenM, const MantleWaterSliceLookup& water) {
-    if (!(potentialK > 0.0) || !std::isfinite(potentialK) || baseRoofM >= lidM) return baseRoofM;
+                                    double overburdenM, const MantleWaterSliceLookup& water,
+                                    double basaltFraction) {
+    if (!(potentialK > 0.0) || !(basaltFraction > 0.0) || !std::isfinite(potentialK) || !std::isfinite(basaltFraction)
+        || baseRoofM >= lidM)
+        return baseRoofM;
+    const double lookupK = potentialK - peridotiteDepletionShiftK(basaltFraction);
+    if (!(lookupK > 0.0)) return baseRoofM;
+    const double capacity = std::min(1.0, basaltFraction / PrimordialBasaltFraction);
     if (!water.tabulated) {
         double z = baseRoofM;
         for (int it = 0; it < 6; ++it) {
-            const double nextZ = std::max(baseRoofM, overburdenM + hydrousDecompressionMelting(potentialK, z, 0.0, water.waterMassFraction).meltColumnM);
+            const auto col = hydrousDecompressionMelting(lookupK, z, 0.0, water.waterMassFraction);
+            const double meltM = std::min(col.meltColumnM, capacity * col.sourceFluxDepthM);
+            const double nextZ = std::max(baseRoofM, overburdenM + meltM);
             if (std::abs(nextZ - z) <= 1.0) return nextZ;
             z = 0.5 * (z + nextZ);
         }
@@ -469,8 +498,8 @@ double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double 
     const auto resolveDry = [&](const MeltingSlice<DryDepthSegments>& sl,
                                 const TabulatedColumn<DryDepthSegments>*& c0,
                                 const TabulatedColumn<DryDepthSegments>*& c1, double& f) {
-        if (potentialK <= sl.solidusPotentialK) { c0 = c1 = nullptr; f = 0.0; return; }
-        const double idx = std::min(1.0, (potentialK - sl.solidusPotentialK) / (sl.liquidusPotentialK - sl.solidusPotentialK))
+        if (lookupK <= sl.solidusPotentialK) { c0 = c1 = nullptr; f = 0.0; return; }
+        const double idx = std::min(1.0, (lookupK - sl.solidusPotentialK) / (sl.liquidusPotentialK - sl.solidusPotentialK))
                          * DryPotentialSegments;
         const int t = std::min(int(idx), DryPotentialSegments - 1);
         c0 = &sl.columns[size_t(t)];
@@ -480,8 +509,8 @@ double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double 
     const auto resolveHyd = [&](const MeltingSlice<HydrousDepthSegments>& sl,
                                 const TabulatedColumn<HydrousDepthSegments>*& c0,
                                 const TabulatedColumn<HydrousDepthSegments>*& c1, double& f) {
-        if (potentialK <= sl.solidusPotentialK) { c0 = c1 = nullptr; f = 0.0; return; }
-        const double idx = std::min(1.0, (potentialK - sl.solidusPotentialK) / (sl.liquidusPotentialK - sl.solidusPotentialK))
+        if (lookupK <= sl.solidusPotentialK) { c0 = c1 = nullptr; f = 0.0; return; }
+        const double idx = std::min(1.0, (lookupK - sl.solidusPotentialK) / (sl.liquidusPotentialK - sl.solidusPotentialK))
                          * HydrousPotentialSegments;
         const int t = std::min(int(idx), HydrousPotentialSegments - 1);
         c0 = &sl.columns[size_t(t)];
@@ -508,15 +537,24 @@ double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double 
     double z = baseRoofM;
     for (int it = 0; it < 6; ++it) {
         double meltM = 0.0;
+        double sourceDepthM = 0.0;
+        const double clampedZ = std::max(0.0, z);
         if (water.useDry) {
             meltM = std::lerp(columnMassOnlyAt(*d0, z), columnMassOnlyAt(*d1, z), df);
+            sourceDepthM = std::max(0.0, std::lerp(double(d0->onsetDepthM), double(d1->onsetDepthM), df) - clampedZ);
         } else {
             const double loM = (water.lowSlice == 0)
                 ? (d0 ? std::lerp(columnMassOnlyAt(*d0, z), columnMassOnlyAt(*d1, z), df) : 0.0)
                 : (hL0 ? std::lerp(columnMassOnlyAt(*hL0, z), columnMassOnlyAt(*hL1, z), hLf) : 0.0);
+            const double loD = (water.lowSlice == 0)
+                ? (d0 ? std::max(0.0, std::lerp(double(d0->onsetDepthM), double(d1->onsetDepthM), df) - clampedZ) : 0.0)
+                : (hL0 ? std::max(0.0, std::lerp(double(hL0->onsetDepthM), double(hL1->onsetDepthM), hLf) - clampedZ) : 0.0);
             const double hiM = hH0 ? std::lerp(columnMassOnlyAt(*hH0, z), columnMassOnlyAt(*hH1, z), hHf) : 0.0;
+            const double hiD = hH0 ? std::max(0.0, std::lerp(double(hH0->onsetDepthM), double(hH1->onsetDepthM), hHf) - clampedZ) : 0.0;
             meltM = std::lerp(loM, hiM, water.waterFrac);
+            sourceDepthM = std::lerp(loD, hiD, water.waterFrac);
         }
+        meltM = std::min(meltM, capacity * sourceDepthM);
         const double nextZ = std::max(baseRoofM, overburdenM + meltM);
         if (std::abs(nextZ - z) <= 1.0) return nextZ;
         z = 0.5 * (z + nextZ);

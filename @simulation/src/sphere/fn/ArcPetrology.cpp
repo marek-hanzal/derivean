@@ -50,9 +50,20 @@ PeridotiteMeltingCurve dryPeridotiteCurve(double pressurePa) {
     return {solidus, lherzolite - solidus, cpxOut, liquidus, cpxOutFraction};
 }
 
-double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction) {
-    if (!(pressurePa > 0.0 && kelvin > 0.0 && bulkWaterMassFraction > 0.0)
-        || !std::isfinite(pressurePa) || !std::isfinite(kelvin) || !std::isfinite(bulkWaterMassFraction))
+double peridotiteDepletionShiftK(double basaltFraction) {
+    // Nielsen & Hopper (2004), §2.3 and Table 1, credits/planet.md.
+    // On the fixed mantle carrier, missing basalt estimates the extracted
+    // mass share D. A perfectly compatible element is enriched by X=1/(1-D).
+    constexpr double SolidusDerivativeK = 440.0;
+    const double extracted = std::clamp(PrimordialBasaltFraction - basaltFraction, 0.0, PrimordialBasaltFraction);
+    return SolidusDerivativeK * extracted / (1.0 - extracted);
+}
+
+double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction,
+                                    double basaltFraction) {
+    if (!(pressurePa > 0.0 && kelvin > 0.0 && bulkWaterMassFraction > 0.0 && basaltFraction > 0.0)
+        || !std::isfinite(pressurePa) || !std::isfinite(kelvin) || !std::isfinite(bulkWaterMassFraction)
+        || !std::isfinite(basaltFraction))
         return 0.0;
 
     // Cache the common constant wedge pressure curve and water saturation to
@@ -66,8 +77,13 @@ double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bul
     const double pressureGPa = pressurePa * 1e-9;
     const PeridotiteMeltingCurve curve = useDefault ? defaultCurve : dryPeridotiteCurve(pressurePa);
     if (!(curve.solidus > 0.0 && curve.cpxOut > curve.solidus && curve.liquidus > curve.cpxOut)) return 0.0;
-    const double dry = equilibriumPeridotiteMeltFraction(curve, kelvin);
-    if (dry >= 1.0) return 0.0;
+    // Xie & Tackley (2004), §2.3.1, credits/planet.md: scale remaining fertility cap
+    // smoothly to zero as extractable basalt is depleted, and shift the solidus by
+    // peridotiteDepletionShiftK (Nielsen & Hopper 2004).
+    const double capacity = std::min(1.0, basaltFraction / PrimordialBasaltFraction);
+    const double phaseKelvin = kelvin - peridotiteDepletionShiftK(basaltFraction);
+    const double dry = std::min(capacity, equilibriumPeridotiteMeltFraction(curve, phaseKelvin));
+    if (dry >= capacity) return 0.0;
 
     constexpr double WaterPartition = 0.01;
     const double bulkWtPercent = 100.0 * std::min(1.0, bulkWaterMassFraction);
@@ -75,7 +91,7 @@ double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bul
     const auto predictedMelt = [&](double melt) {
         const double water = std::min(saturation, bulkWtPercent / (WaterPartition + (1.0 - WaterPartition) * melt));
         const double shift = 43.0 * std::sqrt(water * std::sqrt(water));
-        return equilibriumPeridotiteMeltFraction(curve, kelvin + shift);
+        return std::min(capacity, equilibriumPeridotiteMeltFraction(curve, phaseKelvin + shift));
     };
 
     double hi = predictedMelt(dry);

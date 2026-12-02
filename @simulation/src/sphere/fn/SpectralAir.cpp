@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (649 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (659 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Approx.hpp"
@@ -14,6 +14,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
@@ -68,6 +69,8 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     air.soilMoisture.assign(total, 0.0);
     air.surfaceWater.assign(total, 0.0);
     air.referencePressurePa = planet.state.surfacePressurePa;
+    air.gas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    air.tropopauseKelvin = std::clamp(0.70 * planet.surfaceKelvin, 185.0, 260.0);
     air.pressure.assign(total, air.referencePressurePa);
     air.precipitation.assign(total, 0.0);
     air.cloudCover.assign(total, 0.3);
@@ -183,6 +186,8 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
     const double pressureRatio = planet.state.surfacePressurePa / air.referencePressurePa;
     for (double& pressure : air.pressure) pressure *= pressureRatio;
     air.referencePressurePa = planet.state.surfacePressurePa;
+    air.gas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    air.tropopauseKelvin = std::clamp(0.70 * planet.surfaceKelvin, 185.0, 260.0);
     projectWeatherSurface(air, planet);
     const GeologicalWaterTargets targets{
         (rockWaterVolume(planet) + planet.ledger.iceSheetWater) * LiquidEquivalentDensity,
@@ -249,8 +254,13 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const double jetRelaxRate = 1.0 / (3.2 * 86400.0);
     const double eddyForceRate = 1.0 / (2.2 * 86400.0);
     const double pressureScale = air.referencePressurePa / StandardPressurePa;
-    const double scaleHeightM = atmosphericScaleHeightM(planet.surfaceKelvin);
-    const double rhoAir = std::clamp(air.referencePressurePa / (287.05 * std::max(180.0, planet.surfaceKelvin)), 0.05, 200.0);
+    const double meanVaporKgM2 = air.waterLedger.vapourMassKg / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    const auto refThermo = airPointThermodynamics(air.gas, std::max(1.0, air.referencePressurePa),
+                                                  std::max(180.0, planet.surfaceKelvin), std::max(0.0, meanVaporKgM2));
+    const double scaleHeightM = std::clamp(refThermo.gasConstantJkgK * std::max(180.0, planet.surfaceKelvin) / Gravity,
+                                           2500.0, 80'000.0);
+    const double rhoAir = std::clamp(refThermo.densityKgM3, 0.05, 200.0);
+    const double airCpJkgK = std::clamp(refThermo.heatCapacityJkgK, 600.0, 3000.0);
     // Effective grey greenhouse emissivity calibrated to the committed global thermal balance
     // (Stefan-Boltzmann radiative equilibrium: ε_eff σ T_surf^4 = (1 - α_B) S / 4 + q_geo).
     constexpr double StefanBoltzmann = 5.670374419e-8;
@@ -391,7 +401,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 // Pressure-dependent atmospheric radiative relaxation timescale τ = c_p P / (g * 4 ε σ T³).
                 const double tRef = std::max(180.0, air.temperature[idx]);
                 const double atmRadTau = std::clamp(
-                    (1004.0 * air.referencePressurePa) / (Gravity * 4.0 * epsEff * StefanBoltzmann * tRef * tRef * tRef),
+                    (airCpJkgK * air.referencePressurePa) / (Gravity * 4.0 * epsEff * StefanBoltzmann * tRef * tRef * tRef),
                     1.5 * 86400.0, 400.0 * 86400.0);
                 const double thermalTau = std::lerp(std::max(atmRadTau, 25.0 * 86400.0), atmRadTau, std::clamp(landShare, 0.0, 1.0));
                 // The transported temperature uses a common datum. Restore this column's lapse

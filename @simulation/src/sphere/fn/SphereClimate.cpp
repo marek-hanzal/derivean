@@ -1,4 +1,4 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (509 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (521 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
@@ -10,6 +10,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -209,6 +210,16 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const bool hasWater = planet.surfaceWater > 0.0;
     const bool hasFreshwater = planet.freshwaterVolume > 0.0 && !planet.freshwaterLevel.empty();
     const double datum = weatherDatum(planet);
+    // Atmospheric mixture thermodynamics (McBride et al. 2002; Ding & Pierrehumbert 2016, credits/atmosphere.md).
+    const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
+    const double surfK = std::max(150.0, planet.surfaceKelvin);
+    const double vaporKgM2 = hasWater ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
+    const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
+    const double envLapse = hasWater
+        ? std::clamp(std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70), 0.0025, 0.012)
+        : std::clamp(airThermo.dryLapseKelvinPerM, 0.0025, 0.012);
+    const double tropopauseK = std::clamp(0.70 * surfK, 185.0, 260.0);
 
     const size_t nCells = size_t(grid.cells);
     const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : 7.292115e-5;
@@ -373,7 +384,8 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 // Harmonized meridional temperature profile with ocean span (continental contrast ~1.15x ocean).
                 const double zonal = 1.15 * meridSpan * (cosLat * cosLat - 2.0 / 3.0);
                 const double localHeat = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[i];
-                planet.temperature[i] = float(localHeat + zonal + maritimeShift + oceanAdvect - WeatherLapseRate * alt);
+                const double refK = localHeat + zonal + maritimeShift + oceanAdvect;
+                planet.temperature[i] = float(airTemperatureAtHeight(refK, envLapse, alt, tropopauseK));
             }
 
             if (hasWater) {

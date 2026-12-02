@@ -4,6 +4,7 @@
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
 #include "hydrology/constant/Water.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -34,7 +35,15 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
                        && planet.oceanWet.size() == n;
     const double refElev = hasOcean ? planet.seaLevel : 0.0;
     const double span = std::lerp(32.0, 20.0, std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0));
-    constexpr double LapseKPerM = 0.0065;
+    const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
+    const double surfK = std::max(150.0, planet.surfaceKelvin);
+    const double vaporKgM2 = hasOcean ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
+    const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
+    const double lapseKPerM = hasOcean
+        ? std::clamp(std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70), 0.0025, 0.012)
+        : std::clamp(airThermo.dryLapseKelvinPerM, 0.0025, 0.012);
+    const double tropopauseK = std::clamp(0.70 * surfK, 185.0, 260.0);
 
     double coldLandAreaM2 = 0.0;
     for (size_t i = 0; i < n; ++i) {
@@ -42,7 +51,8 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
         const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
         const double cosLatSq = std::max(0.0, 1.0 - z * z);
         const double elevAbove = std::max(0.0, double(planet.elevation[i]) - refElev);
-        const double localT = planet.surfaceKelvin + span * (cosLatSq - 2.0 / 3.0) - LapseKPerM * elevAbove;
+        const double refK = planet.surfaceKelvin + span * (cosLatSq - 2.0 / 3.0);
+        const double localT = airTemperatureAtHeight(refK, lapseKPerM, elevAbove, tropopauseK);
         if (localT < 273.15) {
             const double freezeWeight = std::clamp((273.15 - localT) / 15.0, 0.0, 1.0);
             coldLandAreaM2 += grid.area[i] * freezeWeight;

@@ -29,10 +29,11 @@ struct ArcMelt {
 };
 
 MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double surfaceKelvin,
-                                double lidM, double plumeExcessK, const MantleWaterSliceLookup& water) {
+                                double lidM, double plumeExcessK, const MantleWaterSliceLookup& water,
+                                double basaltFraction) {
     if (sweptArea <= 0.0) return {};
     const bool active = plumeExcessK > 0.0;
-    const auto column = decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0, water);
+    const auto column = decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0, water, basaltFraction);
     if (column.meltColumnM <= 0.0) return {};
     const double sensible = SilicateHeatCapacity * std::max(0.0, column.meltPotentialK - surfaceKelvin);
     const double magmaHeat = BasaltDensity * column.meltColumnM * (SilicateFusionJkg + sensible);
@@ -50,7 +51,8 @@ MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double 
             .carbonSourceVolume = sweptArea * column.carbonEquivalentColumnM};
 }
 
-ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, double lidM, double& wedgeVolumeOut) {
+ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, double lidM,
+                double basaltFraction, double& wedgeVolumeOut) {
     wedgeVolumeOut = 0.0;
     if (arc.water <= 0.0 || arc.basalt <= 0.0) return {};
     // Slab fluids released at ~100 km (Syracuse & Abers 2006) rise as buoyant
@@ -73,7 +75,8 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
     if (wedgeVolume <= 0.0) return {};
     wedgeVolumeOut = wedgeVolume;
     const double waterFraction = waterMassKg / (wedgeVolume * BasaltDensity);
-    return {wedgeVolume * hydrousMantleMeltEnhancement(pressure, kelvin, waterFraction), kelvin / adiabaticFactor};
+    return {wedgeVolume * hydrousMantleMeltEnhancement(pressure, kelvin, waterFraction, basaltFraction),
+            kelvin / adiabaticFactor};
 }
 
 } // namespace
@@ -140,26 +143,37 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
             : 0.0;
         localWaterLookup = prepareMantleWaterLookup(mantleWaterFraction);
     }
+    // Secular mantle basalt depletion relative to Earth's silicate mantle mass
+    // (Nielsen & Hopper 2004; Xie & Tackley 2004; Nakagawa et al. 2012).
+    const double totalMantleMassKg = (mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
+        + mantleMeltMassKgM2(planet.state.mantlePotentialKelvin))
+        * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    const double extractedBasaltKg = std::max(0.0, planet.ledger.initialBasalt - planet.ledger.interiorBasalt) * BasaltDensity;
+    const double basaltFraction = (planet.ledger.initialBasalt > 0.0 && planet.ledger.interiorBasalt <= 0.0)
+        ? 0.0
+        : std::clamp(PrimordialBasaltFraction - (totalMantleMassKg > 0.0 ? extractedBasaltKg / totalMantleMassKg : 0.0),
+                     0.0, PrimordialBasaltFraction);
     const MantleWaterSliceLookup& waterLookup = externalWaterLookup ? *externalWaterLookup : localWaterLookup;
     double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
     if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)
-        axialRoofM = solveSelfConsistentMeltRoofM(ridgePotential, axialRoofM, lid, surfaceOverburdenM, waterLookup);
+        axialRoofM = solveSelfConsistentMeltRoofM(ridgePotential, axialRoofM, lid, surfaceOverburdenM,
+                                                  waterLookup, basaltFraction);
     const double riftRoofM = std::min(lid, axialRoofM);
     // Above the axial magma lens, hydrothermal cooling maintains a brittle dike
     // lid at least CrustHydrationDepthM (~2 km; Alt et al. 1996) thick, thickening
     // with the mean axial conductive boundary layer (0.5 * conductiveRoofM) at slow
     // and ultraslow ridges (Bown & White 1994; Montési & Behn 2007).
     const double ridgeDikeRoofM = std::min(riftRoofM, std::max(CrustHydrationDepthM, 0.5 * conductiveRoofM));
-    const auto riftRidge = decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM, 0.0, waterLookup);
-    const auto intactRidge = decompressionSupply(sweptArea * passive * (1.0 - riftShare), ridgePotential, surface, lid, 0.0, waterLookup);
+    const auto riftRidge = decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction);
+    const auto intactRidge = decompressionSupply(sweptArea * passive * (1.0 - riftShare), ridgePotential, surface, lid, 0.0, waterLookup, basaltFraction);
     const auto plume = (buoyant > 0.0 && anomaly > 0.0)
-        ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly, waterLookup) : MeltSupply{};
+        ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly, waterLookup, basaltFraction) : MeltSupply{};
     // Corner flow in the sub-arc mantle wedge draws ambient asthenosphere from
     // the back-arc side rather than the cold deep-slab anomaly beneath the trench
     // (Syracuse et al. 2010; Grove et al. 2012).
     const double wedgePotential = std::max(potential, planet.state.mantlePotentialKelvin);
     double wedgeThroughput = 0.0;
-    const auto wedge = arcMelt(arc, wedgePotential, surface, lid, wedgeThroughput);
+    const auto wedge = arcMelt(arc, wedgePotential, surface, lid, basaltFraction, wedgeThroughput);
     const double wedgeSensible = SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
     const double wedgeHeat = BasaltDensity * wedge.volume * (SilicateFusionJkg + wedgeSensible);
     const double wedgeFraction = wedgeThroughput > 0.0 ? std::min(1.0, wedge.volume / wedgeThroughput) : 0.0;
