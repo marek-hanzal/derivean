@@ -1,3 +1,5 @@
+// Cohesive cross-platform transcendental approximations (exp, exp10, expm1, log, log2, log10,
+// log1p, pow, tanh, sinh, atanh, cbrt) via deterministic Estrin polynomials (306 lines).
 #pragma once
 
 #include "core/constant/ApproxCoefficients.hpp"
@@ -7,10 +9,10 @@
 #include <cstdint>
 #include <limits>
 
-// Approximations for the simulation's hot maths calls: exp, log, pow, tanh, sinh, atanh and cbrt;
-// sine, cosine, tangent and arcs are in ApproxAngle.hpp, the error function in ApproxErf.hpp. Rare
-// calls use the correctly rounded core/fn/Exact.hpp instead. The reductions follow Muller and Cody
-// and Waite (docs/credits/numerics.md).
+// Approximations for the simulation's hot maths calls: exp, exp10, expm1, log, log2, log10,
+// log1p, pow, tanh, sinh, atanh and cbrt; sine, cosine, tangent and arcs are in ApproxAngle.hpp,
+// the error function in ApproxErf.hpp. Rare calls use the correctly rounded core/fn/Exact.hpp
+// instead. The reductions follow Muller and Cody and Waite (docs/credits/numerics.md).
 //
 // Built only from + − × ÷, sqrt, fma and exact bit operations, each rounded as IEEE 754 says, with
 // every polynomial and every a · b + c written as explicit fma, so that no compiler contracts it
@@ -21,8 +23,8 @@
 // Bounds, relative to the exact value, over every finite argument where the result is normal:
 //   double  1e-10;  float  1 ulp.
 // Where the exact result is ±0 or ±∞, the result is a zero or a subnormal, or ±∞, of the same
-// sign; the zeros' and infinities' cases follow the C library. The one exception is pow within
-// its bound of the overflow threshold, which may give the largest double for ∞ or ∞ for it.
+// sign; the zeros' and infinities' cases follow the C library. Within the bound of the overflow
+// threshold, pow and exp10 may give the largest double for ∞ or ∞ for it.
 // Small arguments are not returned as themselves: sin(x) = x and log(1 + x) = x hold to the bound
 // only.
 // Each function's comment states the properties its users rely on; testApprox measures bounds and
@@ -37,13 +39,34 @@ namespace detail {
 inline constexpr double Ln2 = 0x1.62e42fefa39efp-1;
 inline constexpr double Ln2Low = 0x1.abc9e3b39803fp-56;   // ln 2 − Ln2
 inline constexpr double Log2e = 0x1.71547652b82fep+0;
+inline constexpr double Log2Of10 = 0x1.a934f0979a371p+1;
+inline constexpr double Log2Of10Low = 0x1.7f2495fb7fa6dp-53;
+inline constexpr double Log10Of2 = 0x1.34413509f79ffp-2;
+inline constexpr double Log10Of2Low = -0x1.9dc1da994fd21p-59;
+inline constexpr double Log10OfE = 0x1.bcb7b1526e50ep-2;
 inline constexpr double Infinity = std::numeric_limits<double>::infinity();
 inline constexpr double Nan = std::numeric_limits<double>::quiet_NaN();
 
+// Deterministic Estrin (1960) tree evaluation using explicit std::fma (halves FMA latency depth
+// vs sequential Horner while keeping bit-identical rounding across macOS arm64 and Windows x64;
+// docs/credits/numerics.md).
 template<size_t N> inline double horner(const double (&c)[N], double t) {
-    double sum = c[N - 1];
-    for (size_t i = N - 1; i-- > 0;) sum = std::fma(sum, t, c[i]);
-    return sum;
+    if constexpr (N == 1) {
+        return c[0];
+    } else if constexpr (N == 2) {
+        return std::fma(c[1], t, c[0]);
+    } else if constexpr (N == 3) {
+        return std::fma(c[2], t * t, std::fma(c[1], t, c[0]));
+    } else if constexpr (N == 4) {
+        const double t2 = t * t;
+        return std::fma(std::fma(c[3], t, c[2]), t2, std::fma(c[1], t, c[0]));
+    } else {
+        constexpr size_t Half = (N + 1) / 2;
+        double next[Half];
+        for (size_t i = 0; i < N / 2; ++i) next[i] = std::fma(c[2 * i + 1], t, c[2 * i]);
+        if constexpr (N % 2 == 1) next[Half - 1] = c[N - 1];
+        return horner(next, t * t);
+    }
 }
 
 // 2^k for −1022 ≤ k ≤ 1023, from its bits.
@@ -111,6 +134,17 @@ inline double exp(double x) {
 }
 inline float exp(float x) { return float(exp(double(x))); }
 
+// 10^x via double-double x * log2(10) reduction. exp10(0) = 1 exactly, increasing to within the bound.
+inline double exp10(double x) {
+    if (x == 0.0) return 1.0;
+    if (!(x > -332.0)) return x == x ? 0.0 : x;
+    if (x > 309.0) return detail::Infinity;
+    const double t = x * detail::Log2Of10;
+    const double u = std::fma(x, detail::Log2Of10Low, std::fma(x, detail::Log2Of10, -t));
+    return detail::exp2(t, u);
+}
+inline float exp10(float x) { return float(exp10(double(x))); }
+
 // e^x − 1, accurate near 0 where e^x − 1 cancels. expm1(0) = 0 exactly.
 inline double expm1(double x) {
     if (std::abs(x) <= 0.34657359027997264) return detail::expm1Kernel(x);
@@ -138,6 +172,29 @@ inline double log2(double x) {
     return std::fma(detail::logKernel(m), detail::Log2e, double(k));
 }
 inline float log2(float x) { return float(log2(double(x))); }
+
+// Logarithm to base 10. log10(1) = 0 exactly, increasing to within the bound.
+inline double log10(double x) {
+    if (!(x > 0)) return x == 0 ? -detail::Infinity : detail::Nan;
+    if (x == detail::Infinity) return x;
+    int k;
+    const double m = detail::split(x, k);
+    return std::fma(double(k), detail::Log10Of2,
+                    std::fma(double(k), detail::Log10Of2Low, detail::logKernel(m) * detail::Log10OfE));
+}
+inline float log10(float x) { return float(log10(double(x))); }
+
+// log(1 + x), cancellation-free near 0 via 2 atanh(x / (2 + x)). log1p(0) = 0 exactly.
+inline double log1p(double x) {
+    if (!(x > -1.0)) return x == -1.0 ? -detail::Infinity : detail::Nan;
+    if (x == detail::Infinity) return x;
+    if (std::abs(x) <= 0.25) {
+        const double s = x / (x + 2.0);
+        return s * detail::horner(coefficients::LogOdd, s * s);
+    }
+    return x > 1.0e16 ? log(x) : log(1.0 + x);
+}
+inline float log1p(float x) { return float(log1p(double(x))); }
 
 // x^y. x^0 = 1 and 1^y = 1 exactly, 0^y = 0 for y > 0; for x > 0 increasing in x when y > 0 and
 // in y when x > 1, to within the bound. Zeros, infinities, a negative x (an integer y only, NaN
@@ -233,9 +290,12 @@ inline float cbrt(float x) { return float(cbrt(double(x))); }
 
 #define DERIVEAN_APPROX_ONLY_FLOATS(name) template<typename T> void name(T) = delete;
 DERIVEAN_APPROX_ONLY_FLOATS(exp)
+DERIVEAN_APPROX_ONLY_FLOATS(exp10)
 DERIVEAN_APPROX_ONLY_FLOATS(expm1)
 DERIVEAN_APPROX_ONLY_FLOATS(log)
 DERIVEAN_APPROX_ONLY_FLOATS(log2)
+DERIVEAN_APPROX_ONLY_FLOATS(log10)
+DERIVEAN_APPROX_ONLY_FLOATS(log1p)
 DERIVEAN_APPROX_ONLY_FLOATS(tanh)
 DERIVEAN_APPROX_ONLY_FLOATS(sinh)
 DERIVEAN_APPROX_ONLY_FLOATS(atanh)

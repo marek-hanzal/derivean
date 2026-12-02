@@ -1,7 +1,8 @@
-// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (512 lines): Large & Pond (1981) wind stress, Ekman (1905)
+// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (514 lines): Large & Pond (1981) wind stress, Ekman (1905)
 // upwelling, Stommel (1948) barotropic gyres, Stommel (1961) thermohaline SST/salinity & Millero (1978) sea-ice feedback.
 #include "sphere/fn/SphereOcean.hpp"
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
+#include "core/fn/ApproxAngle.hpp"
 
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -125,13 +126,13 @@ Vec3 prevailingSphereWind(Vec3 u, double angularSpeed) {
     const double omega = std::max(1.0e-6, angularSpeed);
     const double omegaRatio = omega / 7.292115e-5;
     const double hadleyRad = std::clamp((std::numbers::pi / 6.0) / std::sqrt(omegaRatio), 0.21, 1.25);
-    const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
-    const double cosLat = exact::cos(lat);
+    const double lat = approx::asin(std::clamp(u.z, -1.0, 1.0));
+    const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
     const SurfaceFrame f = geographicFrame(u);
     const double speedScale = std::clamp(0.75 + 0.25 * omegaRatio, 0.5, 1.6);
     const double phase = std::min(1.85 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
-    const double uEast = -9.5 * exact::cos(phase) * speedScale;
-    const double vNorth = -2.4 * exact::sin(phase * 1.5) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat * speedScale;
+    const double uEast = -9.5 * approx::cos(phase) * speedScale;
+    const double vNorth = -2.4 * approx::sin(phase * 1.5) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat * speedScale;
     return f.first * uEast + f.second * vNorth;
 }
 
@@ -254,7 +255,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     //    Residual-checked convergence up to 96 sweeps guarantees full basin-wide Sverdrup integration.
     auto wetOrder = ocean.wet;
     std::vector<double> lonV(n, 0.0);
-    for (int32_t c : wetOrder) lonV[c] = exact::atan2(grid.centre[c].y, grid.centre[c].x);
+    for (int32_t c : wetOrder) lonV[c] = approx::atan2(grid.centre[c].y, grid.centre[c].x);
     std::sort(wetOrder.begin(), wetOrder.end(), [&](int32_t a, int32_t b) {
         return lonV[size_t(a)] != lonV[size_t(b)] ? (lonV[size_t(a)] > lonV[size_t(b)]) : (a < b);
     });
@@ -344,7 +345,8 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             tUnclamped[i] = eqSst[i];
             sst[i] = std::clamp(eqSst[i], meanFreeze, safeMaxSst);
             const double absSin = std::abs(sinLatV[i]);
-            const double subtropEvap = exact::exp(-exact::pow((absSin - 0.42) / 0.20, 2.0));
+            const double evapArg = (absSin - 0.42) / 0.20;
+            const double subtropEvap = approx::exp(-evapArg * evapArg);
             const double precipNorm = planet.precipitation.size() == n ? double(planet.precipitation[i]) : 1.0;
             targetSal[i] = meanSal > 0.0
                 ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi)
@@ -436,7 +438,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             const bool south = sinLatV[i] < 0.0;
             const double speed = overturning[size_t(ocean.cells[i].basin)][south].speed;
             const double hemiAmoc = south ? -speed : speed;
-            const double poleMod = exact::sin(std::abs(sinLatV[i]) * std::numbers::pi);
+            const double poleMod = approx::sin(std::abs(sinLatV[i]) * std::numbers::pi);
             totalVel[i] = planet.oceanCurrent[i] + northDir[i] * (hemiAmoc * poleMod);
         }
 

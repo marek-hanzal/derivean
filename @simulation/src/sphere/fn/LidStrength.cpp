@@ -1,9 +1,10 @@
-// Lithospheric yield-strength envelope (261 lines): unified 2 K L1 lookup for olivine creep,
+// Lithospheric yield-strength envelope (262 lines): unified 2 K L1 lookup for olivine creep,
 // wet-quartz lower-crustal creep, and smooth Mei/Evans-Goetze Peierls plasticity plus damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "chronology/constant/Timeline.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -225,7 +226,7 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double 
     const double totalRate = damageRate + recoveryRate;
     const double equilibrium = totalRate > 0.0 ? damageRate / totalRate : 0.0;
     const double next = dtYears > 0.0
-        ? equilibrium + (old - equilibrium) * exact::exp(-totalRate * dtYears)
+        ? equilibrium + (old - equilibrium) * approx::exp(-totalRate * dtYears)
         : old;
     return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, damageRate, recoveryRate, equilibrium, next};
 }
@@ -255,7 +256,7 @@ double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {
     constexpr double referenceTimeYears = 160.0 * Myr;
     const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     const double midpointK = 0.5 * (std::max(surfaceKelvin, 0.0) + lidBaseK);
-    return exact::exp(activationKelvin * (1.0 / referenceMidpointK - 1.0 / midpointK)) / referenceTimeYears;
+    return approx::exp(activationKelvin * (1.0 / referenceMidpointK - 1.0 / midpointK)) / referenceTimeYears;
 }
 
 } // namespace derivean::sim

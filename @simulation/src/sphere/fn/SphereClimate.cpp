@@ -1,7 +1,8 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (425 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (426 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
+#include "core/fn/ApproxAngle.hpp"
 
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -36,14 +37,14 @@ double hadleyLatitudeRad(double omega) {
 }
 
 Vec3 beltWindDirection(Vec3 u, double hadleyRad) {
-    const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
+    const double lat = approx::asin(std::clamp(u.z, -1.0, 1.0));
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
     const SurfaceFrame f = geographicFrame(u);
     // Align trade-easterlies (|lat| < φ_H) and mid-latitude westerlies (φ_H .. 3 φ_H),
     // transitioning smoothly to polar easterlies on rapidly rotating worlds (small φ_H).
     const double phase = std::min(1.85 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
-    const double zonal = -exact::cos(phase);
-    const double merid = -0.32 * exact::sin(phase * 1.5) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
+    const double zonal = -approx::cos(phase);
+    const double merid = -0.32 * approx::sin(phase * 1.5) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
     return normalized(f.first * zonal + f.second * merid);
 }
 
@@ -68,8 +69,8 @@ const StaticClimateTable& staticClimateFor(const IcoGrid& grid) {
         tbl->stormTrack.resize(n);
         tbl->subtropSubside.resize(n);
         const double modernHadley = std::numbers::pi / 6.0;
-        const double sinH = exact::sin(modernHadley);
-        const double sinStorm = exact::sin(std::min(1.36, modernHadley + 0.38));
+        const double sinH = approx::sin(modernHadley);
+        const double sinStorm = approx::sin(std::min(1.36, modernHadley + 0.38));
         for (size_t i = 0; i < n; ++i) {
             const Vec3 u = grid.centre[i];
             tbl->tradeWind[i] = beltWindDirection(u, modernHadley);
@@ -77,9 +78,9 @@ const StaticClimateTable& staticClimateFor(const IcoGrid& grid) {
             const double a = absSin / (0.46 * sinH);
             const double b = (absSin - sinStorm) / 0.21;
             const double c = (absSin - sinH) / (0.34 * sinH);
-            tbl->itcz[i] = 1.45 * exact::exp(-(a * a));
-            tbl->stormTrack[i] = 0.72 * exact::exp(-(b * b));
-            tbl->subtropSubside[i] = exact::exp(-(c * c));
+            tbl->itcz[i] = 1.45 * approx::exp(-(a * a));
+            tbl->stormTrack[i] = 0.72 * approx::exp(-(b * b));
+            tbl->subtropSubside[i] = approx::exp(-(c * c));
         }
         constexpr double StepRad = 240000.0 / PlanetRadius;
         for (int c = 0; c < grid.cells; ++c) {
@@ -113,7 +114,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
             const int end = std::min(grid.cells, (block + 1) * blockSize);
             for (int cell = block * blockSize; cell < end; ++cell) {
                 const double height = sphereExposedSurfaceAt(planet, size_t(cell));
-                piece.weight += grid.area[cell] * exact::exp(-height / WeatherScaleHeight);
+                piece.weight += grid.area[cell] * approx::exp(-height / WeatherScaleHeight);
                 piece.area += grid.area[cell];
             }
         }
@@ -125,7 +126,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
         total.weight += piece.weight;
         total.area += piece.area;
     }
-    return total.area > 0.0 ? -WeatherScaleHeight * exact::log(total.weight / total.area) : 0.0;
+    return total.area > 0.0 ? -WeatherScaleHeight * approx::log(total.weight / total.area) : 0.0;
 }
 
 void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
@@ -138,8 +139,8 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const size_t nCells = size_t(grid.cells);
     const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : 7.292115e-5;
     const double hadleyRad = hadleyLatitudeRad(omega);
-    const double sinHadley = exact::sin(hadleyRad);
-    const double sinStorm = exact::sin(std::min(1.36, hadleyRad + 0.38));
+    const double sinHadley = approx::sin(hadleyRad);
+    const double sinStorm = approx::sin(std::min(1.36, hadleyRad + 0.38));
     const bool nearModernSpin = std::abs(hadleyRad - std::numbers::pi / 6.0) < 0.03;
     const StaticClimateTable* staticTable = (grid.level >= 0 && grid.level <= 7) ? &staticClimateFor(grid) : nullptr;
     const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr) && nearModernSpin;
@@ -149,13 +150,13 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     }
     // Clausius-Clapeyron / radiative-convective hydrological intensity scaling (~+3.2%/K;
     // Held & Soden 2006; Allen & Ingram 2002), restoring positive runoff-temperature feedback.
-    const double thermoPrecipScale = exact::exp(std::clamp(0.032 * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
+    const double thermoPrecipScale = approx::exp(std::clamp(0.032 * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
     const double tMarineFreeze = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
     const double meridSpan = std::lerp(32.0, 20.0, std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0));
 
     static const auto stepWeights = [] {
         std::array<double, 10> w{};
-        for (int s = 0; s < 10; ++s) w[size_t(s)] = exact::exp(-double(s + 1) * 0.22);
+        for (int s = 0; s < 10; ++s) w[size_t(s)] = approx::exp(-double(s + 1) * 0.22);
         return w;
     }();
     static const double wTotalConst = [] {
@@ -165,7 +166,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     }();
     static const auto continentalityTable = [] {
         std::array<double, 11> t{};
-        for (int s = 0; s <= 10; ++s) t[size_t(s)] = exact::exp(-double(s) * 240.0 / 1850.0);
+        for (int s = 0; s <= 10; ++s) t[size_t(s)] = approx::exp(-double(s) * 240.0 / 1850.0);
         return t;
     }();
 
@@ -301,16 +302,16 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     const double a = effAbsSin / std::max(0.10, 0.46 * sinHadley);
                     const double b = (effAbsSin - sinStorm) / 0.21;
                     const double cc = (effAbsSin - sinHadley) / std::max(0.08, 0.34 * sinHadley);
-                    itcz = 1.45 * exact::exp(-(a * a));
-                    stormTrack = 0.72 * exact::exp(-(b * b));
-                    subtropSubside = exact::exp(-(cc * cc));
+                    itcz = 1.45 * approx::exp(-(a * a));
+                    stormTrack = 0.72 * approx::exp(-(b * b));
+                    subtropSubside = approx::exp(-(cc * cc));
                     sstEvapScale = upwindSstAnom == 0.0 ? 1.0
-                        : exact::exp(std::clamp(upwindSstAnom, -8.0, 8.0) * 0.055);
+                        : approx::exp(std::clamp(upwindSstAnom, -8.0, 8.0) * 0.055);
                 }
                 const double continentality = continentalityTable[size_t(landSteps)];
                 const double upwindRelief = maxUpwindGround - sourceHead;
                 const double localRelief = isWetMarine ? 0.0 : std::max(0.0, bed - sourceHead);
-                const double rainShadow = upwindRelief > 850.0 ? exact::exp(-(upwindRelief - 850.0) / 1250.0) : 1.0;
+                const double rainShadow = upwindRelief > 850.0 ? approx::exp(-(upwindRelief - 850.0) / 1250.0) : 1.0;
                 const double moistureSupply = (0.28 + 0.86 * oceanFetch * sstEvapScale * (0.45 + 0.55 * continentality)) * rainShadow;
                 const double orographicLift = 0.46 * std::clamp(localRelief / 1800.0, 0.0, 1.0) * rainShadow * oceanFetch;
                 const double dryPenalty = subtropSubside * (0.08 + 0.62 * (1.0 - oceanFetch * continentality));

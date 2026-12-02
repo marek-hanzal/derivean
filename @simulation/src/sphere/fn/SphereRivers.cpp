@@ -1,5 +1,6 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (668 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (669 lines).
 #include "sphere/fn/SphereSurface.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -325,7 +326,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
                 (double(planet.elevation[size_t(cell)]) - double(planet.elevation[size_t(below)])) / std::max(reach, 1.0));
             const double qS = water / JulianYear;
             const double widthM = std::max(1.0, 4.0 * std::sqrt(qS));
-            const double stage = std::clamp(exact::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6), 0.3, 18.0);
+            const double stage = std::clamp(approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6), 0.3, 18.0);
             planet.riverLevel[size_t(cell)] = float(planet.elevation[size_t(cell)] + stage);
         }
     }
@@ -383,7 +384,7 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
     // SPACE (Shobe et al. 2017, Eqs. 7–8): existing plus in-step deposited alluvial cover
     // shelters bedrock and supplies entrainable solids. Both terms are mesh-independent depths.
     const double effectiveCoverM = cover / area + 0.5 * std::max(0.0, incomingDepositDepthM);
-    const double exposure = exact::exp(-effectiveCoverM / FluvialCoverShieldingM);
+    const double exposure = approx::exp(-effectiveCoverM / FluvialCoverShieldingM);
     const double rockWeight = rockK * exposure;
     const double coverWeight = 1.22 * (1.0 - exposure) * coverExpansion;
     const double weight = rockWeight + coverWeight;
@@ -392,8 +393,8 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
     const double widthM = riverChannelWidthM(discharge, area / std::max(reach, 1.0));
     const double unitDischarge = widthM > 0.0 ? discharge / widthM : 0.0;
     const double power = unitDischarge > 0.0
-        ? ErosionScale * exact::pow(unitDischarge / ReferenceChannelUnitQ, 0.90) : 0.0;
-    const double removed = area * drop * -exact::expm1(-weight * power * dtMyr / std::max(reach, 1.0));
+        ? ErosionScale * approx::pow(unitDischarge / ReferenceChannelUnitQ, 0.90) : 0.0;
+    const double removed = area * drop * -approx::expm1(-weight * power * dtMyr / std::max(reach, 1.0));
     const auto stocks = [&] {
         const double res = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cell].residue;
         return std::array{planet.felsic[cell], planet.basalt[cell] + res,
@@ -409,9 +410,9 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
     if (cover > 0.0 && coverRequest > coverCut.volume && coverCut.volume >= 0.999999 * cover) {
         const double remFrac = std::clamp((coverRequest - coverCut.volume) / coverRequest, 0.0, 1.0);
         const double remDrop = std::max(0.0, drop - (coverCut.volume + rockCut.volume) / area);
-        const double postExposure = exact::exp(-0.5 * std::max(0.0, incomingDepositDepthM) / FluvialCoverShieldingM);
+        const double postExposure = approx::exp(-0.5 * std::max(0.0, incomingDepositDepthM) / FluvialCoverShieldingM);
         const double gainedExposure = std::max(0.0, postExposure - exposure);
-        const double extraWanted = area * remDrop * -exact::expm1(-rockK * gainedExposure * power * (remFrac * dtMyr) / std::max(reach, 1.0));
+        const double extraWanted = area * remDrop * -approx::expm1(-rockK * gainedExposure * power * (remFrac * dtMyr) / std::max(reach, 1.0));
         if (extraWanted > 0.0) {
             const auto extraCut = cutSphereBedrock(planet, cell, extraWanted);
             rockCut.felsic += extraCut.felsic;
@@ -561,7 +562,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             continue;
         }
         const double qS = marineMouthQ[mouth] / JulianYear;
-        const double currentDepthM = std::clamp(5.0 * exact::pow(std::max(qS, 1.0) / 1000.0, 0.30), 5.0, 80.0);
+        const double currentDepthM = std::clamp(5.0 * approx::pow(std::max(qS, 1.0) / 1000.0, 0.30), 5.0, 80.0);
         const double reducedG = Gravity * (excessDensity / SeawaterDensity);
         double runoutM = 0.0;
         size_t cur = mouth;
@@ -609,7 +610,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 const double area = grid.area[cur];
                 const double stressScale = (speedMs * speedMs) / 4.0; // relative to ~2 m/s canyon current
                 constexpr double TurbidityErosionScale = 4400.0;      // m/Myr per unit slope at reference shear
-                const double wantedMud = area * bestDrop * -exact::expm1(-TurbidityErosionScale * stressScale * dtMyr / std::max(bestReach, 1.0));
+                const double wantedMud = area * bestDrop * -approx::expm1(-TurbidityErosionScale * stressScale * dtMyr / std::max(bestReach, 1.0));
                 if (wantedMud > 0.0) {
                     const double priorRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
                     const auto priorStocks = std::array{planet.felsic[cur], planet.basalt[cur] + priorRes,
@@ -618,7 +619,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                     const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
                     const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
                     const double wantedRock = area * remDrop
-                        * -exact::expm1(-BedrockTurbidityFactor * TurbidityErosionScale * stressScale * (remFrac * dtMyr) / std::max(bestReach, 1.0));
+                        * -approx::expm1(-BedrockTurbidityFactor * TurbidityErosionScale * stressScale * (remFrac * dtMyr) / std::max(bestReach, 1.0));
                     const auto rockCut = wantedRock > 0.0 ? cutSphereBedrock(planet, cur, wantedRock) : SurfaceCut{};
                     if (!exchange.empty()) {
                         const double afterRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
@@ -636,7 +637,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             }
             // Mesh-independent continuous distance-based settling onto turbidite fans.
             const double settleLengthM = std::clamp(180'000.0 * (speedMs / 1.5) * (speedMs / 1.5), 40'000.0, 2'000'000.0);
-            const double settleShare = -exact::expm1(-std::max(bestReach, 1.0) / settleLengthM);
+            const double settleShare = -approx::expm1(-std::max(bestReach, 1.0) / settleLengthM);
             const double depF = carried.felsic * settleShare;
             const double depB = carried.basalt * settleShare;
             carried.felsic -= depF;

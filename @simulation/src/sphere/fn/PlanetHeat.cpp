@@ -1,4 +1,4 @@
-// Coupled core, mantle and surface energy solve (840 lines). Core cooling,
+// Coupled core, mantle and surface energy solve (842 lines). Core cooling,
 // inner-core crystallization, crustal/mantle radiogenics, Costa suspension
 // rheology, Solomatov stagnant-lid transition, coupled SW+LW clouds, and
 // Hunten/XUV H escape with stoichiometric O₂ share one conserved solver.
@@ -7,6 +7,8 @@
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
+#include "core/fn/Approx.hpp"
+#include "core/fn/ApproxErf.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -153,7 +155,7 @@ double solidFrameworkWeight(double potentialKelvin) {
     constexpr double TransitionCenterCrystal = 0.642; // phi = 0.358 midpoint -> locks up solid right across phi_c = 0.35 (Tp ~ 1821 K)
     constexpr double TransitionWidth = 0.016;
     const double crystal = 1.0 - shallowMeltFraction(potentialKelvin);
-    return 0.5 * (1.0 + exact::erf((crystal - TransitionCenterCrystal) / TransitionWidth));
+    return 0.5 * (1.0 + approx::erf((crystal - TransitionCenterCrystal) / TransitionWidth));
 }
 
 double effectiveMantleLogViscosity(double potentialKelvin) {
@@ -165,8 +167,8 @@ double effectiveMantleLogViscosity(double potentialKelvin) {
     // via Costa et al. (2009) erf lock-up into solid-state dislocation/diffusion creep.
     constexpr double CriticalCrystal = 0.65;
     const double crystal = 1.0 - melt;
-    const double liquidLog = exact::log(0.1) + 4600.0 / std::max(1200.0, potentialKelvin) - 4600.0 / 3000.0;
-    const double roscoeTerm = -2.5 * exact::log(std::max(0.05, 1.0 - crystal / CriticalCrystal));
+    const double liquidLog = approx::log(0.1) + 4600.0 / std::max(1200.0, potentialKelvin) - 4600.0 / 3000.0;
+    const double roscoeTerm = -2.5 * approx::log(std::max(0.05, 1.0 - crystal / CriticalCrystal));
     const double suspLog = liquidLog + roscoeTerm;
     const double wSolid = solidFrameworkWeight(potentialKelvin);
     return std::lerp(suspLog, solidLog, wSolid);
@@ -178,12 +180,12 @@ double mantleNusselt(double potentialKelvin, double surfaceKelvin, double mobile
     constexpr double RayleighFactor = SilicateDensity * Gravity * SilicateExpansion
         * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / Diffusivity;
     const double logVisc = effectiveMantleLogViscosity(potentialKelvin);
-    const double rayleigh = RayleighFactor * deltaK / exact::exp(logVisc);
+    const double rayleigh = RayleighFactor * deltaK / approx::exp(logVisc);
     const double wSolid = solidFrameworkWeight(potentialKelvin);
     // Turbulent magma-ocean convection uses Nu = 0.089 Ra^(1/3) (Priestley 1959; Solomatov 2007),
     // smoothly joining solid mobile-lid scaling Nu = 0.20 Ra^(1/3) (Turcotte & Schubert 2014, §6.21).
     const double mobPrefactor = std::lerp(0.089, 0.20, wSolid);
-    const double nuMobile = std::max(1.0, mobPrefactor * exact::cbrt(rayleigh));
+    const double nuMobile = std::max(1.0, mobPrefactor * approx::cbrt(rayleigh));
 
     const double mob = std::clamp(mobileShare, 0.0, 1.0);
     const double effMob = std::lerp(1.0, mob, smooth01((wSolid - 0.90) / 0.10));
@@ -196,7 +198,7 @@ double mantleNusselt(double potentialKelvin, double surfaceKelvin, double mobile
     const double tp = std::max(500.0, potentialKelvin);
     const double theta = std::max(1.0, (120'000.0 / (8.314462618 * tp * tp)) * deltaK);
     const double nuStagnant = std::min(nuMobile,
-        std::max(1.0, 0.50 * exact::pow(theta, -4.0 / 3.0) * exact::cbrt(rayleigh * 15.0)));
+        std::max(1.0, (0.50 / (theta * approx::cbrt(theta))) * approx::cbrt(rayleigh * 15.0)));
     return std::lerp(nuStagnant, nuMobile, effMob);
 }
 
@@ -216,7 +218,7 @@ double cmbHeatFluxSurfaceWm2(double coreCmbKelvin, double potentialKelvin) {
     const double tBl = std::max(1200.0, 0.5 * (mantleCmbK + coreCmbKelvin));
     // Lower-mantle bridgmanite viscosity (~3.2e21 Pa s at 3250 K; Mitrovica & Forte 2004; Tackley 2012),
     // yielding ~12-14 TW modern CMB heat flow (Lay et al. 2008; Nimmo 2015 Table 3).
-    const double etaCmb = 3.2e21 * exact::exp((200'000.0 / 8.314462618) * (1.0 / tBl - 1.0 / 3250.0));
+    const double etaCmb = 3.2e21 * approx::exp((200'000.0 / 8.314462618) * (1.0 / tBl - 1.0 / 3250.0));
     constexpr double KappaLm = 2.0e-6; // m²/s lower-mantle thermal diffusivity (Ohta et al. 2012)
     constexpr double RaCritCmb = 1000.0;
     constexpr double RhoLm = 5500.0;
@@ -224,7 +226,7 @@ double cmbHeatFluxSurfaceWm2(double coreCmbKelvin, double potentialKelvin) {
     constexpr double AlphaLm = 1.0e-5;
     constexpr double CondLm = 10.0;    // W/(m K) lower-mantle thermal conductivity
     const double delta = std::clamp(
-        exact::cbrt(KappaLm * etaCmb * RaCritCmb / (RhoLm * GravityCmb * AlphaLm * std::abs(dT))),
+        approx::cbrt(KappaLm * etaCmb * RaCritCmb / (RhoLm * GravityCmb * AlphaLm * std::abs(dT))),
         40'000.0, 1.5e6);
     const double qCmb = CondLm * dT / delta;
     return qCmb * (CoreCmbArea / Area);
@@ -520,7 +522,7 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidCond
     // Horizontal atmospheric heat-transport conductance g_atm ∝ P^(2/3) (Showman et al. 2013;
     // Koll & Abbot 2016: ρ c_p U H / R with U ∝ P^(-1/3)): ~1.5 W/(m² K) at 1 bar, ~63 W/(m² K)
     // on a 270-bar steam plateau so surfaceThermalResponse never spikes to 1.0.
-    const double atmHorizontalConductance = 1.5 * exact::cbrt(pBar * pBar);
+    const double atmHorizontalConductance = 1.5 * approx::cbrt(pBar * pBar);
     planet.state.surfaceThermalResponse = conduction > 0.0
         ? conduction / (conduction + std::max(0.0, radiation) + 2.0 * atmHorizontalConductance)
         : 0.0;
@@ -570,7 +572,7 @@ double mantleConvectionSpeed(double potentialKelvin, double surfaceKelvin) {
 }
 
 double mantleSolidViscosityRatio(double potentialKelvin) {
-    return exact::exp(mantleSolidLogViscosity(potentialKelvin) - mantleSolidLogViscosity(ReferenceMantleKelvin));
+    return approx::exp(mantleSolidLogViscosity(potentialKelvin) - mantleSolidLogViscosity(ReferenceMantleKelvin));
 }
 
 double mantleEnthalpyJm2(double potentialKelvin) {

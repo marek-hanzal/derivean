@@ -18,7 +18,7 @@
 // The bounds and properties core/fn/Approx.hpp, ApproxAngle.hpp and ApproxErf.hpp promise, against
 // CORE-MATH: random arguments over each function's domain, dense runs of neighbouring floats where
 // the argument reduction changes branch, and the exact values the comments name. Every float is
-// checked by `terra approx-check` on the heavy machine. 280 lines: one table of functions and the
+// checked by `terra approx-check` on the heavy machine. 303 lines: one table of functions and the
 // checks of the same three headers, cohesive.
 
 namespace {
@@ -129,11 +129,17 @@ void testApprox() {
     const std::vector<double> logBranches = {root2 / 4, root2 / 2, 0.5, 1, root2, 2, 2 * root2, 1e-3, 1e5};
     const Unary unary[] = {
         {"exp", approx::exp, approx::exp, exact::exp, exact::exp, -745, 709, false, halfLn2, +1},
+        {"exp10", approx::exp10, approx::exp10, exact::exp10, exact::exp10, -323, 308, false, {-10, -1, 0, 1, 10}, +1},
         {"expm1", approx::expm1, approx::expm1, exact::expm1, exact::expm1, -40, 80, false, {-0.34657359027997264, 0.34657359027997264, 0}, +1},
         {"log", approx::log, approx::log, exact::log, exact::log, 1e-300, 1e300, true, logBranches, +1},
         {"log2", approx::log2, approx::log2, exact::log2, exact::log2, 1e-300, 1e300, true, logBranches, +1},
+        {"log10", approx::log10, approx::log10, exact::log10, exact::log10, 1e-300, 1e300, true, logBranches, +1},
+        {"log1p", approx::log1p, approx::log1p, exact::log1p, exact::log1p, -0.999999, 10.0, false, {-0.25, 0, 0.25, 1}, +1},
+        {"log1p large", approx::log1p, approx::log1p, exact::log1p, exact::log1p, 1e-3, 1e30, true, {1.0e16}, +1},
+        {"log1p near 0", approx::log1p, approx::log1p, exact::log1p, exact::log1p, -1e-3, 1e-3, true, {}, +1},
         {"log subnormal", approx::log, approx::log, exact::log, exact::log, 0x1p-1074, 0x1p-1022, true, {}, +1},
         {"log2 subnormal", approx::log2, approx::log2, exact::log2, exact::log2, 0x1p-1074, 0x1p-1022, true, {}, +1},
+        {"log10 subnormal", approx::log10, approx::log10, exact::log10, exact::log10, 0x1p-1074, 0x1p-1022, true, {}, +1},
         {"cbrt subnormal", approx::cbrt, approx::cbrt, exact::cbrt, exact::cbrt, 0x1p-1074, 0x1p-1022, true, {}, +1},
         {"tanh", approx::tanh, approx::tanh, exact::tanh, exact::tanh, -25, 25, false, {-0.17328679513998632, 0, 0.17328679513998632, 9, 11}, +1},
         {"tanh near 0", approx::tanh, approx::tanh, exact::tanh, exact::tanh, -1e-3, 1e-3, true, {}, +1},
@@ -143,6 +149,7 @@ void testApprox() {
         {"sinh near 0", approx::sinh, approx::sinh, exact::sinh, exact::sinh, -1e-3, 1e-3, true, {}, +1},
         {"erf", approx::erf, approx::erf, exact::erf, exact::erf, -7, 7, false, {-6, -3.25, -2, -1, 0, 1, 2, 3.25, 3.92, 6}, +1},
         {"erf near 0", approx::erf, approx::erf, exact::erf, exact::erf, -1e-3, 1e-3, true, {}, +1},
+        {"erfc", approx::erfc, approx::erfc, exact::erfc, exact::erfc, -7, 26, false, {-6, -1, 0, 0.5, 1, 4}, -1},
         {"cbrt", approx::cbrt, approx::cbrt, exact::cbrt, exact::cbrt, -1e300, 1e300, true, {1, 2, 4, 8, 0.5, 1e-3}, +1},
         {"sin", approx::sin, approx::sin, exact::sin, exact::sin, -1e5, 1e5, false, quarters, 0},
         {"sin near 0", approx::sin, approx::sin, exact::sin, exact::sin, -1, 1, true, {}, 0},
@@ -152,6 +159,8 @@ void testApprox() {
         {"tan", approx::tan, approx::tan, exact::tan, exact::tan, -1e5, 1e5, false, quarters, 0},
         {"tan near 0", approx::tan, approx::tan, exact::tan, exact::tan, -1, 1, true, {}, 0},
         {"atan", approx::atan, approx::atan, exact::atan, exact::atan, -1e30, 1e30, true, {-2.414213562373095, -1, -0.41421356237309515, 0, 0.41421356237309515, 1, 2.414213562373095}, +1},
+        {"asin", approx::asin, approx::asin, exact::asin, exact::asin, -1, 1, false, {-1, -0.5, 0, 0.5, 1}, +1},
+        {"asin near 0", approx::asin, approx::asin, exact::asin, exact::asin, -1e-3, 1e-3, true, {}, +1},
         {"acos", approx::acos, approx::acos, exact::acos, exact::acos, -1, 1, false, {-1, -0.5, 0, 0.5, 1}, -1},
     };
     uint64_t salt = 1;
@@ -215,10 +224,20 @@ void testApprox() {
 
     // Exact values and properties the comments promise.
     expect(approx::exp(0.0) == 1 && approx::exp(0.0f) == 1, "exp(0) = 1");
+    expect(approx::exp10(0.0) == 1 && approx::exp10(0.0f) == 1 && approx::exp10(-std::numeric_limits<double>::infinity()) == 0 &&
+           approx::exp10(std::numeric_limits<double>::infinity()) == std::numeric_limits<double>::infinity() &&
+           approx::exp10(std::numeric_limits<double>::quiet_NaN()) != approx::exp10(std::numeric_limits<double>::quiet_NaN()), "exp10 edges");
     expect(approx::exp(-800.0) == 0 && approx::exp(800.0) == std::numeric_limits<double>::infinity(), "exp beyond the doubles");
     expect(approx::exp(-700.0) > 0 && approx::exp(-87.0f) > 0, "exp positive");
     expect(approx::expm1(0.0) == 0, "expm1(0) = 0");
     expect(approx::log(1.0) == 0 && approx::log(1.0f) == 0, "log(1) = 0");
+    expect(approx::log10(1.0) == 0 && approx::log10(1.0f) == 0 && approx::log10(0.0) == -std::numeric_limits<double>::infinity() &&
+           approx::log10(-1.0) != approx::log10(-1.0), "log10 edges");
+    expect(approx::log1p(0.0) == 0 && std::signbit(approx::log1p(-0.0)) && approx::log1p(-1.0) == -std::numeric_limits<double>::infinity() &&
+           approx::log1p(-2.0) != approx::log1p(-2.0), "log1p edges");
+    expect(approx::erfc(0.0) == 1 && approx::erfc(-std::numeric_limits<double>::infinity()) == 2 &&
+           approx::erfc(std::numeric_limits<double>::infinity()) == 0 &&
+           approx::erfc(std::numeric_limits<double>::quiet_NaN()) != approx::erfc(std::numeric_limits<double>::quiet_NaN()), "erfc edges");
     for (int k = -1074; k <= 1023; ++k) expect(approx::log2(std::ldexp(1.0, k)) == k, "log2(2^k) = k", k);
     expect(approx::log(0.0) == -std::numeric_limits<double>::infinity() && approx::log(-1.0) != approx::log(-1.0), "log at 0 and below");
     expect(approx::pow(0.0, 0.68) == 0 && approx::pow(0.0f, 0.68f) == 0, "0^m = 0");
@@ -240,6 +259,7 @@ void testApprox() {
                           std::signbit(approx::sin(z)) == std::signbit(z) && std::signbit(approx::sin(float(z))) == std::signbit(z) &&
                           std::signbit(s) == std::signbit(z) && std::signbit(sf) == std::signbit(z) && c == 1 && cf == 1 &&
                           std::signbit(approx::tanh(z)) == std::signbit(z) && std::signbit(approx::atanh(z)) == std::signbit(z) &&
+                          std::signbit(approx::asin(z)) == std::signbit(z) && std::signbit(approx::asin(float(z))) == std::signbit(z) &&
                           std::signbit(approx::cbrt(z)) == std::signbit(z) && std::signbit(approx::expm1(z)) == std::signbit(z);
         expect(kept, "odd functions keep the sign of zero", z);
     }
@@ -257,6 +277,7 @@ void testApprox() {
         expect(approx::tan(next) >= approx::tan(x), "tan increasing between poles", x);
     }
     expect(approx::tan(0.0) == 0 && approx::sinh(0.0) == 0, "tan(0) = 0, sinh(0) = 0");
+    expect(approx::asin(0.0) == 0 && approx::asin(1.0) == 0x1.921fb54442d18p+0 && approx::asin(-1.0) == -0x1.921fb54442d18p+0 && approx::asin(2.0) != approx::asin(2.0), "asin at the ends");
     expect(approx::acos(1.0) == 0 && approx::acos(-1.0) == 0x1.921fb54442d18p+1 && approx::acos(2.0) != approx::acos(2.0), "acos at the ends");
     for (int i = 0; i < Samples; ++i) {
         const double x = draw(salt + 3, i, -1e5, 1e5), t = draw(salt + 4, i, -1e3, 1e3);
@@ -270,7 +291,9 @@ void testApprox() {
         expect(same(approx::atan(-x), -approx::atan(x)) && std::abs(approx::atan(x)) <= 0x1.921fb54442d18p+0, "atan odd, in [−π/2, π/2]", x);
         const double a = approx::atan2(x, t);
         expect(a >= -0x1.921fb54442d18p+1 && a <= 0x1.921fb54442d18p+1 && (a >= 0) == (x >= 0), "atan2 in [−π, π], upper half for y ≥ 0", x);
-        const double c = approx::acos(std::clamp(x * 1e-5, -1.0, 1.0));
+        const double u = std::clamp(x * 1e-5, -1.0, 1.0);
+        expect(same(approx::asin(-u), -approx::asin(u)) && std::abs(approx::asin(u)) <= 0x1.921fb54442d18p+0, "asin odd, in [−π/2, π/2]", u);
+        const double c = approx::acos(u);
         expect(c >= 0 && c <= 0x1.921fb54442d18p+1, "acos in [0, π]", x);
     }
     if (failures) {

@@ -1,8 +1,8 @@
 // Water saturation curve, boiling point, dry/moist enthalpy and atmosphere-ocean
-// phase partitioning share one thermodynamic owner (278 lines).
+// phase partitioning share one thermodynamic owner (305 lines).
 #include "sphere/fn/WaterPhase.hpp"
 
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
 #include "hydrology/constant/Water.hpp"
 
 #include <algorithm>
@@ -24,42 +24,75 @@ constexpr double CarbonMolarMass = 44.01;
 constexpr double OxygenMolarMass = 31.998;
 constexpr double NitrogenMolarMass = 28.014;
 
-struct SaturationTerm {
-    double coefficient;
-    double exponent;
-};
+// Algebraic evaluation of IAPWS SR1-86(1992) rational-exponent power sums (eliminating
+// 30+ transcendental pow calls per evaluation with exact sqrt/cbrt multiply chains).
+// Vapor pressure exponents: {1, 1.5, 3, 3.5, 4, 7.5}.
+inline double vaporPressureSum(double tau) {
+    const double s = std::sqrt(tau);
+    const double t2 = tau * tau;
+    const double t3 = t2 * tau;
+    const double t35 = t3 * s;
+    const double t4 = t2 * t2;
+    return -7.85951783 * tau
+         +  1.84408259 * (tau * s)
+         - 11.7866497  * t3
+         + 22.6807411  * t35
+         - 15.9618719  * t4
+         +  1.80122502 * (t4 * t35);
+}
 
-constexpr std::array VaporPressureTerms{
-    SaturationTerm{-7.85951783, 1.0},
-    SaturationTerm{1.84408259, 1.5},
-    SaturationTerm{-11.7866497, 3.0},
-    SaturationTerm{22.6807411, 3.5},
-    SaturationTerm{-15.9618719, 4.0},
-    SaturationTerm{1.80122502, 7.5},
-};
+// Derivative d/dtau of vaporPressureSum(tau): exponents {0, 0.5, 2, 2.5, 3, 6.5}.
+inline double vaporPressureSlope(double tau) {
+    const double s = std::sqrt(tau);
+    const double t2 = tau * tau;
+    const double t25 = t2 * s;
+    const double t3 = t2 * tau;
+    const double t4 = t2 * t2;
+    return -7.85951783
+         + (1.84408259 * 1.5) * s
+         - (11.7866497 * 3.0) * t2
+         + (22.6807411 * 3.5) * t25
+         - (15.9618719 * 4.0) * t3
+         + (1.80122502 * 7.5) * (t4 * t25);
+}
 
-constexpr std::array LiquidDensityTerms{
-    SaturationTerm{1.99274064, 1.0 / 3.0},
-    SaturationTerm{1.09965342, 2.0 / 3.0},
-    SaturationTerm{-0.510839303, 5.0 / 3.0},
-    SaturationTerm{-1.75493479, 16.0 / 3.0},
-    SaturationTerm{-45.5170352, 43.0 / 3.0},
-    SaturationTerm{-6.74694450e5, 110.0 / 3.0},
-};
+// Liquid density exponents: {1/3, 2/3, 5/3, 16/3, 43/3, 110/3}.
+inline double liquidDensitySum(double tau) {
+    const double u1 = approx::cbrt(tau);
+    const double u2 = u1 * u1;
+    const double u4 = u2 * u2;
+    const double u5 = u4 * u1;
+    const double u8 = u4 * u4;
+    const double u16 = u8 * u8;
+    const double u32 = u16 * u16;
+    const double u43 = u32 * u8 * u2 * u1;
+    const double u64 = u32 * u32;
+    const double u110 = u64 * u32 * u8 * u5 * u1;
+    return  1.99274064 * u1
+         +  1.09965342 * u2
+         -  0.510839303 * u5
+         -  1.75493479 * u16
+         - 45.5170352 * u43
+         - 6.74694450e5 * u110;
+}
 
-constexpr std::array VaporDensityTerms{
-    SaturationTerm{-2.03150240, 2.0 / 6.0},
-    SaturationTerm{-2.68302940, 4.0 / 6.0},
-    SaturationTerm{-5.38626492, 8.0 / 6.0},
-    SaturationTerm{-17.2991605, 18.0 / 6.0},
-    SaturationTerm{-44.7586581, 37.0 / 6.0},
-    SaturationTerm{-63.9201063, 71.0 / 6.0},
-};
-
-double powerSum(const std::array<SaturationTerm, 6>& terms, double tau) {
-    double sum = 0.0;
-    for (const auto [coefficient, exponent] : terms) sum += coefficient * exact::pow(tau, exponent);
-    return sum;
+// Vapor density exponents: {2/6, 4/6, 8/6, 18/6, 37/6, 71/6}.
+inline double vaporDensitySum(double tau) {
+    const double v1 = std::sqrt(approx::cbrt(tau)); // tau^(1/6)
+    const double v2 = v1 * v1;
+    const double v4 = v2 * v2;
+    const double v8 = v4 * v4;
+    const double v16 = v8 * v8;
+    const double v18 = v16 * v2;
+    const double v32 = v16 * v16;
+    const double v37 = v32 * v4 * v1;
+    const double v71 = v37 * v32 * v2;
+    return  -2.03150240 * v2
+         -   2.68302940 * v4
+         -   5.38626492 * v8
+         -  17.2991605  * v18
+         -  44.7586581  * v37
+         -  63.9201063  * v71;
 }
 
 double saturatedPressure(double kelvin) {
@@ -67,14 +100,14 @@ double saturatedPressure(double kelvin) {
     if (t < TripleKelvin) {
         // Murphy & Koop (2005), Eq. 7: hexagonal ice sublimation vapor pressure (Pa),
         // joining IAPWS Wagner-Pruss continuously at 273.16 K (611.657 Pa).
-        return exact::exp(9.550426 - 5723.265 / t + 3.53068 * exact::log(t) - 0.00728332 * t);
+        return approx::exp(9.550426 - 5723.265 / t + 3.53068 * approx::log(t) - 0.00728332 * t);
     }
     if (t >= WaterCriticalKelvin) {
         // Supercritical continuation along critical-point Clausius-Clapeyron slope.
-        return WaterCriticalPressurePa * exact::exp(7.85951783 * (1.0 - WaterCriticalKelvin / t));
+        return WaterCriticalPressurePa * approx::exp(7.85951783 * (1.0 - WaterCriticalKelvin / t));
     }
     const double reduced = t / WaterCriticalKelvin;
-    return WaterCriticalPressurePa * exact::exp(powerSum(VaporPressureTerms, 1.0 - reduced) / reduced);
+    return WaterCriticalPressurePa * approx::exp(vaporPressureSum(1.0 - reduced) / reduced);
 }
 
 double dryWeight(DryGasColumn dry) {
@@ -113,7 +146,7 @@ double saturatedWaterPressurePa(double kelvin) {
 
 double saturatedLiquidWaterDensity(double kelvin) {
     const double tau = 1.0 - std::clamp(kelvin, TripleKelvin, WaterCriticalKelvin) / WaterCriticalKelvin;
-    return CriticalDensityKgM3 * (1.0 + powerSum(LiquidDensityTerms, tau));
+    return CriticalDensityKgM3 * (1.0 + liquidDensitySum(tau));
 }
 
 double waterVaporisationHeat(double kelvin) {
@@ -125,14 +158,13 @@ double waterVaporisationHeat(double kelvin) {
     const double reduced = std::min(kelvin, WaterCriticalKelvin) / WaterCriticalKelvin;
     const double tau = 1.0 - reduced;
     if (tau <= 0.0) return 0.0;
-    double slope = 0.0;
-    for (const auto [coefficient, exponent] : VaporPressureTerms)
-        slope += coefficient * exponent * exact::pow(tau, exponent - 1.0);
+    const double vpSum = vaporPressureSum(tau);
+    const double slope = vaporPressureSlope(tau);
     // Clapeyron: h_v - h_l = T (1/rho_v - 1/rho_l) dp_sat/dT.
-    const double pressure = saturatedPressure(kelvin);
-    const double liquidDensity = saturatedLiquidWaterDensity(kelvin);
-    const double vaporDensity = CriticalDensityKgM3 * exact::exp(powerSum(VaporDensityTerms, tau));
-    return -pressure * (slope + powerSum(VaporPressureTerms, tau) / reduced)
+    const double pressure = WaterCriticalPressurePa * approx::exp(vpSum / reduced);
+    const double liquidDensity = CriticalDensityKgM3 * (1.0 + liquidDensitySum(tau));
+    const double vaporDensity = CriticalDensityKgM3 * approx::exp(vaporDensitySum(tau));
+    return -pressure * (slope + vpSum / reduced)
                      * (1.0 / vaporDensity - 1.0 / liquidDensity);
 }
 
@@ -230,14 +262,9 @@ WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {
             const double k = std::lerp(TripleKelvin, WaterCriticalKelvin, double(i) / double(Bins));
             const double r = k / WaterCriticalKelvin;
             const double tau = std::max(0.0, 1.0 - r);
-            const double s = powerSum(VaporPressureTerms, tau);
-            const double p = WaterCriticalPressurePa * exact::exp(s / r);
-            double ds = VaporPressureTerms[0].coefficient; // exponent 1.0 -> tau^0 = 1
-            if (tau > 0.0) {
-                for (size_t j = 1; j < VaporPressureTerms.size(); ++j)
-                    ds += VaporPressureTerms[j].coefficient * VaporPressureTerms[j].exponent
-                        * exact::pow(tau, VaporPressureTerms[j].exponent - 1.0);
-            }
+            const double s = vaporPressureSum(tau);
+            const double p = WaterCriticalPressurePa * approx::exp(s / r);
+            const double ds = vaporPressureSlope(tau);
             const double dpdk = -p * (ds + s / r) / k;
             t[size_t(i)] = {p, dpdk * BinWidthK};
         }

@@ -28,6 +28,12 @@ Sun Microsystems (1993). *FDLIBM 5.3*, `e_sinh.c` (SunSoft; freely distributable
 - **Checked by:** `@simulation/test/Approx.cpp`, `terra approx-check` (every float).
 - **Approximations:** the method and the overflow threshold only; the code and its expm1 are ours. FDLIBM takes e^|x|/2 up to ln(largest double) and the square of e^(|x|/2) above it; the code takes the square from 22 on, which doubles exp's error there (about 5e-14, measured).
 
+### Estrin 1960: parallel polynomial evaluation
+Estrin, G. (1960). Organization of computer systems — the Fixed Plus Variable structure computer. *Papers Presented at the May 3–5, 1960, Western Joint IRE-AIEE-ACM Computer Conference (IRE-AIEE-ACM '60 Western)*, 33–40. doi:10.1145/1460361.1460365
+- **Model:** recursive pairwise grouping $p(t) = \sum_i (c_{2i} + c_{2i+1} t)(t^2)^i$ using explicit IEEE-754 `std::fma`, cutting polynomial latency chain depth logarithmically while preserving bit-identical rounding across macOS arm64 and Windows x64.
+- **Used in:** `@simulation/src/core/fn/Approx.hpp:52` (`detail::horner`), evaluated across all Chebyshev kernels in `Approx.hpp`, `ApproxAngle.hpp` and `ApproxErf.hpp`.
+- **Checked by:** `@simulation/test/Approx.cpp`, `terra approx-check`.
+
 ### IEEE 802.3 CRC-32 and Ziv and Lempel 1977: checkpoint integrity and block compression
 IEEE Std 802.3 (1985; reaffirmed 2022). *IEEE Standard for Ethernet*, Section 3.2.9 (Frame Check Sequence, reflected polynomial `0xEDB88320`). https://standards.ieee.org/ieee/802.3/10422/
 

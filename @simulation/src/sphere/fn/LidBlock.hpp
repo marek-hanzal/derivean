@@ -1,4 +1,4 @@
-// Cohesive 2x2 tangent-block SIMD SpMV types (double LidRow + float32 LidRowF32) and deterministic block parallelization (393 lines).
+// Cohesive 2x2 tangent-block SIMD SpMV types (double LidRow + float32 LidRowF32) and deterministic block parallelization (389 lines).
 #pragma once
 
 #include "core/service/Workers.hpp"
@@ -9,7 +9,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <span>
 
 #if defined(__aarch64__)
@@ -270,10 +269,7 @@ inline void applyLidRowF32_4(const LidRowF32* __restrict rows,
     vst1q_f32(&out[2].x, acc23);
 #elif defined(__AVX2__) && (defined(__FMA__) || defined(_MSC_VER))
     const auto loadPair = [](const float* a, const float* b) -> __m128 {
-        int64_t ia = 0, ib = 0;
-        std::memcpy(&ia, a, sizeof(ia));
-        std::memcpy(&ib, b, sizeof(ib));
-        return _mm_castsi128_ps(_mm_set_epi64x(ib, ia));
+        return _mm_castsi128_ps(_mm_unpacklo_epi64(_mm_loadu_si64(a), _mm_loadu_si64(b)));
     };
     const LidRowF32& r0 = rows[i];
     const LidRowF32& r1 = rows[i + 1];

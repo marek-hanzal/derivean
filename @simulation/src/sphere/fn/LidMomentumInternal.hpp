@@ -115,6 +115,7 @@ struct LidMomentumWorkspace {
     LidMultigridWorkspace mg;
     const IcoGrid* mgGrid{};
     bool mgReady{false};
+    bool residualExact{true};
 };
 
 inline double harmonicTriLengthFromInv(double invA, double invB, double invC) {

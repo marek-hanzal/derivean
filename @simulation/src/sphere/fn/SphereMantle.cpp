@@ -1,10 +1,12 @@
-// Cohesive mantle thermal evolution (427 lines): isotropic seeding, Couette toroidal transpolar
+// Cohesive mantle thermal evolution (429 lines): isotropic seeding, Couette toroidal transpolar
 // bicubic advection, lid thermal blanketing, Chandrasekhar-Stokes modal growth and direct Stokes update.
 #include "sphere/fn/SphereMantleInternal.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
+#include "core/fn/Approx.hpp"
+#include "core/fn/ApproxAngle.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -292,8 +294,8 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
                 const Vec3 midPos = normalized(pos - vel0 * (0.5 * dtYears / PlanetRadius));
                 const Vec3 velMid = sampleCachedVelocityEcef(b, torEcef, torNorthPole, torSouthPole, midPos) * 0.5;
                 const Vec3 dep = normalized(pos - velMid * (dtYears / PlanetRadius));
-                const double dLat = exact::asin(std::clamp(dep.z, -1.0, 1.0));
-                const double dLon = exact::atan2(dep.y, dep.x);
+                const double dLat = approx::asin(std::clamp(dep.z, -1.0, 1.0));
+                const double dLon = approx::atan2(dep.y, dep.x);
                 theta = interpolateMantleCubic(b, dLat, dLon, m.temp);
             }
             const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;

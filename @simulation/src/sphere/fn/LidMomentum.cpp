@@ -1,6 +1,6 @@
 // Cohesive P1 thin-sheet membrane assembly (sequential shear + step-invariant bulk, fused row
 // build), mixed-precision GMG-PCG solve with lazy V-cycle reuse and Eisenstat-Walker tolerance
-// scaling, and delta-only cached-strain force-residual evaluation (694 lines).
+// scaling, and delta-only cached-strain force-residual evaluation (727 lines).
 #include "sphere/fn/LidMomentumInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -213,6 +213,7 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
         return precondition(residual, direction);
     };
 
+    ws.residualExact = true;
     if (applyAndResidual() <= toleranceSquared) return 0;
     double rz = precondition(residual, direction);
     if (!std::isfinite(rz) || !(rz > 0.0))
@@ -246,9 +247,15 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
         if (reduceMax() <= toleranceSquared) {
             // Short inexact inner Picard solves (< 8 CG steps) have negligible recursive-residual drift;
             // skip the verification restart SpMV unless tolScale == 1.0 (final tight solve) or iterations >= 8.
-            if (tolScale > 1.0 && iterations < 8) return iterations;
+            // Mark residualExact = false so lidMomentumForceErrorPrepared verifies exact b - A u before any
+            // early Picard convergence exit.
+            if (tolScale > 1.0 && iterations < 8) {
+                ws.residualExact = false;
+                return iterations;
+            }
             double speedSq = 0.0;
             rz = restart(speedSq);
+            ws.residualExact = true;
             if (speedSq <= toleranceSquared) return iterations;
             continue;
         }
@@ -570,30 +577,56 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
             }
         });
 
-        ws.partialScalar.assign(size_t(lidBlockCount(grid.cells)), 0.0);
-        forLidBlocks(grid.cells, workPool, [&](int block, int first, int last) {
-            double maxResSq = 0.0;
-            for (int i = first; i < last; ++i) {
-                TangentVector residual = ws.residual[size_t(i)];
-                const auto& cellFaces = geometry.cellFaces[size_t(i)];
-                const uint8_t deg = grid.degree[size_t(i)];
-                for (int side = 0; side < deg; ++side) {
-                    const int face = cellFaces[side].face;
-                    if (!ws.triChanged[size_t(face)]) continue;
-                    const PlanarStrain& s = ws.triDeltaStress[size_t(face)];
-                    const auto& [x, y] = geometry.triBasis[size_t(face)].basis[cellFaces[side].localVert];
-                    residual.x -= s.xx * x.xx + s.yy * x.yy + 2.0 * s.xy * x.xy;
-                    residual.y -= s.xx * y.xx + s.yy * y.yy + 2.0 * s.xy * y.xy;
+        const auto evalDeltaResidual = [&] {
+            ws.partialScalar.assign(size_t(lidBlockCount(grid.cells)), 0.0);
+            forLidBlocks(grid.cells, workPool, [&](int block, int first, int last) {
+                double maxResSq = 0.0;
+                for (int i = first; i < last; ++i) {
+                    TangentVector residual = ws.residual[size_t(i)];
+                    const auto& cellFaces = geometry.cellFaces[size_t(i)];
+                    const uint8_t deg = grid.degree[size_t(i)];
+                    for (int side = 0; side < deg; ++side) {
+                        const int face = cellFaces[side].face;
+                        if (!ws.triChanged[size_t(face)]) continue;
+                        const PlanarStrain& s = ws.triDeltaStress[size_t(face)];
+                        const auto& [x, y] = geometry.triBasis[size_t(face)].basis[cellFaces[side].localVert];
+                        residual.x -= s.xx * x.xx + s.yy * x.yy + 2.0 * s.xy * x.xy;
+                        residual.y -= s.xx * y.xx + s.yy * y.yy + 2.0 * s.xy * y.xy;
+                    }
+                    const double invA = forcing.invArea[size_t(i)];
+                    const double resSq = dot(residual, residual) * invA * invA;
+                    if (!std::isfinite(resSq)) maxResSq = std::numeric_limits<double>::infinity();
+                    else maxResSq = std::max(maxResSq, resSq);
                 }
-                const double invA = forcing.invArea[size_t(i)];
-                const double resSq = dot(residual, residual) * invA * invA;
-                if (!std::isfinite(resSq)) maxResSq = std::numeric_limits<double>::infinity();
-                else maxResSq = std::max(maxResSq, resSq);
-            }
-            ws.partialScalar[size_t(block)] = maxResSq;
-        });
-        double maxResSq = 0.0;
-        for (double v : ws.partialScalar) maxResSq = std::max(maxResSq, v);
+                ws.partialScalar[size_t(block)] = maxResSq;
+            });
+            double maxResSq = 0.0;
+            for (double v : ws.partialScalar) maxResSq = std::max(maxResSq, v);
+            return maxResSq;
+        };
+        double maxResSq = evalDeltaResidual();
+        // If an inexact inner pass skipped PCG restart() and appears to meet tolerance, refresh
+        // ws.residual = rhs - A_old * u exactly before certifying convergence.
+        if (!ws.residualExact && maxResSq <= forcing.toleranceSquared && ws.rows.size() == size_t(grid.cells)) {
+            const LidRow* __restrict rowPtr = ws.rows.data();
+            const auto* __restrict nbrPtr = geometry.multigrid.levelNbr.back().data();
+            const TangentVector* __restrict uPtr = ws.tangentVelocity.data();
+            const TangentVector* __restrict rhsPtr = forcing.rhs.data();
+            TangentVector* __restrict resPtr = ws.residual.data();
+            forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
+                int i = first;
+                for (; i + 2 <= last; i += 2) {
+                    TangentVector v0, v1;
+                    applyLidRow2(rowPtr[i], rowPtr[i + 1], nbrPtr[i], nbrPtr[i + 1], uPtr, i, i + 1, v0, v1);
+                    resPtr[i] = rhsPtr[i] - v0;
+                    resPtr[i + 1] = rhsPtr[i + 1] - v1;
+                }
+                for (; i < last; ++i)
+                    resPtr[i] = rhsPtr[i] - applyLidRow(rowPtr[i], nbrPtr[i], uPtr, i);
+            });
+            ws.residualExact = true;
+            maxResSq = evalDeltaResidual();
+        }
         return std::sqrt(maxResSq / forcing.toleranceSquared);
     }
 

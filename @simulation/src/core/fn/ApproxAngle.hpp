@@ -122,6 +122,16 @@ inline double atan2(double y, double x) {
 }
 inline float atan2(float y, float x) { return float(atan2(double(y), double(x))); }
 
+// Arc sine. Odd, in [−π/2, π/2], increasing to within the bound, asin(0) = 0 and asin(±1) = ±π/2
+// as rounded to double; NaN beyond ±1.
+inline double asin(double x) {
+    const double a = std::abs(x);
+    if (!(a <= 1)) return detail::Nan;
+    if (a <= 0.5) return detail::asinHalf(x);
+    return std::copysign(detail::HalfPi - 2 * detail::asinHalf(std::sqrt(0.5 * (1 - a))), x);
+}
+inline float asin(float x) { return float(asin(double(x))); }
+
 // Arc cosine. In [0, π], decreasing to within the bound, acos(1) = 0 and acos(−1) = π as rounded
 // to double; NaN beyond ±1.
 inline double acos(double x) {
@@ -137,6 +147,7 @@ template<typename T> void sin(T) = delete;
 template<typename T> void cos(T) = delete;
 template<typename T> void tan(T) = delete;
 template<typename T> void atan(T) = delete;
+template<typename T> void asin(T) = delete;
 template<typename T> void acos(T) = delete;
 template<typename A, typename B> void atan2(A, B) = delete;
 template<typename T, typename S> void sincos(T, S&, S&) = delete;

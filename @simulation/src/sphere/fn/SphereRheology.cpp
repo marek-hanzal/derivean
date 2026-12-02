@@ -3,7 +3,7 @@
 #include "sphere/fn/SphereRheology.hpp"
 
 #include "astronomy/constant/Sky.hpp"
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
@@ -226,7 +226,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
 
     const bool planetHasOcean = planet.surfaceWater > 0.0;
     const double refMantleViscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
-    const double globalTempDrag = std::clamp(exact::cbrt(refMantleViscRatio), 0.35, 3.0);
+    const double globalTempDrag = std::clamp(approx::cbrt(refMantleViscRatio), 0.35, 3.0);
     const double minLidMaxVisc = 100.0 * (1.5e21 * refMantleViscRatio);
     const bool hasDamage = planet.tectonics.damage.size() == nSize;
     const bool hasAltered = !planet.alteredCrust.empty();
@@ -239,7 +239,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
             // Lateral thermal drag contrast bounded relative to bulk Tp ([0.35, 3.0]),
             // with global thermal trend scaled separately (Paulson & Richards 2009).
             const double lateralRatio = mantleSolidViscosityRatio(ambientK) / refMantleViscRatio;
-            const double boundedLateralDrag = std::clamp(exact::cbrt(lateralRatio * lateralRatio), 0.35, 3.0);
+            const double boundedLateralDrag = std::clamp(approx::cbrt(lateralRatio * lateralRatio), 0.35, 3.0);
             constexpr double AsthBaseM = 280'000.0, RefAsthThicknessM = 200'000.0, MinAsthThicknessM = 60'000.0;
             const double channelScale = RefAsthThicknessM / std::max(MinAsthThicknessM, AsthBaseM - thickness);
             ws.basalDragScale[size_t(i)] = globalTempDrag * boundedLateralDrag * std::clamp(channelScale, 0.65, 2.2);
@@ -278,7 +278,7 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
     for (const auto& p : paths) ++ws.pathStart[size_t(p.donor) + 1];
     for (int i = 0; i < n; ++i) ws.pathStart[size_t(i + 1)] += ws.pathStart[size_t(i)];
     const double bulkViscRatio = std::max(1.0e-3, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
-    const double terminalSlabSpeed = std::clamp(0.12 / exact::cbrt(bulkViscRatio * bulkViscRatio), 0.005, 0.35);
+    const double terminalSlabSpeed = std::clamp(0.12 / approx::cbrt(bulkViscRatio * bulkViscRatio), 0.005, 0.35);
 
     forCells(n, workers, [&](int begin, int end) {
         constexpr double MaxNetSlabPullNPerM = 3.5e12;
@@ -432,7 +432,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                         if (ws.lengthSquared[size_t(i)] > 0.0 && ws.updated[size_t(i)] > 0.0) {
                             const double xk = ws.aaLogX[size_t(i)];
                             fp = (ws.updated[size_t(i)] == ws.lengthSquared[size_t(i)])
-                                ? 0.0 : (exact::log(ws.updated[size_t(i)]) - xk);
+                                ? 0.0 : (approx::log(ws.updated[size_t(i)]) - xk);
                             dX[size_t(i)] = xk - ws.aaPrevX[size_t(i)];
                             dF[size_t(i)] = fp - ws.aaPrevF[size_t(i)];
                             ws.aaPrevX[size_t(i)] = xk;
@@ -484,7 +484,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             const double xk = ws.aaLogX[size_t(i)];
                             ws.aaPrevX[size_t(i)] = xk;
                             ws.aaPrevF[size_t(i)] = (ws.updated[size_t(i)] == ws.lengthSquared[size_t(i)])
-                                ? 0.0 : (exact::log(ws.updated[size_t(i)]) - xk);
+                                ? 0.0 : (approx::log(ws.updated[size_t(i)]) - xk);
                         } else {
                             ws.aaPrevX[size_t(i)] = ws.aaPrevF[size_t(i)] = 0.0;
                         }
@@ -508,7 +508,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             const double hi = std::max(prevLog, prevLog + ws.aaPrevF[size_t(i)]) + stepBound;
                             nextLog = std::clamp(nextLog, lo, hi);
                             ws.aaLogX[size_t(i)] = nextLog;
-                            ws.updated[size_t(i)] = (nextLog == prevLog) ? ws.lengthSquared[size_t(i)] : exact::exp(nextLog);
+                            ws.updated[size_t(i)] = (nextLog == prevLog) ? ws.lengthSquared[size_t(i)] : approx::exp(nextLog);
                             const double d = nextLog - prevLog;
                             sumSq += d * d;
                         }
@@ -529,7 +529,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             } else {
                                 const double nextLog = prevLog + beta * fVal;
                                 ws.aaLogX[size_t(i)] = nextLog;
-                                ws.updated[size_t(i)] = exact::exp(nextLog);
+                                ws.updated[size_t(i)] = approx::exp(nextLog);
                                 const double d = nextLog - prevLog;
                                 sumSq += d * d;
                             }
@@ -545,7 +545,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
         } else {
             forCells(n, workers, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i)
-                    ws.aaLogX[size_t(i)] = ws.updated[size_t(i)] > 0.0 ? exact::log(ws.updated[size_t(i)]) : 0.0;
+                    ws.aaLogX[size_t(i)] = ws.updated[size_t(i)] > 0.0 ? approx::log(ws.updated[size_t(i)]) : 0.0;
             });
         }
 

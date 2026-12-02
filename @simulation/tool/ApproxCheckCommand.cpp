@@ -135,18 +135,23 @@ int approxCheckCommand(const Arguments& arguments) {
         fine = report(name, runAll([&](float x) { return std::pair{approximate(x), exactly(x)}; }, monotone), false) && fine;
     };
     one("exp", +1, [](float x) { return approx::exp(x); }, [](float x) { return exact::exp(x); });
+    one("exp10", +1, [](float x) { return approx::exp10(x); }, [](float x) { return exact::exp10(x); });
     one("expm1", +1, [](float x) { return approx::expm1(x); }, [](float x) { return exact::expm1(x); });
     one("log", +1, [](float x) { return approx::log(x); }, [](float x) { return exact::log(x); });
     one("log2", +1, [](float x) { return approx::log2(x); }, [](float x) { return exact::log2(x); });
+    one("log10", +1, [](float x) { return approx::log10(x); }, [](float x) { return exact::log10(x); });
+    one("log1p", +1, [](float x) { return approx::log1p(x); }, [](float x) { return exact::log1p(x); });
     one("tanh", +1, [](float x) { return approx::tanh(x); }, [](float x) { return exact::tanh(x); });
     one("atanh", +1, [](float x) { return approx::atanh(x); }, [](float x) { return exact::atanh(x); });
     one("sinh", +1, [](float x) { return approx::sinh(x); }, [](float x) { return exact::sinh(x); });
     one("erf", +1, [](float x) { return approx::erf(x); }, [](float x) { return exact::erf(x); });
+    one("erfc", -1, [](float x) { return approx::erfc(x); }, [](float x) { return exact::erfc(x); });
     one("cbrt", +1, [](float x) { return approx::cbrt(x); }, [](float x) { return exact::cbrt(x); });
     one("sin", 0, [](float x) { return approx::sin(x); }, [](float x) { return exact::sin(x); });
     one("cos", 0, [](float x) { return approx::cos(x); }, [](float x) { return exact::cos(x); });
     one("tan", 0, [](float x) { return approx::tan(x); }, [](float x) { return exact::tan(x); });
     one("atan", +1, [](float x) { return approx::atan(x); }, [](float x) { return exact::atan(x); });
+    one("asin", +1, [](float x) { return approx::asin(x); }, [](float x) { return exact::asin(x); });
     one("acos", -1, [](float x) { return approx::acos(x); }, [](float x) { return exact::acos(x); });
     if (only.empty() || only == "pow")
         fine = report("pow", runPairs([](float x, float y) { return std::pair{approx::pow(x, y), exact::pow(x, y)}; }, pairs, 1), true) && fine;

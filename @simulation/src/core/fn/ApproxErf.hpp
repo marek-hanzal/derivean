@@ -2,6 +2,7 @@
 
 #include "core/constant/ApproxCoefficients.hpp"
 #include "core/fn/Approx.hpp"
+#include "core/fn/Exact.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,15 @@ inline double erf(double x) {
 }
 inline float erf(float x) { return float(erf(double(x))); }
 
+// Complementary error function. Fast 1 - erf(x) where no cancellation occurs (x <= 0.5),
+// delegating extreme positive tails to exact::erfc to preserve full 1e-10 relative accuracy.
+inline double erfc(double x) {
+    if (x <= 0.5) return 1.0 - erf(x);
+    return exact::erfc(x);
+}
+inline float erfc(float x) { return float(erfc(double(x))); }
+
 template<typename T> void erf(T) = delete;
+template<typename T> void erfc(T) = delete;
 
 } // namespace derivean::sim::approx
