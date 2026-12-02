@@ -59,7 +59,7 @@ public:
         double ageYears{};
     };
 
-    explicit WorldLoader(std::filesystem::path checkpointDir = {});
+    explicit WorldLoader(std::filesystem::path checkpointDir = {}, bool readDiskCache = true);
     ~WorldLoader();
 
     // Starts geological evolution for `(seed, ageYears)`. When `autoLand` is false, stops on the
@@ -103,6 +103,7 @@ private:
     void rememberCheckpointLocked(std::shared_ptr<const sim::SpherePlanet> saved);
 
     CheckpointStore store_;
+    bool readDiskCache_{true};
     mutable std::mutex mutex_;
     LoaderPhase phase_{LoaderPhase::Idle};
     std::optional<LoadedWorld> built_;

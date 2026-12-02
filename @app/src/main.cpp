@@ -1,4 +1,4 @@
-// Native SDL startup, input dispatch and pipelined simulation/render loop (573 lines).
+// Native SDL startup, input dispatch and pipelined simulation/render loop (576 lines).
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "runtime/fn/FrameBench.hpp"
@@ -62,6 +62,7 @@ int main(int argc, char** argv) {
     bool startGlobePlates = false;
     bool startGlobeUnlit = false;
     bool startGlobeFlat = false;
+    bool readDiskCache = true;
     derivean::app::FrameBench bench{};
     for (int i = 1; i < argc; ++i) {
         const std::string_view arg(argv[i]);
@@ -102,6 +103,8 @@ int main(int argc, char** argv) {
         else if (arg == "--flat") startGlobeFlat = true;
         else if (arg == "--bench" && i + 1 < argc) { bench.targetFrames = std::max(1, std::atoi(argv[++i])); smokeExit = true; }
         else if (arg == "--bench-fly") bench.fly = true;
+        else if (arg == "--no-cache") readDiskCache = false;
+        else if (arg == "--cache") readDiskCache = true;
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -127,7 +130,7 @@ int main(int argc, char** argv) {
     // Interactive launches open directly on the live-evolving 3D orbital globe (Stop & click-to-land are separate);
     // CLI smoke/bench/screenshot runs auto-land without waiting for user input.
     const bool autoLandOnStart = smokeExit || bench.enabled();
-    derivean::app::WorldLoader loader;
+    derivean::app::WorldLoader loader({}, readDiskCache);
     loader.start(worldSeed, worldAge, autoLandOnStart);
 
     derivean::render::WorldRenderer renderer;

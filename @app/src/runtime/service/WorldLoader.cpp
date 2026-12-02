@@ -1,4 +1,4 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (615 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (618 lines).
 #include "runtime/service/WorldLoader.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -115,8 +115,8 @@ void syncRotationClock(sim::SpherePlanet& planet) {
 
 } // namespace
 
-WorldLoader::WorldLoader(std::filesystem::path checkpointDir)
-    : store_(std::move(checkpointDir)) {}
+WorldLoader::WorldLoader(std::filesystem::path checkpointDir, bool readDiskCache)
+    : store_(std::move(checkpointDir)), readDiskCache_(readDiskCache) {}
 
 WorldLoader::~WorldLoader() {
     cancel();
@@ -249,10 +249,13 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
             const unsigned workerThreads = threads > 1 ? threads - 1 : 0;
             sim::Workers pool(workerThreads, sim::WorkerQos::Interactive, "derivean-evo");
 
-            // Check on-disk checkpoint store only for checkpoints strictly newer than `ramCheckpoint`
-            // (header-only filter skips ~400 ms disk decompression when RAM is already at or ahead of disk).
-            const double minDiskAge = ramCheckpoint ? ramCheckpoint->time : -1.0;
-            auto diskCheckpoint = store_.loadNearest(request.seed, kDefaultIcoLevel, request.ageYears, &pool, minDiskAge);
+            // Check on-disk checkpoint store only when disk cache reads are enabled and strictly newer than
+            // `ramCheckpoint` (header-only filter skips ~400 ms disk decompression when RAM is already ahead).
+            std::shared_ptr<const sim::SpherePlanet> diskCheckpoint;
+            if (readDiskCache_) {
+                const double minDiskAge = ramCheckpoint ? ramCheckpoint->time : -1.0;
+                diskCheckpoint = store_.loadNearest(request.seed, kDefaultIcoLevel, request.ageYears, &pool, minDiskAge);
+            }
             std::shared_ptr<const sim::SpherePlanet> checkpoint = ramCheckpoint;
             if (diskCheckpoint && (!checkpoint || diskCheckpoint->time > checkpoint->time)) {
                 checkpoint = diskCheckpoint;

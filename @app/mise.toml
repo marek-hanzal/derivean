@@ -21,9 +21,9 @@ description = "Build native DeRivean game (debug)"
 run = "xmake f -m debug -y && xmake build derivean"
 
 [tasks.run]
-description = "Build and launch native DeRivean game"
+description = "Build and launch native DeRivean game (fresh generator, skips reading disk checkpoint cache)"
 depends = ["build"]
-run = "../.out/app/derivean"
+run = "../.out/app/derivean --no-cache"
 
 [tasks.test]
 description = "Build and run native C++20 resource, calendar, face-packing, and globe unit tests"
