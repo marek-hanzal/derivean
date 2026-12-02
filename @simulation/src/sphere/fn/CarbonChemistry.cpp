@@ -35,23 +35,34 @@ double co2SolubilityPerPa(double kelvin, double salinity) {
     return exact::exp(salting - logHenryRatio) / (saturationPa * WaterMolarKg);
 }
 
-double waterIonization(double kelvin) {
-    // IAPWS R11-24, Eqs. 2–4 and Table 1. Saturated pure-water density approximates
-    // the solvent; the ionic standard state is molal.
+double waterIonization(double kelvin, double salinity) {
+    // IAPWS R11-24, Eqs. 2–4 and Table 1 pure-water ionization product along saturation,
+    // plus Millero (1995) Eq. 63 seawater-scale salinity shift (consistent with Millero et al. 2006 pK1/pK2).
     const double rho = saturatedLiquidWaterDensity(kelvin) / 1000.0;
     const double invT = 1.0 / kelvin;
     const double z = rho * exact::exp(-0.702132 + invT * (8681.05 - 24145.1 * invT * exact::pow(rho, 2.0 / 3.0)));
     const double hydration = exact::log1p(z) / std::numbers::ln10
         - z / (z + 1.0) * rho * (0.813876 - 51.4471 * invT - 0.469920 * rho);
     const double gasPK = 0.61415 + invT * (48251.33 + invT * (-67707.93 + 10102100.0 * invT));
-    const double pKw = gasPK - 12.0 * hydration + 2.0 * exact::log10(WaterMolarKg);
+    const double pKwPure = gasPK - 12.0 * hydration + 2.0 * exact::log10(WaterMolarKg);
+    const double seaT = std::clamp(kelvin, 273.15, 323.15);
+    const double s = std::clamp(salinity, 0.0, 50.0);
+    const double lnKwShift = std::sqrt(s) * (118.67 / seaT - 5.977 + 1.0495 * exact::log(seaT)) - 0.01615 * s;
+    const double pKw = pKwPure - lnKwShift / std::numbers::ln10;
     return exact::exp10(-pKw);
 }
 
 double calciteSolubility(double kelvin, double salinity) {
-    // Plummer & Busenberg (1982) freshwater product, measured up to 90 °C.
-    const double t = std::min(kelvin, 363.15);
-    const double logFresh = -171.9065 - 0.077993 * t + 2839.319 / t + 71.595 * exact::log10(t);
+    // Plummer & Busenberg (1982) freshwater product up to 90 °C (363.15 K), continued smoothly
+    // above 90 °C with its exact retrograde slope d(log10 Ksp)/dT (Ellis 1959) up to 300 °C
+    // instead of freezing Ksp artificially at 90 °C.
+    constexpr double TMaxFit = 363.15;
+    const double t = std::min(kelvin, TMaxFit);
+    double logFresh = -171.9065 - 0.077993 * t + 2839.319 / t + 71.595 * exact::log10(t);
+    if (kelvin > TMaxFit) {
+        const double dLogDt = -0.077993 - 2839.319 / (TMaxFit * TMaxFit) + 71.595 / (TMaxFit * std::numbers::ln10);
+        logFresh += dLogDt * std::min(kelvin - TMaxFit, 210.0); // retrograde down through 300 °C
+    }
     // Mucci (1983), Eq. 19 and Table 7. The correction tends to zero in fresh water.
     const double seaT = std::clamp(kelvin, 278.15, 313.15);
     const double s = std::min(salinity, 44.0);
@@ -144,7 +155,7 @@ OceanCarbonEquilibrium oceanCarbonEquilibrium(double waterKg, double kelvin, dou
         + seaS * (0.1248 - 20.051 / seaT - 0.0003687 * seaS);
     return {solutionKg, bgWeight, bgMolarWeight, co2SolubilityPerPa(t, s) * solutionKg * CarbonWeightPaPerMol,
             exact::exp10(logFresh1 - pKShift1), exact::exp10(logFresh2 - pKShift2),
-            waterIonization(t), calciteSolubility(t, s)};
+            waterIonization(t, s), calciteSolubility(t, s)};
 }
 
 CarbonSolution equilibrateOceanCarbon(const OceanCarbonEquilibrium& ocean, double carbonMol,

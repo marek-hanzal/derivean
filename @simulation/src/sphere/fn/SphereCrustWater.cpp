@@ -1,5 +1,5 @@
 // Seafloor hydrothermal hydration, bend-fault serpentinization and bound-water
-// ledger accounting share one spatial water owner (263 lines).
+// ledger accounting share one spatial water owner (265 lines).
 #include "sphere/fn/SphereCrustWater.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -84,7 +84,9 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
             // Use the committed surface anomaly and Stefan lid. Rendered
             // weather and sea-temperature caches can differ after a seek.
             const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[i];
-            const double gradient = std::max(0.0, PrimordialSolidusK - surface) / lid;
+            const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[i];
+            const double lidBaseK = std::min(PrimordialSolidusK, std::max(surface, localMantleK));
+            const double gradient = std::max(0.0, lidBaseK - surface) / lid;
             const double top = surface + gradient * cover;
             const double base = top + gradient * basaltDepth;
             const double coverMass = (planet.felsic[i] * FelsicDensity

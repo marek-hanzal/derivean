@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (898 lines).
+// Transit and arc projection stay in that contact's owner (916 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -587,7 +587,9 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         const double topPressure = sphereSurfaceOverburden(planet, size_t(i)) + Gravity *
                             std::max(0.0, column.load.basaltBaseLoadKgM2 - BasaltDensity * fullBasaltM);
                         const double middle = column.lidM > 0.0 ? (basaltTop + 0.5 * solidBasaltM) / column.lidM : 0.0;
-                        const double basaltKelvin = std::lerp(localSurface, PrimordialSolidusK, std::clamp(middle, 0.0, 1.0));
+                        const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[size_t(i)];
+                        const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
+                        const double basaltKelvin = std::lerp(localSurface, lidBaseK, std::clamp(middle, 0.0, 1.0));
                         const double depth = sinking * area * share / grid.edges[size_t(edgeIndex)].length;
                         const double carbonate = (basalt + basaltSediment) * share * carbonatePerMafic;
                         out.shallowCarbon += carbonate;
@@ -690,6 +692,19 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     // Commit Phase 1 bound-water withdrawals before Phase 2 reattaches exhumed slab
     // water to planet.alteredCrust, so exhaustion rounding never inspects post-return stock.
     releaseBoundWater(planet, sinkingWater, CrustWaterDestination::Slab);
+
+    // Explicitly bound shallow-slab carbonate against available surface carbonateMol before
+    // Phase 2 stages parcels into underthrust paths, eliminating any silent conservation clamp.
+    const double initialCarbonate = planet.carbon.carbonateMol;
+    if (shallowCarbon > initialCarbonate && shallowCarbon > 0.0) {
+        const double scale = initialCarbonate / shallowCarbon;
+        shallowCarbon = 0.0;
+        for (auto& job : allStaged) {
+            job.intake.material.carbonateMol *= scale;
+            shallowCarbon += job.intake.material.carbonateMol;
+        }
+        if (shallowCarbon > initialCarbonate) shallowCarbon = initialCarbonate;
+    }
 
     // Phase 2: advance, conductively hold, or buoyantly exhume staged slab paths in
     // parallel (each job owns a unique slot). Stalled shallow slabs keep their physical
@@ -823,10 +838,13 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     if (returnedWater > 0.0 && !planet.marineCellM3.empty())
         for (size_t cell = 0; cell < arcSupply.size(); ++cell)
             placeSphereSurfaceWater(planet, cell, arcSupply[cell].water);
-    // Bulk marine carbonate follows the turnover of its mafic substrate.
-    const double carbonateSinking = maficHost > 0.0 ? sunkMaficHost / maficHost : 0.0;
+    // Bulk marine carbonate follows the turnover of its mafic substrate without any silent clamp:
+    // debit bounded shallow-slab intake first, then subduct direct turnover from remaining stock.
+    planet.carbon.carbonateMol -= shallowCarbon;
+    const double directCarbon = maficHost > 0.0 ? std::min(planet.carbon.carbonateMol, initialCarbonate * (sunkMaficHost / maficHost)) : 0.0;
+    const double carbonateSinking = planet.carbon.carbonateMol > 0.0 ? directCarbon / planet.carbon.carbonateMol : 0.0;
     stepSlabCarbon(planet, carbonateSinking, drained);
-    planet.carbon.carbonateMol = std::max(0.0, planet.carbon.carbonateMol - shallowCarbon + reattachedCarbon);
+    planet.carbon.carbonateMol += reattachedCarbon;
     planet.carbon.slabMol += arrivingCarbon;
     planet.carbon.mantleMol += detachedCarbon;
     planet.carbon.silicateCalciumMol += detachedCarbon;

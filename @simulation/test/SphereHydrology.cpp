@@ -1,13 +1,17 @@
-// Cohesive hydrology and atmospheric radiation coverage (1220 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1426 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/CarbonChemistry.hpp"
+#include "sphere/fn/CarbonWeathering.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MeltHeat.hpp"
+#include "sphere/fn/PlanetCarbon.hpp"
+#include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/PlanetRadiation.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
@@ -261,7 +265,8 @@ void checkCondensation() {
     const double liquid = world.planet.surfaceWater * LiquidEquivalentDensity;
     const double standing = water.oceanMassKg + water.lakeMassKg;
     const double source = (initial.uncondensedMassKg - water.uncondensedMassKg)
-                        + (initial.interiorMassKg - water.interiorMassKg);
+                        + (initial.interiorMassKg - water.interiorMassKg)
+                        - (water.escapedMassKg - initial.escapedMassKg);
     const double phaseTolerance = 1e-12 * liquid + 4.0 * std::numeric_limits<double>::epsilon() * inventory;
     expect(stepped && liquid > 0.0 && std::abs(standing - liquid) <= phaseTolerance
                && std::abs(source - standing) <= phaseTolerance,
@@ -1194,6 +1199,206 @@ void checkHyperpycnalThresholdAndHydroClosure() {
            "hypopycnal sediment plume below density threshold settles at the mouth without carving the submarine slope");
 }
 
+void checkW6ClimateCarbonOceanAndLavaPlumes() {
+    // 1. W6-C1: Budyko-Sellers Snowball Earth bistability (seaIce == 1.0, bondAlbedo ~ 0.60-0.65)
+    //    and clean deglaciation via volcanic CO₂ without buried limestone neutralizing CO₂.
+    {
+        SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
+        const size_t n = size_t(p.grid->cells);
+        p.time = 4.5e9;
+        p.state.magmaOceanClosed = true;
+        p.state.mantlePotentialKelvin = 1600.0;
+        p.state.lithosphereM = 80'000.0;
+        p.solidLid.assign(n, 80'000.0f);
+        p.magmaShare.assign(n, 0.0f);
+        p.elevation.assign(n, -2500.0f);
+        p.oceanWet.assign(n, 1);
+        for (size_t i = 0; i < n; ++i) {
+            if (p.grid->centre[i].x > 0.45) {
+                p.elevation[i] = 600.0f;
+                p.oceanWet[i] = 0;
+                p.felsic[i] = 30'000.0 * p.grid->area[i];
+            }
+        }
+        p.seaLevel = 0.0;
+        p.surfaceWater = 1.2e18;
+        p.freshwaterVolume = 0.0;
+        p.marineCellM3.assign(n, 0.0);
+        p.freshwaterCellM3.assign(n, 0.0);
+        double wetA = 0.0;
+        for (size_t i = 0; i < n; ++i) if (p.oceanWet[i]) wetA += p.grid->area[i];
+        for (size_t i = 0; i < n; ++i) if (p.oceanWet[i]) p.marineCellM3[i] = p.surfaceWater * (p.grid->area[i] / wetA);
+        p.ledger.waterInventory = p.surfaceWater;
+        p.ledger.dissolvedWater = p.ledger.trappedWater = p.ledger.boundWater =
+            p.ledger.slabWater = p.ledger.magmaticWater = p.ledger.iceSheetWater = p.ledger.escapedWater = 0.0;
+        p.salinity = 35.0;
+        p.ledger.oceanSaltKg = 35.0 * p.surfaceWater;
+        p.surfaceKelvin = 230.0;
+        p.state.co2Bar = 1.0e-5;
+        p.carbon.buriedCarbonateMol = 1.0e21;
+        p.carbon.carbonateMol = 0.0;
+        p.carbon.mantleMol = 0.0;
+        p.carbon.slabMol = 0.0;
+        p.carbon.equilibratingMol = 0.0;
+        p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol;
+        p.carbon.calciumInventoryMol = p.carbon.buriedCarbonateMol;
+        p.carbon.silicateCalciumMol = 0.0;
+        p.carbon.dissolvedCalciumMol = 0.0;
+        p.carbon.dissolvedMol = 0.0;
+
+        // Low CO₂ at cold start locks into Snowball Earth with bondAlbedo ~ 0.60-0.65, seaIce == 1.0, iceSheetWater > 0.
+        stepPlanetaryState(p, 0.5e6);
+        solveSphereOcean(p, nullptr);
+        double minIce = 1.0;
+        for (size_t i = 0; i < n; ++i) if (p.oceanWet[i]) minIce = std::min(minIce, double(p.seaIce[i]));
+        expect(p.surfaceKelvin < 250.0 && p.state.bondAlbedo >= 0.58 && p.state.bondAlbedo <= 0.70
+                   && minIce >= 0.99 && p.ledger.iceSheetWater > 0.0 && waterBudgetError(p) < 1e-12,
+               "low CO2 locks into Budyko-Sellers Snowball Earth with 100% sea ice and conserved ice sheets",
+               p.state.bondAlbedo, minIce);
+
+        // Volcanic CO₂ buildup (with 1e21 mol buried limestone) must NOT be neutralized by buried limestone
+        // and must cleanly deglaciate Snowball Earth once volcanic CO₂ crosses threshold (Pierrehumbert 2004).
+        p.time = 3.8e9;
+        p.state.co2Bar = 3.0;
+        p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol + p.carbon.dissolvedMol;
+        const double co2BeforeCarbon = p.state.co2Bar;
+        stepPlanetCarbon(p, 1.0e6, nullptr);
+        expect(p.state.co2Bar > 0.5 * co2BeforeCarbon && p.carbon.buriedCarbonateMol == 1.0e21
+                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+               "Snowball ice lid and buried limestone preserve volcanic CO2 buildup for deglaciation",
+               p.state.co2Bar, p.carbon.buriedCarbonateMol);
+        for (int s = 0; s < 5; ++s) stepPlanetaryState(p, 1.0e6);
+        expect(p.surfaceKelvin > 280.0 && p.state.bondAlbedo < 0.40,
+               "volcanic CO2 buildup cleanly deglaciates Snowball Earth", p.surfaceKelvin, p.state.bondAlbedo);
+    }
+
+    // 2. W6-C2 & W6-C3: Continental weathering < 5% dt-invariant across 0.025, 0.5, 3.5 Myr,
+    //    positive runoff & weathering feedback across 10 -> 35 C, and 0.0 seafloor carbonation at tectonic death.
+    {
+        SpherePlanet w = evolveSpherePlanet(42, 0.0, 2);
+        const size_t n = size_t(w.grid->cells);
+        w.state.magmaOceanClosed = true;
+        w.state.boilingKelvin = 373.15;
+        w.state.ridgeMagmaKm3Yr = 0.0; // tectonic death -> seafloor carbonation MUST be 0.0
+        w.salinity = 35.0;
+        w.seaLevel = 0.0;
+        w.surfaceWater = 1.0e18;
+        w.solidLid.assign(n, 80'000.0f);
+        w.magmaShare.assign(n, 0.0f);
+        w.elevation.assign(n, -2000.0f);
+        w.oceanWet.assign(n, 1);
+        w.freshwaterLevel.assign(n, DryWaterLevel);
+        w.macroGrad.assign(n, Vec3{0.005, 0.0, 0.0});
+        for (size_t i = 0; i < n; ++i) {
+            if (w.grid->centre[i].z > 0.0) {
+                w.elevation[i] = 800.0f;
+                w.oceanWet[i] = 0;
+                w.felsic[i] = 30'000.0 * w.grid->area[i];
+            } else {
+                w.basalt[i] = 7000.0 * w.grid->area[i];
+            }
+        }
+        w.surfaceKelvin = 283.15; // 10 C
+        updateMeanSphereRain(w);
+        double runoff10 = 0.0;
+        for (size_t i = 0; i < n; ++i)
+            if (!w.oceanWet[i] && w.temperature[i] > 273.15f)
+                runoff10 += double(runoffOf(w.precipitation[i], w.temperature[i] - 273.15f)) * w.grid->area[i];
+        const double rate025 = weatherableCationsMol(w, 40.0, 8.1, 0.025e6) / 0.025e6;
+        const double rate050 = weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
+        const double rate350 = weatherableCationsMol(w, 40.0, 8.1, 3.5e6) / 3.5e6;
+        expect(rate025 > 0.0 && std::abs(rate025 - rate050) / rate050 < 0.05
+                   && std::abs(rate350 - rate050) / rate050 < 0.05,
+               "continental weathering rate agrees within <5% across dt = 0.025, 0.5, and 3.5 Myr",
+               rate025 / rate050, rate350 / rate050);
+
+        w.surfaceKelvin = 308.15; // 35 C
+        updateMeanSphereRain(w);
+        double runoff35 = 0.0;
+        for (size_t i = 0; i < n; ++i)
+            if (!w.oceanWet[i] && w.temperature[i] > 273.15f)
+                runoff35 += double(runoffOf(w.precipitation[i], w.temperature[i] - 273.15f)) * w.grid->area[i];
+        const double rate35C = weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
+        expect(runoff35 > runoff10 * 1.1 && rate35C > rate050 * 1.3,
+               "warming 10 -> 35 C increases global runoff and continental silicate weathering",
+               runoff35 / std::max(1.0, runoff10), rate35C / std::max(1.0, rate050));
+
+        // Pure ocean world at tectonic death (ridgeMagmaKm3Yr == 0): seafloor carbonation == 0.0!
+        w.oceanWet.assign(n, 1);
+        w.elevation.assign(n, -2500.0f);
+        w.basalt.assign(n, 7000.0 * w.grid->area[0]);
+        w.felsic.assign(n, 0.0);
+        const double deadSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        w.state.ridgeMagmaKm3Yr = 21.0;
+        const double activeSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        expect(deadSeafloor == 0.0 && activeSeafloor > 1.0e17,
+               "seafloor basalt carbonation drops to 0.0 at tectonic death and is active with spreading ridges",
+               deadSeafloor, activeSeafloor);
+
+        // Real-gas CO2 basalt solubility stays strictly monotonic past 0.53 GPa, and calcite Ksp
+        // continues retrograde above 90 C.
+        expect(basaltCarbonCapacityMolPerKg(2.0e9) > basaltCarbonCapacityMolPerKg(1.0e9)
+                   && basaltCarbonCapacityMolPerKg(1.0e9) > basaltCarbonCapacityMolPerKg(0.5e9),
+               "real-gas CO2 basalt solubility increases monotonically past 0.53 GPa");
+        const auto eq90 = oceanCarbonEquilibrium(1.0e20, 363.15, 35.0, 0.0, 0.0);
+        const auto eq150 = oceanCarbonEquilibrium(1.0e20, 423.15, 35.0, 0.0, 0.0);
+        expect(eq150.calciteSolubility < eq90.calciteSolubility,
+               "calcite solubility stays retrograde above 90 C", eq150.calciteSolubility, eq90.calciteSolubility);
+    }
+
+    // 3. W6-H1: Evaporating 90% of ocean volume concentrates conserved salinity by ~10x.
+    {
+        SpherePlanet s = evolveSpherePlanet(42, 0.0, 1);
+        s.time = 4.5e9;
+        s.state.magmaOceanClosed = true;
+        s.state.mantlePotentialKelvin = 1600.0;
+        s.state.heatPipeFlux = 0.0;
+        s.solidLid.assign(size_t(s.grid->cells), 70'000.0f);
+        s.magmaShare.assign(size_t(s.grid->cells), 0.0f);
+        s.surfaceWater = 1.0e18;
+        s.freshwaterVolume = 0.0;
+        s.ledger.waterInventory = 1.0e18;
+        s.ledger.dissolvedWater = s.ledger.trappedWater = s.ledger.boundWater =
+            s.ledger.slabWater = s.ledger.magmaticWater = s.ledger.iceSheetWater = s.ledger.escapedWater = 0.0;
+        s.salinity = 20.0;
+        s.ledger.oceanSaltKg = 20.0 * s.surfaceWater;
+        // Evaporate & lose 90% of ocean (surfaceWater -> 10%): conserved oceanSaltKg concentrates salinity by ~10x (~200 kg/m³).
+        s.surfaceWater = 0.1e18;
+        s.ledger.escapedWater = 0.9e18;
+        s.surfaceKelvin = 290.0;
+        s.state.co2Bar = 0.01;
+        stepPlanetaryState(s, 100.0); // short step so salt mass is conserved while salinity updates
+        expect(s.salinity > 180.0 && s.salinity < 220.0,
+               "evaporating 90% of ocean volume concentrates conserved salinity by ~10x", s.salinity);
+    }
+
+    // 4. Lava-pool ocean SST plume heats adjacent ocean cell and melts local sea ice.
+    {
+        SpherePlanet lavaSea = evolveSpherePlanet(42, 0.0, 2);
+        const size_t n = size_t(lavaSea.grid->cells);
+        lavaSea.surfaceWater = 1.0e18;
+        lavaSea.surfaceKelvin = 266.0;
+        lavaSea.state.boilingKelvin = 373.15;
+        lavaSea.salinity = 35.0;
+        lavaSea.seaLevel = 0.0;
+        lavaSea.mantle.omega = 7.292115e-5;
+        lavaSea.elevation.assign(n, -2000.0f);
+        lavaSea.oceanWet.assign(n, 1);
+        lavaSea.magmaShare.assign(n, 0.0f);
+        lavaSea.magmaticCrust.assign(n, MagmaticCrust{});
+        lavaSea.precipitation.assign(n, 1.0f);
+        const size_t hotCell = 0;
+        SpherePlanet coldSea = lavaSea;
+        solveSphereOcean(coldSea, nullptr);
+        lavaSea.magmaticCrust[hotCell].lava.volume = 30.0 * lavaSea.grid->area[hotCell];
+        solveSphereOcean(lavaSea, nullptr);
+        expect(lavaSea.seaSurfaceTemp[hotCell] > coldSea.seaSurfaceTemp[hotCell] + 5.0f
+                   && coldSea.seaIce[hotCell] > 0.5f && lavaSea.seaIce[hotCell] == 0.0f,
+               "active lava pool generates a localized warm ocean SST plume and melts local sea ice",
+               lavaSea.seaSurfaceTemp[hotCell], coldSea.seaSurfaceTemp[hotCell]);
+    }
+}
+
 } // namespace
 
 void testSphereHydrology() {
@@ -1217,4 +1422,5 @@ void testSphereHydrology() {
     checkMeshIndependentFluvialErosion();
     checkDeepLake();
     checkHyperpycnalThresholdAndHydroClosure();
+    checkW6ClimateCarbonOceanAndLavaPlumes();
 }

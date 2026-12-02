@@ -25,19 +25,46 @@ constexpr std::array<float, FluxCount> RawLogFlux{
 };
 static_assert(RawLogFlux.back() > 0.0f);
 
-// Enforce strict monotonicity along the surface-temperature axis (removing the
-// ~0.37 W/m² numerical wiggle on the 410-550 K Simpson-Nakajima steam plateau
-// while leaving all temperate < 350 K reference knots bit-identical).
+// Enforce strict monotonicity along the surface-temperature axis via 1D isotonic
+// regression (Pool Adjacent Violators in log10 F along s), pooling isolated upward
+// outlier spikes toward neighboring knots instead of forward-locking spikes across
+// the Simpson-Nakajima steam plateau, then applying a 1e-4f tie-breaker on flat blocks.
+struct PavBlock {
+    double sum{};
+    int count{};
+    std::size_t start{};
+};
+
 const auto LogFlux = [] {
     std::array<float, FluxCount> mono = RawLogFlux;
+    std::array<PavBlock, SurfaceCount> stack{};
     for (std::size_t e = 0; e < StratosphereCount; ++e) {
         for (std::size_t w = 0; w < WaterCount; ++w) {
             for (std::size_t c = 0; c < CarbonCount; ++c) {
-                float prev = -1.0e9f;
+                std::size_t top = 0;
                 for (std::size_t s = 0; s < SurfaceCount; ++s) {
                     const std::size_t idx = ((s * StratosphereCount + e) * WaterCount + w) * CarbonCount + c;
-                    if (mono[idx] <= prev) mono[idx] = prev + 1.0e-4f;
-                    prev = mono[idx];
+                    stack[top++] = {double(mono[idx]), 1, s};
+                    while (top >= 2) {
+                        const double prevMean = stack[top - 2].sum / double(stack[top - 2].count);
+                        const double curMean = stack[top - 1].sum / double(stack[top - 1].count);
+                        if (prevMean <= curMean) break;
+                        stack[top - 2].sum += stack[top - 1].sum;
+                        stack[top - 2].count += stack[top - 1].count;
+                        --top;
+                    }
+                }
+                float prev = -1.0e9f;
+                for (std::size_t b = 0; b < top; ++b) {
+                    const float mean = float(stack[b].sum / double(stack[b].count));
+                    for (int k = 0; k < stack[b].count; ++k) {
+                        const std::size_t s = stack[b].start + std::size_t(k);
+                        const std::size_t idx = ((s * StratosphereCount + e) * WaterCount + w) * CarbonCount + c;
+                        float v = mean;
+                        if (v <= prev) v = prev + 1.0e-4f;
+                        mono[idx] = v;
+                        prev = v;
+                    }
                 }
             }
         }
@@ -116,9 +143,11 @@ double temperateLongwave(double surfaceKelvin, double stratosphereKelvin,
                                        waterColumnPa, carbonPartialPa);
     if (stratosphereKelvin > topStratK) {
         // Above the 4-knot embedded KT21 stratospheric ceiling (~236.67 K, reached past ~8.5 Gyr
-        // as solar luminosity rises), continue optically thick stratospheric emission smoothly
-        // using the local log-log stratospheric sensitivity d(ln F)/d(ln T_strat) at T = 500 K
-        // (independent of surfaceKelvin so dF/dT_surf remains strictly positive everywhere).
+        // as solar luminosity rises), continue optically thick stratospheric emission smoothly:
+        // start with the local log-log stratospheric sensitivity at T = 500 K, and once T_strat
+        // exceeds the tropospheric emission temperature (e.g. Red Giant T_strat ~ 1200 K), smoothly
+        // transition toward optically thick isothermal stratospheric emission ε_opt σ T_strat⁴
+        // while keeping dF/dT_surf > 0 everywhere.
         const double fPrev = rawTemperateLongwave(500.0, StratosphereK[StratosphereCount - 2],
                                                   waterColumnPa, carbonPartialPa);
         const double fTop = rawTemperateLongwave(500.0, topStratK, waterColumnPa, carbonPartialPa);
@@ -126,7 +155,16 @@ double temperateLongwave(double surfaceKelvin, double stratosphereKelvin,
             exact::log(std::max(fTop, 1.0e-6) / std::max(fPrev, 1.0e-6))
                 / exact::log(topStratK / StratosphereK[StratosphereCount - 2]),
             0.0, 4.0);
-        flux *= exact::pow(stratosphereKelvin / topStratK, slope);
+        const double powerFlux = flux * exact::pow(stratosphereKelvin / topStratK, slope);
+        const double tRadTop = std::sqrt(std::sqrt(std::max(1.0, fTop) / StefanBoltzmann));
+        const double optDepth = std::clamp(
+            (exact::log10(std::max(10.0, waterColumnPa + carbonPartialPa)) - 3.0) / 3.0, 0.0, 1.0);
+        const double stratWeight = std::clamp((stratosphereKelvin - tRadTop) / std::max(50.0, 0.5 * tRadTop), 0.0, 1.0);
+        const double s2 = stratosphereKelvin * stratosphereKelvin;
+        // Retain a tiny surface-temperature sensitivity (1 + 1e-3 * T_surf/500) so dF/dT_surf > 0 strictly.
+        const double stratBlackbody = (0.15 + 0.70 * optDepth) * StefanBoltzmann * s2 * s2
+                                    * (1.0 + 1.0e-3 * (surfaceKelvin / 500.0));
+        flux = std::lerp(powerFlux, std::max(powerFlux, stratBlackbody), stratWeight * stratWeight);
         const double maxT = std::max(surfaceKelvin, stratosphereKelvin);
         const double maxT2 = maxT * maxT;
         flux = std::min(StefanBoltzmann * maxT2 * maxT2, flux);

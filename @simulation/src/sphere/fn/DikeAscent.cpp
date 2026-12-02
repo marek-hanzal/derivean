@@ -152,13 +152,17 @@ double dikeExtrusiveShare(const DikeSupply& supply, std::span<const DikeRoofLaye
     if (!std::isfinite(height)) return 0.0;
     if (height == 0.0) return 1.0;
 
-    // Ochs & Lange (1999), credits/planet.md. Partial molar volume 22.9 cm³/mol.
+    // Ochs & Lange (1999) + Lange & Carmichael (1987), credits/planet.md.
+    // Partial molar volume of dissolved H2O is 22.9 cm³/mol; anhydrous melt density
+    // ranges from ~2700 kg/m³ (basalt) down to ~2420 kg/m³ (differentiated continental arc andesite/dacite).
     constexpr double WaterMolarKg = 0.018015;
     constexpr double WaterDissolvedDensity = WaterMolarKg / 22.9e-6;
-    const double basaltLiquid = basaltMass / BasaltLiquidDensityKgM3;
+    const double dryLiquidDensity = std::clamp(supply.liquidDensityKgM3 > 0.0 ? supply.liquidDensityKgM3 : BasaltLiquidDensityKgM3,
+                                               2200.0, 2900.0);
+    const double basaltLiquid = basaltMass / dryLiquidDensity;
     const double waterLiquid = waterMass / WaterDissolvedDensity;
     const double liquidVol = basaltLiquid + waterLiquid;
-    const double liquidDensity = std::lerp(BasaltLiquidDensityKgM3, WaterDissolvedDensity, waterLiquid / liquidVol);
+    const double liquidDensity = std::lerp(dryLiquidDensity, WaterDissolvedDensity, waterLiquid / liquidVol);
     const double gradient = Gravity * (supply.sourceDensityKgM3 - liquidDensity);
     if (!(gradient > 0.0) || !std::isfinite(gradient)) return 0.0;
 

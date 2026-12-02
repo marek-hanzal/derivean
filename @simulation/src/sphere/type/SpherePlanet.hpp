@@ -34,7 +34,9 @@ struct SphereLedger {
     double boundWater{};        // m³ liquid equivalent, bound in altered crust
     double slabWater{};         // m³ liquid equivalent in sinking crust above the mantle reservoir
     double magmaticWater{};     // m³ liquid equivalent dissolved in crustal magma
+    double iceSheetWater{};     // m³ liquid equivalent locked in continental ice sheets / glaciers
     double escapedWater{};      // m³ liquid equivalent irreversibly lost to space via moist/runaway H escape
+    double oceanSaltKg{};       // kg conserved dissolved marine salt inventory (salinity = oceanSaltKg / marineVolume)
     double felsicFromBasalt{};   // m³ felsic extracted from a mass-equivalent portion of the mafic inventory
     double differentiated{};    // m³ cumulative felsic extraction from both sources
     double erupted{};           // m³ basalt emplaced at ridges & hotspots
@@ -48,7 +50,8 @@ struct SphereCarbon {
     double inventoryMol{};       // total modeled carbon, including atmospheric CO₂
     double mantleMol{};
     double dissolvedMol{};       // dissolved inorganic carbon in the ocean
-    double carbonateMol{};       // solid CaCO₃ in the surface crust
+    double carbonateMol{};       // reactive marine surface CaCO₃ (pelagic / upper-crustal pool)
+    double buriedCarbonateMol{}; // buried continental/shelf limestone isolated from ocean dissolution
     double slabMol{};            // solid CaCO₃ in sinking crust
     double calciumInventoryMol{};
     double silicateCalciumMol{}; // reactive Ca bound in silicate rock
@@ -95,7 +98,6 @@ struct PlanetaryState {
     double innerCoreRadiusM{};            // m, crystallized solid Fe-Ni inner core radius (Labrosse 2015)
     double magneticFieldMicroT{};         // µT, surface geodynamo dipole intensity (Christensen & Aubert 2006)
     double cmbHeatFlux{};                 // W/m², CMB heat flux into the mantle (per planet surface area)
-    double crustRecyclingFlux{};          // W/m², diagnostic reheating demand of cold subducted/foundered crust
     double equilibratingMeltKgM2{};      // kg/m² mantle melt in the last volatile partition
     bool magmaOceanClosed{};            // connected magma ocean has acquired a stiff boundary
     double heatPipeFlux{};               // W/m² released at the surface by cooling magmatic stocks
@@ -207,6 +209,7 @@ struct SpherePlanet {
     EventLedger eventLedger;                // authoritative record of major planetary shocks
 
     double peakLidSpeedMPerYear{};  // peak committed velocity on conductive solid lid cells
+    double rmsLidSpeedMPerYear{};   // area-weighted RMS committed velocity on conductive solid lid cells
 };
 
 } // namespace derivean::sim

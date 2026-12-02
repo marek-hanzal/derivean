@@ -1,7 +1,8 @@
-// Cohesive mantle thermal evolution (425 lines): isotropic seeding, Couette toroidal transpolar
+// Cohesive mantle thermal evolution (427 lines): isotropic seeding, Couette toroidal transpolar
 // bicubic advection, lid thermal blanketing, Chandrasekhar-Stokes modal growth and direct Stokes update.
 #include "sphere/fn/SphereMantleInternal.hpp"
 
+#include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Exact.hpp"
@@ -126,9 +127,10 @@ double interpolateMantleCubic(const SpectralBasis& b, double lat, double lon, st
 }
 
 void updateDeepTimeState(SphereMantle& m, double timeYears) {
-    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(timeYears).siderealDay));
-    m.dayHours = secondsPerDay / 3600.0;
-    m.omega = 2.0 * std::numbers::pi / secondsPerDay;
+    const double siderealSec = std::max(14400.0, deepTimeAt(timeYears).siderealDay);
+    const double solarSec = std::max(14400.0, solarDay(siderealSec));
+    m.dayHours = solarSec / 3600.0;
+    m.omega = 2.0 * std::numbers::pi / siderealSec;
     m.radiogenicHeat = radiogenicHeatAt(timeYears);
 }
 
@@ -181,7 +183,7 @@ bool limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly)
 } // namespace
 
 double radiogenicHeatAt(double timeYears) {
-    const double beforeGyr = (4.6e9 - std::max(0.0, timeYears)) * 1.0e-9;
+    const double beforeGyr = (PresentAge - std::max(0.0, timeYears)) * 1.0e-9;
     return 0.382 * exact::exp2(beforeGyr / 4.468)
          + 0.017 * exact::exp2(beforeGyr / 0.7038)
          + 0.405 * exact::exp2(beforeGyr / 14.05)

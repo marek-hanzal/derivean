@@ -1,4 +1,4 @@
-// Impact scaling, material transfer and live-effects checks share controlled strikes (557 lines).
+// Impact scaling, material transfer and live-effects checks share controlled strikes (559 lines).
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/MantleWater.hpp"
@@ -532,12 +532,14 @@ void testImpacts() {
         coupled.surfaceWater = std::accumulate(coupled.marineCellM3.begin(), coupled.marineCellM3.end(), 0.0);
         coupled.ledger.waterInventory = coupled.surfaceWater + coupled.ledger.dissolvedWater +
             coupled.ledger.trappedWater + coupled.ledger.boundWater + coupled.ledger.magmaticWater +
-            coupled.ledger.slabWater + coupled.ledger.escapedWater;
-        const double waterBefore = coupled.surfaceWater;
+            coupled.ledger.slabWater + coupled.ledger.iceSheetWater + coupled.ledger.escapedWater;
+        const double surfaceAndBoundBefore = coupled.surfaceWater + coupled.ledger.boundWater;
+        const double vaporBefore = vaporWaterVolume(coupled);
         require(applyCratersToPlanet(coupled) &&
                     coupled.magmaticCrust[0].lava.volume + coupled.magmaticCrust[0].felsic.volume > 0.0 &&
                     coupled.tectonics.damage[0] >= 0.5f &&
-                    coupled.surfaceWater < waterBefore &&
+                    vaporWaterVolume(coupled) > vaporBefore &&
+                    coupled.surfaceWater + coupled.ledger.boundWater < surfaceAndBoundBefore &&
                     budgetError(coupled) < 1e-12 && waterBudgetError(coupled) < 1e-12,
                 "major impact emplaces conserved melt sheet, damages lithosphere, and vaporizes ocean water");
         // Verify melt sheet enthalpy encodes molten solidus+superheat (>1200 K above surface, not 200 K).

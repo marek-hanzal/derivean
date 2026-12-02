@@ -1,4 +1,4 @@
-// Cohesive marine drawdown fast-path, global-ocean fast-path, standing-water settling and wet-tide geometry (315 lines).
+// Cohesive marine drawdown fast-path, global-ocean fast-path, standing-water settling and wet-tide geometry (319 lines).
 #include "sphere/fn/SphereMarine.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -123,23 +123,27 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
     const double preAllowance = 1.0e-12 * std::max({planet.ledger.waterInventory, preStored, planet.surfaceWater});
     if (std::abs(preStored - planet.surfaceWater) > preAllowance) return false;
 
+    // Validate complete volume conservation on a staged copy before mutating planet.marineCellM3.
+    std::vector<double> nextMarine = planet.marineCellM3;
     double remaining = oceanVol;
     double storedMarine = poolVol, storedRem = 0.0;
     for (size_t i = 0; i < n; ++i) {
         if (!planet.oceanWet[i]) continue;
         const double placed = std::min(remaining, (newSeaLevel - double(planet.elevation[i])) * grid.area[i]);
-        planet.marineCellM3[i] = placed;
+        nextMarine[i] = placed;
         remaining -= placed;
     }
-    if (remaining > 0.0) planet.marineCellM3[lowestCell] += remaining;
+    if (remaining > 0.0) nextMarine[lowestCell] += remaining;
     for (size_t i = 0; i < n; ++i) {
         if (!planet.oceanWet[i]) continue;
-        const double v = planet.marineCellM3[i];
+        const double v = nextMarine[i];
         const double next = storedMarine + (v - storedRem);
         storedRem = (next - storedMarine) - (v - storedRem);
         storedMarine = next;
     }
     const double stored = storedMarine + planet.freshwaterVolume + running;
+    if (std::abs(stored - planet.surfaceWater) > preAllowance) return false;
+    planet.marineCellM3 = std::move(nextMarine);
     planet.seaLevel = newSeaLevel;
     planet.surfaceWater = stored;
     if (publishGeometry) publishSphereMarineGeometry(planet, false);

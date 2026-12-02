@@ -1,4 +1,4 @@
-// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (604 lines).
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (606 lines).
 // Persists all authoritative physical fields explicitly field-by-field and reconstructs
 // immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
 #include "sphere/fn/SphereCheckpoint.hpp"
@@ -90,7 +90,7 @@ struct BinReader {
 void writeState(BinWriter& w, const PlanetaryState& s) {
     w.pod(s.co2Bar); w.pod(s.oxygenBar); w.pod(s.mantlePotentialKelvin);
     w.pod(s.coreKelvin); w.pod(s.innerCoreRadiusM); w.pod(s.magneticFieldMicroT);
-    w.pod(s.cmbHeatFlux); w.pod(s.crustRecyclingFlux); w.pod(s.equilibratingMeltKgM2);
+    w.pod(s.cmbHeatFlux); w.pod(s.equilibratingMeltKgM2);
     w.flag(s.magmaOceanClosed);
     w.pod(s.heatPipeFlux); w.pod(s.magmaExtractionFlux); w.pod(s.volcanicExtrusionKgM2s);
     w.pod(s.ridgeMagmaKm3Yr); w.pod(s.arcMagmaKm3Yr); w.pod(s.plumeMagmaKm3Yr);
@@ -102,7 +102,7 @@ void writeState(BinWriter& w, const PlanetaryState& s) {
 void readState(BinReader& r, PlanetaryState& s) {
     r.pod(s.co2Bar); r.pod(s.oxygenBar); r.pod(s.mantlePotentialKelvin);
     r.pod(s.coreKelvin); r.pod(s.innerCoreRadiusM); r.pod(s.magneticFieldMicroT);
-    r.pod(s.cmbHeatFlux); r.pod(s.crustRecyclingFlux); r.pod(s.equilibratingMeltKgM2);
+    r.pod(s.cmbHeatFlux); r.pod(s.equilibratingMeltKgM2);
     r.flag(s.magmaOceanClosed);
     r.pod(s.heatPipeFlux); r.pod(s.magmaExtractionFlux); r.pod(s.volcanicExtrusionKgM2s);
     r.pod(s.ridgeMagmaKm3Yr); r.pod(s.arcMagmaKm3Yr); r.pod(s.plumeMagmaKm3Yr);
@@ -174,6 +174,7 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
     w.pod(p.primitiveSilicaMassFraction);
     w.pod(p.salinity);
     w.pod(p.peakLidSpeedMPerYear);
+    w.pod(p.rmsLidSpeedMPerYear);
 
     w.pod(p.ledger);
     w.pod(p.carbon);
@@ -371,6 +372,7 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     r.pod(p.primitiveSilicaMassFraction);
     r.pod(p.salinity);
     r.pod(p.peakLidSpeedMPerYear);
+    r.pod(p.rmsLidSpeedMPerYear);
 
     r.pod(p.ledger);
     r.pod(p.carbon);

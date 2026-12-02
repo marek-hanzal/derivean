@@ -39,7 +39,8 @@ struct WaterCycleLedger {
     double snowpackMassKg{};
     double surfaceMassKg{};
     double soilMassKg{};
-    double totalMassKg() const { return interiorMassKg + uncondensedMassKg + oceanMassKg + lakeMassKg + riverMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg; }
+    double escapedMassKg{};     // water irreversibly lost to space via atmospheric H escape
+    double totalMassKg() const { return interiorMassKg + uncondensedMassKg + oceanMassKg + lakeMassKg + riverMassKg + vapourMassKg + snowpackMassKg + surfaceMassKg + soilMassKg + escapedMassKg; }
 };
 
 // Pure spectral Y_lm + FFT global atmosphere state (no cubed-sphere stencils, no CG, no seams).

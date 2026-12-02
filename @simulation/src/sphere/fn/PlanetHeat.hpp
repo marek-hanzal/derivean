@@ -3,6 +3,8 @@
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
+#include <array>
+
 namespace derivean::sim {
 
 inline constexpr double PrimordialSolidusK = 1500.0;
@@ -23,10 +25,24 @@ struct PlanetHeatFlux {
     double mantleBoundaryM; // m equivalent thermal boundary-layer thickness below the lid
 };
 
+struct PlanetHeatContext {
+    static constexpr size_t AlbedoBins = 16;
+    std::array<double, AlbedoBins> oceanShare{};
+    std::array<double, AlbedoBins> landShare{};
+    double magmaShare{};
+    double freezeK{271.35};
+    double crustalRadShare{};
+    double mobileLidShare{1.0};
+    double peakMantleAnomaly{};
+};
+
 struct LidConductance;
 
+PlanetHeatContext planetHeatContext(const SpherePlanet& planet);
+double mobileLidShareFor(const SpherePlanet& planet);
 void initializePlanetHeat(SpherePlanet& planet);
-PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds, const LidConductance& lid);
+PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds,
+                              const LidConductance& lid, const PlanetHeatContext* context = nullptr);
 double mantleSolidFraction(double potentialKelvin); // 1 - shallow melt convection lock-up transition
 double mantleEnthalpyJm2(double potentialKelvin);
 double coreEnthalpyJm2(double coreCmbKelvin);

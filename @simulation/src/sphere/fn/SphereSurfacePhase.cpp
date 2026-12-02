@@ -1,4 +1,4 @@
-// Surface condensation, evaporation, freshwater-first drawdown and lava-edge boiling (282 lines).
+// Surface condensation, evaporation, freshwater-first drawdown and lava-edge boiling (293 lines).
 #include "sphere/fn/SphereSurfacePhase.hpp"
 
 #include "core/service/Workers.hpp"
@@ -55,15 +55,26 @@ double condensationDrive(double t0, double t1, double p0, double p1) {
     return fraction * meanPositive(atCold, atCritical);
 }
 
-void condense(SpherePlanet& planet, std::span<double> weights, double amount) {
+void condense(SpherePlanet& planet, std::span<double> weights, double amount,
+              double poleEquatorSpanK, double meanRawOffset, double refElev, bool hasElev) {
     double weight = std::accumulate(weights.begin(), weights.end(), 0.0);
     auto anchor = std::max_element(weights.begin(), weights.end());
     if (weight <= 0.0) {
         // The bulk solve can condense after releasing interior water even when
         // the resolved surface is momentarily at saturation. Place this water
-        // at the coldest available surface, dividing ties according to area.
+        // at the coldest available surface (including latitudinal & elevation climate offset),
+        // dividing ties according to area.
+        const auto& grid = *planet.grid;
+        constexpr double ClimateLapseKPerM = 0.0065;
         const auto temperatureAt = [&](size_t i) {
-            return planet.surfaceKelvin + planet.state.surfaceThermalResponse * mantleAnomaly(planet, i);
+            double climateOffset = 0.0;
+            if (poleEquatorSpanK > 0.0) {
+                const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
+                const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const double elevAboveSea = hasElev ? std::max(0.0, double(planet.elevation[i]) - refElev) : 0.0;
+                climateOffset = (poleEquatorSpanK * cosLat - ClimateLapseKPerM * elevAboveSea) - meanRawOffset;
+            }
+            return planet.surfaceKelvin + climateOffset + planet.state.surfaceThermalResponse * mantleAnomaly(planet, i);
         };
         double coldest = std::numeric_limits<double>::infinity();
         for (size_t i = 0; i < weights.size(); ++i) coldest = std::min(coldest, temperatureAt(i));
@@ -274,7 +285,7 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
     };
     if (workers && n >= 4096) workers->parallelFor(grid.cells, assignWeights, 2048);
     else assignWeights(0, grid.cells);
-    if (condensing) condense(planet, weights, change);
+    if (condensing) condense(planet, weights, change, poleEquatorSpanK, meanRawOffset, refElev, hasElev);
     else evaporate(planet, exposed, weights, -change, roundoff);
     planet.freshwaterVolume = std::accumulate(planet.freshwaterCellM3.begin(), planet.freshwaterCellM3.end(), 0.0);
 }

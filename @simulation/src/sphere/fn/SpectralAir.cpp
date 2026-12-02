@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (560 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (619 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Exact.hpp"
@@ -164,7 +164,8 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
         ledger.soilMassKg *= share;
     }
     const double active = ledger.totalMassKg();
-    ledger.interiorMassKg = rockWaterVolume(planet) * LiquidEquivalentDensity;
+    ledger.interiorMassKg = (rockWaterVolume(planet) + planet.ledger.iceSheetWater) * LiquidEquivalentDensity;
+    ledger.escapedMassKg = planet.ledger.escapedWater * LiquidEquivalentDensity;
     ledger.uncondensedMassKg = std::max(0.0, uncondensed - active);
     ledger.oceanMassKg = std::max(0.0, exchangeableLiquid - std::max(0.0, active - uncondensed));
     ledger.riverMassKg = running;
@@ -183,9 +184,10 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
     air.referencePressurePa = planet.state.surfacePressurePa;
     projectWeatherSurface(air, planet);
     const GeologicalWaterTargets targets{
-        rockWaterVolume(planet) * LiquidEquivalentDensity,
+        (rockWaterVolume(planet) + planet.ledger.iceSheetWater) * LiquidEquivalentDensity,
         std::max(0.0, planet.surfaceWater) * LiquidEquivalentDensity,
         planet.riverWater ? planet.riverWater->volumeM3 * LiquidEquivalentDensity : 0.0,
+        planet.ledger.escapedWater * LiquidEquivalentDensity,
     };
     syncWeatherLakes(air, projectWeatherLakes(air, planet), targets);
 }
@@ -240,17 +242,37 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     if (air.soilMoisture.size() != total) air.soilMoisture.assign(total, 0.0);
     if (air.surfaceWater.size() != total) air.surfaceWater.assign(total, 0.0);
     const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(nLon);
-    // Physical Earth Ekman spindown (~3.0 days) balanced against jet & baroclinic eddy forcing keeps synoptic winds
-    // permanently in Earth's 8-26 m/s regime across months/years with zero super-rotation runaway!
+    // Physical Earth Ekman spindown (~3.0 days) balanced against thermal-wind jet & baroclinic
+    // instability forcing keeps synoptic winds in Earth's physical regime without procedural dominance.
     const double frictionRate = 1.0 / (3.0 * 86400.0);
     const double jetRelaxRate = 1.0 / (3.2 * 86400.0);
     const double eddyForceRate = 1.0 / (2.2 * 86400.0);
-    const double surfaceOffset = planet.surfaceKelvin - 288.0;
     const double pressureScale = air.referencePressurePa / StandardPressurePa;
+    const double scaleHeightM = atmosphericScaleHeightM(planet.surfaceKelvin);
+    const double rhoAir = std::clamp(air.referencePressurePa / (287.05 * std::max(180.0, planet.surfaceKelvin)), 0.05, 200.0);
+    // Effective grey greenhouse emissivity calibrated to the committed global thermal balance
+    // (Stefan-Boltzmann radiative equilibrium: ε_eff σ T_surf^4 = (1 - α_B) S / 4 + q_geo).
+    constexpr double StefanBoltzmann = 5.670374419e-8;
+    const double qGlobalSw = 0.25 * toaFlux * (1.0 - std::clamp(planet.state.bondAlbedo, 0.05, 0.90));
+    const double qGeo = std::max(0.0, planet.state.mantleHeatFlux);
+    const double tSurf2 = std::max(100.0, planet.surfaceKelvin) * std::max(100.0, planet.surfaceKelvin);
+    const double epsEff = std::clamp((qGlobalSw + qGeo) / (StefanBoltzmann * tSurf2 * tSurf2), 0.015, 0.98);
+    // Held & Hou (1980) Hadley latitude scaling with planetary rotation rate Ω.
+    const double omegaRatio = std::max(1.0e-6, air.rotation) / 7.292115e-5;
+    const double sinHadley = exact::sin(std::clamp((std::numbers::pi / 6.0) / std::sqrt(omegaRatio), 0.21, 1.25));
     const double driftPhase = air.timeSeconds * 1.4e-6;
     const double cosP = exact::cos(driftPhase), sinP = exact::sin(driftPhase);
     const uint64_t seed = planet.seed;
     const bool hasLonTrig = b.cosLon.size() == size_t(nLon) && b.sinLon.size() == size_t(nLon);
+
+    // Precompute meridional zonal-mean temperature gradient ∂T_zonal/∂φ for thermal-wind jet balance.
+    std::vector<double> zonalDTdLat(size_t(nLat), 0.0);
+    for (int j = 0; j < nLat; ++j) {
+        const int jm = std::max(0, j - 1);
+        const int jp = std::min(nLat - 1, j + 1);
+        const double dLat = std::max(1e-3, b.lat[size_t(jm)] - b.lat[size_t(jp)]);
+        zonalDTdLat[size_t(j)] = (zonalSeaTemp[size_t(jm)] - zonalSeaTemp[size_t(jp)]) / dLat;
+    }
 
     const auto evalAdvectRows = [&](int beginJ, int endJ) {
         for (int j = beginJ; j < endJ; ++j) {
@@ -260,6 +282,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             const int jm = std::max(0, j - 1);
             const int jp = std::min(nLat - 1, j + 1);
             const double dLatSpan = std::max(1e-3, std::abs(b.lat[size_t(jm)] - b.lat[size_t(jp)]));
+            const double dTbarDLat = zonalDTdLat[size_t(j)];
             for (int i = 0; i < nLon; ++i) {
                 const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
                 const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
@@ -271,100 +294,119 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 const auto departureRows = weatherRows(b, dLat);
                 const auto departureCols = weatherColumns(b, dLon);
 
-                // Semi-Lagrangian relative vorticity advection + stratified orographic PV.
-                // Planetary Rossby-Haurwitz beta propagation (-β v) is integrated analytically in spectral space (Step 4)
-                // as an exact unitary phase rotation exp(+i 2Ωm/(l(l+1)) dt) — unconditionally stable for all dt and all t!
-                const double oroDep = sampleWeatherGrid(b, air.orography, departureRows, departureCols);
-                const double oroPv = std::clamp(f * (oroDep - air.orography[idx]) / (6.0 * WeatherScaleHeight), -5.0e-6, 5.0e-6);
-                double zeta = sampleWeatherGrid(b, air.vorticity, departureRows, departureCols) + oroPv;
-                // Wavy Rossby-meandered jet stream + strong closed-core 3D cyclones & anticyclones (prevents horizontal smearing!).
-                const Vec3 rDir{dir.x * cosP + dir.y * sinP, -dir.x * sinP + dir.y * cosP, dir.z};
-                const double jetWave = 0.16 * exact::sin(3.0 * lon - driftPhase * 1.4) + 0.10 * exact::cos(4.0 * lon + driftPhase * 0.9);
-                const double absJetLat = std::abs(sinL + jetWave);
-                const double midBand = exact::exp(-exact::pow((absJetLat - 0.60) / 0.24, 2.0));
-                const double jetTarget = coriolisSign * 2.2e-5 * ((absJetLat - 0.60) / 0.22) * midBand;
-
-                // Drifting 3D baroclinic eddy forcing at cyclone scale (l ~ 5..10) drives strong meridional N-S flow & closed cells!
-                const double baroEddy =
-                    0.62 * gradientNoise3(seed ^ 0x4241524FULL, rDir.x * 4.8, rDir.y * 4.8, rDir.z * 4.8 + driftPhase * 0.25)
-                  + 0.38 * gradientNoise3(seed ^ 0x42415250ULL, rDir.x * 9.0, rDir.y * 9.0, rDir.z * 9.0 - driftPhase * 0.35);
-                const double eddyEnv = 0.42 + 0.58 * exact::exp(-exact::pow((std::abs(sinL) - 0.50) / 0.38, 2.0));
-                const double thermalBaro = -coriolisSign * 1.6e-6 * std::clamp((seaTemp[idx] - zonalSeaTemp[size_t(j)]) / 12.0, -1.5, 1.5);
-                const double landShare = air.landMask[idx] - air.lakeCover[idx];
-                const double drag = frictionRate * (1.0 + 0.65 * landShare + std::max(0.0, air.orography[idx]) / 4500.0);
-                zeta += dt * (jetRelaxRate * (jetTarget - zeta)
-                            + eddyForceRate * (5.6e-5 * baroEddy * eddyEnv + thermalBaro)
-                            - drag * zeta);
-                zeta = std::clamp(zeta, -5.8e-5, 5.8e-5);
-                nextVort[idx] = zeta;
-
-                // Radiative equilibrium temperature from real S2 Sun direction with polar sea-ice albedo feedback
-                // (Budyko 1969; Sellers 1969; Perovich et al. 2002 bare/snow sea-ice albedo ~0.62 vs open ocean ~0.07).
-                const double cosZ = std::max(0.0, dot(dir, sunDir));
-                const double seaIceFrac = (planet.surfaceWater > 0.0 && air.seaIce.size() == total)
-                    ? std::clamp(air.seaIce[idx], 0.0, 1.0)
-                    : 0.0;
-                constexpr double AlbedoSeaIce = 0.62;
-                const double oceanAlbedo = AlbedoOcean + (AlbedoSeaIce - AlbedoOcean) * seaIceFrac;
-                const double albedo = landShare > 0.5 ? AlbedoLand : oceanAlbedo;
-                const double volcanicTransmission = air.volcanic.gridOpticalDepth.empty() || cosZ <= 0.0 ? 1.0
-                    : exact::exp(-air.volcanic.gridOpticalDepth[idx] / std::max(0.15, cosZ));
-                // Beer-Lambert shortwave attenuation by dense volcanic ash & impact ejecta aerosol (Toon et al. 1997).
-                // Zero perturbation at normal background dust (<= 2e-6 kg/m^3); cools strongly during major plumes ("impact winter").
-                const double excessDust = std::max(0.0, air.dust[idx] - 2.0e-6);
-                const double aerosolTau = std::min(6.0, excessDust * 4.0e4);
-                const double dustTrans = aerosolTau > 0.0 ? exact::exp(-0.55 * aerosolTau) : 1.0;
-                const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx])
-                                      * volcanicTransmission * dustTrans;
-                // Greenhouse-adjusted radiative equilibrium coupled to simulated ocean SST with the same global temperature offset as the surface.
-                const double radEq = std::clamp(236.0 + 0.115 * absorbed + 22.0 * cosL - WeatherLapseRate * air.orography[idx], 210.0, 325.0)
-                                   + surfaceOffset;
-                const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
-                    ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
-                    : 0.0;
-                const double eqTemp = oceanW > 0.0
-                    ? std::lerp(radEq, air.seaSurfaceTemp[idx], 0.65 * oceanW)
-                    : radEq;
-                const double thermalTau = landShare > 0.5 ? 2.5 * 86400.0 : 25.0 * 86400.0;
-                // The transported temperature uses a common datum. Restore this column's lapse
-                // adjustment after advection so a slope does not advect the elevation correction.
-                const double tAdv = sampleWeatherGrid(b, seaTemp, departureRows, departureCols) - WeatherLapseRate * air.orography[idx];
-                const double tNow = tAdv + (eqTemp - tAdv) * (1.0 - exact::exp(-dt / thermalTau));
-                nextTemp[idx] = tNow;
-
-                // Local horizontal potential-temperature gradient -> frontal lifting along warm/cold air-mass boundaries!
+                // Local horizontal potential-temperature gradient (K/rad) drives both thermal-wind
+                // jet shear (Holton & Hakim 2012 §3.4) and Phillips/Eady baroclinic instability.
                 const int im = (i + nLon - 1) % nLon;
                 const int ip = (i + 1) % nLon;
                 const double dTdx = (seaTemp[size_t(j) * size_t(nLon) + size_t(ip)]
                                    - seaTemp[size_t(j) * size_t(nLon) + size_t(im)]) / std::max(0.25, 2.0 * cosL * (2.0 * std::numbers::pi / double(nLon)));
                 const double dTdy = (seaTemp[size_t(jm) * size_t(nLon) + size_t(i)]
                                    - seaTemp[size_t(jp) * size_t(nLon) + size_t(i)]) / dLatSpan;
-                const double frontStrength = std::clamp((exact::hypot(dTdx, dTdy) - 30.0) / 38.0, 0.0, 1.0);
+                const double gradTMag = exact::hypot(dTdx, dTdy);
 
-                // Synoptic vertical motion dominated by 3D Rossby cyclones, fronts, patchy MJO convective clusters &
-                // discrete anticyclonic gyres (NO permanent horizontal equatorial cloud belt or subtropical moat!).
+                // Semi-Lagrangian relative vorticity advection + stratified orographic PV using derived H(T).
+                const double oroDep = sampleWeatherGrid(b, air.orography, departureRows, departureCols);
+                const double oroPv = std::clamp(f * (oroDep - air.orography[idx]) / (6.0 * scaleHeightM), -5.0e-6, 5.0e-6);
+                double zeta = sampleWeatherGrid(b, air.vorticity, departureRows, departureCols) + oroPv;
+
+                // Thermal-wind jet vorticity target derived from actual meridional temperature gradient
+                // ∂T/∂φ and rotation rate Ω (zero hardcoded sin(3 lon) wave!).
+                const double polewardCool = -coriolisSign * dTbarDLat; // > 0 when equator is warmer than pole
+                const double jetAmp = std::clamp(polewardCool / 28.0, -0.5, 2.5) * std::clamp(std::sqrt(omegaRatio), 0.4, 2.5);
+                const double jetCenter = std::clamp(sinHadley + 0.14, 0.35, 0.78);
+                const double midBand = exact::exp(-exact::pow((std::abs(sinL) - jetCenter) / 0.24, 2.0));
+                const double jetTarget = coriolisSign * 2.2e-5 * jetAmp * ((std::abs(sinL) - jetCenter) / 0.22) * midBand;
+
+                // Resolved baroclinic instability (Phillips 1954; Stone 1978; Eady 1949):
+                // vorticity generation scales directly with local horizontal thermal gradient ∇_H T
+                // and Coriolis parameter f, with only a tiny symmetry-breaking seed perturbation.
+                const double eadyScale = std::clamp((std::abs(f) / 1.0e-4) * (gradTMag / 25.0), 0.0, 2.5);
+                const double baroThermal = -coriolisSign * 2.2e-5 * std::clamp(dTdx / 22.0, -1.5, 1.5) * (0.4 + 0.6 * eadyScale)
+                                         - coriolisSign * 1.4e-5 * std::clamp((seaTemp[idx] - zonalSeaTemp[size_t(j)]) / 12.0, -1.5, 1.5);
+                const Vec3 rDir{dir.x * cosP + dir.y * sinP, -dir.x * sinP + dir.y * cosP, dir.z};
+                const double tinySeed = 3.0e-6 * eadyScale
+                    * gradientNoise3(seed ^ 0x4241524FULL, rDir.x * 5.0, rDir.y * 5.0, rDir.z * 5.0);
+                const double landShare = air.landMask[idx] - air.lakeCover[idx];
+                const double drag = frictionRate * (1.0 + 0.65 * landShare + std::max(0.0, air.orography[idx]) / 4500.0);
+                zeta += dt * (jetRelaxRate * (jetTarget - zeta)
+                            + eddyForceRate * (baroThermal + tinySeed)
+                            - drag * zeta);
+                zeta = std::clamp(zeta, -5.8e-5, 5.8e-5);
+                nextVort[idx] = zeta;
+
+                // Radiative equilibrium temperature from Stefan-Boltzmann balance with real sea-ice
+                // and continental snowpack albedo feedback (Budyko 1969; Perovich et al. 2002).
+                const double cosZ = std::max(0.0, dot(dir, sunDir));
+                const double seaIceFrac = (planet.surfaceWater > 0.0 && air.seaIce.size() == total)
+                    ? std::clamp(air.seaIce[idx], 0.0, 1.0)
+                    : 0.0;
+                const double snowFrac = std::clamp(air.snowpack[idx] / 12.0, 0.0, 1.0);
+                constexpr double AlbedoSeaIce = 0.64;
+                constexpr double AlbedoSnow = 0.70;
+                const double oceanAlbedo = std::lerp(AlbedoOcean, AlbedoSeaIce, seaIceFrac);
+                const double landAlbedo = std::lerp(AlbedoLand, AlbedoSnow, snowFrac);
+                const double albedo = std::lerp(oceanAlbedo, landAlbedo, std::clamp(landShare, 0.0, 1.0));
+                const double volcanicTransmission = air.volcanic.gridOpticalDepth.empty() || cosZ <= 0.0 ? 1.0
+                    : exact::exp(-air.volcanic.gridOpticalDepth[idx] / std::max(0.15, cosZ));
+                // Beer-Lambert shortwave attenuation by dense volcanic ash & impact ejecta aerosol (Toon et al. 1997).
+                const double excessDust = std::max(0.0, air.dust[idx] - 2.0e-6);
+                const double aerosolTau = std::min(6.0, excessDust * 4.0e4);
+                const double dustTrans = aerosolTau > 0.0 ? exact::exp(-0.55 * aerosolTau) : 1.0;
+                const double absorbed = toaFlux * cosZ * (1.0 - albedo) * (1.0 - 0.35 * air.cloudCover[idx])
+                                      * volcanicTransmission * dustTrans;
+                // Meridional + diurnal atmospheric heat redistribution blended into local Stefan-Boltzmann balance.
+                const double meridionalShare = std::clamp(0.45 + 0.25 * std::min(1.0, pressureScale), 0.35, 0.85);
+                const double qLocal = std::lerp(absorbed, qGlobalSw * (0.65 + 0.55 * cosL * cosL) * (1.0 - albedo) / std::max(0.15, 1.0 - planet.state.bondAlbedo),
+                                                meridionalShare) + qGeo;
+                double radEq = std::sqrt(std::sqrt(std::max(1.0, qLocal / (epsEff * StefanBoltzmann))))
+                             - WeatherLapseRate * air.orography[idx];
+                // Active lava pools & magma-ocean fractures heat the overlying boundary layer.
+                const double magmaHere = air.magma.size() == total ? std::clamp(air.magma[idx], 0.0, 1.0) : 0.0;
+                if (magmaHere > 0.01) {
+                    const double lavaAirTarget = std::max(radEq, std::min(planet.state.boilingKelvin + 60.0, 620.0));
+                    radEq = std::lerp(radEq, lavaAirTarget, magmaHere);
+                }
+                const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
+                    ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
+                    : 0.0;
+                const double eqTemp = oceanW > 0.0
+                    ? std::lerp(radEq, air.seaSurfaceTemp[idx], 0.65 * oceanW)
+                    : radEq;
+                // Pressure-dependent atmospheric radiative relaxation timescale τ = c_p P / (g * 4 ε σ T³).
+                const double tRef = std::max(180.0, air.temperature[idx]);
+                const double atmRadTau = std::clamp(
+                    (1004.0 * air.referencePressurePa) / (Gravity * 4.0 * epsEff * StefanBoltzmann * tRef * tRef * tRef),
+                    1.5 * 86400.0, 400.0 * 86400.0);
+                const double thermalTau = std::lerp(std::max(atmRadTau, 25.0 * 86400.0), atmRadTau, std::clamp(landShare, 0.0, 1.0));
+                // The transported temperature uses a common datum. Restore this column's lapse
+                // adjustment after advection so a slope does not advect the elevation correction.
+                const double tAdv = sampleWeatherGrid(b, seaTemp, departureRows, departureCols) - WeatherLapseRate * air.orography[idx];
+                const double tNow = tAdv + (eqTemp - tAdv) * (1.0 - exact::exp(-dt / thermalTau));
+                nextTemp[idx] = tNow;
+
+                const double frontStrength = std::clamp((gradTMag - 28.0) / 36.0, 0.0, 1.0);
+
+                // Synoptic vertical motion from cyclonic baroclinic lifting, fronts, Held-Hou Hadley
+                // circulation, orography, thermal buoyancy, and active lava-ocean steam plumes.
                 const double zetaEddy = zeta - zonalVort[size_t(j)];
                 const double cycLift = std::clamp((coriolisSign * zetaEddy) / 1.5e-5, -1.15, 1.15);
                 const double tAnom = (tNow + WeatherLapseRate * air.orography[idx]) - zonalSeaTemp[size_t(j)];
                 const double thermalLift = std::clamp(tAnom / 16.0, -0.5, 0.5) * (0.4 + 0.6 * landShare);
-                const double eddyPatch = gradientNoise3(seed ^ 0x4D4A4F31ULL, rDir.x * 4.2 + driftPhase * 0.3, rDir.y * 4.2, rDir.z * 4.2);
-                const double itczWave = 0.28 * baroEddy + 0.14 * std::clamp(tAnom / 12.0, -1.0, 1.0);
-                const double gyreMask = exact::pow(std::clamp(0.55 - 0.95 * eddyPatch, 0.0, 1.0), 1.4);
-                const double mjoCluster = exact::pow(std::clamp(0.40 + 1.15 * eddyPatch + 0.55 * baroEddy, 0.0, 1.0), 1.8);
-                const double hadleySub = exact::exp(-exact::pow((std::abs(sinL + itczWave) - 0.44) / 0.22, 2.0))
-                                       * gyreMask * std::clamp(0.75 - 0.50 * cycLift - 0.35 * thermalLift, 0.0, 1.0);
-                const double itczLift = exact::exp(-exact::pow((sinL + itczWave) / 0.22, 2.0))
-                                      * mjoCluster * std::clamp(0.55 + 0.45 * thermalLift, 0.0, 1.0);
+                const double hadleySub = exact::exp(-exact::pow((std::abs(sinL) - sinHadley) / std::max(0.10, 0.42 * sinHadley), 2.0))
+                                       * std::clamp(0.75 - 0.50 * cycLift - 0.35 * thermalLift, 0.0, 1.0);
+                const double itczLift = exact::exp(-exact::pow(sinL / std::max(0.10, 0.44 * sinHadley), 2.0))
+                                      * std::clamp(0.55 + 0.45 * thermalLift, 0.0, 1.0);
                 const double oroLift = std::clamp((air.orography[idx] - oroDep) / 850.0, -1.0, 1.0);
+                const double lavaPlumeLift = magmaHere > 0.01 ? 0.85 * magmaHere : 0.0;
                 const double vertMotion = std::clamp(
-                    0.96 * cycLift + 0.44 * frontStrength + 0.22 * itczLift - 0.26 * hadleySub + 0.65 * oroLift + 0.28 * thermalLift + 0.48 * baroEddy,
-                    -1.2, 1.2);
+                    0.96 * cycLift + 0.48 * frontStrength + 0.26 * itczLift - 0.24 * hadleySub
+                    + 0.65 * oroLift + 0.32 * thermalLift + lavaPlumeLift,
+                    -1.2, 1.4);
                 vertMotionGrid[idx] = vertMotion;
 
-                // True synoptic sea-level pressure: dominated by closed EDDY cyclones (L) & anticyclones (H)
-                // + local land-sea thermal anomalies (NOT a pole-to-equator horizontal scarf!).
+                // True synoptic sea-level pressure from geostrophic eddy streamfunction & thermal anomaly.
                 const double psiEddy = air.stream[idx] - zonalStream[size_t(j)];
-                const double pEddyGeo = AirDensity * f * psiEddy * 0.18;
+                const double pEddyGeo = rhoAir * f * psiEddy * 0.18;
                 const double pVortCore = -860.0 * cycLift;
                 const double pThermal = -85.0 * tAnom;
                 const double pSubtrop = 220.0 * hadleySub - 200.0 * itczLift;
@@ -407,19 +449,24 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             double surf = air.surfaceWater[idx];
 
             double& lake = air.lakeWaterKg[idx];
+            const double magmaHere = air.magma.size() == total ? std::clamp(air.magma[idx], 0.0, 1.0) : 0.0;
             const double waterDemand = 0.90e-6 * (4.8 + 0.35 * evapSpd) * std::max(0.0, 0.87 * cap - m) * dt;
+            // Lava-pool ocean/lake boiling steam plume: hydrothermal vaporization at active lava-water
+            // contacts draws strictly from local liquid stock (conserving WaterCycleLedger exactly).
+            const double lavaSteamDemand = magmaHere > 0.01 ? magmaHere * 1.2e-4 * dt : 0.0; // up to ~0.43 mm/h regional steam plume
             if (planet.surfaceWater > 0.0 && oceanShare > 0.0) {
                 const double iceLid = (air.seaIce.size() == total) ? (1.0 - 0.90 * std::clamp(air.seaIce[idx], 0.0, 1.0)) : 1.0;
-                const double oceanEvap = std::min(waterDemand * oceanShare * iceLid * cellArea,
+                const double oceanEvap = std::min((waterDemand * iceLid + lavaSteamDemand) * oceanShare * cellArea,
                                                   std::max(0.0, air.waterLedger.oceanMassKg + deltaOceanKg));
                 m += oceanEvap / cellArea;
                 deltaOceanKg -= oceanEvap;
             }
-            const double lakeEvap = std::min(lake, waterDemand * lakeShare * cellArea);
+            const double lakeEvap = std::min(lake, (waterDemand + lavaSteamDemand) * lakeShare * cellArea);
             m += lakeEvap / cellArea;
             lake -= lakeEvap;
             if (landShare > 0.0) {
-                const double potLand = landShare * 1.4e-7 * (3.0 + 0.35 * evapSpd) * std::max(0.0, 0.54 * cap - m) * dt;
+                // Land evapotranspiration up to 100% RH (no artificial 54% RH ceiling), bounded by available moisture.
+                const double potLand = landShare * 1.4e-7 * (3.0 + 0.35 * evapSpd) * std::max(0.0, cap - m) * dt;
                 const double fromSurf = std::min(surf, potLand);
                 surf -= fromSurf;
                 m += fromSurf;
@@ -472,16 +519,21 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 surf += (melt - infil);
             }
 
-            // River runoff & groundwater baseflow return excess land water conservatively to the ocean.
-            if (surf > 0.0) {
-                const double runoff = surf * (1.0 - exact::exp(-dt / (3.0 * 86400.0)));
-                surf -= runoff;
-                deltaOceanKg += runoff * cellArea;
-            }
-            if (soil > 40.0 * landShare) {
-                const double baseflow = (soil - 40.0 * landShare) * (1.0 - exact::exp(-dt / (14.0 * 86400.0)));
-                soil -= baseflow;
-                deltaOceanKg += baseflow * cellArea;
+            // River runoff & groundwater baseflow return excess land water to the ocean ONLY when
+            // a marine ocean actually exists; on dry or endorheic ocean-free planets, retain runoff
+            // locally on land instead of teleporting water into oceanMassKg.
+            const bool hasOceanReturn = planet.surfaceWater > planet.freshwaterVolume && air.waterLedger.oceanMassKg > 0.0;
+            if (hasOceanReturn) {
+                if (surf > 0.0) {
+                    const double runoff = surf * (1.0 - exact::exp(-dt / (3.0 * 86400.0)));
+                    surf -= runoff;
+                    deltaOceanKg += runoff * cellArea;
+                }
+                if (soil > 40.0 * landShare) {
+                    const double baseflow = (soil - 40.0 * landShare) * (1.0 - exact::exp(-dt / (14.0 * 86400.0)));
+                    soil -= baseflow;
+                    deltaOceanKg += baseflow * cellArea;
+                }
             }
 
             nextMoist[idx] = m;
@@ -499,9 +551,16 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             const double rhFull = std::max(rhCrit + 0.12, onsetFrac + 0.02);
             const double rawCov = std::clamp((rh - rhCrit) / (rhFull - rhCrit), 0.0, 1.0);
             const double rainBoost = std::clamp(rain * 3.6e6 * 0.22, 0.0, 0.50);
-            const double cEq = std::clamp(exact::pow(rawCov, 1.08) + rainBoost, 0.0, 1.0);
+            const double steamPlumeBoost = (magmaHere > 0.01 && (oceanShare > 0.0 || lakeShare > 0.0))
+                ? std::clamp(0.45 * magmaHere, 0.0, 0.45) : 0.0;
+            const double cEq = std::clamp(exact::pow(rawCov, 1.08) + rainBoost + steamPlumeBoost, 0.0, 1.0);
             const double cAdv = nextCloud[idx];
-            const double cTau = cEq > cAdv ? (9.0 * 3600.0) : (13.0 * 3600.0);
+            // Convective boiling steam plumes spin up cumulus cloud cover on ~30-minute convective
+            // timescales rather than the 9-hour stratiform condensation timescale.
+            const double growTau = steamPlumeBoost > 0.0
+                ? std::lerp(9.0 * 3600.0, 1800.0, std::clamp(magmaHere, 0.0, 1.0))
+                : (9.0 * 3600.0);
+            const double cTau = cEq > cAdv ? growTau : (13.0 * 3600.0);
             nextCloud[idx] = std::clamp(cAdv + (cEq - cAdv) * (1.0 - exact::exp(-dt / cTau)), 0.0, 1.0);
 
             // Dust / sea-salt aerosol source & washout.

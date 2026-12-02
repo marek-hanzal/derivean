@@ -1,3 +1,4 @@
+// Cohesive spectral atmosphere, moisture conservation, and lava-plume weather suite (297 lines).
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -230,6 +231,57 @@ void checkLocalTransport() {
     expect(transportVapour(air, 900.0)[equator] > 0.0, "eastward transport wraps the longitude seam");
 }
 
+void checkW6LavaSteamPlumeAndEndorheicRunoff(const SphereWorld& world) {
+    // 1. Active lava-ocean contact cell generates a localized boiling steam plume & cloud boost
+    //    while strictly conserving the closed WaterCycleLedger.
+    auto air = world.air;
+    auto planet = world.planet;
+    isolateAir(air);
+    const size_t nLat = size_t(air.basis.nLat), nLon = size_t(air.basis.nLon);
+    const size_t hotIdx = (nLat / 2) * nLon + nLon / 4;
+    const size_t farIdx = (nLat / 2) * nLon + (3 * nLon) / 4;
+    fill(air.landMask, 0.0); // ocean everywhere
+    air.magma[hotIdx] = 1.0;
+    air.waterLedger.oceanMassKg = 1.0e20;
+    air.waterLedger.vapourMassKg = air.waterLedger.soilMassKg = air.waterLedger.snowpackMassKg =
+        air.waterLedger.surfaceMassKg = air.waterLedger.lakeMassKg = 0.0;
+    const double budgetBefore = air.waterLedger.totalMassKg();
+    stepSpectralAir(air, planet, world.instant, 900.0);
+    expect(air.moisture[hotIdx] > air.moisture[farIdx] + 0.05 && air.cloudCover[hotIdx] > air.cloudCover[farIdx] + 0.02,
+           "lava-ocean contact injects a localized boiling steam plume and cloud cover",
+           air.moisture[hotIdx]);
+    expect(std::abs(air.waterLedger.totalMassKg() / budgetBefore - 1.0) < 1e-13,
+           "lava-ocean steam plume strictly conserves the atmospheric water ledger");
+
+    // 2. Endorheic / ocean-free land runoff must NOT teleport water into oceanMassKg.
+    auto dryAir = world.air;
+    auto dryPlanet = world.planet;
+    dryPlanet.surfaceWater = 0.0;
+    dryPlanet.freshwaterVolume = 0.0;
+    isolateAir(dryAir);
+    fill(dryAir.surfaceWater, 20.0);
+    fill(dryAir.soilMoisture, 80.0);
+    dryAir.waterLedger.oceanMassKg = 0.0;
+    const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(nLon);
+    double sSum = 0.0, soilSum = 0.0;
+    for (size_t j = 0; j < nLat; ++j) {
+        const double cellA = dryAir.basis.weight[j] * areaScale;
+        for (size_t i = 0; i < nLon; ++i) {
+            sSum += 20.0 * cellA;
+            soilSum += 80.0 * cellA;
+        }
+    }
+    dryAir.waterLedger.surfaceMassKg = sSum;
+    dryAir.waterLedger.soilMassKg = soilSum;
+    dryAir.waterLedger.vapourMassKg = dryAir.waterLedger.snowpackMassKg = dryAir.waterLedger.lakeMassKg = 0.0;
+    const double dryBudget = dryAir.waterLedger.totalMassKg();
+    stepSpectralAir(dryAir, dryPlanet, world.instant, 900.0);
+    expect(dryAir.waterLedger.oceanMassKg == 0.0
+               && std::abs(dryAir.waterLedger.totalMassKg() / dryBudget - 1.0) < 1e-13,
+           "ocean-free land runoff stays on land without teleporting mass into oceanMassKg",
+           dryAir.waterLedger.oceanMassKg);
+}
+
 } // namespace
 
 void testSphereWeather() {
@@ -241,4 +293,5 @@ void testSphereWeather() {
     checkGeologicalLakeRelease();
     checkDeferredLakeFill();
     checkLocalTransport();
+    checkW6LavaSteamPlumeAndEndorheicRunoff(world);
 }

@@ -1,4 +1,4 @@
-// Cohesive lake hypsometry, finite annual exchange and local pond settlement (428 lines).
+// Cohesive lake hypsometry, finite annual exchange and local pond settlement (450 lines).
 #include "sphere/fn/SphereLake.hpp"
 
 #include "landscape/fn/Forcing.hpp"
@@ -336,7 +336,8 @@ double yearsToRecede(const Pond& pond, double targetVolume) {
     return years;
 }
 
-bool recedeThroughSaddle(SpherePlanet& planet, Pond& pond, const LakeWater& water, double years, double& available) {
+bool recedeThroughSaddle(SpherePlanet& planet, Pond& pond, const LakeWater& water,
+                         double years, double& available, LakeBalance& discharge) {
     if (pond.connectedAt <= planet.elevation[pond.basin.floor.front()]) return false;
     const auto& bed = planet.elevation;
     const auto& grid = *planet.grid;
@@ -347,26 +348,41 @@ bool recedeThroughSaddle(SpherePlanet& planet, Pond& pond, const LakeWater& wate
     }
     const double rounding = 8.0 * std::numeric_limits<double>::epsilon() *
         double(pond.basin.floor.size()) * joinedVolume;
-    if (pond.water.volume < joinedVolume - rounding) return false;
+    if (pond.water.volume <= joinedVolume + rounding) return false;
     const double atSaddle = std::min(pond.water.volume, joinedVolume);
     const double elapsed = yearsToRecede(pond, atSaddle);
-    if (elapsed >= years) return false;
+    if (elapsed >= years || elapsed <= 0.0) return false;
 
-    // With no incoming streams, re-enter the isolated basins at the instant
-    // their shared saddle dries. Each receives exactly its own water column.
+    // Re-enter the isolated sub-basins at the instant their shared saddle dries.
+    // Cap every cell strictly at its saddle column so FP rounding never re-merges
+    // the split sub-basins at pond.connectedAt.
     std::vector<double> retained(size_t(grid.cells), 0.0);
     std::vector<int32_t> boundary(size_t(grid.cells), -1), localPond(size_t(grid.cells), -1);
     double remaining = atSaddle;
     for (int32_t cell : pond.basin.floor) {
         boundary[cell] = 0;
-        const double column = std::max(0.0, pond.connectedAt - bed[cell]) * grid.area[cell] * (atSaddle / joinedVolume);
-        retained[cell] = std::min(remaining, column);
+        const double maxCol = std::max(0.0, pond.connectedAt - bed[cell]) * grid.area[cell];
+        const double column = maxCol * (atSaddle / joinedVolume);
+        retained[cell] = std::min({remaining, column, maxCol});
         remaining -= retained[cell];
     }
-    retained[pond.basin.floor.front()] += remaining;
-    LakeBasin separated{pond.basin.floor, pond.connectedAt, 0.0, atSaddle};
+    if (remaining > 0.0) {
+        for (int32_t cell : pond.basin.floor) {
+            const double maxCol = std::max(0.0, pond.connectedAt - bed[cell]) * grid.area[cell];
+            const double room = std::max(0.0, maxCol - retained[cell]);
+            const double add = std::min(remaining, room);
+            retained[cell] += add;
+            remaining -= add;
+            if (remaining <= 0.0) break;
+        }
+    }
+    const double placedAtSaddle = atSaddle - remaining;
+    const double remYears = years - elapsed;
+    LakeBasin separated{pond.basin.floor, pond.connectedAt, pond.basin.inflow, placedAtSaddle};
     const LakeWater local{water.runoff, water.inflow, retained, boundary, localPond};
-    advanceSphereLake(planet, separated, local, years - elapsed, available, false);
+    const LakeRelease rel = advanceSphereLake(planet, separated, local, remYears, available, false);
+    discharge.runoffVolume += rel.overflow * remYears;
+    discharge.drainage += rel.drainage;
     return true;
 }
 
@@ -401,10 +417,16 @@ LakeRelease advanceSphereLake(SpherePlanet& planet, LakeBasin& lake, const LakeW
     // interval's evaporation. Settle real stock before integrating annual rates.
     LakeBalance discharge = combinePonds(planet, ponds, lake, water, available, 0.0, settling);
     if (!settling) {
+        int rootCount = 0;
+        for (int32_t i = 0; i < int32_t(ponds.size()); ++i)
+            if (ponds[i].parent == i) ++rootCount;
+        // Split receding merged ponds at their drying saddle whenever there is no incoming
+        // sibling overflow that could subsequently spill into the already-settled split body.
+        const bool canSplitWithInflow = lake.inflow <= 0.0 || rootCount == 1;
         for (int32_t i = 0; i < int32_t(ponds.size()); ++i) {
             auto& pond = ponds[i];
             if (pond.parent != i) continue;
-            if (lake.inflow <= 0.0 && recedeThroughSaddle(planet, pond, water, dtYears, available)) {
+            if (canSplitWithInflow && recedeThroughSaddle(planet, pond, water, dtYears, available, discharge)) {
                 pond.water = {};
                 pond.settledThroughSplit = true;
                 continue;

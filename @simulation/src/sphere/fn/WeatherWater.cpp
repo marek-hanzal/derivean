@@ -94,7 +94,17 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
             air.temperature[idx] -= WeatherLapseRate * (surface - air.orography[idx]);
             air.orography[idx] = surface;
             air.landMask[idx] = 1.0 - std::clamp(marineShare, 0.0, 1.0);
-            air.magma[idx] = std::clamp(sampleField(planet.magmaShare, tri), 0.0, 1.0);
+            double magmaFrac = sampleField(planet.magmaShare, tri);
+            if (planet.magmaticCrust.size() == size_t(grid.cells)) {
+                double lavaFrac = 0.0;
+                for (int k = 0; k < 3; ++k) {
+                    const size_t cell = size_t(tri.v[k]);
+                    const double lavaM = planet.magmaticCrust[cell].lava.volume / std::max(grid.area[cell], 1.0);
+                    lavaFrac += tri.w[k] * std::clamp(lavaM / 10.0, 0.0, 1.0);
+                }
+                magmaFrac = std::max(magmaFrac, lavaFrac);
+            }
+            air.magma[idx] = std::clamp(magmaFrac, 0.0, 1.0);
             if (hasSst) air.seaSurfaceTemp[idx] = marineShare > 0.0
                 ? marineSst / marineShare : sampleField(planet.seaSurfaceTemp, tri);
             air.seaIce[idx] = hasSeaIce && marineShare > 0.0 ? std::clamp(marineIce / marineShare, 0.0, 1.0) : 0.0;
@@ -153,6 +163,14 @@ void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes, std::optional<Geolog
     // exchange. The remaining budget can then fill lake targets that grew.
     water.oceanMassKg += supply;
     if (geology) {
+        const double escapedChange = std::clamp(geology->escapedMassKg - water.escapedMassKg,
+            -water.escapedMassKg, water.uncondensedMassKg + water.oceanMassKg);
+        const double escapedFromOcean = std::max(0.0, escapedChange - water.uncondensedMassKg);
+        water.escapedMassKg += escapedChange;
+        water.uncondensedMassKg -= escapedChange - escapedFromOcean;
+        water.oceanMassKg -= escapedFromOcean;
+        air.condensedReferenceKg -= escapedFromOcean;
+
         water.oceanMassKg += takeWaterKg(water.riverMassKg, water.riverMassKg - geology->riverMassKg);
         const double interiorChange = std::clamp(geology->interiorMassKg - water.interiorMassKg,
             -water.interiorMassKg, water.uncondensedMassKg + water.oceanMassKg);

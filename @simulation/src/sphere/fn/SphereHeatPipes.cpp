@@ -1,4 +1,4 @@
-// Magmatic emplacement (658 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (667 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -47,7 +47,7 @@ constexpr double ArcSourceDepthM = 55'000.0;
 constexpr double NeovolcanicBeltWidthM = 1'500.0;
 
 size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM,
-                       double surfaceKelvin, std::array<DikeRoofLayer, 4>& layers) {
+                       double surfaceKelvin, double lidBaseKelvin, std::array<DikeRoofLayer, 4>& layers) {
     if (!(roofM > 0.0)) return 0;
     size_t count = 0;
     double cursor = 0.0;
@@ -55,7 +55,7 @@ size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM
         const double thick = std::min(rawThickness, roofM - cursor);
         if (!(thick > 0.0)) return;
         const double mid = (cursor + 0.5 * thick) / roofM;
-        layers[count++] = {thick, density, std::lerp(surfaceKelvin, PrimordialSolidusK, std::clamp(mid, 0.0, 1.0))};
+        layers[count++] = {thick, density, std::lerp(surfaceKelvin, lidBaseKelvin, std::clamp(mid, 0.0, 1.0))};
         cursor += thick;
     };
     push(sedM, SedimentDensity);
@@ -353,13 +353,17 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             if (volume > 0.0) {
                 const double magmaK = localSurface
                     + std::max(0.0, enthalpy / (volume * BasaltDensity) - SilicateFusionJkg) / SilicateHeatCapacity;
+                const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[i];
+                const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
                 const auto streamExtrusive = [&](double partVol, double streamArea, double roofM,
-                                                 double rSed, double rFel, double rBas, double extraWater = 0.0) {
+                                                 double rSed, double rFel, double rBas,
+                                                 double extraWater = 0.0, double liquidDensityKgM3 = 2700.0) {
                     if (!(partVol > 0.0) || !(streamArea > 0.0)) return 0.0;
                     std::array<DikeRoofLayer, 4> layers{};
-                    const size_t nLayers = buildColumnRoof(roofM, rSed, rFel, rBas, localSurface, layers);
+                    const size_t nLayers = buildColumnRoof(roofM, rSed, rFel, rBas, localSurface, lidBaseK, layers);
                     const double partWater = std::max(water * (partVol / volume), extraWater);
-                    return partVol * dikeExtrusiveShare({streamArea, partVol, partWater, magmaK, seconds, MantleDensity},
+                    return partVol * dikeExtrusiveShare({streamArea, partVol, partWater, magmaK, seconds,
+                                                         MantleDensity, liquidDensityKgM3},
                                                         std::span(layers.data(), nLayers));
                 };
                 const double beltArea = std::min(area, NeovolcanicBeltWidthM * std::sqrt(area));
@@ -381,8 +385,13 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double arcDikeRoofM = std::min(arcColumnM, std::clamp(0.30 * arcColumnM, 4'000.0, 14'000.0));
                     const double upperArcShare = arcColumnM > 0.0 ? std::clamp(arcDikeRoofM / arcColumnM, 0.0, 1.0) : 1.0;
                     const double arcUpperWater = std::max(arcWaterAbsorbed[size_t(i)], fraction * arrival[i].arcDissolvedWaterM3) * upperArcShare;
+                    // Continental-arc magma traversing thick felsic crust (>8 km) differentiates into
+                    // buoyant andesitic/dacitic melt (~2420 kg/m³ anhydrous; Lange & Carmichael 1987;
+                    // Jagoutz & Kelemen 2015), enabling subaerial stratovolcanoes to erupt through
+                    // granite and upper-crustal sedimentary cover.
+                    const double arcMeltDensity = std::lerp(2700.0, 2420.0, std::clamp((felsicM - 8'000.0) / 17'000.0, 0.0, 1.0));
                     arcExtrusiveVol = streamExtrusive(arcPart * upperArcShare, beltArea, arcDikeRoofM,
-                                                      sedM, felsicM, basaltM, arcUpperWater);
+                                                      sedM, felsicM, basaltM, arcUpperWater, arcMeltDensity);
                     extrusiveVol += arcExtrusiveVol;
                 }
                 if (bgPart > 0.0)

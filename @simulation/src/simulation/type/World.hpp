@@ -1,5 +1,6 @@
 #pragma once
 
+#include "astronomy/constant/DeepTime.hpp"
 #include "groundwater/service/Aquifers.hpp"
 #include "hydrology/type/Ocean.hpp"
 #include "intervention/type/Overlay.hpp"
@@ -9,7 +10,7 @@ namespace derivean::sim {
 
 struct WorldOptions {
     uint64_t seed{42};
-    double age{4.6e9};      // yr since the hot initial body
+    double age{PresentAge}; // yr since the hot initial body
     unsigned threads{0};    // 0 picks one less than the machine has
     FrostMovement frostMovement{FrostMovement::Apply};
 };

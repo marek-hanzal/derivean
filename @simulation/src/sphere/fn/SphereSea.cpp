@@ -1,4 +1,4 @@
-// Initial and aggregate-only marine fill (435 lines). It uses shared diagnostic publication.
+// Initial and aggregate-only marine fill (440 lines). It uses shared diagnostic publication.
 #include "sphere/fn/SpherePlanet.hpp"
 
 #include "sphere/fn/SphereMarine.hpp"
@@ -426,7 +426,12 @@ void solveSphereSeaLevel(SpherePlanet& planet, bool calculateTides) {
                     initSills.push_back(c);
                 }
             }
-            (void)spillIntoGroup(spillIntoGroup, overflowExcess, level, inGroup, std::move(initSills));
+            const double unplaced = spillIntoGroup(spillIntoGroup, overflowExcess, level, inGroup, std::move(initSills));
+            if (unplaced > 0.0) {
+                double wetArea = 0.0;
+                for (size_t k = 0; k < wetEnd; ++k) wetArea += grid.area[size_t(spillOrder[k].second)];
+                if (wetArea > 0.0) planet.seaLevel += unplaced / wetArea;
+            }
         }
     }
     publishSphereMarineGeometry(planet, calculateTides);

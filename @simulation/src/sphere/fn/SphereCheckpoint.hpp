@@ -11,7 +11,7 @@ namespace derivean::sim {
 
 class Workers;
 
-inline constexpr uint32_t SphereCheckpointSchemaVersion = 13;
+inline constexpr uint32_t SphereCheckpointSchemaVersion = 14;
 
 struct SphereCheckpointHeader {
     uint32_t schemaVersion{};

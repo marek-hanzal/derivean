@@ -17,7 +17,8 @@ namespace derivean::sim {
 namespace {
 
 double uncondensedWaterResidual(const SpherePlanet& planet) {
-    return planet.ledger.waterInventory - rockWaterVolume(planet) - planet.surfaceWater - planet.ledger.escapedWater;
+    return planet.ledger.waterInventory - rockWaterVolume(planet) - planet.surfaceWater
+         - planet.ledger.iceSheetWater - planet.ledger.escapedWater;
 }
 
 } // namespace
@@ -52,8 +53,8 @@ double waterBudgetError(const SpherePlanet& planet) {
     const double slabs = slabWaterVolume(planet);
     const double magma = magmaticWaterVolume(planet);
     const double residual = uncondensedWaterResidual(planet);
-    const double total = mantleWaterVolume(planet) + planet.surfaceWater + planet.ledger.escapedWater
-                       + bound + slabs + magma + std::max(0.0, residual);
+    const double total = mantleWaterVolume(planet) + planet.surfaceWater + planet.ledger.iceSheetWater
+                       + planet.ledger.escapedWater + bound + slabs + magma + std::max(0.0, residual);
     const double error = std::max({std::abs(total - inventory), -residual, std::abs(bound - planet.ledger.boundWater),
                                    std::abs(slabs - planet.ledger.slabWater), std::abs(magma - planet.ledger.magmaticWater)});
     return inventory > 0.0 ? error / inventory : error;

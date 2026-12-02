@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (326 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (329 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -13,6 +13,7 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
@@ -264,11 +265,13 @@ int sphereAuditCommand(const Arguments& arguments) {
         return v[size_t(std::clamp(q, 0.0, 1.0) * double(v.size() - 1))];
     };
     const double totalMagma = planet.state.ridgeMagmaKm3Yr + planet.state.arcMagmaKm3Yr + planet.state.plumeMagmaKm3Yr;
-    std::printf("Final budgets: rock=%.3e water=%.3e carbon=%.3e calcium=%.3e underthrust=%zu\n",
+    size_t nVents = planet.volcanicVents.size(), nDryVents = 0;
+    for (const auto& v : planet.volcanicVents) if (!v.site.submarine) ++nDryVents;
+    std::printf("Final budgets: rock=%.3e water=%.3e carbon=%.3e calcium=%.3e underthrust=%zu vents=%zu(dry=%zu)\n",
         budgetError(planet), waterBudgetError(planet), carbonBudgetError(planet), calciumBudgetError(planet),
-        planet.tectonics.underthrust.size());
-    std::printf("Water split %%: surf=%.1f vap=%.1f esc=%.1f mantle=%.1f bound=%.1f slab=%.1f magma=%.1f\n",
-        planet.surfaceWater * invW, vaporWaterVolume(planet) * invW,
+        planet.tectonics.underthrust.size(), nVents, nDryVents);
+    std::printf("Water split %%: surf=%.1f ice=%.1f vap=%.1f esc=%.1f mantle=%.1f bound=%.1f slab=%.1f magma=%.1f\n",
+        planet.surfaceWater * invW, planet.ledger.iceSheetWater * invW, vaporWaterVolume(planet) * invW,
         planet.ledger.escapedWater * invW,
         mantleWaterVolume(planet) * invW, planet.ledger.boundWater * invW,
         planet.ledger.slabWater * invW, planet.ledger.magmaticWater * invW);

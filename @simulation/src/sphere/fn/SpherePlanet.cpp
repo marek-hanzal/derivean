@@ -1,4 +1,4 @@
-// Planet construction and geological clock (432 lines). Startup and live
+// Planet construction and geological clock (444 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -75,8 +75,8 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
     {
         ScopedSphereTimer timer(prof ? &prof->mantleUs : nullptr);
         std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth, crustalHeatFlux;
-        projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface), conductance, slabCooling,
-                                        &plateVelEast, &plateVelNorth, &crustalHeatFlux);
+        projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
+                                        conductance, slabCooling, &plateVelEast, &plateVelNorth, &crustalHeatFlux);
         // Lateral insulation of the solid lid starts when the magma ocean
         // has sealed. The liquid convection branch retains its own heat closure.
         MantleLidCooling cooling{{}, 0.0, potential, surface, planet.state.magmaOceanClosed, {}};
@@ -101,18 +101,27 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
     stepSphereTectonics(planet, dtYears, lidHeat, workers, tectonicsScratch);
     // Measure once per geological commit. Live weather ticks only read the summary.
     double peakLidSpeedSquared = 0.0;
+    double rmsLidSpeedSum = 0.0, lidAreaSum = 0.0;
+    const auto& gridArea = planet.grid->area;
     for (size_t i = 0; i < planet.solidLid.size(); ++i) {
-        if (planet.solidLid[i] > 0.0f)
-            peakLidSpeedSquared = std::max(peakLidSpeedSquared, dot(planet.velocity[i], planet.velocity[i]));
+        if (planet.solidLid[i] > 0.0f) {
+            const double v2 = dot(planet.velocity[i], planet.velocity[i]);
+            peakLidSpeedSquared = std::max(peakLidSpeedSquared, v2);
+            rmsLidSpeedSum += gridArea[i] * v2;
+            lidAreaSum += gridArea[i];
+        }
     }
     planet.peakLidSpeedMPerYear = std::sqrt(peakLidSpeedSquared);
+    planet.rmsLidSpeedMPerYear = lidAreaSum > 0.0 ? std::sqrt(rmsLidSpeedSum / lidAreaSum) : 0.0;
     {
         ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
         updateSphereElevation(planet, workers);
     }
-    if (!wasWet && planet.surfaceWater > 0.0) {
-        // The first liquid survives the thermal solve before gaining a
-        // marine identity. Staged volcanic fluid was not yet a lake.
+    const bool hasMarineAfter = std::any_of(planet.marineCellM3.begin(), planet.marineCellM3.end(),
+                                            [](double v) { return v > 0.0; });
+    if (planet.surfaceWater > 0.0 && (!wasWet || (!hasMarineAfter && planet.ledger.oceanSaltKg > 0.0))) {
+        // The first liquid (or an ocean re-condensing over abyssal evaporite salt beds)
+        // establishes a marine identity before basin settling.
         for (size_t i = 0; i < planet.marineCellM3.size(); ++i)
             planet.marineCellM3[i] += std::exchange(planet.freshwaterCellM3[i], 0.0);
     }
@@ -234,6 +243,7 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, Worker
     const double meltBefore = planet.state.equilibratingMeltKgM2;
     const double meltBudget = std::max(0.08 * meltBefore, 1.0e5);
     const auto lid = lidConductance(planet, workers);
+    const PlanetHeatContext heatCtx = planetHeatContext(planet);
     SpherePlanet thermal;
     for (double years = maxYears; years > MinCondensationStepYears; years *= 0.5) {
         thermal.state = planet.state;
@@ -241,9 +251,10 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, Worker
         thermal.carbon = planet.carbon;
         thermal.surfaceWater = planet.surfaceWater;
         thermal.surfaceKelvin = planet.surfaceKelvin;
+        thermal.salinity = planet.salinity;
         // Carry the committed heat flux as the local predictor. The step then
         // obtains its own melt transport and crystallization from spatial state.
-        stepPlanetHeat(thermal, planet.time + 0.5 * years, years * JulianYear, lid);
+        stepPlanetHeat(thermal, planet.time + 0.5 * years, years * JulianYear, lid, &heatCtx);
         const double waterChange = std::abs(thermal.surfaceWater - planet.surfaceWater);
         const double vaporChange = std::abs(vaporWaterVolume(thermal) - vaporWaterVolume(planet));
         const double tempChange = std::abs(thermal.surfaceKelvin - planet.surfaceKelvin);
@@ -304,9 +315,10 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
         report();
     }
     planet.pendingYears = targetYears - planet.time;
-    const double secondsPerDay = std::max(14400.0, solarDay(deepTimeAt(targetYears).siderealDay));
-    planet.mantle.dayHours = secondsPerDay / 3600.0;
-    planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
+    const double siderealSec = std::max(14400.0, deepTimeAt(targetYears).siderealDay);
+    const double solarSec = std::max(14400.0, solarDay(siderealSec));
+    planet.mantle.dayHours = solarSec / 3600.0;
+    planet.mantle.omega = 2.0 * std::numbers::pi / siderealSec;
     return changed;
 }
 

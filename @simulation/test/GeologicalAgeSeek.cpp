@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2086 lines). The
+// Cohesive geological replay and material-budget suite (2117 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -12,6 +12,7 @@
 #include "sphere/fn/CrustPetrology.hpp"
 #include "sphere/fn/DikeAscent.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidMultigrid.hpp"
@@ -19,7 +20,9 @@
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
+#include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/TemperateRadiation.hpp"
 #include "sphere/fn/SphereCheckpoint.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrust.hpp"
@@ -494,7 +497,8 @@ void checkMagmaGasEquilibrium(const SpherePlanet& planet) {
     const auto pressure = gasPressures({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5}, steam);
     const double melt = planet.state.equilibratingMeltKgM2;
     const double dissolved = planet.carbon.equilibratingMol * CarbonDioxideMolarKg / area;
-    const double equilibrium = 4.4e-12 * pressure.carbonPa * melt;
+    constexpr double OxidizedUpperMantleShare = 0.166; // above ~410 km diamond-saturation redox boundary (Hirschmann 2012)
+    const double equilibrium = 4.4e-12 * pressure.carbonPa * (OxidizedUpperMantleShare * melt);
     require(melt > 0.0 && dissolved > 0.0 && std::abs(dissolved - equilibrium) <= 1.0e-11 * equilibrium &&
             carbonBudgetError(planet) < 1.0e-12 && waterBudgetError(planet) < 1.0e-12,
             "the first thermal state closes water and dissolved carbon against shared gas partial pressures");
@@ -1994,9 +1998,11 @@ void testGeologicalAgeSeek() {
     // permanently removes atmospheric water while closing both water and surface+mantle energy budgets.
     {
         SpherePlanet hot = direct;
-        hot.time = 7.5e9;
+        hot.time = 5.6e9;
+        hot.surfaceKelvin = 340.0;
         hot.state.heatPipeFlux = 0.0;
         hot.state.magmaExtractionFlux = 0.0;
+        hot.state.volcanicExtrusionKgM2s = 0.0;
         const double beforeWater = hot.ledger.waterInventory;
         const double beforeEscaped = hot.ledger.escapedWater;
         const double beforeEnergy = mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
@@ -2035,12 +2041,37 @@ void testGeologicalAgeSeek() {
         stepPlanetHeat(steamPlateau, 7.5e9, 1.0e5 * JulianYear, lidConductance(steamPlateau));
         require(steamPlateau.state.surfaceThermalResponse < 0.25,
                 "atmospheric horizontal heat-transport conductance bounds steam-plateau thermal response");
-        // Reversible magmaOceanClosed: Red Giant insolation (12.17 Gyr) remelts surface and reopens magma ocean.
-        SpherePlanet rgb = wet;
+        // Reversible magmaOceanClosed: Red Giant insolation (12.17 Gyr) remelts surface,
+        // conducts heat downward into the cooler mantle (conductive < 0), reopens magmaOceanClosed,
+        // melts any stranded iceSheetWater, and scrubs residual abiotic O₂ via exposed molten FeO.
+        SpherePlanet rgb = direct;
         rgb.state.magmaOceanClosed = true;
-        stepPlanetHeat(rgb, PresentAge + 12.17e9 - 4.57e9, 1.0e6 * JulianYear, lidConductance(rgb));
-        require(!rgb.state.magmaOceanClosed && rgb.surfaceKelvin >= PrimordialLiquidusK,
-                "Red Giant insolation remelts surface and reversibly reopens magmaOceanClosed");
+        rgb.state.mantlePotentialKelvin = 1450.0;
+        rgb.state.heatPipeFlux = 0.0;
+        rgb.state.magmaExtractionFlux = 0.0;
+        rgb.state.volcanicExtrusionKgM2s = 0.0;
+        rgb.state.oxygenBar = 0.5;
+        rgb.ledger.iceSheetWater = 1.0e16;
+        rgb.ledger.waterInventory += 1.0e16;
+        const double tpBeforeRgb = rgb.state.mantlePotentialKelvin;
+        const auto rgbFlux = stepPlanetHeat(rgb, PresentAge + 12.17e9 - 4.57e9, 1.0e6 * JulianYear, lidConductance(rgb));
+        require(!rgb.state.magmaOceanClosed && rgb.surfaceKelvin >= PrimordialLiquidusK &&
+                rgbFlux.conductive < 0.0 && rgb.state.mantlePotentialKelvin > tpBeforeRgb &&
+                rgb.state.oxygenBar < 0.05,
+                "Red Giant insolation remelts surface, conducts heat downward into mantle, reopens magma ocean, and scrubs O2");
+        rgb.time = PresentAge + 12.17e9 - 4.57e9;
+        stepPlanetaryState(rgb, 0.1e6);
+        require(rgb.ledger.iceSheetWater == 0.0 && waterBudgetError(rgb) < 1.0e-12,
+                "reopening the magma ocean during Red Giant remelting conservatively melts any stranded continental ice");
+
+        // W5 review regression checks: PresentAge alignment for radiogenics & impact flux,
+        // and KT21 PAV isotonic regression + RGB optically thick stratospheric emission.
+        require(std::abs(radiogenicHeatAt(PresentAge) - 1.0) < 1.0e-3 &&
+                std::abs(planetaryImpactFlux(PresentAge) - 1.0) < 1.0e-6,
+                "radiogenicHeatAt and planetaryImpactFlux both normalize to 1.0 at PresentAge");
+        require(temperateLongwave(450.0, 180.0, 201.0e5, 81.9) < 300.0 &&
+                temperateLongwave(500.0, 1200.0, 270.0e5, 100.0e5) > 10'000.0,
+                "KT21 PAV regression removes the 433 W/m2 steam outlier and RGB optically thick stratosphere radiates physically");
     }
 
     // Versioned, compressed disk-checkpoint round-trip must preserve bit-identical deep-time history

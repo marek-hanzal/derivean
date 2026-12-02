@@ -46,25 +46,41 @@ constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissoluti
 // et al. 2018, Table S1), while modern pH-8.2 uptake stays kinetic-limited (~0.5–3 Tmol/yr;
 // Alt & Teagle 1999; Coogan & Gillis 2013).
 constexpr double MarineSupplyMaxMolYr = 8.0e12;
-constexpr double ReferenceHeatPipeFluxW = 0.014;
+constexpr double ReferenceRidgeMagmaKm3Yr = 21.0; // modern mid-ocean ridge magma production (~21 km³/yr, Crisp 1984)
 constexpr double LandDissolution = 8.0e12 - MarineDissolution; // modern steady balance with outgassing
+constexpr double BackgroundExhumationMYr = 3.5e-5; // m/yr cratonic shield denudation (West 2012; Foley 2015)
+constexpr double OrogenicExhumationMYr = 2.8e-4;   // m/yr active mountain-belt exhumation scale
 
-double releasedMolM2(double supply, double kineticRate, double years) {
-    if (supply <= 0.0 || kineticRate <= 0.0) return 0.0;
-    // First-order leaching of finite exposed stock gives Foley's (2015)
-    // smooth kinetic/supply limit over the completed interval.
-    return supply * -exact::expm1(-kineticRate * years / supply);
+// Rate-based Foley (2015) Eq. 11 supply/kinetic limit (mol/(m² yr)):
+// completely invariant to step size dtYears (eliminating the 7-40x static-column substep bug).
+double weatheredRateMolM2Yr(double supplyRate, double kineticRate) {
+    if (supplyRate <= 0.0 || kineticRate <= 0.0) return 0.0;
+    return supplyRate * -exact::expm1(-kineticRate / supplyRate);
 }
 
-double landSupplyMolM2(double lid, double felsicM, double basaltM,
-                       double felsicSedimentM, double basaltSedimentM, double coverM) {
+struct LandWeatheringSupply {
+    double supplyRate{};
+    double caConc{};
+};
+
+// Exhumation-limited fresh silicate Ca supply rate (mol/(m² yr)) from rock composition
+// and actual relief/runoff mechanical erosion rate E_dot (Foley 2015 Eq. 11; West 2012).
+LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double basaltM,
+                                           double felsicSedimentM, double basaltSedimentM, double coverM,
+                                           double slope, double runoff) {
     const double access = std::min(lid, LandReactionDepth);
+    if (access <= 0.0) return {};
     const double sedimentShare = coverM > 0.0 ? std::min(1.0, access / coverM) : 0.0;
     const double rockDepth = std::max(0.0, access - coverM);
     const double felsicReach = std::min(rockDepth, felsicM);
     const double basaltReach = std::min(rockDepth - felsicReach, basaltM);
-    return FelsicCaMolM3 * (felsicReach + sedimentShare * felsicSedimentM)
-         + MaficCaMolM3 * (basaltReach + sedimentShare * basaltSedimentM);
+    const double totalCaInZone = FelsicCaMolM3 * (felsicReach + sedimentShare * felsicSedimentM)
+                               + MaficCaMolM3 * (basaltReach + sedimentShare * basaltSedimentM);
+    const double meanCaMolM3 = totalCaInZone / access;
+    const double slopeFactor = std::min(1.0, slope / 0.012);
+    const double runoffFactor = std::min(2.5, std::max(0.0, runoff) / ReferenceRunoff);
+    const double exhumationMYr = BackgroundExhumationMYr + OrogenicExhumationMYr * slopeFactor * runoffFactor;
+    return {meanCaMolM3 * exhumationMYr, meanCaMolM3};
 }
 
 } // namespace
@@ -87,14 +103,14 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
     const double landShare = std::lerp(AbioticLandShare, 1.0, std::clamp(planet.state.landFlora, 0.0, 1.0));
     const double landRate = std::isfinite(carbonPa) ? landShare * LandDissolution / ReferenceLandArea
         * exact::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) : 0.0;
-    // Use ocean pH for the relative change in the exchangeable pore fluid, scaled
-    // by fresh oceanic crust resurfacing (Coogan & Gillis 2013; Foley 2015).
-    const double spreadScale = planet.state.heatPipeFlux > 0.0
-        ? std::clamp(planet.state.heatPipeFlux / ReferenceHeatPipeFluxW, 0.20, 20.0) : 0.20;
+    // Seafloor hydrothermal carbonation scales with actual spreading-ridge magma production
+    // (Coogan & Gillis 2013; Foley 2015; Alt & Teagle 1999) and drops cleanly to 0.0 at
+    // tectonic death (ridgeMagmaKm3Yr == 0), never floored at an immortal 0.20 baseline.
+    const double spreadScale = std::clamp(planet.state.ridgeMagmaKm3Yr / ReferenceRidgeMagmaKm3Yr, 0.0, 20.0);
     const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / ReferenceOceanArea
         * exact::pow(10.0, SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
     const double deepK = std::max(271.15, ReferenceDeepK + planet.surfaceKelvin - ReferenceSurfaceK);
-    constexpr double FelsicReferenceMolM2 = FelsicCaMolM3 * LandReactionDepth;
+    constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
     constexpr int CellsPerBlock = 2048;
     const int blocks = (grid.cells + CellsPerBlock - 1) / CellsPerBlock;
     std::vector<double> partialLand(size_t(blocks), 0.0);
@@ -135,22 +151,24 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
                                                          CrustHydrationDepthM * coverSeal});
                     if (basaltReach <= 0.0 || marineRate <= 0.0) continue;
                     // Appendix C's empirical pore warming over the seabed;
-                    // shallow basins follow local water temperature. Under sea-ice cover,
-                    // sluggish cold circulation strongly attenuates pore exchange.
+                    // shallow basins follow local water temperature. Abyssal off-axis
+                    // hydrothermal circulation at 3-4 km depth is driven by oceanic heat flow,
+                    // not surface sea-ice cover (Coogan & Gillis 2013).
                     const double bottom = std::lerp(kelvin, std::min(kelvin, deepK), saltDepth / (MixedDepth + saltDepth));
                     const double poreK = bottom + PoreWarmingK;
                     if (poreK <= 0.0) continue;
-                    const double iceDamp = 1.0 - 0.85 * oceanIceCover(planet.salinity, kelvin);
-                    const double kinetics = marineRate * iceDamp * (basaltReach / CrustHydrationDepthM)
+                    const double kinetics = marineRate * (basaltReach / CrustHydrationDepthM)
                         * exact::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
                     localMarineRate += area * solidShare * kinetics;
                 } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin && landRate > 0.0) {
                     const double runoff = runoffOf(planet.precipitation[i], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
-                    const double supply = landSupplyMolM2(lid, felsic, basalt, felsicSediment, basaltSediment, cover);
-                    const double kinetics = landRate * (supply / FelsicReferenceMolM2) * (runoff / ReferenceRunoff)
+                    const double slope = hasSlope ? length(planet.macroGrad[i]) : 0.0;
+                    const auto [supplyRate, caConc] = landSupplyRateMolM2Yr(lid, felsic, basalt, felsicSediment, basaltSediment,
+                                                                            cover, slope, runoff);
+                    const double kinetics = landRate * (caConc / FelsicReferenceMolM3) * (runoff / ReferenceRunoff)
                         * exact::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
-                    localLand += area * solidShare * releasedMolM2(supply, kinetics, dtYears);
+                    localLand += area * solidShare * weatheredRateMolM2Yr(supplyRate, kinetics) * dtYears;
                 }
             }
             partialLand[block] = localLand;
@@ -163,7 +181,7 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
     const double marineKineticRate = std::accumulate(partialMarineRate.begin(), partialMarineRate.end(), 0.0);
     // Smooth global supply cap tied to fresh oceanic crust production (Foley 2015; KT18).
     const double marineCap = MarineSupplyMaxMolYr * spreadScale;
-    const double marineMol = marineKineticRate > 0.0
+    const double marineMol = (marineKineticRate > 0.0 && marineCap > 0.0)
         ? (marineCap * -exact::expm1(-marineKineticRate / marineCap)) * dtYears : 0.0;
     return landMol + marineMol;
 }

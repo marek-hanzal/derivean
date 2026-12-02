@@ -1,5 +1,6 @@
 #include "inspect/fn/Layer.hpp"
 
+#include "astronomy/constant/DeepTime.hpp"
 #include "core/fn/Hash.hpp"
 #include "diagnostics/fn/Relief.hpp"
 #include "landscape/fn/Forcing.hpp"
@@ -114,7 +115,7 @@ bool paintLayer(const World& world, const std::string& name, TileKey first, int 
                       : name == "uplift" ? Scale{-1e-3, 1e-3, false, "m/yr of rock uplift (blue sinking, red rising)"}
                       : name == "rain" ? Scale{0, 3, false, "m/yr of precipitation"}
                       : name == "crust" ? Scale{0, 60, false, "km of felsic crust"}
-                      : name == "crust-age" ? Scale{1e6, 4.6e9, true, "yr since the lid solidified"}
+                      : name == "crust-age" ? Scale{1e6, PresentAge, true, "yr since the lid solidified"}
                       : Scale{0, 0, false, nullptr};
     if (!scale.unit && name != "plates") return false;
 

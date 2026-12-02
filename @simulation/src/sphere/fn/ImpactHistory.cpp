@@ -1,5 +1,6 @@
 #include "sphere/fn/Impacts.hpp"
 
+#include "astronomy/constant/DeepTime.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -72,7 +73,7 @@ double planetaryImpactFlux(double planetAgeYears) {
     // Neukum & Ivanov (1994) / Neukum et al. (2001) exponential cratering chronology
     // dN/dt / (dN/dt)_0 = 1 + 4.50e-10 * exp(6.93 * T_Ga), smoothly capped at the
     // Hadean Late Veneer accretion ceiling (~2500x; Marchi et al. 2014).
-    const double ageBeforePresentGyr = std::max(0.0, 4.60 - tGyr);
+    const double ageBeforePresentGyr = std::max(0.0, PresentAge * 1.0e-9 - tGyr);
     const double raw = 4.50e-10 * exact::exp(6.93 * ageBeforePresentGyr);
     constexpr double LateVeneerCap = 2500.0;
     return 1.0 + raw / (1.0 + raw / LateVeneerCap);

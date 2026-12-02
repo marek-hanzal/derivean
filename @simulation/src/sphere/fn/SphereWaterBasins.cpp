@@ -1,4 +1,4 @@
-// Closed-basin descent, saddle routing and terrace geometry form one solve (448 lines).
+// Closed-basin descent, saddle routing and terrace geometry form one solve (471 lines).
 // Barnes, Callaghan & Wickert (2020, 2021), docs/credits/landscape.md.
 // Uses byte-skipping LSD radix sort on order-preserving IEEE-754 keys and intrusive
 // pairing heaps (Fredman et al. 1986) for O(1) meld and sorted terrace insertion.
@@ -116,10 +116,11 @@ struct Basin {
     int32_t treeSize = 1;
     double volume{};        // freshwater during gathering, then total liquid
     double seawaterInput{}; // seawater gathered from the starting terrain
+    double saltVolume{};    // conserved saline water volume carried across basin spills/merges
     double level{};         // upper limit of the integrated terraces
     double area{};          // area included up to level
     double capacity{};      // liquid capacity at level
-    bool seawater{};        // the connected water received marine liquid
+    bool seawater{};        // true once saline volume fraction exceeds freshwater brackish threshold
 };
 
 struct Surface {
@@ -252,9 +253,10 @@ void buildCatchments(TerrainBasins& terrain, std::span<const int32_t> ordered,
     }
     for (auto& basin : ws.basins) {
         const double total = basin.volume + basin.seawaterInput;
-        // A contribution below the volume's precision cannot label the body.
-        basin.seawater = total > basin.volume;
+        // Track conserved saline water volume instead of binary seawater flag propagation.
+        basin.saltVolume = basin.seawaterInput;
         basin.volume = total;
+        basin.seawater = total > 0.0 && basin.saltVolume > 1.0e-3 * total;
     }
 
     const size_t edgeCount = grid.edges.size();
@@ -311,9 +313,10 @@ int32_t joinBasins(TerrainBasins& terrain, int32_t a, int32_t b, double surplus)
     child.parent = a;
     root.treeSize += child.treeSize;
     root.area += child.area;
-    root.seawater |= child.seawater;
+    root.saltVolume += child.saltVolume;
     root.capacity += child.capacity;
     root.volume = root.capacity + surplus;
+    root.seawater = root.volume > 0.0 && root.saltVolume > 1.0e-3 * root.volume;
     root.terraces = meldTerraces(terrain.floor, ws.terraces, root.terraces, child.terraces);
     root.saddles = meldSaddles(ws.saddles, root.saddles, child.saddles);
     return a;
@@ -337,9 +340,13 @@ void spillBasins(TerrainBasins& terrain) {
             auto& peer = ws.basins[receiver];
             const double received = peer.volume + excess;
             if (received == peer.volume) break;
+            const double saltOut = basin.volume > 0.0
+                ? std::min(basin.saltVolume, excess * (basin.saltVolume / basin.volume))
+                : 0.0;
+            basin.saltVolume -= saltOut;
+            peer.saltVolume += saltOut;
             basin.volume = basin.capacity;
-            peer.seawater |= basin.seawater;
-            if (basin.volume == 0.0) basin.seawater = false;
+            basin.seawater = basin.volume > 0.0 && basin.saltVolume > 1.0e-3 * basin.volume;
             const int32_t beyond = outletOf(terrain, receiver);
             const double room = std::max(0.0, peer.capacity - peer.volume);
             if (beyond == id && received - peer.capacity > 1.0e-12 * received) {
@@ -348,6 +355,7 @@ void spillBasins(TerrainBasins& terrain) {
                 ++route;
             } else {
                 peer.volume = beyond != None && excess == room ? peer.capacity : received;
+                peer.seawater = peer.volume > 0.0 && peer.saltVolume > 1.0e-3 * peer.volume;
                 id = receiver;
             }
         }
@@ -359,8 +367,23 @@ void writeSurface(TerrainBasins& terrain, std::span<const int32_t> ordered,
     auto& ws = terrain.ws;
     const size_t basinCount = ws.basins.size();
     ws.surface.assign(basinCount, Surface{});
+    bool anySeawater = false;
+    int32_t maxSaltBasin = None;
+    double maxSaltVol = 0.0;
     for (int32_t i = 0; i < int32_t(basinCount); ++i) {
         ws.basins[i].parent = rootOf(ws.basins, i);
+        const auto& basin = ws.basins[i];
+        if (basin.parent != i || basin.volume == 0.0) continue;
+        if (basin.seawater) anySeawater = true;
+        if (basin.saltVolume > maxSaltVol) {
+            maxSaltVol = basin.saltVolume;
+            maxSaltBasin = i;
+        }
+    }
+    // Preserve the global marine reservoir if extreme dilution lowered every basin below
+    // the brackish threshold while saline water is still present.
+    if (!anySeawater && maxSaltBasin != None) ws.basins[maxSaltBasin].seawater = true;
+    for (int32_t i = 0; i < int32_t(basinCount); ++i) {
         const auto& basin = ws.basins[i];
         if (basin.parent != i || basin.volume == 0.0) continue;
         auto& water = ws.surface[i];

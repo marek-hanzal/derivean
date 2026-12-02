@@ -37,19 +37,11 @@ struct MagmaVolatilePartition {
     double carbonRockKgM2;
 };
 
-// Integral of the latent heat along the saturation curve, tabulated in vapor mass.
-struct WaterEnergyCurve {
-    std::array<double, 66> vaporKgM2;
-    std::array<double, 66> latentJm2;
-};
-
 GasPressures gasPressures(DryGasColumn dry, double vaporKgM2);
 WaterPartition partitionWater(DryGasColumn dry, double kelvin, double availableKgM2, double dissolvedPerRootPa);
 MagmaVolatilePartition partitionMagmaVolatiles(double oxygenWeightPa, double kelvin,
                                               double waterKgM2, double waterPerRootPa,
                                               double carbonKgM2, double carbonPerPa);
-WaterEnergyCurve waterEnergyCurve(DryGasColumn dry);
-double waterLatentJm2(const WaterEnergyCurve& curve, double vaporKgM2);
 WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa);
 double saturatedWaterPressurePa(double kelvin);    // Pa, Murphy & Koop (2005) ice sublimation (< 273.16 K) + IAPWS liquid/supercritical
 double saturatedLiquidWaterDensity(double kelvin); // kg/m³

@@ -27,10 +27,12 @@ struct CandidateSite {
 void pickSpacedSites(const IcoGrid& grid, std::vector<CandidateSite>& cands, GeoEventKind kind,
                      size_t maxCount, std::vector<GeoSite>& out) {
     if (cands.empty()) return;
-    std::sort(cands.begin(), cands.end(), [](const CandidateSite& a, const CandidateSite& b) {
+    std::sort(cands.begin(), cands.end(), [&](const CandidateSite& a, const CandidateSite& b) {
+        if (kind == GeoEventKind::Eruption && a.submarine != b.submarine) return !a.submarine;
         return a.score != b.score ? (a.score > b.score) : (a.cell < b.cell);
     });
-    const double maxScore = std::max(cands.front().score, 1e-18);
+    double maxScore = 1e-18;
+    for (const auto& c : cands) maxScore = std::max(maxScore, c.score);
     std::vector<Vec3> picked;
     picked.reserve(maxCount);
     const size_t first = out.size();

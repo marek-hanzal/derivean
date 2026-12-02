@@ -1,5 +1,5 @@
 // Water saturation curve, boiling point, dry/moist enthalpy and atmosphere-ocean
-// phase partitioning share one thermodynamic owner (312 lines).
+// phase partitioning share one thermodynamic owner (278 lines).
 #include "sphere/fn/WaterPhase.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -215,40 +215,6 @@ MagmaVolatilePartition partitionMagmaVolatiles(double oxygenWeightPa, double kel
         else hi = ratio;
     }
     return partitionAt(std::midpoint(lo, hi));
-}
-
-WaterEnergyCurve waterEnergyCurve(DryGasColumn dry) {
-    // The temperature-dependent IAPWS terms are common to all planets and steps.
-    // Only the conversion from partial pressure to column mass depends on the dry gases.
-    static const auto saturation = [] {
-        std::array<std::array<double, 2>, 65> samples;
-        for (size_t i = 0; i < samples.size(); ++i) {
-            const double t = std::lerp(TripleKelvin, WaterCriticalKelvin, double(i) / double(samples.size() - 1));
-            samples[i] = {saturatedPressure(t), waterVaporisationHeat(t)};
-        }
-        return samples;
-    }();
-
-    WaterEnergyCurve curve{};
-    double previousLatent = saturation.front()[1];
-    for (size_t i = 0; i < saturation.size(); ++i) {
-        const auto [pressure, latent] = saturation[i];
-        const double vapor = vaporMassAt(dry, pressure);
-        curve.vaporKgM2[i + 1] = vapor;
-        curve.latentJm2[i + 1] = curve.latentJm2[i]
-            + (vapor - curve.vaporKgM2[i]) * std::midpoint(previousLatent, latent);
-        previousLatent = latent;
-    }
-    return curve;
-}
-
-double waterLatentJm2(const WaterEnergyCurve& curve, double vaporKgM2) {
-    const auto above = std::upper_bound(curve.vaporKgM2.begin(), curve.vaporKgM2.end(), vaporKgM2);
-    if (above == curve.vaporKgM2.begin()) return 0.0;
-    if (above == curve.vaporKgM2.end()) return curve.latentJm2.back();
-    const size_t i = size_t(above - curve.vaporKgM2.begin());
-    const double fraction = (vaporKgM2 - curve.vaporKgM2[i - 1]) / (curve.vaporKgM2[i] - curve.vaporKgM2[i - 1]);
-    return std::lerp(curve.latentJm2[i - 1], curve.latentJm2[i], fraction);
 }
 
 WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {

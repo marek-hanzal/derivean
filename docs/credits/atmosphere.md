@@ -336,3 +336,11 @@ Firn densification (Herron and Langway 1980) is under [ice](ice.md).
 ### Isothermal hydrostatic profile
 
 Fitzpatrick, R. (2016). *Fluid Mechanics*. University of Texas at Austin. Eq. 13.8 gives the exponential pressure profile used in `WeatherSample.cpp`. `SphereClimate.cpp` reduces that profile to the reference height where the area-weighted surface pressure matches the bulk atmosphere. [Isothermal atmosphere](https://farside.ph.utexas.edu/teaching/336L/Fluid/node186.html)
+
+### U.S. Standard Atmosphere 1976: reference tropospheric lapse and scale height
+NOAA, NASA, U.S. Air Force (1976). *U.S. Standard Atmosphere, 1976*. NOAA-S/T 76-1562, U.S. Government Printing Office, Washington, D.C.
+- **Model:** reference tropospheric lapse rate `6.5 K/km` and scale height `8.4 km` alongside gas-law $H = R T / (M g)$ and moist adiabatic lapse rate $\Gamma_m$ in `@simulation/src/sphere/constant/Weather.hpp`.
+
+### Eady 1949: baroclinic instability
+Eady, E. T. (1949). Long waves and cyclone waves. *Tellus* 1(3), 33–52. doi:10.3402/tellusa.v1i3.8507
+- **Model:** baroclinic eddy vorticity growth driven by resolved horizontal temperature gradients $\nabla_H T$ and Coriolis parameter $f$ in `@simulation/src/sphere/fn/SpectralAir.cpp`.

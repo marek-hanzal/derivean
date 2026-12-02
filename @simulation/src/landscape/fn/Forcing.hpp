@@ -48,8 +48,20 @@ double seaLevelAt(const Setting& setting, double time);
 
 inline constexpr float StormShare = 0.06f;
 
+// Energy-limited Priestley & Taylor (1972) potential evapotranspiration (m/yr) from
+// local annual mean temperature (°C): PET = α_PT * [Δ/(Δ + γ)] * R_n / (ρ_w L_v),
+// with α_PT = 1.26, γ = 66 Pa/K, and saturating net surface radiation R_n(T).
 inline float evaporativeDemand(float temperature) {
-    return std::clamp(0.25f + 0.035f * temperature, 0.05f, 1.6f);
+    const double tc = std::clamp(double(temperature), -40.0, 95.0);
+    const double denom = tc + 237.3;
+    const double esPa = 610.8 * exact::exp((17.27 * tc) / denom);
+    const double delta = (4098.0 * esPa) / (denom * denom); // d(e_s)/dT in Pa/K
+    constexpr double Gamma = 66.0;                          // Pa/K psychrometric constant
+    constexpr double AlphaPT = 1.26;                        // Priestley & Taylor (1972)
+    constexpr double Wm2ToMPerYr = 31557600.0 / (1000.0 * 2.45e6); // 1 W/m² -> m/yr liquid equivalent
+    const double netRadWm2 = std::clamp(58.0 + 1.15 * std::max(tc, -20.0), 15.0, 145.0);
+    const double pet = AlphaPT * (delta / (delta + Gamma)) * netRadWm2 * Wm2ToMPerYr;
+    return float(std::clamp(pet, 0.05, 2.5));
 }
 
 // Annual runoff in m/yr from precipitation and the local annual mean temperature.
