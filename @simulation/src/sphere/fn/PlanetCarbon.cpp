@@ -1,4 +1,4 @@
-// Cohesive global carbon-calcium cycle (356 lines): magma-ocean CO2 degassing,
+// Cohesive global carbon-calcium cycle (358 lines): magma-ocean CO2 degassing,
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
@@ -288,6 +288,8 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
         const int substeps = std::clamp(int(std::ceil(dtYears / MaxCarbonSubstepYears)), 1, 8);
         const double subDt = dtYears / double(substeps);
         const double initialCo2Bar = std::max(1.0e-7, planet.state.co2Bar);
+        const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0
+            ? prepareCarbonWeathering(planet, workers) : CarbonWeatheringCache{};
         for (int step = 0; step < substeps; ++step) {
             if (mobile <= 0.0) break;
             if (step > 0) {
@@ -300,7 +302,7 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
             }
             if (carbon.silicateCalciumMol > 0.0) {
                 const auto pressures = gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam);
-                const double cations = weatherableCationsMol(planet, pressures.carbonPa, solution.pH, subDt, workers);
+                const double cations = weatherableCationsMol(weatheringCache, pressures.carbonPa, solution.pH, subDt);
                 // Carbonic weathering converts two CO₂ into bicarbonate per Ca (Kojima et al. 1997).
                 const double acidCapacity = 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol);
                 const double weathered = std::min({cations, carbon.silicateCalciumMol, acidCapacity});

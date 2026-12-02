@@ -1,4 +1,4 @@
-// Planet construction and geological clock (444 lines). Startup and live
+// Planet construction and geological clock (454 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -222,8 +222,10 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             stepPlanetCarbon(planet, 0.0, workers);
         }
     }
-    if (!planet.marineCellM3.empty() && (planet.surfaceWater > 0.0 || wasWet))
+    if (!planet.marineCellM3.empty() && (planet.surfaceWater > 0.0 || wasWet)) {
+        ScopedSphereTimer timer(prof ? &prof->publishMarineUs : nullptr);
         publishSphereMarineGeometry(planet, false);
+    }
     {
         ScopedSphereTimer timer(prof ? &prof->landformUs : nullptr);
         advanceSphereLandform(planet, workers, dtYears, weathered);
@@ -306,7 +308,13 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
             // spatial predictor is only needed when a geological step can fit.
             const double minimum = adaptive ? std::min(nominal, MinCondensationStepYears) : nominal;
             if (remaining < minimum) break;
-            planet.nextStepYears = adaptive ? condensationStepYears(planet, nominal, workers) : nominal;
+            if (adaptive) {
+                SphereProfile* prof = activeSphereProfile();
+                ScopedSphereTimer timer(prof ? &prof->condensationUs : nullptr);
+                planet.nextStepYears = condensationStepYears(planet, nominal, workers);
+            } else {
+                planet.nextStepYears = nominal;
+            }
         }
         if (remaining < planet.nextStepYears) break;
         runGeologicalStep(planet, planet.nextStepYears, workers, &tectonicsScratch, &spectralWs);
@@ -325,6 +333,8 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
 } // namespace
 
 void publishSpherePlanetSurface(SpherePlanet& planet, Workers* workers) {
+    SphereProfile* prof = activeSphereProfile();
+    ScopedSphereTimer timer(prof ? &prof->publishSurfaceUs : nullptr);
     publishSurface(planet, workers);
 }
 

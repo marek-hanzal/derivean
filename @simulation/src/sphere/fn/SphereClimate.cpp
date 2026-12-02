@@ -1,4 +1,4 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (420 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (425 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
@@ -12,6 +12,7 @@
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 
 #include <algorithm>
 #include <array>
@@ -142,6 +143,10 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const bool nearModernSpin = std::abs(hadleyRad - std::numbers::pi / 6.0) < 0.03;
     const StaticClimateTable* staticTable = (grid.level >= 0 && grid.level <= 7) ? &staticClimateFor(grid) : nullptr;
     const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr) && nearModernSpin;
+    if (!useStaticUpwind) {
+        if (SphereProfile* prof = activeSphereProfile())
+            prof->dynamicUpwindSteps.fetch_add(1, std::memory_order_relaxed);
+    }
     // Clausius-Clapeyron / radiative-convective hydrological intensity scaling (~+3.2%/K;
     // Held & Soden 2006; Allen & Ingram 2002), restoring positive runoff-temperature feedback.
     const double thermoPrecipScale = exact::exp(std::clamp(0.032 * (planet.surfaceKelvin - 288.0), -2.5, 2.2));

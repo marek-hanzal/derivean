@@ -24,9 +24,10 @@ bool hasRelief(const SphereLandform& landform, const TriangleSample& coarse) {
 
 } // namespace
 
-LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const TriangleSample& coarse) {
+LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const TriangleSample& coarse,
+                                          int32_t coarseFace) {
     if (!hasRelief(landform, coarse)) return {};
-    return interpolateRelief(landform, locateSphereDetailTriangle(*landform.grid, coarse));
+    return interpolateRelief(landform, locateSphereDetailTriangle(*landform.grid, coarse, nullptr, coarseFace));
 }
 
 LandformSample sampleSphereLandform(const SphereLandform& landform, const TriangleSample& coarse,

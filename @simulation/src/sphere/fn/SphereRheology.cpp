@@ -1,4 +1,4 @@
-// Cohesive viscoplastic sheet rheology (670 lines): column prep, slab pull, Eisenstat-Walker
+// Cohesive viscoplastic sheet rheology (676 lines): column prep, slab pull, Eisenstat-Walker
 // Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
@@ -17,6 +17,7 @@
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -67,8 +68,7 @@ SphereRheologyWorkspacePtr makeSphereRheologyWorkspace() {
 
 namespace {
 
-LidColumnStress columnStressAt(const SpherePlanet& planet, int cell) {
-    const auto load = sphereColumnLoadAt(planet, size_t(cell));
+LidColumnStress columnStressFromLoad(const SpherePlanet& planet, int cell, const SphereColumnLoad& load) {
     const double potential = load.potential * JulianYear / BasalDrag;
     // Positive crustal thickening restoring stiffness dG/dln(h_c) (England & McKenzie 1982;
     // Ghosh et al. 2009), decoupled from any cratonic keel GPE offset and evaluated at a
@@ -141,6 +141,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     else ws.slabPull.clear();
     if (hasUnderthrust) flow.openedCells.assign(nSize, 0);
     else flow.openedCells.clear();
+    flow.columnLoads.resize(nSize);
 
     const double seconds = dtYears * JulianYear;
     double lidEnergy = 0.0;
@@ -181,8 +182,11 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                 planet.divergence[size_t(i)] = planet.shearRate[size_t(i)] = planet.strainRate[size_t(i)] = 0.0f;
                 planet.viscosity[size_t(i)] = 0.0f;
                 ws.columnStress[size_t(i)] = {};
+                flow.columnLoads[size_t(i)] = {};
             } else {
-                ws.columnStress[size_t(i)] = columnStressAt(planet, i);
+                const auto load = sphereColumnLoadAt(planet, size_t(i));
+                flow.columnLoads[size_t(i)] = load;
+                ws.columnStress[size_t(i)] = columnStressFromLoad(planet, i, load);
                 ws.rates[size_t(i)].strain = priorThickness > 0.0 ? double(planet.strainRate[size_t(i)]) : 1.0e-15 * JulianYear;
                 ws.rates[size_t(i)].divergence = priorThickness > 0.0 ? double(planet.divergence[size_t(i)]) : 0.0;
             }
@@ -359,7 +363,9 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     double rmsDeltaLogSinceMg = 0.0;
     bool stateMatchesBest = false;
 
+    SphereProfile* prof = activeSphereProfile();
     for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
+        if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
         forCells(n, workers, [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
                 const double thickness = ws.cachedLid[size_t(i)];

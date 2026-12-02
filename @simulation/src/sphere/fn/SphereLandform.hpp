@@ -11,7 +11,8 @@ class Workers;
 
 void advanceSphereLandform(SpherePlanet& planet, Workers* workers = nullptr, double stepYears = 0.0,
                            bool runoffAvailable = true);
-LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const TriangleSample& coarse);
+LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const TriangleSample& coarse,
+                                          int32_t coarseFace = -1);
 
 struct LandformSample {
     LandformLayers layers{};

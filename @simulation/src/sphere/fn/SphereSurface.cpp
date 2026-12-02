@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (519 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (522 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
@@ -13,6 +13,7 @@
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include <algorithm>
@@ -247,8 +248,10 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
     });
     double error = reduceSum();
     const double target = rhsScale > 0.0 ? rhsScale * 1.0e-16 : error * 1.0e-12;
+    SphereProfile* prof = activeSphereProfile();
     constexpr int MaxIterations = 512;
     for (int iteration = 0; iteration < MaxIterations && error > target && std::isfinite(error); ++iteration) {
+        if (prof) prof->flexCgIters.fetch_add(1, std::memory_order_relaxed);
         const double denom = applyAndDot(ws.direction, true);
         if (!(denom > 0.0) || !std::isfinite(denom)) break;
         const double step = error / denom;

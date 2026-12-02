@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (329 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (340 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -291,9 +291,10 @@ int sphereAuditCommand(const Arguments& arguments) {
     if (enableProfile) {
         setActiveSphereProfile(nullptr);
         const uint64_t totalUs = profile.mantleUs + profile.heatPipesUs + profile.planetHeatUs
-            + profile.rheologyUs + profile.subductionUs + profile.crustTransportUs + profile.crustExchangeUs
-            + profile.elevationUs + profile.seaLevelUs + profile.climateUs + profile.riversUs
-            + profile.coastsUs + profile.crustWaterUs + profile.carbonUs + profile.impactsUs + profile.landformUs;
+            + profile.condensationUs + profile.rheologyUs + profile.subductionUs + profile.crustTransportUs
+            + profile.crustExchangeUs + profile.elevationUs + profile.seaLevelUs + profile.publishMarineUs
+            + profile.publishSurfaceUs + profile.climateUs + profile.riversUs + profile.coastsUs
+            + profile.crustWaterUs + profile.carbonUs + profile.impactsUs + profile.landformUs;
         const double invTotal = totalUs > 0 ? 100.0 / double(totalUs) : 0.0;
         const auto row = [&](const char* name, uint64_t us) {
             std::printf("  %-18s %9.1f ms (%5.1f%%)\n", name, double(us) / 1000.0, double(us) * invTotal);
@@ -301,10 +302,15 @@ int sphereAuditCommand(const Arguments& arguments) {
         std::printf("Profile (%llu geo steps, total %.2f s):\n",
             static_cast<unsigned long long>(profile.steps.load()), double(totalUs) / 1.0e6);
         row("rheology (total)", profile.rheologyUs);
+        row("  lidAssemble", profile.lidAssembleUs);
         row("  lidSolve (CG)", profile.lidSolveUs);
         row("seaLevel", profile.seaLevelUs);
+        row("publishMarine", profile.publishMarineUs);
+        row("publishSurface", profile.publishSurfaceUs);
         row("crustTransport", profile.crustTransportUs);
         row("landform", profile.landformUs);
+        row("  lfAdvect", profile.landformAdvectUs);
+        row("  lfRoute", profile.landformRouteUs);
         row("climate", profile.climateUs);
         row("heatPipes", profile.heatPipesUs);
         row("subduction", profile.subductionUs);
@@ -314,14 +320,19 @@ int sphereAuditCommand(const Arguments& arguments) {
         row("coasts", profile.coastsUs);
         row("crustWater", profile.crustWaterUs);
         row("planetHeat", profile.planetHeatUs);
+        row("condensation", profile.condensationUs);
         row("mantle", profile.mantleUs);
         row("carbon", profile.carbonUs);
         row("impacts", profile.impactsUs);
         const uint64_t solves = profile.lidSolves.load();
         const uint64_t cgIters = profile.lidCgIters.load();
-        std::printf("  Counters: lidSolves=%llu lidCgIters=%llu (avg %.1f/solve) | crustSubsteps=%llu | seaLevelCalls=%llu\n",
+        std::printf("  Counters: lidSolves=%llu lidCgIters=%llu (avg %.1f/solve) mgRebuilds=%llu picard=%llu | flexCgIters=%llu | dynUpwind=%llu | crustSubsteps=%llu | seaLevelCalls=%llu\n",
             static_cast<unsigned long long>(solves), static_cast<unsigned long long>(cgIters),
             solves > 0 ? double(cgIters) / double(solves) : 0.0,
+            static_cast<unsigned long long>(profile.mgRebuilds.load()),
+            static_cast<unsigned long long>(profile.picardPasses.load()),
+            static_cast<unsigned long long>(profile.flexCgIters.load()),
+            static_cast<unsigned long long>(profile.dynamicUpwindSteps.load()),
             static_cast<unsigned long long>(profile.crustSubsteps.load()),
             static_cast<unsigned long long>(profile.seaLevelCalls.load()));
     }

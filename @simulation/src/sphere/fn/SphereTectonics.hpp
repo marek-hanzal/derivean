@@ -1,5 +1,6 @@
 #pragma once
 
+#include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/type/SphereTectonics.hpp"
@@ -16,6 +17,7 @@ struct SpherePlanet;
 // released automatically on exit without retaining thread_local memory).
 struct SphereTectonicsScratch {
     SphereRheologyWorkspacePtr rheology;
+    SphereSubductionScratchPtr subduction;
     LidFlow flow;
     std::vector<ArcSupply> totalArc;
     std::vector<ArcSupply> stepArc;

@@ -1,4 +1,4 @@
-// Lock-free spin-then-park worker pool and priority-ordered task queue (372 lines).
+// Lock-free spin-then-park worker pool and priority-ordered task queue (378 lines).
 #include "core/service/Workers.hpp"
 
 #include <algorithm>
@@ -198,9 +198,11 @@ void Workers::runSlotParts(ParallelSlot& slot, int slotIndex, bool applyClaim) {
     const auto invoke = slot.invoke;
     const uint32_t clearMask = ~(1u << slotIndex);
     auto finishPart = [&]() {
-        if (slot.remainingParts.fetch_sub(1, std::memory_order_seq_cst) == 1
-            && slot.callerWaiting.load(std::memory_order_seq_cst))
-            slot.remainingParts.notify_one();
+        if (slot.remainingParts.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            if (slot.callerWaiting.load(std::memory_order_relaxed))
+                slot.remainingParts.notify_one();
+        }
     };
     if (applyClaim) {
         const Claim claim(slot.priority);
@@ -232,15 +234,17 @@ bool Workers::tryWorkSlot(int ceiling) {
         const int idx = std::countr_zero(mask);
         mask &= mask - 1;
         ParallelSlot& slot = slots_[size_t(idx)];
-        if (slot.state.load(std::memory_order_acquire) != 1) continue;
-        slot.activeWorkers.fetch_add(1, std::memory_order_seq_cst);
+        if ((slot.header.load(std::memory_order_relaxed) & 3ULL) != 3ULL) continue;
+        // Single hardware atomic fetch_add (zero CAS retry storm across 16 cores);
+        // if the slot retired concurrently ((h & 3) != 3), release immediately without touching fields.
+        const uint64_t h = slot.header.fetch_add(4ULL, std::memory_order_acquire);
         bool ran = false;
-        if (slot.state.load(std::memory_order_seq_cst) == 1 && slot.priority > ceiling
+        if ((h & 3ULL) == 3ULL && slot.priority > ceiling
             && slot.nextPart.load(std::memory_order_relaxed) < slot.parts) {
             runSlotParts(slot, idx, true);
             ran = true;
         }
-        slot.activeWorkers.fetch_sub(1, std::memory_order_release);
+        slot.header.fetch_sub(4ULL, std::memory_order_release);
         if (ran) return true;
     }
     return false;
@@ -315,11 +319,17 @@ void Workers::parallelForRaw(int count, const void* body, void (*invoke)(const v
         invoke(body, 0, count);
         return;
     }
+    static thread_local int slotCursor = 0;
     int slotIndex = -1;
-    for (int i = 0; i < MaxParallelSlots; ++i) {
-        uint32_t expected = 0;
-        if (slots_[size_t(i)].state.compare_exchange_strong(expected, 2u, std::memory_order_acquire, std::memory_order_relaxed)) {
+    for (int probe = 0; probe < MaxParallelSlots; ++probe) {
+        const int i = (slotCursor + probe) & (MaxParallelSlots - 1);
+        uint64_t expected = slots_[size_t(i)].header.load(std::memory_order_relaxed);
+        if ((expected & 0x3FFFFULL) == 0 &&
+            slots_[size_t(i)].header.compare_exchange_strong(
+                expected, expected + (1ULL << 18) + 2ULL,
+                std::memory_order_acquire, std::memory_order_relaxed)) {
             slotIndex = i;
+            slotCursor = (i + 1) & (MaxParallelSlots - 1);
             break;
         }
     }
@@ -336,7 +346,7 @@ void Workers::parallelForRaw(int count, const void* body, void (*invoke)(const v
     slot.nextPart.store(0, std::memory_order_relaxed);
     slot.remainingParts.store(parts, std::memory_order_relaxed);
     slot.callerWaiting.store(false, std::memory_order_relaxed);
-    slot.state.store(1u, std::memory_order_release);
+    slot.header.fetch_or(1ULL, std::memory_order_release);
     activeSlotsMask_.fetch_or(1u << slotIndex, std::memory_order_seq_cst);
     wakeWorkers(parts - 1);
 
@@ -359,14 +369,10 @@ void Workers::parallelForRaw(int count, const void* body, void (*invoke)(const v
         slot.callerWaiting.store(false, std::memory_order_relaxed);
     }
 
+    // Retire slot asynchronously: clearing active+claimed lets the last departing worker
+    // release the slot naturally without stalling the caller on a tail spin.
     activeSlotsMask_.fetch_and(~(1u << slotIndex), std::memory_order_release);
-    slot.state.store(2u, std::memory_order_seq_cst);
-    int drainSpins = 0;
-    while (slot.activeWorkers.load(std::memory_order_seq_cst) > 0) {
-        if (drainSpins < 4096) { ++drainSpins; cpuPause(); }
-        else std::this_thread::yield();
-    }
-    slot.state.store(0u, std::memory_order_release);
+    slot.header.fetch_and(~3ULL, std::memory_order_release);
 }
 
 } // namespace derivean::sim

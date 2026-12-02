@@ -1,4 +1,4 @@
-// Cohesive tectonic substep coordinator (281 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (285 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -218,6 +218,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     SphereTectonicsScratch localScratch;
     SphereTectonicsScratch& sc = externalScratch ? *externalScratch : localScratch;
     if (!sc.rheology) sc.rheology = makeSphereRheologyWorkspace();
+    if (!sc.subduction) sc.subduction = makeSphereSubductionScratch();
 
     {
         ScopedSphereTimer timer(prof ? &prof->rheologyUs : nullptr);
@@ -230,7 +231,8 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         planet.tectonics.slabPullMass.clear();
         if (!planet.tectonics.underthrust.empty()) {
             ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
-            subductSphereCrustInto(planet, dtYears, planet.tectonics.arcSupply, workers, {}, sc.flow.openedCells);
+            subductSphereCrustInto(planet, dtYears, planet.tectonics.arcSupply, workers, {}, sc.flow.openedCells,
+                                   {}, {}, nullptr, sc.subduction.get());
         }
         return;
     }
@@ -259,7 +261,9 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         {
             ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
             subductSphereCrustInto(planet, subDt, sc.stepArc, workers, sc.flow.compression, sc.flow.openedCells,
-                                   sc.flux, sc.flow.localizedClosing, &sc.stepEdgeSlip);
+                                   sc.flux, sc.flow.localizedClosing, &sc.stepEdgeSlip, sc.subduction.get(),
+                                   s == 0 ? std::span<const SphereColumnLoad>(sc.flow.columnLoads)
+                                          : std::span<const SphereColumnLoad>{});
         }
         for (size_t i = 0; i < sc.totalArc.size(); ++i) {
             sc.totalArc[i].basalt += sc.stepArc[i].basalt;
@@ -270,7 +274,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
             moveSphereCrust(planet, sc.flux, subDt, workers);
         }
     }
-    recordStepMegathrustQuake(planet, sc.stepEdgeSlip);
+    recordStepMegathrustQuake(planet, sc.stepEdgeSlip, workers);
     planet.tectonics.arcSupply.swap(sc.totalArc);
     {
         ScopedSphereTimer timer(prof ? &prof->crustExchangeUs : nullptr);

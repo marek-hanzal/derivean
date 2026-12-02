@@ -95,9 +95,10 @@ struct LidMomentumGeometry {
 };
 
 struct LidMomentumWorkspace {
+    std::vector<double> invLengthSquared;
     std::vector<TriangleStress> triangles;
     std::vector<Block2x2> edgeBlocks;
-    std::vector<Block2x2> diag, inv;
+    std::vector<Block2x2> diag;
     std::vector<LidRow> rows;
     std::vector<LidRowF32> rowsF32;
     std::vector<TangentVector> tangentVelocity, bestTangentVelocity;
@@ -115,6 +116,11 @@ struct LidMomentumWorkspace {
     const IcoGrid* mgGrid{};
     bool mgReady{false};
 };
+
+inline double harmonicTriLengthFromInv(double invA, double invB, double invC) {
+    if (!(invA > 0.0 && invB > 0.0 && invC > 0.0)) return 0.0;
+    return 3.0 / (invA + invB + invC);
+}
 
 inline double harmonicTriLength(double a, double b, double c) {
     // Reuss serial (harmonic) triangle compliance allows a single 1-cell fault to

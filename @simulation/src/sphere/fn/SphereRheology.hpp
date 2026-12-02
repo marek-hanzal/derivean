@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sphere/fn/SphereColumnLoad.hpp"
+
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -21,6 +23,7 @@ struct LidFlow {
     std::vector<double> compression; // N/m of available normal compression at a closed contact
     std::vector<double> localizedClosing; // m/yr of excess plastic shortening localized on each edge
     std::vector<uint8_t> openedCells; // throughgoing mechanical attachments break during an open phase
+    std::vector<SphereColumnLoad> columnLoads; // cached per-cell column loads for substep 0 subduction
 };
 
 // Allocates a reusable rheology + GMG-PCG workspace bound to the caller's lifetime (zero thread_local RAM).

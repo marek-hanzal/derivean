@@ -1,7 +1,9 @@
 #pragma once
 
+#include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/type/SphereTectonics.hpp"
 
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -9,6 +11,14 @@ namespace derivean::sim {
 
 class Workers;
 struct SpherePlanet;
+struct SphereSubductionScratch;
+
+struct SphereSubductionScratchDeleter {
+    void operator()(SphereSubductionScratch* s) const noexcept;
+};
+using SphereSubductionScratchPtr = std::unique_ptr<SphereSubductionScratch, SphereSubductionScratchDeleter>;
+
+SphereSubductionScratchPtr makeSphereSubductionScratch();
 
 struct MegathrustPeak {
     double moment{};
@@ -26,8 +36,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             Workers* workers = nullptr,
                             std::span<const double> compression = {}, std::span<const uint8_t> openedCells = {},
                             std::span<double> edgeFlux = {}, std::span<const double> localizedClosing = {},
-                            std::vector<double>* edgeSlipAccumM = nullptr);
-void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM);
+                            std::vector<double>* edgeSlipAccumM = nullptr,
+                            SphereSubductionScratch* scratch = nullptr,
+                            std::span<const SphereColumnLoad> cachedColumnLoads = {});
+void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, Workers* workers = nullptr);
 void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
 
 } // namespace derivean::sim

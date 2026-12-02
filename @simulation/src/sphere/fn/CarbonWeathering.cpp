@@ -85,9 +85,9 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
 
 } // namespace
 
-double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double oceanPH,
-                             double dtYears, Workers* workers) {
-    if (planet.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
+CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Workers* workers) {
+    CarbonWeatheringCache cache;
+    if (planet.surfaceWater <= 0.0 || !planet.grid) return cache;
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const bool hasRain = planet.precipitation.size() == n;
@@ -100,90 +100,104 @@ double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double
 
     // Biological weathering enhancement scales continental silicate dissolution
     // from abiotic bare rock (~0.30) to vegetated modern continents (~1.0; Berner 1997).
-    const double landShare = std::lerp(AbioticLandShare, 1.0, std::clamp(planet.state.landFlora, 0.0, 1.0));
-    const double landRate = std::isfinite(carbonPa) ? landShare * LandDissolution / ReferenceLandArea
-        * exact::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) : 0.0;
+    cache.landShare = std::lerp(AbioticLandShare, 1.0, std::clamp(planet.state.landFlora, 0.0, 1.0));
     // Seafloor hydrothermal carbonation scales with actual spreading-ridge magma production
     // (Coogan & Gillis 2013; Foley 2015; Alt & Teagle 1999) and drops cleanly to 0.0 at
     // tectonic death (ridgeMagmaKm3Yr == 0), never floored at an immortal 0.20 baseline.
     const double spreadScale = std::clamp(planet.state.ridgeMagmaKm3Yr / ReferenceRidgeMagmaKm3Yr, 0.0, 20.0);
-    const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / ReferenceOceanArea
-        * exact::pow(10.0, SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
+    cache.marineCap = MarineSupplyMaxMolYr * spreadScale;
     const double deepK = std::max(271.15, ReferenceDeepK + planet.surfaceKelvin - ReferenceSurfaceK);
     constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
     constexpr int CellsPerBlock = 2048;
     const int blocks = (grid.cells + CellsPerBlock - 1) / CellsPerBlock;
-    std::vector<double> partialLand(size_t(blocks), 0.0);
-    std::vector<double> partialMarineRate(size_t(blocks), 0.0);
+    std::vector<double> partialMarineBase(size_t(blocks), 0.0);
+    std::vector<std::vector<LandCellWeathering>> blockLand(static_cast<size_t>(blocks));
     const auto sumColumns = [&](int begin, int end) {
         for (int block = begin; block < end; ++block) {
-            double localLand = 0.0;
-            double localMarineRate = 0.0;
+            double localMarineBase = 0.0;
+            auto& localLand = blockLand[size_t(block)];
             const int first = block * CellsPerBlock;
-            for (int i = first; i < std::min(first + CellsPerBlock, grid.cells); ++i) {
+            const int last = std::min(first + CellsPerBlock, grid.cells);
+            for (int i = first; i < last; ++i) {
                 const double lid = lithosphereDepthAt(planet, size_t(i));
                 if (lid <= 0.0) continue;
-                const double area = grid.area[i];
-                double solidShare = hasMagmaShare ? 1.0 - double(planet.magmaShare[i]) : 1.0;
-                if (hasLava && planet.magmaticCrust[i].lava.volume > 0.0) {
-                    const double lava = planet.magmaticCrust[i].lava.volume / area;
-                    const double relief = hasSlope ? length(planet.macroGrad[i]) * std::sqrt(area) : 0.0;
+                const double area = grid.area[size_t(i)];
+                double solidShare = hasMagmaShare ? 1.0 - double(planet.magmaShare[size_t(i)]) : 1.0;
+                if (hasLava && planet.magmaticCrust[size_t(i)].lava.volume > 0.0) {
+                    const double lava = planet.magmaticCrust[size_t(i)].lava.volume / area;
+                    const double relief = hasSlope ? length(planet.macroGrad[size_t(i)]) * std::sqrt(area) : 0.0;
                     solidShare *= 1.0 - lava / std::max(lava, relief);
                 }
                 if (solidShare <= 0.0) continue;
-                const double basalt = planet.basalt[i] / area;
-                const double felsic = planet.felsic[i] / area;
-                const double felsicSediment = planet.sediment[i] / area;
-                const double basaltSediment = hasBasaltSediment ? planet.basaltSediment[i] / area : 0.0;
+                const double basalt = planet.basalt[size_t(i)] / area;
+                const double felsic = planet.felsic[size_t(i)] / area;
+                const double felsicSediment = planet.sediment[size_t(i)] / area;
+                const double basaltSediment = hasBasaltSediment ? planet.basaltSediment[size_t(i)] / area : 0.0;
                 const double cover = sedimentVolume(felsicSediment, basaltSediment);
-                const double ground = planet.elevation[i];
-                const double fresh = hasFreshwater ? planet.freshwaterLevel[i] : DryWaterLevel;
+                const double ground = planet.elevation[size_t(i)];
+                const double fresh = hasFreshwater ? planet.freshwaterLevel[size_t(i)] : DryWaterLevel;
                 const double head = marineLevelAt(planet, size_t(i));
                 const double saltDepth = head - std::max(ground, fresh);
-                const double kelvin = hasTemperature ? planet.temperature[i] : planet.surfaceKelvin;
+                const double kelvin = hasTemperature ? planet.temperature[size_t(i)] : planet.surfaceKelvin;
                 if (head != DryWaterLevel && saltDepth > 0.0) {
-                    // Seafloor hydrothermal carbonation persists through thin pelagic cover
-                    // along oceanic faults, sealing smoothly under >6 km continental crust
-                    // (Coogan & Gillis 2013; Krissansen-Totton et al. 2018).
                     const double marineCover = cover + felsic;
                     const double coverSeal = std::clamp(1.0 - std::max(0.0, marineCover - 1000.0) / 5000.0, 0.0, 1.0);
                     const double basaltReach = std::min({basalt, std::max(0.0, lid - marineCover),
                                                          CrustHydrationDepthM * coverSeal});
-                    if (basaltReach <= 0.0 || marineRate <= 0.0) continue;
-                    // Appendix C's empirical pore warming over the seabed;
-                    // shallow basins follow local water temperature. Abyssal off-axis
-                    // hydrothermal circulation at 3-4 km depth is driven by oceanic heat flow,
-                    // not surface sea-ice cover (Coogan & Gillis 2013).
+                    if (basaltReach <= 0.0) continue;
                     const double bottom = std::lerp(kelvin, std::min(kelvin, deepK), saltDepth / (MixedDepth + saltDepth));
                     const double poreK = bottom + PoreWarmingK;
                     if (poreK <= 0.0) continue;
-                    const double kinetics = marineRate * (basaltReach / CrustHydrationDepthM)
+                    localMarineBase += area * solidShare * (basaltReach / CrustHydrationDepthM)
                         * exact::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
-                    localMarineRate += area * solidShare * kinetics;
-                } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin && landRate > 0.0) {
-                    const double runoff = runoffOf(planet.precipitation[i], float(kelvin - 273.15));
+                } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin) {
+                    const double runoff = runoffOf(planet.precipitation[size_t(i)], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
-                    const double slope = hasSlope ? length(planet.macroGrad[i]) : 0.0;
+                    const double slope = hasSlope ? length(planet.macroGrad[size_t(i)]) : 0.0;
                     const auto [supplyRate, caConc] = landSupplyRateMolM2Yr(lid, felsic, basalt, felsicSediment, basaltSediment,
                                                                             cover, slope, runoff);
-                    const double kinetics = landRate * (caConc / FelsicReferenceMolM3) * (runoff / ReferenceRunoff)
+                    if (supplyRate <= 0.0 || caConc <= 0.0) continue;
+                    const double kineticBase = (caConc / FelsicReferenceMolM3) * (runoff / ReferenceRunoff)
                         * exact::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
-                    localLand += area * solidShare * weatheredRateMolM2Yr(supplyRate, kinetics) * dtYears;
+                    if (kineticBase > 0.0)
+                        localLand.push_back({area * solidShare, supplyRate, kineticBase});
                 }
             }
-            partialLand[block] = localLand;
-            partialMarineRate[block] = localMarineRate;
+            partialMarineBase[size_t(block)] = localMarineBase;
         }
     };
     if (workers && grid.cells >= 8192 && blocks > 1) workers->parallelFor(blocks, sumColumns);
     else sumColumns(0, blocks);
-    const double landMol = std::accumulate(partialLand.begin(), partialLand.end(), 0.0);
-    const double marineKineticRate = std::accumulate(partialMarineRate.begin(), partialMarineRate.end(), 0.0);
-    // Smooth global supply cap tied to fresh oceanic crust production (Foley 2015; KT18).
-    const double marineCap = MarineSupplyMaxMolYr * spreadScale;
-    const double marineMol = (marineKineticRate > 0.0 && marineCap > 0.0)
-        ? (marineCap * -exact::expm1(-marineKineticRate / marineCap)) * dtYears : 0.0;
+    cache.marineBaseTotal = std::accumulate(partialMarineBase.begin(), partialMarineBase.end(), 0.0);
+    size_t totalLand = 0;
+    for (const auto& bl : blockLand) totalLand += bl.size();
+    cache.landCells.reserve(totalLand);
+    for (const auto& bl : blockLand) cache.landCells.insert(cache.landCells.end(), bl.begin(), bl.end());
+    cache.valid = true;
+    return cache;
+}
+
+double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa, double oceanPH, double dtYears) {
+    if (!cache.valid || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
+    const double landRate = std::isfinite(carbonPa) ? cache.landShare * LandDissolution / ReferenceLandArea
+        * exact::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) : 0.0;
+    const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / ReferenceOceanArea
+        * exact::pow(10.0, SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
+    double landMol = 0.0;
+    if (landRate > 0.0 && !cache.landCells.empty()) {
+        for (const auto& c : cache.landCells)
+            landMol += c.areaSolid * weatheredRateMolM2Yr(c.supplyRate, landRate * c.kineticBase) * dtYears;
+    }
+    const double marineKineticRate = marineRate * cache.marineBaseTotal;
+    const double marineMol = (marineKineticRate > 0.0 && cache.marineCap > 0.0)
+        ? (cache.marineCap * -exact::expm1(-marineKineticRate / cache.marineCap)) * dtYears : 0.0;
     return landMol + marineMol;
+}
+
+double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double oceanPH,
+                             double dtYears, Workers* workers) {
+    if (planet.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
+    return weatherableCationsMol(prepareCarbonWeathering(planet, workers), carbonPa, oceanPH, dtYears);
 }
 
 } // namespace derivean::sim

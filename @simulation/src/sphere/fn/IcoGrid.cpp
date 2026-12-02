@@ -1,4 +1,4 @@
-// Icosahedral topology, derived geometry and spherical lookup share this owner (306 lines).
+// Icosahedral topology, derived geometry and spherical lookup share this owner (311 lines).
 #include "sphere/fn/IcoGrid.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -272,7 +272,7 @@ int32_t locateCell(const IcoGrid& grid, Vec3 dir, int32_t hint) {
     }
 }
 
-TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint) {
+TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint, int32_t* faceOut) {
     const Vec3 u = normalized(dir);
     const int32_t c = locateCell(grid, u, hint);
     const uint8_t deg = grid.degree[size_t(c)];
@@ -297,6 +297,11 @@ TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint) {
         }
     }
     const int32_t b = nbs[size_t(bestK)], a = nbs[size_t((bestK + 1) % deg)];
+    if (faceOut) {
+        const auto& edge = grid.edges[size_t(grid.cellEdges[size_t(c)][size_t(bestK)])];
+        const auto& tv = grid.triangles[size_t(edge.triA)].v;
+        *faceOut = (tv[0] == a || tv[1] == a || tv[2] == a) ? edge.triA : edge.triB;
+    }
     const double w0 = std::max(0.0, bestW[0]), w1 = std::max(0.0, bestW[1]), w2 = std::max(0.0, bestW[2]);
     const double sum = w0 + w1 + w2;
     if (sum <= 0) return {{c, b, a}, {1.0, 0.0, 0.0}};

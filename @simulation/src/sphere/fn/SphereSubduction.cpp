@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (916 lines).
+// Transit and arc projection stay in that contact's owner (1016 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -187,11 +187,100 @@ Vec3 slabPullForceAt(const SpherePlanet& planet, std::size_t cell, std::span<con
     return pull;
 }
 
+struct SubductionColumn {
+    double lidM{};
+    SphereColumnLoad load{};
+};
+
+struct SubductionStagedJob {
+    int32_t cell{};
+    uint8_t side{};
+    int32_t edgeIndex{};
+    int32_t slot{-1};
+    double depth{};
+    double ambientK{};
+    double recycled{};
+    double compression{};
+    double deepExcessKg{};
+    SlabPathIntake intake;
+};
+
+struct SubductionFluxDeduct {
+    int32_t edgeIndex{};
+    double sign{};
+    double swept{};
+};
+
+struct SubductionArcEvent {
+    int32_t edge{};
+    int side{};
+    double recycled{};
+    double released{};
+};
+
+struct SubductionPullInit {
+    int32_t cell{};
+    uint8_t side{};
+    double mass{};
+};
+
+struct SubductionBlockOut {
+    double sinkingFelsic{}, recycledBasalt{}, sinkingWater{};
+    double remainingWater{}, returnedWater{}, retainedWater{};
+    double remainingLid{}, surfaceArea{}, sunkMaficHost{}, shallowCarbon{};
+    std::vector<SubductionStagedJob> staged;
+    std::vector<SubductionFluxDeduct> fluxDeducts;
+    std::vector<std::pair<int32_t, double>> accreted;
+    std::vector<SubductionArcEvent> arcEvents;
+    std::vector<SubductionPullInit> pullInits;
+    std::vector<int32_t> overridingHits;
+
+    void reset() {
+        sinkingFelsic = recycledBasalt = sinkingWater = 0.0;
+        remainingWater = returnedWater = retainedWater = 0.0;
+        remainingLid = surfaceArea = sunkMaficHost = shallowCarbon = 0.0;
+        staged.clear();
+        fluxDeducts.clear();
+        accreted.clear();
+        arcEvents.clear();
+        pullInits.clear();
+        overridingHits.clear();
+    }
+};
+
+struct SphereSubductionScratch {
+    std::vector<SubductionColumn> columns;
+    std::vector<int> pathSlot;
+    std::vector<uint8_t> activeDonor;
+    std::vector<uint8_t> overridingCell;
+    std::vector<Vec3> donorDir;
+    std::vector<uint8_t> shadowed;
+    std::vector<uint8_t> establishedMask;
+    std::vector<Vec3> shadowDir;
+    std::vector<int32_t> shadowFrontier;
+    std::vector<int32_t> nextFrontier;
+    std::vector<uint8_t> waveAdded;
+    std::vector<SubductionBlockOut> blockOuts;
+    std::vector<SubductionStagedJob> allStaged;
+    std::vector<SlabPathReturn> returns;
+    std::vector<SlabPathAdvance> deliveries;
+};
+
+void SphereSubductionScratchDeleter::operator()(SphereSubductionScratch* s) const noexcept {
+    delete s;
+}
+
+SphereSubductionScratchPtr makeSphereSubductionScratch() {
+    return SphereSubductionScratchPtr(new SphereSubductionScratch());
+}
+
 void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<ArcSupply>& arcSupply,
                             Workers* workers,
                             std::span<const double> compression, std::span<const uint8_t> openedCells,
                             std::span<double> edgeFlux, std::span<const double> localizedClosing,
-                            std::vector<double>* edgeSlipAccumM) {
+                            std::vector<double>* edgeSlipAccumM,
+                            SphereSubductionScratch* externalScratch,
+                            std::span<const SphereColumnLoad> cachedColumnLoads) {
     const IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     if ((!compression.empty() && compression.size() != grid.edges.size()) ||
@@ -201,11 +290,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         throw std::invalid_argument("subduction fields do not match the grid");
     arcSupply.assign(size_t(n), ArcSupply{});
     if (dtYears <= 0.0) return;
-    struct Column {
-        double lidM;
-        SphereColumnLoad load;
-    };
-    std::vector<Column> columns(n);
+    SphereSubductionScratch localScratch;
+    SphereSubductionScratch& sc = externalScratch ? *externalScratch : localScratch;
+    using Column = SubductionColumn;
+    auto& columns = sc.columns;
+    columns.resize(size_t(n));
     const bool hasLid = !planet.solidLid.empty();
     auto& slabWater = planet.tectonics.slabWater;
     auto& slabPullMass = planet.tectonics.slabPullMass;
@@ -219,10 +308,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     constexpr double shallowReturn = 0.96;
     constexpr double buriedReturn = 0.92;
 
+    const bool hasCachedLoads = cachedColumnLoads.size() == size_t(n);
     const auto prepareColumns = [&](int first, int last) {
         for (int i = first; i < last; ++i) {
             const double lid = lithosphereDepthAt(planet, size_t(i));
-            if (lid > 0.0) columns[size_t(i)] = {lid, sphereColumnLoadAt(planet, size_t(i))};
+            if (lid > 0.0) columns[size_t(i)] = {lid, hasCachedLoads ? cachedColumnLoads[size_t(i)] : sphereColumnLoadAt(planet, size_t(i))};
             else columns[size_t(i)] = {lid, {}};
         }
     };
@@ -237,34 +327,71 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         for (int i = 0; i < n; ++i) maficHost += planet.basalt[i] + planet.basaltSediment[i];
     const double carbonatePerMafic = maficHost > 0.0 ? planet.carbon.carbonateMol / maficHost : 0.0;
     double shallowCarbon = 0.0, arrivingCarbon = 0.0, detachedCarbon = 0.0, reattachedCarbon = 0.0;
-    std::vector<int> pathSlot(!compression.empty() || !paths.empty() ? grid.edges.size() : 0, -1);
+    auto& pathSlot = sc.pathSlot;
+    pathSlot.assign(!compression.empty() || !paths.empty() ? grid.edges.size() : 0, -1);
     // Build deterministic read-only trench role & directional back-trench shadow maps
     // strictly from actively pulling slabs (> 1e10 kg/m, ~0.05% of active slab pull;
     // Turcotte & Schubert 2014 §6.22), preventing expired exponential tails from
     // acting as eternal fossil trenches (Stern 2002).
     constexpr double ActivePullKgPerM = 1.0e10;
     constexpr double PrunePullKgPerM = 1.0e9;
-    std::vector<uint8_t> activeDonor(size_t(n), 0);
-    std::vector<uint8_t> overridingCell(size_t(n), 0);
-    std::vector<Vec3> donorDir(size_t(n), Vec3{});
-    std::vector<uint8_t> shadowed(size_t(n), 0);
-    // Snapshot pre-step established-trench bitmask per cell/side before parallel phase1
-    // so concurrent slabBasalt/slabPullMass updates never race or break canOpenNewSlot antisymmetry.
-    std::vector<uint8_t> establishedMask(size_t(n), 0);
+    auto& activeDonor = sc.activeDonor;
+    auto& overridingCell = sc.overridingCell;
+    auto& donorDir = sc.donorDir;
+    auto& shadowed = sc.shadowed;
+    auto& establishedMask = sc.establishedMask;
+    activeDonor.assign(size_t(n), 0);
+    overridingCell.assign(size_t(n), 0);
+    donorDir.assign(size_t(n), Vec3{});
+    shadowed.assign(size_t(n), 0);
+    establishedMask.assign(size_t(n), 0);
+
+    constexpr int SubBlockSize = 2048;
+    const int blockCount = (n + SubBlockSize - 1) / SubBlockSize;
+    auto& blockOuts = sc.blockOuts;
+    if (blockOuts.size() != size_t(blockCount)) blockOuts.resize(size_t(blockCount));
+    for (auto& out : blockOuts) out.reset();
+
+    // Snapshot pre-step established-trench bitmask and active deep slab-pull donors in parallel.
     const bool hasCompressionInit = !compression.empty();
     const bool hasSlabPullInit = !slabPullMass.empty();
-    for (int i = 0; i < n; ++i) {
-        const uint8_t deg = grid.degree[size_t(i)];
-        const double areaMinBasalt = 100.0 * grid.area[size_t(i)];
-        for (uint8_t k = 0; k < deg; ++k) {
-            const double edgeLen = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
-            const bool est = hasCompressionInit
-                ? (planet.tectonics.slabBasalt[size_t(i)][k] > areaMinBasalt
-                   && hasSlabPullInit && slabPullMass[size_t(i)][k] > ActivePullKgPerM * edgeLen)
-                : (planet.tectonics.slabBasalt[size_t(i)][k] > 0.0);
-            if (est) establishedMask[size_t(i)] |= uint8_t(1u << k);
+    const auto buildTrenchState = [&](int bBegin, int bEnd) {
+        for (int b = bBegin; b < bEnd; ++b) {
+            auto& hits = blockOuts[size_t(b)].overridingHits;
+            const int first = b * SubBlockSize;
+            const int last = std::min(first + SubBlockSize, n);
+            for (int i = first; i < last; ++i) {
+                const uint8_t deg = grid.degree[size_t(i)];
+                const double areaMinBasalt = 100.0 * grid.area[size_t(i)];
+                uint8_t mask = 0;
+                Vec3 dirSum{};
+                uint8_t donor = 0;
+                for (uint8_t k = 0; k < deg; ++k) {
+                    const double edgeLen = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
+                    const bool pullActive = hasSlabPullInit && slabPullMass[size_t(i)][k] > ActivePullKgPerM * edgeLen;
+                    const bool est = hasCompressionInit
+                        ? (planet.tectonics.slabBasalt[size_t(i)][k] > areaMinBasalt && pullActive)
+                        : (planet.tectonics.slabBasalt[size_t(i)][k] > 0.0);
+                    if (est) mask |= uint8_t(1u << k);
+                    if (pullActive) {
+                        const int over = grid.neighbors[size_t(i)][k];
+                        donor = 1;
+                        dirSum = dirSum + (grid.centre[size_t(over)] - grid.centre[size_t(i)]);
+                        hits.push_back(over);
+                    }
+                }
+                establishedMask[size_t(i)] = mask;
+                if (donor) {
+                    activeDonor[size_t(i)] = 1;
+                    donorDir[size_t(i)] = dirSum;
+                }
+            }
         }
-    }
+    };
+    if (workers && n >= 4096 && blockCount > 1) workers->parallelFor(blockCount, buildTrenchState);
+    else buildTrenchState(0, blockCount);
+    for (const auto& out : blockOuts)
+        for (int32_t over : out.overridingHits) overridingCell[size_t(over)] = 1;
     for (size_t slot = 0; slot < paths.size(); ++slot) {
         const auto& e = grid.edges[size_t(paths[slot].edge)];
         if (paths[slot].path.signedAttachedKg <= ActivePullKgPerM * e.length) continue;
@@ -274,26 +401,17 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         overridingCell[size_t(over)] = 1;
         donorDir[size_t(donor)] = donorDir[size_t(donor)] + (grid.centre[size_t(over)] - grid.centre[size_t(donor)]);
     }
-    if (!slabPullMass.empty()) {
-        for (int i = 0; i < n; ++i) {
-            for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
-                const double edgeLen = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
-                if (slabPullMass[size_t(i)][k] > ActivePullKgPerM * edgeLen) {
-                    const int over = grid.neighbors[size_t(i)][k];
-                    activeDonor[size_t(i)] = 1;
-                    overridingCell[size_t(over)] = 1;
-                    donorDir[size_t(i)] = donorDir[size_t(i)] + (grid.centre[size_t(over)] - grid.centre[size_t(i)]);
-                }
-            }
-        }
-    }
     // Extend back-trench flexural outer-rise shadow across a physical ~220 km
     // bending wavelength (Watts 2001; Turcotte & Schubert 2014): 1 hop on L0-L5
     // (>=223 km spacing), 2 hops on L6 (~112 km spacing) to prevent parallel
     // ocean-ocean trench rows behind an active pulling slab.
     const int shadowHops = std::max(1, int(std::lround(220'000.0 / std::max(1.0, grid.meanSpacing))));
-    std::vector<Vec3> shadowDir(size_t(n), Vec3{});
-    std::vector<int32_t> shadowFrontier;
+    auto& shadowDir = sc.shadowDir;
+    auto& shadowFrontier = sc.shadowFrontier;
+    auto& nextFrontier = sc.nextFrontier;
+    auto& waveAdded = sc.waveAdded;
+    shadowDir.assign(size_t(n), Vec3{});
+    shadowFrontier.clear();
     for (int i = 0; i < n; ++i) {
         if (!activeDonor[size_t(i)]) continue;
         const double dLen = length(donorDir[size_t(i)]);
@@ -315,8 +433,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         }
     }
     for (int hop = 1; hop < shadowHops && !shadowFrontier.empty(); ++hop) {
-        std::vector<int32_t> nextFrontier;
-        std::vector<uint8_t> waveAdded(size_t(n), 0);
+        nextFrontier.clear();
+        waveAdded.assign(size_t(n), 0);
         for (int32_t i : shadowFrontier) {
             const double dLen = length(shadowDir[size_t(i)]);
             if (dLen <= 0.0) continue;
@@ -361,48 +479,6 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         contact.path.pending.clear();
     }
 
-    struct StagedJob {
-        int32_t cell{};
-        uint8_t side{};
-        int32_t edgeIndex{};
-        int32_t slot{-1};
-        double depth{};
-        double ambientK{};
-        double recycled{};
-        double compression{};
-        double deepExcessKg{};
-        SlabPathIntake intake;
-    };
-    struct FluxDeduct {
-        int32_t edgeIndex{};
-        double sign{};
-        double swept{};
-    };
-    struct ArcEvent {
-        int32_t edge{};
-        int side{};
-        double recycled{};
-        double released{};
-    };
-    struct PullInit {
-        int32_t cell{};
-        uint8_t side{};
-        double mass{};
-    };
-    struct BlockOut {
-        double sinkingFelsic{}, recycledBasalt{}, sinkingWater{};
-        double remainingWater{}, returnedWater{}, retainedWater{};
-        double remainingLid{}, surfaceArea{}, sunkMaficHost{}, shallowCarbon{};
-        std::vector<StagedJob> staged;
-        std::vector<FluxDeduct> fluxDeducts;
-        std::vector<std::pair<int32_t, double>> accreted;
-        std::vector<ArcEvent> arcEvents;
-        std::vector<PullInit> pullInits;
-    };
-
-    constexpr int SubBlockSize = 2048;
-    const int blockCount = (n + SubBlockSize - 1) / SubBlockSize;
-    std::vector<BlockOut> blockOuts(static_cast<size_t>(blockCount));
     const bool hasSlabPull = !slabPullMass.empty();
     const bool hasSlabWater = !slabWater.empty();
     const bool hasAltered = !planet.alteredCrust.empty();
@@ -645,7 +721,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
 
     const size_t initialPaths = paths.size();
     // Collect sparse staged jobs, apply flux deductions / accreted felsic / block totals in fixed order.
-    std::vector<StagedJob> allStaged;
+    auto& allStaged = sc.allStaged;
+    allStaged.clear();
     size_t stagedCount = 0;
     for (const auto& out : blockOuts) stagedCount += out.staged.size();
     allStaged.reserve(stagedCount);
@@ -711,8 +788,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     // position and thermal history; when net buoyancy exceeds trench compression plus
     // deep slab pull, they rebound up-dip at finite Stokes velocity (Gurnis et al. 2004;
     // Stern 2002).
-    std::vector<SlabPathReturn> returns(allStaged.size());
-    std::vector<SlabPathAdvance> deliveries(allStaged.size());
+    auto& returns = sc.returns;
+    auto& deliveries = sc.deliveries;
+    returns.assign(allStaged.size(), SlabPathReturn{});
+    deliveries.assign(allStaged.size(), SlabPathAdvance{});
     const auto phase2 = [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const auto& job = allStaged[size_t(idx)];
@@ -871,26 +950,47 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
     return arcSupply;
 }
 
-void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM) {
+void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, Workers* workers) {
     if (!planet.state.magmaOceanClosed || !planet.grid || edgeSlipM.size() != planet.grid->edges.size()) return;
     const IcoGrid& grid = *planet.grid;
+    const int edgeCount = int(edgeSlipM.size());
+    constexpr double RigidityPa = 4.0e10;
+    constexpr int EdgeBlock = 4096;
+    const int blocks = (edgeCount + EdgeBlock - 1) / EdgeBlock;
+    std::vector<MegathrustPeak> blockBest(static_cast<size_t>(blocks));
+    const auto scan = [&](int bBegin, int bEnd) {
+        for (int b = bBegin; b < bEnd; ++b) {
+            MegathrustPeak best{};
+            const int first = b * EdgeBlock;
+            const int last = std::min(first + EdgeBlock, edgeCount);
+            for (int e = first; e < last; ++e) {
+                const double totalDepth = edgeSlipM[size_t(e)];
+                if (!(totalDepth > 0.0)) continue;
+                const auto& edge = grid.edges[size_t(e)];
+                const int32_t cell = edge.left;
+                const double lidM = lithosphereDepthAt(planet, size_t(cell));
+                const double lockWidth = std::clamp(lidM, 15'000.0, 180'000.0);
+                const double slipM = std::min(35.0, 0.002 * totalDepth);
+                const double moment = RigidityPa * edge.length * lockWidth * slipM;
+                if (moment > best.moment) {
+                    best.moment = moment;
+                    best.cell = cell;
+                    best.massKg = edge.length * lockWidth * slipM * BasaltDensity;
+                }
+            }
+            blockBest[size_t(b)] = best;
+        }
+    };
+    if (workers && edgeCount >= 12288 && blocks > 1) workers->parallelFor(blocks, scan);
+    else scan(0, blocks);
     double bestMoment = 0.0;
     int32_t bestCell = -1;
     double bestMass = 0.0;
-    constexpr double RigidityPa = 4.0e10;
-    for (size_t e = 0; e < edgeSlipM.size(); ++e) {
-        const double totalDepth = edgeSlipM[e];
-        if (!(totalDepth > 0.0)) continue;
-        const auto& edge = grid.edges[e];
-        const int32_t cell = edge.left;
-        const double lidM = lithosphereDepthAt(planet, size_t(cell));
-        const double lockWidth = std::clamp(lidM, 15'000.0, 180'000.0);
-        const double slipM = std::min(35.0, 0.002 * totalDepth);
-        const double moment = RigidityPa * edge.length * lockWidth * slipM;
-        if (moment > bestMoment) {
-            bestMoment = moment;
-            bestCell = cell;
-            bestMass = edge.length * lockWidth * slipM * BasaltDensity;
+    for (const auto& peak : blockBest) {
+        if (peak.moment > bestMoment) {
+            bestMoment = peak.moment;
+            bestCell = peak.cell;
+            bestMass = peak.massKg;
         }
     }
     if (bestCell >= 0 && bestMoment > 0.0) {

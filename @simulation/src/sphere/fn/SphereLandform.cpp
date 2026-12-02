@@ -1,5 +1,5 @@
 // Landform evolution shares one layer balance and capacity constraint across
-// advection, fluvial redistribution and changes in the regional bed (375 lines).
+// advection, fluvial redistribution and changes in the regional bed (401 lines).
 #include "sphere/fn/SphereLandform.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -11,6 +11,7 @@
 #include "sphere/fn/SphereDetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -248,19 +249,25 @@ void reconcileLandform(SpherePlanet& planet, Workers* workers) {
 
     // The same factor applies to the surplus and deficit of a material.
     // Trimming a single side would create an unpaid layer.
-    auto next = std::make_shared<SphereLandform>(*previous);
-    for (int owner = 0; owner < owners; ++owner) {
-        if (scale[owner] == Full) continue;
-        bool nonzero = false;
-        for (int k = detail.ownerOffsets[owner]; k < detail.ownerOffsets[owner + 1]; ++k) {
-            auto& h = next->relief[detail.ownedVertices[k]];
-            for (size_t layer = 0; layer < h.size(); ++layer) {
-                h[layer] *= scale[owner][layer];
-                nonzero |= h[layer] != 0.0f;
+    const auto applyScale = [&](SphereLandform& target, int begin, int end) {
+        for (int owner = begin; owner < end; ++owner) {
+            if (scale[size_t(owner)] == Full) continue;
+            bool nonzero = false;
+            for (int k = detail.ownerOffsets[size_t(owner)]; k < detail.ownerOffsets[size_t(owner) + 1]; ++k) {
+                auto& h = target.relief[size_t(detail.ownedVertices[size_t(k)])];
+                for (size_t layer = 0; layer < h.size(); ++layer) {
+                    h[layer] *= scale[size_t(owner)][layer];
+                    nonzero |= h[layer] != 0.0f;
+                }
             }
+            target.active[size_t(owner)] = nonzero;
         }
-        next->active[owner] = nonzero;
-    }
+    };
+    // Retain copy-on-write snapshot semantics (never mutate shared_ptr<const SphereLandform>
+    // via relaxed use_count()) while parallelizing the per-owner scaling sweep.
+    auto next = std::make_shared<SphereLandform>(*previous);
+    if (workers && owners >= 8192) workers->parallelFor(owners, [&](int b, int e) { applyScale(*next, b, e); }, 4096);
+    else applyScale(*next, 0, owners);
     planet.landform = std::move(next);
 }
 
@@ -309,62 +316,81 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
         if (workers && count >= 8192) workers->parallelFor(count, work, 4096);
         else work(0, count);
     };
+    SphereProfile* prof = activeSphereProfile();
     // The coarse backtrace rejects untouched regions. Fine departures are
     // sampled only where a transported anomaly could reach the parent.
     std::vector<Vec3> departure(moving ? coarseCount : 0);
+    std::vector<int32_t> sourceHint(moving ? coarseCount : 0, -1);
     std::vector<uint8_t> trace(coarseCount), affected(coarseCount);
     if (moving) parallel(coarseCount, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const auto p = upstreamPosition(planet, i, stepYears / PlanetRadius);
-            departure[i] = p - planet.grid->centre[i];
+            departure[size_t(i)] = p - planet.grid->centre[size_t(i)];
             const int source = locateCell(*planet.grid, p, i);
-            trace[i] = previous->active[source];
-            for (int neighbor : planet.grid->neighbors[source])
-                if (neighbor >= 0 && previous->active[neighbor]) trace[i] = 1;
+            sourceHint[size_t(i)] = source;
+            trace[size_t(i)] = previous->active[size_t(source)];
+            for (int neighbor : planet.grid->neighbors[size_t(source)])
+                if (neighbor >= 0 && previous->active[size_t(neighbor)]) trace[size_t(i)] = 1;
         }
     });
     if (moving) parallel(coarseCount, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            affected[i] = trace[i];
-            for (int neighbor : planet.grid->neighbors[i])
-                if (neighbor >= 0 && trace[neighbor]) affected[i] = 1;
+            affected[size_t(i)] = trace[size_t(i)];
+            for (int neighbor : planet.grid->neighbors[size_t(i)])
+                if (neighbor >= 0 && trace[size_t(neighbor)]) affected[size_t(i)] = 1;
         }
     });
 
-    const auto prepareVertex = [&](int i) {
-        const int owner = detail.anchors[i].owner;
+    const auto prepareVertex = [&](int i, int32_t& hint) {
+        const int owner = detail.anchors[size_t(i)].owner;
         const auto anchor = sphereDetailAnchorAt(detail, i);
         const auto column = readColumn(planet, detail, regional, i, anchor);
         if (!previous || !column.solid || !column.stableBasin) return column;
-        if (moving && affected[owner]) {
-            const Vec3 depart = normalized(detail.centre[i] + interpolateVector(departure, anchor));
-            next->relief[i] = sampleSphereLandformLayers(*previous, locateTriangle(*planet.grid, depart, owner));
+        if (moving && affected[size_t(owner)]) {
+            const Vec3 depart = normalized(detail.centre[size_t(i)] + interpolateVector(departure, anchor));
+            int32_t coarseFace = -1;
+            const TriangleSample sample = locateTriangle(*planet.grid, depart, hint, &coarseFace);
+            hint = sample.v[0];
+            next->relief[size_t(i)] = sampleSphereLandformLayers(*previous, sample, coarseFace);
         } else if (!moving) {
-            next->relief[i] = previous->relief[i];
+            next->relief[size_t(i)] = previous->relief[size_t(i)];
         }
-        auto& h = next->relief[i];
+        auto& h = next->relief[size_t(i)];
         for (size_t layer = 0; layer < h.size(); ++layer)
             h[layer] = float(limitedOffset(detail, column, layer, h[layer]));
         return column;
     };
     if (routing) {
-        std::vector<LandformColumn> columns(n);
-        parallel(n, [&](int begin, int end) {
-            for (int i = begin; i < end; ++i) columns[i] = prepareVertex(i);
-        });
-        const auto flow = routeLandformRunoff(detail, columns, next->relief, workers);
+        std::vector<LandformColumn> columns(static_cast<size_t>(n));
+        {
+            ScopedSphereTimer t(prof ? &prof->landformAdvectUs : nullptr);
+            parallel(coarseCount, [&](int begin, int end) {
+                for (int owner = begin; owner < end; ++owner) {
+                    int32_t hint = moving ? sourceHint[size_t(owner)] : owner;
+                    for (int vertex : ownedVertices(detail, owner))
+                        columns[size_t(vertex)] = prepareVertex(vertex, hint);
+                }
+            });
+        }
+        std::vector<LandformFlow> flow;
+        {
+            ScopedSphereTimer t(prof ? &prof->landformRouteUs : nullptr);
+            flow = routeLandformRunoff(detail, columns, next->relief, workers);
+        }
         parallel(coarseCount, [&](int begin, int end) {
             for (int i = begin; i < end; ++i)
-                placeRegionalExchange(detail, columns, flow, planet.landformExchange[i], *next, i);
+                placeRegionalExchange(detail, columns, flow, planet.landformExchange[size_t(i)], *next, i);
         });
         std::fill(planet.landformExchange.begin(), planet.landformExchange.end(), SphereRiverExchange{});
     } else {
+        ScopedSphereTimer t(prof ? &prof->landformAdvectUs : nullptr);
         parallel(coarseCount, [&](int begin, int end) {
             std::vector<LandformColumn> columns;
             for (int i = begin; i < end; ++i) {
-                if (!affected[i]) continue;
+                if (!affected[size_t(i)]) continue;
                 columns.clear();
-                for (int vertex : ownedVertices(detail, i)) columns.push_back(prepareVertex(vertex));
+                int32_t hint = sourceHint[size_t(i)];
+                for (int vertex : ownedVertices(detail, i)) columns.push_back(prepareVertex(vertex, hint));
                 placeRegionalExchange(detail, columns, {}, {}, *next, i);
             }
         });

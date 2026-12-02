@@ -13,6 +13,7 @@ namespace derivean::sim {
 struct MgMidpoint {
     int32_t u{}, v{};
     Block2x2 ru{}, rv{};
+    ColBlock2x2F32 ruF32{}, rvF32{};
 };
 
 struct MgVertexGather {
@@ -22,6 +23,7 @@ struct MgVertexGather {
     std::array<int32_t, 6> edgeMM{};
     std::array<uint8_t, 6> mmFlip{};
     std::array<Block2x2, 6> rmu{};
+    std::array<ColBlock2x2F32, 6> rmuTF32{};
 };
 
 struct MgEdgeWing {

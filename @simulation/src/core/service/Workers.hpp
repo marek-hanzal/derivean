@@ -113,8 +113,10 @@ private:
 
     // Separate hot atomics onto distinct hardware cache lines (128 B on Apple Silicon, 64 B elsewhere)
     // to eliminate false sharing across cores.
+    // `header` packs (generation << 18) | (activeWorkers << 2) | (claimed << 1) | active so claiming,
+    // worker refcounting, and retiring are 100% atomic and ABA-free without a caller drain spin.
     struct alignas(WorkerCacheLine) ParallelSlot {
-        std::atomic<uint32_t> state{0}; // 0 = free, 1 = active, 2 = claiming/draining
+        std::atomic<uint64_t> header{0};
         int parts{0};
         int count{0};
         int priority{Leaf};
@@ -123,7 +125,6 @@ private:
         alignas(WorkerCacheLine) std::atomic<int> nextPart{0};
         alignas(WorkerCacheLine) std::atomic<int> remainingParts{0};
         alignas(WorkerCacheLine) std::atomic<bool> callerWaiting{false};
-        alignas(WorkerCacheLine) std::atomic<int> activeWorkers{0};
     };
 
     void parallelForRaw(int count, const void* body, void (*invoke)(const void*, int, int), int grain, int priority);

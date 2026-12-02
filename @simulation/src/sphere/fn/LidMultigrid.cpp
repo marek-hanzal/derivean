@@ -1,5 +1,5 @@
 // Mixed-precision geometric multigrid V-cycle preconditioner on the nested icosahedral hierarchy
-// (476 lines): exact double Galerkin coarsening A_c = P^T A_f P and L0 (24x24) Cholesky preserve
+// (515 lines): exact double Galerkin coarsening A_c = P^T A_f P and L0 (24x24) Cholesky preserve
 // basal drag M even at K/M > 1e7 (cold planets, Tp <= 1050 K), while the V-cycle smoothers stream
 // 128 B float32 LidRowF32 rows for 2x DRAM bandwidth. Brandt (1977), Trottenberg et al. (2001).
 #include "sphere/fn/LidMultigrid.hpp"
@@ -13,8 +13,9 @@
 namespace derivean::sim {
 namespace {
 
-// Parallelize every multigrid level with >= 2048 cells (L4 2562, L5 10242, L6 40962).
-constexpr int MgParallelCells = 2048;
+// Parallelize multigrid levels with >= 4096 cells (L5 10242, L6 40962); L4 (2562) runs faster serially
+// than paying 11 pool barriers per V-cycle across 16 cores.
+constexpr int MgParallelCells = 4096;
 
 // Optimal 2-step Chebyshev polynomial smoother weights on [0.35, 3.05].
 // Every P1 element stiffness K_T >= 0 couples 3 vertices, so Cauchy-Schwarz guarantees
@@ -32,13 +33,24 @@ void spmvSmoothStepF32(const IcoGrid& grid, std::span<const LidRowF32> rows,
                        float omega, Workers* workers) {
     Workers* lvlWorkers = grid.cells >= MgParallelCells ? workers : nullptr;
     const TangentVectorF32* __restrict uPtr = uIn.data();
+    const TangentVectorF32* __restrict bPtr = b.data();
+    TangentVectorF32* __restrict outPtr = uOut.data();
     const LidRowF32* __restrict rowPtr = rows.data();
     const auto* __restrict nbrPtr = nbr.data();
     forLidBlocks(grid.cells, lvlWorkers, [&](int, int first, int last) {
-        for (int i = first; i < last; ++i) {
-            const LidRowF32& row = rowPtr[size_t(i)];
-            const TangentVectorF32 val = applyLidRowF32(row, nbrPtr[size_t(i)], uPtr, i);
-            uOut[size_t(i)] = uPtr[size_t(i)] + row.inv.apply(b[size_t(i)] - val) * omega;
+        int i = first;
+        for (; i + 4 <= last; i += 4) {
+            TangentVectorF32 vals[4];
+            applyLidRowF32_4(rowPtr, nbrPtr, uPtr, i, vals);
+            for (int r = 0; r < 4; ++r) {
+                const int idx = i + r;
+                outPtr[idx] = uPtr[idx] + rowPtr[idx].inv.apply(bPtr[idx] - vals[r]) * omega;
+            }
+        }
+        for (; i < last; ++i) {
+            const LidRowF32& row = rowPtr[i];
+            const TangentVectorF32 val = applyLidRowF32(row, nbrPtr[i], uPtr, i);
+            outPtr[i] = uPtr[i] + row.inv.apply(bPtr[i] - val) * omega;
         }
     });
 }
@@ -53,17 +65,32 @@ double spmvSmoothStepToDoubleDot(const IcoGrid& grid, std::span<const LidRowF32>
     const int blocks = lidBlockCount(grid.cells);
     blockDot.assign(size_t(blocks), 0.0);
     const TangentVectorF32* __restrict uPtr = uIn.data();
+    const TangentVectorF32* __restrict bPtr = bF32.data();
+    const TangentVector* __restrict rhsPtr = rhsD.data();
+    TangentVector* __restrict outPtr = outD.data();
     const LidRowF32* __restrict rowPtr = rows.data();
     const auto* __restrict nbrPtr = nbr.data();
     forLidBlocks(grid.cells, lvlWorkers, [&](int block, int first, int last) {
         double acc = 0.0;
-        for (int i = first; i < last; ++i) {
-            const LidRowF32& row = rowPtr[size_t(i)];
-            const TangentVectorF32 val = applyLidRowF32(row, nbrPtr[size_t(i)], uPtr, i);
-            const TangentVectorF32 ui = uPtr[size_t(i)] + row.inv.apply(bF32[size_t(i)] - val) * omega;
+        int i = first;
+        for (; i + 4 <= last; i += 4) {
+            TangentVectorF32 vals[4];
+            applyLidRowF32_4(rowPtr, nbrPtr, uPtr, i, vals);
+            for (int r = 0; r < 4; ++r) {
+                const int idx = i + r;
+                const TangentVectorF32 ui = uPtr[idx] + rowPtr[idx].inv.apply(bPtr[idx] - vals[r]) * omega;
+                const TangentVector outVal{double(ui.x), double(ui.y)};
+                outPtr[idx] = outVal;
+                acc += dot(rhsPtr[idx], outVal);
+            }
+        }
+        for (; i < last; ++i) {
+            const LidRowF32& row = rowPtr[i];
+            const TangentVectorF32 val = applyLidRowF32(row, nbrPtr[i], uPtr, i);
+            const TangentVectorF32 ui = uPtr[i] + row.inv.apply(bPtr[i] - val) * omega;
             const TangentVector outVal{double(ui.x), double(ui.y)};
-            outD[size_t(i)] = outVal;
-            acc += dot(rhsD[size_t(i)], outVal);
+            outPtr[i] = outVal;
+            acc += dot(rhsPtr[i], outVal);
         }
         blockDot[size_t(block)] = acc;
     });
@@ -78,11 +105,22 @@ void spmvResidualF32(const IcoGrid& grid, std::span<const LidRowF32> rows,
                      std::span<TangentVectorF32> res, Workers* workers) {
     Workers* lvlWorkers = grid.cells >= MgParallelCells ? workers : nullptr;
     const TangentVectorF32* __restrict uPtr = u.data();
+    const TangentVectorF32* __restrict bPtr = b.data();
+    TangentVectorF32* __restrict resPtr = res.data();
     const LidRowF32* __restrict rowPtr = rows.data();
     const auto* __restrict nbrPtr = nbr.data();
     forLidBlocks(grid.cells, lvlWorkers, [&](int, int first, int last) {
-        for (int i = first; i < last; ++i) {
-            res[size_t(i)] = b[size_t(i)] - applyLidRowF32(rowPtr[size_t(i)], nbrPtr[size_t(i)], uPtr, i);
+        int i = first;
+        for (; i + 4 <= last; i += 4) {
+            TangentVectorF32 vals[4];
+            applyLidRowF32_4(rowPtr, nbrPtr, uPtr, i, vals);
+            for (int r = 0; r < 4; ++r) {
+                const int idx = i + r;
+                resPtr[idx] = bPtr[idx] - vals[r];
+            }
+        }
+        for (; i < last; ++i) {
+            resPtr[i] = bPtr[i] - applyLidRowF32(rowPtr[i], nbrPtr[i], uPtr, i);
         }
     });
 }
@@ -240,7 +278,7 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
             const double invNorm = 1.0 / length(fGrid.centre[size_t(u)] + fGrid.centre[size_t(v)]);
             const Block2x2 ru = frameTransfer(frames[size_t(fIdx)], frames[size_t(u)], invNorm);
             const Block2x2 rv = frameTransfer(frames[size_t(fIdx)], frames[size_t(v)], invNorm);
-            tr.midpoints[size_t(m)] = {u, v, ru, rv};
+            tr.midpoints[size_t(m)] = {u, v, ru, rv, ColBlock2x2F32::fromNormal(ru), ColBlock2x2F32::fromNormal(rv)};
             const auto [cEdge, flip] = findEdge(cGrid, u, v);
             (void)flip;
             coarseEdgeMid[size_t(cEdge)] = fIdx;
@@ -264,6 +302,7 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
                 assert(flipUM == 0);
                 g.edgeUM[k] = eUM;
                 g.rmu[k] = rForParent(mk, u);
+                g.rmuTF32[k] = ColBlock2x2F32::fromTransposed(g.rmu[k]);
             }
             for (int k = 0; k < g.deg; ++k) {
                 const int kNext = (k + 1 == g.deg) ? 0 : k + 1;
@@ -422,7 +461,7 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
             for (int c = first; c < last; ++c) {
                 TangentVectorF32 sum = res[size_t(c)];
                 const auto& vg = tr.vertexGather[size_t(c)];
-                for (int k = 0; k < vg.deg; ++k) sum = sum + transposeDoubleToF32(vg.rmu[k], res[size_t(vg.midFine[k])]);
+                for (int k = 0; k < vg.deg; ++k) sum = sum + vg.rmuTF32[k].apply(res[size_t(vg.midFine[k])]);
                 cb[size_t(c)] = sum;
             }
         });
@@ -460,8 +499,8 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
             const int mStart = std::max(first, int(coarseN));
             for (int i = mStart; i < last; ++i) {
                 const auto& mp = tr.midpoints[size_t(i - coarseN)];
-                u[size_t(i)] = u[size_t(i)] + applyDoubleToF32(mp.ru, cu[size_t(mp.u)])
-                             + applyDoubleToF32(mp.rv, cu[size_t(mp.v)]);
+                u[size_t(i)] = u[size_t(i)] + mp.ruF32.apply(cu[size_t(mp.u)])
+                             + mp.rvF32.apply(cu[size_t(mp.v)]);
             }
         });
         // Symmetric 2-step post-smooth: u -> tmp (omega2) -> u (omega1).

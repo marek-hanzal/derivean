@@ -84,12 +84,15 @@ target("derivean-simulation")
     -- makes is made there too. The platform libm still differs. Forced, because xmake drops a flag
     -- its check rejects, and public, so that the engine, the addon and the tests compile the
     -- simulation's inline code the same way.
-    if is_plat("macosx") then add_cxflags("-ffp-contract=on", {public = true, force = true}) end
+    if is_plat("macosx") then add_cxflags("-ffp-contract=on", "-fno-math-errno", {public = true, force = true}) end
     if is_plat("windows") then
         if is_host("windows") then
-            add_cxflags("/clang:-ffp-contract=on", "/arch:AVX2", {public = true, force = true})
+            add_cxflags("/clang:-ffp-contract=on", "/clang:-fno-math-errno", "/arch:AVX2", {public = true, force = true})
+            if is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+                add_cxflags("/clang:-O3", {force = true})
+            end
         else
-            add_cxflags("-ffp-contract=on", "-mavx2", "-mfma", {public = true, force = true})
+            add_cxflags("-ffp-contract=on", "-fno-math-errno", "-mavx2", "-mfma", "-mbmi", "-mbmi2", "-mpopcnt", "-mlzcnt", {public = true, force = true})
         end
         -- M_PI and friends, <windows.h> without min/max macros, and the standard C library without
         -- the deprecation warnings that only the Microsoft runtime raises.

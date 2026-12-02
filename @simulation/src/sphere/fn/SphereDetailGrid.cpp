@@ -1,4 +1,4 @@
-// Midpoint topology, lumped areas and spherical lookup use the same nested mesh (284 lines).
+// Midpoint topology, lumped areas and spherical lookup use the same nested mesh (286 lines).
 #include "sphere/fn/SphereDetailGrid.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -251,15 +251,17 @@ std::array<int32_t, 3> sphereDetailFaceAt(const SphereDetailGrid& grid, int32_t 
 }
 
 TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const TriangleSample& coarseSample,
-                                          int32_t* faceOut) {
+                                          int32_t* faceOut, int32_t coarseFace) {
     const auto& coarse = *grid.coarse;
-    const int32_t root = coarseFaceOf(coarse, coarseSample.v);
+    const int32_t root = coarseFace >= 0 ? coarseFace : coarseFaceOf(coarse, coarseSample.v);
     const auto& face = coarse.triangles[root].v;
     const auto& split = grid.splits[root];
     Weights weights;
     for (int k = 0; k < 3; ++k) {
-        const auto corner = std::find(coarseSample.v.begin(), coarseSample.v.end(), face[k]);
-        weights[k] = coarseSample.w[corner - coarseSample.v.begin()];
+        const int32_t fk = face[k];
+        weights[k] = (coarseSample.v[0] == fk) ? coarseSample.w[0]
+                   : (coarseSample.v[1] == fk) ? coarseSample.w[1]
+                                               : coarseSample.w[2];
     }
 
     // In homogeneous barycentrics a corner child contains weights whose
