@@ -21,10 +21,11 @@ public:
     // Atomically serializes and persists `planet`, then prunes oldest entries above `maxFiles_`.
     bool save(const sim::SpherePlanet& planet);
 
-    // Returns the newest valid checkpoint for `(seed, icoLevel)` with `committedAgeYears <= maxAgeYears`,
-    // automatically skipping corrupted or incompatible files.
+    // Returns the newest valid checkpoint for `(seed, icoLevel)` with `minAgeYears < committedAgeYears <= maxAgeYears`,
+    // automatically skipping corrupted or incompatible files and avoiding disk decompression when no file beats `minAgeYears`.
     [[nodiscard]] std::shared_ptr<const sim::SpherePlanet> loadNearest(
-        uint64_t seed, int icoLevel, double maxAgeYears, sim::Workers* workers = nullptr);
+        uint64_t seed, int icoLevel, double maxAgeYears, sim::Workers* workers = nullptr,
+        double minAgeYears = -1.0);
 
 private:
     void pruneLocked();

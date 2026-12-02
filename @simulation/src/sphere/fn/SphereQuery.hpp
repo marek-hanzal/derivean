@@ -74,9 +74,13 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
 // Picks a habitable coastal/land spawn direction on S² for a given seed.
 Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers = nullptr);
 
+struct TriangleSample;
+
 // Lock-free terrain column evaluation on S² (reads immutable SpherePlanet only).
 // `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.
 SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint = nullptr,
+                                        double filterMeters = 0.0);
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, Vec3 unitDir,
                                         double filterMeters = 0.0);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).

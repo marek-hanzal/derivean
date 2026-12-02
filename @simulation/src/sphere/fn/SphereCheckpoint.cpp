@@ -157,7 +157,7 @@ void readEvent(BinReader& r, PlanetaryEvent& e) {
 
 std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
     BinWriter w;
-    w.buf.reserve(4 * 1024 * 1024);
+    w.buf.reserve(std::max<size_t>(4 * 1024 * 1024, p.grid ? size_t(p.grid->cells) * 1200 : 0));
 
     const int32_t icoLevel = p.grid ? p.grid->level : 0;
     w.pod(p.seed);

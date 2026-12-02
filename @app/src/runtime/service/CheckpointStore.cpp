@@ -92,7 +92,7 @@ bool CheckpointStore::save(const sim::SpherePlanet& planet) {
 }
 
 std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
-    uint64_t seed, int icoLevel, double maxAgeYears, sim::Workers* workers) {
+    uint64_t seed, int icoLevel, double maxAgeYears, sim::Workers* workers, double minAgeYears) {
     std::lock_guard lock(mutex_);
     std::error_code ec;
     if (!std::filesystem::exists(dir_, ec) || ec) return nullptr;
@@ -113,7 +113,7 @@ std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
         const auto hdr = sim::peekSphereCheckpoint(headerBuf);
         if (!hdr) continue;
         if (hdr->seed != seed || hdr->icoLevel != icoLevel) continue;
-        if (hdr->ageYears > maxAgeYears) continue;
+        if (hdr->ageYears > maxAgeYears || hdr->ageYears <= minAgeYears) continue;
         candidates.push_back({p, hdr->ageYears});
     }
 

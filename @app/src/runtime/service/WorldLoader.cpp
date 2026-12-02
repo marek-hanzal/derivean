@@ -1,4 +1,4 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (546 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (613 lines).
 #include "runtime/service/WorldLoader.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -60,6 +60,51 @@ void populateTelemetry(LoadProgress& out, const sim::SpherePlanet& planet) {
     out.hasOcean = planet.surfaceWater > 0.0;
     out.magmaOceanClosed = planet.state.magmaOceanClosed;
     out.eventCount = planet.eventLedger.events.size();
+}
+
+// Lightweight read-only snapshot for live 0.28 s globe previews: copies only the fields
+// read by GameUi hover (`sampleSphereTerrain`), VolcanoInspector, and PlanetaryEvents,
+// skipping heavy `tectonics` (tens of thousands of underthrust vectors), `mantle`, `velocity`,
+// and ocean-solver arrays so neither the worker nor the render thread pays 50k+ malloc/free per frame.
+std::shared_ptr<const sim::SpherePlanet> makeGlobePreviewSnapshot(const sim::SpherePlanet& pl) {
+    auto snap = std::make_shared<sim::SpherePlanet>();
+    snap->grid = pl.grid;
+    snap->seed = pl.seed;
+    snap->time = pl.time;
+    snap->pendingYears = pl.pendingYears;
+    snap->seaLevel = pl.seaLevel;
+    snap->surfaceWater = pl.surfaceWater;
+    snap->freshwaterVolume = pl.freshwaterVolume;
+    snap->surfaceKelvin = pl.surfaceKelvin;
+    snap->primitiveSilicaMassFraction = pl.primitiveSilicaMassFraction;
+    snap->state = pl.state;
+    snap->elevation = pl.elevation;
+    snap->geotherm = pl.geotherm;
+    snap->digFloor = pl.digFloor;
+    snap->basement = pl.basement;
+    snap->felsic = pl.felsic;
+    snap->basalt = pl.basalt;
+    snap->sediment = pl.sediment;
+    snap->basaltSediment = pl.basaltSediment;
+    snap->magmaShare = pl.magmaShare;
+    snap->solidLid = pl.solidLid;
+    snap->temperature = pl.temperature;
+    snap->precipitation = pl.precipitation;
+    snap->macroGrad = pl.macroGrad;
+    snap->curvature = pl.curvature;
+    snap->marinePoolLevel = pl.marinePoolLevel;
+    snap->oceanMask = pl.oceanMask;
+    snap->freshwaterLevel = pl.freshwaterLevel;
+    snap->riverDischarge = pl.riverDischarge;
+    snap->magmaticCrust = pl.magmaticCrust;
+    snap->alteredCrust = pl.alteredCrust;
+    snap->craters = pl.craters;
+    snap->volcanicVents = pl.volcanicVents;
+    snap->eventLedger = pl.eventLedger;
+    snap->landform = pl.landform;
+    snap->riverWater = pl.riverWater;
+    snap->volcanicDeposits = pl.volcanicDeposits;
+    return snap;
 }
 
 void syncRotationClock(sim::SpherePlanet& planet) {
@@ -181,7 +226,9 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
 
         auto publishGlobe = [&](const sim::SpherePlanet& pl, sim::Workers* pool, bool fullDetail) {
             sim::GlobeMeshData mesh = sim::buildGlobeMesh(pl, pool, fullDetail);
-            auto snap = std::make_shared<const sim::SpherePlanet>(pl);
+            auto snap = fullDetail
+                ? std::make_shared<const sim::SpherePlanet>(pl)
+                : makeGlobePreviewSnapshot(pl);
             std::lock_guard lock(mutex_);
             if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
                 liveGlobe_ = LiveGlobeUpdate{std::move(mesh), std::move(snap), fullDetail};
@@ -194,11 +241,16 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
         bool stopped = false;
 
         try {
+            // Workers participates on the calling thread, so spawn P-1 helpers (total P threads = P-cores)
+            // instead of P+1 to prevent an E-core straggler from stalling every multigrid/CG barrier.
             const unsigned threads = backgroundThreads();
-            sim::Workers pool(threads, sim::WorkerQos::Interactive, "derivean-evo");
+            const unsigned workerThreads = threads > 1 ? threads - 1 : 0;
+            sim::Workers pool(workerThreads, sim::WorkerQos::Interactive, "derivean-evo");
 
-            // Check on-disk checkpoint store and pick whichever of RAM vs disk is closer to `ageYears`.
-            auto diskCheckpoint = store_.loadNearest(request.seed, kDefaultIcoLevel, request.ageYears, &pool);
+            // Check on-disk checkpoint store only for checkpoints strictly newer than `ramCheckpoint`
+            // (header-only filter skips ~400 ms disk decompression when RAM is already at or ahead of disk).
+            const double minDiskAge = ramCheckpoint ? ramCheckpoint->time : -1.0;
+            auto diskCheckpoint = store_.loadNearest(request.seed, kDefaultIcoLevel, request.ageYears, &pool, minDiskAge);
             std::shared_ptr<const sim::SpherePlanet> checkpoint = ramCheckpoint;
             if (diskCheckpoint && (!checkpoint || diskCheckpoint->time > checkpoint->time)) {
                 checkpoint = diskCheckpoint;

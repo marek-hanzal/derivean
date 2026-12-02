@@ -1,4 +1,4 @@
-// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (252 lines).
+// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (258 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "sphere/constant/Crust.hpp"
@@ -114,6 +114,12 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     const IcoGrid& grid = *planet.grid;
     const TriangleSample tri = locateTriangle(grid, u, cellHint ? *cellHint : -1);
     if (cellHint) *cellHint = tri.v[0];
+    return sampleSphereTerrain(planet, tri, u, filterMeters);
+}
+
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, Vec3 unitDir, double filterMeters) {
+    const Vec3 u = normalized(unitDir);
+    const IcoGrid& grid = *planet.grid;
     const int vertex = int(std::max_element(tri.w.begin(), tri.w.end()) - tri.w.begin());
     const int cell = tri.v[vertex];
     const double melt = sampleField(planet.magmaShare, tri);
