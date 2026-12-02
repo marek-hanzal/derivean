@@ -53,7 +53,7 @@ add_requires("rmlui 6.3", {configs = {shared = false, freetype = true, lua = fal
 
 target("derivean")
     set_kind("binary")
-    if is_plat("macosx") and is_mode("release") and get_config("sanitize") == "none" then
+    if (is_plat("macosx") or (is_plat("windows") and not is_host("windows"))) and is_mode("release") and get_config("sanitize") == "none" then
         set_policy("build.optimization.lto", true)
     end
     add_files("src/**.cpp")
@@ -137,7 +137,7 @@ target("derivean")
 target("derivean-tests")
     set_kind("binary")
     set_default(false)
-    if is_plat("macosx") and is_mode("release") and get_config("sanitize") == "none" then
+    if (is_plat("macosx") or (is_plat("windows") and not is_host("windows"))) and is_mode("release") and get_config("sanitize") == "none" then
         set_policy("build.optimization.lto", true)
     end
     add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp",

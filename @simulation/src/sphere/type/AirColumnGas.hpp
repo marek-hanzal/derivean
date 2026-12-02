@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+
 namespace derivean::sim {
 
 struct AirColumnGas {
@@ -14,6 +16,13 @@ struct AirColumnGas {
         ((1.0 - StandardOxygenMassFraction) / 0.028014 + StandardOxygenMassFraction / 0.031998)};
     double carbonMassFraction{}; // CO₂ among dry gases
     double oxygenMassFraction{StandardOxygenMassFraction};
+    // Pre-blended NASA Glenn dry-mixture Cp coefficients (weighted by mass fraction * species R)
+    // populated by airColumnGas(). Fallback blends on the fly when manually constructed or mutated.
+    std::array<double, 7> dryCpLow{};
+    std::array<double, 7> dryCpHigh{};
+    double cachedCarbonMassFraction{};
+    double cachedOxygenMassFraction{};
+    bool hasDryCpCoeffs{false};
 };
 
 } // namespace derivean::sim

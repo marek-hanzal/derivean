@@ -20,6 +20,6 @@ struct LandformSample {
 };
 
 LandformSample sampleSphereLandform(const SphereLandform& landform, const TriangleSample& coarse,
-                                   Vec3 direction, double footprintM);
+                                   Vec3 direction, double footprintM, int32_t coarseFace = -1);
 
 } // namespace derivean::sim

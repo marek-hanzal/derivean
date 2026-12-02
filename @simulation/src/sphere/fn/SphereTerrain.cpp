@@ -1,4 +1,4 @@
-// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (259 lines).
+// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (261 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "sphere/constant/Crust.hpp"
@@ -113,12 +113,14 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
 SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint, double filterMeters) {
     const Vec3 u = normalized(unitDir);
     const IcoGrid& grid = *planet.grid;
-    const TriangleSample tri = locateTriangle(grid, u, cellHint ? *cellHint : -1);
+    int32_t coarseFace = -1;
+    const TriangleSample tri = locateTriangleUnit(grid, u, cellHint ? *cellHint : -1, &coarseFace);
     if (cellHint) *cellHint = tri.v[0];
-    return sampleSphereTerrain(planet, tri, u, filterMeters);
+    return sampleSphereTerrain(planet, tri, u, filterMeters, coarseFace);
 }
 
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, Vec3 unitDir, double filterMeters) {
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, Vec3 unitDir,
+                                        double filterMeters, int32_t coarseFace) {
     const Vec3 u = normalized(unitDir);
     const IcoGrid& grid = *planet.grid;
     const int vertex = int(std::max_element(tri.w.begin(), tri.w.end()) - tri.w.begin());
@@ -159,7 +161,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
             : thickness(grid, planet.basaltSediment, tri) * (BasaltDensity / SedimentDensity);
         column.cover = felsicCover + basaltCover;
         if (planet.landform) {
-            const auto detail = sampleSphereLandform(*planet.landform, tri, u, filterMeters);
+            const auto detail = sampleSphereLandform(*planet.landform, tri, u, filterMeters, coarseFace);
             const double dFelsic = std::max(-column.felsicM, double(detail.layers[0]));
             const double dBasalt = std::max(-column.basaltM, double(detail.layers[1]));
             const double dCover = std::max(-column.cover, double(detail.layers[2]) + double(detail.layers[3]));

@@ -155,7 +155,7 @@ PlinianColumn volcanicPlumeAt(const SpectralAir& air, const GeoEvent& eruption, 
     const double rise = std::min(1.0, feedAge / riseTime);
     const double spreadAge = std::max(0.0, feedAge - riseTime * 0.78);
     const double windHeight = eruption.ventElevationM + column.neutralHeightM * rise;
-    column.wind = sampleAmbientSpectralAir(air, eruption.unitDir, windHeight - air.volcanic.datumM).wind;
+    column.wind = sampleSpectralAirWind(air, eruption.unitDir, windHeight - air.volcanic.datumM);
     const double drift = 0.55 * std::min(feedAge, riseTime) + after;
     column.umbrellaCentre = normalized(eruption.unitDir + column.wind * (drift / PlanetRadius));
 

@@ -112,7 +112,7 @@ target("derivean-simulation")
 target("simulation-tests")
     set_kind("binary")
     set_default(false)
-    if is_plat("macosx") and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+    if (is_plat("macosx") or (is_plat("windows") and not is_host("windows"))) and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
         set_policy("build.optimization.lto", true)
     end
     add_files("test/**.cpp")
@@ -122,7 +122,7 @@ target("simulation-tests")
 target("terra")
     set_kind("binary")
     set_default(false)
-    if is_plat("macosx") and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+    if (is_plat("macosx") or (is_plat("windows") and not is_host("windows"))) and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
         set_policy("build.optimization.lto", true)
     end
     add_files("tool/**.cpp")

@@ -1,4 +1,4 @@
-// Globe mesh assembly (368 lines). The mesh samples authoritative terrain and
+// Globe mesh assembly (497 lines). The mesh samples authoritative terrain and
 // water before deriving diagnostics on the same render geometry.
 #include "sphere/fn/SphereQuery.hpp"
 
@@ -13,50 +13,231 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <unordered_map>
 
 namespace derivean::sim {
 namespace {
+
+struct GlobeTopology {
+    int32_t coarseCells{};
+    size_t coarseTris{};
+    size_t coarseEdges{};
+    Vec3 firstCentre{};
+    Vec3 lastCentre{};
+    std::vector<Vec3> verts;
+    std::vector<std::array<uint32_t, 3>> tris;
+    std::vector<uint32_t> indices;
+    std::vector<TriangleSample> samples;
+    std::vector<int32_t> coarseFace;
+    std::vector<uint32_t> triHead;
+    std::vector<uint32_t> triList;
+    std::vector<std::array<uint32_t, 6>> nbVert;
+    std::vector<std::array<float, 6>> nbInvDist;
+    std::vector<uint8_t> nbDeg;
+};
 
 uint64_t edgePairKey(uint32_t a, uint32_t b) {
     const uint32_t lo = std::min(a, b), hi = std::max(a, b);
     return (uint64_t(lo) << 32) | uint64_t(hi);
 }
 
-// 1x Loop-style midpoint subdivision of the icosahedral mesh (~55 km visual vertices for L6) so zoomed-in
-// coastlines, peninsulas, islands and contour lines follow organic terrain instead of 110 km straight edges.
-// Records exact parent-triangle barycentric coordinates for each midpoint vertex so sampling skips locateTriangle.
-void subdivideVisual(std::vector<Vec3>& verts, std::vector<std::array<uint32_t, 3>>& tris,
-                     std::vector<TriangleSample>& samples) {
-    std::unordered_map<uint64_t, uint32_t> mid;
-    mid.reserve(tris.size() * 2);
-    verts.reserve(verts.size() + tris.size() * 3 / 2);
-    samples.reserve(samples.size() + tris.size() * 3 / 2);
-    const auto split = [&](const std::array<uint32_t, 3>& t, int ia, int ib) -> uint32_t {
-        const uint32_t a = t[ia], b = t[ib];
-        const auto [it, inserted] = mid.emplace(edgePairKey(a, b), uint32_t(verts.size()));
-        if (inserted) {
-            verts.push_back(normalized(verts[a] + verts[b]));
-            TriangleSample s{{int32_t(t[0]), int32_t(t[1]), int32_t(t[2])}, {0.0, 0.0, 0.0}};
-            s.w[ia] = 0.5;
-            s.w[ib] = 0.5;
-            samples.push_back(s);
-        }
-        return it->second;
-    };
-    std::vector<std::array<uint32_t, 3>> next;
-    next.reserve(tris.size() * 4);
-    for (const auto& t : tris) {
-        const uint32_t m01 = split(t, 0, 1);
-        const uint32_t m12 = split(t, 1, 2);
-        const uint32_t m20 = split(t, 2, 0);
-        next.push_back({t[0], m01, m20});
-        next.push_back({t[1], m12, m01});
-        next.push_back({t[2], m20, m12});
-        next.push_back({m01, m12, m20});
+int32_t findEdgeBetween(const IcoGrid& grid, int32_t a, int32_t b) {
+    const uint8_t deg = grid.degree[size_t(a)];
+    for (uint8_t k = 0; k < deg; ++k) {
+        if (grid.neighbors[size_t(a)][k] == b) return grid.cellEdges[size_t(a)][k];
     }
-    tris = std::move(next);
+    return -1;
+}
+
+std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, bool didSubdivide) {
+    auto topo = std::make_shared<GlobeTopology>();
+    topo->coarseCells = grid.cells;
+    topo->coarseTris = grid.triangles.size();
+    topo->coarseEdges = grid.edges.size();
+    if (!grid.centre.empty()) {
+        topo->firstCentre = grid.centre.front();
+        topo->lastCentre = grid.centre.back();
+    }
+
+    topo->verts = grid.centre;
+    topo->samples.resize(size_t(grid.cells));
+    topo->coarseFace.assign(size_t(grid.cells), -1);
+    std::vector<uint8_t> hasSample(size_t(grid.cells), 0);
+    for (size_t f = 0; f < grid.triangles.size(); ++f) {
+        const IcoTriangle& t = grid.triangles[f];
+        for (int k = 0; k < 3; ++k) {
+            const size_t vi = size_t(t.v[k]);
+            if (!hasSample[vi]) {
+                hasSample[vi] = 1;
+                topo->samples[vi] = {{t.v[0], t.v[1], t.v[2]},
+                                     {k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0}};
+                topo->coarseFace[vi] = int32_t(f);
+            }
+        }
+    }
+
+    if (!didSubdivide) {
+        topo->tris.reserve(grid.triangles.size());
+        for (const IcoTriangle& t : grid.triangles)
+            topo->tris.push_back({uint32_t(t.v[0]), uint32_t(t.v[1]), uint32_t(t.v[2])});
+    } else if (grid.cellEdges.size() == size_t(grid.cells)
+               && grid.degree.size() == size_t(grid.cells)
+               && grid.neighbors.size() == size_t(grid.cells)
+               && !grid.edges.empty()) {
+        // Direct O(E + F) edge-indexed 1x midpoint subdivision (zero hash map allocations).
+        const size_t baseVerts = size_t(grid.cells);
+        const size_t edgeCount = grid.edges.size();
+        topo->verts.resize(baseVerts + edgeCount);
+        topo->samples.resize(baseVerts + edgeCount);
+        topo->coarseFace.resize(baseVerts + edgeCount, -1);
+        for (size_t ei = 0; ei < edgeCount; ++ei) {
+            const IcoEdge& e = grid.edges[ei];
+            const size_t mv = baseVerts + ei;
+            topo->verts[mv] = normalized(grid.centre[size_t(e.left)] + grid.centre[size_t(e.right)]);
+            const int32_t f = e.triA;
+            assert(f >= 0 && size_t(f) < grid.triangles.size());
+            topo->coarseFace[mv] = f;
+            const IcoTriangle& t = grid.triangles[size_t(f)];
+            TriangleSample s{{t.v[0], t.v[1], t.v[2]}, {0.0, 0.0, 0.0}};
+            for (int k = 0; k < 3; ++k) {
+                if (t.v[k] == e.left || t.v[k] == e.right) s.w[k] = 0.5;
+            }
+            topo->samples[mv] = s;
+        }
+        topo->tris.reserve(grid.triangles.size() * 4);
+        for (const IcoTriangle& t : grid.triangles) {
+            const uint32_t v0 = uint32_t(t.v[0]), v1 = uint32_t(t.v[1]), v2 = uint32_t(t.v[2]);
+            const int32_t e01 = findEdgeBetween(grid, t.v[0], t.v[1]);
+            const int32_t e12 = findEdgeBetween(grid, t.v[1], t.v[2]);
+            const int32_t e20 = findEdgeBetween(grid, t.v[2], t.v[0]);
+            assert(e01 >= 0 && e12 >= 0 && e20 >= 0);
+            const uint32_t m01 = uint32_t(baseVerts) + uint32_t(e01);
+            const uint32_t m12 = uint32_t(baseVerts) + uint32_t(e12);
+            const uint32_t m20 = uint32_t(baseVerts) + uint32_t(e20);
+            topo->tris.push_back({v0, m01, m20});
+            topo->tris.push_back({v1, m12, m01});
+            topo->tris.push_back({v2, m20, m12});
+            topo->tris.push_back({m01, m12, m20});
+        }
+    } else {
+        std::unordered_map<uint64_t, uint32_t> mid;
+        mid.reserve(grid.triangles.size() * 2);
+        topo->verts.reserve(topo->verts.size() + grid.triangles.size() * 3 / 2);
+        topo->samples.reserve(topo->samples.size() + grid.triangles.size() * 3 / 2);
+        topo->coarseFace.reserve(topo->coarseFace.size() + grid.triangles.size() * 3 / 2);
+        topo->tris.reserve(grid.triangles.size() * 4);
+        const auto split = [&](const IcoTriangle& t, int32_t f, int ia, int ib) -> uint32_t {
+            const uint32_t a = uint32_t(t.v[ia]), b = uint32_t(t.v[ib]);
+            const auto [it, inserted] = mid.emplace(edgePairKey(a, b), uint32_t(topo->verts.size()));
+            if (inserted) {
+                topo->verts.push_back(normalized(topo->verts[a] + topo->verts[b]));
+                TriangleSample s{{t.v[0], t.v[1], t.v[2]}, {0.0, 0.0, 0.0}};
+                s.w[ia] = 0.5;
+                s.w[ib] = 0.5;
+                topo->samples.push_back(s);
+                topo->coarseFace.push_back(f);
+            }
+            return it->second;
+        };
+        for (size_t f = 0; f < grid.triangles.size(); ++f) {
+            const IcoTriangle& t = grid.triangles[f];
+            const uint32_t v0 = uint32_t(t.v[0]), v1 = uint32_t(t.v[1]), v2 = uint32_t(t.v[2]);
+            const uint32_t m01 = split(t, int32_t(f), 0, 1);
+            const uint32_t m12 = split(t, int32_t(f), 1, 2);
+            const uint32_t m20 = split(t, int32_t(f), 2, 0);
+            topo->tris.push_back({v0, m01, m20});
+            topo->tris.push_back({v1, m12, m01});
+            topo->tris.push_back({v2, m20, m12});
+            topo->tris.push_back({m01, m12, m20});
+        }
+    }
+
+    const size_t n = topo->verts.size();
+    const size_t faceCount = topo->tris.size();
+    topo->indices.resize(faceCount * 3);
+    topo->triHead.assign(n + 1, 0);
+    for (size_t f = 0; f < faceCount; ++f) {
+        const auto& t = topo->tris[f];
+        topo->indices[f * 3 + 0] = t[0];
+        topo->indices[f * 3 + 1] = t[1];
+        topo->indices[f * 3 + 2] = t[2];
+        ++topo->triHead[t[0] + 1];
+        ++topo->triHead[t[1] + 1];
+        ++topo->triHead[t[2] + 1];
+    }
+    for (size_t i = 0; i < n; ++i) topo->triHead[i + 1] += topo->triHead[i];
+    std::vector<uint32_t> triCursor(topo->triHead.begin(), topo->triHead.begin() + ptrdiff_t(n));
+    topo->triList.resize(faceCount * 3);
+    for (size_t f = 0; f < faceCount; ++f) {
+        const auto& t = topo->tris[f];
+        topo->triList[triCursor[t[0]]++] = uint32_t(f);
+        topo->triList[triCursor[t[1]]++] = uint32_t(f);
+        topo->triList[triCursor[t[2]]++] = uint32_t(f);
+    }
+
+    topo->nbVert.resize(n);
+    topo->nbInvDist.resize(n);
+    topo->nbDeg.assign(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        uint8_t deg = 0;
+        std::array<uint32_t, 6> nbs{};
+        const uint32_t tb = topo->triHead[i], te = topo->triHead[i + 1];
+        for (uint32_t p = tb; p < te; ++p) {
+            const auto& t = topo->tris[topo->triList[p]];
+            for (int k = 0; k < 3; ++k) {
+                const uint32_t v = t[k];
+                if (v == uint32_t(i)) continue;
+                bool seen = false;
+                for (uint8_t j = 0; j < deg; ++j) {
+                    if (nbs[j] == v) { seen = true; break; }
+                }
+                if (!seen && deg < 6) nbs[deg++] = v;
+            }
+        }
+        topo->nbVert[i] = nbs;
+        topo->nbDeg[i] = deg;
+        const Vec3 vi = topo->verts[i];
+        std::array<float, 6> invD{};
+        for (uint8_t j = 0; j < deg; ++j) {
+            const double dist = std::max(1000.0, length(vi - topo->verts[nbs[j]]) * PlanetRadius);
+            invD[j] = float(1.0 / dist);
+        }
+        topo->nbInvDist[i] = invD;
+    }
+    return topo;
+}
+
+std::shared_ptr<const GlobeTopology> cachedGlobeTopology(const IcoGrid& grid, bool didSubdivide) {
+    if (grid.level >= 0 && grid.level <= 7 && !grid.centre.empty()) {
+        const size_t scale = size_t(1) << (2 * grid.level);
+        const bool isStandardIco = grid.cells == int32_t(10 * scale + 2)
+            && grid.triangles.size() == 20 * scale
+            && grid.edges.size() == 30 * scale;
+        if (!isStandardIco) return buildGlobeTopology(grid, didSubdivide);
+        static std::mutex cacheMutex;
+        static std::array<std::shared_ptr<const GlobeTopology>, 16> cache;
+        const size_t slot = size_t(grid.level * 2 + (didSubdivide ? 1 : 0));
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        auto& entry = cache[slot];
+        if (entry && entry->coarseCells == grid.cells && entry->coarseTris == grid.triangles.size()
+            && entry->coarseEdges == grid.edges.size()
+            && entry->firstCentre.x == grid.centre.front().x
+            && entry->firstCentre.y == grid.centre.front().y
+            && entry->firstCentre.z == grid.centre.front().z
+            && entry->lastCentre.x == grid.centre.back().x
+            && entry->lastCentre.y == grid.centre.back().y
+            && entry->lastCentre.z == grid.centre.back().z) {
+            return entry;
+        }
+        auto built = buildGlobeTopology(grid, didSubdivide);
+        entry = built;
+        return built;
+    }
+    return buildGlobeTopology(grid, didSubdivide);
 }
 
 } // namespace
@@ -64,25 +245,13 @@ void subdivideVisual(std::vector<Vec3>& verts, std::vector<std::array<uint32_t, 
 GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool subdivide) {
     const IcoGrid& grid = *planet.grid;
 
-    std::vector<Vec3> verts = grid.centre;
-    std::vector<std::array<uint32_t, 3>> tris;
-    tris.reserve(grid.triangles.size());
-    std::vector<TriangleSample> samples(size_t(grid.cells));
-    std::vector<uint8_t> hasSample(size_t(grid.cells), 0);
-    for (const IcoTriangle& t : grid.triangles) {
-        tris.push_back({uint32_t(t.v[0]), uint32_t(t.v[1]), uint32_t(t.v[2])});
-        for (int k = 0; k < 3; ++k) {
-            const size_t vi = size_t(t.v[k]);
-            if (!hasSample[vi]) {
-                hasSample[vi] = 1;
-                samples[vi] = {{t.v[0], t.v[1], t.v[2]},
-                               {k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0}};
-            }
-        }
-    }
     // Subdivide once on L5/L6 so visual coastlines, contour lines and offshore islets match surface terrain cleanly!
     const bool didSubdivide = subdivide && grid.level <= 6;
-    if (didSubdivide) subdivideVisual(verts, tris, samples);
+    const auto topoPtr = cachedGlobeTopology(grid, didSubdivide);
+    const GlobeTopology& topo = *topoPtr;
+    const auto& verts = topo.verts;
+    const auto& tris = topo.tris;
+    const auto& samples = topo.samples;
 
     const size_t n = verts.size();
     GlobeMeshData mesh;
@@ -99,7 +268,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
     mesh.diagnostics.resize(n * 4);
     mesh.oceanFlow.assign(n * 4, 0.0f);
     mesh.colors.resize(n * 3);
-    mesh.indices.resize(tris.size() * 3);
+    mesh.indices = topo.indices;
 
     std::vector<float> fineValley(n, 0.0f);
     std::vector<float> fineRidge(n, 0.0f);
@@ -117,7 +286,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             const size_t i = size_t(idx);
             const Vec3 u = verts[i];
             const TriangleSample& tri = samples[i];
-            const SphereTerrainColumn col = sampleSphereTerrain(planet, tri, u, globeFilter);
+            const SphereTerrainColumn col = sampleSphereTerrain(planet, tri, u, globeFilter, topo.coarseFace[i]);
             const double elev = col.ground;
 
             mesh.positions[i * 3 + 0] = float(u.x);
@@ -184,11 +353,11 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
                 const int shift = 16 - 8 * channel;
                 const float rockColor = float((substrate >> shift) & 0xff) / 255.0f;
                 const float coverColor = float((material.color >> shift) & 0xff) / 255.0f;
-                const float dryColor = std::lerp(rockColor, coverColor, coverage);
+                const float dryColor = std::fma(coverage, coverColor - rockColor, rockColor);
                 const float snowColor = float((snowRgb >> shift) & 0xff) / 255.0f;
-                const float solidColor = std::lerp(dryColor, snowColor, snow);
+                const float solidColor = std::fma(snow, snowColor - dryColor, dryColor);
                 const float meltColor = float((melt >> shift) & 0xff) / 255.0f;
-                mesh.colors[i * 3 + channel] = std::lerp(solidColor, meltColor, magma);
+                mesh.colors[i * 3 + channel] = std::fma(magma, meltColor - solidColor, solidColor);
             }
             mesh.diagnostics[i * 4 + 0] = float(col.slope);
             mesh.diagnostics[i * 4 + 2] = float(temp - 273.15);
@@ -235,9 +404,6 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
         for (int fi = begin; fi < end; ++fi) {
             const size_t f = size_t(fi);
             const auto& t = tris[f];
-            mesh.indices[f * 3 + 0] = t[0];
-            mesh.indices[f * 3 + 1] = t[1];
-            mesh.indices[f * 3 + 2] = t[2];
             const Vec3 a = disp[t[0]], b = disp[t[1]], c = disp[t[2]];
             Vec3 fn = cross(b - a, c - a);
             if (dot(fn, a) < 0.0) fn = fn * -1.0;
@@ -245,94 +411,57 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
         }
     }, 2048);
 
-    // Build vertex -> incident-triangle CSR once so vertex normal gather, slope max, and
-    // Jacobi smoothing all run in parallel with zero write contention.
-    std::vector<uint32_t> triHead(n + 1, 0);
-    for (const auto& t : tris) {
-        ++triHead[t[0] + 1];
-        ++triHead[t[1] + 1];
-        ++triHead[t[2] + 1];
-    }
-    for (size_t i = 0; i < n; ++i) triHead[i + 1] += triHead[i];
-    std::vector<uint32_t> triCursor(triHead.begin(), triHead.begin() + ptrdiff_t(n));
-    std::vector<uint32_t> triList(faceCount * 3);
-    for (size_t f = 0; f < faceCount; ++f) {
-        const auto& t = tris[f];
-        triList[triCursor[t[0]]++] = uint32_t(f);
-        triList[triCursor[t[1]]++] = uint32_t(f);
-        triList[triCursor[t[2]]++] = uint32_t(f);
-    }
-
     std::vector<Vec3> normAcc(n);
-    std::vector<double> nbSlopeMax(n, 0.0);
-    std::vector<std::array<uint32_t, 6>> nbVert(n);
-    std::vector<uint8_t> nbDeg(n, 0);
-    std::vector<double> refElev(n);
+    std::vector<float> nbSlopeMax(n, 0.0f);
+    std::vector<float> refElev(n);
     parallel(int(n), [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const size_t i = size_t(idx);
-            refElev[i] = double(mesh.elevations[i]);
+            const float hi = mesh.elevations[i];
+            refElev[i] = hi;
             Vec3 na{};
-            uint8_t deg = 0;
-            std::array<uint32_t, 6> nbs{};
-            const uint32_t tb = triHead[i], te = triHead[i + 1];
-            for (uint32_t p = tb; p < te; ++p) {
-                const uint32_t f = triList[p];
-                na = na + faceNorm[f];
-                const auto& t = tris[f];
-                for (int k = 0; k < 3; ++k) {
-                    const uint32_t v = t[k];
-                    if (v == uint32_t(i)) continue;
-                    bool seen = false;
-                    for (uint8_t j = 0; j < deg; ++j) {
-                        if (nbs[j] == v) { seen = true; break; }
-                    }
-                    if (!seen && deg < 6) nbs[deg++] = v;
-                }
-            }
+            const uint32_t tb = topo.triHead[i], te = topo.triHead[i + 1];
+            for (uint32_t p = tb; p < te; ++p) na = na + faceNorm[topo.triList[p]];
             normAcc[i] = na;
-            nbVert[i] = nbs;
-            nbDeg[i] = deg;
-            double sMax = 0.0;
-            const double hi = double(mesh.elevations[i]);
-            const Vec3 vi = verts[i];
+            const uint8_t deg = topo.nbDeg[i];
+            const auto& nbs = topo.nbVert[i];
+            const auto& invD = topo.nbInvDist[i];
+            float sMax = 0.0f;
             for (uint8_t j = 0; j < deg; ++j) {
-                const uint32_t u1 = nbs[j];
-                const double dh = std::abs(hi - double(mesh.elevations[u1]));
-                const double dist = std::max(1000.0, length(vi - verts[u1]) * PlanetRadius);
-                sMax = std::max(sMax, dh / dist);
+                const float dh = std::abs(hi - mesh.elevations[nbs[j]]);
+                sMax = std::max(sMax, dh * invD[j]);
             }
             nbSlopeMax[i] = sMax;
         }
     }, 2048);
 
     // 4-pass Jacobi smoothing builds a ~180 km regional reference elevation free of L6 midpoint/vertex kinks.
-    std::vector<double> refNext(n);
+    std::vector<float> refNext(n);
     for (int pass = 0; pass < 4; ++pass) {
         parallel(int(n), [&](int begin, int end) {
             for (int idx = begin; idx < end; ++idx) {
                 const size_t i = size_t(idx);
-                const uint8_t deg = nbDeg[i];
+                const uint8_t deg = topo.nbDeg[i];
                 if (deg == 0) {
                     refNext[i] = refElev[i];
                     continue;
                 }
-                double sum = 0.0;
-                const auto& nbs = nbVert[i];
+                float sum = 0.0f;
+                const auto& nbs = topo.nbVert[i];
                 for (uint8_t j = 0; j < deg; ++j) sum += refElev[nbs[j]];
-                refNext[i] = 0.25 * refElev[i] + 0.75 * (sum / double(deg));
+                refNext[i] = std::fma(0.75f, sum / float(deg), 0.25f * refElev[i]);
             }
         }, 2048);
         refElev.swap(refNext);
     }
 
     // 1-pass gentle vertex TPI smoothing removes residual single-vertex triangulation spikes while keeping canyons crisp.
-    std::vector<double> rawTpi(n);
+    std::vector<float> rawTpi(n);
     parallel(int(n), [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const size_t i = size_t(idx);
-            rawTpi[i] = (double(mesh.elevations[i]) - refElev[i])
-                      - 240.0 * double(fineValley[i]) + 115.0 * double(fineRidge[i]);
+            rawTpi[i] = (mesh.elevations[i] - refElev[i])
+                      - 240.0f * fineValley[i] + 115.0f * fineRidge[i];
         }
     }, 2048);
 
@@ -345,17 +474,17 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             mesh.normals[i * 3 + 2] = float(sn.z);
 
             // Combine analytic fine slope with regional mesh relief slope so mountain walls & escarpments read accurately.
-            const double regionalSlope = nbSlopeMax[i] * 8.5;
-            mesh.diagnostics[i * 4 + 0] = float(std::max(double(mesh.diagnostics[i * 4 + 0]), regionalSlope));
-            const uint8_t deg = nbDeg[i];
-            double smoothTpi = rawTpi[i];
+            const float regionalSlope = nbSlopeMax[i] * 8.5f;
+            mesh.diagnostics[i * 4 + 0] = std::max(mesh.diagnostics[i * 4 + 0], regionalSlope);
+            const uint8_t deg = topo.nbDeg[i];
+            float smoothTpi = rawTpi[i];
             if (deg > 0) {
-                double sum = 0.0;
-                const auto& nbs = nbVert[i];
+                float sum = 0.0f;
+                const auto& nbs = topo.nbVert[i];
                 for (uint8_t j = 0; j < deg; ++j) sum += rawTpi[nbs[j]];
-                smoothTpi = 0.62 * rawTpi[i] + 0.38 * (sum / double(deg));
+                smoothTpi = std::fma(0.38f, sum / float(deg), 0.62f * rawTpi[i]);
             }
-            mesh.diagnostics[i * 4 + 1] = float(smoothTpi);
+            mesh.diagnostics[i * 4 + 1] = smoothTpi;
         }
     }, 2048);
     return mesh;

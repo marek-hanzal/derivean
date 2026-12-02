@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (909 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (911 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -374,7 +374,8 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
         // Channel depth follows Leopold & Maddock (1953) hydraulic width W_c = 4 sqrt(Q_s)
         // and Manning's equation h = (n Q_s / (W_c sqrt(S)))^(3/5) (credits/landscape.md).
         if (!settling && below >= 0 && lakeIndex < 0 && water > 5e9) {
-            const double reach = grid.edges[size_t(flow.downstreamEdge[size_t(cell)])].distance;
+            const int32_t edgeIdx = flow.downstreamEdge[size_t(cell)];
+            const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
             const double slope = std::max(1.0e-5,
                 (double(planet.elevation[size_t(cell)]) - double(planet.elevation[size_t(below)])) / std::max(reach, 1.0));
             const double qS = water / JulianYear;
@@ -537,7 +538,8 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         Load outgoing;
         if (below >= 0 && flow.discharge[i] > 0.0) {
             const size_t j = size_t(below);
-            const double reach = grid.edges[size_t(flow.downstreamEdge[i])].distance;
+            const int32_t edgeIdx = flow.downstreamEdge[i];
+            const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
             const bool isLake = planet.freshwaterLevel[i] > planet.elevation[i];
             const bool submerged = std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > planet.elevation[i];
             const double base = std::max({double(planet.elevation[j]), planet.freshwaterLevel[j], marineLevelAt(planet, j)});

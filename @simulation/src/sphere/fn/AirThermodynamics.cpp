@@ -1,3 +1,4 @@
+// Cohesive moist-air mixture thermodynamics & IAPWS saturation Hermite tables (329 lines).
 #include "sphere/fn/AirThermodynamics.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -53,11 +54,16 @@ constexpr GasHeatCapacity SteamCp{
      -6.836830480e-7, 9.426468930e-11, -4.822380530e-15}
 };
 
+double evalHeatCapacityCoeffs(const std::array<double, 7>& a, double kelvin, double inverseKelvin) {
+    const double inverseTerms = std::fma(a[0], inverseKelvin, a[1]) * inverseKelvin;
+    const double positiveTerms = std::fma(kelvin, std::fma(kelvin, std::fma(kelvin,
+        std::fma(kelvin, a[6], a[5]), a[4]), a[3]), a[2]);
+    return inverseTerms + positiveTerms;
+}
+
 double specificHeat(const GasHeatCapacity& gas, double gasConstant, double kelvin, double inverseKelvin) {
     const auto& a = kelvin < 1000.0 ? gas.low : gas.high;
-    const double inverseTerms = (a[0] * inverseKelvin + a[1]) * inverseKelvin;
-    const double positiveTerms = a[2] + kelvin * (a[3] + kelvin * (a[4] + kelvin * (a[5] + kelvin * a[6])));
-    return gasConstant * (inverseTerms + positiveTerms);
+    return gasConstant * evalHeatCapacityCoeffs(a, kelvin, inverseKelvin);
 }
 
 struct SaturationSample {
@@ -105,8 +111,10 @@ SaturationSample liquidSaturation(double kelvin) {
 template<size_t Size, class Sample>
 std::array<SaturationSample, Size> sampleSaturation(double minimum, double maximum, Sample sample) {
     std::array<SaturationSample, Size> values;
+    const double span = maximum - minimum;
+    const double invSpan = 1.0 / double(Size - 1);
     for (size_t i = 0; i < Size; ++i)
-        values[i] = sample(std::lerp(minimum, maximum, double(i) / double(Size - 1)));
+        values[i] = sample(std::fma(double(i) * invSpan, span, minimum));
     return values;
 }
 
@@ -128,7 +136,36 @@ Saturation saturationAt(const std::array<SaturationSample, Size>& values,
         (a.logPressurePerKelvin + share * (quadratic + share * cubic));
     const double slope = a.logPressurePerKelvin + share * (2.0 * quadratic + 3.0 * share * cubic);
     return {exact::exp(logPressure), kelvin * slope,
-            std::lerp(a.latentJkg, b.latentJkg, share)};
+            std::fma(share, b.latentJkg - a.latentJkg, a.latentJkg)};
+}
+
+template<size_t Size>
+double saturationLogSlopeAt(const std::array<SaturationSample, Size>& values,
+                            double minimum, double maximum, double kelvin) {
+    const double samplesPerKelvin = double(Size - 1) / (maximum - minimum);
+    const double position = (std::clamp(kelvin, minimum, maximum) - minimum) * samplesPerKelvin;
+    const size_t lower = std::min(size_t(position), Size - 2);
+    const double share = position - double(lower);
+    const auto& a = values[lower];
+    const auto& b = values[lower + 1];
+    const double average = (b.logPressure - a.logPressure) * samplesPerKelvin;
+    const double quadratic = 3.0 * average - 2.0 * a.logPressurePerKelvin - b.logPressurePerKelvin;
+    const double cubic = a.logPressurePerKelvin + b.logPressurePerKelvin - 2.0 * average;
+    const double slope = a.logPressurePerKelvin + share * (2.0 * quadratic + 3.0 * share * cubic);
+    return kelvin * slope;
+}
+
+constexpr double MinimumIceKelvin = 50.0;
+constexpr size_t LiquidSaturationSize = 750;
+
+const std::array<SaturationSample, 448>& iceSaturationTable() {
+    static const auto ice = sampleSaturation<448>(MinimumIceKelvin, TripleKelvin, iceSaturation);
+    return ice;
+}
+
+const std::array<SaturationSample, LiquidSaturationSize>& liquidSaturationTable() {
+    static const auto liquid = sampleSaturation<LiquidSaturationSize>(TripleKelvin, WaterCriticalKelvin, liquidSaturation);
+    return liquid;
 }
 
 Saturation waterSaturation(double kelvin, bool preciseLatent = false) {
@@ -138,26 +175,65 @@ Saturation waterSaturation(double kelvin, bool preciseLatent = false) {
     // heat of fusion remains in the ice/steam contrast. Both tables are
     // immutable after initialization and need only one exp per query.
     if (kelvin < TripleKelvin) {
-        constexpr double MinimumIceKelvin = 50.0;
-        static const auto ice = sampleSaturation<448>(MinimumIceKelvin, TripleKelvin, iceSaturation);
-        return saturationAt(ice, MinimumIceKelvin, TripleKelvin, std::max(MinimumIceKelvin, kelvin));
+        return saturationAt(iceSaturationTable(), MinimumIceKelvin, TripleKelvin, std::max(MinimumIceKelvin, kelvin));
     }
-    static const auto liquid = sampleSaturation<750>(TripleKelvin, WaterCriticalKelvin, liquidSaturation);
+    const auto& liquid = liquidSaturationTable();
     auto state = saturationAt(liquid, TripleKelvin, WaterCriticalKelvin, kelvin);
     // The latent heat tends to zero with a singular derivative at critical.
     // Use the original phase value within the last interpolation interval.
-    constexpr double criticalInterval = (WaterCriticalKelvin - TripleKelvin) / (liquid.size() - 1);
+    constexpr double criticalInterval = (WaterCriticalKelvin - TripleKelvin) / (LiquidSaturationSize - 1);
     if (preciseLatent && kelvin > WaterCriticalKelvin - criticalInterval)
         state.latentJkg = waterVaporisationHeat(kelvin);
     return state;
+}
+
+double waterSaturationLogSlope(double kelvin) {
+    if (kelvin >= WaterCriticalKelvin) return 0.0;
+    if (kelvin < TripleKelvin)
+        return saturationLogSlopeAt(iceSaturationTable(), MinimumIceKelvin, TripleKelvin, std::max(MinimumIceKelvin, kelvin));
+    return saturationLogSlopeAt(liquidSaturationTable(), TripleKelvin, WaterCriticalKelvin, kelvin);
 }
 
 } // namespace
 
 AirColumnGas airColumnGas(DryGasColumn dry) {
     const auto pressure = gasPressures(dry, 0.0);
-    return {pressure.totalPa / Gravity, SteamR / pressure.waterWeightToPartial,
-            dry.carbonWeightPa / pressure.totalPa, dry.oxygenWeightPa / pressure.totalPa};
+    AirColumnGas gas{
+        pressure.totalPa / Gravity,
+        SteamR / pressure.waterWeightToPartial,
+        dry.carbonWeightPa / pressure.totalPa,
+        dry.oxygenWeightPa / pressure.totalPa,
+    };
+    const double nitrogen = 1.0 - gas.carbonMassFraction - gas.oxygenMassFraction;
+    const double wN2 = nitrogen * NitrogenR;
+    const double wCo2 = gas.carbonMassFraction * CarbonDioxideR;
+    const double wO2 = gas.oxygenMassFraction * OxygenR;
+    for (size_t k = 0; k < 7; ++k) {
+        gas.dryCpLow[k] = wN2 * NitrogenCp.low[k] + wCo2 * CarbonDioxideCp.low[k] + wO2 * OxygenCp.low[k];
+        gas.dryCpHigh[k] = wN2 * NitrogenCp.high[k] + wCo2 * CarbonDioxideCp.high[k] + wO2 * OxygenCp.high[k];
+    }
+    gas.cachedCarbonMassFraction = gas.carbonMassFraction;
+    gas.cachedOxygenMassFraction = gas.oxygenMassFraction;
+    gas.hasDryCpCoeffs = true;
+    return gas;
+}
+
+AirThermalBasis airThermalBasisAt(const AirColumnGas& gas, double kelvin) {
+    const double fitKelvin = std::clamp(kelvin, 200.0, 6000.0);
+    const double inverseFitKelvin = 1.0 / fitKelvin;
+    double dryCp;
+    if (gas.hasDryCpCoeffs && gas.carbonMassFraction == gas.cachedCarbonMassFraction
+        && gas.oxygenMassFraction == gas.cachedOxygenMassFraction) {
+        dryCp = evalHeatCapacityCoeffs(fitKelvin < 1000.0 ? gas.dryCpLow : gas.dryCpHigh, fitKelvin, inverseFitKelvin);
+    } else {
+        const double nitrogen = 1.0 - gas.carbonMassFraction - gas.oxygenMassFraction;
+        dryCp = nitrogen * specificHeat(NitrogenCp, NitrogenR, fitKelvin, inverseFitKelvin)
+            + gas.carbonMassFraction * specificHeat(CarbonDioxideCp, CarbonDioxideR, fitKelvin, inverseFitKelvin)
+            + gas.oxygenMassFraction * specificHeat(OxygenCp, OxygenR, fitKelvin, inverseFitKelvin);
+    }
+    const double vaporCp = specificHeat(SteamCp, SteamR, fitKelvin, inverseFitKelvin);
+    const auto saturation = waterSaturation(kelvin, true);
+    return {dryCp, vaporCp, saturation.pressurePa, saturation.logTemperatureSlope, saturation.latentJkg};
 }
 
 double airSaturationVaporKgM2(const AirColumnGas& gas, double pressurePa, double kelvin) {
@@ -169,41 +245,46 @@ double airVaporAtPartialPressureKgM2(const AirColumnGas& gas, double pressurePa,
     return gas.dryKgM2 * (gas.dryGasConstantJkgK / SteamR) * (vaporPa / (pressurePa - vaporPa));
 }
 
-AirPointThermodynamics airPointThermodynamics(const AirColumnGas& gas, double pressurePa,
-                                             double kelvin, double vaporKgM2) {
+AirPointThermodynamics airPointThermodynamicsAt(const AirColumnGas& gas, const AirThermalBasis& basis,
+                                               double pressurePa, double kelvin, double vaporKgM2) {
     const double q = vaporKgM2 / (gas.dryKgM2 + vaporKgM2);
-    const double gasConstant = std::lerp(gas.dryGasConstantJkgK, SteamR, q);
+    const double gasConstant = std::fma(q, SteamR - gas.dryGasConstantJkgK, gas.dryGasConstantJkgK);
     const double vaporPressure = pressurePa * (q * SteamR / gasConstant);
-    const double fitKelvin = std::clamp(kelvin, 200.0, 6000.0);
-    const double inverseFitKelvin = 1.0 / fitKelvin;
-    const double nitrogen = 1.0 - gas.carbonMassFraction - gas.oxygenMassFraction;
-    const double dryCp = nitrogen * specificHeat(NitrogenCp, NitrogenR, fitKelvin, inverseFitKelvin)
-        + gas.carbonMassFraction * specificHeat(CarbonDioxideCp, CarbonDioxideR, fitKelvin, inverseFitKelvin)
-        + gas.oxygenMassFraction * specificHeat(OxygenCp, OxygenR, fitKelvin, inverseFitKelvin);
-    const double vaporCp = specificHeat(SteamCp, SteamR, fitKelvin, inverseFitKelvin);
-    const double heatCapacity = std::lerp(dryCp, vaporCp, q);
+    const double heatCapacity = std::fma(q, basis.vaporCpJkgK - basis.dryCpJkgK, basis.dryCpJkgK);
     const double dryLapse = Gravity / heatCapacity;
-    const auto saturation = waterSaturation(kelvin, true);
 
     double saturatedLapse = dryLapse;
-    if (saturation.pressurePa < pressurePa) {
-        const double dryPressurePa = pressurePa - saturation.pressurePa;
-        const double saturatedWater = gas.dryGasConstantJkgK * saturation.pressurePa;
+    if (basis.saturationPressurePa < pressurePa) {
+        const double dryPressurePa = pressurePa - basis.saturationPressurePa;
+        const double saturatedWater = gas.dryGasConstantJkgK * basis.saturationPressurePa;
         const double qs = saturatedWater / (saturatedWater + SteamR * dryPressurePa);
-        const double rs = std::lerp(gas.dryGasConstantJkgK, SteamR, qs);
-        const double cps = std::lerp(dryCp, vaporCp, qs);
+        const double rs = std::fma(qs, SteamR - gas.dryGasConstantJkgK, gas.dryGasConstantJkgK);
+        const double cps = std::fma(qs, basis.vaporCpJkgK - basis.dryCpJkgK, basis.dryCpJkgK);
         // Ding & Pierrehumbert (2016), Eq. 12, credits/atmosphere.md. Keep
         // the IAPWS slope d ln(e_s)/d ln(T) separately from latent heat.
         // Multiplying through by dry mole fraction regularizes steam dominance.
         const double dryMoles = dryPressurePa / pressurePa;
-        const double latentSlope = saturation.latentJkg * qs / kelvin;
+        const double latentSlope = basis.saturationLatentJkg * qs / kelvin;
         const double logPressureSlope = (rs * dryMoles + latentSlope) /
-                                       (cps * dryMoles + latentSlope * saturation.logTemperatureSlope);
+                                       (cps * dryMoles + latentSlope * basis.saturationLogTemperatureSlope);
         saturatedLapse = Gravity * logPressureSlope / rs;
     }
     return {pressurePa / (gasConstant * kelvin), gasConstant, heatCapacity, vaporPressure,
-            airVaporAtPartialPressureKgM2(gas, pressurePa, saturation.pressurePa), vaporPressure / saturation.pressurePa,
-            dryLapse, saturatedLapse, saturation.latentJkg};
+            airVaporAtPartialPressureKgM2(gas, pressurePa, basis.saturationPressurePa),
+            vaporPressure / basis.saturationPressurePa,
+            dryLapse, saturatedLapse, basis.saturationLatentJkg};
+}
+
+AirPointThermodynamics airPointThermodynamics(const AirColumnGas& gas, double pressurePa,
+                                             double kelvin, double vaporKgM2) {
+    return airPointThermodynamicsAt(gas, airThermalBasisAt(gas, kelvin), pressurePa, kelvin, vaporKgM2);
+}
+
+double diluteSurfaceVapourFromSlope(const AirColumnGas& gas, double logTemperatureSlope,
+                                    double lapse, double activeVapourKgM2) {
+    if (activeVapourKgM2 <= 0.0 || lapse <= 0.0 || logTemperatureSlope <= 0.0) return activeVapourKgM2;
+    const double heightRatio = gas.dryGasConstantJkgK * lapse * (logTemperatureSlope - 1.0) / Gravity;
+    return activeVapourKgM2 * std::max(1.0, heightRatio);
 }
 
 double diluteSurfaceVapourKgM2(const AirColumnGas& gas, double kelvin, double lapse, double activeVapourKgM2) {
@@ -212,9 +293,7 @@ double diluteSurfaceVapourKgM2(const AirColumnGas& gas, double kelvin, double la
     // Linearize its logarithm at the surface (IAPWS, credits/atmosphere.md)
     // and integrate the resulting density scale height. Compare with R_d*T/g
     // for the equivalent mixed mass without changing the water inventory.
-    const double logPressureSlope = waterSaturation(kelvin).logTemperatureSlope;
-    const double heightRatio = gas.dryGasConstantJkgK * lapse * (logPressureSlope - 1.0) / Gravity;
-    return activeVapourKgM2 * std::max(1.0, heightRatio);
+    return diluteSurfaceVapourFromSlope(gas, waterSaturationLogSlope(kelvin), lapse, activeVapourKgM2);
 }
 
 double airPressureAtHeight(double groundPressurePa, double groundKelvin, double gasConstantJkgK,

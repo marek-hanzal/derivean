@@ -17,8 +17,21 @@ struct AirPointThermodynamics {
     double phaseLatentJkg{};           // vaporisation or sublimation heat
 };
 
+struct AirThermalBasis {
+    double dryCpJkgK{};
+    double vaporCpJkgK{};
+    double saturationPressurePa{};
+    double saturationLogTemperatureSlope{};
+    double saturationLatentJkg{};
+};
+
 // Dry component weights share the same column and molar masses as WaterPhase.
 AirColumnGas airColumnGas(DryGasColumn dry);
+
+// Precomputes temperature-only dry/vapour heat capacities and water saturation state
+// once so repeated pressure/moisture refinements at the same temperature avoid redundant
+// polynomial and exponential evaluations.
+AirThermalBasis airThermalBasisAt(const AirColumnGas& gas, double kelvin);
 
 // Use positive finite local absolute pressure and temperature, and all existing vapour
 // column (kg/m²). The saturation capacity is infinite when saturation is
@@ -27,11 +40,15 @@ double airSaturationVaporKgM2(const AirColumnGas& gas, double pressurePa, double
 // Equivalent mass for local mixing ratio at fixed total pressure. This does
 // not add any mass to the real vapor column.
 double airVaporAtPartialPressureKgM2(const AirColumnGas& gas, double pressurePa, double vaporPa);
+AirPointThermodynamics airPointThermodynamicsAt(const AirColumnGas& gas, const AirThermalBasis& basis,
+                                               double pressurePa, double kelvin, double vaporKgM2);
 AirPointThermodynamics airPointThermodynamics(const AirColumnGas& gas, double pressurePa,
                                              double kelvin, double vaporKgM2);
 
 // Equivalent mixed mass for near-surface humidity of a dilute rain-active
 // column. The transported inventory remains activeVapourKgM2.
+double diluteSurfaceVapourFromSlope(const AirColumnGas& gas, double logTemperatureSlope,
+                                    double lapseKelvinPerM, double activeVapourKgM2);
 double diluteSurfaceVapourKgM2(const AirColumnGas& gas, double kelvin, double lapseKelvinPerM,
                                double activeVapourKgM2);
 

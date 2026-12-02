@@ -18,7 +18,8 @@ constexpr int GlobalWeatherWidth = 256;
 constexpr int GlobalWeatherLatRows = 128;
 constexpr int GlobalWeatherHeight = GlobalWeatherLatRows * 2;
 
-std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale);
+std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale,
+                                          Workers* workers = nullptr);
 
 // Initialises the spectral atmosphere from the evolved sphere planet (orography, land mask,
 // baseline zonal jets and climatological temperature/moisture).
@@ -38,6 +39,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
 
 // Smooth seam-free evaluation of wind (ECEF ℝ³ tangent), temperature, barometric pressure,
 // humidity, precipitation, clouds and dust at any 3D point on/above the sphere.
+Vec3 sampleSpectralAirWind(const SpectralAir& air, Vec3 unitDir, double altitude);
 AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude);
 AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude);
 AirSample sampleSpectralAirAt(const SpectralAir& air, Vec3 unitDir, double altitude,

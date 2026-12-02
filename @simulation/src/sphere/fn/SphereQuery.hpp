@@ -81,7 +81,7 @@ struct TriangleSample;
 SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint = nullptr,
                                         double filterMeters = 0.0);
 SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, Vec3 unitDir,
-                                        double filterMeters = 0.0);
+                                        double filterMeters = 0.0, int32_t coarseFace = -1);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
 Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir, double altitude);

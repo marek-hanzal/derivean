@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (660 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (713 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Approx.hpp"
@@ -46,11 +46,26 @@ void departureLatLon(double sinL, double cosL, double sinO, double cosO,
     outLon = approx::atan2(dep.y, dep.x);
 }
 
+struct AirStepWorkspace {
+    SpectralWorkspace ws;
+    std::vector<double> psiRe, psiIm;
+    std::vector<double> seaTemp, zonalSeaTemp, zonalStream, zonalVort, zonalDTdLat;
+    std::vector<double> nextVort, nextTemp, nextMoist, nextCloud, nextDust;
+    std::vector<double> advMoist, vertMotionGrid;
+
+    // Cached spectral hyperdamping and Rossby-Haurwitz phase rotation per (truncation, modes, dt, rotation).
+    int cachedTruncation{-1};
+    int cachedModes{-1};
+    double cachedDt{-1.0};
+    double cachedRotation{-1.0};
+    std::vector<double> modeDamp, modeCos, modeSin;
+};
+
 } // namespace
 
 SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     SpectralAir air;
-    air.basis = makeSpectralBasis(truncation);
+    air.basis = *sharedSpectralBasis(truncation);
     air.rotation = 2.0 * std::numbers::pi / deepTimeAt(planet.time).siderealDay;
     air.volcanic.datumM = weatherDatum(planet);
 
@@ -95,7 +110,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
                 ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                 : 0.0;
             const double t = oceanW > 0.0
-                ? std::lerp(defaultT, air.seaSurfaceTemp[idx], oceanW)
+                ? std::fma(oceanW, air.seaSurfaceTemp[idx] - defaultT, defaultT)
                 : defaultT;
             air.temperature[idx] = t;
 
@@ -204,16 +219,19 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
 
+    static thread_local AirStepWorkspace tlsAirWs;
+    auto& aws = tlsAirWs;
+
     // 1. Reuse streamfunction & winds already synced by makeSpectralAir / end of prior step (DREV-026).
-    SpectralWorkspace ws;
-    std::vector<double> psiRe(static_cast<size_t>(b.modes)), psiIm(static_cast<size_t>(b.modes));
+    aws.psiRe.resize(size_t(b.modes));
+    aws.psiIm.resize(size_t(b.modes));
     if (air.stream.size() != total || air.eastWind.size() != total || air.northWind.size() != total) {
         for (int k = 0; k < b.modes; ++k) {
-            psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
-            psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
+            aws.psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
+            aws.psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
         }
-        toGrid(b, psiRe, psiIm, air.stream, &ws);
-        windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind, &ws);
+        toGrid(b, aws.psiRe, aws.psiIm, air.stream, &aws.ws);
+        windFromStream(b, aws.psiRe, aws.psiIm, air.eastWind, air.northWind, &aws.ws);
     }
 
     // 2. Real S2 solar geometry & TOA irradiance (W/m², L / 4πr²) at `instant`.
@@ -222,29 +240,33 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const double toaFlux = irradiance(sky);
 
     // 3. Semi-Lagrangian advection on S² + exact analytic β-effect, baroclinic eddies, fronts & moisture.
-    std::vector<double> seaTemp(total);
-    std::vector<double> zonalSeaTemp(size_t(nLat), 288.0);
-    std::vector<double> zonalStream(size_t(nLat), 0.0);
-    std::vector<double> zonalVort(size_t(nLat), 0.0);
+    aws.seaTemp.resize(total);
+    aws.zonalSeaTemp.resize(size_t(nLat));
+    aws.zonalStream.resize(size_t(nLat));
+    aws.zonalVort.resize(size_t(nLat));
     for (int j = 0; j < nLat; ++j) {
         double sumT = 0.0, sumPsi = 0.0, sumZ = 0.0;
         for (int i = 0; i < nLon; ++i) {
             const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
             // Sea-level reduced potential temperature so mountain lapse cooling never fakes +17 hPa sea-level highs!
             const double tSea = air.temperature[idx] + WeatherLapseRate * air.orography[idx];
-            seaTemp[idx] = tSea;
+            aws.seaTemp[idx] = tSea;
             sumT += tSea;
             sumPsi += air.stream[idx];
             sumZ += air.vorticity[idx];
         }
-        zonalSeaTemp[size_t(j)] = sumT / double(nLon);
-        zonalStream[size_t(j)] = sumPsi / double(nLon);
-        zonalVort[size_t(j)] = sumZ / double(nLon);
+        aws.zonalSeaTemp[size_t(j)] = sumT / double(nLon);
+        aws.zonalStream[size_t(j)] = sumPsi / double(nLon);
+        aws.zonalVort[size_t(j)] = sumZ / double(nLon);
     }
 
-    std::vector<double> nextVort(total), nextTemp(total), nextMoist(total), nextCloud(total), nextDust(total);
-    const auto advMoist = transportVapour(air, dt);
-    std::vector<double> vertMotionGrid(total);
+    aws.nextVort.resize(total);
+    aws.nextTemp.resize(total);
+    aws.nextMoist.resize(total);
+    aws.nextCloud.resize(total);
+    aws.nextDust.resize(total);
+    transportVapourInto(air, dt, aws.advMoist);
+    aws.vertMotionGrid.resize(total);
     if (air.snowpack.size() != total) air.snowpack.assign(total, 0.0);
     if (air.soilMoisture.size() != total) air.soilMoisture.assign(total, 0.0);
     if (air.surfaceWater.size() != total) air.surfaceWater.assign(total, 0.0);
@@ -278,13 +300,26 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const bool hasLonTrig = b.cosLon.size() == size_t(nLon) && b.sinLon.size() == size_t(nLon);
 
     // Precompute meridional zonal-mean temperature gradient ∂T_zonal/∂φ for thermal-wind jet balance.
-    std::vector<double> zonalDTdLat(size_t(nLat), 0.0);
+    aws.zonalDTdLat.resize(size_t(nLat));
     for (int j = 0; j < nLat; ++j) {
         const int jm = std::max(0, j - 1);
         const int jp = std::min(nLat - 1, j + 1);
         const double dLat = std::max(1e-3, b.lat[size_t(jm)] - b.lat[size_t(jp)]);
-        zonalDTdLat[size_t(j)] = (zonalSeaTemp[size_t(jm)] - zonalSeaTemp[size_t(jp)]) / dLat;
+        aws.zonalDTdLat[size_t(j)] = (aws.zonalSeaTemp[size_t(jm)] - aws.zonalSeaTemp[size_t(jp)]) / dLat;
     }
+
+    const auto& seaTemp = aws.seaTemp;
+    const auto& zonalSeaTemp = aws.zonalSeaTemp;
+    const auto& zonalStream = aws.zonalStream;
+    const auto& zonalVort = aws.zonalVort;
+    const auto& zonalDTdLat = aws.zonalDTdLat;
+    auto& nextVort = aws.nextVort;
+    auto& nextTemp = aws.nextTemp;
+    auto& nextMoist = aws.nextMoist;
+    auto& nextCloud = aws.nextCloud;
+    auto& nextDust = aws.nextDust;
+    const auto& advMoist = aws.advMoist;
+    auto& vertMotionGrid = aws.vertMotionGrid;
 
     const double jetCenter = std::clamp(sinHadley + 0.14, 0.35, 0.78);
     const double invHadleySubWidth = 1.0 / std::max(0.10, 0.42 * sinHadley);
@@ -359,9 +394,10 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 const double snowFrac = std::clamp(air.snowpack[idx] / 12.0, 0.0, 1.0);
                 constexpr double AlbedoSeaIce = 0.64;
                 constexpr double AlbedoSnow = 0.70;
-                const double oceanAlbedo = std::lerp(AlbedoOcean, AlbedoSeaIce, seaIceFrac);
-                const double landAlbedo = std::lerp(AlbedoLand, AlbedoSnow, snowFrac);
-                const double albedo = std::lerp(oceanAlbedo, landAlbedo, std::clamp(landShare, 0.0, 1.0));
+                const double oceanAlbedo = std::fma(seaIceFrac, AlbedoSeaIce - AlbedoOcean, AlbedoOcean);
+                const double landAlbedo = std::fma(snowFrac, AlbedoSnow - AlbedoLand, AlbedoLand);
+                const double clampedLand = std::clamp(landShare, 0.0, 1.0);
+                const double albedo = std::fma(clampedLand, landAlbedo - oceanAlbedo, oceanAlbedo);
                 const bool hasVolcTau = air.volcanic.gridOpticalDepth.size() == total;
                 const double volcanicTransmission = !hasVolcTau || cosZ <= 0.0 ? 1.0
                     : approx::exp(-air.volcanic.gridOpticalDepth[idx] / std::max(0.15, cosZ));
@@ -375,7 +411,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 // so local-to-planetary shortwave scaling has zero clear-vs-Bond bias.
                 const double alphaClearLocal = 0.045 + 0.88 * albedo;
                 const double alphaCloudLocal = 0.32 + 0.48 * albedo;
-                const double localBondAlbedo = std::lerp(alphaClearLocal, alphaCloudLocal, std::clamp(air.cloudCover[idx], 0.0, 1.0));
+                const double cloudClamped = std::clamp(air.cloudCover[idx], 0.0, 1.0);
+                const double localBondAlbedo = std::fma(cloudClamped, alphaCloudLocal - alphaClearLocal, alphaClearLocal);
                 const double absorbed = toaFlux * cosZ * (1.0 - localBondAlbedo) * volcanicTransmission * dustTrans;
                 // Meridional + diurnal atmospheric heat redistribution blended into local Stefan-Boltzmann balance.
                 // 0.65 + 0.525 * cos²(lat) has exact spherical area mean 1.0; aerosol attenuation applies to both
@@ -384,27 +421,28 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
                 const double qRedist = qGlobalSw * (0.65 + 0.525 * cosL * cosL)
                                      * ((1.0 - localBondAlbedo) / std::max(0.15, 1.0 - planet.state.bondAlbedo))
                                      * volcanicRedistTrans * dustTrans;
-                const double qLocal = std::lerp(absorbed, qRedist, meridionalShare) + qGeo;
+                const double qLocal = std::fma(meridionalShare, qRedist - absorbed, absorbed) + qGeo;
                 double radEq = std::sqrt(std::sqrt(std::max(1.0, qLocal / (epsEff * StefanBoltzmann))))
                              - WeatherLapseRate * air.orography[idx];
                 // Active lava pools & magma-ocean fractures heat the overlying boundary layer.
                 const double magmaHere = air.magma.size() == total ? std::clamp(air.magma[idx], 0.0, 1.0) : 0.0;
                 if (magmaHere > 0.01) {
                     const double lavaAirTarget = std::max(radEq, std::min(planet.state.boilingKelvin + 60.0, 620.0));
-                    radEq = std::lerp(radEq, lavaAirTarget, magmaHere);
+                    radEq = std::fma(magmaHere, lavaAirTarget - radEq, radEq);
                 }
                 const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                     ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                     : 0.0;
                 const double eqTemp = oceanW > 0.0
-                    ? std::lerp(radEq, air.seaSurfaceTemp[idx], 0.65 * oceanW)
+                    ? std::fma(0.65 * oceanW, air.seaSurfaceTemp[idx] - radEq, radEq)
                     : radEq;
                 // Pressure-dependent atmospheric radiative relaxation timescale τ = c_p P / (g * 4 ε σ T³).
                 const double tRef = std::max(180.0, air.temperature[idx]);
                 const double atmRadTau = std::clamp(
                     (airCpJkgK * air.referencePressurePa) / (Gravity * 4.0 * epsEff * StefanBoltzmann * tRef * tRef * tRef),
                     1.5 * 86400.0, 400.0 * 86400.0);
-                const double thermalTau = std::lerp(std::max(atmRadTau, 25.0 * 86400.0), atmRadTau, std::clamp(landShare, 0.0, 1.0));
+                const double oceanTau = std::max(atmRadTau, 25.0 * 86400.0);
+                const double thermalTau = std::fma(clampedLand, atmRadTau - oceanTau, oceanTau);
                 // The transported temperature uses a common datum. Restore this column's lapse
                 // adjustment after advection so a slope does not advect the elevation correction.
                 const double tAdv = sampleWeatherGrid(b, seaTemp, departureRows, departureCols) - WeatherLapseRate * air.orography[idx];
@@ -594,7 +632,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
             double cFrac;
             if (cEq > cAdv) {
                 if (steamPlumeBoost > 0.0) {
-                    const double growTau = std::lerp(9.0 * 3600.0, 1800.0, std::clamp(magmaHere, 0.0, 1.0));
+                    const double growTau = std::fma(std::clamp(magmaHere, 0.0, 1.0), 1800.0 - 9.0 * 3600.0, 9.0 * 3600.0);
                     cFrac = -approx::expm1(-dt / growTau);
                 } else {
                     cFrac = cloudGrowFrac;
@@ -621,38 +659,53 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
 
     // 4. Transform vorticity back to spectral space & apply exact analytic Rossby-Haurwitz rotation exp(+i ω_R dt)
     //    together with exact analytic hyperdamping exp(-ν k⁴ dt) (unitary & unconditionally stable for all dt!).
-    toSpectral(b, nextVort, air.zetaRe, air.zetaIm, &ws);
+    toSpectral(b, nextVort, air.zetaRe, air.zetaIm, &aws.ws);
     air.zetaRe[0] = 0.0;
     air.zetaIm[0] = 0.0;
-    for (int k = 1; k < b.modes; ++k) {
-        const int l = b.modeL[size_t(k)];
-        const int m = b.modeM[size_t(k)];
-        const double damp = exact::exp(-HyperViscosity * b.lapSq[size_t(k)] * dt);
-        const double re = air.zetaRe[size_t(k)] * damp;
-        const double im = air.zetaIm[size_t(k)] * damp;
-        if (m > 0 && l > 0) {
-            const double theta = (2.0 * air.rotation * double(m) / double(l * (l + 1))) * dt;
-            const double c = exact::cos(theta);
-            const double s = exact::sin(theta);
-            air.zetaRe[size_t(k)] = re * c - im * s;
-            air.zetaIm[size_t(k)] = re * s + im * c;
-        } else {
-            air.zetaRe[size_t(k)] = re;
-            air.zetaIm[size_t(k)] = im;
+    if (aws.cachedTruncation != b.truncation || aws.cachedModes != b.modes
+        || aws.cachedDt != dt || aws.cachedRotation != air.rotation) {
+        aws.cachedTruncation = b.truncation;
+        aws.cachedModes = b.modes;
+        aws.cachedDt = dt;
+        aws.cachedRotation = air.rotation;
+        aws.modeDamp.resize(size_t(b.modes));
+        aws.modeCos.resize(size_t(b.modes));
+        aws.modeSin.resize(size_t(b.modes));
+        for (int k = 1; k < b.modes; ++k) {
+            const int l = b.modeL[size_t(k)];
+            const int m = b.modeM[size_t(k)];
+            aws.modeDamp[size_t(k)] = exact::exp(-HyperViscosity * b.lapSq[size_t(k)] * dt);
+            if (m > 0 && l > 0) {
+                const double theta = (2.0 * air.rotation * double(m) / double(l * (l + 1))) * dt;
+                aws.modeCos[size_t(k)] = exact::cos(theta);
+                aws.modeSin[size_t(k)] = exact::sin(theta);
+            } else {
+                aws.modeCos[size_t(k)] = 1.0;
+                aws.modeSin[size_t(k)] = 0.0;
+            }
         }
     }
-    toGrid(b, air.zetaRe, air.zetaIm, air.vorticity, &ws);
+    for (int k = 1; k < b.modes; ++k) {
+        const double damp = aws.modeDamp[size_t(k)];
+        const double re = air.zetaRe[size_t(k)] * damp;
+        const double im = air.zetaIm[size_t(k)] * damp;
+        const double c = aws.modeCos[size_t(k)];
+        const double s = aws.modeSin[size_t(k)];
+        air.zetaRe[size_t(k)] = re * c - im * s;
+        air.zetaIm[size_t(k)] = re * s + im * c;
+    }
+    toGrid(b, air.zetaRe, air.zetaIm, air.vorticity, &aws.ws);
     // Refresh streamfunction and winds from the newly damped vorticity so queries never lag one step.
     for (int k = 0; k < b.modes; ++k) {
-        psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
-        psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
+        aws.psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
+        aws.psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
     }
-    toGrid(b, psiRe, psiIm, air.stream, &ws);
-    windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind, &ws);
-    air.temperature.swap(nextTemp);
-    air.moisture.swap(nextMoist);
-    air.cloudCover.swap(nextCloud);
-    air.dust.swap(nextDust);
+    toGrid(b, aws.psiRe, aws.psiIm, air.stream, &aws.ws);
+    windFromStream(b, aws.psiRe, aws.psiIm, air.eastWind, air.northWind, &aws.ws);
+    air.temperature.swap(aws.nextTemp);
+    air.moisture.swap(aws.nextMoist);
+    air.cloudCover.swap(aws.nextCloud);
+    air.dust.swap(aws.nextDust);
     stepStormSystems(air, planet, dt, instant.seconds + dt);
     air.timeSeconds += dt;
 }

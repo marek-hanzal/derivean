@@ -291,7 +291,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     const Vec3 u = grid.centre[i];
                     Vec3 wDir{};
                     if (air) {
-                        const Vec3 w = sampleSpectralAir(*air, u, 850.0).wind;
+                        const Vec3 w = sampleSpectralAirWind(*air, u, 850.0);
                         const double spd = length(w);
                         if (spd > 0.35) wDir = w * (1.0 / spd);
                     }

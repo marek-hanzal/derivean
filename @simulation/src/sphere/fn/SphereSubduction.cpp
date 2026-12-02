@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1558 lines).
+// Transit and arc projection stay in that contact's owner (1550 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -1214,8 +1214,14 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     continue;
                 }
                 if (!sc.slotFed[slot]) {
-                    const bool quickDefer = !finalizePaths && path.signedAttachedKg >= 0.0;
-                    if (quickDefer) {
+                    bool canQuickDefer = false;
+                    if (!finalizePaths && path.signedAttachedKg >= 0.0) {
+                        double sumThermal = 0.0;
+                        for (const auto& parcel : path.pending)
+                            sumThermal += std::max(0.0, parcel.intake.thermalExcessKg);
+                        canQuickDefer = (path.signedAttachedKg - sumThermal) >= 0.0;
+                    }
+                    if (canQuickDefer) {
                         if (sc.slotCachedWater[slot] < 0.0) {
                             double w = 0.0;
                             for (const auto& parcel : path.pending) {
@@ -1228,9 +1234,13 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         bOut.pathWater += sc.slotCachedWater[slot];
                         continue;
                     }
-                    const double effDt = dtYears * double(1 + int(sc.slotDeferredSteps[slot]));
                     const int i = contact.donor;
                     const double ambientK = planet.state.mantlePotentialKelvin + planet.mantleTemp[size_t(i)];
+                    if (sc.slotDeferredSteps[slot] > 0) {
+                        advanceSlabPathStalled(path, dtYears * double(sc.slotDeferredSteps[slot]), ambientK);
+                        sc.slotDeferredSteps[slot] = 0;
+                    }
+                    sc.slotCachedWater[slot] = -1.0;
                     double retractM = 0.0;
                     double edgeLen = 0.0;
                     if (hasCompression && path.signedAttachedKg < 0.0) {
@@ -1258,32 +1268,14 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                                    double(planet.tectonics.damage[size_t(edge.right)]));
                             }
                         }
-                        // Integrate retraction velocity over the current substep dtYears (never
-                        // retroactively over earlier blocked deferred substeps); deferred thermal
-                        // conduction still catches up over effDt inside retreatSlabPath below.
                         retractM = retractingSlideM(edge, effComp, edgeDmg, deepExcessKg, path, dtYears);
                     }
-                    if (!finalizePaths && retractM <= 0.0) {
-                        if (sc.slotCachedWater[slot] < 0.0) {
-                            double w = 0.0;
-                            for (const auto& parcel : path.pending) {
-                                const auto& pm = parcel.intake.material;
-                                w += pm.shallowWater + pm.buriedWater + pm.shallowFluidWater + pm.buriedFluidWater;
-                            }
-                            sc.slotCachedWater[slot] = w;
-                        }
-                        ++sc.slotDeferredSteps[slot];
-                        bOut.pathWater += sc.slotCachedWater[slot];
-                        continue;
-                    }
-                    sc.slotDeferredSteps[slot] = 0;
-                    sc.slotCachedWater[slot] = -1.0;
                     if (retractM > 0.0) {
-                        auto ret = retreatSlabPath(path, retractM, edgeLen, effDt, ambientK);
+                        auto ret = retreatSlabPath(path, retractM, edgeLen, dtYears, ambientK);
                         bOut.pathWater += ret.remainingWaterM3;
                         bOut.retracts.push_back({i, ret});
                     } else {
-                        bOut.pathWater += advanceSlabPathStalled(path, effDt, ambientK);
+                        bOut.pathWater += advanceSlabPathStalled(path, dtYears, ambientK);
                     }
                 } else {
                     for (const auto& parcel : path.pending) {

@@ -31,13 +31,13 @@ LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const 
 }
 
 LandformSample sampleSphereLandform(const SphereLandform& landform, const TriangleSample& coarse,
-                                   Vec3 direction, double footprintM) {
+                                   Vec3 direction, double footprintM, int32_t coarseFace) {
     const auto& grid = *landform.grid;
     // A regional footprint represents the parent balance. Coarse globe
     // triangles must not alias the signed relief by skipping fine vertices.
     const double resolved = 1.0 - std::clamp(2.0 * (footprintM / grid.meanSpacing) - 1.0, 0.0, 1.0);
     if (resolved <= 0.0 || !hasRelief(landform, coarse)) return {};
-    const auto fine = locateSphereDetailTriangle(grid, coarse);
+    const auto fine = locateSphereDetailTriangle(grid, coarse, nullptr, coarseFace);
     const auto& [a, b, c] = fine.v;
     if (landform.relief[a] == LandformLayers{} && landform.relief[b] == LandformLayers{}
         && landform.relief[c] == LandformLayers{}) return {};

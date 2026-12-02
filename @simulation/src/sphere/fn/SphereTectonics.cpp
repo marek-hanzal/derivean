@@ -288,7 +288,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         maxOutflowFrac = std::max(maxOutflowFrac, out * dtYears / grid.area[size_t(i)]);
     }
     const int substeps = std::isfinite(maxOutflowFrac)
-        ? std::clamp(int(std::ceil(maxOutflowFrac / 0.5)), 1, 8) : 8;
+        ? std::clamp(int(std::ceil(maxOutflowFrac / 0.5)), 1, 16) : 16;
     const double subDt = dtYears / double(substeps);
     sc.flux.resize(sc.flow.flux.size());
     sc.stepEdgeSlip.assign(grid.edges.size(), 0.0);
