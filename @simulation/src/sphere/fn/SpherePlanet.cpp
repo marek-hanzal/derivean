@@ -1,4 +1,4 @@
-// Planet construction and geological clock (461 lines). Startup and live
+// Planet construction and geological clock (465 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -295,9 +295,13 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
             const bool rapidlyCooling = planet.state.mantleHeatFlux > 1.0;
             double nominal = rapidlyCooling ? RapidCoolingStepYears
                 : steamReservoir ? CoolingStepYears : SolidStepYears;
-            // Cap extreme transient single-cell lid speeds from collapsing the outer geological
-            // clock; local advection already substeps cells up to CFL <= 0.5 in stepSphereTectonics.
-            const double cappedLidPeak = std::min(planet.peakLidSpeedMPerYear, 0.75);
+            // Bound the outer mechanical clock by characteristic plate speed (capped at 3x RMS
+            // and 0.75 m/yr) so a single transient trench/rift spike never collapses global dt;
+            // local advection and subduction already substep up to CFL <= 0.5 in stepSphereTectonics.
+            const double rmsBound = planet.rmsLidSpeedMPerYear > 0.0
+                ? 3.0 * planet.rmsLidSpeedMPerYear
+                : planet.peakLidSpeedMPerYear;
+            const double cappedLidPeak = std::min({planet.peakLidSpeedMPerYear, rmsBound, 0.75});
             const double peakSpeed = std::max(planet.mantle.peakSpeed, cappedLidPeak);
             if (peakSpeed > 0.0) {
                 // Keep each committed mechanical step within both the mantle spectral

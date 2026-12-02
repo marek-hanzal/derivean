@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2395 lines). The
+// Cohesive geological replay and material-budget suite (2408 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -147,6 +147,7 @@ void equalGeology(const SpherePlanet& actual, const SpherePlanet& expected) {
             actual.mantle.rmsSpeed == expected.mantle.rmsSpeed &&
             actual.mantle.peakSpeed == expected.mantle.peakSpeed &&
             actual.peakLidSpeedMPerYear == expected.peakLidSpeedMPerYear &&
+            actual.rmsLidSpeedMPerYear == expected.rmsLidSpeedMPerYear &&
             actual.divergence == expected.divergence,
             "mantle motion and the resulting crust divergence follow the same geological history");
     require(actual.state.mantleHeatFlux == expected.state.mantleHeatFlux &&
@@ -469,7 +470,8 @@ void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
     const double speed = std::max({2.0 * fast.peakLidSpeedMPerYear, 2.0 * fast.mantle.peakSpeed, span / 2.0e6});
     fast.velocity[cell] = tangent * speed;
     fast.peakLidSpeedMPerYear = measuredPeak(fast);
-    const double effectivePeak = std::max(fast.mantle.peakSpeed, std::min(fast.peakLidSpeedMPerYear, 0.75));
+    fast.rmsLidSpeedMPerYear = speed;
+    const double effectivePeak = std::max(fast.mantle.peakSpeed, std::min({fast.peakLidSpeedMPerYear, 3.0 * fast.rmsLidSpeedMPerYear, 0.75}));
     const double interval = span / effectivePeak;
     const auto split = seekSpherePlanet(fast, fast.time + 0.5 * interval);
     const double endpoint = fast.time + interval;
@@ -479,6 +481,17 @@ void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
             direct.peakLidSpeedMPerYear == measuredPeak(direct),
             "faster solid motion tightens the next coupled step and updates from the next solve");
     equalGeology(seekSpherePlanet(split, target), direct);
+
+    // Single-cell outlier spike above 3x RMS must be capped by 3 * rmsLidSpeedMPerYear.
+    auto spike = fast;
+    spike.peakLidSpeedMPerYear = 0.60;
+    spike.rmsLidSpeedMPerYear = std::max(0.08, spike.mantle.peakSpeed / 2.5);
+    const double spikeEffective = std::max(spike.mantle.peakSpeed, std::min({spike.peakLidSpeedMPerYear, 3.0 * spike.rmsLidSpeedMPerYear, 0.75}));
+    const double spikeInterval = span / spikeEffective;
+    const auto spikeSplit = seekSpherePlanet(spike, spike.time + 0.5 * spikeInterval);
+    const auto spikeDirect = seekSpherePlanet(spike, std::nextafter(spike.time + spikeInterval, std::numeric_limits<double>::infinity()));
+    require(spikeSplit.time == spike.time && spikeDirect.time == spike.time + spikeInterval,
+            "single-cell velocity outlier is bounded by 3x RMS lid speed on the coupled clock");
 }
 
 void checkEarlyThermalReplay(const SpherePlanet& molten) {
