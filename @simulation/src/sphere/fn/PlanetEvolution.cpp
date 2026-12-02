@@ -31,19 +31,21 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     const double totalLiquidAndIce = planet.surfaceWater + planet.ledger.iceSheetWater;
     if (totalLiquidAndIce <= 0.0) return 0.0;
 
+    const double tropopauseK = planetTropopauseKelvin(planet);
+    const double span = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
+    if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= 273.15
+        && planet.surfaceKelvin - (2.0 / 3.0) * span >= 273.15) return 0.0;
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel
                        && planet.oceanWet.size() == n;
     const double refElev = hasOcean ? planet.seaLevel : 0.0;
-    const double span = std::lerp(32.0, 20.0, std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0));
     const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
     const double surfK = std::max(150.0, planet.surfaceKelvin);
     const double vaporKgM2 = hasOcean ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double lapseKPerM = hasOcean
-        ? std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70)
+        ? std::fma(0.70, airThermo.pseudoadiabatKelvinPerM - airThermo.dryLapseKelvinPerM, airThermo.dryLapseKelvinPerM)
         : airThermo.dryLapseKelvinPerM;
-    const double tropopauseK = planetTropopauseKelvin(planet);
 
     double coldLandAreaM2 = 0.0;
     for (size_t i = 0; i < n; ++i) {

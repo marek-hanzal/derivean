@@ -63,11 +63,12 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
     constexpr double pressure = MantleDensity * Gravity * WedgeCoreDepthM;
     static const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * WedgeCoreDepthM / SilicateHeatCapacity);
     const double wedgeAdiabatK = potentialKelvin * adiabaticFactor;
-    const double conductK = std::lerp(surfaceKelvin, wedgeAdiabatK, std::min(1.0, WedgeCoreDepthM / lidM));
+    const double conductK = std::fma(std::min(1.0, WedgeCoreDepthM / lidM), wedgeAdiabatK - surfaceKelvin, surfaceKelvin);
     // Sub-arc corner flow warms the mantle wedge beneath normal (<120 km) overriding plates
     // (Grove et al. 2012), while a thick cold cratonic keel (>140 km) suppresses shallow wedge heating.
     const double cornerFlowShare = std::clamp((140'000.0 - lidM) / 80'000.0, 0.0, 1.0);
-    const double kelvin = std::lerp(conductK, std::max(conductK, 0.99 * wedgeAdiabatK), cornerFlowShare);
+    const double targetK = std::max(conductK, 0.99 * wedgeAdiabatK);
+    const double kelvin = std::fma(cornerFlowShare, targetK - conductK, conductK);
     constexpr double TargetWedgeWaterFraction = 0.0018; // 0.18 wt% bulk H2O in reactive wedge column (Grove et al. 2012)
     const double waterMassKg = arc.water * LiquidEquivalentDensity;
     const double fluidFluxedVolume = waterMassKg / (BasaltDensity * TargetWedgeWaterFraction);
@@ -98,7 +99,8 @@ double mantleBasaltFraction(const SpherePlanet& planet) {
 }
 
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
-                            const MantleWaterSliceLookup* externalWaterLookup) {
+                            const MantleWaterSliceLookup* externalWaterLookup,
+                            double externalBasaltFraction) {
     const double lid = planet.solidLid[cell];
     if (!(lid > 0.0) || !(dtYears > 0.0)) return {};
     const auto& mantle = planet.mantle;
@@ -159,7 +161,8 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
             : 0.0;
         localWaterLookup = prepareMantleWaterLookup(mantleWaterFraction);
     }
-    const double basaltFraction = mantleBasaltFraction(planet);
+    const double basaltFraction = externalBasaltFraction >= 0.0
+        ? externalBasaltFraction : mantleBasaltFraction(planet);
     const MantleWaterSliceLookup& waterLookup = externalWaterLookup ? *externalWaterLookup : localWaterLookup;
     double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
     if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)

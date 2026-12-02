@@ -53,7 +53,7 @@ double condensationDrive(double t0, double t1, double p0, double p1) {
 
     // Only the subcritical part of the interval supports a liquid phase.
     const double fraction = (WaterCriticalKelvin - t0) / (t1 - t0);
-    const double atCritical = std::lerp(p0, p1, fraction) - WaterCriticalPressurePa;
+    const double atCritical = std::fma(fraction, p1 - p0, p0) - WaterCriticalPressurePa;
     return fraction * meanPositive(atCold, atCritical);
 }
 
@@ -280,8 +280,8 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
                 if (edgeHeat > 0.0) {
                     const double target0 = std::max(t0, boilK - 5.0);
                     const double target1 = std::max(t1, boilK - 5.0);
-                    t0 = std::lerp(t0, target0, edgeHeat);
-                    t1 = std::lerp(t1, target1, edgeHeat);
+                    t0 = std::fma(edgeHeat, target0 - t0, t0);
+                    t1 = std::fma(edgeHeat, target1 - t1, t1);
                 }
             }
             if (condensing) {
@@ -292,7 +292,7 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
             }
         }
     };
-    if (workers && n >= 4096) workers->parallelFor(grid.cells, assignWeights, 2048);
+    if (workers && n >= 1024) workers->parallelFor(grid.cells, assignWeights, 256);
     else assignWeights(0, grid.cells);
     if (condensing) condense(planet, weights, change, poleEquatorSpanK, meanRawOffset, refElev, hasElev);
     else evaporate(planet, exposed, weights, -change, roundoff);

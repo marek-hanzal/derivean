@@ -1,4 +1,4 @@
-// Planet construction and geological clock (465 lines). Startup and live
+// Planet construction and geological clock (472 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -68,8 +68,13 @@ void publishSurface(SpherePlanet& planet, Workers* workers) {
     }
 }
 
+struct MantleFeedbackScratch {
+    std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth, crustalHeatFlux;
+};
+
 void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
-                       SphereTectonicsScratch* tectonicsScratch, SpectralWorkspace* spectralWs) {
+                       SphereTectonicsScratch* tectonicsScratch, SpectralWorkspace* spectralWs,
+                       MantleFeedbackScratch& feedback) {
     SphereProfile* prof = activeSphereProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
     drainSphereRivers(planet);
@@ -79,18 +84,20 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
     const double surface = planet.surfaceKelvin;
     {
         ScopedSphereTimer timer(prof ? &prof->mantleUs : nullptr);
-        std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth, crustalHeatFlux;
         projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
-                                        conductance, slabCooling, &plateVelEast, &plateVelNorth, &crustalHeatFlux);
+                                        feedback.conductance, feedback.slabCooling,
+                                        &feedback.plateVelEast, &feedback.plateVelNorth,
+                                        &feedback.crustalHeatFlux, workers);
         // Lateral insulation of the solid lid starts when the magma ocean
         // has sealed. The liquid convection branch retains its own heat closure.
         MantleLidCooling cooling{{}, 0.0, potential, surface, planet.state.magmaOceanClosed, {}};
         if (planet.state.magmaOceanClosed) {
-            cooling.conductance = conductance;
+            cooling.conductance = feedback.conductance;
             cooling.contrastKelvin = potential - surface;
-            cooling.crustalHeatFlux = crustalHeatFlux;
+            cooling.crustalHeatFlux = feedback.crustalHeatFlux;
         }
-        stepSphereMantle(planet.mantle, cooling, slabCooling, previous, dtYears, plateVelEast, plateVelNorth, spectralWs);
+        stepSphereMantle(planet.mantle, cooling, feedback.slabCooling, previous, dtYears,
+                         feedback.plateVelEast, feedback.plateVelNorth, spectralWs, workers);
     }
     {
         ScopedSphereTimer timer(prof ? &prof->heatPipesUs : nullptr);
@@ -147,7 +154,6 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             ScopedSphereTimer timer(prof ? &prof->climateUs : nullptr);
             updateMeanSphereRain(planet, workers);
         }
-        updateSphereCrustGeotherm(planet, workers);
         planet.landformExchange.resize(size_t(planet.grid->cells));
         // On a fully submerged ocean world (no dry land and no standing freshwater),
         // rivers and coastal wave erosion have no subaerial cells to act on, so avoid
@@ -280,6 +286,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
     bool changed = false;
     SphereTectonicsScratch tectonicsScratch;
     SpectralWorkspace spectralWs;
+    MantleFeedbackScratch feedbackScratch;
     const double startYears = planet.time;
     const auto report = [&] {
         if (!onProgress) return;
@@ -327,7 +334,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
             }
         }
         if (remaining < planet.nextStepYears) break;
-        runGeologicalStep(planet, planet.nextStepYears, workers, &tectonicsScratch, &spectralWs);
+        runGeologicalStep(planet, planet.nextStepYears, workers, &tectonicsScratch, &spectralWs, feedbackScratch);
         planet.nextStepYears = 0.0;
         changed = true;
         report();

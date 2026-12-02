@@ -22,6 +22,7 @@ struct MeltSupply {
 
 double mantleBasaltFraction(const SpherePlanet& planet);
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
-                            const MantleWaterSliceLookup* waterLookup = nullptr);
+                            const MantleWaterSliceLookup* waterLookup = nullptr,
+                            double externalBasaltFraction = -1.0);
 
 } // namespace derivean::sim

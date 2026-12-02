@@ -1,4 +1,4 @@
-// Magmatic emplacement (667 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (683 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -55,7 +55,7 @@ size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM
         const double thick = std::min(rawThickness, roofM - cursor);
         if (!(thick > 0.0)) return;
         const double mid = (cursor + 0.5 * thick) / roofM;
-        layers[count++] = {thick, density, std::lerp(surfaceKelvin, lidBaseKelvin, std::clamp(mid, 0.0, 1.0))};
+        layers[count++] = {thick, density, std::fma(std::clamp(mid, 0.0, 1.0), lidBaseKelvin - surfaceKelvin, surfaceKelvin)};
         cursor += thick;
     };
     push(sedM, SedimentDensity);
@@ -150,31 +150,48 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     const auto& grid = *planet.grid;
     const int cells = grid.cells;
     constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
-    constexpr int CellsPerBlock = 2048;
-    const int blocks = (cells + CellsPerBlock - 1) / CellsPerBlock;
+    const int cellsPerBlock = cells <= 8192 ? 256 : 1024;
+    const int blocks = (cells + cellsPerBlock - 1) / cellsPerBlock;
     // Both reductions use fixed spatial blocks and a fixed merge order.
     const auto forBlocks = [&](const auto& work) {
         const auto range = [&](int begin, int end) {
             for (int block = begin; block < end; ++block) {
-                const int first = block * CellsPerBlock;
-                work(block, first, std::min(first + CellsPerBlock, cells));
+                const int first = block * cellsPerBlock;
+                work(block, first, std::min(first + cellsPerBlock, cells));
             }
         };
         if (workers && blocks > 1) workers->parallelFor(blocks, range);
         else range(0, blocks);
     };
-    std::vector<MeltSupply> arrival(size_t(cells), MeltSupply{});
-    std::vector<MeltSupply> demand(size_t(blocks), MeltSupply{});
+    struct PeakVolcanic {
+        double volume{};
+        double enthalpy{};
+        int32_t cell{-1};
+        bool silicic{};
+    };
+    struct HeatPipesWorkspace {
+        std::vector<MeltSupply> arrival, demand;
+        std::vector<double> arcWaterAbsorbed, waterAtVent, blockErupted;
+        std::vector<MeltTransfer> transfers;
+        std::vector<PeakVolcanic> blockPeak;
+    };
+    static thread_local HeatPipesWorkspace tlsHp;
+    auto& arrival = tlsHp.arrival;
+    auto& demand = tlsHp.demand;
+    arrival.assign(size_t(cells), MeltSupply{});
+    demand.assign(size_t(blocks), MeltSupply{});
     if (canExtract) {
         const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin) * planetArea;
         const double mantleWaterFraction = solidMantleMass > 0.0
             ? std::clamp(planet.ledger.trappedWater * LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
             : 0.0;
         const auto waterLookup = prepareMantleWaterLookup(mantleWaterFraction);
+        const double basaltFraction = mantleBasaltFraction(planet);
         forBlocks([&](int block, int begin, int end) {
             auto& total = demand[block];
             for (int i = begin; i < end; ++i) {
-                const auto supply = mantleMeltSupply(planet, i, arc.empty() ? ArcSupply{} : arc[i], dtYears, &waterLookup);
+                const auto supply = mantleMeltSupply(planet, i, arc.empty() ? ArcSupply{} : arc[i],
+                                                     dtYears, &waterLookup, basaltFraction);
                 arrival[i] = supply;
                 total.magma.volume += supply.magma.volume;
                 total.magma.enthalpy += supply.magma.enthalpy;
@@ -203,7 +220,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     const double potential = planet.state.mantlePotentialKelvin;
     if (requested.buoyantVolume > 0.0 && requested.buoyantEnthalpy > 0.0) {
         const double archetypeBlend = std::clamp((potential - 1660.0) / 100.0, 0.0, 1.0);
-        const double maxPlumeFluxW = std::lerp(0.10, 0.45, archetypeBlend) * std::max(0.0, planet.state.mantleHeatFlux);
+        const double maxPlumeFluxW = std::fma(archetypeBlend, 0.35, 0.10) * std::max(0.0, planet.state.mantleHeatFlux);
         const double requestedPlumeFluxW = requested.buoyantEnthalpy / (planetArea * seconds);
         if (requestedPlumeFluxW > maxPlumeFluxW) {
             const double plumeScale = maxPlumeFluxW > 0.0 ? maxPlumeFluxW / requestedPlumeFluxW : 0.0;
@@ -260,7 +277,8 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     // Route slab-released arc water directly into ascending hydrous arc magmas
     // (Grove et al. 2012; Syracuse & Abers 2006) rather than bypassing them straight
     // to surfaceWater, debiting local standing water conservatively to keep the ledger closed.
-    std::vector<double> arcWaterAbsorbed(size_t(cells), 0.0);
+    auto& arcWaterAbsorbed = tlsHp.arcWaterAbsorbed;
+    arcWaterAbsorbed.assign(size_t(cells), 0.0);
     double totalArcWaterAbsorbed = 0.0;
     if (canExtract && planet.surfaceWater > 0.0) {
         const bool hasLocalMarine = !planet.marineCellM3.empty();
@@ -298,16 +316,14 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     if (extracted > 0.0) planet.volcanicFeed.resize(cells);
     if (planet.alteredCrust.empty() && (waterPerSourceVolume > 0.0 || planet.ledger.magmaticWater > 0.0 || !arc.empty()))
         planet.alteredCrust.resize(cells);
-    struct PeakVolcanic {
-        double volume{};
-        double enthalpy{};
-        int32_t cell{-1};
-        bool silicic{};
-    };
-    std::vector<MeltTransfer> transfers(size_t(blocks), MeltTransfer{});
-    std::vector<double> waterAtVent(planet.marineCellM3.size());
-    std::vector<double> blockErupted(size_t(blocks), 0.0);
-    std::vector<PeakVolcanic> blockPeak(static_cast<size_t>(blocks));
+    auto& transfers = tlsHp.transfers;
+    auto& waterAtVent = tlsHp.waterAtVent;
+    auto& blockErupted = tlsHp.blockErupted;
+    auto& blockPeak = tlsHp.blockPeak;
+    transfers.assign(size_t(blocks), MeltTransfer{});
+    waterAtVent.assign(planet.marineCellM3.size(), 0.0);
+    blockErupted.assign(size_t(blocks), 0.0);
+    blockPeak.assign(size_t(blocks), PeakVolcanic{});
     forBlocks([&](int block, int begin, int end) {
         auto& transfer = transfers[block];
         double localErupted = 0.0;
@@ -389,7 +405,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     // buoyant andesitic/dacitic melt (~2420 kg/m³ anhydrous; Lange & Carmichael 1987;
                     // Jagoutz & Kelemen 2015), enabling subaerial stratovolcanoes to erupt through
                     // granite and upper-crustal sedimentary cover.
-                    const double arcMeltDensity = std::lerp(2700.0, 2420.0, std::clamp((felsicM - 8'000.0) / 17'000.0, 0.0, 1.0));
+                    const double arcMeltDensity = std::fma(std::clamp((felsicM - 8'000.0) / 17'000.0, 0.0, 1.0), -280.0, 2700.0);
                     arcExtrusiveVol = streamExtrusive(arcPart * upperArcShare, beltArea, arcDikeRoofM,
                                                       sedM, felsicM, basaltM, arcUpperWater, arcMeltDensity);
                     extrusiveVol += arcExtrusiveVol;
@@ -443,7 +459,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 const double felsicMash = std::clamp((felsicDepthM - 4'000.0) / 14'000.0, 0.0, 1.0);
                 const double mashMaturity = std::max(0.55 * mohoMash, felsicMash);
                 const double arcIntrusiveShare = std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
-                const double diffFrac = std::lerp(0.03, 0.28, mashMaturity) * edifice * arcIntrusiveShare;
+                const double diffFrac = std::fma(mashMaturity, 0.25, 0.03) * edifice * arcIntrusiveShare;
                 if (diffFrac > 0.0) {
                     const double reactedBasalt = intrusive.volume * diffFrac;
                     const double felsicVol = reactedBasalt * (BasaltDensity / FelsicDensity);

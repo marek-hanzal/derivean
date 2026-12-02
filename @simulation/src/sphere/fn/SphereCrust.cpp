@@ -71,8 +71,8 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
     constexpr double meltRate = heatDiffusivity * JulianYear / (basalLayer * basalLayer);
     const double meltFraction = -approx::expm1(-dtYears * meltRate);
 
-    constexpr int BlockSize = 2048;
-    const int blockCount = (n + BlockSize - 1) / BlockSize;
+    const int blockSize = n <= 8192 ? 256 : 1024;
+    const int blockCount = (n + blockSize - 1) / blockSize;
     struct BlockResult {
         double remeltedWater{};
         double founderedWater{};
@@ -87,8 +87,8 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
     const auto processBlocks = [&](int bBegin, int bEnd) {
         for (int b = bBegin; b < bEnd; ++b) {
             auto& res = results[size_t(b)];
-            const int first = b * BlockSize;
-            const int last = std::min(first + BlockSize, n);
+            const int first = b * blockSize;
+            const int last = std::min(first + blockSize, n);
             for (int i = first; i < last; ++i) {
                 const size_t idx = size_t(i);
                 const double area = grid.area[idx];
@@ -278,7 +278,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
             }
         }
     };
-    if (workers && n >= 4096 && blockCount > 1) workers->parallelFor(blockCount, processBlocks);
+    if (workers && n >= 1024 && blockCount > 1) workers->parallelFor(blockCount, processBlocks);
     else processBlocks(0, blockCount);
 
     double remeltedWater = 0.0, founderedWater = 0.0, dewateredSurface = 0.0;

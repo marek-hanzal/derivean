@@ -1,4 +1,4 @@
-// Coupled core, mantle and surface energy solve (858 lines). Core cooling,
+// Coupled core, mantle and surface energy solve (878 lines). Core cooling,
 // inner-core crystallization, crustal/mantle radiogenics, Costa suspension
 // rheology, Solomatov stagnant-lid transition, coupled SW+LW clouds, and
 // Hunten/XUV H escape with stoichiometric O₂ share one conserved solver.
@@ -438,7 +438,7 @@ double dynamicBondAlbedo(const PlanetHeatContext& prof, double surfaceKelvin,
     const double meltMagma = smooth01((surfaceKelvin - PrimordialSolidusK) / 300.0);
     const double effMagma = std::max(prof.magmaShare, meltMagma);
     // Smooth equator-to-pole contrast (~36 K cold/modern -> ~20 K warm humid; no kink at 288 K).
-    const double span = std::lerp(36.0, 20.0, smooth01((surfaceKelvin - 270.0) / 100.0));
+    const double span = std::fma(smooth01((surfaceKelvin - 270.0) / 100.0), -16.0, 36.0);
     double surfAlbedo = effMagma * AlbedoMagma;
     if ((1.0 - prof.magmaShare) > 1.0e-9 && effMagma < 1.0) {
         double solidAlbNum = 0.0;
@@ -454,8 +454,8 @@ double dynamicBondAlbedo(const PlanetHeatContext& prof, double surfaceKelvin,
             // discrete 16-bin staircase equilibria.
             const double ice = hasCondensableWater ? smooth01((prof.freezeK - tBin) / 10.0) : 0.0;
             const double snow = hasCondensableWater ? smooth01((273.15 - tBin) / 10.0) : 0.0;
-            const double oAlb = std::lerp(AlbedoOcean, AlbedoSeaIce, ice);
-            const double lAlb = std::lerp(AlbedoLand, AlbedoSnow, snow);
+            const double oAlb = std::fma(ice, AlbedoSeaIce - AlbedoOcean, AlbedoOcean);
+            const double lAlb = std::fma(snow, AlbedoSnow - AlbedoLand, AlbedoLand);
             const double binShare = prof.oceanShare[b] + prof.landShare[b];
             solidAlbNum += insolW * (prof.oceanShare[b] * oAlb + prof.landShare[b] * lAlb);
             insolWeightSum += insolW * binShare;
@@ -472,14 +472,14 @@ double dynamicBondAlbedo(const PlanetHeatContext& prof, double surfaceKelvin,
     // Dense >5 bar dry CO₂ atmospheres raise clear-sky Rayleigh albedo toward ~0.35 without
     // darkening an underlying Snowball ice sheet (Kopparapu et al. 2013).
     const double thickCo2Weight = smooth01((dryCo2Bar - 5.0) / 35.0) * (1.0 - effMagma);
-    alphaClear = std::max(alphaClear, std::lerp(alphaClear, 0.35, thickCo2Weight));
+    alphaClear = std::max(alphaClear, std::fma(thickCo2Weight, 0.35 - alphaClear, alphaClear));
     // Opaque >5 bar H₂O steam atmospheres attenuate solar shortwave before it reaches the
     // surface (Kopparapu et al. 2013), yielding an atmospheric Bond albedo ~0.20 independent
     // of wet/dry seabed below while leaving <=5 bar Earth/Snowball and dry CO₂ albedos exact.
     const double thickSteamWeight = smooth01((steamVaporPa * 1.0e-5 - 5.0) / 35.0) * (1.0 - effMagma);
-    const double thinAtmAlbedo = std::lerp(alphaClear, alphaCloud, cloudFrac);
+    const double thinAtmAlbedo = std::fma(cloudFrac, alphaCloud - alphaClear, alphaClear);
     constexpr double ThickSteamAlbedo = 0.20;
-    return std::clamp(std::lerp(thinAtmAlbedo, ThickSteamAlbedo, thickSteamWeight), 0.08, 0.75);
+    return std::clamp(std::fma(thickSteamWeight, ThickSteamAlbedo - thinAtmAlbedo, thinAtmAlbedo), 0.08, 0.75);
 }
 
 double bseRadiogenicFlux(double age) {
@@ -499,9 +499,9 @@ double solveSurfaceKelvin(double previous, double maxKelvin, Residual residual) 
     constexpr double MinKelvin = 100.0;
     if (!std::isfinite(previous) || !std::isfinite(maxKelvin)) return MinKelvin;
     double near = std::clamp(previous, MinKelvin, maxKelvin);
-    const double start = residual(near);
-    if (!std::isfinite(start) || start == 0.0) return near;
-    const double direction = start > 0.0 ? 1.0 : -1.0;
+    double fNear = residual(near);
+    if (!std::isfinite(fNear) || fNear == 0.0) return near;
+    const double direction = fNear > 0.0 ? 1.0 : -1.0;
 
     // The atmosphere can have multiple equilibria. Follow the direction of
     // the current heat imbalance to the first stable branch it reaches.
@@ -509,9 +509,13 @@ double solveSurfaceKelvin(double previous, double maxKelvin, Residual residual) 
         const double spacing = near < 700.0 ? 5.0 : 0.05 * near;
         const double far = std::clamp(near + direction * spacing, MinKelvin, maxKelvin);
         if (far == near) return near;
-        if (direction * residual(far) <= 0.0)
-            return solveTemperature(std::min(near, far), std::max(near, far), residual);
+        const double fFar = residual(far);
+        if (direction * fFar <= 0.0) {
+            if (near < far) return illinoisRoot(near, far, fNear, fFar, residual, 60, 1.0e-12);
+            return illinoisRoot(far, near, fFar, fNear, residual, 60, 1.0e-12);
+        }
         near = far;
+        fNear = fFar;
     }
 }
 
@@ -738,13 +742,29 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
     // ~0.5 * crustalRad while total surface heat flow remains q_mantle + crustalRad; Jaupart et al. 2015).
     const double crustalBlanket = 0.5 * crustalRad;
     const auto stateAt = [&](double kelvin) {
-        const double potential = solveTemperature(std::min(kelvin, drivingTemperature),
-                                                  std::max(kelvin, drivingTemperature),
-            [&](double t) {
-                const double qInt = interiorFlux(t, kelvin, lid, mobileShare);
-                const double mantleLoss = qInt > 0.0 ? std::max(0.0, qInt - crustalBlanket) : qInt;
-                return drivingEnergy - mantleEnthalpyJm2(t) - seconds * mantleLoss;
-            });
+        const auto mantleRes = [&](double t) {
+            const double qInt = interiorFlux(t, kelvin, lid, mobileShare);
+            const double mantleLoss = qInt > 0.0 ? std::max(0.0, qInt - crustalBlanket) : qInt;
+            return drivingEnergy - mantleEnthalpyJm2(t) - seconds * mantleLoss;
+        };
+        const double pLo = std::min(kelvin, drivingTemperature);
+        const double pHi = std::max(kelvin, drivingTemperature);
+        double potential;
+        if (pHi - pLo <= 1.0e-9) {
+            potential = std::midpoint(pLo, pHi);
+        } else {
+            // Try tight +/- 25 K bracket around oldPotential before falling back to full [pLo, pHi].
+            const double tLo = std::clamp(oldPotential - 25.0, pLo, pHi);
+            const double tHi = std::clamp(oldPotential + 25.0, pLo, pHi);
+            const double ftLo = mantleRes(tLo);
+            const double ftHi = (tHi > tLo) ? mantleRes(tHi) : ftLo;
+            if (ftLo >= 0.0 && ftHi <= 0.0) {
+                potential = (tHi - tLo <= 1.0e-9) ? std::midpoint(tLo, tHi)
+                    : illinoisRoot(tLo, tHi, ftLo, ftHi, mantleRes, 60, 1.0e-12);
+            } else {
+                potential = solveTemperature(pLo, pHi, mantleRes);
+            }
+        }
         const double conductive = (drivingEnergy - mantleEnthalpyJm2(potential)) / seconds;
         const auto mantle = mantleWaterAt(planet, potential);
         const auto carbon = magmaCarbonAt(planet, mantle.meltKgM2);

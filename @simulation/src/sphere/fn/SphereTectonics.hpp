@@ -30,7 +30,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                                     std::vector<double>& conductance, std::vector<double>& slabCooling,
                                     std::vector<double>* plateVelEast = nullptr,
                                     std::vector<double>* plateVelNorth = nullptr,
-                                    std::vector<double>* crustalHeatFlux = nullptr);
+                                    std::vector<double>* crustalHeatFlux = nullptr,
+                                    Workers* workers = nullptr);
 void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers,
                          SphereTectonicsScratch* scratch = nullptr);
 

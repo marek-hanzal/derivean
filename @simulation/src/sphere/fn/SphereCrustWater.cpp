@@ -1,5 +1,5 @@
 // Seafloor hydrothermal hydration, bend-fault serpentinization and bound-water
-// ledger accounting share one spatial water owner (268 lines).
+// ledger accounting share one spatial water owner (274 lines).
 #include "sphere/fn/SphereCrustWater.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -53,8 +53,14 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
     const bool localStock = !planet.marineCellM3.empty();
     const bool hasDamage = !planet.tectonics.damage.empty();
     const double bendReacted = -approx::expm1(-dtYears / (5.0 * Myr));
-    std::vector<double> shallowDemands(size_t(grid.cells), 0.0);
-    std::vector<double> buriedDemands(size_t(grid.cells), 0.0);
+    struct CrustWaterScratch {
+        std::vector<double> shallowDemands, buriedDemands;
+    };
+    static thread_local CrustWaterScratch tlsCw;
+    auto& shallowDemands = tlsCw.shallowDemands;
+    auto& buriedDemands = tlsCw.buriedDemands;
+    shallowDemands.assign(size_t(grid.cells), 0.0);
+    buriedDemands.assign(size_t(grid.cells), 0.0);
     const auto request = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double level = marineLevelAt(planet, size_t(i));
@@ -130,7 +136,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
             }
         }
     };
-    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, request, 2048);
+    if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, request, 256);
     else request(0, grid.cells);
 
     const double requested = std::accumulate(shallowDemands.begin(), shallowDemands.end(), 0.0)

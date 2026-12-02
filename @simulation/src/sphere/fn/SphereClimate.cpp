@@ -131,7 +131,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
             tbl->subtropSubside[i] = approx::exp(-(cc * cc));
         }
     };
-    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, buildWinds, 2048);
+    if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, buildWinds, 256);
     else buildWinds(0, grid.cells);
 
     constexpr double StepRad = 240000.0 / PlanetRadius;
@@ -142,7 +142,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
             for (int step = 0; step < 10; ++step) {
                 const Vec3 wDir = tbl->tradeWind[size_t(hint)];
                 pos = normalized(pos - wDir * StepRad);
-                const TriangleSample tri = locateTriangle(grid, pos, hint);
+                const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
                 hint = tri.v[0];
                 tbl->upwindSamples[size_t(c) * 10 + size_t(step)] = {
                     tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}
@@ -150,7 +150,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
             }
         }
     };
-    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, traceUpwind, 512);
+    if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, traceUpwind, 256);
     else traceUpwind(0, grid.cells);
 
     std::lock_guard<std::mutex> lock(tableMutex);
@@ -180,7 +180,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
     // surface. Reduce the exponential profile to the height with that mean.
     // Fitzpatrick (2016), Eq. 13.8, credits/atmosphere.md.
     const IcoGrid& grid = *planet.grid;
-    constexpr int blockSize = 2048;
+    const int blockSize = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + blockSize - 1) / blockSize;
     struct Integral { double weight{}, area{}; };
     std::vector<Integral> integrals(size_t(blocks), Integral{});
@@ -195,7 +195,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
             }
         }
     };
-    if (workers && grid.cells >= 8192 && blocks > 1) workers->parallelFor(blocks, integrate);
+    if (workers && grid.cells >= 1024 && blocks > 1) workers->parallelFor(blocks, integrate);
     else integrate(0, blocks);
     Integral total;
     for (const auto& piece : integrals) {
@@ -218,7 +218,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const double vaporKgM2 = hasWater ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double envLapse = hasWater
-        ? std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70)
+        ? std::fma(0.70, airThermo.pseudoadiabatKelvinPerM - airThermo.dryLapseKelvinPerM, airThermo.dryLapseKelvinPerM)
         : airThermo.dryLapseKelvinPerM;
     const double tropopauseK = planetTropopauseKelvin(planet);
 
@@ -240,7 +240,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     // Held & Soden 2006; Allen & Ingram 2002), restoring positive runoff-temperature feedback.
     const double thermoPrecipScale = approx::exp(std::clamp(0.032 * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
     const double tMarineFreeze = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
-    const double meridSpan = std::lerp(32.0, 20.0, std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0));
+    const double meridSpan = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
 
     static const auto stepWeights = [] {
         std::array<double, 10> w{};
@@ -303,7 +303,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 }
             }
         };
-        if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, buildWind, 2048);
+        if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, buildWind, 256);
         else buildWind(0, grid.cells);
     }
 
@@ -335,7 +335,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     } else {
                         const Vec3 wDir = ws.cellWindDir[size_t(hint)];
                         pos = normalized(pos - wDir * StepRad);
-                        const TriangleSample tri = locateTriangle(grid, pos, hint);
+                        const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
                         hint = tri.v[0];
                         sample = {tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}};
                     }
@@ -423,7 +423,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             }
         }
     };
-    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, evalClimate, 1024);
+    if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalClimate, 256);
     else evalClimate(0, grid.cells);
 
     if (hasWater) {
@@ -437,7 +437,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     ws.smoothTmp[size_t(c)] = float(0.58 * double(planet.precipitation[size_t(c)]) + 0.42 * (sum / double(deg)));
                 }
             };
-            if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, smoothPass, 4096);
+            if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, smoothPass, 512);
             else smoothPass(0, grid.cells);
             planet.precipitation.swap(ws.smoothTmp);
         }

@@ -100,7 +100,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
 
     // Biological weathering enhancement scales continental silicate dissolution
     // from abiotic bare rock (~0.30) to vegetated modern continents (~1.0; Berner 1997).
-    cache.landShare = std::lerp(AbioticLandShare, 1.0, std::clamp(planet.state.landFlora, 0.0, 1.0));
+    cache.landShare = std::fma(std::clamp(planet.state.landFlora, 0.0, 1.0), 1.0 - AbioticLandShare, AbioticLandShare);
     // Seafloor hydrothermal carbonation scales with actual spreading-ridge magma production
     // (Coogan & Gillis 2013; Foley 2015; Alt & Teagle 1999) and drops cleanly to 0.0 at
     // tectonic death (ridgeMagmaKm3Yr == 0), never floored at an immortal 0.20 baseline.
@@ -108,16 +108,16 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
     cache.marineCap = MarineSupplyMaxMolYr * spreadScale;
     const double deepK = std::max(271.15, ReferenceDeepK + planet.surfaceKelvin - ReferenceSurfaceK);
     constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
-    constexpr int CellsPerBlock = 2048;
-    const int blocks = (grid.cells + CellsPerBlock - 1) / CellsPerBlock;
+    const int cellsPerBlock = grid.cells <= 8192 ? 256 : 1024;
+    const int blocks = (grid.cells + cellsPerBlock - 1) / cellsPerBlock;
     std::vector<double> partialMarineBase(size_t(blocks), 0.0);
     std::vector<std::vector<LandCellWeathering>> blockLand(static_cast<size_t>(blocks));
     const auto sumColumns = [&](int begin, int end) {
         for (int block = begin; block < end; ++block) {
             double localMarineBase = 0.0;
             auto& localLand = blockLand[size_t(block)];
-            const int first = block * CellsPerBlock;
-            const int last = std::min(first + CellsPerBlock, grid.cells);
+            const int first = block * cellsPerBlock;
+            const int last = std::min(first + cellsPerBlock, grid.cells);
             for (int i = first; i < last; ++i) {
                 const double lid = lithosphereDepthAt(planet, size_t(i));
                 if (lid <= 0.0) continue;
@@ -145,7 +145,8 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                     const double basaltReach = std::min({basalt, std::max(0.0, lid - marineCover),
                                                          CrustHydrationDepthM * coverSeal});
                     if (basaltReach <= 0.0) continue;
-                    const double bottom = std::lerp(kelvin, std::min(kelvin, deepK), saltDepth / (MixedDepth + saltDepth));
+                    const double targetBottom = std::min(kelvin, deepK);
+                    const double bottom = std::fma(saltDepth / (MixedDepth + saltDepth), targetBottom - kelvin, kelvin);
                     const double poreK = bottom + PoreWarmingK;
                     if (poreK <= 0.0) continue;
                     localMarineBase += area * solidShare * (basaltReach / CrustHydrationDepthM)
@@ -166,7 +167,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
             partialMarineBase[size_t(block)] = localMarineBase;
         }
     };
-    if (workers && grid.cells >= 8192 && blocks > 1) workers->parallelFor(blocks, sumColumns);
+    if (workers && grid.cells >= 1024 && blocks > 1) workers->parallelFor(blocks, sumColumns);
     else sumColumns(0, blocks);
     cache.marineBaseTotal = std::accumulate(partialMarineBase.begin(), partialMarineBase.end(), 0.0);
     size_t totalLand = 0;

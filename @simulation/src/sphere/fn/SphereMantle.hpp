@@ -9,6 +9,8 @@
 
 namespace derivean::sim {
 
+class Workers;
+
 struct MantleLidCooling {
     std::span<const double> conductance;           // W/(m² K), inverse series thermal resistance of crust + lithospheric lid
     double contrastKelvin{};                       // K, bulk mantle minus surface temperature
@@ -40,7 +42,8 @@ void stepSphereMantle(SphereMantle& mantle, MantleLidCooling cooling, const std:
                       double timeYears, double dtYears,
                       std::span<const double> plateVelEast = {},
                       std::span<const double> plateVelNorth = {},
-                      SpectralWorkspace* ws = nullptr);
+                      SpectralWorkspace* ws = nullptr,
+                      Workers* workers = nullptr);
 
 // Prepares cached ECEF velocities and polar-ring averages once per step for O(1) cell sampling.
 MantleSampleCache prepareMantleSampleCache(const SphereMantle& mantle);

@@ -1,9 +1,11 @@
-// Cohesive tectonic substep coordinator (369 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (405 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include "astronomy/constant/Sky.hpp"
+#include "core/fn/ApproxAngle.hpp"
 #include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -33,8 +35,8 @@ double slabVolumeAt(const SpherePlanet& planet, std::size_t cell) {
 void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundaryM,
                                     std::vector<double>& conductance, std::vector<double>& slabCooling,
                                     std::vector<double>* plateVelEast, std::vector<double>* plateVelNorth,
-                                    std::vector<double>* crustalHeatFlux) {
-    if (!planet.mantleSurfaceSamples || !planet.mantle.basis) return;
+                                    std::vector<double>* crustalHeatFlux, Workers* workers) {
+    if (!planet.mantleSurfaceSamples || !planet.mantle.basis || !planet.grid) return;
     const auto& samples = *planet.mantleSurfaceSamples;
     const SpectralBasis& mb = planet.mantle.spectralBasis();
     const bool basisMatches = mb.nLat > 0 && mb.nLon > 0
@@ -54,44 +56,77 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         if (plateVelNorth) plateVelNorth->clear();
     }
 
-    const double radFactor = radiogenicHeatAt(planet.time);
-    const auto localThermal = [&](size_t cell) -> std::pair<double, double> {
-        const double area = planet.grid->area[cell];
-        const double lidM = std::max(boundaryM, lithosphereDepthAt(planet, cell));
-        const double felsicVol = (!planet.felsic.empty() ? planet.felsic[cell] : 0.0)
-                               + (!planet.sediment.empty() ? planet.sediment[cell] : 0.0);
-        const double felsicM = area > 0.0 ? std::clamp(felsicVol / area, 0.0, lidM) : 0.0;
-        const double rf = felsicM / FelsicConductivity;
-        const double rm = (lidM - felsicM) / SilicateConductivity;
-        const double rLid = rf + rm;
-        const double cond = rLid > 0.0 ? 1.0 / rLid : 0.0;
-        const double crustFlux = (crustalHeatFlux && rLid > 0.0 && felsicM > 0.0)
-            ? (0.5 * rf / rLid) * (CrustalRadiogenicProductionWm3 * radFactor) * felsicM
-            : 0.0;
-        return {cond, crustFlux};
+    struct FeedbackWorkspace {
+        std::vector<double> cellCond;
+        std::vector<double> cellFlux;
+        int cachedNLat{0}, cachedNLon{0};
+        std::vector<Vec3> nodeDirs;
+        std::vector<std::pair<size_t, double>> hits;
     };
+    static thread_local FeedbackWorkspace tlsFb;
+    auto& fb = tlsFb;
 
-    for (size_t i = 0; i < samples.size(); ++i) {
-        const TriangleSample& sample = samples[i];
-        const auto [a, b, c] = sample.v;
-        const auto [ca, ra] = localThermal(a);
-        const auto [cb, rb] = localThermal(b);
-        const auto [cc, rc] = localThermal(c);
-        conductance[i] = ca + sample.w[1] * (cb - ca) + sample.w[2] * (cc - ca);
-        if (crustalHeatFlux) (*crustalHeatFlux)[i] = ra + sample.w[1] * (rb - ra) + sample.w[2] * (rc - ra);
-        if (wantVel) {
-            Vec3 vel{};
-            for (int k = 0; k < 3; ++k) vel = vel + planet.velocity[size_t(sample.v[k])] * sample.w[k];
-            const int j = int(i) / mb.nLon;
-            const int lonIdx = int(i) - j * mb.nLon;
-            const double sinLat = mb.mu[size_t(j)], cosLat = mb.cosLat[size_t(j)];
-            const double sinLon = mb.sinLon[size_t(lonIdx)], cosLon = mb.cosLon[size_t(lonIdx)];
-            const Vec3 east{-sinLon, cosLon, 0.0};
-            const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
-            (*plateVelEast)[i] = dot(vel, east);
-            (*plateVelNorth)[i] = dot(vel, north);
+    // Precompute per-cell conductance and crustal radiogenic flux once per grid cell
+    // instead of recomputing 3x per mantle sample (~10x fewer evaluations on L4).
+    const size_t nCells = size_t(planet.grid->cells);
+    const double radFactor = radiogenicHeatAt(planet.time);
+    const bool hasFelsic = !planet.felsic.empty();
+    const bool hasSed = !planet.sediment.empty();
+    fb.cellCond.resize(nCells);
+    if (crustalHeatFlux) fb.cellFlux.resize(nCells);
+    const auto buildCellThermal = [&](int begin, int end) {
+        const double* __restrict areaPtr = planet.grid->area.data();
+        double* __restrict condPtr = fb.cellCond.data();
+        double* __restrict fluxPtr = crustalHeatFlux ? fb.cellFlux.data() : nullptr;
+        const double radScale = CrustalRadiogenicProductionWm3 * radFactor;
+        for (int c = begin; c < end; ++c) {
+            const size_t cell = size_t(c);
+            const double area = areaPtr[cell];
+            const double lidM = std::max(boundaryM, lithosphereDepthAt(planet, cell));
+            const double felsicVol = (hasFelsic ? planet.felsic[cell] : 0.0)
+                                   + (hasSed ? planet.sediment[cell] : 0.0);
+            const double felsicM = area > 0.0 ? std::clamp(felsicVol / area, 0.0, lidM) : 0.0;
+            const double rf = felsicM / FelsicConductivity;
+            const double rm = (lidM - felsicM) / SilicateConductivity;
+            const double rLid = rf + rm;
+            condPtr[cell] = rLid > 0.0 ? 1.0 / rLid : 0.0;
+            if (fluxPtr)
+                fluxPtr[cell] = (rLid > 0.0 && felsicM > 0.0) ? (0.5 * rf / rLid) * radScale * felsicM : 0.0;
         }
-    }
+    };
+    if (workers && int(nCells) >= 2048) workers->parallelFor(int(nCells), buildCellThermal, 512);
+    else buildCellThermal(0, int(nCells));
+
+    const auto projectSamples = [&](int begin, int end) {
+        const double* __restrict condPtr = fb.cellCond.data();
+        const double* __restrict fluxPtr = crustalHeatFlux ? fb.cellFlux.data() : nullptr;
+        for (int si = begin; si < end; ++si) {
+            const size_t i = size_t(si);
+            const TriangleSample& sample = samples[i];
+            const auto [a, b, c] = sample.v;
+            const double ca = condPtr[size_t(a)], cb = condPtr[size_t(b)], cc = condPtr[size_t(c)];
+            conductance[i] = ca + sample.w[1] * (cb - ca) + sample.w[2] * (cc - ca);
+            if (crustalHeatFlux) {
+                const double ra = fluxPtr[size_t(a)], rb = fluxPtr[size_t(b)], rc = fluxPtr[size_t(c)];
+                (*crustalHeatFlux)[i] = ra + sample.w[1] * (rb - ra) + sample.w[2] * (rc - ra);
+            }
+            if (wantVel) {
+                const Vec3 vel = planet.velocity[size_t(a)] * sample.w[0]
+                               + planet.velocity[size_t(b)] * sample.w[1]
+                               + planet.velocity[size_t(c)] * sample.w[2];
+                const int j = si / mb.nLon;
+                const int lonIdx = si - j * mb.nLon;
+                const double sinLat = mb.mu[size_t(j)], cosLat = mb.cosLat[size_t(j)];
+                const double sinLon = mb.sinLon[size_t(lonIdx)], cosLon = mb.cosLon[size_t(lonIdx)];
+                const Vec3 east{-sinLon, cosLon, 0.0};
+                const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
+                (*plateVelEast)[i] = dot(vel, east);
+                (*plateVelNorth)[i] = dot(vel, north);
+            }
+        }
+    };
+    if (workers && int(samples.size()) >= 1024) workers->parallelFor(int(samples.size()), projectSamples, 256);
+    else projectSamples(0, int(samples.size()));
 
     // Physical down-dip slab enthalpy flux (W/m²) centered SlabArcOffsetM past the trench
     // under the overriding plate, normalized conservatively on Gauss-Legendre node areas.
@@ -104,7 +139,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         if (deltaTLid > 0.0) {
             constexpr double ThermalDiffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
             constexpr double ArcAngle = SlabArcOffsetM / PlanetRadius;
-            const double cosArc = exact::cos(ArcAngle), sinArc = exact::sin(ArcAngle);
+            static const double cosArc = exact::cos(ArcAngle);
+            static const double sinArc = exact::sin(ArcAngle);
             const double kernelRad = std::max(0.14, 1.3 * std::numbers::pi / double(mb.nLat));
             const double maxChord = 2.0 * exact::sin(0.5 * kernelRad);
             const double invMaxChordSq = 1.0 / (maxChord * maxChord);
@@ -112,9 +148,21 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             const double invDLon = double(mb.nLon) / (2.0 * std::numbers::pi);
             const double r2 = PlanetRadius * PlanetRadius;
 
-            // Lazily precompute mantle node directions only if at least one active slab exists.
-            std::vector<Vec3> nodeDirs;
-            std::vector<std::pair<size_t, double>> hits;
+            if (tlsFb.cachedNLat != mb.nLat || tlsFb.cachedNLon != mb.nLon || tlsFb.nodeDirs.size() != samples.size()) {
+                tlsFb.cachedNLat = mb.nLat;
+                tlsFb.cachedNLon = mb.nLon;
+                tlsFb.nodeDirs.resize(samples.size());
+                for (int j = 0; j < mb.nLat; ++j) {
+                    const double cosLat = mb.cosLat[size_t(j)], sinLat = mb.mu[size_t(j)];
+                    for (int lonIdx = 0; lonIdx < mb.nLon; ++lonIdx) {
+                        tlsFb.nodeDirs[size_t(j) * size_t(mb.nLon) + size_t(lonIdx)] =
+                            {cosLat * mb.cosLon[size_t(lonIdx)], cosLat * mb.sinLon[size_t(lonIdx)], sinLat};
+                    }
+                }
+            }
+            const auto& nodeDirs = tlsFb.nodeDirs;
+            auto& hits = tlsFb.hits;
+            if (hits.capacity() < 32) hits.reserve(32);
             for (int donor = 0; donor < grid.cells; ++donor) {
                 const uint8_t deg = grid.degree[size_t(donor)];
                 const auto& donorSlabs = planet.tectonics.slabBasalt[size_t(donor)];
@@ -125,18 +173,6 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                 if (!anySlab) continue;
                 const double lidM = lithosphereDepthAt(planet, size_t(donor));
                 if (!(lidM > 0.0)) continue;
-
-                if (nodeDirs.empty()) {
-                    hits.reserve(32);
-                    nodeDirs.resize(samples.size());
-                    for (int j = 0; j < mb.nLat; ++j) {
-                        const double cosLat = mb.cosLat[size_t(j)], sinLat = mb.mu[size_t(j)];
-                        for (int lonIdx = 0; lonIdx < mb.nLon; ++lonIdx) {
-                            nodeDirs[size_t(j) * size_t(mb.nLon) + size_t(lonIdx)] =
-                                {cosLat * mb.cosLon[size_t(lonIdx)], cosLat * mb.sinLon[size_t(lonIdx)], sinLat};
-                        }
-                    }
-                }
 
                 const double area = grid.area[size_t(donor)];
                 const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(donor)] / area : 0.0;
@@ -162,7 +198,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
 
                     // Restrict scan to the angular window [lat +/- kernelRad] x [lon +/- dLonSpan].
                     const double dipHoriz = std::sqrt(std::max(0.0, 1.0 - dipCenter.z * dipCenter.z));
-                    const double dipLon = dipHoriz > 1.0e-12 ? exact::atan2(dipCenter.y, dipCenter.x) : 0.0;
+                    const double dipLon = dipHoriz > 1.0e-12 ? approx::atan2(dipCenter.y, dipCenter.x) : 0.0;
                     const double wrappedLon = dipLon < 0.0 ? dipLon + 2.0 * std::numbers::pi : dipLon;
                     const int centerLonIdx = int(std::floor(wrappedLon * invDLon + 0.5)) % mb.nLon;
 
@@ -179,8 +215,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                         const double minCos = std::min(cosLat, dipHoriz);
                         int lonHalfSpan = mb.nLon / 2;
                         if (minCos > maxChord) {
-                            const double lonAngle = exact::asin(std::min(1.0, maxChord / minCos));
-                            lonHalfSpan = std::min(mb.nLon / 2, int(std::ceil(lonAngle * invDLon)) + 1);
+                            const double lonAngle = approx::asin(std::min(1.0, maxChord / minCos));
+                            lonHalfSpan = std::min(mb.nLon / 2, int(std::ceil(lonAngle * invDLon)) + 2);
                         }
                         const size_t rowBase = size_t(j) * size_t(mb.nLon);
                         const int spanCount = (2 * lonHalfSpan + 1 >= mb.nLon) ? mb.nLon : (2 * lonHalfSpan + 1);

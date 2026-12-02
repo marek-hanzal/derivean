@@ -1,4 +1,4 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (333 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (347 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
@@ -83,7 +83,7 @@ double traceFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
     double fetch = 0.0;
     int32_t hint = cell;
     for (const auto& segment : segments) {
-        hint = locateCell(grid, start * segment.cosine - waves.heading * segment.sine, hint);
+        hint = locateCellUnit(grid, start * segment.cosine - waves.heading * segment.sine, hint);
         if (sea[hint].head != head || sea[hint].open <= 0.0) break;
         fetch += sea[hint].open * segment.length;
         if (fetch >= reach) break;
@@ -186,7 +186,7 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
     const size_t n = size_t(grid.cells);
     if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
     const auto pass = [&](const auto& work) {
-        if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, work, 1024);
+        if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, work, 256);
         else work(0, grid.cells);
     };
     const bool hasLakes = planet.freshwaterLevel.size() == n;
@@ -230,8 +230,22 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
             const Vec3 wind = prevailingSphereWind(grid.centre[i], planet.mantle.omega);
             const double speedSquared = dot(wind, wind);
             if (speedSquared <= 1.0e-10) continue;
-            waves[i] = {wind * (1.0 / std::sqrt(speedSquared)), speedSquared * (4.0 / std::numbers::pi), 0.0};
-            waves[i].fetch = traceFetch(grid, sea, segments, i, waves[i]);
+            const Vec3 heading = wind * (1.0 / std::sqrt(speedSquared));
+            waves[i] = {heading, speedSquared * (4.0 / std::numbers::pi), 0.0};
+            // Only ray-march windward fetch if at least one adjacent land face is onshore;
+            // leeward-only coasts use traceSwellFetch and never read waves[i].fetch.
+            bool anyOnshore = false;
+            for (int k = 0; k < grid.degree[i]; ++k) {
+                const int j = grid.neighbors[i][k];
+                if (sea[j].head != DryWaterLevel || planet.elevation[j] <= sea[i].head) continue;
+                const auto& edge = grid.edges[grid.cellEdges[i][k]];
+                const Vec3 normal = edge.left == i ? edge.normal : -edge.normal;
+                if (dot(heading, normal) > 0.0) {
+                    anyOnshore = true;
+                    break;
+                }
+            }
+            if (anyOnshore) waves[i].fetch = traceFetch(grid, sea, segments, i, waves[i]);
         }
     });
     ws.cuts.resize(n);

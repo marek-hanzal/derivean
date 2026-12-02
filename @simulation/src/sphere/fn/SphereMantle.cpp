@@ -1,4 +1,4 @@
-// Cohesive mantle thermal evolution (429 lines): isotropic seeding, Couette toroidal transpolar
+// Cohesive mantle thermal evolution (449 lines): isotropic seeding, Couette toroidal transpolar
 // bicubic advection, lid thermal blanketing, Chandrasekhar-Stokes modal growth and direct Stokes update.
 #include "sphere/fn/SphereMantleInternal.hpp"
 
@@ -9,6 +9,7 @@
 #include "core/fn/ApproxAngle.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
+#include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Mantle.hpp"
@@ -65,8 +66,14 @@ double interpolateMantleCubic(const SpectralBasis& b, double lat, double lon, st
     int j1 = -1;
     if (lat <= b.lat[size_t(nLat - 1)]) j1 = nLat - 1;
     else if (lat < b.lat[0]) {
-        j1 = 0;
-        while (j1 + 1 < nLat - 1 && b.lat[size_t(j1 + 1)] > lat) ++j1;
+        // b.lat is strictly descending: find largest j1 in [0, nLat-2] with b.lat[j1] > lat >= b.lat[j1+1].
+        int lo = 0, hi = nLat - 2;
+        while (lo < hi) {
+            const int mid = (lo + hi + 1) >> 1;
+            if (b.lat[size_t(mid)] > lat) lo = mid;
+            else hi = mid - 1;
+        }
+        j1 = lo;
     }
 
     const int halfLon = nLon / 2;
@@ -237,19 +244,26 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
                       double timeYears, double dtYears,
                       std::span<const double> plateVelEast,
                       std::span<const double> plateVelNorth,
-                      SpectralWorkspace* externalWs) {
+                      SpectralWorkspace* externalWs,
+                      Workers* workers) {
     if (dtYears <= 0.0) return;
     const SpectralBasis& b = m.spectralBasis();
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
-    SpectralWorkspace localWs;
-    SpectralWorkspace* ws = externalWs ? externalWs : &localWs;
+    struct MantleStepScratch {
+        SpectralWorkspace spectral;
+        std::vector<double> torEast, torNorth, nextTemp, tRe, tIm;
+        std::vector<Vec3> torEcef;
+    };
+    static thread_local MantleStepScratch tlsScratch;
+    SpectralWorkspace* ws = externalWs ? externalWs : &tlsScratch.spectral;
 
     const bool hasPlateInput = plateVelEast.size() == total && plateVelNorth.size() == total
         && (std::any_of(plateVelEast.begin(), plateVelEast.end(), [](double v) { return v != 0.0; })
             || std::any_of(plateVelNorth.begin(), plateVelNorth.end(), [](double v) { return v != 0.0; }));
-    std::vector<double> torEast, torNorth;
-    std::vector<Vec3> torEcef;
+    auto& torEast = tlsScratch.torEast;
+    auto& torNorth = tlsScratch.torNorth;
+    auto& torEcef = tlsScratch.torEcef;
     Vec3 torNorthPole{}, torSouthPole{};
     bool hasToroidalPlate = false;
     if (hasPlateInput) {
@@ -279,29 +293,34 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         }
     }
 
-    std::vector<double> nextTemp(total);
+    auto& nextTemp = tlsScratch.nextTemp;
+    nextTemp.resize(total);
     constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleBlanketingDepthM;
     const double slabScale = dtYears * JulianYear / heatCapacity;
-    for (int j = 0; j < nLat; ++j) {
-        const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
-        for (int i = 0; i < nLon; ++i) {
-            const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
-            double theta = m.temp[idx];
-            if (hasToroidalPlate) {
-                const double sinP = b.sinLon[size_t(i)], cosP = b.cosLon[size_t(i)];
-                const Vec3 pos{cosL * cosP, cosL * sinP, sinL};
-                const Vec3 vel0 = torEcef[idx] * 0.5;
-                const Vec3 midPos = normalized(pos - vel0 * (0.5 * dtYears / PlanetRadius));
-                const Vec3 velMid = sampleCachedVelocityEcef(b, torEcef, torNorthPole, torSouthPole, midPos) * 0.5;
-                const Vec3 dep = normalized(pos - velMid * (dtYears / PlanetRadius));
-                const double dLat = approx::asin(std::clamp(dep.z, -1.0, 1.0));
-                const double dLon = approx::atan2(dep.y, dep.x);
-                theta = interpolateMantleCubic(b, dLat, dLon, m.temp);
+    const auto advectRows = [&](int jBegin, int jEnd) {
+        for (int j = jBegin; j < jEnd; ++j) {
+            const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
+            for (int i = 0; i < nLon; ++i) {
+                const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
+                double theta = m.temp[idx];
+                if (hasToroidalPlate) {
+                    const double sinP = b.sinLon[size_t(i)], cosP = b.cosLon[size_t(i)];
+                    const Vec3 pos{cosL * cosP, cosL * sinP, sinL};
+                    const Vec3 vel0 = torEcef[idx] * 0.5;
+                    const Vec3 midPos = normalized(pos - vel0 * (0.5 * dtYears / PlanetRadius));
+                    const Vec3 velMid = sampleCachedVelocityEcef(b, torEcef, torNorthPole, torSouthPole, midPos) * 0.5;
+                    const Vec3 dep = normalized(pos - velMid * (dtYears / PlanetRadius));
+                    const double dLat = approx::asin(std::clamp(dep.z, -1.0, 1.0));
+                    const double dLon = approx::atan2(dep.y, dep.x);
+                    theta = interpolateMantleCubic(b, dLat, dLon, m.temp);
+                }
+                const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
+                nextTemp[idx] = theta - slab * slabScale;
             }
-            const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
-            nextTemp[idx] = theta - slab * slabScale;
         }
-    }
+    };
+    if (workers && hasToroidalPlate && nLat >= 16) workers->parallelFor(nLat, advectRows, 4);
+    else advectRows(0, nLat);
     exchangeLidHeat(b, nextTemp, cooling, dtYears);
     updateDeepTimeState(m, timeYears + dtYears);
 
@@ -318,7 +337,8 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         return;
     }
 
-    std::vector<double> tRe, tIm;
+    auto& tRe = tlsScratch.tRe;
+    auto& tIm = tlsScratch.tIm;
     toSpectral(b, nextTemp, tRe, tIm, ws);
     tRe[0] = tIm[0] = 0.0;
 

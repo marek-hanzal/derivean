@@ -64,13 +64,30 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     } else {
         if (buoyancyRate * root * root * root <= NeutralRate) return thickness;
         // Freeze the composition at its representative pressure for this step.
-        // The positive Rayleigh number increases monotonically with root thickness.
+        // The positive Rayleigh number increases strictly monotonically with root thickness;
+        // safeguarded Newton converges to machine precision in ~5-6 steps vs 32 bisections.
         double low = 0.0, high = root;
+        double d = (bareBuoyancy + chemicalRate > 0.0)
+            ? std::clamp(approx::cbrt(NeutralRate / (bareBuoyancy + chemicalRate)), 0.0, root)
+            : 0.5 * root;
         for (int i = 0; i < 32; ++i) {
-            const double depth = std::midpoint(low, high);
-            const double rate = bareBuoyancy * depth / (crust + depth) + chemicalRate;
-            if (rate * depth * depth * depth <= NeutralRate) low = depth;
-            else high = depth;
+            const double invDen = 1.0 / (crust + d);
+            const double d2 = d * d;
+            const double d3 = d2 * d;
+            const double rate = bareBuoyancy * d * invDen + chemicalRate;
+            const double f = rate * d3 - NeutralRate;
+            if (f <= 0.0) low = d;
+            else high = d;
+            if (high - low <= 1.0e-12 * root) break;
+            const double df = d2 * (bareBuoyancy * d * (4.0 * crust + 3.0 * d) * invDen * invDen + 3.0 * chemicalRate);
+            if (df > 0.0) {
+                const double step = f / df;
+                if (f > 0.0 && step <= 1.0e-12 * root) break;
+                const double next = d - step;
+                d = (next > low && next < high) ? next : std::midpoint(low, high);
+            } else {
+                d = std::midpoint(low, high);
+            }
         }
         stableRoot = high;
     }
