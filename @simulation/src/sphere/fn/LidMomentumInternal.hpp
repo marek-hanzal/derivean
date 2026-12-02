@@ -101,6 +101,7 @@ struct LidMomentumWorkspace {
     std::vector<Block2x2> diag;
     std::vector<LidRow> rows;
     std::vector<LidRowF32> rowsF32;
+    std::vector<ColBlock2x2F32> invDiagF32;
     std::vector<TangentVector> tangentVelocity, bestTangentVelocity;
     std::vector<double> peakSquared;
     std::vector<TangentVector> applied, residual, direction, preconditioned;
@@ -114,6 +115,7 @@ struct LidMomentumWorkspace {
     LidMomentumForcing forcing;
     LidMultigridWorkspace mg;
     const IcoGrid* mgGrid{};
+    const IcoGrid* assembledGrid{};
     bool mgReady{false};
     bool residualExact{true};
 };

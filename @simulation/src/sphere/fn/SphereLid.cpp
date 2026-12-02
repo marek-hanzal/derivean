@@ -1,6 +1,6 @@
 #include "sphere/fn/SphereLid.hpp"
 
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -38,7 +38,7 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
 
     // The span diminishes as the root thins. At neutrality, d⁴/(C+d) is
     // neutralCube. Scale by the neutral thickness a of a crust-free lid.
-    const double bareRoot = exact::cbrt(neutralCube);
+    const double bareRoot = approx::cbrt(neutralCube);
     double stableRoot = bareRoot;
     if (crust > 0.0 && bareRoot > 0.0) {
         const double cover = crust / bareRoot;
@@ -83,7 +83,7 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
     double plumeErosionJm2 = 0.0;
     if (planet.state.magmaOceanClosed && plumeExcessK > 80.0 && thickness > 0.0) {
         const double activeExcessK = plumeExcessK - 80.0;
-        const double viscScale = std::max(0.05, exact::cbrt(mantleSolidViscosityRatio(localMantleKelvin)));
+        const double viscScale = std::max(0.05, approx::cbrt(mantleSolidViscosityRatio(localMantleKelvin)));
         constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
         const double plumeFluxWm2 = SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
         plumeErosionJm2 = plumeFluxWm2 * seconds;

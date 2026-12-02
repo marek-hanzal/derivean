@@ -1,7 +1,7 @@
 // Mixed-precision geometric multigrid V-cycle preconditioner on the nested icosahedral hierarchy
-// (515 lines): exact double Galerkin coarsening A_c = P^T A_f P and L0 (24x24) Cholesky preserve
+// (528 lines): exact double Galerkin coarsening A_c = P^T A_f P and L0 (24x24) Cholesky preserve
 // basal drag M even at K/M > 1e7 (cold planets, Tp <= 1050 K), while the V-cycle smoothers stream
-// 128 B float32 LidRowF32 rows for 2x DRAM bandwidth. Brandt (1977), Trottenberg et al. (2001).
+// 112 B float32 LidRowF32 + 16 B invDiag rows for 2x DRAM bandwidth. Brandt (1977), Trottenberg et al. (2001).
 #include "sphere/fn/LidMultigrid.hpp"
 
 #include "sphere/fn/IcoGrid.hpp"
@@ -27,6 +27,7 @@ constexpr float ChebOmega1 = 1.0f / ChebLambda1;
 constexpr float ChebOmega2 = 1.0f / ChebLambda2;
 
 void spmvSmoothStepF32(const IcoGrid& grid, std::span<const LidRowF32> rows,
+                       std::span<const ColBlock2x2F32> invDiag,
                        std::span<const std::array<int32_t, 6>> nbr,
                        std::span<const TangentVectorF32> b,
                        std::span<const TangentVectorF32> uIn, std::span<TangentVectorF32> uOut,
@@ -36,6 +37,7 @@ void spmvSmoothStepF32(const IcoGrid& grid, std::span<const LidRowF32> rows,
     const TangentVectorF32* __restrict bPtr = b.data();
     TangentVectorF32* __restrict outPtr = uOut.data();
     const LidRowF32* __restrict rowPtr = rows.data();
+    const ColBlock2x2F32* __restrict invPtr = invDiag.data();
     const auto* __restrict nbrPtr = nbr.data();
     forLidBlocks(grid.cells, lvlWorkers, [&](int, int first, int last) {
         int i = first;
@@ -44,18 +46,19 @@ void spmvSmoothStepF32(const IcoGrid& grid, std::span<const LidRowF32> rows,
             applyLidRowF32_4(rowPtr, nbrPtr, uPtr, i, vals);
             for (int r = 0; r < 4; ++r) {
                 const int idx = i + r;
-                outPtr[idx] = uPtr[idx] + rowPtr[idx].inv.apply(bPtr[idx] - vals[r]) * omega;
+                outPtr[idx] = uPtr[idx] + invPtr[idx].apply(bPtr[idx] - vals[r]) * omega;
             }
         }
         for (; i < last; ++i) {
             const LidRowF32& row = rowPtr[i];
             const TangentVectorF32 val = applyLidRowF32(row, nbrPtr[i], uPtr, i);
-            outPtr[i] = uPtr[i] + row.inv.apply(bPtr[i] - val) * omega;
+            outPtr[i] = uPtr[i] + invPtr[i].apply(bPtr[i] - val) * omega;
         }
     });
 }
 
 double spmvSmoothStepToDoubleDot(const IcoGrid& grid, std::span<const LidRowF32> rows,
+                                 std::span<const ColBlock2x2F32> invDiag,
                                  std::span<const std::array<int32_t, 6>> nbr,
                                  std::span<const TangentVectorF32> bF32,
                                  std::span<const TangentVector> rhsD,
@@ -69,6 +72,7 @@ double spmvSmoothStepToDoubleDot(const IcoGrid& grid, std::span<const LidRowF32>
     const TangentVector* __restrict rhsPtr = rhsD.data();
     TangentVector* __restrict outPtr = outD.data();
     const LidRowF32* __restrict rowPtr = rows.data();
+    const ColBlock2x2F32* __restrict invPtr = invDiag.data();
     const auto* __restrict nbrPtr = nbr.data();
     forLidBlocks(grid.cells, lvlWorkers, [&](int block, int first, int last) {
         double acc = 0.0;
@@ -78,7 +82,7 @@ double spmvSmoothStepToDoubleDot(const IcoGrid& grid, std::span<const LidRowF32>
             applyLidRowF32_4(rowPtr, nbrPtr, uPtr, i, vals);
             for (int r = 0; r < 4; ++r) {
                 const int idx = i + r;
-                const TangentVectorF32 ui = uPtr[idx] + rowPtr[idx].inv.apply(bPtr[idx] - vals[r]) * omega;
+                const TangentVectorF32 ui = uPtr[idx] + invPtr[idx].apply(bPtr[idx] - vals[r]) * omega;
                 const TangentVector outVal{double(ui.x), double(ui.y)};
                 outPtr[idx] = outVal;
                 acc += dot(rhsPtr[idx], outVal);
@@ -87,7 +91,7 @@ double spmvSmoothStepToDoubleDot(const IcoGrid& grid, std::span<const LidRowF32>
         for (; i < last; ++i) {
             const LidRowF32& row = rowPtr[i];
             const TangentVectorF32 val = applyLidRowF32(row, nbrPtr[i], uPtr, i);
-            const TangentVectorF32 ui = uPtr[i] + row.inv.apply(bPtr[i] - val) * omega;
+            const TangentVectorF32 ui = uPtr[i] + invPtr[i].apply(bPtr[i] - val) * omega;
             const TangentVector outVal{double(ui.x), double(ui.y)};
             outPtr[i] = outVal;
             acc += dot(rhsPtr[i], outVal);
@@ -258,6 +262,7 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
 
         auto& tr = mg.transitions[size_t(l)];
         tr.midpoints.resize(size_t(midCount));
+        tr.prolongF32.resize(size_t(midCount));
         std::vector<int32_t> coarseEdgeMid(cGrid.edges.size(), -1);
 
         for (int32_t m = 0; m < midCount; ++m) {
@@ -278,7 +283,8 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
             const double invNorm = 1.0 / length(fGrid.centre[size_t(u)] + fGrid.centre[size_t(v)]);
             const Block2x2 ru = frameTransfer(frames[size_t(fIdx)], frames[size_t(u)], invNorm);
             const Block2x2 rv = frameTransfer(frames[size_t(fIdx)], frames[size_t(v)], invNorm);
-            tr.midpoints[size_t(m)] = {u, v, ru, rv, ColBlock2x2F32::fromNormal(ru), ColBlock2x2F32::fromNormal(rv)};
+            tr.midpoints[size_t(m)] = {u, v, ru, rv};
+            tr.prolongF32[size_t(m)] = {u, v, ColBlock2x2F32::fromNormal(ru), ColBlock2x2F32::fromNormal(rv)};
             const auto [cEdge, flip] = findEdge(cGrid, u, v);
             (void)flip;
             coarseEdgeMid[size_t(cEdge)] = fIdx;
@@ -290,19 +296,23 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
         };
 
         tr.vertexGather.resize(size_t(coarseN));
+        tr.restrictF32.resize(size_t(coarseN));
         for (int32_t u = 0; u < coarseN; ++u) {
             auto& g = tr.vertexGather[size_t(u)];
+            auto& rf = tr.restrictF32[size_t(u)];
             g.deg = cGrid.degree[size_t(u)];
+            rf.deg = g.deg;
             for (int k = 0; k < g.deg; ++k) {
                 const int32_t cEdge = cGrid.cellEdges[size_t(u)][k];
                 const int32_t mk = coarseEdgeMid[size_t(cEdge)];
                 assert(mk >= coarseN);
                 g.midFine[k] = mk;
+                rf.midFine[k] = mk;
                 const auto [eUM, flipUM] = findEdge(fGrid, u, mk);
                 assert(flipUM == 0);
                 g.edgeUM[k] = eUM;
                 g.rmu[k] = rForParent(mk, u);
-                g.rmuTF32[k] = ColBlock2x2F32::fromTransposed(g.rmu[k]);
+                rf.rmuTF32[k] = ColBlock2x2F32::fromTransposed(g.rmu[k]);
             }
             for (int k = 0; k < g.deg; ++k) {
                 const int kNext = (k + 1 == g.deg) ? 0 : k + 1;
@@ -394,8 +404,8 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
                 cData.edges[size_t(e)] = off;
             }
         });
-        // Convert exact double Galerkin coarse level to 128 B float32 LidRowF32 for fast V-cycle SpMV.
-        if (l >= 1) buildLidRowsF32(cGrid, cData.diag, cData.edges, cData.rows, lvlWorkers);
+        // Convert exact double Galerkin coarse level to 112 B float32 LidRowF32 + 16 B invDiag for fast V-cycle SpMV.
+        if (l >= 1) buildLidRowsF32(cGrid, cData.diag, cData.edges, cData.rows, cData.invDiag, lvlWorkers);
     }
     const auto l0Diag = (L == 0) ? fineDiag : std::span<const Block2x2>(ws.levels[0].diag);
     const auto l0Edges = (L == 0) ? fineEdges : std::span<const Block2x2>(ws.levels[0].edges);
@@ -404,6 +414,7 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
 
 double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
                                std::span<const LidRowF32> fineRows,
+                               std::span<const ColBlock2x2F32> fineInvDiag,
                                LidMultigridWorkspace& ws,
                                std::span<const TangentVector> rhs,
                                std::span<TangentVector> out,
@@ -414,7 +425,7 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
             solveL0Cholesky(ws.l0Factor, rhs, out);
         } else {
             for (size_t i = 0; i < out.size(); ++i) {
-                const TangentVectorF32 v = fineRows[i].inv.apply({float(rhs[i].x), float(rhs[i].y)});
+                const TangentVectorF32 v = fineInvDiag[i].apply({float(rhs[i].x), float(rhs[i].y)});
                 out[i] = {double(v.x), double(v.y)};
             }
         }
@@ -423,10 +434,11 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
         return acc;
     }
 
-    // Downward leg: L -> 1 (all arithmetic in float32 using 128 B LidRowF32 rows)
+    // Downward leg: L -> 1 (all arithmetic in float32 using 112 B LidRowF32 + 16 B invDiag)
     for (int l = L; l >= 1; --l) {
         const IcoGrid& g = mg.gridAt(l);
         const auto rows = (l == L) ? fineRows : std::span<const LidRowF32>(ws.levels[size_t(l)].rows);
+        const auto invDiag = (l == L) ? fineInvDiag : std::span<const ColBlock2x2F32>(ws.levels[size_t(l)].invDiag);
         const auto& nbr = mg.levelNbr[size_t(l)];
         auto& b = ws.levels[size_t(l)].b;
         auto& u = ws.levels[size_t(l)].u;
@@ -435,24 +447,24 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
         Workers* lvlWorkers = g.cells >= MgParallelCells ? workers : nullptr;
 
         if (l == L) {
-            // Convert double rhs -> float b once and fuse pre-smooth step 1 from u = 0 into tmp (0 SpMVs).
+            // Convert double rhs -> float b once and fuse pre-smooth step 1 from u = 0 into tmp (streams 16 B/cell invDiag).
             forLidBlocks(g.cells, lvlWorkers, [&](int, int first, int last) {
                 for (int i = first; i < last; ++i) {
                     const TangentVectorF32 bi{float(rhs[size_t(i)].x), float(rhs[size_t(i)].y)};
                     b[size_t(i)] = bi;
-                    tmp[size_t(i)] = rows[size_t(i)].inv.apply(bi) * ChebOmega1;
+                    tmp[size_t(i)] = invDiag[size_t(i)].apply(bi) * ChebOmega1;
                 }
             });
         } else {
             forLidBlocks(g.cells, lvlWorkers, [&](int, int first, int last) {
                 for (int i = first; i < last; ++i)
-                    tmp[size_t(i)] = rows[size_t(i)].inv.apply(b[size_t(i)]) * ChebOmega1;
+                    tmp[size_t(i)] = invDiag[size_t(i)].apply(b[size_t(i)]) * ChebOmega1;
             });
         }
-        spmvSmoothStepF32(g, rows, nbr, b, tmp, u, ChebOmega2, lvlWorkers);
+        spmvSmoothStepF32(g, rows, invDiag, nbr, b, tmp, u, ChebOmega2, lvlWorkers);
         spmvResidualF32(g, rows, nbr, b, u, res, lvlWorkers);
 
-        // Restrict r_c = P^T r_f
+        // Restrict r_c = P^T r_f (streams compact 124 B MgVertexRestrictF32)
         const IcoGrid& cGrid = mg.gridAt(l - 1);
         const auto& tr = mg.transitions[size_t(l - 1)];
         auto& cb = ws.levels[size_t(l - 1)].b;
@@ -460,8 +472,8 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
         forLidBlocks(cGrid.cells, cWorkers, [&](int, int first, int last) {
             for (int c = first; c < last; ++c) {
                 TangentVectorF32 sum = res[size_t(c)];
-                const auto& vg = tr.vertexGather[size_t(c)];
-                for (int k = 0; k < vg.deg; ++k) sum = sum + vg.rmuTF32[k].apply(res[size_t(vg.midFine[k])]);
+                const auto& rf = tr.restrictF32[size_t(c)];
+                for (int k = 0; k < rf.deg; ++k) sum = sum + rf.rmuTF32[k].apply(res[size_t(rf.midFine[k])]);
                 cb[size_t(c)] = sum;
             }
         });
@@ -484,6 +496,7 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
         const IcoGrid& cGrid = mg.gridAt(l - 1);
         const auto& tr = mg.transitions[size_t(l - 1)];
         const auto rows = (l == L) ? fineRows : std::span<const LidRowF32>(ws.levels[size_t(l)].rows);
+        const auto invDiag = (l == L) ? fineInvDiag : std::span<const ColBlock2x2F32>(ws.levels[size_t(l)].invDiag);
         const auto& nbr = mg.levelNbr[size_t(l)];
         const auto& b = ws.levels[size_t(l)].b;
         auto& u = ws.levels[size_t(l)].u;
@@ -492,22 +505,22 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
         const int32_t coarseN = cGrid.cells;
         Workers* lvlWorkers = g.cells >= MgParallelCells ? workers : nullptr;
 
-        // Prolongate u_f += P u_c
+        // Prolongate u_f += P u_c (streams compact 40 B MgMidpointF32)
         forLidBlocks(g.cells, lvlWorkers, [&](int, int first, int last) {
             const int cEnd = std::min(last, int(coarseN));
             for (int i = first; i < cEnd; ++i) u[size_t(i)] = u[size_t(i)] + cu[size_t(i)];
             const int mStart = std::max(first, int(coarseN));
             for (int i = mStart; i < last; ++i) {
-                const auto& mp = tr.midpoints[size_t(i - coarseN)];
+                const auto& mp = tr.prolongF32[size_t(i - coarseN)];
                 u[size_t(i)] = u[size_t(i)] + mp.ruF32.apply(cu[size_t(mp.u)])
                              + mp.rvF32.apply(cu[size_t(mp.v)]);
             }
         });
         // Symmetric 2-step post-smooth: u -> tmp (omega2) -> u (omega1).
         // On the finest level L, write double out and fuse exact double dot(rhs, out).
-        spmvSmoothStepF32(g, rows, nbr, b, u, tmp, ChebOmega2, lvlWorkers);
-        if (l == L) return spmvSmoothStepToDoubleDot(g, rows, nbr, b, rhs, tmp, out, ChebOmega1, ws.blockDot, lvlWorkers);
-        spmvSmoothStepF32(g, rows, nbr, b, tmp, u, ChebOmega1, lvlWorkers);
+        spmvSmoothStepF32(g, rows, invDiag, nbr, b, u, tmp, ChebOmega2, lvlWorkers);
+        if (l == L) return spmvSmoothStepToDoubleDot(g, rows, invDiag, nbr, b, rhs, tmp, out, ChebOmega1, ws.blockDot, lvlWorkers);
+        spmvSmoothStepF32(g, rows, invDiag, nbr, b, tmp, u, ChebOmega1, lvlWorkers);
     }
     return 0.0;
 }

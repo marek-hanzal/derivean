@@ -1,7 +1,6 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (537 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (536 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
-#include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -440,7 +439,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                 constexpr double MaxTrenchDrawdownM = 6'500.0;
                 const double rawSlabNorm = (ViscousSlabCoupling * attachedExcessKg / slabFootprint) / MantleDensity;
                 const double maxSlabNorm = MaxTrenchDrawdownM * kNorm[idx];
-                slabStressOverRhoM = maxSlabNorm * exact::tanh(rawSlabNorm / maxSlabNorm);
+                slabStressOverRhoM = maxSlabNorm * approx::tanh(rawSlabNorm / maxSlabNorm);
             }
 
             const double thermal = LithosphereExpansion * MantleAnomalyLayerM * double(planet.mantleTemp[idx]);

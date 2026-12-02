@@ -1,5 +1,6 @@
 #include "sphere/fn/MagmaticWater.hpp"
 
+#include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
 
@@ -25,14 +26,14 @@ double basaltWaterSaturation(double pressurePa) {
         const double pressureRatio = pressureMPa / MinimumMPa;
         return atMinimum * (HydroxylShare * std::sqrt(pressureRatio) + (1.0 - HydroxylShare) * pressureRatio);
     }
-    if (pressureMPa <= MaximumMPa) return Coefficient * exact::pow(pressureMPa, Exponent);
+    if (pressureMPa <= MaximumMPa) return Coefficient * approx::pow(pressureMPa, Exponent);
 
     // Continue with Katz et al. (2003), Eq. 17, joined at 500 MPa. Hold the
     // 2 GPa endpoint where their constraints on saturation become indirect.
     const double pressureGPa = std::min(2.0, pressurePa * 1e-9);
     static const double atMaximum = Coefficient * exact::pow(MaximumMPa, Exponent);
     static const double katzAtJoin = 0.12 * exact::pow(0.5, 0.6) + 0.005;
-    return atMaximum + (0.12 * exact::pow(pressureGPa, 0.6) + 0.01 * pressureGPa - katzAtJoin);
+    return atMaximum + (0.12 * approx::pow(pressureGPa, 0.6) + 0.01 * pressureGPa - katzAtJoin);
 }
 
 double dryMassEquivalent(double silicateKg) {

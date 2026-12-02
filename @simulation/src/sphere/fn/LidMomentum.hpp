@@ -97,7 +97,7 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
                                      const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
                                      LidMomentumWorkspace& ws, bool reuseCachedState = false);
 
-void saveLidBestTangentVelocity(LidMomentumWorkspace& ws);
+void saveLidBestTangentVelocity(LidMomentumWorkspace& ws, Workers* workers = nullptr);
 void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws);
 void projectLidVelocity(const IcoGrid& grid, const LidMomentumGeometry& geometry,
                         const LidMomentumWorkspace& ws, std::span<Vec3> velocity, Workers* workers);

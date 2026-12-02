@@ -1,6 +1,6 @@
 // Cohesive P1 thin-sheet membrane assembly (sequential shear + step-invariant bulk, fused row
 // build), mixed-precision GMG-PCG solve with lazy V-cycle reuse and Eisenstat-Walker tolerance
-// scaling, and delta-only cached-strain force-residual evaluation (727 lines).
+// scaling, and delta-only cached-strain force-residual evaluation (773 lines).
 #include "sphere/fn/LidMomentumInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -187,7 +187,7 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
     // Mixed-precision float32 SPD V-cycle preconditioner with exact double fused dot(r, z).
     const auto precondition = [&](std::span<const TangentVector> r, std::span<TangentVector> z) {
         ensureMg();
-        double rz = applyLidMultigridVcycle(geometry.multigrid, ws.rowsF32, ws.mg, r, z, cgWorkers);
+        double rz = applyLidMultigridVcycle(geometry.multigrid, ws.rowsF32, ws.invDiagF32, ws.mg, r, z, cgWorkers);
         if (!(rz > 0.0) || !std::isfinite(rz)) {
             const TangentVector* __restrict rIn = r.data();
             TangentVector* __restrict zOut = z.data();
@@ -295,6 +295,7 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
         throw std::invalid_argument("triangle compliance does not match the grid");
 
     Workers* workPool = cells >= LidParallelCells ? workers : nullptr;
+    ws.assembledGrid = nullptr;
     auto& f = ws.forcing;
     f.grid = &grid;
     f.triBulkWeight.resize(triCount);
@@ -414,6 +415,18 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
     SphereProfile* prof = activeSphereProfile();
     {
         ScopedSphereTimer asmTimer(prof ? &prof->lidAssembleUs : nullptr);
+        const size_t triCount = grid.triangles.size();
+        const size_t edgeCount = grid.edges.size();
+        const bool canDeltaAsm = options.reuseTangentVelocity
+            && ws.assembledGrid == &grid
+            && &forcing == &ws.forcing
+            && ws.triangles.size() == triCount
+            && ws.edgeBlocks.size() == edgeCount
+            && ws.diag.size() == size_t(cells)
+            && ws.rows.size() == size_t(cells)
+            && ws.rowsF32.size() == size_t(cells)
+            && ws.invDiagF32.size() == size_t(cells);
+
         ws.invLengthSquared.resize(size_t(cells));
         const double* __restrict lenSqPtr = lengthSquared.data();
         double* __restrict invLenPtr = ws.invLengthSquared.data();
@@ -422,25 +435,43 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
                 invLenPtr[i] = lenSqPtr[i] > 0.0 ? 1.0 / lenSqPtr[i] : 0.0;
         });
 
-        ws.triangles.resize(grid.triangles.size());
-        forLidBlocks(int(ws.triangles.size()), asmWorkers, [&](int, int first, int last) {
+        ws.triangles.resize(triCount);
+        if (canDeltaAsm) ws.triChanged.resize(triCount);
+        forLidBlocks(int(triCount), asmWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
-                if (!forcing.triActive[size_t(i)]) { ws.triangles[size_t(i)] = {}; continue; }
+                if (!forcing.triActive[size_t(i)]) {
+                    if (canDeltaAsm) {
+                        const bool changed = ws.triangles[size_t(i)].weight != 0.0 || ws.triangles[size_t(i)].scaledLen != 0.0;
+                        ws.triChanged[size_t(i)] = changed ? 1 : 0;
+                        if (!changed) continue;
+                    }
+                    ws.triangles[size_t(i)] = {};
+                    continue;
+                }
                 const auto [a, b, c] = grid.triangles[size_t(i)].v;
                 const double scaledLen = harmonicTriLengthFromInv(invLenPtr[a], invLenPtr[b], invLenPtr[c])
                                        * forcing.triCompliance[size_t(i)];
-                ws.triangles[size_t(i)] = {geometry.triTwiceArea[size_t(i)] * scaledLen, scaledLen};
+                const double wNew = geometry.triTwiceArea[size_t(i)] * scaledLen;
+                if (canDeltaAsm) {
+                    const bool changed = (wNew != ws.triangles[size_t(i)].weight)
+                                      || (scaledLen != ws.triangles[size_t(i)].scaledLen);
+                    ws.triChanged[size_t(i)] = changed ? 1 : 0;
+                    if (!changed) continue;
+                }
+                ws.triangles[size_t(i)] = {wNew, scaledLen};
             }
         });
 
-        // Sequential edge-shear assembly (reads sequential EdgeShearBlocks + precomputed edgeBulk).
-        ws.edgeBlocks.resize(grid.edges.size());
+        // Sequential edge-shear assembly (skips unchanged edges inside rigid plate interiors on pass > 0).
+        ws.edgeBlocks.resize(edgeCount);
         const EdgeShearBlocks* __restrict edgeShearPtr = geometry.edgeShear.data();
         const Block2x2* __restrict edgeBulkPtr = forcing.edgeBulk.data();
         const TriangleStress* __restrict triPtr = ws.triangles.data();
-        forLidBlocks(int(ws.edgeBlocks.size()), asmWorkers, [&](int, int first, int last) {
+        const uint8_t* __restrict triChangedPtr = canDeltaAsm ? ws.triChanged.data() : nullptr;
+        forLidBlocks(int(edgeCount), asmWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
                 const EdgeShearBlocks& es = edgeShearPtr[size_t(i)];
+                if (canDeltaAsm && !triChangedPtr[size_t(es.triA)] && !triChangedPtr[size_t(es.triB)]) continue;
                 const double wA = triPtr[size_t(es.triA)].weight;
                 const double wB = triPtr[size_t(es.triB)].weight;
                 const Block2x2& bk = edgeBulkPtr[size_t(i)];
@@ -453,54 +484,61 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
             }
         });
 
-        // Fused cell assembly: always update ws.rowsF32 so the finest-level Chebyshev smoother
-        // tracks yielded fault diagonals immediately (halving PCG iterations on lagged Picard passes);
-        // only write ws.diag when the Galerkin coarse hierarchy will be rebuilt.
-        const bool needMgBuild = options.rebuildPreconditioner || !ws.mgReady
-            || ws.mgGrid != &grid;
+        // Fused cell assembly: keep ws.diag, ws.rows, ws.rowsF32, and ws.invDiagF32 in sync,
+        // skipping unchanged rigid plate interior cells when none of their incident triangles changed
+        // (every incident edge shares its 2 triangles with vertex i, so anyFaceChanged is exact).
+        ws.diag.resize(size_t(cells));
         ws.rows.resize(size_t(cells));
         ws.rowsF32.resize(size_t(cells));
-        if (needMgBuild) ws.diag.resize(size_t(cells));
+        ws.invDiagF32.resize(size_t(cells));
         const bool reuseVel = options.reuseTangentVelocity && ws.tangentVelocity.size() == size_t(cells);
         ws.tangentVelocity.resize(size_t(cells));
         const Block2x2* __restrict edgeBlocksPtr = ws.edgeBlocks.data();
         forLidBlocks(cells, asmWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
-                const Block2x2& base = forcing.diagBase[size_t(i)];
-                double dxx = base.xx, dxy = base.xy, dyy = base.yy;
                 const auto& faces = geometry.cellFaces[size_t(i)];
-                const auto& dShear = geometry.cellDiagShear[size_t(i)];
                 const uint8_t deg = grid.degree[size_t(i)];
-                for (int side = 0; side < deg; ++side) {
-                    const double w = triPtr[size_t(faces[side].face)].weight;
-                    dxx += w * dShear[side].xx;
-                    dxy += w * dShear[side].xy;
-                    dyy += w * dShear[side].yy;
-                }
-                const Block2x2 diagonal{dxx, dxy, dxy, dyy};
-                if (needMgBuild) ws.diag[size_t(i)] = diagonal;
-
-                LidRow& row = ws.rows[size_t(i)];
-                LidRowF32& row32 = ws.rowsF32[size_t(i)];
-                row.diag = ColBlock2x2::fromNormal(diagonal);
-                row32.diag = ColBlock2x2F32::fromNormal(diagonal);
-                row32.inv = invertBlockToColF32(diagonal);
-                const auto& nbrs = grid.neighbors[size_t(i)];
-                const auto& cEdges = grid.cellEdges[size_t(i)];
-                for (int k = 0; k < deg; ++k) {
-                    const int j = nbrs[k];
-                    const Block2x2& e = edgeBlocksPtr[size_t(cEdges[k])];
-                    if (i < j) {
-                        row.off[size_t(k)] = ColBlock2x2::fromNormal(e);
-                        row32.off[size_t(k)] = ColBlock2x2F32::fromNormal(e);
-                    } else {
-                        row.off[size_t(k)] = ColBlock2x2::fromTransposed(e);
-                        row32.off[size_t(k)] = ColBlock2x2F32::fromTransposed(e);
+                bool anyChanged = !canDeltaAsm;
+                if (!anyChanged) {
+                    for (int side = 0; side < deg; ++side) {
+                        if (triChangedPtr[size_t(faces[side].face)]) { anyChanged = true; break; }
                     }
                 }
-                for (int k = deg; k < 6; ++k) {
-                    row.off[size_t(k)] = {};
-                    row32.off[size_t(k)] = {};
+                if (anyChanged) {
+                    const Block2x2& base = forcing.diagBase[size_t(i)];
+                    double dxx = base.xx, dxy = base.xy, dyy = base.yy;
+                    const auto& dShear = geometry.cellDiagShear[size_t(i)];
+                    for (int side = 0; side < deg; ++side) {
+                        const double w = triPtr[size_t(faces[side].face)].weight;
+                        dxx += w * dShear[side].xx;
+                        dxy += w * dShear[side].xy;
+                        dyy += w * dShear[side].yy;
+                    }
+                    const Block2x2 diagonal{dxx, dxy, dxy, dyy};
+                    ws.diag[size_t(i)] = diagonal;
+
+                    LidRow& row = ws.rows[size_t(i)];
+                    LidRowF32& row32 = ws.rowsF32[size_t(i)];
+                    row.diag = ColBlock2x2::fromNormal(diagonal);
+                    row32.diag = ColBlock2x2F32::fromNormal(diagonal);
+                    ws.invDiagF32[size_t(i)] = invertBlockToColF32(diagonal);
+                    const auto& nbrs = grid.neighbors[size_t(i)];
+                    const auto& cEdges = grid.cellEdges[size_t(i)];
+                    for (int k = 0; k < deg; ++k) {
+                        const int j = nbrs[k];
+                        const Block2x2& e = edgeBlocksPtr[size_t(cEdges[k])];
+                        if (i < j) {
+                            row.off[size_t(k)] = ColBlock2x2::fromNormal(e);
+                            row32.off[size_t(k)] = ColBlock2x2F32::fromNormal(e);
+                        } else {
+                            row.off[size_t(k)] = ColBlock2x2::fromTransposed(e);
+                            row32.off[size_t(k)] = ColBlock2x2F32::fromTransposed(e);
+                        }
+                    }
+                    for (int k = deg; k < 6; ++k) {
+                        row.off[size_t(k)] = {};
+                        row32.off[size_t(k)] = {};
+                    }
                 }
 
                 if (!forcing.cellCoupled[size_t(i)])
@@ -509,6 +547,7 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
                     ws.tangentVelocity[size_t(i)] = frames[size_t(i)].coordinates(velocity[size_t(i)]);
             }
         });
+        ws.assembledGrid = &grid;
     }
 
     const double scale = std::max(1.0, options.tolScale);
@@ -631,6 +670,7 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
     }
 
     // Standalone direct residual evaluation (used by uncached tests & verification helpers).
+    ws.assembledGrid = nullptr;
     ws.tangentVelocity.resize(velocity.size());
     forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
         for (int i = first; i < last; ++i)
@@ -677,8 +717,14 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
     return std::sqrt(maxResSq / forcing.toleranceSquared);
 }
 
-void saveLidBestTangentVelocity(LidMomentumWorkspace& ws) {
-    ws.bestTangentVelocity.assign(ws.tangentVelocity.begin(), ws.tangentVelocity.end());
+void saveLidBestTangentVelocity(LidMomentumWorkspace& ws, Workers* workers) {
+    const int n = int(ws.tangentVelocity.size());
+    ws.bestTangentVelocity.resize(size_t(n));
+    Workers* workPool = n >= LidParallelCells ? workers : nullptr;
+    forLidBlocks(n, workPool, [&](int, int first, int last) {
+        std::copy(ws.tangentVelocity.begin() + first, ws.tangentVelocity.begin() + last,
+                  ws.bestTangentVelocity.begin() + first);
+    });
 }
 
 void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws) {

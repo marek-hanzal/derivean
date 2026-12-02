@@ -13,7 +13,19 @@ namespace derivean::sim {
 struct MgMidpoint {
     int32_t u{}, v{};
     Block2x2 ru{}, rv{};
+};
+
+// Compact float32-only prolongation & restriction tables streamed in every V-cycle
+// (2.6-2.8x smaller than double Galerkin setup structs MgMidpoint / MgVertexGather).
+struct MgMidpointF32 {
+    int32_t u{}, v{};
     ColBlock2x2F32 ruF32{}, rvF32{};
+};
+
+struct MgVertexRestrictF32 {
+    uint8_t deg{};
+    std::array<int32_t, 6> midFine{};
+    std::array<ColBlock2x2F32, 6> rmuTF32{};
 };
 
 struct MgVertexGather {
@@ -23,7 +35,6 @@ struct MgVertexGather {
     std::array<int32_t, 6> edgeMM{};
     std::array<uint8_t, 6> mmFlip{};
     std::array<Block2x2, 6> rmu{};
-    std::array<ColBlock2x2F32, 6> rmuTF32{};
 };
 
 struct MgEdgeWing {
@@ -41,7 +52,9 @@ struct MgEdgeGather {
 
 struct MgTransition {
     std::vector<MgMidpoint> midpoints;
+    std::vector<MgMidpointF32> prolongF32;
     std::vector<MgVertexGather> vertexGather;
+    std::vector<MgVertexRestrictF32> restrictF32;
     std::vector<MgEdgeGather> edgeGather;
 };
 
@@ -59,9 +72,10 @@ struct LidMultigridHierarchy {
 
 struct MgLevelData {
     // Double-precision coarse Galerkin operators (levels 0..L-1) preserve basal drag M
-    // even at K/M > 1e7 (cold planets, Tp <= 1050 K); V-cycle smoothers stream 128 B LidRowF32.
+    // even at K/M > 1e7 (cold planets, Tp <= 1050 K); V-cycle smoothers stream 112 B LidRowF32 + 16 B invDiag.
     std::vector<Block2x2> diag, edges;
     std::vector<LidRowF32> rows;
+    std::vector<ColBlock2x2F32> invDiag;
     std::vector<TangentVectorF32> u, b, tmp, res;
 };
 
@@ -85,6 +99,7 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
 // and returns exact double fused dot(rhs, out).
 double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
                                std::span<const LidRowF32> fineRows,
+                               std::span<const ColBlock2x2F32> fineInvDiag,
                                LidMultigridWorkspace& ws,
                                std::span<const TangentVector> rhs,
                                std::span<TangentVector> out,

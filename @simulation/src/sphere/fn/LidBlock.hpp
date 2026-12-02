@@ -1,4 +1,4 @@
-// Cohesive 2x2 tangent-block SIMD SpMV types (double LidRow + float32 LidRowF32) and deterministic block parallelization (389 lines).
+// Cohesive 2x2 tangent-block SIMD SpMV types (double LidRow + float32 LidRowF32) and deterministic block parallelization (398 lines).
 #pragma once
 
 #include "core/service/Workers.hpp"
@@ -193,14 +193,14 @@ struct ColBlock2x2F32 {
     TangentVectorF32 apply(TangentVectorF32 v) const { return {c0x * v.x + c1x * v.y, c0y * v.x + c1y * v.y}; }
 };
 
-// Contiguous 128-byte (2 cache lines, 0 padding) float32 row for mixed-precision SPD GMG V-cycle.
+// Contiguous 112-byte float32 row for mixed-precision SPD GMG V-cycle (invDiag stored separately
+// so pre-smooth step 1 streams 16 B/cell and residual SpMV skips diagonal inverses).
 // Neighbor indices live in immutable levelNbr[l] on the hierarchy so rebuilds never copy them.
-struct alignas(64) LidRowF32 {
+struct alignas(16) LidRowF32 {
     ColBlock2x2F32 diag;
-    ColBlock2x2F32 inv;
     std::array<ColBlock2x2F32, 6> off;
 };
-static_assert(sizeof(LidRowF32) == 128);
+static_assert(sizeof(LidRowF32) == 112);
 
 inline TangentVectorF32 applyLidRowF32(const LidRowF32& row, const std::array<int32_t, 6>& nbr,
                                        const TangentVectorF32* __restrict u, int i) {
@@ -347,15 +347,23 @@ inline ColBlock2x2F32 invertBlockToColF32(Block2x2 d) {
 
 inline constexpr int LidItemsPerBlock = 512;
 
-inline int lidBlockCount(int items) { return (items + LidItemsPerBlock - 1) / LidItemsPerBlock; }
+// Use 256-item blocks on L5 (10,242 cells -> 41 blocks instead of 21) to eliminate the 2:1 tail
+// across 16 cores while keeping 512-item blocks (80 blocks = 5 x 16) on L6 (40,962 cells).
+inline int lidBlockSize(int items) { return items <= 16384 ? 256 : LidItemsPerBlock; }
+
+inline int lidBlockCount(int items) {
+    const int bs = lidBlockSize(items);
+    return (items + bs - 1) / bs;
+}
 
 template<class Work>
 inline void forLidBlocks(int count, Workers* workers, const Work& work) {
-    const int blocks = lidBlockCount(count);
+    const int bs = lidBlockSize(count);
+    const int blocks = (count + bs - 1) / bs;
     const auto range = [&](int begin, int end) {
         for (int block = begin; block < end; ++block) {
-            const int first = block * LidItemsPerBlock;
-            work(block, first, std::min(first + LidItemsPerBlock, count));
+            const int first = block * bs;
+            work(block, first, std::min(first + bs, count));
         }
     };
     if (workers && blocks > 1) workers->parallelFor(blocks, range);
@@ -364,15 +372,16 @@ inline void forLidBlocks(int count, Workers* workers, const Work& work) {
 
 inline void buildLidRowsF32(const IcoGrid& grid, std::span<const Block2x2> diag,
                             std::span<const Block2x2> edges, std::vector<LidRowF32>& rows,
-                            Workers* workers) {
+                            std::vector<ColBlock2x2F32>& invDiag, Workers* workers) {
     rows.resize(size_t(grid.cells));
+    invDiag.resize(size_t(grid.cells));
     Workers* rowWorkers = grid.cells >= 2048 ? workers : nullptr;
     forLidBlocks(grid.cells, rowWorkers, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             LidRowF32& row = rows[size_t(i)];
             const Block2x2& d = diag[size_t(i)];
             row.diag = ColBlock2x2F32::fromNormal(d);
-            row.inv = invertBlockToColF32(d);
+            invDiag[size_t(i)] = invertBlockToColF32(d);
             const uint8_t deg = grid.degree[size_t(i)];
             const auto& nbrs = grid.neighbors[size_t(i)];
             const auto& cEdges = grid.cellEdges[size_t(i)];
