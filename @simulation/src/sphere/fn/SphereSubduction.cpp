@@ -1,9 +1,10 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1016 lines).
+// Transit and arc projection stay in that contact's owner (1017 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
 #include "astronomy/constant/Sky.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -612,7 +613,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 }
 
                 const double area = grid.area[size_t(i)];
-                const double sinking = closingArea > 0.0 ? -exact::expm1(-dtYears * closingArea / area) : 0.0;
+                const double sinking = closingArea > 0.0 ? -approx::expm1(-dtYears * closingArea / area) : 0.0;
                 const double activeExcess = !hasCompression ? std::max(0.0, rock.excessKgM2)
                     : std::max(0.0, std::max(rock.excessKgM2, rock.eclogiteExcessKgM2));
                 const double enteredMass = sinking * area * activeExcess;

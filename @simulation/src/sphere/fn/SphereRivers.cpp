@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (669 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (720 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -121,7 +121,61 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
     auto& heap = ws.heap;
     heap.clear();
     if (heap.capacity() < n / 2) heap.reserve(n / 2);
-    const auto heapGreater = [](const Entry& a, const Entry& b) { return a > b; };
+    // 4-ary min-heap with identical (height, cell) total order as std::push_heap/pop_heap
+    // (halves tree depth and cache misses while preserving bit-identical pop sequence).
+    const auto heapPush = [&](Entry item) {
+        size_t i = heap.size();
+        heap.push_back(item);
+        while (i > 0) {
+            const size_t p = (i - 1) >> 2;
+            if (!(item < heap[p])) break;
+            heap[i] = heap[p];
+            i = p;
+        }
+        heap[i] = item;
+    };
+    const auto heapPop = [&]() -> Entry {
+        const Entry top = heap[0];
+        const Entry last = heap.back();
+        heap.pop_back();
+        const size_t sz = heap.size();
+        if (sz > 0) {
+            size_t i = 0;
+            for (;;) {
+                const size_t c0 = (i << 2) + 1;
+                if (c0 >= sz) break;
+                size_t best = c0;
+                const size_t cEnd = std::min(sz, c0 + 4);
+                for (size_t c = c0 + 1; c < cEnd; ++c)
+                    if (heap[c] < heap[best]) best = c;
+                if (!(heap[best] < last)) break;
+                heap[i] = heap[best];
+                i = best;
+            }
+            heap[i] = last;
+        }
+        return top;
+    };
+    const auto heapBuild = [&]() {
+        const size_t sz = heap.size();
+        if (sz <= 1) return;
+        for (size_t start = ((sz - 2) >> 2) + 1; start-- > 0;) {
+            const Entry item = heap[start];
+            size_t i = start;
+            for (;;) {
+                const size_t c0 = (i << 2) + 1;
+                if (c0 >= sz) break;
+                size_t best = c0;
+                const size_t cEnd = std::min(sz, c0 + 4);
+                for (size_t c = c0 + 1; c < cEnd; ++c)
+                    if (heap[c] < heap[best]) best = c;
+                if (!(heap[best] < item)) break;
+                heap[i] = heap[best];
+                i = best;
+            }
+            heap[i] = item;
+        }
+    };
     auto& visited = ws.visited;
     auto& filled = ws.filled;
     auto& own = ws.own;
@@ -189,7 +243,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
             }
             if (needSeed) heap.push_back({marineHead[i], c});
         }
-        std::make_heap(heap.begin(), heap.end(), heapGreater);
+        heapBuild();
     }
     const bool rains = marineEvaporation > 0.0 || exposedFreshwater;
     if (!rains) std::fill(own.begin(), own.end(), 0.0);
@@ -233,9 +287,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
 
     // The flood produces a downstream-first DAG, including land below sea level behind divides.
     while (!heap.empty()) {
-        std::pop_heap(heap.begin(), heap.end(), heapGreater);
-        const auto [height, cell] = heap.back();
-        heap.pop_back();
+        const auto [height, cell] = heapPop();
         flow.order.push_back(cell);
         filled[cell] = height;
         const uint8_t deg = grid.degree[cell];
@@ -245,8 +297,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
             if (visited[other]) continue;
             visited[other] = 1;
             flow.downstream[other] = cell;
-            heap.push_back({std::max(height, double(planet.elevation[other])), other});
-            std::push_heap(heap.begin(), heap.end(), heapGreater);
+            heapPush({std::max(height, double(planet.elevation[other])), other});
         }
     }
 

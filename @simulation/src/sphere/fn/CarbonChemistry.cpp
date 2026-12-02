@@ -2,6 +2,7 @@
 
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
+#include "core/fn/RootFind.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/fn/WaterPhase.hpp"
@@ -172,18 +173,21 @@ CarbonSolution equilibrateOceanCarbon(const OceanCarbonEquilibrium& ocean, doubl
 
     // For every H the fixed carbon balance gives the DIC. Its contribution to
     // alkalinity grows monotonically with pH and lies between zero and 2*C.
-    double highH = hydrogenFromWaterCharge(alk - 2.0 * (totalMol / ocean.solutionKg), kw);
-    double lowH = waterH;
-    for (int i = 0; i < 36; ++i) {
-        const double h = std::sqrt(lowH) * std::sqrt(highH);
-        if (h <= lowH || h >= highH) break;
-        const auto carbon = speciate(ocean, totalMol, h);
-        const double charge = (carbon.dissolvedMol / ocean.solutionKg)
-            * (carbon.bicarbonateShare + 2.0 * carbon.carbonateShare);
-        if (charge + kw / h - h > alk) lowH = h;
-        else highH = h;
+    const double highH = hydrogenFromWaterCharge(alk - 2.0 * (totalMol / ocean.solutionKg), kw);
+    const double lowH = waterH;
+    double h = lowH;
+    if (lowH < highH) {
+        const auto residual = [&](double logH) {
+            const double hv = approx::exp(logH);
+            const auto c = speciate(ocean, totalMol, hv);
+            const double charge = (c.dissolvedMol / ocean.solutionKg)
+                * (c.bicarbonateShare + 2.0 * c.carbonateShare);
+            return charge + kw / hv - hv - alk;
+        };
+        const double lo = approx::log(lowH);
+        const double hi = approx::log(highH);
+        h = approx::exp(illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 48, 1.0e-12));
     }
-    const double h = std::sqrt(lowH) * std::sqrt(highH);
     const auto carbon = speciate(ocean, totalMol, h);
     const double carbonate = (carbon.dissolvedMol / ocean.solutionKg) * carbon.carbonateShare;
     const double calcium = std::max(0.0, calciumMol) / ocean.solutionKg;

@@ -1,4 +1,4 @@
-// Surface condensation, evaporation, freshwater-first drawdown and lava-edge boiling (293 lines).
+// Surface condensation, evaporation, freshwater-first drawdown and lava-edge boiling (302 lines).
 #include "sphere/fn/SphereSurfacePhase.hpp"
 
 #include "core/service/Workers.hpp"
@@ -37,7 +37,9 @@ double meanPositive(double a, double b) {
 }
 
 double saturationPressure(double kelvin) {
-    return saturatedWaterPressurePa(kelvin);
+    return kelvin >= WaterCriticalKelvin
+        ? saturatedWaterPressurePa(kelvin)
+        : waterPhaseAt(kelvin, std::numeric_limits<double>::infinity()).vaporPa;
 }
 
 double condensationDrive(double t0, double t1, double p0, double p1) {
@@ -233,7 +235,14 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
     }
     const bool hasMagma = planet.magmaticCrust.size() == n;
     const double boilK = std::max(273.16, planet.state.boilingKelvin);
-    std::vector<double> weights(n), exposed(condensing ? 0 : n);
+    struct SurfacePhaseScratch {
+        std::vector<double> weights, exposed;
+    };
+    static thread_local SurfacePhaseScratch tlsScratch;
+    tlsScratch.weights.assign(n, 0.0);
+    tlsScratch.exposed.assign(condensing ? 0 : n, 0.0);
+    auto& weights = tlsScratch.weights;
+    auto& exposed = tlsScratch.exposed;
     const auto assignWeights = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const size_t idx = size_t(i);

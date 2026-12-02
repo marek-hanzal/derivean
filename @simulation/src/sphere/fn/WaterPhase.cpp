@@ -1,14 +1,14 @@
 // Water saturation curve, boiling point, dry/moist enthalpy and atmosphere-ocean
-// phase partitioning share one thermodynamic owner (305 lines).
+// phase partitioning share one thermodynamic owner (324 lines).
 #include "sphere/fn/WaterPhase.hpp"
 
 #include "core/fn/Approx.hpp"
+#include "core/fn/RootFind.hpp"
 #include "hydrology/constant/Water.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numeric>
 
 namespace derivean::sim {
 namespace {
@@ -184,15 +184,13 @@ WaterPartition partitionWater(DryGasColumn dry, double kelvin, double availableK
     // Unsaturated equilibrium is monotone in the mass of the vapor column.
     const double weight = dryWeight(dry);
     const double moles = dryMolesScaledToWater(dry);
-    double lo = 0.0, hi = maxVapor;
-    for (int i = 0; i < 36; ++i) {
-        const double vapor = std::midpoint(lo, hi);
+    const auto residual = [&](double vapor) {
         const double q = vapor * Gravity;
         const double partial = q * (weight + q) / (moles + q);
-        if (vapor + dissolvedPerRootPa * std::sqrt(partial) < availableKgM2) lo = vapor;
-        else hi = vapor;
-    }
-    const double vapor = std::midpoint(lo, hi);
+        return availableKgM2 - (vapor + dissolvedPerRootPa * std::sqrt(partial));
+    };
+    const double vapor = illinoisRoot(0.0, maxVapor, availableKgM2, residual(maxVapor),
+                                      residual, 48, std::max(1.0e-13 * maxVapor, 1.0e-15));
     return {vapor, availableKgM2 - vapor, 0.0};
 }
 
@@ -235,50 +233,60 @@ MagmaVolatilePartition partitionMagmaVolatiles(double oxygenWeightPa, double kel
     // The common pressure ratio is the mean molar mass over the water
     // molar mass. Each gas column decreases at most as 1/ratio, so the
     // total weight minus ratio times the scaled moles decreases strictly.
-    double lo = 1.0, hi = 1.0 / CarbonMolarRatio;
-    for (int i = 0; i < 40; ++i) {
-        const double ratio = std::midpoint(lo, hi);
+    constexpr double Lo = 1.0;
+    constexpr double Hi = 1.0 / CarbonMolarRatio;
+    const auto residual = [&](double ratio) {
         const auto phase = partitionAt(ratio);
         const double vapor = phase.water.vaporKgM2;
         const double carbon = phase.carbonGasKgM2;
         const double totalMass = dryMass + vapor + carbon;
         const double equivalentMoles = dryEquivalentMoles + vapor + carbon * CarbonMolarRatio;
-        if (totalMass > ratio * equivalentMoles) lo = ratio;
-        else hi = ratio;
-    }
-    return partitionAt(std::midpoint(lo, hi));
+        return totalMass - ratio * equivalentMoles;
+    };
+    const double ratio = illinoisRoot(Lo, Hi, residual(Lo), residual(Hi), residual, 48, 1.0e-13);
+    return partitionAt(ratio);
 }
 
-WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {
-    if (kelvin >= WaterCriticalKelvin || waterInventoryPa <= 0.0) return {0.0, waterInventoryPa};
-    constexpr int Bins = 512;
-    constexpr double BinWidthK = (WaterCriticalKelvin - TripleKelvin) / double(Bins);
-    struct PsatKnot {
-        double p, dp; // P_sat (Pa) and dP_sat/dbin (Pa/bin)
-    };
-    static const auto psatTable = [] {
-        std::array<PsatKnot, Bins + 1> t{};
-        for (int i = 0; i <= Bins; ++i) {
-            const double k = std::lerp(TripleKelvin, WaterCriticalKelvin, double(i) / double(Bins));
+namespace {
+
+constexpr int PsatBins = 512;
+constexpr double PsatBinWidthK = (WaterCriticalKelvin - TripleKelvin) / double(PsatBins);
+struct PsatKnot {
+    double p, dp; // P_sat (Pa) and dP_sat/dbin (Pa/bin)
+};
+
+const std::array<PsatKnot, PsatBins + 1>& psatTable() {
+    static const auto table = [] {
+        std::array<PsatKnot, PsatBins + 1> t{};
+        for (int i = 0; i <= PsatBins; ++i) {
+            const double k = std::lerp(TripleKelvin, WaterCriticalKelvin, double(i) / double(PsatBins));
             const double r = k / WaterCriticalKelvin;
             const double tau = std::max(0.0, 1.0 - r);
             const double s = vaporPressureSum(tau);
             const double p = WaterCriticalPressurePa * approx::exp(s / r);
             const double ds = vaporPressureSlope(tau);
             const double dpdk = -p * (ds + s / r) / k;
-            t[size_t(i)] = {p, dpdk * BinWidthK};
+            t[size_t(i)] = {p, dpdk * PsatBinWidthK};
         }
         return t;
     }();
+    return table;
+}
+
+} // namespace
+
+WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {
+    if (kelvin >= WaterCriticalKelvin || waterInventoryPa <= 0.0) return {0.0, waterInventoryPa};
     double satPa;
     if (kelvin >= TripleKelvin) {
-        const double pos = (kelvin - TripleKelvin) * (1.0 / BinWidthK);
-        const size_t i = std::min(size_t(pos), size_t(Bins - 1));
+        const auto& table = psatTable();
+        const double pos = (kelvin - TripleKelvin) * (1.0 / PsatBinWidthK);
+        const size_t i = std::min(size_t(pos), size_t(PsatBins - 1));
         const double u = pos - double(i);
         const double u2 = u * u;
         const double u3 = u2 * u;
-        const auto& a = psatTable[i];
-        const auto& b = psatTable[i + 1];
+        const auto& a = table[i];
+        const auto& b = table[i + 1];
         // Cubic Hermite interpolation matches IAPWS Wagner-Pruss to < 1e-8 relative (~1e-4 Pa at 373 K).
         satPa = (2.0 * u3 - 3.0 * u2 + 1.0) * a.p + (u3 - 2.0 * u2 + u) * a.dp
               + (-2.0 * u3 + 3.0 * u2) * b.p + (u3 - u2) * b.dp;
@@ -292,14 +300,25 @@ WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {
 double boilingPointK(double totalPressurePa) {
     if (totalPressurePa <= 0.0) return 50.0;
     if (totalPressurePa >= WaterCriticalPressurePa) return WaterCriticalKelvin;
-    double lo = totalPressurePa < TriplePressurePa ? 50.0 : TripleKelvin;
-    double hi = totalPressurePa < TriplePressurePa ? TripleKelvin : WaterCriticalKelvin;
-    for (int i = 0; i < 32; ++i) {
-        const double mid = std::midpoint(lo, hi);
-        if (saturatedPressure(mid) <= totalPressurePa) lo = mid;
-        else hi = mid;
+    if (totalPressurePa < TriplePressurePa) {
+        const double logTarget = approx::log(totalPressurePa);
+        const auto logResidual = [&](double k) { return logTarget - approx::log(saturatedPressure(k)); };
+        return illinoisRoot(50.0, TripleKelvin, logResidual(50.0), logTarget - approx::log(TriplePressurePa),
+                            logResidual, 48, 1.0e-9);
     }
-    return lo;
+    // Binary search the 513-knot saturation table (9 comparisons -> 0.73 K bracket),
+    // then polish via safeguarded Illinois root finder in ~3-4 evaluations.
+    const auto& table = psatTable();
+    size_t loIdx = 0, hiIdx = size_t(PsatBins);
+    while (loIdx + 1 < hiIdx) {
+        const size_t midIdx = (loIdx + hiIdx) >> 1;
+        if (table[midIdx].p <= totalPressurePa) loIdx = midIdx;
+        else hiIdx = midIdx;
+    }
+    const double lo = std::lerp(TripleKelvin, WaterCriticalKelvin, double(loIdx) / double(PsatBins));
+    const double hi = std::lerp(TripleKelvin, WaterCriticalKelvin, double(hiIdx) / double(PsatBins));
+    return illinoisRoot(lo, hi, totalPressurePa - table[loIdx].p, totalPressurePa - table[hiIdx].p,
+                        [&](double k) { return totalPressurePa - saturatedPressure(k); }, 32, 1.0e-9);
 }
 
 } // namespace derivean::sim

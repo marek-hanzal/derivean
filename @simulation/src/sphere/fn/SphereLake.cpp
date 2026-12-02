@@ -1,4 +1,4 @@
-// Cohesive lake hypsometry, finite annual exchange and local pond settlement (450 lines).
+// Cohesive lake hypsometry, finite annual exchange and local pond settlement (484 lines).
 #include "sphere/fn/SphereLake.hpp"
 
 #include "landscape/fn/Forcing.hpp"
@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <stdexcept>
 #include <tuple>
@@ -355,23 +356,56 @@ bool recedeThroughSaddle(SpherePlanet& planet, Pond& pond, const LakeWater& wate
 
     // Re-enter the isolated sub-basins at the instant their shared saddle dries.
     // Cap every cell strictly at its saddle column so FP rounding never re-merges
-    // the split sub-basins at pond.connectedAt.
-    std::vector<double> retained(size_t(grid.cells), 0.0);
-    std::vector<int32_t> boundary(size_t(grid.cells), -1), localPond(size_t(grid.cells), -1);
+    // the split sub-basins at pond.connectedAt. Reuse recursion-indexed scratch
+    // buffers so nested splits avoid repeated full-grid heap allocations.
+    struct SaddleScratch {
+        std::vector<double> retained;
+        std::vector<int32_t> boundary;
+        std::vector<int32_t> localPond;
+    };
+    // std::deque keeps element references stable across nested resize().
+    static thread_local std::deque<SaddleScratch> scratchPool;
+    static thread_local size_t scratchDepth = 0;
+    const size_t slot = scratchDepth;
+    if (scratchPool.size() <= slot) scratchPool.resize(slot + 1);
+    auto& sc = scratchPool[slot];
+    const size_t nCells = size_t(grid.cells);
+    if (sc.retained.size() != nCells || sc.boundary.size() != nCells || sc.localPond.size() != nCells) {
+        sc.retained.assign(nCells, 0.0);
+        sc.boundary.assign(nCells, -1);
+        sc.localPond.assign(nCells, -1);
+    }
+    struct SaddleGuard {
+        size_t& depth;
+        SaddleScratch& scratch;
+        const std::vector<int32_t>& floor;
+        SaddleGuard(size_t& d, SaddleScratch& s, const std::vector<int32_t>& f) : depth(d), scratch(s), floor(f) { ++depth; }
+        ~SaddleGuard() {
+            for (int32_t cell : floor) {
+                scratch.retained[size_t(cell)] = 0.0;
+                scratch.boundary[size_t(cell)] = -1;
+                scratch.localPond[size_t(cell)] = -1;
+            }
+            --depth;
+        }
+    } guard(scratchDepth, sc, pond.basin.floor);
+    auto& retained = sc.retained;
+    auto& boundary = sc.boundary;
+    auto& localPond = sc.localPond;
     double remaining = atSaddle;
     for (int32_t cell : pond.basin.floor) {
-        boundary[cell] = 0;
-        const double maxCol = std::max(0.0, pond.connectedAt - bed[cell]) * grid.area[cell];
+        boundary[size_t(cell)] = 0;
+        const double maxCol = std::max(0.0, pond.connectedAt - bed[size_t(cell)]) * grid.area[size_t(cell)];
         const double column = maxCol * (atSaddle / joinedVolume);
-        retained[cell] = std::min({remaining, column, maxCol});
-        remaining -= retained[cell];
+        retained[size_t(cell)] = std::min({remaining, column, maxCol});
+        remaining -= retained[size_t(cell)];
     }
     if (remaining > 0.0) {
         for (int32_t cell : pond.basin.floor) {
-            const double maxCol = std::max(0.0, pond.connectedAt - bed[cell]) * grid.area[cell];
-            const double room = std::max(0.0, maxCol - retained[cell]);
+            const double maxCol = std::max(0.0, pond.connectedAt - bed[size_t(cell)]) * grid.area[size_t(cell)];
+            const double room = std::max(0.0, maxCol - retained[size_t(cell)]);
             const double add = std::min(remaining, room);
-            retained[cell] += add;
+            retained[size_t(cell)] += add;
             remaining -= add;
             if (remaining <= 0.0) break;
         }

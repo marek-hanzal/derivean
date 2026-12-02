@@ -1,5 +1,6 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (522 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (537 lines).
 #include "sphere/fn/SphereSurface.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
@@ -69,7 +70,7 @@ double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i) {
             // Upper-crustal quartz-feldspar elastic thickness (~600 K isotherm, Burov & Diament 1995).
             const double zQuartz = std::min(felsicM, localLid * std::clamp((600.0 - surfaceK) / spanK, 0.0, 1.0));
             const double hMantle = std::max(0.0, zOlivine - felsicM);
-            const double teDecoupled = exact::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
+            const double teDecoupled = approx::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
             te = std::lerp(coupled, teDecoupled, decouple);
         } else {
             te = coupled;
@@ -83,6 +84,7 @@ double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i) {
 
 struct FlexWorkspace {
     int cachedLevel{-1};
+    std::vector<std::array<int32_t, 6>> nbrs;
     std::vector<std::array<double, 6>> baseWeights;
     std::vector<std::array<double, 6>> weights;
     std::vector<double> invArea;
@@ -114,14 +116,18 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
     if (rigidityNorm.size() != size_t(n) || kNorm.size() != size_t(n) || rhsIn.size() != size_t(n)) return;
     if (ws.cachedLevel != grid.level || ws.baseWeights.size() != size_t(n)) {
         ws.cachedLevel = grid.level;
+        ws.nbrs.resize(size_t(n));
         ws.baseWeights.resize(size_t(n));
         ws.weights.resize(size_t(n));
         ws.invArea.resize(size_t(n));
         for (int i = 0; i < n; ++i) {
             ws.invArea[size_t(i)] = 1.0 / grid.area[size_t(i)];
+            ws.nbrs[size_t(i)].fill(i);
             ws.baseWeights[size_t(i)].fill(0.0);
-            for (int k = 0; k < grid.degree[size_t(i)]; ++k)
-                ws.baseWeights[size_t(i)][k] = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].weight;
+            for (int k = 0; k < grid.degree[size_t(i)]; ++k) {
+                ws.nbrs[size_t(i)][size_t(k)] = grid.neighbors[size_t(i)][size_t(k)];
+                ws.baseWeights[size_t(i)][size_t(k)] = grid.edges[size_t(grid.cellEdges[size_t(i)][size_t(k)])].weight;
+            }
         }
     }
     bool anyFlex = false;
@@ -184,29 +190,38 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
         return sum;
     };
     const auto applyAndDot = [&](std::span<const double> in, bool computeDot) {
+        const double* __restrict inPtr = in.data();
+        const double* __restrict invAPtr = ws.invArea.data();
+        const double* __restrict rigPtr = rigidityNorm.data();
+        const double* __restrict kPtr = kNorm.data();
+        const double* __restrict areaPtr = grid.area.data();
+        const auto* __restrict nbrPtr = ws.nbrs.data();
+        const auto* __restrict wPtr = activeWeights.data();
+        double* __restrict scPtr = ws.scratch.data();
+        double* __restrict appPtr = ws.applied.data();
         forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
-                double sum = 0.0;
-                const uint8_t deg = grid.degree[size_t(i)];
-                const auto& nbrs = grid.neighbors[size_t(i)];
-                const auto& w = activeWeights[size_t(i)];
-                const double ci = in[size_t(i)];
-                for (int k = 0; k < deg; ++k) sum += w[k] * (in[size_t(nbrs[k])] - ci);
-                ws.scratch[size_t(i)] = rigidityNorm[size_t(i)] * (sum * ws.invArea[size_t(i)]);
+                const auto& nb = nbrPtr[i];
+                const auto& w = wPtr[i];
+                const double ci = inPtr[i];
+                const double sum = w[0] * (inPtr[nb[0]] - ci) + w[1] * (inPtr[nb[1]] - ci)
+                                 + w[2] * (inPtr[nb[2]] - ci) + w[3] * (inPtr[nb[3]] - ci)
+                                 + w[4] * (inPtr[nb[4]] - ci) + w[5] * (inPtr[nb[5]] - ci);
+                scPtr[i] = rigPtr[i] * (sum * invAPtr[i]);
             }
         });
         forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
             double dotSum = 0.0;
             for (int i = first; i < last; ++i) {
-                double sum = 0.0;
-                const uint8_t deg = grid.degree[size_t(i)];
-                const auto& nbrs = grid.neighbors[size_t(i)];
-                const auto& w = activeWeights[size_t(i)];
-                const double si = ws.scratch[size_t(i)];
-                for (int k = 0; k < deg; ++k) sum += w[k] * (ws.scratch[size_t(nbrs[k])] - si);
-                const double val = kNorm[size_t(i)] * in[size_t(i)] + (sum * ws.invArea[size_t(i)]);
-                ws.applied[size_t(i)] = val;
-                if (computeDot) dotSum += grid.area[size_t(i)] * in[size_t(i)] * val;
+                const auto& nb = nbrPtr[i];
+                const auto& w = wPtr[i];
+                const double si = scPtr[i];
+                const double sum = w[0] * (scPtr[nb[0]] - si) + w[1] * (scPtr[nb[1]] - si)
+                                 + w[2] * (scPtr[nb[2]] - si) + w[3] * (scPtr[nb[3]] - si)
+                                 + w[4] * (scPtr[nb[4]] - si) + w[5] * (scPtr[nb[5]] - si);
+                const double val = kPtr[i] * inPtr[i] + (sum * invAPtr[i]);
+                appPtr[i] = val;
+                if (computeDot) dotSum += areaPtr[i] * inPtr[i] * val;
             }
             if (computeDot) ws.partial[size_t(block)] = dotSum;
         });

@@ -1,7 +1,9 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (331 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (333 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
+#include "core/fn/Approx.hpp"
+#include "core/fn/ApproxErf.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -123,13 +125,13 @@ double waveSurplus(const WindWaves& waves, double fetch, double critical, double
     const double slowEnd = std::min(transition, breaking);
     double surplus = 0.0;
     if (slowEnd > critical)
-        surplus = fullyDeveloped * exact::exp(-critical / fullyDeveloped) *
-                  -exact::expm1((critical - slowEnd) / fullyDeveloped);
+        surplus = fullyDeveloped * approx::exp(-critical / fullyDeveloped) *
+                  -approx::expm1((critical - slowEnd) / fullyDeveloped);
     const double fastBegin = std::max(transition, critical);
     if (breaking > fastBegin) {
         const double scale = std::sqrt(growth * waves.windScaleSquared);
         surplus += (std::sqrt(std::numbers::pi) * 0.5) * scale *
-                   (exact::erfc(fastBegin / scale) - exact::erfc(breaking / scale));
+                   std::max(0.0, approx::erfc(fastBegin / scale) - approx::erfc(breaking / scale));
     }
     return surplus;
 }
@@ -173,7 +175,7 @@ double volumeAfter(const Retreat& retreat, double area, double exposed, double y
     if (retreat.areaRate <= 0.0 || years <= 0.0 || exposed <= 0.0) return 0.0;
     const double effectiveAreaCut = years * retreat.areaRate * shelterFactor;
     // The active shore retreats into the remaining fraction of a coarse cell.
-    return exposed * -exact::expm1(-effectiveAreaCut / area);
+    return exposed * -approx::expm1(-effectiveAreaCut / area);
 }
 
 } // namespace
@@ -297,7 +299,7 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
                 const double exposed = exposedVolume(cut.cover, area * solid);
                 cut.cover.volume = std::min(cover, volumeAfter(cut.cover, area, exposed, dtYears));
                 if (cut.cover.volume < cover || exposed <= cover) continue;
-                remainingYears += exact::log1p(-cover / exposed) * area / cut.cover.areaRate;
+                remainingYears += approx::log1p(-cover / exposed) * area / cut.cover.areaRate;
             }
             const double exposed = std::max(0.0, exposedVolume(cut.bedrock, area * solid) - cut.cover.volume);
             const double shelter = maxOffshoreDepth > 0.0 ? platformShelterFactor(maxOffshoreDepth) : 1.0;

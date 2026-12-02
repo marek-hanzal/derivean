@@ -1,8 +1,9 @@
-// Cohesive global carbon-calcium cycle (358 lines): magma-ocean CO2 degassing,
+// Cohesive global carbon-calcium cycle (357 lines): magma-ocean CO2 degassing,
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
 #include "core/fn/Exact.hpp"
+#include "core/fn/RootFind.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
@@ -16,7 +17,6 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
-#include <numeric>
 
 namespace derivean::sim {
 namespace {
@@ -49,29 +49,28 @@ double calciteExtent(const OceanCarbonEquilibrium& ocean, CarbonSolution initial
     const double sign = precipitating ? 1.0 : -1.0;
     const double limit = precipitating ? std::min(mobile, calcium) : calcite;
     if (!(limit > 0.0)) return 0.0;
-    const auto reachedSaturation = [&](double distance) {
+    const auto residual = [&](double distance) {
         const double extent = sign * distance;
         const double ca = calcium - extent;
         const double saturation = equilibrateOceanCarbon(ocean, mobile - extent, 2.0 * ca, ca).calciteSaturation;
-        return precipitating ? saturation <= 1.0 : saturation >= 1.0;
+        return sign * (saturation - 1.0);
     };
 
     // Start at the aqueous saturation scale. Even a tiny pond can contact
     // the mixed rock reservoir, whose full stock would give a poor bracket.
     const double scale = ocean.solutionKg * std::sqrt(ocean.calciteSolubility);
     double low = 0.0, high = std::min(limit, std::max(scale, std::numeric_limits<double>::min()));
-    while (!reachedSaturation(high)) {
+    double fLow = sign * (initial.calciteSaturation - 1.0);
+    double fHigh = residual(high);
+    while (fHigh > 0.0) {
         if (high >= limit) return sign * limit;
         low = high;
+        fLow = fHigh;
         high = std::min(limit, 2.0 * high);
+        fHigh = residual(high);
     }
-    for (int i = 0; i < 36; ++i) {
-        const double mid = std::midpoint(low, high);
-        if (mid == low || mid == high) break;
-        if (reachedSaturation(mid)) high = mid;
-        else low = mid;
-    }
-    return sign * low;
+    const double tol = std::max(1.0e-13 * high, std::numeric_limits<double>::min());
+    return sign * illinoisRoot(low, high, fLow, fHigh, residual, 48, tol);
 }
 
 } // namespace

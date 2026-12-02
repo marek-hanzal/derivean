@@ -3,7 +3,7 @@
 #include "sphere/fn/SphereCrustWater.hpp"
 
 #include "chronology/constant/Timeline.hpp"
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -52,7 +52,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
     const bool hasAlteredCrust = !planet.alteredCrust.empty();
     const bool localStock = !planet.marineCellM3.empty();
     const bool hasDamage = !planet.tectonics.damage.empty();
-    const double bendReacted = -exact::expm1(-dtYears / (5.0 * Myr));
+    const double bendReacted = -approx::expm1(-dtYears / (5.0 * Myr));
     std::vector<double> shallowDemands(size_t(grid.cells), 0.0);
     std::vector<double> buriedDemands(size_t(grid.cells), 0.0);
     const auto request = [&](int begin, int end) {
@@ -219,7 +219,7 @@ void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3
         if (deepVol <= 0.0) return;
         buriedBasalt = std::min(placedBasaltM3, deepVol);
     }
-    const double share = -exact::expm1(-buriedBasalt / upperVol);
+    const double share = -approx::expm1(-buriedBasalt / upperVol);
     const double water = crust.shallowWater * share;
     crust.shallowWater -= water;
     crust.buriedWater += water;

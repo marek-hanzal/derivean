@@ -1,8 +1,9 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (426 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (460 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/ApproxAngle.hpp"
+#include "core/fn/RootFind.hpp"
 
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -56,34 +57,54 @@ struct StaticClimateTable {
     std::vector<double> subtropSubside;
 };
 
-const StaticClimateTable& staticClimateFor(const IcoGrid& grid) {
-    static std::array<std::once_flag, 8> flags;
-    static std::array<std::unique_ptr<StaticClimateTable>, 8> tables;
+std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, double hadleyRad, Workers* workers) {
+    constexpr int ModernBucket = 63;
+    constexpr double BucketStep = 0.02;
+    const bool nearModern = std::abs(hadleyRad - std::numbers::pi / 6.0) < 0.03;
+    const int bucket = nearModern
+        ? ModernBucket
+        : std::clamp(int(std::lround((hadleyRad - 0.21) / BucketStep)), 0, 52);
+    const double tableHadley = nearModern ? (std::numbers::pi / 6.0) : (0.21 + BucketStep * double(bucket));
+
+    static std::mutex tableMutex;
+    static std::array<std::array<std::shared_ptr<const StaticClimateTable>, 64>, 8> tables;
     const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
-    std::call_once(flags[lvl], [&] {
-        auto tbl = std::make_unique<StaticClimateTable>();
-        const size_t n = size_t(grid.cells);
-        tbl->tradeWind.resize(n);
-        tbl->upwindSamples.resize(n * 10);
-        tbl->itcz.resize(n);
-        tbl->stormTrack.resize(n);
-        tbl->subtropSubside.resize(n);
-        const double modernHadley = std::numbers::pi / 6.0;
-        const double sinH = approx::sin(modernHadley);
-        const double sinStorm = approx::sin(std::min(1.36, modernHadley + 0.38));
-        for (size_t i = 0; i < n; ++i) {
+    {
+        std::lock_guard<std::mutex> lock(tableMutex);
+        if (auto cached = tables[lvl][size_t(bucket)]) return cached;
+    }
+
+    auto tbl = std::make_shared<StaticClimateTable>();
+    const size_t n = size_t(grid.cells);
+    tbl->tradeWind.resize(n);
+    tbl->upwindSamples.resize(n * 10);
+    tbl->itcz.resize(n);
+    tbl->stormTrack.resize(n);
+    tbl->subtropSubside.resize(n);
+    const double sinH = approx::sin(tableHadley);
+    const double sinStorm = approx::sin(std::min(1.36, tableHadley + 0.38));
+    const double invItcz = 1.0 / std::max(0.10, 0.46 * sinH);
+    const double invSubtrop = 1.0 / std::max(0.08, 0.34 * sinH);
+    const auto buildWinds = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
             const Vec3 u = grid.centre[i];
-            tbl->tradeWind[i] = beltWindDirection(u, modernHadley);
+            tbl->tradeWind[i] = beltWindDirection(u, tableHadley);
             const double absSin = std::abs(u.z);
-            const double a = absSin / (0.46 * sinH);
-            const double b = (absSin - sinStorm) / 0.21;
-            const double c = (absSin - sinH) / (0.34 * sinH);
+            const double a = absSin * invItcz;
+            const double b = (absSin - sinStorm) * (1.0 / 0.21);
+            const double cc = (absSin - sinH) * invSubtrop;
             tbl->itcz[i] = 1.45 * approx::exp(-(a * a));
             tbl->stormTrack[i] = 0.72 * approx::exp(-(b * b));
-            tbl->subtropSubside[i] = approx::exp(-(c * c));
+            tbl->subtropSubside[i] = approx::exp(-(cc * cc));
         }
-        constexpr double StepRad = 240000.0 / PlanetRadius;
-        for (int c = 0; c < grid.cells; ++c) {
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, buildWinds, 2048);
+    else buildWinds(0, grid.cells);
+
+    constexpr double StepRad = 240000.0 / PlanetRadius;
+    const auto traceUpwind = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
             Vec3 pos = grid.centre[size_t(c)];
             int32_t hint = int32_t(c);
             for (int step = 0; step < 10; ++step) {
@@ -94,9 +115,14 @@ const StaticClimateTable& staticClimateFor(const IcoGrid& grid) {
                 tbl->upwindSamples[size_t(c) * 10 + size_t(step)] = tri;
             }
         }
-        tables[lvl] = std::move(tbl);
-    });
-    return *tables[lvl];
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, traceUpwind, 512);
+    else traceUpwind(0, grid.cells);
+
+    std::lock_guard<std::mutex> lock(tableMutex);
+    auto& slot = tables[lvl][size_t(bucket)];
+    if (!slot) slot = tbl;
+    return slot;
 }
 
 double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
@@ -141,9 +167,10 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const double hadleyRad = hadleyLatitudeRad(omega);
     const double sinHadley = approx::sin(hadleyRad);
     const double sinStorm = approx::sin(std::min(1.36, hadleyRad + 0.38));
-    const bool nearModernSpin = std::abs(hadleyRad - std::numbers::pi / 6.0) < 0.03;
-    const StaticClimateTable* staticTable = (grid.level >= 0 && grid.level <= 7) ? &staticClimateFor(grid) : nullptr;
-    const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr) && nearModernSpin;
+    const std::shared_ptr<const StaticClimateTable> climateTablePtr =
+        (grid.level >= 0 && grid.level <= 7) ? climateTableFor(grid, hadleyRad, workers) : nullptr;
+    const StaticClimateTable* staticTable = climateTablePtr.get();
+    const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr);
     if (!useStaticUpwind) {
         if (SphereProfile* prof = activeSphereProfile())
             prof->dynamicUpwindSteps.fetch_add(1, std::memory_order_relaxed);
@@ -170,11 +197,17 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
         return t;
     }();
 
+    struct DryWarmCell {
+        float precip;
+        float tempC;
+        double area;
+    };
     struct ClimateWorkspace {
         std::vector<Vec3> cellWindDir;
         std::vector<double> cellRefSst;
         std::vector<double> cellMarineHead;
         std::vector<float> smoothTmp;
+        std::vector<DryWarmCell> dryWarm;
     };
     static thread_local ClimateWorkspace tlsWs;
     ClimateWorkspace& ws = tlsWs;
@@ -202,7 +235,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                         if (spd > 0.35) wDir = w * (1.0 / spd);
                     }
                     if (length(wDir) < 0.5) {
-                        if (staticTable && nearModernSpin) wDir = staticTable->tradeWind[i];
+                        if (staticTable) wDir = staticTable->tradeWind[i];
                         else wDir = beltWindDirection(u, hadleyRad);
                     }
                     ws.cellWindDir[i] = wDir;
@@ -291,7 +324,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
 
             if (hasWater) {
                 double itcz, stormTrack, subtropSubside, sstEvapScale;
-                if (upwindSstAnom == 0.0 && staticTable && nearModernSpin) {
+                if (upwindSstAnom == 0.0 && staticTable) {
                     itcz = staticTable->itcz[i];
                     stormTrack = staticTable->stormTrack[i];
                     subtropSubside = staticTable->subtropSubside[i];
@@ -357,40 +390,41 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
         const bool hasFresh = planet.freshwaterLevel.size() == nCells;
         double openEvapM3Yr = 0.0;
         double landRunoffM3Yr = 0.0;
+        ws.dryWarm.clear();
         for (size_t i = 0; i < nCells; ++i) {
-            const double sea = marineLevelAt(planet, i);
             const double fresh = hasFresh ? planet.freshwaterLevel[i] : DryWaterLevel;
             const float tK = planet.temperature[i];
-            const bool wetMarine = sea != DryWaterLevel && sea > fresh;
+            const bool wetMarine = ws.cellMarineHead[i] != DryWaterLevel;
             const bool wetFresh = !wetMarine && fresh > double(planet.elevation[i]);
             if (wetMarine) {
                 if (double(tK) > tMarineFreeze) openEvapM3Yr += double(evaporativeDemand(tK - 273.15f)) * grid.area[i];
             } else if (wetFresh) {
                 if (tK > 273.15f) openEvapM3Yr += double(evaporativeDemand(tK - 273.15f)) * grid.area[i];
             } else if (tK > 273.15f) {
-                landRunoffM3Yr += double(runoffOf(planet.precipitation[i], tK - 273.15f)) * grid.area[i];
+                const float p = planet.precipitation[i];
+                const float tC = tK - 273.15f;
+                const double a = grid.area[i];
+                landRunoffM3Yr += double(runoffOf(p, tC)) * a;
+                if (p > 0.0f) ws.dryWarm.push_back({p, tC, a});
             }
         }
         if (openEvapM3Yr <= 0.0) {
             std::fill(planet.precipitation.begin(), planet.precipitation.end(), 0.0f);
         } else if (landRunoffM3Yr > openEvapM3Yr) {
-            double lo = 0.0, hi = 1.0;
-            for (int iter = 0; iter < 24; ++iter) {
-                const double mid = 0.5 * (lo + hi);
-                const float midScale = float(mid);
+            double safeLo = 0.0;
+            const auto residual = [&](double s) {
+                const float midScale = float(s);
                 double scaledRunoff = 0.0;
-                for (size_t i = 0; i < nCells; ++i) {
-                    const double sea = marineLevelAt(planet, i);
-                    const double fresh = hasFresh ? planet.freshwaterLevel[i] : DryWaterLevel;
-                    if (sea != DryWaterLevel || fresh > double(planet.elevation[i])) continue;
-                    const float tK = planet.temperature[i];
-                    if (tK > 273.15f)
-                        scaledRunoff += double(runoffOf(planet.precipitation[i] * midScale, tK - 273.15f)) * grid.area[i];
-                }
-                if (scaledRunoff > openEvapM3Yr) hi = mid;
-                else lo = mid;
-            }
-            const float scale = float(lo);
+                for (const auto& cell : ws.dryWarm)
+                    scaledRunoff += double(runoffOf(cell.precip * midScale, cell.tempC)) * cell.area;
+                const double diff = openEvapM3Yr - scaledRunoff;
+                if (diff >= 0.0 && s > safeLo) safeLo = s;
+                return diff;
+            };
+            const double root = illinoisRoot(0.0, 1.0, openEvapM3Yr, openEvapM3Yr - landRunoffM3Yr,
+                                             residual, 48, 1.0e-7);
+            float scale = float(root);
+            if (residual(double(scale)) < 0.0) scale = float(safeLo);
             for (float& p : planet.precipitation) p *= scale;
         }
     }

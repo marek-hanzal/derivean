@@ -1,4 +1,4 @@
-// Cohesive Gauss-Legendre quadrature, N-S parity P_lm, paired real radix-2 FFT, curl and Helmholtz owner (477 lines).
+// Cohesive Gauss-Legendre quadrature, N-S parity P_lm, paired real radix-2 FFT, curl and Helmholtz owner (517 lines).
 #include "sphere/fn/SpectralBasis.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -16,7 +16,7 @@ namespace derivean::sim {
 namespace {
 
 // In-place radix-2 Cooley-Tukey FFT using precomputed bit-reversal and exact twiddle tables.
-void fftRadix2(const SpectralBasis& b, double* re, double* im, bool inverse) {
+void fftRadix2(const SpectralBasis& b, double* __restrict re, double* __restrict im, bool inverse) {
     const int n = b.nLon;
     const int* __restrict bitRev = b.fftBitRev.data();
     for (int i = 0; i < n; ++i) {
@@ -233,25 +233,46 @@ void toSpectral(const SpectralBasis& b, const std::vector<double>& grid,
         }
     }
 
-    // N-S parity Legendre projection over halfLat rows (2x fewer FLOPs).
+    // N-S parity Legendre projection over halfLat rows, paired by parity (l, l+2) to halve
+    // sym/anti memory loads while keeping bit-identical per-mode accumulation order.
     for (int m = 0; m <= T; ++m) {
-        const double* sRe = ws.symRe.data() + size_t(m) * size_t(halfLat);
-        const double* sIm = ws.symIm.data() + size_t(m) * size_t(halfLat);
-        const double* aRe = ws.antiRe.data() + size_t(m) * size_t(halfLat);
-        const double* aIm = ws.antiIm.data() + size_t(m) * size_t(halfLat);
-        for (int l = m; l <= T; ++l) {
-            const int idx = spectralMode(T, l, m);
-            const double* p = b.P.data() + size_t(idx) * size_t(halfLat);
-            const double* fRe = ((l - m) & 1) ? aRe : sRe;
-            const double* fIm = ((l - m) & 1) ? aIm : sIm;
-            double accRe = 0.0, accIm = 0.0;
-            for (int j = 0; j < halfLat; ++j) {
-                accRe += p[j] * fRe[j];
-                accIm += p[j] * fIm[j];
+        const double* __restrict sRe = ws.symRe.data() + size_t(m) * size_t(halfLat);
+        const double* __restrict sIm = ws.symIm.data() + size_t(m) * size_t(halfLat);
+        const double* __restrict aRe = ws.antiRe.data() + size_t(m) * size_t(halfLat);
+        const double* __restrict aIm = ws.antiIm.data() + size_t(m) * size_t(halfLat);
+        const auto projectParity = [&](int startL, const double* __restrict fRe, const double* __restrict fIm) {
+            int l = startL;
+            for (; l + 2 <= T; l += 4) {
+                const int idx0 = spectralMode(T, l, m);
+                const int idx1 = spectralMode(T, l + 2, m);
+                const double* __restrict p0 = b.P.data() + size_t(idx0) * size_t(halfLat);
+                const double* __restrict p1 = b.P.data() + size_t(idx1) * size_t(halfLat);
+                double r0 = 0.0, i0 = 0.0, r1 = 0.0, i1 = 0.0;
+                for (int j = 0; j < halfLat; ++j) {
+                    const double fr = fRe[j], fi = fIm[j];
+                    const double q0 = p0[j], q1 = p1[j];
+                    r0 += q0 * fr; i0 += q0 * fi;
+                    r1 += q1 * fr; i1 += q1 * fi;
+                }
+                re[size_t(idx0)] = r0;
+                im[size_t(idx0)] = (m == 0) ? 0.0 : i0;
+                re[size_t(idx1)] = r1;
+                im[size_t(idx1)] = (m == 0) ? 0.0 : i1;
             }
-            re[size_t(idx)] = accRe;
-            im[size_t(idx)] = (m == 0) ? 0.0 : accIm;
-        }
+            for (; l <= T; l += 2) {
+                const int idx = spectralMode(T, l, m);
+                const double* __restrict p = b.P.data() + size_t(idx) * size_t(halfLat);
+                double accRe = 0.0, accIm = 0.0;
+                for (int j = 0; j < halfLat; ++j) {
+                    accRe += p[j] * fRe[j];
+                    accIm += p[j] * fIm[j];
+                }
+                re[size_t(idx)] = accRe;
+                im[size_t(idx)] = (m == 0) ? 0.0 : accIm;
+            }
+        };
+        projectParity(m, sRe, sIm);
+        projectParity(m + 1, aRe, aIm);
     }
 }
 
@@ -268,21 +289,37 @@ void toGrid(const SpectralBasis& b, const std::vector<double>& re, const std::ve
     ws.antiIm.assign(halfGrid, 0.0);
 
     for (int m = 0; m <= T; ++m) {
-        double* sRe = ws.symRe.data() + size_t(m) * size_t(halfLat);
-        double* sIm = ws.symIm.data() + size_t(m) * size_t(halfLat);
-        double* aRe = ws.antiRe.data() + size_t(m) * size_t(halfLat);
-        double* aIm = ws.antiIm.data() + size_t(m) * size_t(halfLat);
-        for (int l = m; l <= T; ++l) {
-            const int idx = spectralMode(T, l, m);
-            const double cRe = re[size_t(idx)], cIm = im[size_t(idx)];
-            const double* p = b.P.data() + size_t(idx) * size_t(halfLat);
-            double* fRe = ((l - m) & 1) ? aRe : sRe;
-            double* fIm = ((l - m) & 1) ? aIm : sIm;
-            for (int j = 0; j < halfLat; ++j) {
-                fRe[j] += cRe * p[j];
-                fIm[j] += cIm * p[j];
+        double* __restrict sRe = ws.symRe.data() + size_t(m) * size_t(halfLat);
+        double* __restrict sIm = ws.symIm.data() + size_t(m) * size_t(halfLat);
+        double* __restrict aRe = ws.antiRe.data() + size_t(m) * size_t(halfLat);
+        double* __restrict aIm = ws.antiIm.data() + size_t(m) * size_t(halfLat);
+        const auto synthParity = [&](int startL, double* __restrict fRe, double* __restrict fIm) {
+            int l = startL;
+            for (; l + 2 <= T; l += 4) {
+                const int idx0 = spectralMode(T, l, m);
+                const int idx1 = spectralMode(T, l + 2, m);
+                const double cRe0 = re[size_t(idx0)], cIm0 = im[size_t(idx0)];
+                const double cRe1 = re[size_t(idx1)], cIm1 = im[size_t(idx1)];
+                const double* __restrict p0 = b.P.data() + size_t(idx0) * size_t(halfLat);
+                const double* __restrict p1 = b.P.data() + size_t(idx1) * size_t(halfLat);
+                for (int j = 0; j < halfLat; ++j) {
+                    const double q0 = p0[j], q1 = p1[j];
+                    fRe[j] = (fRe[j] + cRe0 * q0) + cRe1 * q1;
+                    fIm[j] = (fIm[j] + cIm0 * q0) + cIm1 * q1;
+                }
             }
-        }
+            for (; l <= T; l += 2) {
+                const int idx = spectralMode(T, l, m);
+                const double cRe = re[size_t(idx)], cIm = im[size_t(idx)];
+                const double* __restrict p = b.P.data() + size_t(idx) * size_t(halfLat);
+                for (int j = 0; j < halfLat; ++j) {
+                    fRe[j] += cRe * p[j];
+                    fIm[j] += cIm * p[j];
+                }
+            }
+        };
+        synthParity(m, sRe, sIm);
+        synthParity(m + 1, aRe, aIm);
     }
 
     ws.bufRe.resize(size_t(nLon));
@@ -323,26 +360,28 @@ void windFromStream(const SpectralBasis& b, const std::vector<double>& psiRe, co
 
     for (int m = 0; m <= T; ++m) {
         const size_t base = size_t(m) * size_t(halfLat);
-        double* uSRe = ws.symRe.data() + base;   double* uSIm = ws.symIm.data() + base;
-        double* uARe = ws.antiRe.data() + base;  double* uAIm = ws.antiIm.data() + base;
-        double* vSRe = ws.sym2Re.data() + base;  double* vSIm = ws.sym2Im.data() + base;
-        double* vARe = ws.anti2Re.data() + base; double* vAIm = ws.anti2Im.data() + base;
+        double* __restrict uSRe = ws.symRe.data() + base;   double* __restrict uSIm = ws.symIm.data() + base;
+        double* __restrict uARe = ws.antiRe.data() + base;  double* __restrict uAIm = ws.antiIm.data() + base;
+        double* __restrict vSRe = ws.sym2Re.data() + base;  double* __restrict vSIm = ws.sym2Im.data() + base;
+        double* __restrict vARe = ws.anti2Re.data() + base; double* __restrict vAIm = ws.anti2Im.data() + base;
         const double dm = double(m);
         for (int l = m; l <= T; ++l) {
             const int idx = spectralMode(T, l, m);
             const double pRe = psiRe[size_t(idx)], pIm = psiIm[size_t(idx)];
-            const double* P = b.P.data() + size_t(idx) * size_t(halfLat);
-            const double* dP = b.dP.data() + size_t(idx) * size_t(halfLat);
+            const double dmPIm = dm * pIm, dmPRe = dm * pRe;
+            const double* __restrict P = b.P.data() + size_t(idx) * size_t(halfLat);
+            const double* __restrict dP = b.dP.data() + size_t(idx) * size_t(halfLat);
             const bool oddP = ((l - m) & 1) != 0;
-            double* fuRe = oddP ? uSRe : uARe;
-            double* fuIm = oddP ? uSIm : uAIm;
-            double* fvRe = oddP ? vARe : vSRe;
-            double* fvIm = oddP ? vAIm : vSIm;
+            double* __restrict fuRe = oddP ? uSRe : uARe;
+            double* __restrict fuIm = oddP ? uSIm : uAIm;
+            double* __restrict fvRe = oddP ? vARe : vSRe;
+            double* __restrict fvIm = oddP ? vAIm : vSIm;
             for (int j = 0; j < halfLat; ++j) {
-                fuRe[j] -= pRe * dP[j];
-                fuIm[j] -= pIm * dP[j];
-                fvRe[j] -= dm * pIm * P[j];
-                fvIm[j] += dm * pRe * P[j];
+                const double pv = P[j], dpv = dP[j];
+                fuRe[j] -= pRe * dpv;
+                fuIm[j] -= pIm * dpv;
+                fvRe[j] -= dmPIm * pv;
+                fvIm[j] += dmPRe * pv;
             }
         }
     }
@@ -435,23 +474,24 @@ void curlToSpectral(const SpectralBasis& b, std::span<const double> east, std::s
     for (int m = 0; m <= T; ++m) {
         const double dm = double(m);
         const size_t base = size_t(m) * size_t(halfLat);
-        const double* uSReP = ws.symRe.data() + base;   const double* uSImP = ws.symIm.data() + base;
-        const double* uAReP = ws.antiRe.data() + base;  const double* uAImP = ws.antiIm.data() + base;
-        const double* vSReP = ws.sym2Re.data() + base;  const double* vSImP = ws.sym2Im.data() + base;
-        const double* vAReP = ws.anti2Re.data() + base; const double* vAImP = ws.anti2Im.data() + base;
+        const double* __restrict uSReP = ws.symRe.data() + base;   const double* __restrict uSImP = ws.symIm.data() + base;
+        const double* __restrict uAReP = ws.antiRe.data() + base;  const double* __restrict uAImP = ws.antiIm.data() + base;
+        const double* __restrict vSReP = ws.sym2Re.data() + base;  const double* __restrict vSImP = ws.sym2Im.data() + base;
+        const double* __restrict vAReP = ws.anti2Re.data() + base; const double* __restrict vAImP = ws.anti2Im.data() + base;
         for (int l = m; l <= T; ++l) {
             const int idx = spectralMode(T, l, m);
-            const double* P = b.P.data() + size_t(idx) * size_t(halfLat);
-            const double* dP = b.dP.data() + size_t(idx) * size_t(halfLat);
+            const double* __restrict P = b.P.data() + size_t(idx) * size_t(halfLat);
+            const double* __restrict dP = b.dP.data() + size_t(idx) * size_t(halfLat);
             const bool oddP = ((l - m) & 1) != 0;
-            const double* ur = oddP ? uSReP : uAReP;
-            const double* ui = oddP ? uSImP : uAImP;
-            const double* vr = oddP ? vAReP : vSReP;
-            const double* vi = oddP ? vAImP : vSImP;
+            const double* __restrict ur = oddP ? uSReP : uAReP;
+            const double* __restrict ui = oddP ? uSImP : uAImP;
+            const double* __restrict vr = oddP ? vAReP : vSReP;
+            const double* __restrict vi = oddP ? vAImP : vSImP;
             double sRe = 0.0, sIm = 0.0;
             for (int j = 0; j < halfLat; ++j) {
-                sRe += dP[j] * ur[j] - dm * P[j] * vi[j];
-                sIm += dP[j] * ui[j] + dm * P[j] * vr[j];
+                const double pv = dm * P[j], dpv = dP[j];
+                sRe += dpv * ur[j] - pv * vi[j];
+                sIm += dpv * ui[j] + pv * vr[j];
             }
             zetaRe[size_t(idx)] = sRe;
             zetaIm[size_t(idx)] = (m == 0) ? 0.0 : sIm;

@@ -41,6 +41,7 @@ struct FlowGraph {
     std::vector<float> elevation;
     std::vector<FlowLinks> links;
     std::vector<int32_t> upstreamFirst;
+    std::vector<uint8_t> drains;
 };
 
 template<class Fn>
@@ -49,15 +50,15 @@ void forLandformVertices(Workers* workers, int count, const Fn& fn) {
     else fn(0, count);
 }
 
-FlowGraph routeLandform(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
-                        std::span<const LandformLayers> relief, Workers* workers) {
+void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span<const LandformColumn> column,
+                       std::span<const LandformLayers> relief, Workers* workers) {
     const int n = int(column.size());
-    FlowGraph graph;
-    auto& [discharge, z, links, ready] = graph;
+    auto& [discharge, z, links, ready, drains] = graph;
     discharge.resize(size_t(n));
     z.resize(size_t(n));
-    std::vector<uint8_t> drains(static_cast<size_t>(n), 0);
+    drains.assign(static_cast<size_t>(n), 0);
     links.resize(size_t(n));
+    ready.clear();
 
     const auto surface = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
@@ -70,16 +71,17 @@ FlowGraph routeLandform(const SphereDetailGrid& grid, std::span<const LandformCo
     };
     const auto prepare = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            auto& link = links[i];
-            if (!drains[i]) continue;
+            auto& link = links[size_t(i)];
+            link = {};
+            if (!drains[size_t(i)]) continue;
             float total = 0.0f;
-            for (size_t k = 0; k < grid.neighbors[i].size(); ++k) {
-                const int j = grid.neighbors[i][k];
+            for (size_t k = 0; k < grid.neighbors[size_t(i)].size(); ++k) {
+                const int j = grid.neighbors[size_t(i)][k];
                 if (j < 0) break;
-                const float drop = z[i] - z[j];
-                if (drop < 0.0f && drains[j]) ++link.upstream;
+                const float drop = z[size_t(i)] - z[size_t(j)];
+                if (drop < 0.0f && drains[size_t(j)]) ++link.upstream;
                 if (drop <= 0.0f) continue;
-                const float slope = drop * grid.inverseDistance[i][k];
+                const float slope = drop * grid.inverseDistance[size_t(i)][k];
                 link.share[k] = slope;
                 link.slope += slope * slope;
                 total += slope;
@@ -97,7 +99,7 @@ FlowGraph routeLandform(const SphereDetailGrid& grid, std::span<const LandformCo
 
     // Descending links form a DAG. A fixed ready order gives the same
     // rounding and relief for any worker count.
-    ready.reserve(size_t(n));
+    if (ready.capacity() < size_t(n)) ready.reserve(size_t(n));
     for (int i = 0; i < n; ++i)
         if (drains[size_t(i)] && links[size_t(i)].upstream == 0) ready.push_back(i);
     for (size_t next = 0; next < ready.size(); ++next) {
@@ -112,6 +114,12 @@ FlowGraph routeLandform(const SphereDetailGrid& grid, std::span<const LandformCo
             if (drains[size_t(j)] && --links[size_t(j)].upstream == 0) ready.push_back(j);
         }
     }
+}
+
+FlowGraph routeLandform(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
+                        std::span<const LandformLayers> relief, Workers* workers) {
+    FlowGraph graph;
+    routeLandformInto(graph, grid, column, relief, workers);
     return graph;
 }
 
@@ -146,9 +154,10 @@ std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
                                             std::span<const LandformColumn> column,
                                             std::span<const LandformLayers> advected,
                                             Workers* workers) {
-    const auto graph = routeLandform(grid, column, advected, workers);
-    const auto& discharge = graph.discharge;
-    const auto& links = graph.links;
+    static thread_local FlowGraph tlsGraph;
+    routeLandformInto(tlsGraph, grid, column, advected, workers);
+    const auto& discharge = tlsGraph.discharge;
+    const auto& links = tlsGraph.links;
     std::vector<LandformFlow> result(column.size());
 
     forLandformVertices(workers, int(column.size()), [&](int begin, int end) {

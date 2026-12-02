@@ -1,5 +1,6 @@
 #include "sphere/fn/DikeAscent.hpp"
 
+#include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "material/definition/Basalt.hpp"
@@ -23,12 +24,12 @@ constexpr double BasaltLiquidDensityKgM3 = 2700.0;
 // of actual magma temperature (K) and dissolved H2O (wt%): log10(η) = A + B(H2O)/(T - C(H2O)).
 double basaltMeltViscosityPaS(double magmaKelvin, double waterWtPct) {
     const double w = std::clamp(waterWtPct, 0.0, 6.0);
-    const double logW = exact::log(1.0 + w);
+    const double logW = approx::log1p(w);
     const double B = std::max(1800.0, 5800.0 - 1150.0 * logW);
     const double C = std::max(280.0, 560.0 - 95.0 * logW);
     const double t = std::clamp(magmaKelvin, C + 120.0, 2400.0);
     const double log10Eta = std::clamp(-4.55 + B / (t - C), 0.3, 5.0);
-    return exact::pow(10.0, log10Eta);
+    return approx::exp10(log10Eta);
 }
 
 // Pansino et al. (2019), Table 2, credits/planet.md. Representative episodic
@@ -84,7 +85,7 @@ double chillFactor(double contrastK) {
 
 // Davis et al. (2020), Eq. 4, credits/planet.md.
 double dikeHeadRadiusM(double buoyancyPaPerM) {
-    const double root = exact::cbrt(3.0 * FractureToughnessPaSqrtM / (8.0 * std::numbers::inv_sqrtpi * buoyancyPaPerM));
+    const double root = approx::cbrt(3.0 * FractureToughnessPaSqrtM / (8.0 * std::numbers::inv_sqrtpi * buoyancyPaPerM));
     return root * root;
 }
 
@@ -137,7 +138,7 @@ double dikeExtrusiveShare(const DikeSupply& supply, std::span<const DikeRoofLaye
     const double basaltMass = BasaltDensity * (supply.volumeM3 / scale);
     const double waterMass = LiquidEquivalentDensity * (supply.waterM3 / scale);
     const double waterWtPct = 100.0 * (waterMass / (basaltMass + waterMass));
-    const double depressionK = waterWtPct > 0.0 ? 39.69 * exact::pow(std::min(4.2, waterWtPct), 0.73) : 0.0;
+    const double depressionK = waterWtPct > 0.0 ? 39.69 * approx::pow(std::min(4.2, waterWtPct), 0.73) : 0.0;
     if (supply.magmaKelvin <= double(definition::Basalt.solidus) - depressionK) return 0.0;
     const double liquidusK = double(definition::Basalt.liquidus) - depressionK;
 
@@ -201,7 +202,7 @@ double dikeExtrusiveShare(const DikeSupply& supply, std::span<const DikeRoofLaye
     const double squared = areaPerHeight * areaPerHeight;
     const double mobility = (Gravity / meltViscosityPaS) * densityContrast;
     const double reachScale = (mobility / DiffusivityM2s) * squared * squared / (scaledHeight * cooling * cooling);
-    return reachScale > 1.0 ? 1.0 - exact::pow(reachScale, -0.2) : 0.0;
+    return reachScale > 1.0 ? 1.0 - approx::pow(reachScale, -0.2) : 0.0;
 }
 
 } // namespace derivean::sim

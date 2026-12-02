@@ -3,7 +3,7 @@
 #include "sphere/fn/SphereHeatPipes.hpp"
 
 #include "astronomy/constant/Sky.hpp"
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
@@ -78,7 +78,7 @@ MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
     const double interval = stefan > 0.0
         ? seconds * SilicateThermalDiffusivity * std::max(1.0, quenchFactor) * stefan * mode * mode
         : 0.0;
-    const double cooled = interval > 0.0 ? -exact::expm1(-interval) : 0.0;
+    const double cooled = interval > 0.0 ? -approx::expm1(-interval) : 0.0;
     // An eruption supplies melt throughout the interval. Integrate uniform
     // input into the decaying stock so it cools for less time than old melt.
     const double arrivingLiquid = interval > 0.0 ? std::min(1.0, cooled / interval) : 1.0;

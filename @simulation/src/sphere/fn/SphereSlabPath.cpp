@@ -1,8 +1,9 @@
 // Shallow slab parcel advection, conductive heating, eclogite phase buoyancy,
-// and buoyant up-dip exhumation share one ordered path representation (271 lines).
+// and buoyant up-dip exhumation share one ordered path representation (272 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
@@ -88,14 +89,14 @@ void exchangeHeat(SlabPathIntake& intake, double years, double ambientKelvin) {
     constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
     const double rootDepth = intake.thermalThicknessM;
-    const double rootRetained = exact::exp(-cooling * years / (rootDepth * rootDepth));
+    const double rootRetained = approx::exp(-cooling * years / (rootDepth * rootDepth));
     intake.thermalExcessKg *= rootRetained;
 
     const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
         ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) / (BasaltDensity * Gravity)
         : 7'000.0;
     const double interfaceDepth = std::min(rootDepth, std::max(2.0 * crustSpanM, 20'000.0));
-    const double crustRetained = exact::exp(-cooling * years / (interfaceDepth * interfaceDepth));
+    const double crustRetained = approx::exp(-cooling * years / (interfaceDepth * interfaceDepth));
     intake.basaltKelvin = std::lerp(ambientKelvin, intake.basaltKelvin, crustRetained);
 }
 

@@ -1,4 +1,4 @@
-// Coupled core, mantle and surface energy solve (842 lines). Core cooling,
+// Coupled core, mantle and surface energy solve (839 lines). Core cooling,
 // inner-core crystallization, crustal/mantle radiogenics, Costa suspension
 // rheology, Solomatov stagnant-lid transition, coupled SW+LW clouds, and
 // Hunten/XUV H escape with stoichiometric O₂ share one conserved solver.
@@ -236,15 +236,12 @@ double solveCoreKelvin(double targetEnergyJm2) {
     // coreEnthalpyJm2(T) is strictly increasing for all T > 0.
     constexpr double MinCoreK = 300.0;
     constexpr double MaxCoreK = 12'000.0;
-    if (targetEnergyJm2 <= coreEnthalpyJm2(MinCoreK)) return MinCoreK;
-    if (targetEnergyJm2 >= coreEnthalpyJm2(MaxCoreK)) return MaxCoreK;
-    double lo = MinCoreK, hi = MaxCoreK;
-    for (int i = 0; i < 48; ++i) {
-        const double mid = std::midpoint(lo, hi);
-        if (coreEnthalpyJm2(mid) < targetEnergyJm2) lo = mid;
-        else hi = mid;
-    }
-    return std::midpoint(lo, hi);
+    const double eMin = coreEnthalpyJm2(MinCoreK);
+    if (targetEnergyJm2 <= eMin) return MinCoreK;
+    const double eMax = coreEnthalpyJm2(MaxCoreK);
+    if (targetEnergyJm2 >= eMax) return MaxCoreK;
+    return illinoisRoot(MinCoreK, MaxCoreK, targetEnergyJm2 - eMin, targetEnergyJm2 - eMax,
+                        [&](double k) { return targetEnergyJm2 - coreEnthalpyJm2(k); }, 32, 1.0e-9);
 }
 
 // Surface geodynamo dipole intensity (µT) from convective buoyancy power

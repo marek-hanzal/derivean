@@ -143,7 +143,7 @@ Brandt, A. (1977). Multi-level adaptive solutions to boundary-value problems. *M
 
 Trottenberg, U., Oosterlee, C. W., and Schüller, A. (2001). *Multigrid*. Academic Press, ISBN 978-0-12-701070-0. Galerkin variational coarsening ($A_c = P^T A_f P$) and symmetric pre/post Chebyshev V-cycle smoothing for SPD preconditioned conjugate gradients in `LidMultigrid.cpp`.
 
-Dowell, M., and Jarratt, P. (1971). A modified regula falsi method for computing the root of an equation. *BIT Numerical Mathematics* 11(2), 168–174. `RootFind.hpp` (`illinoisRoot`), used by `PlanetHeat.cpp`, `ArcPetrology.cpp`, and `MantleMelting.cpp`, applies safeguarded Illinois modified regula falsi with bisection fallback for monotonic thermal and hydrous-melting root solves. [DOI](https://doi.org/10.1007/BF01934364)
+Dowell, M., and Jarratt, P. (1971). A modified regula falsi method for computing the root of an equation. *BIT Numerical Mathematics* 11(2), 168–174. `RootFind.hpp` (`illinoisRoot`), used by `PlanetHeat.cpp`, `WaterPhase.cpp`, `CarbonChemistry.cpp`, `PlanetCarbon.cpp`, `SphereClimate.cpp`, `ArcPetrology.cpp`, and `MantleMelting.cpp`, applies safeguarded Illinois modified regula falsi with bisection fallback for monotonic thermal, phase-partition, carbonate, runoff-closure, and hydrous-melting root solves. [DOI](https://doi.org/10.1007/BF01934364)
 
 ### Conductive lid strength and asthenospheric shear
 

@@ -3,7 +3,7 @@
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
@@ -65,8 +65,8 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
     constexpr double heatDiffusivity = 1.0e-6;
     constexpr double basalLayer = 8000.0;
     constexpr double meltRate = heatDiffusivity * JulianYear / (basalLayer * basalLayer);
-    const double meltFraction = -exact::expm1(-dtYears * meltRate);
-    const double buriedExpelShare = -exact::expm1(-dtYears / (25.0 * Myr));
+    const double meltFraction = -approx::expm1(-dtYears * meltRate);
+    const double buriedExpelShare = -approx::expm1(-dtYears / (25.0 * Myr));
 
     constexpr int BlockSize = 2048;
     const int blockCount = (n + BlockSize - 1) / BlockSize;
@@ -131,7 +131,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 const double rootViscosity = basalViscosity * mantleSolidViscosityRatio(ambientK);
                 const double rootRate = RayleighTaylorPrefactor * (ResidualDensity - MantleDensity)
                     * Gravity * unstableRoot * JulianYear / rootViscosity;
-                const double detached = unstableRoot > 0.0 ? -exact::expm1(-dtYears * rootRate) : 0.0;
+                const double detached = unstableRoot > 0.0 ? -approx::expm1(-dtYears * rootRate) : 0.0;
                 const double founderedResidue = residue * detached;
                 const double founderedBasalt = denseBasalt * area * detached;
                 const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
@@ -188,10 +188,10 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                                             * std::clamp((rigidDepth - 45'000.0) / 45'000.0, 0.0, 1.0);
                     double keel = std::clamp(double(planet.cratonKeel[idx]), 0.0, 1.0);
                     if (targetKeel > keel) {
-                        keel += (targetKeel - keel) * (-exact::expm1(-dtYears / (250.0 * Myr)));
+                        keel += (targetKeel - keel) * (-approx::expm1(-dtYears / (250.0 * Myr)));
                     } else if (rigidDepth < 45'000.0 || mTemp > 120.0 || felsicM < 6'000.0) {
                         const double erodeTau = mTemp > 120.0 ? 80.0 * Myr : 180.0 * Myr;
-                        keel += (targetKeel - keel) * (-exact::expm1(-dtYears / erodeTau));
+                        keel += (targetKeel - keel) * (-approx::expm1(-dtYears / erodeTau));
                     }
                     planet.cratonKeel[idx] = float(std::clamp(keel, 0.0, 1.0));
                 }

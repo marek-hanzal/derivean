@@ -1,7 +1,7 @@
 #include "sphere/fn/CrustHydration.hpp"
 
 #include "astronomy/constant/Sky.hpp"
-#include "core/fn/Exact.hpp"
+#include "core/fn/Approx.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/WaterPhase.hpp"
@@ -42,7 +42,7 @@ CrustHydration crustHydration(double contactPressurePa, double surfaceKelvin, do
     const double circulatedKgM2 = LiquidEquivalentDensity * darcyFlux * std::max(0.0, wettedYears) * JulianYear;
     // The instantaneous uptake rate is the circulating water mass rate times
     // the fraction of hydrated mineral sites still available.
-    const double reacted = -exact::expm1(-circulatedKgM2 / capacityKgM2);
+    const double reacted = -approx::expm1(-circulatedKgM2 / capacityKgM2);
     return {capacityKgM2 * areaM2, reacted};
 }
 
