@@ -1,4 +1,4 @@
-// Cohesive tectonic substep coordinator (305 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (359 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -7,6 +7,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/fn/LidStrength.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
@@ -295,6 +296,59 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         else restoreDiv(0, grid.cells);
     }
     recordStepMegathrustQuake(planet, sc.stepEdgeSlip, workers);
+    // Accumulate and thermally heal localized plastic fault slip (Li & Gurnis 2024;
+    // Buck et al. 2005, credits/planet.md): convergent shear zones on coherent plates (>= 22 km)
+    // and localized extensional rifts on thick continental crust (>= 14 km felsic) retain brittle
+    // weakening across tectonic cycles once plastic damage has nucleated.
+    if (!sc.flow.localizedClosing.empty() || !sc.flow.localizedOpening.empty()) {
+        auto& history = planet.tectonics.faultPlasticSlipM;
+        if (history.size() != size_t(grid.cells)) history.assign(size_t(grid.cells), 0.0f);
+        const bool hasClosing = sc.flow.localizedClosing.size() == grid.edges.size();
+        const bool hasOpening = sc.flow.localizedOpening.size() == grid.edges.size();
+        const bool hasMantleTemp = planet.mantleTemp.size() == size_t(grid.cells);
+        const bool hasDamage = planet.tectonics.damage.size() == size_t(grid.cells);
+        const auto updateFaultSlip = [&](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                const double lidM = lithosphereDepthAt(planet, size_t(i));
+                if (lidM <= 0.0 || planet.magmaShare[size_t(i)] >= 1.0f) {
+                    history[size_t(i)] = 0.0f;
+                    continue;
+                }
+                double rate = 0.0;
+                if (lidM >= 22'000.0 && hasDamage && planet.tectonics.damage[size_t(i)] > 0.0f) {
+                    const bool continentalRift = hasOpening && (planet.felsic[size_t(i)] / grid.area[size_t(i)]) >= 14'000.0;
+                    const uint8_t deg = grid.degree[size_t(i)];
+                    const auto& cEdges = grid.cellEdges[size_t(i)];
+                    for (uint8_t k = 0; k < deg; ++k) {
+                        const size_t e = size_t(cEdges[k]);
+                        if (hasClosing) {
+                            const double locClose = sc.flow.localizedClosing[e];
+                            if (locClose > rate) {
+                                const auto& edge = grid.edges[e];
+                                const double closing = std::max(0.0, dot(planet.velocity[size_t(edge.left)] - planet.velocity[size_t(edge.right)], edge.normal));
+                                const double edgeRate = std::min(locClose, closing);
+                                if (edgeRate > rate) rate = edgeRate;
+                            }
+                        }
+                        if (continentalRift) {
+                            const double locOpen = sc.flow.localizedOpening[e];
+                            if (locOpen > rate) rate = locOpen;
+                        }
+                    }
+                }
+                const double anomaly = hasMantleTemp ? double(planet.mantleTemp[size_t(i)]) : 0.0;
+                const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
+                const double ambientK = planet.state.mantlePotentialKelvin + anomaly;
+                const double interval = dtYears * lidDamageRecoveryPerYear(localSurface, ambientK);
+                const double healed = -exact::expm1(-interval);
+                const double added = rate * dtYears * (interval > 0.0 ? healed / interval : 1.0);
+                const double next = double(history[size_t(i)]) * (1.0 - healed) + added;
+                history[size_t(i)] = float(std::clamp(next, 0.0, SlabFaultWeakeningSlipM));
+            }
+        };
+        if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, updateFaultSlip, 512);
+        else updateFaultSlip(0, grid.cells);
+    }
     planet.tectonics.arcSupply.swap(sc.totalArc);
     {
         ScopedSphereTimer timer(prof ? &prof->crustExchangeUs : nullptr);

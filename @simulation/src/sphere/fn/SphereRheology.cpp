@@ -1,4 +1,4 @@
-// Cohesive viscoplastic sheet rheology (755 lines): column prep, slab pull, Eisenstat-Walker
+// Cohesive viscoplastic sheet rheology (765 lines): column prep, slab pull, Eisenstat-Walker
 // Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
@@ -233,6 +233,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     const double globalTempDrag = std::clamp(approx::cbrt(refMantleViscRatio), 0.35, 3.0);
     const double minLidMaxVisc = 100.0 * (1.5e21 * refMantleViscRatio);
     const bool hasDamage = planet.tectonics.damage.size() == nSize;
+    const bool hasFaultSlip = planet.tectonics.faultPlasticSlipM.size() == nSize;
     const bool hasAltered = !planet.alteredCrust.empty();
     const bool hasElevation = !planet.elevation.empty();
     forCells(n, workers, [&](int begin, int end) {
@@ -277,9 +278,15 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                 // pore pressure and phyllosilicate/serpentinite gouge (Tackley 2000; Saffer & Tobin 2011).
                 const double localFriction = std::lerp(0.55, 0.11, localHydration);
                 const double felsicM = planet.felsic[size_t(i)] / grid.area[size_t(i)];
+                // Inherited localized shear-zone slip weakens brittle yield down to the
+                // physical fault-gouge friction floor (~0.04; Li & Gurnis 2024; Gao & Wang 2014).
+                const double faultFloor = std::min(1.0, 0.04 / std::max(0.04, localFriction));
+                const double inheritedFault = hasFaultSlip
+                    ? std::max(faultFloor, inheritedFaultStrengthShare(double(planet.tectonics.faultPlasticSlipM[size_t(i)])))
+                    : 1.0;
                 ws.strengthProfiles[size_t(i)] = prepareLidStrengthProfile(
                     ws.surfaceKelvin[size_t(i)], thickness, localFriction, craton, cellDamage,
-                    ambientK, felsicM, minLidMaxVisc);
+                    ambientK, felsicM, minLidMaxVisc, inheritedFault);
             }
         }
     });
@@ -698,8 +705,10 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
 
     flow.compression.resize(size_t(edgeCount));
     flow.localizedClosing.resize(size_t(edgeCount));
+    flow.localizedOpening.resize(size_t(edgeCount));
     lidContactCompression(grid, ws.lengthSquared, planet.velocity, flow.compression, geometry, workers,
-                          ws.plasticFrac, flow.localizedClosing, ws.lidWs.get(), reuseCachedState);
+                          ws.plasticFrac, flow.localizedClosing, ws.lidWs.get(), reuseCachedState,
+                          flow.localizedOpening);
 }
 
 } // namespace
@@ -733,6 +742,7 @@ void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     if (lidIntegral <= 0.0) {
         flow.compression.clear();
         flow.localizedClosing.clear();
+        flow.localizedOpening.clear();
         return;
     }
 

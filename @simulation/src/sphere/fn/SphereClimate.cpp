@@ -1,4 +1,4 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (521 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (522 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
@@ -12,6 +12,7 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
@@ -217,9 +218,9 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const double vaporKgM2 = hasWater ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double envLapse = hasWater
-        ? std::clamp(std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70), 0.0025, 0.012)
-        : std::clamp(airThermo.dryLapseKelvinPerM, 0.0025, 0.012);
-    const double tropopauseK = std::clamp(0.70 * surfK, 185.0, 260.0);
+        ? std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70)
+        : airThermo.dryLapseKelvinPerM;
+    const double tropopauseK = planetTropopauseKelvin(planet);
 
     const size_t nCells = size_t(grid.cells);
     const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : 7.292115e-5;

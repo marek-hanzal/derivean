@@ -1,4 +1,4 @@
-// Cohesive Reuss strain/shear recovery and SoA dual-edge contact compression & localization diagnostics (340 lines).
+// Cohesive Reuss strain/shear recovery and SoA dual-edge contact compression & localization diagnostics (377 lines).
 #include "sphere/fn/LidMomentumInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -192,14 +192,18 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
                            std::span<const double> nodalPlasticFraction,
                            std::span<double> localizedClosing,
                            LidMomentumWorkspace* externalWs,
-                           bool reuseCachedState) {
+                           bool reuseCachedState,
+                           std::span<double> localizedOpening) {
     if (compression.size() != grid.edges.size() || velocity.size() != size_t(grid.cells)
         || lengthSquared.size() != size_t(grid.cells) || geometry.grid != &grid)
         throw std::invalid_argument("lid contact fields do not match the grid");
     SphereProfile* prof = activeSphereProfile();
     ScopedSphereTimer contactTimer(prof ? &prof->lidContactUs : nullptr);
-    const bool wantLocalized = !localizedClosing.empty();
-    if (wantLocalized && (localizedClosing.size() != grid.edges.size()
+    const bool wantClosing = !localizedClosing.empty();
+    const bool wantOpening = !localizedOpening.empty();
+    const bool wantLocalized = wantClosing || wantOpening;
+    if (wantLocalized && ((wantClosing && localizedClosing.size() != grid.edges.size())
+                          || (wantOpening && localizedOpening.size() != grid.edges.size())
                           || nodalPlasticFraction.size() != size_t(grid.cells)))
         throw std::invalid_argument("lid localization fields do not match the grid");
     for (double length : lengthSquared)
@@ -286,52 +290,85 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
             }
             compression[size_t(i)] = comp;
             if (!wantLocalized) continue;
-            localizedClosing[size_t(i)] = 0.0;
-            auto faceShortening = [&](int face) {
+            if (wantClosing) localizedClosing[size_t(i)] = 0.0;
+            if (wantOpening) localizedOpening[size_t(i)] = 0.0;
+            auto faceNormalStrain = [&](int face) {
                 const auto [x, y] = planes[size_t(face)].coordinates(edge.normal);
                 const auto [xx, yy, xy] = ws.triStrain[size_t(face)];
                 const double norm = (xx * x * x + 2.0 * xy * x * y + yy * y * y) / (x * x + y * y);
-                const double total = std::max(0.0, -norm);
-                return std::array{total, ws.triPlastic[size_t(face)] * total};
+                return std::array{norm, ws.triPlastic[size_t(face)]};
             };
-            double bridgeArea = 0.0, bridgeTotal = 0.0, bridgePlastic = 0.0;
+            double bridgeArea = 0.0;
+            double bridgeCloseTotal = 0.0, bridgeClosePlastic = 0.0;
+            double bridgeOpenTotal = 0.0, bridgeOpenPlastic = 0.0;
             for (int face : {edge.triA, edge.triB}) {
                 const double area = 0.5 * geometry.triTwiceArea[size_t(face)];
                 bridgeArea += area;
                 if (ws.triPlastic[size_t(face)] < 0.0) continue;
-                const auto [total, plastic] = faceShortening(face);
-                bridgeTotal += area * total;
-                bridgePlastic += area * plastic;
+                const auto [norm, pFrac] = faceNormalStrain(face);
+                if (wantClosing && norm < 0.0) {
+                    const double total = -norm;
+                    bridgeCloseTotal += area * total;
+                    bridgeClosePlastic += area * (pFrac * total);
+                }
+                if (wantOpening && norm > 0.0) {
+                    bridgeOpenTotal += area * norm;
+                    bridgeOpenPlastic += area * (pFrac * norm);
+                }
             }
-            if (!(bridgePlastic > 0.0)) continue;
-            double flankTotal = 0.0, flankPlastic = 0.0;
+            if (!(bridgeClosePlastic > 0.0 || bridgeOpenPlastic > 0.0)) continue;
+            double flankCloseTotal = 0.0, flankClosePlastic = 0.0;
+            double flankOpenTotal = 0.0, flankOpenPlastic = 0.0;
             bool bothFlanksSupported = true;
             const std::array endpoints{edge.left, edge.right};
             for (int side = 0; side < 2; ++side) {
                 const int cell = endpoints[side];
                 const uint8_t mask = geometry.contactFlanks[size_t(i)][size_t(side)];
-                double sideTotal = 0.0, sidePlastic = 0.0;
+                double sideCloseTotal = 0.0, sideClosePlastic = 0.0;
+                double sideOpenTotal = 0.0, sideOpenPlastic = 0.0;
                 bool supported = false;
                 for (int bit = 0; bit < grid.degree[size_t(cell)]; ++bit) {
                     if (!(mask & (1u << bit))) continue;
                     const int face = geometry.cellFaces[size_t(cell)][bit].face;
                     if (ws.triPlastic[size_t(face)] < 0.0) continue;
                     supported = true;
-                    const auto [total, plastic] = faceShortening(face);
-                    sideTotal = std::max(sideTotal, total);
-                    sidePlastic = std::max(sidePlastic, plastic);
+                    const auto [norm, pFrac] = faceNormalStrain(face);
+                    if (wantClosing && norm < 0.0) {
+                        const double total = -norm;
+                        sideCloseTotal = std::max(sideCloseTotal, total);
+                        sideClosePlastic = std::max(sideClosePlastic, pFrac * total);
+                    }
+                    if (wantOpening && norm > 0.0) {
+                        sideOpenTotal = std::max(sideOpenTotal, norm);
+                        sideOpenPlastic = std::max(sideOpenPlastic, pFrac * norm);
+                    }
                 }
-                flankTotal += sideTotal;
-                flankPlastic += sidePlastic;
+                flankCloseTotal += sideCloseTotal;
+                flankClosePlastic += sideClosePlastic;
+                flankOpenTotal += sideOpenTotal;
+                flankOpenPlastic += sideOpenPlastic;
                 bothFlanksSupported &= supported;
             }
             if (!bothFlanksSupported) continue;
-            const double excessTotal = bridgeTotal / bridgeArea - 0.55 * flankTotal;
-            const double excessPlastic = bridgePlastic / bridgeArea - 0.55 * flankPlastic;
-            if (excessTotal > 1e-12 && excessPlastic > 1e-12) {
-                const double chordM = PlanetRadius * length(grid.centre[size_t(edge.right)] - grid.centre[size_t(edge.left)]);
-                const double rate = chordM * std::min(excessTotal, excessPlastic);
-                if (std::isfinite(rate)) localizedClosing[size_t(i)] = rate;
+            const double chordM = PlanetRadius * length(grid.centre[size_t(edge.right)] - grid.centre[size_t(edge.left)]);
+            if (wantClosing && bridgeClosePlastic > 0.0) {
+                const double excessTotal = bridgeCloseTotal / bridgeArea - 0.55 * flankCloseTotal;
+                const double excessPlastic = bridgeClosePlastic / bridgeArea - 0.55 * flankClosePlastic;
+                if (excessTotal > 1e-12 && excessPlastic > 1e-12) {
+                    const double rate = chordM * std::min(excessTotal, excessPlastic);
+                    if (std::isfinite(rate)) localizedClosing[size_t(i)] = rate;
+                }
+            }
+            if (wantOpening && bridgeOpenPlastic > 0.0) {
+                // Buck et al. (2005), credits/planet.md: localized axial plastic extension
+                // bounded by actual chord extension so rigid rotations contribute zero opening.
+                const double excessTotal = bridgeOpenTotal / bridgeArea - flankOpenTotal;
+                const double excessPlastic = bridgeOpenPlastic / bridgeArea - flankOpenPlastic;
+                if (excessTotal > 1e-12 && excessPlastic > 1e-12) {
+                    const double chordExt = std::max(0.0, dot(velocity[size_t(edge.right)] - velocity[size_t(edge.left)], edge.normal));
+                    const double rate = std::min(chordExt, chordM * std::min(excessTotal, excessPlastic));
+                    if (std::isfinite(rate) && rate > 0.0) localizedOpening[size_t(i)] = rate;
+                }
             }
         }
     });

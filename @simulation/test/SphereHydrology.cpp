@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1577 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1582 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -1470,44 +1470,49 @@ void checkTrack1FluvialLowlandsAndDeltas() {
     }
 
     // 2. Endorheic sink ring-spreading: excess >300 m deposition in a closed basin floor spreads
-    //    into its surrounding ring while conserving rock mass and SphereRiverExchange totals.
+    //    only onto basin-floor neighbors below the horizontal fill level (never uphill onto high rims).
     {
         auto g = std::make_shared<IcoGrid>();
-        g->cells = 4; // 0 = closed sink floor (100 m), 1..3 = steep surrounding rim (3000 m)
-        g->area = {1.0e10, 1.0e10, 1.0e10, 1.0e10};
-        g->degree = {3, 1, 1, 1};
-        g->neighbors = {{{1, 2, 3}}, {{0}}, {{0}}, {{0}}};
-        g->cellEdges = {{{0, 1, 2}}, {{0}}, {{1}}, {{2}}};
+        // 0 = sink floor (100 m), 1..2 = adjacent low basin floor (150 m),
+        // 3 = wet eroding highland feeder (3000 m), 4 = dry high mountain rim (3000 m)
+        g->cells = 5;
+        g->area = {1.0e10, 1.0e10, 1.0e10, 1.0e10, 1.0e10};
+        g->degree = {4, 1, 1, 1, 1};
+        g->neighbors = {{{1, 2, 3, 4}}, {{0}}, {{0}}, {{0}}, {{0}}};
+        g->cellEdges = {{{0, 1, 2, 3}}, {{0}}, {{1}}, {{2}}, {{3}}};
         g->edges = {{.left = 0, .right = 1, .distance = 100'000.0},
                     {.left = 0, .right = 2, .distance = 100'000.0},
-                    {.left = 0, .right = 3, .distance = 100'000.0}};
+                    {.left = 0, .right = 3, .distance = 100'000.0},
+                    {.left = 0, .right = 4, .distance = 100'000.0}};
         SpherePlanet p;
         p.grid = g;
         p.seaLevel = -5000.0;
         p.surfaceWater = 1.0e11;
         p.freshwaterVolume = 1.0e11;
-        p.oceanWet = {0, 0, 0, 0};
-        p.elevation = {100.0f, 3000.0f, 3000.0f, 3000.0f};
-        p.freshwaterLevel = {110.0, DryWaterLevel, DryWaterLevel, DryWaterLevel};
-        p.freshwaterCellM3 = {1.0e11, 0.0, 0.0, 0.0};
-        p.temperature = {290.0f, 285.0f, 285.0f, 285.0f};
-        p.precipitation = {0.0f, 3.0f, 3.0f, 3.0f};
-        p.felsic = {20'000.0 * 1.0e10, 40'000.0 * 1.0e10, 40'000.0 * 1.0e10, 40'000.0 * 1.0e10};
-        p.basalt = {0.0, 0.0, 0.0, 0.0};
-        p.sediment = {0.0, 0.0, 0.0, 0.0};
-        p.basaltSediment = {0.0, 0.0, 0.0, 0.0};
+        p.oceanWet = {0, 0, 0, 0, 0};
+        p.elevation = {100.0f, 150.0f, 150.0f, 3000.0f, 3000.0f};
+        p.freshwaterLevel = {110.0, DryWaterLevel, DryWaterLevel, DryWaterLevel, DryWaterLevel};
+        p.freshwaterCellM3 = {1.0e11, 0.0, 0.0, 0.0, 0.0};
+        p.temperature = {290.0f, 289.0f, 289.0f, 275.0f, 275.0f};
+        p.precipitation = {0.0f, 0.0f, 0.0f, 4.0f, 0.0f};
+        p.felsic = {20'000.0 * 1.0e10, 20'000.0 * 1.0e10, 20'000.0 * 1.0e10,
+                    40'000.0 * 1.0e10, 40'000.0 * 1.0e10};
+        p.basalt = {0.0, 0.0, 0.0, 0.0, 0.0};
+        p.sediment = {0.0, 0.0, 0.0, 0.0, 0.0};
+        p.basaltSediment = {0.0, 0.0, 0.0, 0.0, 0.0};
         p.ledger.initialFelsic = std::accumulate(p.felsic.begin(), p.felsic.end(), 0.0);
-        std::vector<SphereRiverExchange> ex(4);
+        std::vector<SphereRiverExchange> ex(5);
         erodeSphereSurface(p, 5.0e6, ex);
         double depSum = 0.0, remSum = 0.0;
         for (const auto& cellEx : ex) {
             depSum += cellEx.depositedM3[0];
             remSum += cellEx.removedM3[0];
         }
-        expect(p.sediment[0] > 0.0 && p.sediment[1] > 0.0 && p.sediment[2] > 0.0 && p.sediment[3] > 0.0 &&
+        expect(p.sediment[0] > p.sediment[1] && p.sediment[1] > 0.0 && p.sediment[2] > 0.0 &&
+                   p.sediment[4] == 0.0 &&
                    std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && budgetError(p) < 1e-12,
-               "overfilled endorheic sink spreads alluvial fill across its basin ring with exact mass conservation",
-               p.sediment[0] / 1.0e10, p.sediment[1] / 1.0e10);
+               "overfilled endorheic sink spreads alluvial fill onto low basin neighbors only, never uphill onto high rims",
+               p.sediment[0] / 1.0e10, p.sediment[4] / 1.0e10);
     }
 
     // 3. Hypopycnal coastal delta progradation: excess shelf-mouth sediment progrades seaward

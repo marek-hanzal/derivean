@@ -13,24 +13,17 @@
 namespace derivean::sim {
 namespace {
 
-// Pressure-dependent metamorphic density of retained mafic basement buried beneath
-// continental felsic+sediment overburden (Green & Ringwood 1967; Christensen & Mooney 1995;
-// Hacker et al. 2003, 2015, credits/planet.md): oceanic crust with zero felsic overburden
-// stays at BasaltDensity (2990 kg/m³); mafic basement buried beneath continental crust
-// (>0.25 GPa, ~9 km) densifies through mafic/garnet granulite to AsthenosphereDensity
-// (3200 kg/m³) by 0.85 GPa (~30 km) and toward eclogite (3490 kg/m³) by 1.65 GPa,
-// avoiding double-counting buoyant basalt beneath whole-crust FelsicDensity (2835 kg/m³).
-double buriedBasaltDensity(double continentalOverburdenPa) {
-    constexpr double GranuliteOnsetPa = 0.25e9;
-    constexpr double GarnetGranulitePa = 0.85e9;
-    constexpr double EclogiteFullPa = 1.65e9;
-    if (continentalOverburdenPa <= GranuliteOnsetPa) return BasaltDensity;
-    if (continentalOverburdenPa <= GarnetGranulitePa) {
-        const double t = (continentalOverburdenPa - GranuliteOnsetPa) / (GarnetGranulitePa - GranuliteOnsetPa);
-        return BasaltDensity + t * (AsthenosphereDensity - BasaltDensity);
-    }
-    const double t = std::min(1.0, (continentalOverburdenPa - GarnetGranulitePa) / (EclogiteFullPa - GarnetGranulitePa));
-    return AsthenosphereDensity + t * (ResidualDensity - AsthenosphereDensity);
+// Pressure-dependent garnet-granulite to eclogite densification of buried mafic crust
+// aligned with SphereCrust.cpp (1.15-1.95 GPa; Green & Ringwood 1967; Ito & Kennedy 1971;
+// Jull & Kelemen 2001, credits/planet.md). Unburied oceanic and normal continental basalt
+// (<1.15 GPa, ~39 km) remains at BasaltDensity (2990 kg/m³), transitioning smoothly to
+// ResidualDensity (3490 kg/m³).
+double buriedBasaltDensity(double midPressurePa) {
+    constexpr double EclogiteOnsetPa = 1.15e9;
+    constexpr double EclogiteFullPa = 1.95e9;
+    if (midPressurePa <= EclogiteOnsetPa) return BasaltDensity;
+    const double t = std::min(1.0, (midPressurePa - EclogiteOnsetPa) / (EclogiteFullPa - EclogiteOnsetPa));
+    return BasaltDensity + t * (ResidualDensity - BasaltDensity);
 }
 
 } // namespace
@@ -82,11 +75,14 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     constexpr double MoltenDensityFactor = 0.90;
     addLayer(magma.lava.volume, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
+    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
+    const double localMantleK = std::min(PrimordialSolidusK,
+        planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
+    const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.felsic[cell] * inverseArea;
     addLayer(planet.felsic[cell], FelsicDensity, false);
     const double basaltRefM = planet.basalt[cell] * inverseArea;
-    const double contRamp = std::clamp(felsicM / 6'000.0, 0.0, 1.0);
-    const double effBasaltDensity = buriedBasaltDensity(contRamp * Gravity * mass);
+    const double effBasaltDensity = buriedBasaltDensity(Gravity * (mass + 0.5 * basaltRefM * BasaltDensity));
     const double compressedBasaltVol = planet.basalt[cell] * (BasaltDensity / effBasaltDensity);
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
@@ -98,34 +94,35 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
 
     const double moment = crust * mass - momentFromTop;
     const double root = std::max(0.0, lid - crust);
-    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
-    const double localMantleK = std::min(PrimordialSolidusK,
-        planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
-    const double contrast = std::max(0.0, localMantleK - surface);
     // Integrate the excess density of the subcrustal mantle through the
     // Stefan lid's linear geotherm (Parsons & Sclater 1977; Lachenbruch & Morgan 1990).
-    // Chemically depleted harzburgite beneath genuine cratonic shields offsets the extra
-    // thermal cooling of deep cratonic keels (>110 km; Jordan 1978; Lee 2003; Poudjom
-    // Djomani et al. 2001) so thick 160-240 km shields remain isopycnic with ~100 km
-    // continental platforms without artificially uplifting thinner platforms or margins.
+    // Chemically depleted harzburgite across the full subcrustal cratonic root (Jordan 1978;
+    // Poudjom Djomani et al. 2001; Lee 2003, credits/planet.md) is strongest beneath the Moho
+    // and tapers with the thermal anomaly (1 - d/root) so it offsets cold-root density without
+    // inverted stratigraphy, keeping rootMoment <= 0 for isopycnic keels (Fleitout & Froidevaux 1982).
     const double cratonDepletionShare = cratonShareAt(planet, cell);
+    const double rootMidPressurePa = Gravity * (mass + 0.5 * MantleDensity * root);
+    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(30.0 * cratonDepletionShare, rootMidPressurePa);
+    // Airy compensation and GPE compare thermal contraction against hot AsthenosphereDensity (3200 kg/m³;
+    // Lachenbruch & Morgan 1990), whereas sinking slab buoyancy compares all layers uniformly against
+    // MantleDensity (3300 kg/m³; matching addLayer, SphereLid.cpp, and SphereSlabPath.cpp).
     const double thermalExcess = root > 0.0
         ? 0.5 * AsthenosphereDensity * LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
-    constexpr double CratonKeelOnsetM = 110'000.0;
-    const double deepKeelM = std::min(root, std::max(0.0, lid - CratonKeelOnsetM));
-    const double deepKeelMidDepthBelowCrustM = root - 0.5 * deepKeelM;
-    const double deepKeelMidPressurePa = Gravity * (mass + AsthenosphereDensity * deepKeelMidDepthBelowCrustM);
-    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(30.0 * cratonDepletionShare, deepKeelMidPressurePa);
-    const double depletionMass = std::min(0.65 * thermalExcess, depletionKgM3 * deepKeelM);
+    const double depletionMass = std::min(thermalExcess, 0.5 * depletionKgM3 * root);
     const double excess = std::max(0.0, thermalExcess - depletionMass);
     mass += excess;
+    const double sinkingThermalExcess = root > 0.0
+        ? 0.5 * MantleDensity * LithosphereExpansion * contrast * (root / lid) * root
+        : 0.0;
+    const double sinkingDepletionMass = std::min(sinkingThermalExcess, 0.5 * depletionKgM3 * root);
+    const double sinkingExcess = std::max(0.0, sinkingThermalExcess - sinkingDepletionMass);
     // Sinking package excess covers layers that actually subduct into upper mantle
-    // (mafic crust, sediment, residue, cold mantle root; MantleDensity = 3300 kg/m³).
+    // (mafic crust, sediment, residue, cold mantle root; uniformly referenced to MantleDensity = 3300 kg/m³).
     const double felsicBuoyancy = felsicM * (FelsicDensity - MantleDensity);
-    sinking.excessKgM2 += excess;
+    sinking.excessKgM2 += sinkingExcess;
     sinking.wholeColumnExcessKgM2 = sinking.excessKgM2 + felsicBuoyancy;
-    sinking.thermalExcessKgM2 = excess;
+    sinking.thermalExcessKgM2 = sinkingExcess;
     // Deep subduction buoyancy of the sinking package after basalt transforms to
     // eclogite (~3490 kg/m³; Hacker et al. 2003, van Hunen & van den Berg 2008).
     // Mass-conserving phase contraction from effBasaltDensity -> ResidualDensity.
@@ -137,11 +134,10 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     sinking.continental = felsicM > 14'000.0 || cratonDepletionShare > 0.35;
 
     // Under Airy compensation on hot asthenosphere (3200 kg/m³; Lachenbruch & Morgan 1990),
-    // the uniform mantle contribution cancels. Linear thermal excess is centred at -R/3
-    // relative to crust base; uniform compositional depletion in the deep keel
-    // [-root, -(root - deepKeelM)] is centred at -(root - 0.5 * deepKeelM).
+    // the uniform mantle contribution cancels. Both thermal excess and matching tapered
+    // cratonic chemical depletion share the (1 - d/root) centroid at -root/3 below Moho.
     const double rise = crust - mass / AsthenosphereDensity;
-    const double rootMoment = -root * thermalExcess / 3.0 + (root - 0.5 * deepKeelM) * depletionMass;
+    const double rootMoment = -root * excess / 3.0;
     const double potential = Gravity * (moment - 0.5 * mass * mass / AsthenosphereDensity + rootMoment);
     // Positive crustal thickening restoring stiffness ∂G/∂ln(h_c) = g Δρ_c h_c² (1 - Δρ_c/ρ_a)
     // (England & McKenzie 1982; Ghosh et al. 2009), decoupled from cratonic keel GPE offset.
@@ -149,7 +145,7 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     const double deltaRhoCrust = crust > 0.0 ? crustDeficit / crust : 0.0;
     const double restoringPotential = Gravity * deltaRhoCrust * crust * crust
         * std::max(0.0, 1.0 - deltaRhoCrust / AsthenosphereDensity);
-    return {crust, rise, potential, restoringPotential, sinkingLid + root, basaltBaseM, basaltBaseLoad, sinking};
+    return {crust, rise, potential, restoringPotential, sinkingLid + root, basaltBaseM, basaltBaseLoad, effBasaltDensity, sinking};
 }
 
 SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_t cell, double lid) {
@@ -173,11 +169,14 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     constexpr double MoltenDensityFactor = 0.90;
     addLayer(magma.lava.volume, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
+    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
+    const double localMantleK = std::min(PrimordialSolidusK,
+        planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
+    const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.felsic[cell] * inverseArea;
     addLayer(planet.felsic[cell], FelsicDensity, false);
     const double basaltRefM = planet.basalt[cell] * inverseArea;
-    const double contRamp = std::clamp(felsicM / 6'000.0, 0.0, 1.0);
-    const double effBasaltDensity = buriedBasaltDensity(contRamp * Gravity * mass);
+    const double effBasaltDensity = buriedBasaltDensity(Gravity * (mass + 0.5 * basaltRefM * BasaltDensity));
     const double compressedBasaltVol = planet.basalt[cell] * (BasaltDensity / effBasaltDensity);
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
@@ -188,20 +187,13 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
         sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), ResidualDensity, true);
 
     const double root = std::max(0.0, lid - crust);
-    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
-    const double localMantleK = std::min(PrimordialSolidusK,
-        planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
-    const double contrast = std::max(0.0, localMantleK - surface);
     const double cratonDepletionShare = cratonShareAt(planet, cell);
     const double thermalExcess = root > 0.0
-        ? 0.5 * AsthenosphereDensity * LithosphereExpansion * contrast * (root / lid) * root
+        ? 0.5 * MantleDensity * LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
-    constexpr double CratonKeelOnsetM = 110'000.0;
-    const double deepKeelM = std::min(root, std::max(0.0, lid - CratonKeelOnsetM));
-    const double deepKeelMidDepthBelowCrustM = root - 0.5 * deepKeelM;
-    const double deepKeelMidPressurePa = Gravity * (mass + AsthenosphereDensity * deepKeelMidDepthBelowCrustM);
-    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(30.0 * cratonDepletionShare, deepKeelMidPressurePa);
-    const double depletionMass = std::min(0.65 * thermalExcess, depletionKgM3 * deepKeelM);
+    const double rootMidPressurePa = Gravity * (mass + 0.5 * MantleDensity * root);
+    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(30.0 * cratonDepletionShare, rootMidPressurePa);
+    const double depletionMass = std::min(thermalExcess, 0.5 * depletionKgM3 * root);
     const double excess = std::max(0.0, thermalExcess - depletionMass);
     const double felsicBuoyancy = felsicM * (FelsicDensity - MantleDensity);
     sinking.excessKgM2 += excess;
@@ -211,7 +203,7 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
         * (1.0 / effBasaltDensity - 1.0 / ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
     sinking.continental = felsicM > 14'000.0 || cratonDepletionShare > 0.35;
-    return {crust, 0.0, 0.0, 0.0, sinkingLid + root, basaltBaseM, basaltBaseLoad, sinking};
+    return {crust, 0.0, 0.0, 0.0, sinkingLid + root, basaltBaseM, basaltBaseLoad, effBasaltDensity, sinking};
 }
 
 } // namespace derivean::sim

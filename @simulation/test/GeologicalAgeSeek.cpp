@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2321 lines). The
+// Cohesive geological replay and material-budget suite (2395 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -25,6 +25,9 @@
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SedimentMelting.hpp"
+#include "sphere/fn/SlabCarbonate.hpp"
+#include "sphere/fn/SlabDehydration.hpp"
 #include "sphere/fn/TemperateRadiation.hpp"
 #include "sphere/fn/SphereCheckpoint.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
@@ -105,7 +108,9 @@ void equalGeology(const SpherePlanet& actual, const SpherePlanet& expected) {
             actual.tectonics.underthrust == expected.tectonics.underthrust &&
             actual.tectonics.arcSupply == expected.tectonics.arcSupply &&
             actual.volcanicFeed == expected.volcanicFeed &&
-            actual.tectonics.damage == expected.tectonics.damage && actual.shearRate == expected.shearRate,
+            actual.tectonics.damage == expected.tectonics.damage &&
+            actual.tectonics.faultPlasticSlipM == expected.tectonics.faultPlasticSlipM &&
+            actual.shearRate == expected.shearRate,
             "elevation, crust, slabs and deformation are identical");
     const double marine = std::accumulate(actual.marineCellM3.begin(), actual.marineCellM3.end(), 0.0);
     const double fresh = std::accumulate(actual.freshwaterCellM3.begin(), actual.freshwaterCellM3.end(), 0.0);
@@ -574,12 +579,13 @@ void checkConductiveColumnLoad() {
     planet.surfaceKelvin -= contrast;
     const auto cold = sphereColumnLoadAt(planet, 0);
     const double extra = AsthenosphereDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
+    const double sinkingExtra = MantleDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
     const double warmPressure = 0.5 * Gravity * BasaltDensity * (1.0 - BasaltDensity / AsthenosphereDensity) * crust * crust;
     const double coldPressure = warmPressure -
         Gravity * extra * (root / 3.0 + (BasaltDensity * crust + 0.5 * extra) / AsthenosphereDensity);
     require(sameBudget(warm.crustM, crust) && warm.crustM == cold.crustM &&
             sameBudget(warm.airyM - cold.airyM, extra / AsthenosphereDensity) && warm.airyM > 0.0 && cold.airyM < 0.0 &&
-            sameBudget(cold.sinking.excessKgM2, extra + (BasaltDensity - MantleDensity) * crust),
+            sameBudget(cold.sinking.excessKgM2, sinkingExtra + (BasaltDensity - MantleDensity) * crust),
             "a cold plate reaches negative buoyancy through the mantle root with its rock volume conserved");
     require(sameBudget(warm.potential, warmPressure) && sameBudget(cold.potential, coldPressure),
             "the same compensated mass and depth moment set gravitational pressure");
@@ -603,51 +609,46 @@ void checkTrack1ContinentalStructure() {
     std::fill(planet.magmaShare.begin(), planet.magmaShare.end(), 0.0f);
     std::fill(planet.mantleTemp.begin(), planet.mantleTemp.end(), 0.0f);
 
-    // 1. Buried mafic basement densifies beneath continental felsic crust (0.85 GPa -> 3200 kg/m³,
-    //    1.65 GPa -> 3490 kg/m³), while pure oceanic basalt (felsic == 0) remains uncompressed at 2990 kg/m³.
+    // 1. Buried mafic basement densifies uniformly at 1.15-1.95 GPa (Green & Ringwood 1967;
+    //    Ito & Kennedy 1971; Jull & Kelemen 2001) matching SphereCrust.cpp, while unburied
+    //    oceanic basalt stays at reference BasaltDensity (2990 kg/m³).
     planet.felsic[0] = 0.0;
     planet.basalt[0] = 35'000.0 * area0;
     planet.solidLid[0] = 90'000.0f;
     const auto oceanicThick = sphereColumnLoadAt(planet, 0);
     require(sameBudget(oceanicThick.crustM, 35'000.0),
-            "pure oceanic basalt stays at reference BasaltDensity without continental burial densification");
+            "unburied oceanic basalt stays at reference BasaltDensity below 1.15 GPa onset");
 
-    const double granuliteFelsicM = 0.85e9 / (Gravity * FelsicDensity);
-    planet.felsic[0] = granuliteFelsicM * area0;
+    const double onsetFelsicM = 0.90e9 / (Gravity * FelsicDensity);
+    planet.felsic[0] = onsetFelsicM * area0;
     planet.basalt[0] = 10'000.0 * area0;
     planet.cratonKeel.assign(size_t(grid.cells), 0.0f);
-    const auto buriedGranulite = sphereColumnLoadAt(planet, 0);
-    const double expectedGranuliteBasaltM = 10'000.0 * (BasaltDensity / AsthenosphereDensity);
-    require(std::abs(buriedGranulite.crustM - (granuliteFelsicM + expectedGranuliteBasaltM)) < 1.0,
-            "mafic basement buried at 0.85 GPa continental overburden densifies mass-conservingly to AsthenosphereDensity");
+    const auto buriedOnset = sphereColumnLoadAt(planet, 0);
+    require(std::abs(buriedOnset.crustM - (onsetFelsicM + 10'000.0)) < 1.0,
+            "mafic basement below the 1.15 GPa garnet-granulite onset stays uncompressed at BasaltDensity");
 
-    const double eclogiteFelsicM = 1.65e9 / (Gravity * FelsicDensity);
+    const double eclogiteFelsicM = 1.95e9 / (Gravity * FelsicDensity);
     planet.felsic[0] = eclogiteFelsicM * area0;
     const auto buriedEclogite = sphereColumnLoadAt(planet, 0);
     const double expectedEclogiteBasaltM = 10'000.0 * (BasaltDensity / ResidualDensity);
     require(std::abs(buriedEclogite.crustM - (eclogiteFelsicM + expectedEclogiteBasaltM)) < 1.0,
-            "mafic basement buried at 1.65 GPa continental overburden densifies mass-conservingly to ResidualDensity");
+            "mafic basement buried at 1.95 GPa densifies mass-conservingly to ResidualDensity");
 
-    // 2. Deep-keel-only cratonic depletion (>110 km): 95 km platform gets zero uplift from cratonKeel,
-    //    while a 200 km cold shield keel gains deep harzburgite buoyancy.
+    // 2. Tapered subcrustal cratonic depletion (Jordan 1978; Schutt & Lesher 2006; Fleitout &
+    //    Froidevaux 1982): offsets cold-root density across the full subcrustal root with non-inverted
+    //    (1 - d/root) stratigraphy so deep cold shields trend toward isopycnicity.
     planet.basalt[0] = 0.0;
     planet.felsic[0] = 35'000.0 * area0;
-    planet.solidLid[0] = 95'000.0f;
-    planet.cratonKeel[0] = 0.0f;
-    const auto platNoKeel = sphereColumnLoadAt(planet, 0);
-    planet.cratonKeel[0] = 1.0f;
-    const auto platWithKeel = sphereColumnLoadAt(planet, 0);
-    require(sameBudget(platNoKeel.airyM, platWithKeel.airyM),
-            "cratonKeel applies zero buoyancy uplift to <=110 km continental platforms");
-
     planet.solidLid[0] = 200'000.0f;
     planet.cratonKeel[0] = 0.0f;
     const auto deepNoKeel = sphereColumnLoadAt(planet, 0);
     planet.cratonKeel[0] = 1.0f;
     const auto deepWithKeel = sphereColumnLoadAt(planet, 0);
     require(deepWithKeel.airyM > deepNoKeel.airyM + 500.0 &&
-            deepWithKeel.sinking.thermalExcessKgM2 < deepNoKeel.sinking.thermalExcessKgM2,
-            "deep >110 km cratonic keel offsets extra thermal cooling toward isopycnicity");
+            deepWithKeel.sinking.thermalExcessKgM2 < deepNoKeel.sinking.thermalExcessKgM2 &&
+            deepWithKeel.sinking.thermalExcessKgM2 >= 0.0 &&
+            deepWithKeel.potential > deepNoKeel.potential,
+            "tapered cratonic root depletion offsets thermal cooling without inverted stratigraphy");
 
     // 3. Burial diagenesis (>4 km sediment compacts into crystalline rock with exact mass conservation),
     //    MaxLithosphereDepthM = 300 km ceiling, and lower-crustal Poiseuille channel flow conservation.
@@ -1587,15 +1588,7 @@ void checkPassiveRidgeMelting() {
             cold.ledger.erupted == 0.0 && cold.magmaticCrust.empty(),
             "opening a cold column below the peridotite solidus produces zero basalt");
 
-    const auto basaltFracFor = [](const SpherePlanet& p) {
-        const double totalMantleKg = (mantleSolidMassKgM2(p.state.mantlePotentialKelvin)
-            + mantleMeltMassKgM2(p.state.mantlePotentialKelvin))
-            * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
-        const double extractedKg = std::max(0.0, p.ledger.initialBasalt - p.ledger.interiorBasalt) * BasaltDensity;
-        return std::clamp(PrimordialBasaltFraction - (totalMantleKg > 0.0 ? extractedKg / totalMantleKg : 0.0),
-                          0.0, PrimordialBasaltFraction);
-    };
-    const double planetBasaltFrac = basaltFracFor(planet);
+    const double planetBasaltFrac = mantleBasaltFraction(planet);
     const auto column = decompressionMelting(planet.state.mantlePotentialKelvin, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
     const auto erodedLid = decompressionMelting(planet.state.mantlePotentialKelvin, 5'000.0, 0.0, 0.0, planetBasaltFrac);
     const auto warmer = decompressionMelting(planet.state.mantlePotentialKelvin + 80.0, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
@@ -1686,7 +1679,7 @@ void checkPassiveRidgeMelting() {
     constexpr double plumeAnomaly = 180.0;
     std::fill(closed.mantle.temp.begin(), closed.mantle.temp.end(), plumeAnomaly);
     const auto active = mantleMeltSupply(closed, ridge, {}, years);
-    const double closedBasaltFrac = basaltFracFor(closed);
+    const double closedBasaltFrac = mantleBasaltFraction(closed);
     const auto activeColumn = decompressionMelting(closed.state.mantlePotentialKelvin + plumeAnomaly,
                                                    closed.solidLid[ridge], 1.0, 0.0, closedBasaltFrac);
     const double sourceM = closed.grid->area[ridge] * years * opening * activeColumn.sourceFluxDepthM;
@@ -1765,7 +1758,7 @@ void checkUnstableLid() {
     planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
     const double rootMidPressurePa = Gravity * (crust * FelsicDensity + 0.5 * MantleDensity * (cratonThick - crust));
-    const double cratonChem = mantleRootDensityAnomalyKgM3(30.0, rootMidPressurePa);
+    const double cratonChem = 0.5 * mantleRootDensityAnomalyKgM3(30.0, rootMidPressurePa);
     const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast, lidRootViscosity(1.0), duration, cratonChem);
     auto hotter = planet;
     hotter.state.mantlePotentialKelvin += 100.0;
@@ -2096,6 +2089,86 @@ void checkMultiResolutionLidMechanics() {
             "L6 multi-resolution mechanics is bit-identical across 1 and 4 workers");
 }
 
+void checkBalik2PhysicsKernels() {
+    // 2.1 Inherited fault plastic slip weakening (Li & Gurnis 2024) and localizedOpening (Buck et al. 2005).
+    require(std::abs(inheritedFaultStrengthShare(0.0) - 1.0) < 1.0e-12 &&
+            std::abs(inheritedFaultStrengthShare(SlabFaultWeakeningSlipM) - 0.04) < 1.0e-12 &&
+            inheritedFaultStrengthShare(0.5 * SlabFaultWeakeningSlipM) < 0.6,
+            "inheritedFaultStrengthShare weakens brittle yield smoothly across 6 km characteristic slip");
+    const auto intactStrength = conductiveLidStrength(288.0, 70'000.0, 0.55, 1.0e-15, 0.0, 0.0, 1500.0, 0.0, 0.0, 0.0, 1.0);
+    const auto faultedStrength = conductiveLidStrength(288.0, 70'000.0, 0.55, 1.0e-15, 0.0, 0.0, 1500.0, 0.0, 0.0, 0.0, 0.10);
+    require(faultedStrength.viscosityPaS < intactStrength.viscosityPaS &&
+            faultedStrength.plasticStrainPerSecond > intactStrength.plasticStrainPerSecond,
+            "inherited fault slip weakens brittle yield in conductiveLidStrength without touching ductile interiors");
+    {
+        const IcoGrid grid = makeIcoGrid(2);
+        const auto geo = prepareLidMomentumGeometry(grid, nullptr);
+        std::vector<double> lenSq(size_t(grid.cells), 1.0e11);
+        std::vector<double> plastic(size_t(grid.cells), 1.0);
+        std::vector<Vec3> rotVel(size_t(grid.cells));
+        const Vec3 omega{0.02, -0.01, 0.015};
+        for (int i = 0; i < grid.cells; ++i) rotVel[size_t(i)] = cross(omega, grid.centre[size_t(i)]);
+        std::vector<double> comp(grid.edges.size()), locClose(grid.edges.size()), locOpen(grid.edges.size());
+        lidContactCompression(grid, lenSq, rotVel, comp, *geo, nullptr, plastic, locClose, nullptr, false, locOpen);
+        double maxOpenRot = 0.0;
+        for (double v : locOpen) maxOpenRot = std::max(maxOpenRot, v);
+        require(maxOpenRot < 1.0e-12, "localizedOpening is zero under rigid-body plate rotation");
+    }
+
+    // 2.2 P-T MORB dehydration (Hacker 2008).
+    const auto capLow = crustMineralWaterCapacityFraction(0.5e9, 300.0 + 273.15);
+    const auto capArc = crustMineralWaterCapacityFraction(3.0e9, 700.0 + 273.15);
+    const auto capAboveSol = crustMineralWaterCapacityFraction(3.0e9, 750.0 + 273.15);
+    require(capLow.has_value() && std::abs(*capLow - 0.053) < 1.0e-6 &&
+            capArc.has_value() && *capArc < 0.001 && !capAboveSol.has_value(),
+            "Hacker (2008) MORB water capacity matches cold/sub-arc limits and masks above wet solidus");
+    {
+        SlabPath path;
+        SlabPathIntake intake{};
+        intake.material.basalt = 7.0e12;
+        intake.material.shallowWater = 2.0e12 * (BasaltDensity / LiquidEquivalentDensity) * 0.015;
+        intake.material.buriedWater = 5.0e12 * (BasaltDensity / LiquidEquivalentDensity) * 0.010;
+        intake.material.carbonateMol = 1.0e14;
+        intake.basaltTopPressurePa = 0.05e9;
+        intake.basaltBasePressurePa = 0.05e9 + Gravity * BasaltDensity * 7'000.0;
+        intake.basaltKelvin = 400.0;
+        intake.basaltTemperatureSpanK = 150.0;
+        intake.shallowBasaltShare = 2.0 / 7.0;
+        intake.thermalThicknessM = 70'000.0;
+        const double totalWaterIn = intake.material.shallowWater + intake.material.buriedWater;
+        const auto adv = advanceSlabPath(path, 300'000.0, intake, 6.0e6, 1600.0);
+        const auto rem = slabPathInventory(path);
+        const double totalWaterOut = adv.delivered.shallowWater + adv.delivered.buriedWater
+            + adv.delivered.shallowFluidWater + adv.delivered.buriedFluidWater
+            + rem.shallowWater + rem.buriedWater + rem.shallowFluidWater + rem.buriedFluidWater;
+        require(std::abs(totalWaterOut - totalWaterIn) <= 1.0e-12 * totalWaterIn &&
+                (adv.delivered.shallowFluidWater + adv.delivered.buriedFluidWater) > 0.80 * (adv.delivered.shallowWater + adv.delivered.buriedWater + adv.delivered.shallowFluidWater + adv.delivered.buriedFluidWater),
+                "dehydrateSlabMafic conserves water to machine precision and liberates pore fluid in warm sub-arc slabs");
+        // 2.3 P-T carbonate dissolution (Lan et al. 2023).
+        require(adv.dissolvedCarbonateMol > 0.0 &&
+                std::abs((adv.dissolvedCarbonateMol + adv.delivered.carbonateMol + rem.carbonateMol) - 1.0e14) < 1.0e2,
+                "Lan et al. (2023) carbonate dissolution in advanceSlabPath conserves carbon exactly");
+    }
+    require(slabCarbonateMolPerKgWater(3.0e9, 700.0 + 273.15) > slabCarbonateMolPerKgWater(1.0e9, 400.0 + 273.15) &&
+            slabCarbonateMolPerKgWater(3.0e9, 700.0 + 273.15) > 0.10,
+            "slabCarbonateMolPerKgWater increases with P and T across subduction conditions");
+
+    // 2.4 Subducted pelitic sediment melting (Hermann & Spandler 2008).
+    const auto coldSed = sedimentMelt(3.0e9, 650.0 + 273.15, 1.0e12, 1.0e11);
+    const auto warmSed = sedimentMelt(3.5e9, 850.0 + 273.15, 1.0e12, 5.0e11);
+    const auto drySed = sedimentMelt(3.5e9, 850.0 + 273.15, 1.0e12, 1.0e9);
+    require(coldSed.volumeM3 == 0.0 && warmSed.volumeM3 > 0.0 && warmSed.volumeM3 < 1.0e12 &&
+            warmSed.waterM3 > 0.0 && warmSed.waterM3 <= 5.0e11 && warmSed.kelvin < 850.0 + 273.15 &&
+            drySed.volumeM3 > 0.0 && drySed.volumeM3 < warmSed.volumeM3,
+            "sedimentMelt honors solidus, latent cooling, and fluid-supply bounds (Hermann & Spandler 2008)");
+
+    // 2.5 Elastic slab bending rigidity & radius (Lallemand et al. 2008).
+    require(slabBendRadiusM() > 300'000.0 && slabBendRadiusM() < 320'000.0 &&
+            lithosphericFlexuralRigidity(20'000.0) > 1.0e22 &&
+            std::abs(slabPathDistanceM(slabPathBurialM(123'456.0)) - 123'456.0) < 1.0e-6,
+            "slabBendRadiusM, flexural rigidity, and slabPathDistanceM are self-consistent");
+}
+
 } // namespace
 
 void testGeologicalAgeSeek() {
@@ -2111,6 +2184,7 @@ void testGeologicalAgeSeek() {
     checkConductiveColumnLoad();
     checkTrack1ContinentalStructure();
     checkBalik1PhysicsKernels();
+    checkBalik2PhysicsKernels();
     checkFlexuralLoad();
     checkMagmaGasEquilibrium(molten);
     checkEarlyThermalReplay(molten);

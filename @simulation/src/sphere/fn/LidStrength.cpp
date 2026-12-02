@@ -1,4 +1,4 @@
-// Lithospheric yield-strength envelope (293 lines): unified 2 K L1 lookup for olivine creep,
+// Lithospheric yield-strength envelope (295 lines): unified 2 K L1 lookup for olivine creep,
 // wet-quartz lower-crustal creep, and smooth Mei/Evans-Goetze Peierls plasticity plus damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 
@@ -134,7 +134,8 @@ double strainFactor(double rate) {
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
                                              double cratonShare, double damage, double baseKelvin,
-                                             double felsicM, double minMaxViscosity) {
+                                             double felsicM, double minMaxViscosity,
+                                             double inheritedFaultYieldShare) {
     LidStrengthProfile profile;
     if (thicknessM <= 0.0) return profile;
     constexpr int Layers = 8;
@@ -143,12 +144,12 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     // Intact cratonic shields have higher dry-olivine creep viscosity and friction
     // (Hirth & Kohlstedt 1996; Lenardic et al. 2003), with no unbreakable damage floor
-    // (Bercovici & Ricard 2014; Gao & Wang 2014). Quartz lower-crustal weakening tracks
-    // damageWeakening = (1 - 0.985 * dmg) consistently with yieldBoost and workFloor so
-    // extending continental rifts never stall in a ductile-quartz dead zone at mid-damage.
+    // (Bercovici & Ricard 2014; Gao & Wang 2014). Inherited localized plastic fault slip
+    // weakens brittle/plastic yield without softening intact ductile interiors (Li & Gurnis 2024).
     const double damageWeakening = 1.0 - DamageYieldDrop * dmg;
+    const double brittleWeakening = std::min(damageWeakening, std::clamp(inheritedFaultYieldShare, 0.04, 1.0));
     const double creepBoost = (1.0 + 10.0 * craton) / (1.0 + 999.0 * dmg);
-    const double yieldBoost = (1.0 + 0.35 * craton) * damageWeakening;
+    const double yieldBoost = (1.0 + 0.35 * craton) * brittleWeakening;
     const double quartzScale = (1.0 + 4.0 * craton) * damageWeakening;
     const double baseCap = std::max(MaximumViscosity, minMaxViscosity);
     profile.localMaxViscosity = float(std::min(MaxProfileEta, baseCap * (1.0 + 2.0 * craton) / (1.0 + 99.0 * dmg)));
@@ -264,9 +265,10 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double 
 
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
                                   double cratonShare, double damage, double baseKelvin,
-                                  double felsicM, double minMaxViscosity, double extensionShare) {
+                                  double felsicM, double minMaxViscosity, double extensionShare,
+                                  double inheritedFaultYieldShare) {
     const auto profile = prepareLidStrengthProfile(surfaceKelvin, thicknessM, friction, cratonShare, damage,
-                                                   baseKelvin, felsicM, minMaxViscosity);
+                                                   baseKelvin, felsicM, minMaxViscosity, inheritedFaultYieldShare);
     if (!profile.valid) return {};
     return {lidViscosityForStrain(profile, strainPerSecond, extensionShare),
             lidPlasticResponse(profile, strainPerSecond, extensionShare).plasticStrainPerSecond};

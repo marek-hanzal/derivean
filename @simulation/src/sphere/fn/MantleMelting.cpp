@@ -1,5 +1,5 @@
 // Cohesive adiabatic decompression melting tables (dry and hydrous to 10 GPa, ~3.4 MB float storage)
-// with unimodal hydrous solidus peak search and shared column integration (565 lines).
+// with unimodal hydrous solidus peak search and shared column integration (572 lines).
 #include "sphere/fn/MantleMelting.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -451,6 +451,8 @@ DecompressionMelting decompressionMelting(double potentialK, double lidM, double
             const double scale = maxMelt / eval.meltColumn;
             eval.meltColumn = maxMelt;
             eval.thermalColumn *= scale;
+            eval.waterColumn *= scale;
+            eval.carbonColumn *= scale;
         }
         return toDecompressionMelting(eval, potentialK);
     };
@@ -459,7 +461,12 @@ DecompressionMelting decompressionMelting(double potentialK, double lidM, double
     if (!water.tabulated) {
         auto result = hydrousDecompressionMelting(lookupK, lidM, share, water.waterMassFraction);
         const double maxMelt = capacity * result.sourceFluxDepthM;
-        if (result.meltColumnM > maxMelt && result.meltColumnM > 0.0) result.meltColumnM = maxMelt;
+        if (result.meltColumnM > maxMelt && result.meltColumnM > 0.0) {
+            const double scale = maxMelt / result.meltColumnM;
+            result.meltColumnM = maxMelt;
+            result.waterEquivalentColumnM *= scale;
+            result.carbonEquivalentColumnM *= scale;
+        }
         if (result.meltColumnM > 0.0) result.meltPotentialK *= potentialK / lookupK;
         return result;
     }

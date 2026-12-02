@@ -18,7 +18,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double ModernOceanVolumeM3 = 1.335e18; // Charette & Smith (2010)
+constexpr double ModernOceanVolumeM3 = 1.335e18; // Eakins & Sharman (2010) / ETOPO1 (cf. 1.332e18 in Charette & Smith 2010)
 constexpr double TargetOceanSaltKg = MatureSalinity * ModernOceanVolumeM3; // ~4.67e19 kg dissolved ocean salts
 constexpr double HaliteSaturationKgM3 = 350.0;   // NaCl brine saturation ceiling (~350 kg/m³)
 constexpr double ReferenceFelsicM3 = 7.0e18;     // ~35 km x 40% continental crust
@@ -41,9 +41,9 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     const double vaporKgM2 = hasOcean ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double lapseKPerM = hasOcean
-        ? std::clamp(std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70), 0.0025, 0.012)
-        : std::clamp(airThermo.dryLapseKelvinPerM, 0.0025, 0.012);
-    const double tropopauseK = std::clamp(0.70 * surfK, 185.0, 260.0);
+        ? std::lerp(airThermo.dryLapseKelvinPerM, airThermo.pseudoadiabatKelvinPerM, 0.70)
+        : airThermo.dryLapseKelvinPerM;
+    const double tropopauseK = planetTropopauseKelvin(planet);
 
     double coldLandAreaM2 = 0.0;
     for (size_t i = 0; i < n; ++i) {

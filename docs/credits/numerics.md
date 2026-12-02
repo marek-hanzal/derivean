@@ -41,3 +41,8 @@ Ziv, J., Lempel, A. (1977). A universal algorithm for sequential data compressio
 - **Model:** IEEE 802.3 reflected CRC-32 checksum (`0xEDB88320`) verifies payload integrity; sliding-window LZ77 literal/match token coding compresses binary planet checkpoint payloads without external runtime dependencies.
 - **Used in:** `@simulation/src/core/fn/ByteCodec.cpp`, `@simulation/src/sphere/fn/SphereCheckpoint.cpp`.
 - **Checked by:** `@simulation/test/GeologicalAgeSeek.cpp` (bit-identical round-trip + corruption rejection), `@app/test/NativeTests.cpp` (`CheckpointStore` corruption fallback).
+
+### NIST DLMF 3.5 / Temme 2010: two-point Gauss–Legendre quadrature
+Olver, F. W. J., Olde Daalhuis, A. B., Lozier, D. W., Schneider, B. I., Boisvert, R. F., Clark, C. W., Miller, B. R., Saunders, B. V., Cohl, H. S., and McClain, M. A. (eds.). *NIST Digital Library of Mathematical Functions*, Section 3.5(v) (Gauss–Legendre quadrature; nodes $\pm 1/\sqrt{3} \approx \pm 0.5773502691896258$, exact for polynomials up to degree 3). https://dlmf.nist.gov/3.5#v
+- **Model:** 2-point Gauss–Legendre rule integrating piecewise bilinear P–T mineral water capacity across bracketed slab pressure/temperature intervals and parcel arclength spans.
+- **Used in:** `@simulation/src/sphere/fn/SlabDehydration.cpp` (`GaussOffset`).

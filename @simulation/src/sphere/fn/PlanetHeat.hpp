@@ -53,6 +53,7 @@ double mantleSolidViscosityRatio(double potentialKelvin); // relative to the ref
 double mantleConvectionSpeed(double potentialKelvin, double surfaceKelvin); // coherent solid-mantle flow in m/yr
 double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin, double mobileShare = 1.0); // m below the conductive lid
 double surfaceEnthalpyJm2(const SpherePlanet& planet);
+double planetTropopauseKelvin(const SpherePlanet& planet);
 void updateSurfaceBoilingPoint(SpherePlanet& planet);
 
 } // namespace derivean::sim

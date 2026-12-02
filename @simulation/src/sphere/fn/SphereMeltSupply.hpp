@@ -20,6 +20,7 @@ struct MeltSupply {
     double arcDissolvedWaterM3{}; // m³ slab-derived H2O dissolved in primary hydrous arc melt
 };
 
+double mantleBasaltFraction(const SpherePlanet& planet);
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
                             const MantleWaterSliceLookup* waterLookup = nullptr);
 

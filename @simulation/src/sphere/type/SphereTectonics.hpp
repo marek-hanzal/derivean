@@ -13,8 +13,8 @@ struct ArcGeometry;
 struct LidMomentumGeometry;
 
 struct SlabWater {
-    double shallow{}; // m³ liquid equivalent from the upper hydrated crust
-    double buried{};  // m³ liquid equivalent from the buried hydrated crust
+    double shallow{}; // m³ mineral-bound water from the upper hydrated crust
+    double buried{};  // m³ mineral-bound water from the buried hydrated crust
     bool operator==(const SlabWater&) const = default;
 };
 
@@ -35,6 +35,7 @@ struct SlabPathContact {
 struct SphereTectonics {
     bool nucleated{};             // a conductive solid lid can carry stress
     std::vector<float> damage;    // 0..1 permanent weakening with slow healing
+    std::vector<float> faultPlasticSlipM; // m advected localized plastic slip with thermal healing (Li & Gurnis 2024)
     // m³ basalt, including basaltic sediment, in slabs attached to each
     // outgoing face. Slot k dips below the cell's kth neighbor.
     std::vector<std::array<double, 6>> slabBasalt;

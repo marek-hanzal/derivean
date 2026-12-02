@@ -12,6 +12,9 @@ namespace derivean::sim {
 class Workers;
 
 void updateSphereElevation(SpherePlanet& planet, Workers* workers = nullptr);
+// Effective elastic thickness Te (Burov & Diament 1995; Watts 2001) and flexural rigidity D(Te).
+double effectiveElasticThicknessM(const SpherePlanet& planet, size_t cell, bool includeDamage = true);
+double lithosphericFlexuralRigidity(double elasticThicknessM);
 // Years of fluvial evolution. Zero only refreshes hydrology on the current surface.
 // If provided, exchanges accumulate into one entry per cell across positive steps.
 void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange = {},

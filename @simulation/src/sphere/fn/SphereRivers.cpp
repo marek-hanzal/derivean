@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (829 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (894 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -517,6 +517,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     load.assign(n, Load{});
     marineMouthQ.assign(n, 0.0);
     marineMouthLoad.assign(n, Load{});
+    std::vector<Load> sinkRingSpill(n);
     if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
     const double dtMyr = dtYears / Myr;
     double releasedWater = 0.0;
@@ -610,42 +611,95 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
         const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
         // If an endorheic land sink (below < 0, non-marine) receives more sediment in one step than
-        // fits in a single basin floor cell, spread the excess across its surrounding basin ring
-        // (alluvial fan / playa fill) while strictly conserving rock mass.
+        // fits in a single basin floor cell, progressively fill {i} and its adjacent lower neighbors
+        // to a common horizontal alluvial plain level H (never inverted and never uphill onto rims
+        // above H), buffered in sinkRingSpill for strict visit-order invariance.
         const double laidVol = sedimentVolume(laidFelsic, laidBasalt);
         const double sinkCapVol = 300.0 * grid.area[i];
         if (below < 0 && marineLevelAt(planet, i) <= planet.elevation[i] && grid.degree[i] > 0
             && laidVol > sinkCapVol && laidVol > 0.0) {
-            const double keep = sinkCapVol / laidVol;
-            const double keepF = laidFelsic * keep, keepB = laidBasalt * keep;
-            const double spillF = laidFelsic - keepF, spillB = laidBasalt - keepB;
-            const double priorF = planet.sediment[i], priorB = planet.basaltSediment[i];
-            planet.sediment[i] = priorF + keepF;
-            planet.basaltSediment[i] = priorB + keepB;
-            if (transfers) {
-                transfers->depositedM3[0] += planet.sediment[i] - priorF;
-                transfers->depositedM3[1] += planet.basaltSediment[i] - priorB;
-            }
             const uint8_t deg = grid.degree[i];
-            double ringArea = 0.0;
-            for (uint8_t k = 0; k < deg; ++k) ringArea += grid.area[size_t(grid.neighbors[i][k])];
-            double remF = spillF, remB = spillB;
+            struct PoolCell {
+                double elev{};
+                double area{};
+                int8_t slot{}; // -1 = sink cell i, 0..deg-1 = neighbor index
+            };
+            std::array<PoolCell, 7> cells{};
+            cells[0] = {double(planet.elevation[i]), grid.area[i], -1};
             for (uint8_t k = 0; k < deg; ++k) {
                 const size_t nb = size_t(grid.neighbors[i][k]);
-                const double share = (k + 1 == deg) ? 1.0 : grid.area[nb] / ringArea;
-                const double addF = (k + 1 == deg) ? remF : spillF * share;
-                const double addB = (k + 1 == deg) ? remB : spillB * share;
-                remF -= addF;
-                remB -= addB;
-                const double pF = planet.sediment[nb], pB = planet.basaltSediment[nb];
-                planet.sediment[nb] = pF + addF;
-                planet.basaltSediment[nb] = pB + addB;
-                if (!exchange.empty()) {
-                    exchange[nb].depositedM3[0] += planet.sediment[nb] - pF;
-                    exchange[nb].depositedM3[1] += planet.basaltSediment[nb] - pB;
+                cells[size_t(k) + 1] = {double(planet.elevation[nb]), grid.area[nb], int8_t(k)};
+            }
+            const size_t count = size_t(deg) + 1;
+            std::sort(cells.begin(), cells.begin() + count, [](const PoolCell& a, const PoolCell& b) {
+                return a.elev < b.elev || (a.elev == b.elev && a.slot < b.slot);
+            });
+            double level = cells[0].elev;
+            double poolArea = cells[0].area;
+            double remVol = laidVol;
+            for (size_t idx = 1; idx < count; ++idx) {
+                if (cells[idx].elev > level) {
+                    const double need = poolArea * (cells[idx].elev - level);
+                    if (remVol <= need) {
+                        level += remVol / poolArea;
+                        remVol = 0.0;
+                        break;
+                    }
+                    remVol -= need;
+                    level = cells[idx].elev;
+                }
+                poolArea += cells[idx].area;
+            }
+            if (remVol > 0.0) level += remVol / poolArea;
+
+            std::array<double, 6> nbVol{};
+            double spillVol = 0.0;
+            for (uint8_t k = 0; k < deg; ++k) {
+                const size_t nb = size_t(grid.neighbors[i][k]);
+                const double roomM = level - double(planet.elevation[nb]);
+                if (roomM > 0.0) {
+                    nbVol[k] = grid.area[nb] * roomM;
+                    spillVol += nbVol[k];
                 }
             }
-            planet.ledger.deposited += sedimentVolume(laidFelsic, laidBasalt);
+            if (spillVol > 0.0) {
+                const double spillShare = std::min(1.0, spillVol / laidVol);
+                const double spillF = laidFelsic * spillShare, spillB = laidBasalt * spillShare;
+                const double keepF = laidFelsic - spillF, keepB = laidBasalt - spillB;
+                const double priorF = planet.sediment[i], priorB = planet.basaltSediment[i];
+                planet.sediment[i] = priorF + keepF;
+                planet.basaltSediment[i] = priorB + keepB;
+                if (transfers) {
+                    transfers->depositedM3[0] += planet.sediment[i] - priorF;
+                    transfers->depositedM3[1] += planet.basaltSediment[i] - priorB;
+                }
+                int lastIdx = -1;
+                for (uint8_t k = 0; k < deg; ++k)
+                    if (nbVol[k] > 0.0) lastIdx = int(k);
+                double remF = spillF, remB = spillB;
+                for (uint8_t k = 0; k < deg; ++k) {
+                    if (!(nbVol[k] > 0.0)) continue;
+                    const size_t nb = size_t(grid.neighbors[i][k]);
+                    const bool isLast = int(k) == lastIdx;
+                    const double share = nbVol[k] / spillVol;
+                    const double addF = isLast ? remF : spillF * share;
+                    const double addB = isLast ? remB : spillB * share;
+                    remF -= addF;
+                    remB -= addB;
+                    sinkRingSpill[nb].felsic += addF;
+                    sinkRingSpill[nb].basalt += addB;
+                }
+                planet.ledger.deposited += laidVol;
+            } else {
+                const double priorFelsic = planet.sediment[i], priorBasalt = planet.basaltSediment[i];
+                planet.sediment[i] = priorFelsic + laidFelsic;
+                planet.basaltSediment[i] = priorBasalt + laidBasalt;
+                if (transfers) {
+                    transfers->depositedM3[0] += planet.sediment[i] - priorFelsic;
+                    transfers->depositedM3[1] += planet.basaltSediment[i] - priorBasalt;
+                }
+                planet.ledger.deposited += laidVol;
+            }
         } else {
             const double priorFelsic = planet.sediment[i], priorBasalt = planet.basaltSediment[i];
             planet.sediment[i] = priorFelsic + laidFelsic;
@@ -655,6 +709,17 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 transfers->depositedM3[1] += planet.basaltSediment[i] - priorBasalt;
             }
             planet.ledger.deposited += sedimentVolume(laidFelsic, laidBasalt);
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        const auto& sp = sinkRingSpill[size_t(i)];
+        if (sp.felsic <= 0.0 && sp.basalt <= 0.0) continue;
+        const double pF = planet.sediment[size_t(i)], pB = planet.basaltSediment[size_t(i)];
+        planet.sediment[size_t(i)] = pF + sp.felsic;
+        planet.basaltSediment[size_t(i)] = pB + sp.basalt;
+        if (!exchange.empty()) {
+            exchange[size_t(i)].depositedM3[0] += planet.sediment[size_t(i)] - pF;
+            exchange[size_t(i)].depositedM3[1] += planet.basaltSediment[size_t(i)] - pB;
         }
     }
 

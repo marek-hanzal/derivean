@@ -7,11 +7,19 @@ Part of [Credits](../credits.md). These are measurements the generated planet an
 ### Cohen and Small 1998: hypsometry of ice-free land
 Cohen, J. E., Small, C. (1998). Hypsographic demography: the distribution of human population by altitude. *Proceedings of the National Academy of Sciences* 95(24), 14009–14014. doi:10.1073/pnas.95.24.14009
 - **Reference data:** land by height band, mean 673 m, quartiles 161, 408 and 846 m (30″ data).
-- **Compared by:** `@simulation/tool/MeasureEarth.cpp:19`, `@simulation/tool/PlanetCommand.cpp:115` (the same bands).
+- **Compared by:** `@simulation/tool/MeasureEarth.cpp:19`, `@simulation/tool/PlanetCommand.cpp:115`, `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
 
 ### Dutch: hypsometry tables
 Dutch, S. Global topographic summary. University of Wisconsin–Green Bay. https://stevedutch.net/usefuldata/earthhypso5min.htm (ETOPO5, 5′) and https://stevedutch.net/usefuldata/earthhypso1deg.htm (1°, after the RAND tables of Gates and Nelson 1973 and 1975)
 - **Reference data:** land above 2 000 m by continent; the same bands with the ice sheets counted.
+- **Compared by:** `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
+
+### Amante and Eakins 2009; Harris et al. 2014: continental shelf area
+Amante, C., Eakins, B. W. (2009). *ETOPO1 1 Arc-Minute Global Relief Model: Procedures, Data Sources and Analysis*. NOAA Technical Memorandum NESDIS NGDC-24. doi:10.7289/V5C8276M
+
+Harris, P. T., Macmillan-Lawler, M., Rupp, J., Baker, E. K. (2014). Geomorphology of the oceans. *Marine Geology* 352, 4–24. doi:10.1016/j.margeo.2014.01.011
+- **Reference data:** shallow continental shelves (`-200 m .. 0 m` in ETOPO1) cover ~7.5 % of Earth's ocean (~27.1 × 10⁶ km²; cf. geomorphic shelf ~32.2 × 10⁶ km² = 8.9 % of ocean in Harris et al. 2014).
+- **Compared by:** `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
 
 ### Meybeck, Green and Vörösmarty 2001: relief classes
 Meybeck, M., Green, P., Vörösmarty, C. (2001). A new typology for mountains and other relief classes: an application to global continental water resources and population distribution. *Mountain Research and Development* 21(1), 34–45. doi:10.1659/0276-4741(2001)021[0034:ANTFMA]2.0.CO;2

@@ -1,4 +1,4 @@
-// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (610 lines).
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (613 lines).
 // Persists all authoritative physical fields explicitly field-by-field and reconstructs
 // immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
 #include "sphere/fn/SphereCheckpoint.hpp"
@@ -198,6 +198,7 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
     w.pod(p.tectonics.lastForceError);
     w.flag(p.tectonics.lastSolveConverged);
     w.vecPod(p.tectonics.damage);
+    w.vecPod(p.tectonics.faultPlasticSlipM);
     w.vecPod(p.tectonics.slabBasalt);
     w.vecPod(p.tectonics.slabPullMass);
     w.vecPod(p.tectonics.slabWater);
@@ -421,6 +422,7 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     r.pod(p.tectonics.lastForceError);
     r.flag(p.tectonics.lastSolveConverged);
     r.vecPod(p.tectonics.damage);
+    r.vecPod(p.tectonics.faultPlasticSlipM);
     r.vecPod(p.tectonics.slabBasalt);
     r.vecPod(p.tectonics.slabPullMass);
     r.vecPod(p.tectonics.slabWater);
@@ -604,6 +606,7 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     const size_t n = size_t(p.grid->cells);
     if (p.felsic.size() != n || p.basalt.size() != n || p.elevation.size() != n) return std::nullopt;
     if (!p.marineCellM3.empty() && p.marineCellM3.size() != n) return std::nullopt;
+    if (!p.tectonics.faultPlasticSlipM.empty() && p.tectonics.faultPlasticSlipM.size() != n) return std::nullopt;
     return p;
 }
 

@@ -63,13 +63,24 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
     const double surfP = std::max(1.0, std::clamp(sample(air.pressure) + storm.dPressurePa * pressureScale,
                                                   93000.0 * pressureScale, 104800.0 * pressureScale));
     const double floorK = air.tropopauseKelvin > 0.0 ? air.tropopauseKelvin : 185.0;
-    const auto station = airPointThermodynamics(air.gas, surfP, surfT, moisture);
-    const double baseRh = std::clamp(moisture / std::max(0.1, vapourCapacity(surfT)), 0.0, 1.0);
-    const double rh = std::clamp(baseRh + storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18), 0.05, 1.0);
-    // Blend dry and moist pseudoadiabatic lapse rates by surface humidity (Ding & Pierrehumbert 2016).
-    const double lapse = std::clamp(std::lerp(station.dryLapseKelvinPerM, station.pseudoadiabatKelvinPerM, rh),
-                                    0.0025, 0.012);
-    const double groundPressurePa = groundPressureFromDatum(surfP, surfT, station.gasConstantJkgK, lapse, ground, floorK);
+    const auto dryStation = airPointThermodynamics(air.gas, surfP, surfT, 0.0);
+    const double groundP0 = groundPressureFromDatum(surfP, surfT, dryStation.gasConstantJkgK,
+                                                    dryStation.dryLapseKelvinPerM, ground, floorK);
+    const double surfVapor0 = diluteSurfaceVapourKgM2(air.gas, surfT, dryStation.dryLapseKelvinPerM, moisture);
+    const auto station0 = airPointThermodynamics(air.gas, groundP0, surfT, surfVapor0);
+    const double stormRhDelta = storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18);
+    const double rh0 = std::clamp(std::clamp(station0.relativeHumidity, 0.0, 1.0) + stormRhDelta, 0.05, 1.0);
+    // Refine lapse rate and surface vapour once with the moist environmental lapse rate
+    // (Ding & Pierrehumbert 2016) so RH and density reflect the actual column lapse rather than dryLapse.
+    const double lapse0 = std::max(1.0e-6, std::lerp(station0.dryLapseKelvinPerM, station0.pseudoadiabatKelvinPerM, rh0));
+    const double groundP1 = groundPressureFromDatum(surfP, surfT, station0.gasConstantJkgK, lapse0, ground, floorK);
+    const auto station1 = airPointThermodynamics(air.gas, groundP1, surfT,
+                                                 diluteSurfaceVapourKgM2(air.gas, surfT, lapse0, moisture));
+    const double rh = std::clamp(std::clamp(station1.relativeHumidity, 0.0, 1.0) + stormRhDelta, 0.05, 1.0);
+    const double lapse = std::max(1.0e-6, std::lerp(station1.dryLapseKelvinPerM, station1.pseudoadiabatKelvinPerM, rh));
+    const double groundPressurePa = groundPressureFromDatum(surfP, surfT, station1.gasConstantJkgK, lapse, ground, floorK);
+    const auto station = airPointThermodynamics(air.gas, groundPressurePa, surfT,
+                                                diluteSurfaceVapourKgM2(air.gas, surfT, lapse, moisture));
     const double temp = airTemperatureAtHeight(surfT, lapse, dAlt, floorK);
     const double pressure = altitude == 0.0
         ? surfP
@@ -85,7 +96,7 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
     out.seaLevelPressure = surfP;
     out.densityKgM3 = pressure / (station.gasConstantJkgK * temp);
     out.heatCapacityJkgK = station.heatCapacityJkgK;
-    out.humidity = rh;
+    out.humidity = std::clamp(std::clamp(station.relativeHumidity, 0.0, 1.0) + stormRhDelta, 0.05, 1.0);
     out.precipitation = sample(air.precipitation);
     out.snowShare = snowShare;
     out.cloudCover = cloudCover;
@@ -99,6 +110,7 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
 AirSample sampleSpectralAirAt(const SpectralAir& air, Vec3 unitDir, double altitude,
                              std::span<const GeoEvent> sources, double calendarSeconds) {
     AirSample out = sampleAmbientSpectralAir(air, unitDir, altitude);
+    const double ambientKelvin = out.temperature;
     const double aboveDatum = altitude + air.volcanic.datumM;
     const VolcanicAirSample ash = sampleVolcanicAir(air, unitDir, aboveDatum);
     out.volcanicAshOpticalDepth = ash.opticalDepth;
@@ -109,6 +121,8 @@ AirSample sampleSpectralAirAt(const SpectralAir& air, Vec3 unitDir, double altit
         out.humidity = std::min(1.0, out.humidity + effects.humidityDelta);
         out.cloudCover = std::min(1.0, out.cloudCover + effects.cloudDelta);
     }
+    if (ambientKelvin > 0.0 && out.temperature > 0.0)
+        out.densityKgM3 *= ambientKelvin / out.temperature;
     out.snowShare = std::clamp((275.15 - out.temperature) / 4.0, 0.0, 1.0);
     return out;
 }
@@ -150,7 +164,17 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double tempera
             // Keep the radar palette relative to this planet's mean pressure.
             const double presHpa = (sample(2) * StandardPressurePa / air.referencePressurePa + st.dPressurePa) * 0.01;
             const double tempK = sample(3);
-            const double rh = sample(4) / std::max(0.1, vapourCapacity(tempK)) + st.cloudWeight * 0.2;
+            const double safeT = std::max(50.0, tempK);
+            const double localPa = std::max(1.0, sample(2) + st.dPressurePa * (air.referencePressurePa / StandardPressurePa));
+            const auto dryMap = airPointThermodynamics(air.gas, localPa, safeT, 0.0);
+            const double mapMoist = std::max(0.0, sample(4));
+            const auto moist0 = airPointThermodynamics(air.gas, localPa, safeT,
+                                                       diluteSurfaceVapourKgM2(air.gas, safeT, dryMap.dryLapseKelvinPerM, mapMoist));
+            const double mapLapse = std::max(1.0e-6, std::lerp(moist0.dryLapseKelvinPerM, moist0.pseudoadiabatKelvinPerM,
+                                                               std::clamp(moist0.relativeHumidity, 0.0, 1.0)));
+            const auto moist1 = airPointThermodynamics(air.gas, localPa, safeT,
+                                                       diluteSurfaceVapourKgM2(air.gas, safeT, mapLapse, mapMoist));
+            const double rh = std::clamp(moist1.relativeHumidity + st.cloudWeight * 0.2, 0.0, 1.0);
             const Vec3 wind = sampleWind(air, rows, columns, frame, windAtPole);
             const double uEast = dot(wind, frame.first) + st.dEast;
             const double vNorth = dot(wind, frame.second) + st.dNorth;

@@ -65,16 +65,18 @@ double lidMomentumForceError(const IcoGrid& grid, std::span<const double> length
 
 // Compressive membrane traction normal to each dual face, in N/m. The
 // nonnegative output excludes the linearized column restoring pressure.
-// When nodalPlasticFraction and localizedClosing are supplied, also reports
-// the excess plastic shortening rate (m/yr) localized on each candidate fault
-// relative to its flanking triangles (Gurnis et al. 2004; Li & Gurnis 2024).
+// When nodalPlasticFraction and localizedClosing/localizedOpening are supplied,
+// also reports the excess plastic shortening and extension rates (m/yr) localized
+// on each candidate fault relative to its flanking triangles (Buck et al. 2005;
+// Gurnis et al. 2004; Li & Gurnis 2024).
 void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSquared,
                            std::span<const Vec3> velocity, std::span<double> compression,
                            const LidMomentumGeometry& geometry, Workers* workers,
                            std::span<const double> nodalPlasticFraction = {},
                            std::span<double> localizedClosing = {},
                            LidMomentumWorkspace* ws = nullptr,
-                           bool reuseCachedState = false);
+                           bool reuseCachedState = false,
+                           std::span<double> localizedOpening = {});
 
 // Precompute step-invariant forcing (pressure gradients, bulk weights, RHS,
 // basal drag, and force tolerance) once per rheological step so Picard passes

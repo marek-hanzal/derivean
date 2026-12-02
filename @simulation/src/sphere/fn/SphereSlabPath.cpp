@@ -1,5 +1,5 @@
-// Shallow slab parcel advection, conductive heating, eclogite phase buoyancy,
-// and buoyant up-dip exhumation share one ordered path representation (295 lines).
+// Shallow slab parcel advection, conductive heating, P-T MORB dehydration, carbonate
+// dissolution, eclogite phase buoyancy, and buoyant exhumation share one ordered path owner (361 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -10,6 +10,8 @@
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SlabCarbonate.hpp"
+#include "sphere/fn/SlabDehydration.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +23,7 @@
 namespace derivean::sim {
 namespace {
 
+constexpr double BendRadiusM = (SlabArcOffsetM * SlabArcOffsetM + ArcDepthM * ArcDepthM) / (2.0 * ArcDepthM);
 const double ArcPathM = exact::hypot(ArcDepthM, SlabArcOffsetM);
 const double Descent = ArcDepthM / ArcPathM;
 const double PressurePerPathMetre = Gravity * MantleDensity * Descent;
@@ -32,13 +35,22 @@ void addMaterial(SlabPathMaterial& sum, const SlabPathMaterial& addition) {
     sum.residue += addition.residue;
     sum.shallowWater += addition.shallowWater;
     sum.buriedWater += addition.buriedWater;
+    sum.shallowFluidWater += addition.shallowFluidWater;
+    sum.buriedFluidWater += addition.buriedFluidWater;
     sum.carbonateMol += addition.carbonateMol;
 }
 
 auto materialPresence(const SlabPathMaterial& material) {
     return std::array{material.basalt > 0.0, material.basaltSediment > 0.0, material.felsicSediment > 0.0,
                       material.residue > 0.0, material.shallowWater > 0.0, material.buriedWater > 0.0,
+                      material.shallowFluidWater > 0.0, material.buriedFluidWater > 0.0,
                       material.carbonateMol > 0.0};
+}
+
+bool compatibleHydration(const SlabPathIntake& a, const SlabPathIntake& b) {
+    if (a.shallowBasaltShare < 0.0 || b.shallowBasaltShare < 0.0)
+        return a.shallowBasaltShare == b.shallowBasaltShare;
+    return (a.shallowBasaltShare == 1.0) == (b.shallowBasaltShare == 1.0);
 }
 
 void appendSlabIntake(SlabPath& path, double lengthM, const SlabPathIntake& intake) {
@@ -46,7 +58,8 @@ void appendSlabIntake(SlabPath& path, double lengthM, const SlabPathIntake& inta
     // creep. Keep occupied endpoints, gaps and material arrival fronts.
     const double maxSpanM = ArcPathM / 64.0;
     if (path.pending.empty() || path.pending.back().nearM != lengthM || path.pending.back().farM > maxSpanM ||
-        materialPresence(path.pending.back().intake.material) != materialPresence(intake.material)) {
+        materialPresence(path.pending.back().intake.material) != materialPresence(intake.material) ||
+        !compatibleHydration(path.pending.back().intake, intake)) {
         path.pending.push_back({0.0, lengthM, intake});
         return;
     }
@@ -59,6 +72,9 @@ void appendSlabIntake(SlabPath& path, double lengthM, const SlabPathIntake& inta
     merged.basaltTopPressurePa = std::lerp(merged.basaltTopPressurePa, intake.basaltTopPressurePa, basaltShare);
     merged.basaltBasePressurePa = std::lerp(merged.basaltBasePressurePa, intake.basaltBasePressurePa, basaltShare);
     merged.basaltKelvin = std::lerp(merged.basaltKelvin, intake.basaltKelvin, basaltShare);
+    merged.basaltTemperatureSpanK = std::lerp(merged.basaltTemperatureSpanK, intake.basaltTemperatureSpanK, basaltShare);
+    if (merged.shallowBasaltShare >= 0.0)
+        merged.shallowBasaltShare = std::lerp(merged.shallowBasaltShare, intake.shallowBasaltShare, basaltShare);
     merged.thermalThicknessM = std::lerp(merged.thermalThicknessM, intake.thermalThicknessM, lengthShare);
     merged.thermalExcessKg += intake.thermalExcessKg;
     addMaterial(merged.material, intake.material);
@@ -74,37 +90,53 @@ SlabPathIntake takePortion(SlabPathIntake& intake, double share) {
     SlabPathIntake result = intake;
     auto& rock = intake.material;
     result.material = {take(rock.basalt), take(rock.basaltSediment), take(rock.felsicSediment),
-                       take(rock.residue), take(rock.shallowWater), take(rock.buriedWater), take(rock.carbonateMol)};
+                       take(rock.residue), take(rock.shallowWater), take(rock.buriedWater),
+                       take(rock.shallowFluidWater), take(rock.buriedFluidWater), take(rock.carbonateMol)};
     result.thermalExcessKg = take(intake.thermalExcessKg);
     return result;
 }
 
-void exchangeHeat(SlabPathIntake& intake, double years, double ambientKelvin) {
+void evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambientKelvin,
+                            double oldNearM, double oldFarM, double newNearM, double newFarM) {
     if (years <= 0.0 || intake.thermalThicknessM <= 0.0) return;
     // Conductive warming of the full lithospheric mantle root (H ~ 60-90 km; Turcotte &
     // Schubert 2014) preserves negative thermal buoyancy through deep transit, while the
-    // thin upper oceanic basalt layer (~7 km) warms on the shorter slab–mantle-wedge
-    // interface skin depth (~18-22 km; Syracuse et al. 2010; van Keken et al. 2011) so
-    // mature slabs reach ~650-950 K and transform to eclogite (60-90%) by 100 km depth.
+    // upper hydrated oceanic basalt layer (<= 7 km: 2 km dikes + 5 km bend-fault gabbro;
+    // Ranero et al. 2003; van Keken et al. 2011) warms across the slab-wedge thermal
+    // interface skin depth L = 2 * H_hyd <= 14 km (matching Syracuse et al. 2010 D80
+    // slab-top temperatures of ~650-950 C at 100 km depth without inflating tau on thick
+    // 25-40 km Archean basalt plateaus).
     constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
     constexpr double InvBasaltDensityGravity = 1.0 / (BasaltDensity * Gravity);
+    constexpr double MaxHydratedCrustM = CrustHydrationDepthM + 5'000.0;
     const double rootDepth = intake.thermalThicknessM;
     const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
         ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) * InvBasaltDensityGravity
-        : 7'000.0;
-    const double interfaceDepth = std::min(rootDepth, std::max(2.0 * crustSpanM, 20'000.0));
+        : MaxHydratedCrustM;
+    const double hydratedSpanM = std::min(crustSpanM, MaxHydratedCrustM);
+    const double interfaceDepth = std::min(rootDepth, std::max(2.0 * hydratedSpanM, 2.0 * CrustHydrationDepthM));
     const double negCoolingYears = -cooling * years;
+    const double crustExponent = negCoolingYears / (interfaceDepth * interfaceDepth);
+
+    if (intake.shallowBasaltShare >= 0.0 && intake.material.basalt > 0.0
+        && (intake.material.shallowWater > 0.0 || intake.material.buriedWater > 0.0)) {
+        dehydrateSlabMafic(intake, {oldNearM, oldFarM, newNearM, newFarM,
+                                    intake.basaltKelvin, intake.basaltTemperatureSpanK,
+                                    ambientKelvin, crustExponent});
+    }
+
     const bool needRootExp = intake.thermalExcessKg != 0.0
-        || (interfaceDepth == rootDepth && intake.basaltKelvin != ambientKelvin);
+        || (interfaceDepth == rootDepth && (intake.basaltKelvin != ambientKelvin || intake.basaltTemperatureSpanK > 0.0));
     const double rootRetained = needRootExp ? approx::exp(negCoolingYears / (rootDepth * rootDepth)) : 1.0;
     intake.thermalExcessKg *= rootRetained;
 
-    if (intake.basaltKelvin != ambientKelvin) {
+    if (intake.basaltKelvin != ambientKelvin || intake.basaltTemperatureSpanK > 0.0) {
         const double crustRetained = (interfaceDepth == rootDepth)
             ? rootRetained
-            : approx::exp(negCoolingYears / (interfaceDepth * interfaceDepth));
+            : approx::exp(crustExponent);
         intake.basaltKelvin = std::lerp(ambientKelvin, intake.basaltKelvin, crustRetained);
+        intake.basaltTemperatureSpanK *= crustRetained;
     }
 }
 
@@ -142,7 +174,8 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM) {
     // catalyzes full gabbro-to-eclogite conversion at 500-600 C; truly dry crust
     // requires higher temperatures (> 873 K).
     constexpr double CatalyticEclogiteWaterFraction = 0.003;
-    const double wetMass = LiquidEquivalentDensity * (rock.shallowWater + rock.buriedWater);
+    const double wetMass = LiquidEquivalentDensity
+        * (rock.shallowWater + rock.buriedWater + rock.shallowFluidWater + rock.buriedFluidWater);
     const double wetShare = std::min(1.0, wetMass / (BasaltDensity * rock.basalt * CatalyticEclogiteWaterFraction));
     const double wet = std::clamp((kelvin - 423.15) / 150.0, 0.0, 1.0);
     const double dry = std::clamp((kelvin - 873.15) / 200.0, 0.0, 1.0);
@@ -189,7 +222,11 @@ double attachedExcess(const SlabPathIntake& intake, double nearM, double farM) {
 
 } // namespace
 
+double slabBendRadiusM() { return BendRadiusM; }
+
 double slabPathBurialM(double acceptedDistanceM) { return acceptedDistanceM * Descent; }
+
+double slabPathDistanceM(double burialM) { return burialM / Descent; }
 
 SlabPathMaterial slabPathInventory(const SlabPath& path) {
     SlabPathMaterial sum;
@@ -205,9 +242,29 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         throw std::invalid_argument("invalid slab path advance");
 
     SlabPathAdvance result;
-    const auto deliver = [&](SlabPathIntake& host, double share, double transitYears) {
+    double sedPressureSum = 0.0, sedKelvinSum = 0.0;
+    const auto deliver = [&](SlabPathIntake& host, double share, double transitYears,
+                             double oldNearM, double oldFarM) {
         auto moved = takePortion(host, share);
-        exchangeHeat(moved, transitYears, ambientKelvin);
+        evolveSlabWaterAndHeat(moved, transitYears, ambientKelvin, oldNearM, oldFarM, ArcPathM, ArcPathM);
+        const double arcTopPa = moved.basaltTopPressurePa + PressurePerPathMetre * ArcPathM;
+        const double arcTopK = moved.basaltKelvin - 0.5 * moved.basaltTemperatureSpanK;
+        if (moved.material.carbonateMol > 0.0) {
+            const double waterM3 = moved.material.shallowFluidWater + moved.material.buriedFluidWater;
+            if (waterM3 > 0.0) {
+                // Lan et al. (2023), credits/planet.md: aqueous pore fluid contacting slab-top
+                // carbonate at arc depth dissolves carbon up to P-T saturation.
+                const double dissolved = std::min(
+                    moved.material.carbonateMol,
+                    waterM3 * LiquidEquivalentDensity * slabCarbonateMolPerKgWater(arcTopPa, arcTopK));
+                moved.material.carbonateMol -= dissolved;
+                result.dissolvedCarbonateMol += dissolved;
+            }
+        }
+        if (moved.material.felsicSediment > 0.0) {
+            sedPressureSum += moved.material.felsicSediment * arcTopPa;
+            sedKelvinSum += moved.material.felsicSediment * arcTopK;
+        }
         addMaterial(result.delivered, moved.material);
         result.deliveredExcessKg += attachedExcess(moved, ArcPathM, ArcPathM);
     };
@@ -222,12 +279,13 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
             const double fraction = parcel.nearM >= ArcPathM ? 1.0 : (far - limit) / (far - near);
             if (fraction > 0.0) {
                 const double elapsed = (ArcPathM - std::midpoint(limit, far)) / acceptedDistanceM;
-                deliver(parcel.intake, fraction, dtYears * std::clamp(elapsed, 0.0, 1.0));
+                deliver(parcel.intake, fraction, dtYears * std::clamp(elapsed, 0.0, 1.0), limit, far);
             }
         }
         parcel.farM = std::min(reached, ArcPathM);
         if (parcel.nearM < ArcPathM && dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0) {
-            exchangeHeat(parcel.intake, dtYears, ambientKelvin);
+            const double keptFar = std::min(far, ArcPathM - acceptedDistanceM);
+            evolveSlabWaterAndHeat(parcel.intake, dtYears, ambientKelvin, near, keptFar, parcel.nearM, parcel.farM);
         }
     }
     while (!path.pending.empty() && path.pending.front().nearM >= ArcPathM) path.pending.pop_front();
@@ -236,12 +294,18 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         const double retainedM = std::min(acceptedDistanceM, ArcPathM);
         if (acceptedDistanceM > ArcPathM) {
             const double arrivalShare = (acceptedDistanceM - ArcPathM) / acceptedDistanceM;
-            deliver(intake, arrivalShare, dtYears * (ArcPathM / acceptedDistanceM));
+            deliver(intake, arrivalShare, dtYears * (ArcPathM / acceptedDistanceM), 0.0, 0.0);
         }
         // New input is spread along the distance traversed during this
         // step. Use the midpoint residence time of the retained interval.
-        exchangeHeat(intake, 0.5 * dtYears * (retainedM / acceptedDistanceM), ambientKelvin);
+        evolveSlabWaterAndHeat(intake, 0.5 * dtYears * (retainedM / acceptedDistanceM), ambientKelvin,
+                               0.0, 0.0, 0.0, retainedM);
         appendSlabIntake(path, retainedM, intake);
+    }
+
+    if (result.delivered.felsicSediment > 0.0) {
+        result.arcTopPressurePa = sedPressureSum / result.delivered.felsicSediment;
+        result.arcTopKelvin = sedKelvinSum / result.delivered.felsicSediment;
     }
 
     path.signedAttachedKg = 0.0;
@@ -257,9 +321,11 @@ double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelv
     double water = 0.0;
     for (auto& parcel : path.pending) {
         if (dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0)
-            exchangeHeat(parcel.intake, dtYears, ambientKelvin);
+            evolveSlabWaterAndHeat(parcel.intake, dtYears, ambientKelvin,
+                                   parcel.nearM, parcel.farM, parcel.nearM, parcel.farM);
         attached += attachedExcess(parcel.intake, parcel.nearM, parcel.farM);
-        water += parcel.intake.material.shallowWater + parcel.intake.material.buriedWater;
+        const auto& m = parcel.intake.material;
+        water += m.shallowWater + m.buriedWater + m.shallowFluidWater + m.buriedFluidWater;
     }
     path.signedAttachedKg = attached;
     return water;

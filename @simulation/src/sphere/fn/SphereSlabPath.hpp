@@ -12,6 +12,7 @@ namespace derivean::sim {
 struct SlabPathMaterial {
     double basalt{}, basaltSediment{}, felsicSediment{}, residue{};
     double shallowWater{}, buriedWater{};
+    double shallowFluidWater{}, buriedFluidWater{};
     double carbonateMol{}; // mol of carbonate and its associated calcium carried with the rock
 
     bool operator==(const SlabPathMaterial&) const = default;
@@ -20,7 +21,8 @@ struct SlabPathMaterial {
 struct SlabPathIntake {
     SlabPathMaterial material;
     double basaltTopPressurePa{}, basaltBasePressurePa{};
-    double basaltKelvin{};
+    double basaltKelvin{}, basaltTemperatureSpanK{};
+    double shallowBasaltShare{-1.0}; // <0 disables P-T MORB dehydration fallback
     double thermalExcessKg{}; // the cold mantle root, separate from the rock inventory
     double thermalThicknessM{};
 
@@ -35,7 +37,7 @@ struct SlabPathParcel {
 };
 
 // Small-buffer head-indexed queue replacing std::deque and avoiding heap allocations
-// for typical 1-parcel shallow trenches while keeping SlabPathContact compact (160 B).
+// for typical 1-parcel shallow trenches while keeping SlabPathContact compact (192 B).
 struct SlabParcelQueue {
     static constexpr size_t InlineCap = 1;
     static_assert(InlineCap == 1, "move constructor/assignment copy only inlineBuf[0]");
@@ -167,6 +169,9 @@ struct SlabPath {
 struct SlabPathAdvance {
     SlabPathMaterial delivered;
     double deliveredExcessKg{};
+    double dissolvedCarbonateMol{}; // carbonate dissolved by slab pore fluid at arc depth (Lan et al. 2023)
+    double arcTopPressurePa{};      // felsic-sediment-weighted slab top pressure at arc exit
+    double arcTopKelvin{};          // felsic-sediment-weighted slab top temperature at arc exit
 };
 
 struct SlabPathReturn {
@@ -178,8 +183,16 @@ struct SlabPathReturn {
 
 // Syracuse & Abers (2006), credits/planet.md. Shares the arc footprint geometry.
 inline constexpr double SlabArcOffsetM = 227'500.0;
+// Li & Gurnis (2024), credits/planet.md: characteristic shear-zone weakening slip (~6 km).
+inline constexpr double SlabFaultWeakeningSlipM = 6'000.0;
 
+inline constexpr double inheritedFaultStrengthShare(double slipM) {
+    return 1.0 - 0.96 * std::clamp(slipM / SlabFaultWeakeningSlipM, 0.0, 1.0);
+}
+
+double slabBendRadiusM();
 double slabPathBurialM(double acceptedDistanceM);
+double slabPathDistanceM(double burialM);
 SlabPathMaterial slabPathInventory(const SlabPath& path);
 
 // Material enters at the trench and travels only with accepted underthrusting.

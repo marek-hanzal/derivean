@@ -1,4 +1,4 @@
-// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (659 lines).
+// Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (660 lines).
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "core/fn/Approx.hpp"
@@ -15,6 +15,7 @@
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
@@ -70,7 +71,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     air.surfaceWater.assign(total, 0.0);
     air.referencePressurePa = planet.state.surfacePressurePa;
     air.gas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    air.tropopauseKelvin = std::clamp(0.70 * planet.surfaceKelvin, 185.0, 260.0);
+    air.tropopauseKelvin = planetTropopauseKelvin(planet);
     air.pressure.assign(total, air.referencePressurePa);
     air.precipitation.assign(total, 0.0);
     air.cloudCover.assign(total, 0.3);
@@ -187,7 +188,7 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
     for (double& pressure : air.pressure) pressure *= pressureRatio;
     air.referencePressurePa = planet.state.surfacePressurePa;
     air.gas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    air.tropopauseKelvin = std::clamp(0.70 * planet.surfaceKelvin, 185.0, 260.0);
+    air.tropopauseKelvin = planetTropopauseKelvin(planet);
     projectWeatherSurface(air, planet);
     const GeologicalWaterTargets targets{
         (rockWaterVolume(planet) + planet.ledger.iceSheetWater) * LiquidEquivalentDensity,

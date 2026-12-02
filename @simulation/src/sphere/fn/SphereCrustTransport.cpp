@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (728 lines) so every tracer follows its accepted material parcel.
+// owner (759 lines) so every tracer follows its accepted material parcel.
 // Uses compact AoS storage for 1-cache-line neighbor locality, thread_local
 // scratch, empty-host and Lid slope skipping, and density fused into gather.
 #include "sphere/fn/SphereCrust.hpp"
@@ -46,6 +46,7 @@ using Stocks = std::array<double, HostCount>;
 struct SecondaryTracers {
     double ageMoment{};
     double damageMoment{};
+    double faultSlipMoment{};
     double cratonMoment{};
     double shallowWater{};
     double buriedWater{};
@@ -72,6 +73,7 @@ struct CrustTransportWorkspace {
     std::vector<ColumnState> state, nextState;
     std::vector<Stocks> density, nextDensity;
     std::vector<double> damageVal, nextDamageVal;
+    std::vector<double> faultVal, nextFaultVal;
     std::vector<double> cratonVal, nextCratonVal;
     std::vector<Stocks> remaining;
     std::vector<SecondaryTracers> remTracers;
@@ -150,7 +152,7 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
 // conservation on all secondary tracers (water, enthalpy, age).
 void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const size_t* activeHosts, size_t activeHostCount,
-                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton) {
+                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip) {
     const size_t idx = size_t(cell);
     const ColumnState& colState = ws.state[idx];
     const Stocks& stock = colState.stock;
@@ -363,6 +365,10 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
     };
     shipIntensiveField(ws.damageVal, colState.tracers.damageMoment, remTr.damageMoment,
                        [&](int o, double v) { outBuf[o].tracers.damageMoment = v; });
+    if (hasFaultSlip) {
+        shipIntensiveField(ws.faultVal, colState.tracers.faultSlipMoment, remTr.faultSlipMoment,
+                           [&](int o, double v) { outBuf[o].tracers.faultSlipMoment = v; });
+    }
     if (hasCraton) {
         shipIntensiveField(ws.cratonVal, colState.tracers.cratonMoment, remTr.cratonMoment,
                            [&](int o, double v) { outBuf[o].tracers.cratonMoment = v; });
@@ -459,10 +465,14 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
         : *std::max_element(ws.blockFastest.begin(), ws.blockFastest.end());
 
     if (fastest == 0.0 || dtYears == 0.0) {
+        const bool hasFault = planet.tectonics.faultPlasticSlipM.size() == count;
         for (size_t i = 0; i < count; ++i) {
             planet.crustAge[i] = planet.basalt[i] > 0.0 ? float(planet.crustAge[i] + dtYears) : 0.0f;
             const bool hasSupport = hasLid ? planet.solidLid[i] > 0.0f : planet.felsic[i] + planet.basalt[i] > 0.0;
-            if (!hasSupport) planet.tectonics.damage[i] = 0.0f;
+            if (!hasSupport) {
+                planet.tectonics.damage[i] = 0.0f;
+                if (hasFault) planet.tectonics.faultPlasticSlipM[i] = 0.0f;
+            }
         }
         if (hasExchange) forCells(mesh, workers, [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
@@ -488,6 +498,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     const bool hasAltered = !planet.alteredCrust.empty();
     const bool hasMelt = !planet.magmaticCrust.empty();
     const bool hasCraton = !planet.cratonKeel.empty();
+    const bool hasFaultSlip = planet.tectonics.faultPlasticSlipM.size() == count;
 
     std::array<size_t, HostCount> activeHosts{};
     size_t activeHostCount = 0;
@@ -514,11 +525,13 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     ws.state.resize(count);
     ws.density.resize(count);
     ws.damageVal.resize(count);
+    ws.faultVal.resize(count);
     ws.cratonVal.resize(count);
     if (steps > 1) {
         ws.nextState.resize(count);
         ws.nextDensity.resize(count);
         ws.nextDamageVal.resize(count);
+        ws.nextFaultVal.resize(count);
         ws.nextCratonVal.resize(count);
     }
     ws.remaining.resize(count);
@@ -561,6 +574,14 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
             const double dmg = std::clamp(double(planet.tectonics.damage[idx]), 0.0, 1.0);
             col.tracers.damageMoment = support * dmg;
             ws.damageVal[idx] = support > 0.0 ? dmg : 0.0;
+            if (hasFaultSlip) {
+                const double slipNorm = std::clamp(
+                    double(planet.tectonics.faultPlasticSlipM[idx]) / SlabFaultWeakeningSlipM, 0.0, 1.0);
+                col.tracers.faultSlipMoment = support * slipNorm;
+                ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
+            } else {
+                ws.faultVal[idx] = 0.0;
+            }
             if (hasCraton) {
                 const double crat = std::clamp(double(planet.cratonKeel[idx]), 0.0, 1.0);
                 col.tracers.cratonMoment = support * crat;
@@ -617,6 +638,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                     }
                     acc.tracers.ageMoment += tr.ageMoment;
                     acc.tracers.damageMoment += tr.damageMoment;
+                    if (hasFaultSlip) acc.tracers.faultSlipMoment += tr.faultSlipMoment;
                     if (hasCraton) acc.tracers.cratonMoment += tr.cratonMoment;
                     if (hasAltered) {
                         acc.tracers.shallowWater += tr.shallowWater;
@@ -670,6 +692,11 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                     const double support = hasLid ? acc.stock[Lid] : (felsic + basalt);
                     planet.tectonics.damage[idx] = support > 0.0
                         ? float(std::clamp(acc.tracers.damageMoment / support, 0.0, 1.0)) : 0.0f;
+                    if (hasFaultSlip) {
+                        planet.tectonics.faultPlasticSlipM[idx] = support > 0.0
+                            ? float(std::clamp(acc.tracers.faultSlipMoment / support, 0.0, 1.0) * SlabFaultWeakeningSlipM)
+                            : 0.0f;
+                    }
                     if (hasCraton) {
                         planet.cratonKeel[idx] = support > 0.0
                             ? float(std::clamp(acc.tracers.cratonMoment / support, 0.0, 1.0)) : 0.0f;
@@ -690,6 +717,8 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                     ws.nextDensity[idx] = nextDens;
                     const double nextSup = hasLid ? acc.stock[Lid] : (acc.stock[Felsic] + acc.stock[Basalt]);
                     ws.nextDamageVal[idx] = nextSup > 0.0 ? std::clamp(acc.tracers.damageMoment / nextSup, 0.0, 1.0) : 0.0;
+                    ws.nextFaultVal[idx] = (hasFaultSlip && nextSup > 0.0)
+                        ? std::clamp(acc.tracers.faultSlipMoment / nextSup, 0.0, 1.0) : 0.0;
                     ws.nextCratonVal[idx] = (hasCraton && nextSup > 0.0)
                         ? std::clamp(acc.tracers.cratonMoment / nextSup, 0.0, 1.0) : 0.0;
                 }
@@ -704,7 +733,8 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
             ScopedSphereTimer shipTimer(prof ? &prof->ctShipUs : nullptr);
             forCells(mesh, workers, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i)
-                    shipColumn(mesh, geometry, i, ws, activeHosts.data(), activeHostCount, hasLid, hasAltered, hasMelt, hasCraton);
+                    shipColumn(mesh, geometry, i, ws, activeHosts.data(), activeHostCount,
+                               hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip);
             });
         }
         const bool isFinal = (s + 1 == steps);
@@ -719,6 +749,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 ws.state.swap(ws.nextState);
                 ws.density.swap(ws.nextDensity);
                 ws.damageVal.swap(ws.nextDamageVal);
+                ws.faultVal.swap(ws.nextFaultVal);
                 ws.cratonVal.swap(ws.nextCratonVal);
             }
         }

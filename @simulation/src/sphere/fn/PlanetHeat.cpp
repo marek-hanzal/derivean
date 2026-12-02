@@ -1,4 +1,4 @@
-// Coupled core, mantle and surface energy solve (854 lines). Core cooling,
+// Coupled core, mantle and surface energy solve (858 lines). Core cooling,
 // inner-core crystallization, crustal/mantle radiogenics, Costa suspension
 // rheology, Solomatov stagnant-lid transition, coupled SW+LW clouds, and
 // Hunten/XUV H escape with stoichiometric O₂ share one conserved solver.
@@ -618,6 +618,10 @@ double surfaceEnthalpyJm2(const SpherePlanet& planet) {
     return atmosphereEnthalpy(column, column.dry, vaporWaterVolume(planet) * WaterToColumnMass,
                               planet.surfaceWater * WaterToColumnMass, dissolvedAndTrapped,
                               planet.surfaceKelvin);
+}
+
+double planetTropopauseKelvin(const SpherePlanet& planet) {
+    return radiativeSkinKelvin(absorbedShortwave(planet.time, planet.state.bondAlbedo));
 }
 
 void updateSurfaceBoilingPoint(SpherePlanet& planet) {

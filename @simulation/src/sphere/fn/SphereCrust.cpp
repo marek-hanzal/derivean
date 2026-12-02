@@ -1,5 +1,5 @@
 // Cohesive crustal column budget, craton keel maturation, burial diagenesis, mafic foundering,
-// lower-crustal Poiseuille channel flow and conductive geotherm/brittle-ductile floor (393 lines).
+// lower-crustal Poiseuille channel flow and conductive geotherm/brittle-ductile floor (403 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -41,6 +41,8 @@ void remeltOpenCrust(SpherePlanet& planet) {
         }
         planet.basalt[i] = planet.basaltSediment[i] = planet.felsic[i] = planet.sediment[i] = 0.0;
         planet.crustAge[i] = planet.tectonics.damage[i] = 0.0f;
+        if (planet.tectonics.faultPlasticSlipM.size() == planet.basalt.size())
+            planet.tectonics.faultPlasticSlipM[i] = 0.0f;
         if (!planet.cratonKeel.empty()) planet.cratonKeel[i] = 0.0f;
     }
     planet.ledger.interiorBasalt += returnedBasalt;
@@ -93,7 +95,10 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 const auto column = sphereColumnLoadAt(planet, idx);
                 const double rigidDepth = lithosphereDepthAt(planet, idx);
                 const double basaltM = planet.basalt[idx] / area;
-                const double hotRoot = std::clamp(column.basaltBaseM - rigidDepth, 0.0, basaltM);
+                // Convert compressed mafic thickness below the Stefan front back to reference volume
+                // using the same P-T densified basalt density computed in sphereColumnLoadAt.
+                const double hotRoot = std::clamp((column.basaltBaseM - rigidDepth)
+                    * (column.basaltDensityKgM3 / BasaltDensity), 0.0, basaltM);
                 const double remelted = std::min(planet.basalt[idx], area * hotRoot * meltFraction);
                 auto* altered = hasAltered ? &planet.alteredCrust[idx] : nullptr;
                 double localSurfaceWater = 0.0;
@@ -236,15 +241,18 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 }
                 const double cratonShare = cratonShareAt(planet, idx);
                 if (hasLid) {
-                    const double crustM = std::max(0.0, column.crustM - (remelted + founderedBasalt + residueVolume(founderedResidue)) / area);
+                    const double compressedRemovedBasaltM = ((remelted + founderedBasalt)
+                        * (BasaltDensity / column.basaltDensityKgM3)) / area;
+                    const double crustM = std::max(0.0, column.crustM - compressedRemovedBasaltM
+                        - residueVolume(founderedResidue) / area);
                     // Depleted cratonic harzburgite stabilizes keels up to ~250 km via Schutt & Lesher
-                    // (2006) pressure-dependent compositional buoyancy inside Hernlund et al. (2008)
-                    // Rayleigh-Taylor stability; roots pushed deeper into the convecting asthenosphere
-                    // lose cratonic protection and detach at fertile mantle viscosity.
+                    // (2006) pressure-dependent compositional buoyancy inside Conrad & Molnar (1997)
+                    // Eq. 61 Rayleigh-Taylor stability; pass half the peak sub-Moho contrast to match
+                    // the tapered (1 - d/root) profile used in SphereColumnLoad.cpp.
                     const double deepCraton = cratonShare * std::clamp((260'000.0 - rigidDepth) / 60'000.0, 0.0, 1.0);
                     const double rootM = std::max(0.0, rigidDepth - crustM);
                     const double rootMidPressurePa = Gravity * (crustM * FelsicDensity + 0.5 * MantleDensity * rootM);
-                    const double chemicalDensityKgM3 = mantleRootDensityAnomalyKgM3(30.0 * deepCraton, rootMidPressurePa);
+                    const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(30.0 * deepCraton, rootMidPressurePa);
                     const double contrastK = std::max(0.0, lidBaseK - surfaceK);
                     const double lidVisc = lidRootViscosity(deepCraton) * mantleSolidViscosityRatio(ambientK);
                     // Lithospheric roots pushed deeper than the ~300 km asthenospheric shear
@@ -259,6 +267,8 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 const bool hasSupport = hasLid ? planet.solidLid[idx] > 0.0f : planet.basalt[idx] + planet.felsic[idx] > 0.0;
                 if (!hasSupport) {
                     planet.tectonics.damage[idx] = 0.0f;
+                    if (planet.tectonics.faultPlasticSlipM.size() == size_t(n))
+                        planet.tectonics.faultPlasticSlipM[idx] = 0.0f;
                     if (!planet.cratonKeel.empty()) planet.cratonKeel[idx] = 0.0f;
                 }
                 if (planet.magmaShare[idx] > 0.35) planet.basement[idx] = Basement::Primordial;

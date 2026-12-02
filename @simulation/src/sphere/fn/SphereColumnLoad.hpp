@@ -25,6 +25,7 @@ struct SphereColumnLoad {
     double sinkingLidM;        // m of conductive lid attached to sinking layers
     double basaltBaseM;        // depth to the base of the solid basalt layer
     double basaltBaseLoadKgM2; // rock above that base, excluding air and water
+    double basaltDensityKgM3;  // metamorphic effective density of buried basalt (Ito & Kennedy 1971)
     SphereSinkingLoad sinking;
 };
 

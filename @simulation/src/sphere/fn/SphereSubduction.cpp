@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1328 lines).
+// Transit and arc projection stay in that contact's owner (1440 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -14,6 +14,7 @@
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SedimentMelting.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
@@ -92,6 +93,28 @@ void supplyWedge(std::span<ArcSupply> arc, const TriangleSample& wedge, ArcSuppl
     arc[wedge.v[largest]].water += remainder.water;
 }
 
+void supplySedimentMelt(std::span<MagmaticCrust> magma, const TriangleSample& wedge, MagmaticStock melt) {
+    const size_t largest = size_t(std::max_element(wedge.w.begin(), wedge.w.end()) - wedge.w.begin());
+    MagmaticStock remainder = melt;
+    for (size_t k = 0; k < wedge.v.size(); ++k) {
+        if (k == largest || wedge.w[k] <= 0.0) continue;
+        const double vol = melt.volume * wedge.w[k];
+        const double enth = melt.enthalpy * wedge.w[k];
+        const double wat = melt.water * wedge.w[k];
+        auto& dst = magma[size_t(wedge.v[k])].felsic;
+        dst.volume += vol;
+        dst.enthalpy += enth;
+        dst.water += wat;
+        remainder.volume -= vol;
+        remainder.enthalpy -= enth;
+        remainder.water -= wat;
+    }
+    auto& dst = magma[size_t(wedge.v[largest])].felsic;
+    dst.volume += remainder.volume;
+    dst.enthalpy += remainder.enthalpy;
+    dst.water += remainder.water;
+}
+
 SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basalt, double attached, double swept) {
     if (attached <= 0.0 || swept <= 0.0) return {};
     const double upper = std::min(basalt, area * CrustHydrationDepthM);
@@ -112,15 +135,24 @@ SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basa
     return withdrawn;
 }
 
-double forcedSlideM(const IcoEdge& edge, double compression, double donorLid,
-                    double damage, double massExcess, double attachedExcess, double wantedM) {
-    // Intact lithosphere resists bending (~20 MPa effective fiber/shear stress across
-    // the ~25% elastic core, ~0.15-0.30 TN/m; Conrad & Hager 1999; Gurnis et al. 2004),
-    // while damaged plate boundaries weaken strongly (97%) so mature trenches stay open
-    // while intact plate interiors remain locked.
+double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, double intactElasticThicknessM,
+                    double damage, double faultPlasticM, double massExcess, double attachedExcess, double wantedM) {
+    // Elastic bending work per trench metre F_bend = (1 - 0.96*d) * D(Te) / (2 R_bend^2)
+    // (Lallemand et al. 2008, credits/planet.md) using the local intact Burov-Diament elastic
+    // thickness bounded by plastic bending yield (~0.26 * H_lid), plus remaining shear-zone
+    // fault resistance weakened by diffuse damage or inherited localized plastic slip (Li & Gurnis 2024).
     constexpr double contactStressPa = 20e6;
-    const double elasticLid = 0.25 * donorLid;
-    const double hinge = contactStressPa * elasticLid * (1.0 - 0.97 * damage);
+    const double bendRadius = slabBendRadiusM();
+    const double bendTe = std::min(std::max(0.0, intactElasticThicknessM), 0.26 * donorLid);
+    const double rawBendingForce = 0.5 * lithosphericFlexuralRigidity(bendTe) / (bendRadius * bendRadius);
+    const double dmgClamped = std::clamp(damage, 0.0, 1.0);
+    const double damageFactor = 1.0 - 0.96 * dmgClamped;
+    const double bendingForce = damageFactor * rawBendingForce;
+    const double faultWeakening = std::min(1.0 - 0.97 * dmgClamped,
+                                           inheritedFaultStrengthShare(faultPlasticM));
+    const double intactResistance = contactStressPa * (0.25 * donorLid);
+    const double faultForce = std::max(0.0, intactResistance - rawBendingForce) * faultWeakening;
+    const double hinge = bendingForce + faultForce;
     const double slope = slabPathBurialM(1.0);
     // In an isotropic viscoplastic membrane, scalar fault damage weakens both shear and
     // normal traction on the fault cell, whereas rock-on-rock normal compression across a
@@ -146,7 +178,7 @@ double retractingSlideM(const IcoEdge& edge, double compression, double damage, 
     if (path.pending.empty() || !(dtYears > 0.0)) return 0.0;
     // A buoyant shallow slab rises back up the dipping interface at finite Stokes
     // speed when net buoyancy exceeds trench normal compression plus any connected deep
-    // pull (Gurnis et al. 2004; Stern 2002, credits/planet.md).
+    // pull (Gurnis et al. 2004; Stern 2002; Lallemand et al. 2008, credits/planet.md).
     const double slope = slabPathBurialM(1.0);
     const double buoyLoad = Gravity * slope * std::max(0.0, -path.signedAttachedKg) / edge.length;
     const double normalPush = std::max(0.0, compression)
@@ -156,7 +188,11 @@ double retractingSlideM(const IcoEdge& edge, double compression, double damage, 
     if (buoyLoad <= opposing) return 0.0;
     const double extent = path.pending.front().farM;
     if (!(extent > 0.0)) return 0.0;
-    return std::min(extent, dtYears * JulianYear * (buoyLoad - opposing) / (BasalDrag * extent));
+    // Cap exhumation at the neutral burial depth where remaining buoyancy balances
+    // opposing compression + deep pull so a long step never overshoots.
+    const double stopDepth = slabPathBurialM(extent) * std::max(0.0, opposing / buoyLoad);
+    const double available = std::max(0.0, extent - slabPathDistanceM(stopDepth));
+    return std::min(available, dtYears * JulianYear * (buoyLoad - opposing) / (BasalDrag * extent));
 }
 
 } // namespace
@@ -193,6 +229,7 @@ Vec3 slabPullForceAt(const SpherePlanet& planet, std::size_t cell, std::span<con
 
 struct SubductionColumn {
     double lidM{};
+    double elasticM{};
     SphereColumnLoad load{};
 };
 
@@ -234,6 +271,7 @@ struct SubductionBlockOut {
     std::vector<SubductionStagedJob> staged;
     std::vector<SubductionFluxDeduct> fluxDeducts;
     std::vector<std::pair<int32_t, double>> accreted;
+    std::vector<std::pair<int32_t, double>> accretedBasaltSed;
     std::vector<SubductionArcEvent> arcEvents;
     std::vector<SubductionPullInit> pullInits;
     std::vector<int32_t> overridingHits;
@@ -246,6 +284,7 @@ struct SubductionBlockOut {
         staged.clear();
         fluxDeducts.clear();
         accreted.clear();
+        accretedBasaltSed.clear();
         arcEvents.clear();
         pullInits.clear();
         overridingHits.clear();
@@ -371,12 +410,12 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 if (needMaficHost) localMafic += planet.basalt[size_t(i)] + planet.basaltSediment[size_t(i)];
                 const double lid = lithosphereDepthAt(planet, size_t(i));
                 if (lid > 0.0) {
-                    columns[size_t(i)] = {lid, hasCachedLoads
+                    columns[size_t(i)] = {lid, effectiveElasticThicknessM(planet, size_t(i), false), hasCachedLoads
                         ? cachedColumnLoads[size_t(i)]
                         : sphereSubductionColumnAt(planet, size_t(i), lid)};
                     if (!openedCells.empty() && openedCells[size_t(i)]) hasOpen = 1;
                 } else {
-                    columns[size_t(i)] = {lid, {}};
+                    columns[size_t(i)] = {lid, 0.0, {}};
                     hasOpen = 1;
                 }
             }
@@ -394,11 +433,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     }
     const double drained = -exact::expm1(-dtYears / (24.0 * Myr));
     double sinkingFelsic = 0.0, recycledBasalt = 0.0, sinkingWater = 0.0;
-    double remainingWater = 0.0, returnedWater = 0.0, retainedWater = 0.0, reattachedWater = 0.0;
+    double remainingWater = 0.0, returnedWater = 0.0, retainedWater = 0.0, reattachedWater = 0.0, magmaticSedimentWater = 0.0;
     double remainingLid = 0.0, surfaceArea = 0.0;
     double sunkMaficHost = 0.0;
     const double carbonatePerMafic = maficHost > 0.0 ? planet.carbon.carbonateMol / maficHost : 0.0;
-    double shallowCarbon = 0.0, arrivingCarbon = 0.0, detachedCarbon = 0.0, reattachedCarbon = 0.0;
+    double shallowCarbon = 0.0, arrivingCarbon = 0.0, arcDissolvedCarbon = 0.0, detachedCarbon = 0.0, reattachedCarbon = 0.0;
     auto& pathSlot = sc.pathSlot;
     const size_t pathSlotSize = (!compression.empty() || !paths.empty()) ? grid.edges.size() : 0;
     pathSlot.resize(pathSlotSize);
@@ -637,7 +676,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             const auto rock = slabPathInventory(contact.path);
             recycledBasalt += rock.basalt + rock.basaltSediment + rock.residue;
             sinkingFelsic += rock.felsicSediment;
-            retainedWater += rock.shallowWater + rock.buriedWater;
+            retainedWater += rock.shallowWater + rock.buriedWater + rock.shallowFluidWater + rock.buriedFluidWater;
             detachedCarbon += rock.carbonateMol;
             contact.path.pending.clear();
             contact.path.signedAttachedKg = 0.0;
@@ -654,6 +693,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     const bool hasAltered = !planet.alteredCrust.empty();
     const bool hasCompression = !compression.empty();
     const bool hasEdgeFlux = !edgeFlux.empty();
+    const bool hasFaultSlip = planet.tectonics.faultPlasticSlipM.size() == size_t(n);
     // Minimum physical opening slip (0.5 mm/yr * dt, capped at 500 m) prevents sub-millimeter
     // numerical noise from spawning permanent shallow underthrust slots.
     const double minOpenSlideM = std::min(500.0, 5.0e-4 * dtYears);
@@ -670,11 +710,24 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 const Column& column = columns[size_t(i)];
                 const auto& rock = column.load.sinking;
                 const double solid = 1.0 - planet.magmaShare[size_t(i)];
-                const double buoyancy = std::clamp(solid * rock.excessKgM2 / 1.0e6, 0.0, 1.0);
+                const double cellArea = grid.area[size_t(i)];
+                // Solid trench sediment thickness (Lallemand et al. 2024, credits/planet.md):
+                // sediment above 625 m scrapes off onto the overriding plate and does not oppose entry.
+                const double cellBasaltSed = planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[size_t(i)];
+                const double solidSedM = (planet.sediment[size_t(i)] + cellBasaltSed)
+                    * rock.sedimentShare / cellArea;
+                const double entryScrapedShare = (hasEdgeFlux && solidSedM > TrenchSedimentCapacityM)
+                    ? (1.0 - TrenchSedimentCapacityM / solidSedM) : 0.0;
+                const double scrapedSedExcessKgM2 = entryScrapedShare
+                    * (sedimentVolume(planet, size_t(i)) * rock.sedimentShare / cellArea)
+                    * (SedimentDensity - MantleDensity);
+                const double entryExcessKgM2 = rock.excessKgM2 - scrapedSedExcessKgM2;
+                const double entryEclogiteExcessKgM2 = rock.eclogiteExcessKgM2 - scrapedSedExcessKgM2;
+                const double buoyancy = std::clamp(solid * entryExcessKgM2 / 1.0e6, 0.0, 1.0);
                 // Coherent oceanic slabs sustain deep subduction once thermal thickness
                 // exceeds ~22 km (van Hunen & van den Berg 2008; Sizova et al. 2010).
                 const bool coherentSlab = !rock.continental && column.lidM >= 22'000.0;
-                const double deepBuoyancy = coherentSlab ? std::clamp(solid * rock.eclogiteExcessKgM2 / 1.0e6, 0.0, 1.0) : 0.0;
+                const double deepBuoyancy = coherentSlab ? std::clamp(solid * entryEclogiteExcessKgM2 / 1.0e6, 0.0, 1.0) : 0.0;
                 const uint8_t deg = grid.degree[size_t(i)];
                 if (column.lidM > 0.0 && (openedCells.empty() || !openedCells[size_t(i)])) {
                     int bestEdge = -1;
@@ -749,8 +802,12 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         const double deepPull = hasSlabPull ? slabPullMass[size_t(i)][k] : 0.0;
                         if (!hasCompression && !staged[k] && established && buoyancy > 0.0) {
                             swept[k] = closing * edge.length * buoyancy;
-                        } else if (hasCompression && (staged[k] || (column.load.sinkingLidM > 0.0 && (deepBuoyancy > 0.0 || rock.excessKgM2 > columns[size_t(other)].load.sinking.excessKgM2)))) {
+                        } else if (hasCompression && (staged[k] || (column.load.sinkingLidM > 0.0 && (deepBuoyancy > 0.0 || entryExcessKgM2 > columns[size_t(other)].load.sinking.excessKgM2)))) {
                             const double damage = std::max(planet.tectonics.damage[size_t(i)], planet.tectonics.damage[size_t(other)]);
+                            const double faultSlip = hasFaultSlip
+                                ? std::max(double(planet.tectonics.faultPlasticSlipM[size_t(i)]),
+                                           double(planet.tectonics.faultPlasticSlipM[size_t(other)]))
+                                : 0.0;
                             const double attached = deepPull + (slot >= 0 ? paths[size_t(slot)].path.signedAttachedKg : 0.0);
                             double slide = 0.0;
                             // Unified physical slab transit (W3-C2): all subducting lithosphere
@@ -761,8 +818,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             // attached buoyancy, transiting SlabPath without bypasses.
                             if ((staged[k] || canOpenNewSlot) &&
                                 (staged[k] || established || (localizedFault && (coherentSlab || rock.wholeColumnExcessKgM2 > columns[size_t(other)].load.sinking.wholeColumnExcessKgM2)))) {
-                                slide = forcedSlideM(edge, compression[size_t(edgeIndex)], column.lidM, damage,
-                                                     rock.excessKgM2, attached,
+                                slide = forcedSlideM(edge, compression[size_t(edgeIndex)], column.lidM, column.elasticM,
+                                                     damage, faultSlip, entryExcessKgM2, attached,
                                                      closing * dtYears * solid);
                                 if (!staged[k] && slide < minOpenSlideM) slide = 0.0;
                                 candidateSlide[k] = slide;
@@ -809,12 +866,13 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 double basaltSediment = 0.0;
                 double felsicSediment = 0.0;
                 double scrapedFelsic = 0.0;
+                double scrapedBasaltSed = 0.0;
                 double residue = 0.0;
                 SlabWater withdrawn;
                 if (closingArea > 0.0) {
                     sinking = -approx::expm1(-dtYears * closingArea / area);
                     const double activeExcess = !hasCompression ? std::max(0.0, rock.excessKgM2)
-                        : std::max(0.0, std::max(rock.excessKgM2, rock.eclogiteExcessKgM2));
+                        : std::max(0.0, std::max(entryExcessKgM2, rock.eclogiteExcessKgM2 - scrapedSedExcessKgM2));
                     enteredMass = sinking * area * activeExcess;
                     if (hasLid) {
                         planet.solidLid[size_t(i)] = float(column.lidM - column.load.sinkingLidM * sinking);
@@ -825,16 +883,14 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     attachedBasalt = planet.basalt[size_t(i)] * rock.basaltShare;
                     basalt = attachedBasalt * sinking;
                     const double sedimentShare = sinking * rock.sedimentShare;
-                    basaltSediment = planet.basaltSediment[size_t(i)] * sedimentShare;
                     // Partition trench sediment by subduction channel capacity (625 m median solid
                     // thickness, Lallemand et al. 2024; Clift & Vannucchi 2004, credits/planet.md):
-                    // thin pelagic cover subducts while thick continental wedges scrape off into
-                    // the overriding accretionary prism.
+                    // both felsic and basaltic sediment scrape off proportionally above capacity.
+                    const double totalBasaltSediment = planet.basaltSediment[size_t(i)] * sedimentShare;
                     const double totalFelsicSediment = planet.sediment[size_t(i)] * sedimentShare;
-                    const double sedM = sedimentVolume(planet, size_t(i)) / area;
-                    const double scrapedShare = sedM > TrenchSedimentCapacityM
-                        ? 1.0 - TrenchSedimentCapacityM / sedM : 0.0;
-                    const double scrapedFelsicSediment = hasEdgeFlux ? scrapedShare * totalFelsicSediment : 0.0;
+                    scrapedBasaltSed = hasEdgeFlux ? entryScrapedShare * totalBasaltSediment : 0.0;
+                    const double scrapedFelsicSediment = hasEdgeFlux ? entryScrapedShare * totalFelsicSediment : 0.0;
+                    basaltSediment = totalBasaltSediment - scrapedBasaltSed;
                     felsicSediment = totalFelsicSediment - scrapedFelsicSediment;
                     scrapedFelsic = hasEdgeFlux ? planet.felsic[size_t(i)] * sinking + scrapedFelsicSediment : 0.0;
                     if (hasEdgeFlux) planet.felsic[size_t(i)] -= planet.felsic[size_t(i)] * sinking;
@@ -846,7 +902,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         out.sinkingWater += withdrawn.shallow + withdrawn.buried;
                     }
                     planet.basalt[size_t(i)] -= basalt;
-                    planet.basaltSediment[size_t(i)] -= basaltSediment;
+                    planet.basaltSediment[size_t(i)] -= totalBasaltSediment;
                     planet.sediment[size_t(i)] -= totalFelsicSediment;
                 } else if (hasLid) {
                     out.remainingLid += area * planet.solidLid[size_t(i)];
@@ -861,6 +917,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         out.recycledBasalt += recycled;
                         if (scrapedFelsic > 0.0 && share > 0.0)
                             out.accreted.emplace_back(grid.neighbors[size_t(i)][k], scrapedFelsic * share);
+                        if (scrapedBasaltSed > 0.0 && share > 0.0)
+                            out.accretedBasaltSed.emplace_back(grid.neighbors[size_t(i)][k], scrapedBasaltSed * share);
                         const int edgeIndex = grid.cellEdges[size_t(i)][k];
                         const double depth = share > 0.0
                             ? sinking * area * share / grid.edges[size_t(edgeIndex)].length
@@ -874,17 +932,25 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             const double solidBasaltM = attachedBasalt / area;
                             const double topPressure = sphereSurfaceOverburden(planet, size_t(i)) + Gravity *
                                 std::max(0.0, column.load.basaltBaseLoadKgM2 - BasaltDensity * fullBasaltM);
-                            const double middle = column.lidM > 0.0 ? (basaltTop + 0.5 * solidBasaltM) / column.lidM : 0.0;
                             const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
-                            const double basaltKelvin = std::lerp(localSurface, lidBaseK, std::clamp(middle, 0.0, 1.0));
+                            const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;
+                            const double baseShare = column.lidM > 0.0 ? std::clamp((basaltTop + solidBasaltM) / column.lidM, 0.0, 1.0) : 0.0;
+                            const double basaltTopK = std::lerp(localSurface, lidBaseK, topShare);
+                            const double basaltBaseK = std::lerp(localSurface, lidBaseK, baseShare);
+                            const double basaltKelvin = 0.5 * (basaltTopK + basaltBaseK);
+                            const double basaltSpanK = std::max(0.0, basaltBaseK - basaltTopK);
+                            const double upperBasaltM = std::min(fullBasaltM, CrustHydrationDepthM);
+                            const double shallowBasaltShare = solidBasaltM > 0.0
+                                ? std::clamp(upperBasaltM / solidBasaltM, 0.0, 1.0) : -1.0;
                             const double carbonate = (basalt + basaltSediment) * share * carbonatePerMafic;
                             out.shallowCarbon += carbonate;
                             out.staged.push_back({
                                 i, k, edgeIndex, pathSlot[size_t(edgeIndex)], depth,
                                 localMantleK, recycled, compVal, deepPullVal,
                                 {{basalt * share, basaltSediment * share, felsicSediment * share, residue * share,
-                                  withdrawn.shallow * share, withdrawn.buried * share, carbonate},
-                                 topPressure, topPressure + Gravity * BasaltDensity * solidBasaltM, basaltKelvin,
+                                  withdrawn.shallow * share, withdrawn.buried * share, 0.0, 0.0, carbonate},
+                                 topPressure, topPressure + Gravity * BasaltDensity * solidBasaltM,
+                                 basaltKelvin, basaltSpanK, shallowBasaltShare,
                                  sinking * area * share * rock.thermalExcessKgM2, column.load.sinkingLidM}
                             });
                         } else {
@@ -906,14 +972,16 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             if (hasSlabWater) {
                                 auto& water = slabWater[size_t(i)][k];
                                 if (water.shallow != 0.0 || water.buried != 0.0) {
-                                    const double shallow = water.shallow * drained;
-                                    const double buried = water.buried * drained;
-                                    water.shallow -= shallow;
-                                    water.buried -= buried;
+                                    const double bShallow = water.shallow * drained;
+                                    const double bBuried = water.buried * drained;
+                                    water.shallow -= bShallow;
+                                    water.buried -= bBuried;
                                     out.remainingWater += water.shallow + water.buried;
-                                    released = shallow * shallowReturn + buried * buriedReturn;
+                                    const double legacyReturned = hasCompression
+                                        ? 0.0 : (bShallow * shallowReturn + bBuried * buriedReturn);
+                                    released = legacyReturned;
                                     out.returnedWater += released;
-                                    out.retainedWater += (shallow + buried) - released;
+                                    out.retainedWater += (bShallow + bBuried) - legacyReturned;
                                 }
                             }
                             if (recycled > 0.0 || released > 0.0) {
@@ -932,6 +1000,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         out.recycledBasalt += recycled;
                         if (scrapedFelsic > 0.0 && share > 0.0)
                             out.accreted.emplace_back(grid.neighbors[size_t(i)][k], scrapedFelsic * share);
+                        if (scrapedBasaltSed > 0.0 && share > 0.0)
+                            out.accretedBasaltSed.emplace_back(grid.neighbors[size_t(i)][k], scrapedBasaltSed * share);
                         const SlabPathMaterial material{basalt * share, basaltSediment * share, felsicSediment * share,
                                                         residue * share, withdrawn.shallow * share, withdrawn.buried * share};
                         const double deliveredExcessKg = enteredMass * share;
@@ -949,14 +1019,18 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         double released = 0.0;
                         if (hasSlabWater) {
                             auto& water = slabWater[size_t(i)][k];
-                            const double shallow = water.shallow * drained;
-                            const double buried = water.buried * drained;
-                            water.shallow += material.shallowWater - shallow;
-                            water.buried += material.buriedWater - buried;
+                            const double bShallow = water.shallow * drained;
+                            const double bBuried = water.buried * drained;
+                            water.shallow += material.shallowWater - bShallow;
+                            water.buried += material.buriedWater - bBuried;
                             out.remainingWater += water.shallow + water.buried;
-                            released = shallow * shallowReturn + buried * buriedReturn;
+                            // When hasCompression is true, slabWater holds residual mineral-bound water
+                            // that survived Hacker (2008) dehydration and subducts to the deep mantle.
+                            const double legacyReturned = hasCompression
+                                ? 0.0 : (bShallow * shallowReturn + bBuried * buriedReturn);
+                            released = legacyReturned;
                             out.returnedWater += released;
-                            out.retainedWater += (shallow + buried) - released;
+                            out.retainedWater += (bShallow + bBuried) - legacyReturned;
                         }
                         if (recycled > 0.0 || released > 0.0) {
                             const int32_t edge = grid.cellEdges[size_t(i)][k];
@@ -1001,6 +1075,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             }
         }
         for (const auto& [cell, f] : out.accreted) planet.felsic[size_t(cell)] += f;
+        for (const auto& [cell, bs] : out.accretedBasaltSed) planet.basaltSediment[size_t(cell)] += bs;
         for (const auto& pi : out.pullInits) {
             if (slabPullMass.empty()) slabPullMass.resize(size_t(n));
             slabPullMass[size_t(pi.cell)][pi.side] += pi.mass;
@@ -1046,12 +1121,12 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                                       dtYears, job.ambientK);
         }
     };
-    if (workers && allStaged.size() >= 256) workers->parallelFor(int(allStaged.size()), phase2Active, 256);
+    if (workers && allStaged.size() >= 64) workers->parallelFor(int(allStaged.size()), phase2Active, 32);
     else phase2Active(0, int(allStaged.size()));
 
     // Phase 2B: conductively hold or buoyantly exhume stalled existing paths directly in
     // cache-linear slot order, while summing remaining water of [0, initialPaths) in parallel.
-    constexpr size_t PathBlockSize = 512;
+    constexpr size_t PathBlockSize = 256;
     const int pathBlocks = int((initialPaths + PathBlockSize - 1) / PathBlockSize);
     auto& stalledBlocks = sc.stalledBlocks;
     if (stalledBlocks.size() != size_t(pathBlocks)) stalledBlocks.resize(size_t(pathBlocks));
@@ -1105,8 +1180,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         bOut.pathWater += advanceSlabPathStalled(path, dtYears, ambientK);
                     }
                 } else {
-                    for (const auto& parcel : path.pending)
-                        bOut.pathWater += parcel.intake.material.shallowWater + parcel.intake.material.buriedWater;
+                    for (const auto& parcel : path.pending) {
+                        const auto& pm = parcel.intake.material;
+                        bOut.pathWater += pm.shallowWater + pm.buriedWater + pm.shallowFluidWater + pm.buriedFluidWater;
+                    }
                 }
             }
         }
@@ -1122,19 +1199,24 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             const int i = item.cell;
             const auto& ret = item.ret;
             const auto& rm = ret.material;
-            const double retWater = rm.shallowWater + rm.buriedWater;
+            const double retBoundWater = rm.shallowWater + rm.buriedWater;
+            const double retFluidWater = rm.shallowFluidWater + rm.buriedFluidWater;
             if (rm != SlabPathMaterial{} || ret.lidVolumeM3 > 0.0) {
                 planet.basalt[size_t(i)] += rm.basalt;
                 planet.basaltSediment[size_t(i)] += rm.basaltSediment;
                 planet.sediment[size_t(i)] += rm.felsicSediment;
-                if (rm.residue > 0.0 || retWater > 0.0) {
+                if (rm.residue > 0.0 || retBoundWater > 0.0) {
                     if (planet.alteredCrust.empty()) planet.alteredCrust.resize(size_t(n));
                     auto& altered = planet.alteredCrust[size_t(i)];
                     altered.residue += rm.residue;
                     altered.shallowWater += rm.shallowWater;
                     altered.buriedWater += rm.buriedWater;
                 }
-                reattachedWater += retWater;
+                reattachedWater += retBoundWater;
+                if (retFluidWater > 0.0) {
+                    returnedWater += retFluidWater;
+                    if (!planet.marineCellM3.empty()) placeSphereSurfaceWater(planet, size_t(i), retFluidWater);
+                }
                 reattachedCarbon += rm.carbonateMol;
                 if (hasLid && ret.lidVolumeM3 > 0.0) {
                     const double area = grid.area[size_t(i)];
@@ -1146,8 +1228,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         }
     }
     for (size_t slot = initialPaths; slot < paths.size(); ++slot) {
-        for (const auto& parcel : paths[slot].path.pending)
-            remainingWater += parcel.intake.material.shallowWater + parcel.intake.material.buriedWater;
+        for (const auto& parcel : paths[slot].path.pending) {
+            const auto& pm = parcel.intake.material;
+            remainingWater += pm.shallowWater + pm.buriedWater + pm.shallowFluidWater + pm.buriedFluidWater;
+        }
     }
 
     for (size_t idx = 0; idx < allStaged.size(); ++idx) {
@@ -1157,8 +1241,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         const auto& delivery = deliveries[idx];
         const auto& material = delivery.delivered;
         arrivingCarbon += material.carbonateMol;
+        arcDissolvedCarbon += delivery.dissolvedCarbonateMol;
         planet.tectonics.slabBasalt[size_t(i)][k] += material.basalt + material.basaltSediment + material.residue - job.recycled;
-        sinkingFelsic += material.felsicSediment;
         if (delivery.deliveredExcessKg != 0.0 && slabPullMass.empty()) slabPullMass.resize(size_t(n));
         if (!slabPullMass.empty()) {
             double& mass = slabPullMass[size_t(i)][k];
@@ -1166,18 +1250,46 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             const double edgeLen = grid.edges[size_t(job.edgeIndex)].length;
             if (delivery.deliveredExcessKg <= 0.0 && mass < PrunePullKgPerM * edgeLen) mass = 0.0;
         }
-        double released = 0.0;
+        // Hacker (2008), credits/planet.md: pore fluid liberated during 0-100 km descent
+        // arrives directly at the arc base (available immediately for sediment melting and
+        // wedge fluxing), while surviving mineral-bound water drains into the deep mantle.
+        double released = material.shallowFluidWater + material.buriedFluidWater;
         if (hasSlabWater) {
             auto& water = slabWater[size_t(i)][k];
-            const double shallow = water.shallow * drained;
-            const double buried = water.buried * drained;
-            water.shallow += material.shallowWater - shallow;
-            water.buried += material.buriedWater - buried;
+            const double bShallow = water.shallow * drained;
+            const double bBuried = water.buried * drained;
+            water.shallow += material.shallowWater - bShallow;
+            water.buried += material.buriedWater - bBuried;
             remainingWater += water.shallow + water.buried;
-            released = shallow * shallowReturn + buried * buriedReturn;
-            returnedWater += released;
-            retainedWater += (shallow + buried) - released;
+            const double legacyReturned = hasCompression
+                ? 0.0 : (bShallow * shallowReturn + bBuried * buriedReturn);
+            released += legacyReturned;
+            retainedWater += (bShallow + bBuried) - legacyReturned;
+        } else if (material.shallowWater > 0.0 || material.buriedWater > 0.0) {
+            retainedWater += material.shallowWater + material.buriedWater;
         }
+        // Wet pelitic sediment melting at sub-arc depths (Hermann & Spandler 2008, credits/planet.md):
+        // melted felsic sediment and its absorbed water enter overriding arc magmaticCrust.felsic.
+        double meltedSediment = 0.0;
+        if (material.felsicSediment > 0.0 && released > 0.0 && delivery.arcTopPressurePa > 0.0) {
+            const SedimentMelt sm = sedimentMelt(delivery.arcTopPressurePa, delivery.arcTopKelvin,
+                                                 material.felsicSediment, released);
+            if (sm.volumeM3 > 0.0) {
+                meltedSediment = sm.volumeM3;
+                released -= sm.waterM3;
+                magmaticSedimentWater += sm.waterM3;
+                if (planet.magmaticCrust.empty()) planet.magmaticCrust.resize(size_t(n));
+                if (!arcGeometry || arcGeometry->grid != planet.grid)
+                    arcGeometry = buildArcGeometry(planet.grid, workers);
+                const int side = grid.edges[size_t(job.edgeIndex)].left == i ? 0 : 1;
+                const double meltEnthalpy = sm.volumeM3 * FelsicDensity
+                    * (SilicateFusionJkg + SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.surfaceKelvin));
+                supplySedimentMelt(planet.magmaticCrust, arcGeometry->wedge[size_t(job.edgeIndex)][side],
+                                   {sm.volumeM3, meltEnthalpy, sm.waterM3});
+            }
+        }
+        sinkingFelsic += material.felsicSediment - meltedSediment;
+        returnedWater += released;
         if (job.recycled > 0.0 || released > 0.0) {
             anyArcEvents = true;
             if (!arcGeometry || arcGeometry->grid != planet.grid)
@@ -1224,7 +1336,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     }
     planet.ledger.interiorFelsic += sinkingFelsic;
     planet.ledger.interiorBasalt += recycledBasalt;
-    releaseSlabWater(planet, remainingWater, returnedWater, retainedWater, reattachedWater);
+    releaseSlabWater(planet, remainingWater, returnedWater, retainedWater, reattachedWater, magmaticSedimentWater);
     if (returnedWater > 0.0 && !planet.marineCellM3.empty())
         for (size_t cell = 0; cell < arcSupply.size(); ++cell)
             placeSphereSurfaceWater(planet, cell, arcSupply[cell].water);
@@ -1233,7 +1345,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     planet.carbon.carbonateMol -= shallowCarbon;
     const double directCarbon = maficHost > 0.0 ? std::min(planet.carbon.carbonateMol, initialCarbonate * (sunkMaficHost / maficHost)) : 0.0;
     const double carbonateSinking = planet.carbon.carbonateMol > 0.0 ? directCarbon / planet.carbon.carbonateMol : 0.0;
-    stepSlabCarbon(planet, carbonateSinking, drained);
+    stepSlabCarbon(planet, carbonateSinking, drained, arcDissolvedCarbon, !hasCompression);
     planet.carbon.carbonateMol += reattachedCarbon;
     planet.carbon.slabMol += arrivingCarbon;
     planet.carbon.mantleMol += detachedCarbon;

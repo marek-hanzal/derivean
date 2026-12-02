@@ -278,6 +278,8 @@ Mulder, T., Syvitski, J. P. M. (1995). Turbidity currents generated at river mou
 
 Mulder, T., Syvitski, J. P. M., Migeon, S., Faugères, J.-C., Savoye, B. (2003). Marine hyperpycnal flows: initiation, behavior and related deposits. A review. *Marine and Petroleum Geology* 20(6–8), 861–882. doi:10.1016/j.marpetgeo.2003.01.003
 
+Bagnold, R. A. (1962). Auto-suspension of transported sediment; turbidity currents. *Proceedings of the Royal Society of London. Series A* 265(1322), 315–319. [doi:10.1098/rspa.1962.0012](https://doi.org/10.1098/rspa.1962.0012)
+
 Mulder, T., Alexander, J. (2001). The physical character of subaqueous sedimentary density flows and their deposits. *Sedimentology* 48(2), 269–299. [doi:10.1046/j.1365-3091.2001.00360.x](https://doi.org/10.1046/j.1365-3091.2001.00360.x)
 
 Harris, P. T., Whiteway, T. (2011). Global distribution of large submarine canyons: Geomorphic differences between active and passive continental margins. *Marine Geology* 285(1–4), 69–86. doi:10.1016/j.margeo.2011.05.008

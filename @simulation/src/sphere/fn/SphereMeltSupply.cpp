@@ -81,6 +81,22 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
 
 } // namespace
 
+double mantleBasaltFraction(const SpherePlanet& planet) {
+    // Secular whole-mantle MORB depletion (Nakagawa et al. 2012 Table 1; Nielsen & Hopper 2004;
+    // Xie & Tackley 2004; Dziewonski & Anderson 1981 PREM, credits/planet.md): compare extracted
+    // crustal/slab basalt mass against the whole solid mantle (~4.01e24 kg) rather than the
+    // smaller upper-mantle ledger cap, with a smooth reserve taper over the final 10% of stock.
+    if (!(planet.ledger.initialBasalt > 0.0)) return PrimordialBasaltFraction;
+    const double extractedBasalt = std::max(0.0, planet.ledger.initialBasalt - planet.ledger.interiorBasalt);
+    const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
+        * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    const double physFraction = solidMantleMass > 0.0
+        ? std::max(0.0, PrimordialBasaltFraction - (extractedBasalt * BasaltDensity) / solidMantleMass)
+        : PrimordialBasaltFraction;
+    const double reserveScale = std::clamp(planet.ledger.interiorBasalt / (0.10 * planet.ledger.initialBasalt), 0.0, 1.0);
+    return physFraction * reserveScale;
+}
+
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
                             const MantleWaterSliceLookup* externalWaterLookup) {
     const double lid = planet.solidLid[cell];
@@ -143,16 +159,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
             : 0.0;
         localWaterLookup = prepareMantleWaterLookup(mantleWaterFraction);
     }
-    // Secular mantle basalt depletion relative to Earth's silicate mantle mass
-    // (Nielsen & Hopper 2004; Xie & Tackley 2004; Nakagawa et al. 2012).
-    const double totalMantleMassKg = (mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
-        + mantleMeltMassKgM2(planet.state.mantlePotentialKelvin))
-        * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
-    const double extractedBasaltKg = std::max(0.0, planet.ledger.initialBasalt - planet.ledger.interiorBasalt) * BasaltDensity;
-    const double basaltFraction = (planet.ledger.initialBasalt > 0.0 && planet.ledger.interiorBasalt <= 0.0)
-        ? 0.0
-        : std::clamp(PrimordialBasaltFraction - (totalMantleMassKg > 0.0 ? extractedBasaltKg / totalMantleMassKg : 0.0),
-                     0.0, PrimordialBasaltFraction);
+    const double basaltFraction = mantleBasaltFraction(planet);
     const MantleWaterSliceLookup& waterLookup = externalWaterLookup ? *externalWaterLookup : localWaterLookup;
     double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
     if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)

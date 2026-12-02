@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (536 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (546 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
@@ -38,11 +38,13 @@ double removeRockStock(double& stock, double volume) {
     return before - stock;
 }
 
+} // namespace
+
 // Effective elastic thickness Te (Burov & Diament 1995; Watts 2001): tracks the ~800 K
 // olivine elastic core on oceans and coupled cold cratons (60-100 km), decouples to
 // (h_uc^3 + h_ml^3)^(1/3) (5-15 km) across warm quartz-feldspar lower crust in hot
 // orogens, and weakens smoothly with fault damage and partial melt.
-double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i) {
+double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool includeDamage) {
     const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[i]);
     if (!(localLid > 0.0)) return 0.0;
     const double solid = std::clamp(1.0 - double(planet.magmaShare[i]), 0.0, 1.0);
@@ -75,11 +77,18 @@ double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i) {
             te = coupled;
         }
     }
-    const double damage = planet.tectonics.damage.size() == size_t(planet.grid->cells)
+    const double damage = (includeDamage && planet.tectonics.damage.size() == size_t(planet.grid->cells))
         ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
     te *= (1.0 - 0.85 * damage) * solid;
     return std::clamp(te, 0.0, 100'000.0);
 }
+
+double lithosphericFlexuralRigidity(double elasticThicknessM) {
+    const double te = std::max(0.0, elasticThicknessM);
+    return FlexRigidityPerTe3 * te * te * te;
+}
+
+namespace {
 
 struct FlexWorkspace {
     int cachedLevel{-1};
@@ -426,7 +435,8 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             double attachedExcessKg = slabMassKg[idx];
             if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
                 const double slabVol = slabVolumeAt(planet, idx);
-                if (slabVol > 0.0) attachedExcessKg = slabVol * (ResidualDensity - AsthenosphereDensity);
+                if (slabVol > 0.0)
+                    attachedExcessKg = slabVol * (BasaltDensity / ResidualDensity) * (ResidualDensity - MantleDensity);
             }
             double slabStressOverRhoM = 0.0;
             if (attachedExcessKg > 0.0) {

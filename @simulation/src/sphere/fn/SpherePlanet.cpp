@@ -1,4 +1,4 @@
-// Planet construction and geological clock (459 lines). Startup and live
+// Planet construction and geological clock (461 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -44,7 +44,8 @@ constexpr double CoolingStepYears = 1.0 * Myr;
 constexpr double SolidStepYears = 3.5 * Myr;
 constexpr double MinCondensationStepYears = 1.0;
 // Total planetary H2O inventory (~1.30 ocean masses): 1.335e18 m³ modern surface ocean
-// (Charette & Smith 2010) plus ~0.405e18 m³ retained in mantle, hydrated crust, slabs, and escape (Hirschmann 2006).
+// (Eakins & Sharman 2010 / ETOPO1; cf. 1.332e18 m³ in Charette & Smith 2010) plus ~0.405e18 m³
+// retained in mantle, hydrated crust, slabs, and escape (Hirschmann 2006).
 constexpr double EarthOceanVolume = 1.74e18;
 constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shallow liquid stock
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
@@ -385,6 +386,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
         planet.mantleSurfaceSamples = std::move(surfSamples);
     }
     planet.tectonics.damage.assign(n, 0.0f);
+    planet.tectonics.faultPlasticSlipM.assign(n, 0.0f);
     planet.tectonics.slabBasalt.resize(n);
     planet.felsic.assign(n, 0.0);
     planet.primordialMafic.resize(n);

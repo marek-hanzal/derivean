@@ -1,4 +1,4 @@
-// Cohesive global carbon-calcium cycle (360 lines): magma-ocean CO2 degassing,
+// Cohesive global carbon-calcium cycle (363 lines): magma-ocean CO2 degassing,
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
@@ -167,19 +167,22 @@ void emitMantleCarbon(SpherePlanet& planet, double emittedMol) {
     addAtmosphericCarbon(planet, emitted);
 }
 
-void stepSlabCarbon(SpherePlanet& planet, double sinkingFraction, double drainedFraction) {
+void stepSlabCarbon(SpherePlanet& planet, double sinkingFraction, double drainedFraction,
+                    double arcDissolvedMol, bool useFallbackReturn) {
     auto& carbon = planet.carbon;
     const double drained = carbon.slabMol * drainedFraction;
     const double sinking = carbon.carbonateMol * sinkingFraction;
     carbon.carbonateMol -= sinking;
     carbon.slabMol += sinking - drained;
-    // Model a mixed slab and upper-plate reservoir. Approximate the share
-    // leaving it through arc and diffuse emissions (Kelemen and Manning 2015, credits/planet.md).
-    constexpr double SurfaceReturn = 0.5;
-    const double released = drained * SurfaceReturn;
-    carbon.silicateCalciumMol += drained;
-    carbon.mantleMol += drained - released;
-    if (released > 0.0) addAtmosphericCarbon(planet, released);
+    // When P-T slab-fluid carbonate dissolution (Lan et al. 2023) runs along SlabPath,
+    // arcDissolvedMol degasses directly to the atmosphere while undissolved carbonate
+    // in slabMol returns to the deep mantle (Kelemen & Manning 2015, credits/planet.md).
+    const double fallbackReleased = useFallbackReturn ? drained * 0.5 : 0.0;
+    const double dissolved = std::max(0.0, arcDissolvedMol);
+    carbon.silicateCalciumMol += drained + dissolved;
+    carbon.mantleMol += drained - fallbackReleased;
+    const double totalReleased = dissolved + fallbackReleased;
+    if (totalReleased > 0.0) addAtmosphericCarbon(planet, totalReleased);
 }
 
 void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {

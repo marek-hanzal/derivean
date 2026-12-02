@@ -41,10 +41,12 @@ struct LidStrengthProfile {
 // Optional minMaxViscosity ensures intact lithosphere stays >= 100x stiffer than underlying mantle on cooling.
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
                                   double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
-                                  double felsicM = 0.0, double minMaxViscosity = 0.0, double extensionShare = 0.0);
+                                  double felsicM = 0.0, double minMaxViscosity = 0.0, double extensionShare = 0.0,
+                                  double inheritedFaultYieldShare = 1.0);
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
                                              double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
-                                             double felsicM = 0.0, double minMaxViscosity = 0.0);
+                                             double felsicM = 0.0, double minMaxViscosity = 0.0,
+                                             double inheritedFaultYieldShare = 1.0);
 double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
 // Batched lengthSquared = thickness * visc / BasalDrag over [begin, end) keeping strainFactor and
 // the 8-layer yield envelope fully inlined within LidStrength.cpp.

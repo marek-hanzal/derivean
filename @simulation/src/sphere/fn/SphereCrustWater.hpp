@@ -17,7 +17,7 @@ enum class CrustWaterDestination { Surface, Vapor, Mantle, MantleMelt, Slab, Mag
 void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestination destination);
 // Reconcile the updated contacts after the new slab load has been credited.
 void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained,
-                      double reattached = 0.0);
+                      double reattached = 0.0, double magmatic = 0.0);
 double boundCrustWaterVolume(const SpherePlanet& planet);
 double slabWaterVolume(const SpherePlanet& planet);
 

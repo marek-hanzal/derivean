@@ -1,5 +1,5 @@
 // Seafloor hydrothermal hydration, bend-fault serpentinization and bound-water
-// ledger accounting share one spatial water owner (265 lines).
+// ledger accounting share one spatial water owner (268 lines).
 #include "sphere/fn/SphereCrustWater.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -171,7 +171,7 @@ double slabWaterVolume(const SpherePlanet& planet) {
         for (const auto& slab : contacts) water += slab.shallow + slab.buried;
     for (const auto& contact : planet.tectonics.underthrust) {
         const auto stock = slabPathInventory(contact.path);
-        water += stock.shallowWater + stock.buriedWater;
+        water += stock.shallowWater + stock.buriedWater + stock.shallowFluidWater + stock.buriedFluidWater;
     }
     return water;
 }
@@ -189,10 +189,12 @@ void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestinat
     }
 }
 
-void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained, double reattached) {
+void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained,
+                      double reattached, double magmatic) {
     const double available = planet.ledger.slabWater;
-    const double accounted = remaining + (returned + retained + reattached);
-    if (!(available >= 0.0 && remaining >= 0.0 && returned >= 0.0 && retained >= 0.0 && reattached >= 0.0) ||
+    const double accounted = remaining + (returned + retained + reattached + magmatic);
+    if (!(available >= 0.0 && remaining >= 0.0 && returned >= 0.0 && retained >= 0.0
+          && reattached >= 0.0 && magmatic >= 0.0) ||
         !std::isfinite(available) || !std::isfinite(accounted))
         throw std::logic_error("invalid slab water transfer");
     // Separate nonnegative sums cover the old and new contact stocks and
@@ -206,6 +208,7 @@ void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, d
     planet.surfaceWater += returned;
     planet.ledger.trappedWater += retained;
     planet.ledger.boundWater += reattached;
+    planet.ledger.magmaticWater += magmatic;
 }
 
 void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3, double totalBasaltM3) {

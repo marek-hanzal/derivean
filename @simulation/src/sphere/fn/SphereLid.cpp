@@ -27,8 +27,8 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
 
     // Linear geotherm through the lid. Only the colder mantle below the
     // crust supplies the root density contrast (Houseman et al. 1981).
-    // Compositional buoyancy (Hernlund et al. 2008 Eq. 8, credits/planet.md) adds on the
-    // same basis as twice the depth-mean thermal density anomaly.
+    // Compositional buoyancy enters the Conrad & Molnar (1997) Eq. 61 RT growth rate
+    // on the same basis as twice the depth-mean thermal density anomaly.
     const double bareBuoyancy = MantleDensity * LithosphereExpansion * contrastK * Gravity / viscosityPaS;
     const double mantleShare = root / thickness;
     const double chemicalRate = 2.0 * chemicalDensityKgM3 * Gravity / viscosityPaS;
@@ -133,6 +133,9 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
     // thickening at the bottom of a solid plate preserves shallow brittle rift/ridge damage.
     if (!planet.tectonics.damage.empty() && solidDepth <= 0.0) {
         planet.tectonics.damage[cell] = 0.0f;
+    }
+    if (planet.tectonics.faultPlasticSlipM.size() == size_t(planet.grid->cells) && solidDepth <= 0.0) {
+        planet.tectonics.faultPlasticSlipM[cell] = 0.0f;
     }
     // Quench a finite local mafic liquid stock. Only growth of the solid lid
     // can crystallize more of it, and it never supplies later ridge eruptions.
