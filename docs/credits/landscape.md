@@ -34,10 +34,10 @@ Barnes, R., Callaghan, K. L., Wickert, A. D. (2021). Computing water flow throug
 - **Model:** a depression has its own storage and stage. It spills at its sill, and reservoirs merge once sufficient water connects them.
 - **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp`, `SphereSea.cpp` and `SphereLake.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#water-storage-and-routing) gives the closed-globe adaptation and the timing approximation for inland spills.
 
-### Fredman, Sedgewick, Sleator and Tarjan 1986: pairing heaps
-Fredman, M. L., Sedgewick, R., Sleator, D. D., Tarjan, R. E. (1986). The pairing heap: A new form of self-adjusting heap. *Algorithmica* 1, 111–129. doi:10.1007/BF01840439
-- **Model:** intrusive multi-way min-heaps with $O(1)$ meld and two-pass pairing `delete-min` preserving strict total key order.
-- **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp` for compact terrace and saddle event queues during Fill–Spill–Merge basin settling.
+### Kruskal 1956: minimum spanning tree for depression merge hierarchies
+Kruskal, J. B. (1956). On the shortest spanning subtree of a graph and the traveling salesman problem. *Proceedings of the American Mathematical Society* 7(1), 48–50. doi:10.1090/S0002-9939-1956-0078686-7
+- **Model:** union-find over non-decreasing saddle edges builds the unique minimum spanning tree (binary merge tree) along which every lowest-sill spill and basin join occurs by the cut property.
+- **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp` to construct the Barnes et al. (2020, 2021) Fill–Spill–Merge depression hierarchy without per-basin event heaps.
 
 ### Spherical stream power and sediment transport
 Whipple, K. X., Tucker, G. E. (1999). Dynamics of the stream-power river incision model: Implications for height limits of mountain ranges, landscape response timescales, and research needs. *Journal of Geophysical Research* 104(B8), 17661–17674. doi:10.1029/1999JB900120

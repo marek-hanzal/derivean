@@ -1,4 +1,4 @@
-// Cohesive lake hypsometry, finite annual exchange and local pond settlement (484 lines).
+// Cohesive lake hypsometry, finite annual exchange and local pond settlement (486 lines).
 #include "sphere/fn/SphereLake.hpp"
 
 #include "landscape/fn/Forcing.hpp"
@@ -307,9 +307,11 @@ LakeBalance combinePonds(SpherePlanet& planet, std::vector<Pond>& ponds, const L
                 peer.connectedAt = std::max({peer.connectedAt, pond.connectedAt, pond.spill.level});
                 peer.joinedDuringStep = dtYears > 0.0;
                 peer.incomingRunoff += std::exchange(peer.water.runoffVolume, 0.0);
+                const size_t priorCount = peer.basin.floor.size();
                 peer.basin.floor.insert(peer.basin.floor.end(), pond.basin.floor.begin(), pond.basin.floor.end());
-                std::sort(peer.basin.floor.begin(), peer.basin.floor.end(),
-                    [&](int32_t a, int32_t b) { return shallowFirst(planet, a, b); });
+                std::inplace_merge(peer.basin.floor.begin(), peer.basin.floor.begin() + ptrdiff_t(priorCount),
+                                   peer.basin.floor.end(),
+                                   [&](int32_t a, int32_t b) { return shallowFirst(planet, a, b); });
                 pond.parent = receiver;
                 locateSpill(planet, ponds, receiver, outer, water, settling);
                 closePondCapacity(peer);

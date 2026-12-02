@@ -15,4 +15,9 @@ void settleSphereWaterBasins(const IcoGrid&, std::span<const double> floor,
                              std::span<double> marine, std::span<double> fresh, std::span<double> head,
                              Workers* workers = nullptr);
 
+// Zero-copy float floor overload (matches SpherePlanet::elevation directly).
+void settleSphereWaterBasins(const IcoGrid&, std::span<const float> floor,
+                             std::span<double> marine, std::span<double> fresh, std::span<double> head,
+                             Workers* workers = nullptr);
+
 } // namespace derivean::sim

@@ -15,8 +15,8 @@ namespace derivean::sim {
 namespace {
 
 struct MarineWorkspace {
-    std::vector<double> floor;
     std::vector<double> head;
+    std::vector<double> nextMarine;
     std::vector<int32_t> label;
     std::vector<int32_t> basin;
 };
@@ -124,7 +124,8 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
     if (std::abs(preStored - planet.surfaceWater) > preAllowance) return false;
 
     // Validate complete volume conservation on a staged copy before mutating planet.marineCellM3.
-    std::vector<double> nextMarine = planet.marineCellM3;
+    auto& nextMarine = marineWorkspace().nextMarine;
+    nextMarine.assign(planet.marineCellM3.begin(), planet.marineCellM3.end());
     double remaining = oceanVol;
     double storedMarine = poolVol, storedRem = 0.0;
     for (size_t i = 0; i < n; ++i) {
@@ -143,7 +144,7 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
     }
     const double stored = storedMarine + planet.freshwaterVolume + running;
     if (std::abs(stored - planet.surfaceWater) > preAllowance) return false;
-    planet.marineCellM3 = std::move(nextMarine);
+    planet.marineCellM3.swap(nextMarine);
     planet.seaLevel = newSeaLevel;
     planet.surfaceWater = stored;
     if (publishGeometry) publishSphereMarineGeometry(planet, false);
@@ -242,10 +243,9 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool p
     }
 
     auto& ws = marineWorkspace();
-    ws.floor.resize(n);
-    for (size_t c = 0; c < n; ++c) ws.floor[c] = double(planet.elevation[c]);
     ws.head.resize(n);
-    settleSphereWaterBasins(grid, ws.floor, planet.marineCellM3, planet.freshwaterCellM3, ws.head, workers);
+    settleSphereWaterBasins(grid, std::span<const float>(planet.elevation),
+                            planet.marineCellM3, planet.freshwaterCellM3, ws.head, workers);
 
     double freshSum = 0.0, freshRem = 0.0;
     double marineSum = 0.0, marineRem = 0.0;

@@ -27,37 +27,38 @@ double exposedRock(double cover) {
     const double index = cover * (SamplesPerShieldingDepth / FluvialCoverShieldingM);
     if (index >= Samples) return 0.0;
     const int bin = int(index);
-    return std::lerp(exposure[bin], exposure[bin + 1], index - bin);
+    return std::fma(index - bin, exposure[bin + 1] - exposure[bin], exposure[bin]);
 }
 
 struct FlowLinks {
     std::array<float, 6> share{};
     float slope{};
-    uint8_t upstream{};
 };
 
 struct FlowGraph {
     std::vector<double> discharge;
     std::vector<float> elevation;
     std::vector<FlowLinks> links;
+    std::vector<uint8_t> upstream;
     std::vector<int32_t> upstreamFirst;
     std::vector<uint8_t> drains;
 };
 
 template<class Fn>
 void forLandformVertices(Workers* workers, int count, const Fn& fn) {
-    if (workers && count >= 8192) workers->parallelFor(count, fn, 4096);
+    if (workers && count >= 4096) workers->parallelFor(count, fn, 1024);
     else fn(0, count);
 }
 
 void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span<const LandformColumn> column,
                        std::span<const LandformLayers> relief, Workers* workers) {
     const int n = int(column.size());
-    auto& [discharge, z, links, ready, drains] = graph;
+    auto& [discharge, z, links, upstream, ready, drains] = graph;
     discharge.resize(size_t(n));
     z.resize(size_t(n));
     drains.assign(static_cast<size_t>(n), 0);
     links.resize(size_t(n));
+    upstream.assign(size_t(n), 0);
     ready.clear();
 
     const auto surface = [&](int begin, int end) {
@@ -75,17 +76,19 @@ void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span
             link = {};
             if (!drains[size_t(i)]) continue;
             float total = 0.0f;
+            uint8_t upCount = 0;
             for (size_t k = 0; k < grid.neighbors[size_t(i)].size(); ++k) {
                 const int j = grid.neighbors[size_t(i)][k];
                 if (j < 0) break;
                 const float drop = z[size_t(i)] - z[size_t(j)];
-                if (drop < 0.0f && drains[size_t(j)]) ++link.upstream;
+                if (drop < 0.0f && drains[size_t(j)]) ++upCount;
                 if (drop <= 0.0f) continue;
                 const float slope = drop * grid.inverseDistance[size_t(i)][k];
                 link.share[k] = slope;
                 link.slope += slope * slope;
                 total += slope;
             }
+            upstream[size_t(i)] = upCount;
             // Split flow among all downhill faces. The near-equilateral
             // mesh uses equal contour widths (Quinn et al., credits/landscape.md).
             if (total <= 0.0f) continue;
@@ -101,7 +104,7 @@ void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span
     // rounding and relief for any worker count.
     if (ready.capacity() < size_t(n)) ready.reserve(size_t(n));
     for (int i = 0; i < n; ++i)
-        if (drains[size_t(i)] && links[size_t(i)].upstream == 0) ready.push_back(i);
+        if (drains[size_t(i)] && upstream[size_t(i)] == 0) ready.push_back(i);
     for (size_t next = 0; next < ready.size(); ++next) {
         const int i = ready[next];
         const auto& link = links[size_t(i)];
@@ -111,7 +114,7 @@ void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span
             if (part <= 0.0f) continue;
             const int j = grid.neighbors[size_t(i)][k];
             discharge[size_t(j)] += discharge[size_t(i)] * part;
-            if (drains[size_t(j)] && --links[size_t(j)].upstream == 0) ready.push_back(j);
+            if (drains[size_t(j)] && --upstream[size_t(j)] == 0) ready.push_back(j);
         }
     }
 }

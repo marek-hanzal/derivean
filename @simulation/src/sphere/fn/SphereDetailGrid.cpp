@@ -1,4 +1,4 @@
-// Midpoint topology, lumped areas and spherical lookup use the same nested mesh (286 lines).
+// Midpoint topology, lumped areas and spherical lookup use the same nested mesh (288 lines).
 #include "sphere/fn/SphereDetailGrid.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -271,11 +271,13 @@ TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const Tr
     const auto inside = childWeights(grid, split.edgeMidpoints, first, weights);
     const int32_t second = containingChild(inside);
     weights = childWeights(grid, split.childMidpoints[first], second, inside);
-    const double sum = weights[0] + weights[1] + weights[2];
-    for (double& weight : weights) weight /= sum;
-    const int32_t detailFace = Descendants * root + Children * first + second;
-    if (faceOut) *faceOut = detailFace;
-    return {sphereDetailFaceAt(grid, detailFace), weights};
+    const double invSum = 1.0 / (weights[0] + weights[1] + weights[2]);
+    weights[0] *= invSum;
+    weights[1] *= invSum;
+    weights[2] *= invSum;
+    if (faceOut) *faceOut = Descendants * root + Children * first + second;
+    const auto parent = childFace(face, split.edgeMidpoints, first);
+    return {childFace(parent, split.childMidpoints[first], second), weights};
 }
 
 int32_t locateSphereDetailVertex(const SphereDetailGrid& grid, Vec3 direction, int32_t hint) {

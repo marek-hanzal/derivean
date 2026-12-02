@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (546 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (611 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
@@ -64,15 +64,15 @@ double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool inc
         const double craton = cratonShareAt(planet, i);
         // Moho temperature controls crust-mantle mechanical decoupling: cold cratonic shields
         // stay coupled up to 60-100 km, whereas warm thick orogens (>720 K Moho) decouple.
-        const double mohoK = std::lerp(surfaceK, lidBaseK, std::clamp(felsicM / localLid, 0.0, 1.0));
+        const double mohoK = std::fma(std::clamp(felsicM / localLid, 0.0, 1.0), lidBaseK - surfaceK, surfaceK);
         const double decouple = std::clamp((mohoK - 650.0) / 150.0, 0.0, 1.0) * (1.0 - 0.65 * craton);
-        const double coupled = std::min(localLid, std::lerp(zOlivine, 1.15 * zOlivine, craton));
+        const double coupled = std::min(localLid, std::fma(craton, 0.15 * zOlivine, zOlivine));
         if (decouple > 0.0) {
             // Upper-crustal quartz-feldspar elastic thickness (~600 K isotherm, Burov & Diament 1995).
             const double zQuartz = std::min(felsicM, localLid * std::clamp((600.0 - surfaceK) / spanK, 0.0, 1.0));
             const double hMantle = std::max(0.0, zOlivine - felsicM);
             const double teDecoupled = approx::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
-            te = std::lerp(coupled, teDecoupled, decouple);
+            te = std::fma(decouple, teDecoupled - coupled, coupled);
         } else {
             te = coupled;
         }
@@ -96,7 +96,8 @@ struct FlexWorkspace {
     std::vector<std::array<double, 6>> baseWeights;
     std::vector<std::array<double, 6>> weights;
     std::vector<double> invArea;
-    std::vector<double> invDiag, scratch, applied, residual, precond, direction, partial;
+    std::vector<double> invDiag, scratch, applied, residual, precond, direction, partialA, partialB;
+    std::vector<std::array<double, 4>> partial4;
     std::vector<double> slabMassKg, externalM, kNorm, rigidityNorm, rhs, flexed, height;
     std::vector<uint8_t> brokenEdge;
 };
@@ -146,159 +147,219 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
     }
 
     const bool useBroken = anyBroken && brokenEdge.size() == grid.edges.size();
-    Workers* flexWorkers = n >= 8192 ? workers : nullptr;
     ws.invDiag.resize(size_t(n));
-    if (useBroken) {
-        forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
-            for (int i = first; i < last; ++i) {
-                const uint8_t deg = grid.degree[size_t(i)];
-                auto& w = ws.weights[size_t(i)];
-                const auto& bw = ws.baseWeights[size_t(i)];
-                w = bw;
-                for (int k = 0; k < deg; ++k) {
-                    if (brokenEdge[size_t(grid.cellEdges[size_t(i)][k])]) w[k] = 0.0;
-                }
-            }
-        });
-    }
-    const auto& activeWeights = useBroken ? ws.weights : ws.baseWeights;
-    // Exact diagonal of A = K_norm + L R L for symmetric Jacobi preconditioning.
-    forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
-        for (int i = first; i < last; ++i) {
-            const uint8_t deg = grid.degree[size_t(i)];
-            const auto& nbrs = grid.neighbors[size_t(i)];
-            const auto& w = activeWeights[size_t(i)];
-            double sumW = 0.0, nbrDiag = 0.0;
-            for (int k = 0; k < deg; ++k) {
-                const double wk = w[k];
-                if (wk == 0.0) continue;
-                sumW += wk;
-                const int j = nbrs[k];
-                const double edgeTerm = wk * ws.invArea[size_t(j)];
-                nbrDiag += rigidityNorm[size_t(j)] * edgeTerm * wk;
-            }
-            const double selfTerm = sumW * ws.invArea[size_t(i)];
-            const double diag = kNorm[size_t(i)] + rigidityNorm[size_t(i)] * selfTerm * selfTerm
-                              + nbrDiag * ws.invArea[size_t(i)];
-            ws.invDiag[size_t(i)] = 1.0 / std::max(kNorm[size_t(i)], diag);
-        }
-    });
-
     ws.scratch.resize(size_t(n));
     ws.applied.resize(size_t(n));
     ws.residual.resize(size_t(n));
     ws.precond.resize(size_t(n));
     ws.direction.resize(size_t(n));
-    const size_t blocks = size_t(lidBlockCount(n));
-    ws.partial.resize(blocks);
+    const int blockSize = lidBlockSize(n);
+    const int blocks = lidBlockCount(n);
+    ws.partialA.resize(size_t(blocks));
+    ws.partialB.resize(size_t(blocks));
+    ws.partial4.resize(size_t(blocks));
 
-    const auto reduceSum = [&] {
-        double sum = 0.0;
-        for (double v : ws.partial) sum += v;
-        return sum;
-    };
-    const auto applyAndDot = [&](std::span<const double> in, bool computeDot) {
-        const double* __restrict inPtr = in.data();
-        const double* __restrict invAPtr = ws.invArea.data();
-        const double* __restrict rigPtr = rigidityNorm.data();
-        const double* __restrict kPtr = kNorm.data();
-        const double* __restrict areaPtr = grid.area.data();
-        const auto* __restrict nbrPtr = ws.nbrs.data();
-        const auto* __restrict wPtr = activeWeights.data();
-        double* __restrict scPtr = ws.scratch.data();
-        double* __restrict appPtr = ws.applied.data();
-        forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
-            for (int i = first; i < last; ++i) {
-                const auto& nb = nbrPtr[i];
-                const auto& w = wPtr[i];
-                const double ci = inPtr[i];
-                const double sum = w[0] * (inPtr[nb[0]] - ci) + w[1] * (inPtr[nb[1]] - ci)
-                                 + w[2] * (inPtr[nb[2]] - ci) + w[3] * (inPtr[nb[3]] - ci)
-                                 + w[4] * (inPtr[nb[4]] - ci) + w[5] * (inPtr[nb[5]] - ci);
-                scPtr[i] = rigPtr[i] * (sum * invAPtr[i]);
-            }
-        });
-        forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
-            double dotSum = 0.0;
-            for (int i = first; i < last; ++i) {
-                const auto& nb = nbrPtr[i];
-                const auto& w = wPtr[i];
-                const double si = scPtr[i];
-                const double sum = w[0] * (scPtr[nb[0]] - si) + w[1] * (scPtr[nb[1]] - si)
-                                 + w[2] * (scPtr[nb[2]] - si) + w[3] * (scPtr[nb[3]] - si)
-                                 + w[4] * (scPtr[nb[4]] - si) + w[5] * (scPtr[nb[5]] - si);
-                const double val = kPtr[i] * inPtr[i] + (sum * invAPtr[i]);
-                appPtr[i] = val;
-                if (computeDot) dotSum += areaPtr[i] * inPtr[i] * val;
-            }
-            if (computeDot) ws.partial[size_t(block)] = dotSum;
-        });
-        return computeDot ? reduceSum() : 0.0;
-    };
-
-    // Project warm-started initial guess onto the exact global buoyancy balance
-    // sum(area * kNorm * w) == sum(area * rhs) (since integral of L(R L w) == 0 on S^2),
-    // eliminating any uniform-mode residual across 10k-40k cells before CG begins.
-    double rhsInt = 0.0, solInt = 0.0, kInt = 0.0, rhsScale = 0.0;
-    for (int i = 0; i < n; ++i) {
-        const double a = grid.area[size_t(i)];
-        const double k = kNorm[size_t(i)];
-        const double r = rhsIn[size_t(i)];
-        rhsInt += a * r;
-        solInt += a * k * solution[size_t(i)];
-        kInt += a * k;
-        rhsScale += a * r * r * ws.invDiag[size_t(i)];
-    }
-    if (kInt > 0.0) {
-        const double meanShift = (rhsInt - solInt) / kInt;
-        if (std::isfinite(meanShift) && std::abs(meanShift) > 0.0) {
-            for (int i = 0; i < n; ++i) solution[size_t(i)] += meanShift;
-        }
-    }
-
-    applyAndDot(solution, false);
-    forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
-        double sum = 0.0;
-        for (int i = first; i < last; ++i) {
-            const double r = rhsIn[size_t(i)] - ws.applied[size_t(i)];
-            const double z = r * ws.invDiag[size_t(i)];
-            ws.residual[size_t(i)] = r;
-            ws.precond[size_t(i)] = z;
-            ws.direction[size_t(i)] = z;
-            sum += grid.area[size_t(i)] * r * z;
-        }
-        ws.partial[size_t(block)] = sum;
-    });
-    double error = reduceSum();
-    const double target = rhsScale > 0.0 ? rhsScale * 1.0e-16 : error * 1.0e-12;
+    const auto& activeWeights = useBroken ? ws.weights : ws.baseWeights;
+    const double* __restrict invAPtr = ws.invArea.data();
+    const double* __restrict rigPtr = rigidityNorm.data();
+    const double* __restrict kPtr = kNorm.data();
+    const double* __restrict rhsPtr = rhsIn.data();
+    const double* __restrict areaPtr = grid.area.data();
+    const auto* __restrict nbrPtr = ws.nbrs.data();
+    const auto* __restrict wPtr = activeWeights.data();
+    double* __restrict invDPtr = ws.invDiag.data();
+    double* __restrict solPtr = solution.data();
+    double* __restrict scPtr = ws.scratch.data();
+    double* __restrict appPtr = ws.applied.data();
+    double* __restrict resPtr = ws.residual.data();
+    double* __restrict precPtr = ws.precond.data();
+    double* __restrict dirPtr = ws.direction.data();
+    double* __restrict partAPtr = ws.partialA.data();
+    double* __restrict partBPtr = ws.partialB.data();
+    auto* __restrict part4Ptr = ws.partial4.data();
     SphereProfile* prof = activeSphereProfile();
-    constexpr int MaxIterations = 512;
-    for (int iteration = 0; iteration < MaxIterations && error > target && std::isfinite(error); ++iteration) {
-        if (prof) prof->flexCgIters.fetch_add(1, std::memory_order_relaxed);
-        const double denom = applyAndDot(ws.direction, true);
-        if (!(denom > 0.0) || !std::isfinite(denom)) break;
-        const double step = error / denom;
-        if (!std::isfinite(step)) break;
-        forLidBlocks(n, flexWorkers, [&](int block, int first, int last) {
+
+    // Persistent-team PCG eliminates per-iteration thread-pool wakeups while fixed ascending
+    // block reductions keep 1-vs-N thread outputs bit-identical. Cap at 8 threads on L6
+    // (10 blocks/thread) and 4 threads on L4 to avoid OS barrier-preemption convoys.
+    auto runBody = [&](int tid, int teamSize, Workers::TeamBarrier& barrier) noexcept {
+        const int bBegin = (blocks * tid) / teamSize;
+        const int bEnd = (blocks * (tid + 1)) / teamSize;
+
+        if (useBroken) {
+            for (int b = bBegin; b < bEnd; ++b) {
+                const int first = b * blockSize;
+                const int last = std::min(first + blockSize, n);
+                for (int i = first; i < last; ++i) {
+                    const uint8_t deg = grid.degree[size_t(i)];
+                    auto& w = ws.weights[size_t(i)];
+                    w = ws.baseWeights[size_t(i)];
+                    for (int k = 0; k < deg; ++k) {
+                        if (brokenEdge[size_t(grid.cellEdges[size_t(i)][k])]) w[k] = 0.0;
+                    }
+                }
+            }
+            barrier.sync(teamSize);
+        }
+
+        // Exact diagonal of A = K_norm + L R L and global buoyancy projection moments.
+        for (int b = bBegin; b < bEnd; ++b) {
+            const int first = b * blockSize;
+            const int last = std::min(first + blockSize, n);
+            double rhsInt = 0.0, solInt = 0.0, kInt = 0.0, rhsScale = 0.0;
+            for (int i = first; i < last; ++i) {
+                const uint8_t deg = grid.degree[size_t(i)];
+                const auto& nbrs = grid.neighbors[size_t(i)];
+                const auto& w = wPtr[i];
+                double sumW = 0.0, nbrDiag = 0.0;
+                for (int k = 0; k < deg; ++k) {
+                    const double wk = w[k];
+                    if (wk == 0.0) continue;
+                    sumW += wk;
+                    const int j = nbrs[k];
+                    const double edgeTerm = wk * invAPtr[j];
+                    nbrDiag += rigPtr[j] * edgeTerm * wk;
+                }
+                const double selfTerm = sumW * invAPtr[i];
+                const double diag = kPtr[i] + rigPtr[i] * selfTerm * selfTerm + nbrDiag * invAPtr[i];
+                const double invD = 1.0 / std::max(kPtr[i], diag);
+                invDPtr[i] = invD;
+                const double a = areaPtr[i];
+                const double k = kPtr[i];
+                const double r = rhsPtr[i];
+                rhsInt += a * r;
+                solInt += a * k * solPtr[i];
+                kInt += a * k;
+                rhsScale += a * r * r * invD;
+            }
+            part4Ptr[b] = {rhsInt, solInt, kInt, rhsScale};
+        }
+        barrier.sync(teamSize);
+
+        // Project warm-started initial guess onto exact global buoyancy balance
+        // sum(area * kNorm * w) == sum(area * rhs) before CG begins.
+        double rhsInt = 0.0, solInt = 0.0, kInt = 0.0, rhsScale = 0.0;
+        for (int b = 0; b < blocks; ++b) {
+            rhsInt += part4Ptr[b][0];
+            solInt += part4Ptr[b][1];
+            kInt += part4Ptr[b][2];
+            rhsScale += part4Ptr[b][3];
+        }
+        if (kInt > 0.0) {
+            const double meanShift = (rhsInt - solInt) / kInt;
+            if (std::isfinite(meanShift) && std::abs(meanShift) > 0.0) {
+                for (int b = bBegin; b < bEnd; ++b) {
+                    const int first = b * blockSize;
+                    const int last = std::min(first + blockSize, n);
+                    for (int i = first; i < last; ++i) solPtr[i] += meanShift;
+                }
+                barrier.sync(teamSize);
+            }
+        }
+
+        auto teamApplyAndDot = [&](const double* __restrict inPtr, bool computeDot) -> double {
+            for (int b = bBegin; b < bEnd; ++b) {
+                const int first = b * blockSize;
+                const int last = std::min(first + blockSize, n);
+                for (int i = first; i < last; ++i) {
+                    const auto& nb = nbrPtr[i];
+                    const auto& w = wPtr[i];
+                    const double ci = inPtr[i];
+                    const double sum = w[0] * (inPtr[nb[0]] - ci) + w[1] * (inPtr[nb[1]] - ci)
+                                     + w[2] * (inPtr[nb[2]] - ci) + w[3] * (inPtr[nb[3]] - ci)
+                                     + w[4] * (inPtr[nb[4]] - ci) + w[5] * (inPtr[nb[5]] - ci);
+                    scPtr[i] = rigPtr[i] * (sum * invAPtr[i]);
+                }
+            }
+            barrier.sync(teamSize);
+            for (int b = bBegin; b < bEnd; ++b) {
+                const int first = b * blockSize;
+                const int last = std::min(first + blockSize, n);
+                double dotSum = 0.0;
+                for (int i = first; i < last; ++i) {
+                    const auto& nb = nbrPtr[i];
+                    const auto& w = wPtr[i];
+                    const double si = scPtr[i];
+                    const double sum = w[0] * (scPtr[nb[0]] - si) + w[1] * (scPtr[nb[1]] - si)
+                                     + w[2] * (scPtr[nb[2]] - si) + w[3] * (scPtr[nb[3]] - si)
+                                     + w[4] * (scPtr[nb[4]] - si) + w[5] * (scPtr[nb[5]] - si);
+                    const double val = kPtr[i] * inPtr[i] + (sum * invAPtr[i]);
+                    appPtr[i] = val;
+                    if (computeDot) dotSum += areaPtr[i] * inPtr[i] * val;
+                }
+                if (computeDot) partAPtr[b] = dotSum;
+            }
+            if (!computeDot) return 0.0;
+            barrier.sync(teamSize);
+            double sum = 0.0;
+            for (int b = 0; b < blocks; ++b) sum += partAPtr[b];
+            return sum;
+        };
+
+        teamApplyAndDot(solPtr, false);
+        for (int b = bBegin; b < bEnd; ++b) {
+            const int first = b * blockSize;
+            const int last = std::min(first + blockSize, n);
             double sum = 0.0;
             for (int i = first; i < last; ++i) {
-                solution[size_t(i)] += step * ws.direction[size_t(i)];
-                const double r = ws.residual[size_t(i)] - step * ws.applied[size_t(i)];
-                const double z = r * ws.invDiag[size_t(i)];
-                ws.residual[size_t(i)] = r;
-                ws.precond[size_t(i)] = z;
-                sum += grid.area[size_t(i)] * r * z;
+                const double r = rhsPtr[i] - appPtr[i];
+                const double z = r * invDPtr[i];
+                resPtr[i] = r;
+                precPtr[i] = z;
+                dirPtr[i] = z;
+                sum += areaPtr[i] * r * z;
             }
-            ws.partial[size_t(block)] = sum;
-        });
-        const double next = reduceSum();
-        if (!std::isfinite(next)) break;
-        const double ratio = next / error;
-        forLidBlocks(n, flexWorkers, [&](int, int first, int last) {
-            for (int i = first; i < last; ++i)
-                ws.direction[size_t(i)] = ws.precond[size_t(i)] + ratio * ws.direction[size_t(i)];
-        });
-        error = next;
+            partBPtr[b] = sum;
+        }
+        barrier.sync(teamSize);
+        double error = 0.0;
+        for (int b = 0; b < blocks; ++b) error += partBPtr[b];
+        // 1e-14 squared relative residual (~1e-7 relative L2 error on metres, matching float elevation
+        // and preserving < 0.05 m global buoyancy integral across all cells).
+        const double target = rhsScale > 0.0 ? rhsScale * 1.0e-14 : error * 1.0e-12;
+        constexpr int MaxIterations = 512;
+        for (int iteration = 0; iteration < MaxIterations && error > target && std::isfinite(error); ++iteration) {
+            if (tid == 0 && prof) prof->flexCgIters.fetch_add(1, std::memory_order_relaxed);
+            const double denom = teamApplyAndDot(dirPtr, true);
+            if (!(denom > 0.0) || !std::isfinite(denom)) break;
+            const double step = error / denom;
+            if (!std::isfinite(step)) break;
+            for (int b = bBegin; b < bEnd; ++b) {
+                const int first = b * blockSize;
+                const int last = std::min(first + blockSize, n);
+                double sum = 0.0;
+                for (int i = first; i < last; ++i) {
+                    solPtr[i] += step * dirPtr[i];
+                    const double r = resPtr[i] - step * appPtr[i];
+                    const double z = r * invDPtr[i];
+                    resPtr[i] = r;
+                    precPtr[i] = z;
+                    sum += areaPtr[i] * r * z;
+                }
+                partBPtr[b] = sum;
+            }
+            barrier.sync(teamSize);
+            double next = 0.0;
+            for (int b = 0; b < blocks; ++b) next += partBPtr[b];
+            if (!std::isfinite(next)) break;
+            const double ratio = next / error;
+            for (int b = bBegin; b < bEnd; ++b) {
+                const int first = b * blockSize;
+                const int last = std::min(first + blockSize, n);
+                for (int i = first; i < last; ++i)
+                    dirPtr[i] = precPtr[i] + ratio * dirPtr[i];
+            }
+            barrier.sync(teamSize);
+            error = next;
+        }
+    };
+
+    if (workers && n >= 2048) {
+        const int maxTeam = std::min(n >= 8192 ? 8 : 4, blocks);
+        workers->runTeam(maxTeam, runBody);
+    } else {
+        Workers::TeamBarrier dummy;
+        runBody(0, 1, dummy);
     }
 }
 
@@ -481,16 +542,20 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             }
         }
     };
-    if (workers && n >= 4096) workers->parallelFor(n, evalElev, 4096);
+    if (workers && n >= 2048) workers->parallelFor(n, evalElev, 512);
     else evalElev(0, n);
 
     flexSphereSystem(grid, ws, flexed, rhs, kNorm, rigidityNorm, brokenEdge, anyBroken, workers);
     auto& height = ws.height;
     height.resize(nSize);
-    for (int i = 0; i < n; ++i) {
-        height[size_t(i)] = externalM[size_t(i)] + flexed[size_t(i)];
-        planet.elevation[size_t(i)] = float(ReferenceDatum + height[size_t(i)]);
-    }
+    const auto writeHeight = [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            height[size_t(i)] = externalM[size_t(i)] + flexed[size_t(i)];
+            planet.elevation[size_t(i)] = float(ReferenceDatum + height[size_t(i)]);
+        }
+    };
+    if (workers && n >= 4096) workers->parallelFor(n, writeHeight, 1024);
+    else writeHeight(0, n);
 
     // Gradients use the same rounded vertex elevations as the surface query.
     // The area's normalisation and tangent projection live in the grid weights.
@@ -511,7 +576,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             planet.macroGrad[i] = slope;
         }
     };
-    if (workers && n >= 4096) workers->parallelFor(n, evalRelief, 4096);
+    if (workers && n >= 2048) workers->parallelFor(n, evalRelief, 512);
     else evalRelief(0, n);
 }
 

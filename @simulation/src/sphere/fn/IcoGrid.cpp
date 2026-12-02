@@ -1,4 +1,4 @@
-// Icosahedral topology, derived geometry and spherical lookup share this owner (311 lines).
+// Icosahedral topology, derived geometry and spherical lookup share this owner (328 lines).
 #include "sphere/fn/IcoGrid.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -242,8 +242,7 @@ IcoGrid makeIcoGrid(int level) {
     return grid;
 }
 
-int32_t locateCell(const IcoGrid& grid, Vec3 dir, int32_t hint) {
-    const Vec3 u = normalized(dir);
+int32_t locateCellUnit(const IcoGrid& grid, Vec3 u, int32_t hint) {
     int32_t cur = hint;
     double best = -2.0;
     if (cur >= 0 && cur < grid.cells) {
@@ -272,15 +271,28 @@ int32_t locateCell(const IcoGrid& grid, Vec3 dir, int32_t hint) {
     }
 }
 
-TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint, int32_t* faceOut) {
-    const Vec3 u = normalized(dir);
-    const int32_t c = locateCell(grid, u, hint);
+int32_t locateCell(const IcoGrid& grid, Vec3 dir, int32_t hint) {
+    return locateCellUnit(grid, normalized(dir), hint);
+}
+
+TriangleSample locateTriangleUnit(const IcoGrid& grid, Vec3 u, int32_t hint,
+                                  int32_t* faceOut, int32_t lastCoarseFace) {
+    if (lastCoarseFace >= 0 && size_t(lastCoarseFace) < grid.triangles.size()) {
+        const auto& f = grid.triangles[size_t(lastCoarseFace)].v;
+        const auto w = triWeights(u, grid.centre[size_t(f[0])], grid.centre[size_t(f[1])], grid.centre[size_t(f[2])]);
+        if (w[0] > 0.0 && w[1] > 0.0 && w[2] > 0.0) {
+            if (faceOut) *faceOut = lastCoarseFace;
+            const double sum = w[0] + w[1] + w[2];
+            return {f, {w[0] / sum, w[1] / sum, w[2] / sum}};
+        }
+    }
+    const int32_t c = locateCellUnit(grid, u, hint);
     const uint8_t deg = grid.degree[size_t(c)];
     const auto& nbs = grid.neighbors[size_t(c)];
     const Vec3 vc = grid.centre[size_t(c)];
 
     // Check the `deg` CCW primal triangles around `c`: (c, nbs[k], nbs[(k+1)%deg]).
-    // Pick the one with largest minimum signed weight (guarantees exact containment even right on an edge).
+    // Pick the one with largest minimum signed weight (early-exit on strict interior containment).
     int bestK = 0;
     double bestMin = -1e30;
     std::array<double, 3> bestW{1.0, 0.0, 0.0};
@@ -294,6 +306,7 @@ TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint, int32
             bestMin = m;
             bestK = k;
             bestW = w;
+            if (m > 0.0) break;
         }
     }
     const int32_t b = nbs[size_t(bestK)], a = nbs[size_t((bestK + 1) % deg)];
@@ -306,6 +319,10 @@ TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint, int32
     const double sum = w0 + w1 + w2;
     if (sum <= 0) return {{c, b, a}, {1.0, 0.0, 0.0}};
     return {{c, b, a}, {w0 / sum, w1 / sum, w2 / sum}};
+}
+
+TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint, int32_t* faceOut) {
+    return locateTriangleUnit(grid, normalized(dir), hint, faceOut, -1);
 }
 
 } // namespace derivean::sim
