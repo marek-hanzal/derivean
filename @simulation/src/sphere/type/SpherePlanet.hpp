@@ -91,6 +91,11 @@ struct PlanetaryState {
     double co2Bar{0.0004};       // bar of atmospheric CO2 column weight
     double oxygenBar{};          // bar of atmospheric O2 column weight
     double mantlePotentialKelvin{1600.0}; // K, mantle adiabat reduced to the surface pressure
+    double coreKelvin{5250.0};            // K, core temperature at the core-mantle boundary (Nimmo 2015)
+    double innerCoreRadiusM{};            // m, crystallized solid Fe-Ni inner core radius (Labrosse 2015)
+    double magneticFieldMicroT{};         // µT, surface geodynamo dipole intensity (Christensen & Aubert 2006)
+    double cmbHeatFlux{};                 // W/m², CMB heat flux into the mantle (per planet surface area)
+    double crustRecyclingFlux{};          // W/m², diagnostic reheating demand of cold subducted/foundered crust
     double equilibratingMeltKgM2{};      // kg/m² mantle melt in the last volatile partition
     bool magmaOceanClosed{};            // connected magma ocean has acquired a stiff boundary
     double heatPipeFlux{};               // W/m² released at the surface by cooling magmatic stocks

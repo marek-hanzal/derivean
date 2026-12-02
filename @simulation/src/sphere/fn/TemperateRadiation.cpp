@@ -20,10 +20,30 @@ constexpr double MinSurfaceK = 250.0;
 // Krissansen-Totton et al. (2021), Appendix A.5, in the source order
 // surface temperature, stratospheric temperature, water inventory, CO₂.
 // The rows store log10(W/m²) rounded to binary32. See credits/planet.md.
-constexpr std::array<float, FluxCount> LogFlux{
+constexpr std::array<float, FluxCount> RawLogFlux{
 #include "../../../assets/climate/olr-krissansen-totton-2021.csv"
 };
-static_assert(LogFlux.back() > 0.0f);
+static_assert(RawLogFlux.back() > 0.0f);
+
+// Enforce strict monotonicity along the surface-temperature axis (removing the
+// ~0.37 W/m² numerical wiggle on the 410-550 K Simpson-Nakajima steam plateau
+// while leaving all temperate < 350 K reference knots bit-identical).
+const auto LogFlux = [] {
+    std::array<float, FluxCount> mono = RawLogFlux;
+    for (std::size_t e = 0; e < StratosphereCount; ++e) {
+        for (std::size_t w = 0; w < WaterCount; ++w) {
+            for (std::size_t c = 0; c < CarbonCount; ++c) {
+                float prev = -1.0e9f;
+                for (std::size_t s = 0; s < SurfaceCount; ++s) {
+                    const std::size_t idx = ((s * StratosphereCount + e) * WaterCount + w) * CarbonCount + c;
+                    if (mono[idx] <= prev) mono[idx] = prev + 1.0e-4f;
+                    prev = mono[idx];
+                }
+            }
+        }
+    }
+    return mono;
+}();
 
 template<std::size_t Count>
 constexpr std::array<double, Count> temperatures(double first, double spacing) {
@@ -58,10 +78,8 @@ Interval intervalAt(const std::array<double, Count>& axis, double value) {
     return {lower, {1.0 - fraction, fraction}};
 }
 
-} // namespace
-
-double temperateLongwave(double surfaceKelvin, double stratosphereKelvin,
-                         double waterColumnPa, double carbonPartialPa) {
+double rawTemperateLongwave(double surfaceKelvin, double stratosphereKelvin,
+                            double waterColumnPa, double carbonPartialPa) {
     // The source uses linear weights in each physical axis, with log10 flux
     // at the knots. Zero and out-of-range pressures use the nearest table edge.
     const auto surface = intervalAt(SurfaceK, surfaceKelvin);
@@ -86,6 +104,34 @@ double temperateLongwave(double surfaceKelvin, double stratosphereKelvin,
     const double coldRatio = std::clamp(surfaceKelvin / MinSurfaceK, 0.0, 1.0);
     const double squared = coldRatio * coldRatio;
     return exact::exp10(interpolated) * squared * squared;
+}
+
+} // namespace
+
+double temperateLongwave(double surfaceKelvin, double stratosphereKelvin,
+                         double waterColumnPa, double carbonPartialPa) {
+    constexpr double StefanBoltzmann = 5.670374419e-8;
+    const double topStratK = StratosphereK.back();
+    double flux = rawTemperateLongwave(surfaceKelvin, std::min(stratosphereKelvin, topStratK),
+                                       waterColumnPa, carbonPartialPa);
+    if (stratosphereKelvin > topStratK) {
+        // Above the 4-knot embedded KT21 stratospheric ceiling (~236.67 K, reached past ~8.5 Gyr
+        // as solar luminosity rises), continue optically thick stratospheric emission smoothly
+        // using the local log-log stratospheric sensitivity d(ln F)/d(ln T_strat) at T = 500 K
+        // (independent of surfaceKelvin so dF/dT_surf remains strictly positive everywhere).
+        const double fPrev = rawTemperateLongwave(500.0, StratosphereK[StratosphereCount - 2],
+                                                  waterColumnPa, carbonPartialPa);
+        const double fTop = rawTemperateLongwave(500.0, topStratK, waterColumnPa, carbonPartialPa);
+        const double slope = std::clamp(
+            exact::log(std::max(fTop, 1.0e-6) / std::max(fPrev, 1.0e-6))
+                / exact::log(topStratK / StratosphereK[StratosphereCount - 2]),
+            0.0, 4.0);
+        flux *= exact::pow(stratosphereKelvin / topStratK, slope);
+        const double maxT = std::max(surfaceKelvin, stratosphereKelvin);
+        const double maxT2 = maxT * maxT;
+        flux = std::min(StefanBoltzmann * maxT2 * maxT2, flux);
+    }
+    return flux;
 }
 
 } // namespace derivean::sim

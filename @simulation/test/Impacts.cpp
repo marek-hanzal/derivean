@@ -1,4 +1,4 @@
-// Impact scaling, material transfer and live-effects checks share controlled strikes (549 lines).
+// Impact scaling, material transfer and live-effects checks share controlled strikes (557 lines).
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/MantleWater.hpp"
@@ -172,6 +172,7 @@ void testImpacts() {
                     [&](const auto& crater) { return crater.id == arrival.id; }),
             "an arrival changes terrain before the preserved catalogue is limited");
 
+    const SpherePlanet unexcavatedPlanet = planet;
     planet.craters.push_back(synthetic);
     const bool didExc = applyCratersToPlanet(planet);
     const auto [fAfter, bAfter] = sumReservoirs(planet);
@@ -514,12 +515,19 @@ void testImpacts() {
         require(modernIds.size() <= 18 && hadeanIds.size() > 8,
                 "Brown et al. live bolides follow present-day cadence and un-truncated Hadean Poisson rates");
 
-        SpherePlanet coupled = planet;
+        SpherePlanet coupled = unexcavatedPlanet;
         coupled.craters.clear();
+        if (coupled.basalt[0] + coupled.felsic[0] < 3000.0 * coupled.grid->area[0]) {
+            const double addBasalt = 5000.0 * coupled.grid->area[0];
+            coupled.basalt[0] += addBasalt;
+            coupled.ledger.initialBasalt += addBasalt;
+        }
         ImpactCrater giant = synthetic;
         giant.meltThicknessM = 600.0;
         giant.energyJoules = 3.0e23; // Chicxulub-class strike
         coupled.craters.push_back(giant);
+        coupled.freshwaterCellM3.assign(coupled.grid->cells, 0.0);
+        coupled.freshwaterVolume = 0.0;
         coupled.marineCellM3.assign(coupled.grid->cells, 500.0 * coupled.grid->area[0]);
         coupled.surfaceWater = std::accumulate(coupled.marineCellM3.begin(), coupled.marineCellM3.end(), 0.0);
         coupled.ledger.waterInventory = coupled.surfaceWater + coupled.ledger.dissolvedWater +

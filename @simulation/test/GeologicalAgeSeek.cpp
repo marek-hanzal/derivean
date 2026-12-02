@@ -1,5 +1,6 @@
-// Cohesive geological replay and material-budget suite (2053 lines). The
+// Cohesive geological replay and material-budget suite (2086 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
+#include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -1770,6 +1771,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
                                  + storedMagmaticHeat(p) / planetArea;
             stepSphereHeatPipes(p, dtYears);
             const auto flux = stepPlanetHeat(p, p.time + 0.5 * dtYears, dtSec, lidConductance(p));
+            rescaleMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.surfaceKelvin);
             p.time += dtYears;
             stepSphereTectonics(p, dtYears, {flux.conductive * dtSec, flux.mantleBoundaryM}, nullptr);
             if (p.state.heatPipeFlux > 0.0 || storedMagmaticHeat(p) > 0.0) sawHeatPipes = true;
@@ -1787,7 +1789,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
                 waterBudgetError(p) < 1.0e-12 && carbonBudgetError(p) < 1.0e-12, label);
     };
     auditWindow(10, 5.0e3, "open magma ocean conserves coupled mantle+surface+magma energy");
-    auditWindow(35, 20.0e3, "magma ocean closure and rainout conserve coupled energy");
+    auditWindow(50, 20.0e3, "magma ocean closure and rainout conserve coupled energy");
     auditWindow(10, 1.0e6, "early solid heat-pipe cooling conserves coupled energy", true);
 
     // Full geological evolution seals the magma ocean within a few Myr (not tens of Myr)
@@ -2006,8 +2008,39 @@ void testGeologicalAgeSeek() {
         const double relEnergyErr = std::abs((afterEnergy - beforeEnergy) - expectedDelta)
             / std::max(1.0, std::abs(beforeEnergy));
         require(hot.ledger.escapedWater > beforeEscaped && hot.ledger.waterInventory == beforeWater &&
-                waterBudgetError(hot) < 1.0e-12 && relEnergyErr < 1.0e-9,
-                "post-main-sequence moist greenhouse drives conservative hydrogen escape");
+                hot.state.oxygenBar > 0.0 && waterBudgetError(hot) < 1.0e-12 && relEnergyErr < 1.0e-9,
+                "post-main-sequence moist greenhouse drives conservative hydrogen escape and stoichiometric O2");
+
+        // W5-C1/C2/H1: Explicit core cooling & inner-core growth, Solomatov stagnant-lid heat-flow
+        // transition, atmospheric horizontal conductance bounding steam-plateau thermal response,
+        // and reversible magmaOceanClosed reopening under Red Giant surface remelting.
+        require(mantleBoundaryDepth(1500.0, 290.0, 0.0) > mantleBoundaryDepth(1500.0, 290.0, 1.0) * 1.5,
+                "stagnant-lid convection thickens the thermal boundary layer relative to mobile-lid scaling");
+        SpherePlanet coreTest = hot;
+        coreTest.state.coreKelvin = 4155.0;
+        coreTest.state.innerCoreRadiusM = innerCoreRadiusForKelvin(4155.0);
+        const double coreE0 = coreEnthalpyJm2(coreTest.state.coreKelvin);
+        const double ic0 = coreTest.state.innerCoreRadiusM;
+        const auto coreFlux = stepPlanetHeat(coreTest, 4.5e9, 100.0e6 * JulianYear, lidConductance(coreTest));
+        const double coreE1 = coreEnthalpyJm2(coreTest.state.coreKelvin);
+        require(coreTest.state.coreKelvin < 4155.0 && coreTest.state.innerCoreRadiusM > ic0 &&
+                coreTest.state.cmbHeatFlux > 0.0 &&
+                std::abs((coreE0 - coreE1) - coreTest.state.cmbHeatFlux * 100.0e6 * JulianYear) < 1.0e-6 * coreE0 &&
+                coreFlux.radiogenic > coreTest.state.cmbHeatFlux,
+                "explicit finite core reservoir cools, grows inner core, and conserves CMB enthalpy");
+        // Thick 270-bar solid-lid steam plateau (dOLR/dT ~ 0) must NOT spike surfaceThermalResponse to 1.0.
+        SpherePlanet steamPlateau = hot;
+        steamPlateau.state.magmaOceanClosed = true;
+        steamPlateau.surfaceKelvin = 520.0;
+        stepPlanetHeat(steamPlateau, 7.5e9, 1.0e5 * JulianYear, lidConductance(steamPlateau));
+        require(steamPlateau.state.surfaceThermalResponse < 0.25,
+                "atmospheric horizontal heat-transport conductance bounds steam-plateau thermal response");
+        // Reversible magmaOceanClosed: Red Giant insolation (12.17 Gyr) remelts surface and reopens magma ocean.
+        SpherePlanet rgb = wet;
+        rgb.state.magmaOceanClosed = true;
+        stepPlanetHeat(rgb, PresentAge + 12.17e9 - 4.57e9, 1.0e6 * JulianYear, lidConductance(rgb));
+        require(!rgb.state.magmaOceanClosed && rgb.surfaceKelvin >= PrimordialLiquidusK,
+                "Red Giant insolation remelts surface and reversibly reopens magmaOceanClosed");
     }
 
     // Versioned, compressed disk-checkpoint round-trip must preserve bit-identical deep-time history

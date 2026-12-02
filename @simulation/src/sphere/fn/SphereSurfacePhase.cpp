@@ -1,3 +1,4 @@
+// Surface condensation, evaporation, freshwater-first drawdown and lava-edge boiling (282 lines).
 #include "sphere/fn/SphereSurfacePhase.hpp"
 
 #include "core/service/Workers.hpp"
@@ -36,8 +37,7 @@ double meanPositive(double a, double b) {
 }
 
 double saturationPressure(double kelvin) {
-    if (kelvin >= WaterCriticalKelvin) return WaterCriticalPressurePa;
-    return waterPhaseAt(kelvin, std::numeric_limits<double>::infinity()).vaporPa;
+    return saturatedWaterPressurePa(kelvin);
 }
 
 double condensationDrive(double t0, double t1, double p0, double p1) {
@@ -100,10 +100,14 @@ void evaporate(SpherePlanet& planet, std::span<double> remaining, std::span<doub
     for (size_t i = 0; i < remaining.size(); ++i) {
         double& marine = planet.marineCellM3[i];
         double& fresh = planet.freshwaterCellM3[i];
-        if (remaining[i] == marine + fresh) continue;
-        // Marine occupies the upper surface wherever both stocks are present.
-        marine = std::max(0.0, remaining[i] - fresh);
-        fresh = std::min(fresh, remaining[i]);
+        const double total = marine + fresh;
+        if (remaining[i] == total) continue;
+        // Buoyant freshwater (1000 kg/m³) floats atop denser saline marine water (1025 kg/m³),
+        // so surface evaporation draws down overlying freshwater before underlying marine water.
+        const double lost = std::max(0.0, total - remaining[i]);
+        const double takeFresh = std::min(fresh, lost);
+        fresh -= takeFresh;
+        marine = std::max(0.0, marine - (lost - takeFresh));
     }
 }
 
@@ -193,21 +197,78 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
     const auto n = size_t(grid.cells);
     if (n == 0) return;
     const bool condensing = change > 0.0;
+    const bool hasElev = planet.elevation.size() == n;
+    // Derive the local latitudinal + elevation climate temperature offset strictly from
+    // committed fields (cos(lat), elevation, surface pressure) so condensation preferentially
+    // seeds cool polar/high-latitude basins and evaporation preferentially draws from warm
+    // tropical seas without depending on publishSurface-only climate caches (seek-deterministic).
+    const double pBar = std::max(0.05, planet.state.surfacePressurePa * 1.0e-5);
+    const double poleEquatorSpanK = planet.surfaceKelvin < WaterCriticalKelvin
+        ? 45.0 / (1.0 + 0.35 * std::sqrt(pBar))
+        : 0.0;
+    constexpr double ClimateLapseKPerM = 0.0065;
+    const double refElev = (planet.seaLevel != DryWaterLevel && std::isfinite(planet.seaLevel)) ? planet.seaLevel : 0.0;
+    double meanRawOffset = 0.0, areaSum = 0.0;
+    if (poleEquatorSpanK > 0.0) {
+        for (size_t i = 0; i < n; ++i) {
+            const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
+            const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
+            const double elevAboveSea = hasElev ? std::max(0.0, double(planet.elevation[i]) - refElev) : 0.0;
+            const double raw = poleEquatorSpanK * cosLat - ClimateLapseKPerM * elevAboveSea;
+            meanRawOffset += raw * grid.area[i];
+            areaSum += grid.area[i];
+        }
+        if (areaSum > 0.0) meanRawOffset /= areaSum;
+    }
+    const bool hasMagma = planet.magmaticCrust.size() == n;
+    const double boilK = std::max(273.16, planet.state.boilingKelvin);
     std::vector<double> weights(n), exposed(condensing ? 0 : n);
     const auto assignWeights = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
+            const size_t idx = size_t(i);
             if (!condensing) {
-                exposed[i] = planet.marineCellM3[i] + planet.freshwaterCellM3[i];
-                if (exposed[i] <= 0.0) continue;
+                exposed[idx] = planet.marineCellM3[idx] + planet.freshwaterCellM3[idx];
+                if (exposed[idx] <= 0.0) continue;
             }
-            const double anomaly = mantleAnomaly(planet, i);
-            const double t0 = before.kelvin + before.thermalResponse * anomaly;
-            const double t1 = after.kelvin + after.thermalResponse * anomaly;
+            const double anomaly = mantleAnomaly(planet, idx);
+            double climateOffset = 0.0;
+            if (poleEquatorSpanK > 0.0) {
+                const double z = std::clamp(std::abs(grid.centre[idx].z), 0.0, 1.0);
+                const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const double elevAboveSea = hasElev ? std::max(0.0, double(planet.elevation[idx]) - refElev) : 0.0;
+                climateOffset = (poleEquatorSpanK * cosLat - ClimateLapseKPerM * elevAboveSea) - meanRawOffset;
+            }
+            double t0 = before.kelvin + climateOffset + before.thermalResponse * anomaly;
+            double t1 = after.kelvin + climateOffset + after.thermalResponse * anomaly;
+
+            // Active lava pools and ocean-rim cells bordering active lava pools transfer
+            // hydrothermal boiling heat into adjacent ocean water (Lister 1974; Hardee 1980),
+            // elevating local evaporation drive right at the lava-ocean contact edge.
+            if (!condensing && hasMagma) {
+                const double localLavaM = planet.magmaticCrust[idx].lava.volume / std::max(grid.area[idx], 1.0);
+                double edgeHeat = std::clamp(localLavaM / 10.0, 0.0, 1.0);
+                if (edgeHeat < 1.0) {
+                    const uint8_t deg = grid.degree[idx];
+                    double nbrLava = 0.0;
+                    for (uint8_t k = 0; k < deg; ++k) {
+                        const size_t nb = size_t(grid.neighbors[idx][k]);
+                        const double nbLavaM = planet.magmaticCrust[nb].lava.volume / std::max(grid.area[nb], 1.0);
+                        if (nbLavaM > 0.0) nbrLava += std::clamp(nbLavaM / 15.0, 0.0, 1.0);
+                    }
+                    if (deg > 0) edgeHeat = std::max(edgeHeat, 0.65 * (nbrLava / double(deg)));
+                }
+                if (edgeHeat > 0.0) {
+                    const double target0 = std::max(t0, boilK - 5.0);
+                    const double target1 = std::max(t1, boilK - 5.0);
+                    t0 = std::lerp(t0, target0, edgeHeat);
+                    t1 = std::lerp(t1, target1, edgeHeat);
+                }
+            }
             if (condensing) {
-                weights[i] = grid.area[i] * condensationDrive(t0, t1, before.vaporPa, after.vaporPa);
+                weights[idx] = grid.area[idx] * condensationDrive(t0, t1, before.vaporPa, after.vaporPa);
             } else {
-                weights[i] = grid.area[i] * meanPositive(saturationPressure(t0) - before.vaporPa,
-                                                          saturationPressure(t1) - after.vaporPa);
+                weights[idx] = grid.area[idx] * meanPositive(saturationPressure(t0) - before.vaporPa,
+                                                            saturationPressure(t1) - after.vaporPa);
             }
         }
     };

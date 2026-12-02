@@ -38,7 +38,7 @@ double boundary(double& h, double mass, double solidus, double ambient, double h
     const double rate = htc * (kelvin - ambient) / available;
     const double limit = available * (1.0 - exact::exp(-dt * rate));
     const double transfer = std::min(maxJ, limit);
-    if (usedSeconds) *usedSeconds = transfer < limit ? -std::log1p(-transfer / available) / rate : dt;
+    if (usedSeconds) *usedSeconds = transfer < limit ? -exact::log1p(-transfer / available) / rate : dt;
     h -= transfer / mass;
     return transfer;
 }
@@ -87,26 +87,51 @@ MeltHeatResult coolMelt(MeltHeat heat, double depth, double solidus, const MeltC
     const double dryConductance = 1.0 / (groundResistance + contact.insulationM / Conductivity + skin / (2.0 * Conductivity));
     MeltHeatResult out;
     const auto outer = [&](double seconds) {
-        const double topK = temperature(top, solidus);
-        const double radiation = 0.98 * StefanBoltzmann * (topK + air) * (topK * topK + air * air);
-        const double convection = 5.0 + 13.0 * std::sqrt(std::max(0.0, contact.windMps));
-        const double rainKgM2S = std::max(0.0, contact.rainMps) * 1000.0;
-        const double boiling = std::clamp((topK - 373.15) / 120.0, 0.0, 1.0);
-        const double rain = rainKgM2S * (4184.0 + boiling * 2.26e6 / std::max(topK - air, 1.0));
+        // Substep nonlinear T^4 Stefan-Boltzmann cooling when skin is hot and step > 2 s
+        // so h_rad tracks rapid crust quenching instead of freezing at initial T_0^3.
+        const int substeps = (temperature(top, solidus) > 600.0 && seconds > 2.0)
+            ? std::clamp(int(std::ceil(seconds / 2.0)), 1, 16) : 1;
+        const double subDt = seconds / double(substeps);
         constexpr double unbounded = 1e30;
-        boundary(top, skinMass, solidus, air, (radiation + convection + rain) * (1.0 - wet), seconds, unbounded);
-        boundary(top, skinMass, solidus, waterKelvin, 380.0 * wet, seconds, unbounded);
+        for (int sub = 0; sub < substeps; ++sub) {
+            const double topK = temperature(top, solidus);
+            const double radiation = 0.98 * StefanBoltzmann * (topK + air) * (topK * topK + air * air);
+            const double convection = 5.0 + 13.0 * std::sqrt(std::max(0.0, contact.windMps));
+            const double rainKgM2S = std::max(0.0, contact.rainMps) * 1000.0;
+            const double boiling = std::clamp((topK - 373.15) / 120.0, 0.0, 1.0);
+            // Cap sensible heating of liquid rain at T_boil (373.15 K) before vaporization
+            // (eliminating the 2.64x over-cooling bug at molten lava temperatures).
+            const double rainHeatDelta = std::max(0.0, std::min(topK, 373.15) - air);
+            const double rain = topK > air
+                ? rainKgM2S * (4184.0 * rainHeatDelta + boiling * 2.26e6) / std::max(topK - air, 1.0)
+                : 0.0;
+            boundary(top, skinMass, solidus, air, (radiation + convection + rain) * (1.0 - wet), subDt, unbounded);
+            boundary(top, skinMass, solidus, waterKelvin, 380.0 * wet, subDt, unbounded);
 
-        // Oddsson et al. (2016), credits/volcanism.md: steam at the water/ice boundary limits exchange. Finite ice consumes the
-        // melting enthalpy and can expose the underlying rock later in the same step.
-        double iceSeconds = 0.0;
-        const double meltJ = boundary(bottom, skinMass, solidus, 273.15, 90.0, seconds, iceEnergy, &iceSeconds);
-        iceEnergy -= meltJ;
-        out.iceMeltM += meltJ / iceJPerM;
-        if (iceEnergy > 0.0) return;
-        out.groundHeatJm2 += boundary(bottom, skinMass, solidus, std::max(180.0, contact.groundKelvin),
-                                     dryConductance * (1.0 - wet), seconds - iceSeconds, unbounded);
-        boundary(bottom, skinMass, solidus, waterKelvin, 380.0 * wet, seconds - iceSeconds, unbounded);
+            // Oddsson et al. (2016), credits/volcanism.md: steam at the water/ice boundary limits exchange.
+            // Finite ice consumes melting enthalpy and can expose rock later in the same step; once the
+            // lava base cools to <= 273.15 K on sub-freezing ice, conduct directly into the frozen ice.
+            double iceSeconds = 0.0;
+            if (iceEnergy > 0.0) {
+                const double meltJ = boundary(bottom, skinMass, solidus, 273.15, 90.0, subDt, iceEnergy, &iceSeconds);
+                iceEnergy -= meltJ;
+                out.iceMeltM += meltJ / iceJPerM;
+                const double remDt = std::max(0.0, subDt - iceSeconds);
+                if (iceEnergy > 0.0) {
+                    if (remDt > 0.0 && temperature(bottom, solidus) <= 273.15 && contact.groundKelvin < 273.15) {
+                        out.groundHeatJm2 += boundary(bottom, skinMass, solidus, std::max(180.0, contact.groundKelvin),
+                                                     dryConductance * (1.0 - wet), remDt, unbounded);
+                    }
+                    continue;
+                }
+            }
+            const double remDt = std::max(0.0, subDt - iceSeconds);
+            if (remDt > 0.0) {
+                out.groundHeatJm2 += boundary(bottom, skinMass, solidus, std::max(180.0, contact.groundKelvin),
+                                             dryConductance * (1.0 - wet), remDt, unbounded);
+                boundary(bottom, skinMass, solidus, waterKelvin, 380.0 * wet, remDt, unbounded);
+            }
+        }
     };
     outer(0.5 * dt);
     const double conduction = Conductivity / (0.5 * (skin + interior));

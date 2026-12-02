@@ -1,7 +1,10 @@
-// Coupled mantle and surface energy solve (449 lines). Both sides of the
-// thermal boundary share one conductive flux and one volatile partition.
+// Coupled core, mantle and surface energy solve (710 lines). Core cooling,
+// inner-core crystallization, crustal/mantle radiogenics, Costa suspension
+// rheology, Solomatov stagnant-lid transition, coupled SW+LW clouds, and
+// Hunten/XUV H escape with stoichiometric O₂ share one conserved solver.
 #include "sphere/fn/PlanetHeat.hpp"
 
+#include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Exact.hpp"
@@ -11,10 +14,10 @@
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "sphere/fn/LidConductance.hpp"
-#include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetRadiation.hpp"
+#include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/WaterPhase.hpp"
 
 #include <algorithm>
@@ -30,6 +33,27 @@ constexpr double Area = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
 constexpr double Diffusivity = SilicateConductivity / (SilicateDensity * SilicateHeatCapacity);
 constexpr double Bar = 1e5;
 constexpr double WaterToColumnMass = LiquidEquivalentDensity / Area;
+constexpr double StefanBoltzmann = 5.670374419e-8;
+constexpr double TripleKelvin = 273.16;
+constexpr double IceFusionJkg = 333'550.0;
+constexpr double IceHeatCapacity = 2100.0;    // J/(kg K)
+constexpr double VaporHeatCapacity = 2000.0;  // J/(kg K)
+constexpr double DryHeatCapacity = 1000.0;    // J/(kg K), N₂/CO₂/O₂ sensible heat
+
+// Core physical constants (PREM, Dziewonski & Anderson 1981; Nimmo 2015, §8.02; Labrosse 2015).
+constexpr double CoreRadiusM = 3.480e6;
+constexpr double CoreCmbArea = 4.0 * std::numbers::pi * CoreRadiusM * CoreRadiusM;
+constexpr double CoreMassKg = 1.935e24;
+constexpr double CoreHeatCapacityJkgK = 840.0;
+constexpr double CoreHeatCapacityJm2K = (CoreMassKg * CoreHeatCapacityJkgK) / Area;
+constexpr double CoreEffectiveLatentJkg = 1.05e6; // latent + compositional gravitational release (Nimmo 2015 Table 3)
+constexpr double InnerCoreOnsetCmbK = 4150.0;     // CMB temperature when Fe-Ni inner core nucleates (~1.0-1.3 Ga before present)
+constexpr double CoreFreezeSpanK = 1950.0;        // CMB cooling below onset for complete core solidification
+
+double smooth01(double x) {
+    const double t = std::clamp(x, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
 
 struct MantleBin {
     double mass; // kg per m² of outer surface
@@ -60,6 +84,8 @@ const auto MantleBins = [] {
     }
     return bins;
 }();
+
+const double CmbAdiabatFactor = exact::exp(SilicateExpansion * Gravity * MantleShellDepthM / SilicateHeatCapacity);
 
 struct MantleKnot {
     double kelvin;
@@ -99,18 +125,13 @@ double mantleSolidLogViscosity(double potentialKelvin) {
     const double invT = 1.0 / std::max(500.0, potentialKelvin);
     // Whole-mantle effective convective viscosity (~1.5e21 Pa s at Tp = 1600 K,
     // bridging ~1e21 Pa s upper mantle and ~1e22 Pa s lower mantle; Mitrovica &
-    // Forte 2004; Turcotte & Schubert 2014, §6.21; Korenaga 2013), yielding
-    // Ra ~ 1.3e7, boundary layer ~61 km, and ~38 TW present mantle heat flow.
+    // Forte 2004; Turcotte & Schubert 2014, §6.21; Korenaga 2013).
     static const double referenceLogViscosity = exact::log(1.5e21);
     return referenceLogViscosity + (240'000.0 / 8.314462618) * (invT - 1.0 / ReferenceMantleKelvin);
 }
 
-double shallowLiquidConvectionWeight(double potentialKelvin) {
-    // Mass-weighted melt fraction of the shallow upper-mantle lithosphere/asthenosphere
-    // shell (0..242 km, bins 0..1; Dziewonski & Anderson 1981). Rheological lock-up
-    // occurs at phi_c = 0.35 (Tp ~ 1821 K; Monteux et al. 2016, §2.1), extending
-    // solid-state Archean convection through the ~1800 K early-Earth window
-    // (Herzberg et al. 2010; Korenaga 2013) without premature conductive lid strangling.
+// Mass-weighted melt fraction of the shallow upper-mantle shell (0..242 km, bins 0..1).
+double shallowMeltFraction(double potentialKelvin) {
     constexpr size_t ShallowMantleBins = 2;
     double mass = 0.0, meltMass = 0.0;
     for (size_t i = 0; i < ShallowMantleBins; ++i) {
@@ -119,30 +140,152 @@ double shallowLiquidConvectionWeight(double potentialKelvin) {
         mass += bin.mass;
         meltMass += bin.mass * f;
     }
-    const double melt = meltMass / mass;
-    return std::clamp((melt - 0.35) / 0.15, 0.0, 1.0);
+    return mass > 0.0 ? meltMass / mass : 0.0;
 }
 
-double mantleNusselt(double deltaK, double logViscosity) {
+// Costa et al. (2009) / Roscoe-Einstein crystal-suspension lock-up weight:
+// returns 0 in a fully liquid magma ocean (phi > 0.50) and transitions smoothly (C∞ erf)
+// across phi ∈ [0.35, 0.50] so the touching crystal skeleton reaches solid-state creep
+// viscosity right at the rheological critical melt fraction phi_c = 0.35 (Monteux et al. 2016).
+double solidFrameworkWeight(double potentialKelvin) {
+    constexpr double TransitionCenterCrystal = 0.642; // phi = 0.358 midpoint -> locks up solid right across phi_c = 0.35 (Tp ~ 1821 K)
+    constexpr double TransitionWidth = 0.016;
+    const double crystal = 1.0 - shallowMeltFraction(potentialKelvin);
+    return 0.5 * (1.0 + exact::erf((crystal - TransitionCenterCrystal) / TransitionWidth));
+}
+
+double effectiveMantleLogViscosity(double potentialKelvin) {
+    const double solidLog = mantleSolidLogViscosity(potentialKelvin);
+    const double melt = shallowMeltFraction(potentialKelvin);
+    if (melt <= 0.05) return solidLog;
+    // Silicate liquid viscosity ~0.1-1 Pa·s (Karki & Stixrude 2010; Lebrun et al. 2013)
+    // multiplied by Roscoe-Einstein suspension stiffening (1 - X/X_c)^(-2.5), blended
+    // via Costa et al. (2009) erf lock-up into solid-state dislocation/diffusion creep.
+    constexpr double CriticalCrystal = 0.65;
+    const double crystal = 1.0 - melt;
+    const double liquidLog = exact::log(0.1) + 4600.0 / std::max(1200.0, potentialKelvin) - 4600.0 / 3000.0;
+    const double roscoeTerm = -2.5 * exact::log(std::max(0.05, 1.0 - crystal / CriticalCrystal));
+    const double suspLog = liquidLog + roscoeTerm;
+    const double wSolid = solidFrameworkWeight(potentialKelvin);
+    return std::lerp(suspLog, solidLog, wSolid);
+}
+
+double mantleNusselt(double potentialKelvin, double surfaceKelvin, double mobileShare) {
+    const double deltaK = std::max(0.0, potentialKelvin - surfaceKelvin);
+    if (!(deltaK > 0.0)) return 1.0;
     constexpr double RayleighFactor = SilicateDensity * Gravity * SilicateExpansion
         * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / Diffusivity;
-    const double rayleigh = RayleighFactor * std::max(0.0, deltaK) / exact::exp(logViscosity);
-    // Mobile-lid boundary-layer scaling Nu = 0.20 Ra^(1/3) (Turcotte & Schubert 2014, §6.21).
-    return std::max(1.0, 0.20 * exact::cbrt(rayleigh));
+    const double logVisc = effectiveMantleLogViscosity(potentialKelvin);
+    const double rayleigh = RayleighFactor * deltaK / exact::exp(logVisc);
+    const double wSolid = solidFrameworkWeight(potentialKelvin);
+    // Turbulent magma-ocean convection uses Nu = 0.089 Ra^(1/3) (Priestley 1959; Solomatov 2007),
+    // smoothly joining solid mobile-lid scaling Nu = 0.20 Ra^(1/3) (Turcotte & Schubert 2014, §6.21).
+    const double mobPrefactor = std::lerp(0.089, 0.20, wSolid);
+    const double nuMobile = std::max(1.0, mobPrefactor * exact::cbrt(rayleigh));
+
+    const double mob = std::clamp(mobileShare, 0.0, 1.0);
+    const double effMob = std::lerp(1.0, mob, smooth01((wSolid - 0.90) / 0.10));
+    if (effMob >= 1.0) return nuMobile;
+
+    // Stagnant-lid convection (Solomatov 1995; Solomatov & Moresi 2000; Korenaga 2013):
+    // beneath a locked plate, only the sub-lithospheric rheological temperature scale
+    // ΔT_rh ~ 2.4 R Tp² / E_eff participates in asthenospheric convection (Ra_um ~ 15 Ra_eff).
+    // Bounded above by nuMobile so small-theta (hot-surface) states never convect faster than mobile lid.
+    const double tp = std::max(500.0, potentialKelvin);
+    const double theta = std::max(1.0, (120'000.0 / (8.314462618 * tp * tp)) * deltaK);
+    const double nuStagnant = std::min(nuMobile,
+        std::max(1.0, 0.50 * exact::pow(theta, -4.0 / 3.0) * exact::cbrt(rayleigh * 15.0)));
+    return std::lerp(nuStagnant, nuMobile, effMob);
 }
 
-double interiorFlux(double potentialKelvin, double surfaceKelvin, const LidConductance& lid) {
-    const double boundary = mantleBoundaryDepth(potentialKelvin, surfaceKelvin);
+double interiorFlux(double potentialKelvin, double surfaceKelvin, const LidConductance& lid, double mobileShare) {
+    const double boundary = mantleBoundaryDepth(potentialKelvin, surfaceKelvin, mobileShare);
     // Conductive lid and convective TBL use the thicker controlling layer within each column,
     // combined in parallel across the sphere. See the thermal resistance entry in credits/planet.md.
     return SilicateConductivity * (potentialKelvin - surfaceKelvin) * lid.inverseMetres(boundary);
 }
 
+// Lower-mantle CMB thermal boundary-layer heat flux per planet surface area
+// (Lay et al. 2008; Nimmo 2015, Eq. 51). Positive when heat flows from core into mantle.
+double cmbHeatFluxSurfaceWm2(double coreCmbKelvin, double potentialKelvin) {
+    const double mantleCmbK = potentialKelvin * CmbAdiabatFactor;
+    const double dT = coreCmbKelvin - mantleCmbK;
+    if (std::abs(dT) < 1.0e-6) return 0.0;
+    const double tBl = std::max(1200.0, 0.5 * (mantleCmbK + coreCmbKelvin));
+    // Lower-mantle bridgmanite viscosity (~3.2e21 Pa s at 3250 K; Mitrovica & Forte 2004; Tackley 2012),
+    // yielding ~12-14 TW modern CMB heat flow (Lay et al. 2008; Nimmo 2015 Table 3).
+    const double etaCmb = 3.2e21 * exact::exp((200'000.0 / 8.314462618) * (1.0 / tBl - 1.0 / 3250.0));
+    constexpr double KappaLm = 2.0e-6; // m²/s lower-mantle thermal diffusivity (Ohta et al. 2012)
+    constexpr double RaCritCmb = 1000.0;
+    constexpr double RhoLm = 5500.0;
+    constexpr double GravityCmb = 10.6;
+    constexpr double AlphaLm = 1.0e-5;
+    constexpr double CondLm = 10.0;    // W/(m K) lower-mantle thermal conductivity
+    const double delta = std::clamp(
+        exact::cbrt(KappaLm * etaCmb * RaCritCmb / (RhoLm * GravityCmb * AlphaLm * std::abs(dT))),
+        40'000.0, 1.5e6);
+    const double qCmb = CondLm * dT / delta;
+    return qCmb * (CoreCmbArea / Area);
+}
+
+double solveCoreKelvin(double targetEnergyJm2) {
+    // coreEnthalpyJm2(T) is strictly increasing for all T > 0.
+    constexpr double MinCoreK = 300.0;
+    constexpr double MaxCoreK = 12'000.0;
+    if (targetEnergyJm2 <= coreEnthalpyJm2(MinCoreK)) return MinCoreK;
+    if (targetEnergyJm2 >= coreEnthalpyJm2(MaxCoreK)) return MaxCoreK;
+    double lo = MinCoreK, hi = MaxCoreK;
+    for (int i = 0; i < 48; ++i) {
+        const double mid = std::midpoint(lo, hi);
+        if (coreEnthalpyJm2(mid) < targetEnergyJm2) lo = mid;
+        else hi = mid;
+    }
+    return std::midpoint(lo, hi);
+}
+
+// Surface geodynamo dipole intensity (µT) from convective buoyancy power
+// (Christensen & Aubert 2006; Nimmo 2015, §8.02). Combines thermal superadiabaticity
+// and compositional/latent inner-core buoyancy while the outer core remains liquid.
+double geodynamoFieldMicroT(double coreCmbK, double qCmbSurfaceWm2, double innerCoreRadiusM, double dInnerCoreMassKgS) {
+    if (innerCoreRadiusM >= 0.98 * CoreRadiusM || qCmbSurfaceWm2 <= 0.0) return 0.0;
+    const double qCmbWatts = qCmbSurfaceWm2 * Area;
+    // Adiabatic heat flow down the outer-core adiabat (~10 TW at 4000 K; Pozzo et al. 2012; Nimmo 2015).
+    const double qAdiabatWatts = 10.0e12 * (coreCmbK / 4000.0);
+    const double thermalPower = 0.08 * std::max(0.0, qCmbWatts - qAdiabatWatts);
+    // Compositional + latent buoyancy from inner-core freezing (~0.45e6 J/kg gravitational work).
+    const double compPower = 0.35 * std::max(0.0, dInnerCoreMassKgS) * 0.45e6;
+    const double totalPower = thermalPower + compPower;
+    if (!(totalPower > 0.0)) return 0.0;
+    // Present Earth reference (~0.8 TW buoyancy power -> ~35 µT surface dipole; Christensen & Aubert 2006).
+    const double shellFactor = std::clamp(1.0 - innerCoreRadiusM / CoreRadiusM, 0.0, 1.0);
+    return 35.0 * exact::cbrt(totalPower / 0.8e12) * std::sqrt(shellFactor);
+}
+
+// Thermodynamically exact specific enthalpy of water phases referenced to liquid at TripleKelvin (273.16 K):
+//   - Vapor / supercritical steam: h_vap(T) = L_v(273.16) + c_p_vap * (T - 273.16)
+//   - Liquid (T >= 273.16 K):      h_liq(T) = h_vap(T) - L_v(T)  -> exact L_v(T) jump & C⁰ at T_crit (L_v = 0)!
+//   - Ice (T < 273.16 K):          h_ice(T) = -L_f + c_p_ice * (T - 273.16) with smooth 2 K melt ramp [271.16, 273.16].
+double vaporSpecificEnthalpyJkg(double kelvin) {
+    static const double lvTriple = waterVaporisationHeat(TripleKelvin);
+    return lvTriple + VaporHeatCapacity * (kelvin - TripleKelvin);
+}
+
+double condensedWaterSpecificEnthalpyJkg(double kelvin) {
+    if (kelvin >= TripleKelvin) {
+        return vaporSpecificEnthalpyJkg(kelvin) - waterVaporisationHeat(kelvin);
+    }
+    const double meltW = smooth01((kelvin - (TripleKelvin - 2.0)) / 2.0);
+    const double hIce = -IceFusionJkg + IceHeatCapacity * (kelvin - TripleKelvin);
+    const double hLiq = 4184.0 * (kelvin - TripleKelvin);
+    return std::lerp(hIce, hLiq, meltW);
+}
+
 struct SurfaceColumn {
     DryGasColumn dry;
-    WaterEnergyCurve latent;
     double waterKgM2;
-    double fixedHeatCapacity;
+    double fixedDryMassKgM2;
+    double interiorCondensedKgM2; // bound + slab + magmatic water sharing condensed enthalpy baseline
+    double initialMantleCarbonKgM2;
     bool magmaOceanOpen;
 };
 
@@ -152,9 +295,6 @@ struct SurfacePartition {
     double mantleCarbonKgM2{};
 };
 
-constexpr double WaterHeatCapacity = 3000.0; // J/(kg K), effective column sensible heat
-constexpr double DryHeatCapacity = 1000.0;   // J/(kg K), shared sensible baseline for gases and mobile carbon
-
 DryGasColumn dryGases(const SpherePlanet& planet) {
     return {planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar};
 }
@@ -162,27 +302,34 @@ DryGasColumn dryGases(const SpherePlanet& planet) {
 SurfaceColumn surfaceColumn(const SpherePlanet& planet) {
     const DryGasColumn dry = dryGases(planet);
     const double dryMass = gasPressures(dry, 0.0).totalPa / Gravity;
-    // Dissolution transfers carbon within the surface reservoir. Include
-    // the same sensible enthalpy in both phases across the split chemistry solve.
+    // Dissolution and magma-ocean outgassing transfer carbon between air, ocean, and mantle.
+    // Include the mantle carbon reservoir at the shared dry-gas baseline so neither outgassing
+    // nor magma-ocean closure (equilibratingMol -> 0) introduces a phantom heat sink.
     const double dissolvedCarbonMass = planet.carbon.dissolvedMol * CarbonDioxideMolarKg / Area;
     const double bound = planet.ledger.boundWater * WaterToColumnMass;
-    const double isolated = (planet.ledger.slabWater + planet.ledger.magmaticWater + planet.ledger.escapedWater) * WaterToColumnMass;
-    // Water held in the crust still shares the effective sensible heat of
-    // the surface reservoir, but does not supply its gas or liquid phases.
-    return {dry, waterEnergyCurve(dry), planet.ledger.waterInventory * WaterToColumnMass - bound - isolated,
-            DryHeatCapacity * (dryMass + dissolvedCarbonMass) + WaterHeatCapacity * bound,
-            !planet.state.magmaOceanClosed};
+    const double crustAndSlab = (planet.ledger.slabWater + planet.ledger.magmaticWater) * WaterToColumnMass;
+    const double escaped = planet.ledger.escapedWater * WaterToColumnMass;
+    const double mantleCarbon = planet.carbon.mantleMol * CarbonDioxideMolarKg / Area;
+    return {dry, planet.ledger.waterInventory * WaterToColumnMass - bound - crustAndSlab - escaped,
+            dryMass + dissolvedCarbonMass, bound + crustAndSlab, mantleCarbon, !planet.state.magmaOceanClosed};
 }
 
-double atmosphereEnthalpy(const SurfaceColumn& column, DryGasColumn dry, double vapor, double liquid, double kelvin) {
-    // Effective sensible heat of the active reservoirs, plus the integrated
-    // temperature-dependent latent heat of steam. Sealed mantle water is not heated here.
-    const double carbonChange = (dry.carbonWeightPa - column.dry.carbonWeightPa) / Gravity;
-    const double capacity = column.fixedHeatCapacity + DryHeatCapacity * carbonChange
-                          + WaterHeatCapacity * (vapor + liquid);
-    const double latent = carbonChange != 0.0 ? waterLatentJm2(waterEnergyCurve(dry), vapor)
-                                             : waterLatentJm2(column.latent, vapor);
-    return capacity * kelvin + latent;
+// Total active surface + equilibrating-volatile enthalpy per m².
+// Every non-escaped condensed/interior water stock (liquid, bound, slab, magmatic, dissolved,
+// trapped) uses condensedWaterSpecificEnthalpyJkg(T) which equals vaporSpecificEnthalpyJkg(T)
+// identically above T_crit (L_v = 0). Thus magma-ocean outgassing (T > T_crit) has zero
+// phantom ~1.1e28 J heat sink, subcritical condensation releases exact L_v(T), freezing releases
+// exact L_f, and solid-Earth water transfers across heat-pipes/subduction conserve energy identically.
+double atmosphereEnthalpy(const SurfaceColumn& column, DryGasColumn dry,
+                          double vaporKgM2, double liquidKgM2,
+                          double dissolvedAndTrappedKgM2, double surfaceKelvin) {
+    const double oxygenChange = (dry.oxygenWeightPa - column.dry.oxygenWeightPa) / Gravity;
+    const double dryTotalMass = std::max(0.0, column.fixedDryMassKgM2 + column.initialMantleCarbonKgM2 + oxygenChange);
+    const double dryEnthalpy = DryHeatCapacity * dryTotalMass * surfaceKelvin;
+    const double condensedKgM2 = liquidKgM2 + column.interiorCondensedKgM2 + std::max(0.0, dissolvedAndTrappedKgM2);
+    const double waterEnthalpy = vaporKgM2 * vaporSpecificEnthalpyJkg(surfaceKelvin)
+                               + condensedKgM2 * condensedWaterSpecificEnthalpyJkg(surfaceKelvin);
+    return dryEnthalpy + waterEnthalpy;
 }
 
 SurfacePartition surfacePartitionAt(const SurfaceColumn& column, MantleWaterPartition mantle,
@@ -190,7 +337,7 @@ SurfacePartition surfacePartitionAt(const SurfaceColumn& column, MantleWaterPart
     const double capacity = column.magmaOceanOpen ? dissolvedWaterCapacity(mantle.meltKgM2) : 0.0;
     const double available = column.waterKgM2 - mantle.trappedKgM2 - mantle.isolatedKgM2;
     if (carbon.mobileKgM2 <= 0.0)
-        return {partitionWater(column.dry, kelvin, available, capacity), column.dry};
+        return {partitionWater(column.dry, kelvin, available, capacity), column.dry, 0.0};
     const auto phase = partitionMagmaVolatiles(column.dry.oxygenWeightPa, kelvin, available, capacity,
                                                carbon.mobileKgM2, carbon.solubilityPerPa);
     return {phase.water, {phase.carbonGasKgM2 * Gravity, column.dry.oxygenWeightPa},
@@ -204,35 +351,47 @@ double outgoingLongwave(const SurfacePartition& surface, double kelvin, double s
     // pressure units using the actual gas mixture's molar mass.
     const double waterColumnPa = Gravity * (water.vaporKgM2 + water.liquidKgM2) * pressure.waterWeightToPartial;
     const double clearSky = planetLongwave(kelvin, pressure.vaporPa, pressure.carbonPa, waterColumnPa, skinKelvin);
-    // Pair all-sky Bond albedo (0.30) with temperate cloud longwave greenhouse trapping
-    // (~16.6 W/m² net clear-sky-to-all-sky offset at 288 K / 400 ppm; Stephens et al.
-    // 2012; Loeb et al. 2018, credits/planet.md), tapering smoothly to zero in dry/frozen
-    // (<245 K) and hot steam (>440 K) regimes while keeping OLR strictly monotonic in T.
-    constexpr double CloudLongwaveW = 16.6;
-    const auto smooth = [](double x) {
-        const double t = std::clamp(x, 0.0, 1.0);
-        return t * t * (3.0 - 2.0 * t);
-    };
-    const double wetWeight = smooth((waterColumnPa - 1.0e3) / 9.0e3);
-    const double warmUp = smooth((kelvin - 245.0) / 20.0);
-    const double steamOut = 1.0 - smooth((kelvin - 360.0) / 80.0);
-    const double cloudOffset = CloudLongwaveW * wetWeight * warmUp * steamOut;
+    // Coupled cloud greenhouse trapping (Stephens et al. 2012; Loeb et al. 2018):
+    // clouds trap longwave radiation only proportional to (clearSky - σ T_strat⁴), so
+    // optically thick CO₂ atmospheres never invert OLR and d(OLR)/dT > 0 holds everywhere.
+    // On modern Earth (288 K, 400 ppm, T_strat = 205 K) this gives ~16.3 W/m² matching CERES.
+    const double wetWeight = smooth01((waterColumnPa - 1.0e3) / 9.0e3);
+    const double steamOut = 1.0 - smooth01((kelvin - 340.0) / 100.0);
+    const double s2 = skinKelvin * skinKelvin;
+    const double stratFloor = StefanBoltzmann * s2 * s2;
+    const double cloudOffset = 0.106 * wetWeight * steamOut * std::max(0.0, clearSky - stratFloor);
     return std::max(1.0, clearSky - cloudOffset);
 }
 
 double absorbedShortwave(double age, double albedo) {
-    return (1.0 - std::clamp(albedo, 0.0, 0.99)) * deepTimeAt(age).luminosity /
-           (16.0 * std::numbers::pi * EarthOrbitAxis * EarthOrbitAxis);
+    const DeepTime sky = deepTimeAt(age);
+    const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : EarthOrbitAxis;
+    return (1.0 - std::clamp(albedo, 0.0, 0.99)) * sky.luminosity /
+           (16.0 * std::numbers::pi * orbit * orbit);
 }
 
-double radiogenicFlux(double age) {
-    // Bulk Silicate Earth 4-isotope radiogenic production (~20 TW = 0.039 W/m² at
-    // 4.6 Gyr, since the bulk thermal column owns total surface conductive loss
-    // without a separate crustal heat layer; Turcotte & Schubert 2014, Table 4.2;
-    // Jaupart et al. 2015) plus ~10 TW (0.020 W/m²) CMB cooling (Nimmo 2015, §8.02.4).
-    const double rad = 0.039 * radiogenicHeatAt(age);
-    const double cmb = 0.020 * exact::exp((4.6e9 - std::max(0.0, age)) / 12.0e9);
-    return rad + cmb;
+// Fraction of Bulk Silicate Earth U/Th/K radiogenics sequestered in felsic continental crust
+// (Jaupart et al. 2015: ~7.5 TW crustal vs ~12.5 TW depleted mantle at present Earth).
+double crustalRadiogenicShare(const SpherePlanet& planet) {
+    if (planet.felsic.empty()) return 0.0;
+    double felsicM3 = 0.0;
+    for (double v : planet.felsic) felsicM3 += v;
+    if (planet.sediment.size() == planet.felsic.size()) {
+        for (double v : planet.sediment) felsicM3 += v;
+    }
+    constexpr double ReferenceContinentalFelsicM3 = 7.0e18; // ~35 km x 40% Earth surface
+    return 0.38 * std::clamp(felsicM3 / ReferenceContinentalFelsicM3, 0.0, 1.0);
+}
+
+double bseRadiogenicFlux(double age) {
+    // Bulk Silicate Earth 4-isotope radiogenic production (~20 TW = 0.039 W/m² at present;
+    // Turcotte & Schubert 2014, Table 4.2; Jaupart et al. 2015).
+    return 0.039 * radiogenicHeatAt(age);
+}
+
+double mobileLidShareFor(const SpherePlanet& planet) {
+    if (!planet.state.magmaOceanClosed || !planet.grid || !planet.tectonics.nucleated) return 1.0;
+    return smooth01((planet.peakLidSpeedMPerYear - 0.002) / 0.013);
 }
 
 template<class Residual>
@@ -262,18 +421,28 @@ double solveSurfaceKelvin(double previous, double maxKelvin, Residual residual) 
 }
 
 void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidConductance& lid,
-                MantleWaterPartition mantleWater, MagmaCarbonPartition carbon, double kelvin, double skinKelvin) {
+                MantleWaterPartition mantleWater, MagmaCarbonPartition carbon, double kelvin,
+                double skinKelvin, double mobileShare) {
     const auto surface = surfacePartitionAt(column, mantleWater, carbon, kelvin);
     const auto& water = surface.water;
-    // Linearize the flux balance at the solved boundary. A small local
-    // mantle anomaly changes the lower-side gradient at the same viscosity.
+    // Linearize the flux balance at the solved boundary, including atmospheric horizontal
+    // heat-transport conductance g_atm ∝ P^(2/3) (Showman et al. 2013; Koll & Abbot 2016) so thick
+    // steam plateaus never spike surfaceThermalResponse to 1.0 (±200 K surface swings).
     const double mantle = planet.state.mantlePotentialKelvin;
-    const double conduction = interiorFlux(mantle, kelvin - 1.0, lid) - interiorFlux(mantle, kelvin + 1.0, lid);
+    const double conduction = interiorFlux(mantle, kelvin - 1.0, lid, mobileShare)
+                            - interiorFlux(mantle, kelvin + 1.0, lid, mobileShare);
     const double radiation = outgoingLongwave(surfacePartitionAt(column, mantleWater, carbon, kelvin + 1.0),
                                               kelvin + 1.0, skinKelvin)
                            - outgoingLongwave(surfacePartitionAt(column, mantleWater, carbon, kelvin - 1.0),
                                               kelvin - 1.0, skinKelvin);
-    planet.state.surfaceThermalResponse = conduction > 0.0 ? conduction / (conduction + std::max(0.0, radiation)) : 0.0;
+    const double pBar = std::max(0.01, gasPressures(surface.dry, water.vaporKgM2).totalPa / Bar);
+    // Horizontal atmospheric heat-transport conductance g_atm ∝ P^(2/3) (Showman et al. 2013;
+    // Koll & Abbot 2016: ρ c_p U H / R with U ∝ P^(-1/3)): ~1.5 W/(m² K) at 1 bar, ~63 W/(m² K)
+    // on a 270-bar steam plateau so surfaceThermalResponse never spikes to 1.0.
+    const double atmHorizontalConductance = 1.5 * exact::cbrt(pBar * pBar);
+    planet.state.surfaceThermalResponse = conduction > 0.0
+        ? conduction / (conduction + std::max(0.0, radiation) + 2.0 * atmHorizontalConductance)
+        : 0.0;
     planet.surfaceKelvin = kelvin;
     planet.state.equilibratingMeltKgM2 = mantleWater.meltKgM2;
     planet.ledger.dissolvedWater = (water.dissolvedKgM2 + mantleWater.isolatedKgM2) / WaterToColumnMass;
@@ -281,13 +450,20 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidCond
     planet.surfaceWater = water.liquidKgM2 / WaterToColumnMass;
     if (carbon.mobileKgM2 > 0.0)
         commitMagmaCarbon(planet, surface.dry.carbonWeightPa / Gravity, surface.mantleCarbonKgM2);
-    if (!planet.state.magmaOceanClosed && !planet.mantle.temp.empty()) {
-        // Require both a stiff surface column and the shallow mantle shell
-        // crossing below the rheological critical melt fraction (Monteux et al. 2016).
-        const double peak = *std::max_element(planet.mantle.temp.begin(), planet.mantle.temp.end());
-        constexpr double stiffBoundary = std::lerp(PrimordialSolidusK, PrimordialLiquidusK, 0.4);
-        planet.state.magmaOceanClosed = shallowLiquidConvectionWeight(mantle) <= 0.0
-            && kelvin + planet.state.surfaceThermalResponse * peak <= stiffBoundary;
+
+    // Reversible magma-ocean rheological lock-up unified at phi_c = 0.35 (Monteux et al. 2016):
+    // closes once shallow melt drops below 0.35 and peak surface cools below the 0.35 melt boundary,
+    // and reopens during Red Giant remelting (melt > 0.40 or surface >= liquidus).
+    const double peakAnomaly = planet.mantle.temp.empty()
+        ? 0.0
+        : double(*std::max_element(planet.mantle.temp.begin(), planet.mantle.temp.end()));
+    const double shallowMelt = shallowMeltFraction(mantle);
+    constexpr double StiffBoundaryK = std::lerp(PrimordialSolidusK, PrimordialLiquidusK, 0.35);
+    if (!planet.state.magmaOceanClosed) {
+        planet.state.magmaOceanClosed = shallowMelt <= 0.35
+            && kelvin + planet.state.surfaceThermalResponse * peakAnomaly <= StiffBoundaryK;
+    } else if (shallowMelt > 0.40 || kelvin >= PrimordialLiquidusK) {
+        planet.state.magmaOceanClosed = false;
     }
     if (planet.state.magmaOceanClosed) planet.carbon.equilibratingMol = 0.0;
 }
@@ -295,34 +471,23 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidCond
 } // namespace
 
 double mantleSolidFraction(double potentialKelvin) {
-    return 1.0 - shallowLiquidConvectionWeight(potentialKelvin);
+    return solidFrameworkWeight(potentialKelvin);
 }
 
-double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin) {
-    const double deltaK = potentialKelvin - surfaceKelvin;
-    const double transition = shallowLiquidConvectionWeight(potentialKelvin);
-    // Suspension viscosity stays liquid-like above the rheological critical melt fraction
-    // and jumps steeply (but smoothly, with finite slope at lock-up) toward solid-state
-    // creep as melt approaches φ_c = 0.35 (Monteux et al. 2016, §2.1; Lebrun et al. 2013, Eq. 21).
-    const double complement = 1.0 - transition;
-    const double c2 = complement * complement;
-    const double c4 = c2 * c2;
-    const double liquidEase = 1.0 - c4 * c4;
-    const double logViscosity = std::lerp(mantleSolidLogViscosity(potentialKelvin), 0.0, liquidEase);
-    return MantleShellDepthM / mantleNusselt(deltaK, logViscosity);
+double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin, double mobileShare) {
+    return MantleShellDepthM / mantleNusselt(potentialKelvin, surfaceKelvin, mobileShare);
 }
 
 double mantleConvectionSpeed(double potentialKelvin, double surfaceKelvin) {
     // Solid-framework motion drives the geological field. The same shallow
     // melt transition that increases heat transport limits this coupling.
-    const double solidWeight = 1.0 - shallowLiquidConvectionWeight(potentialKelvin);
-    if (solidWeight <= 0.0) return 0.0;
+    const double solidWeight = solidFrameworkWeight(potentialKelvin);
+    if (solidWeight <= 1.0e-6) return 0.0;
     // The mobile-lid U ∝ Ra^(2/3) scaling is equivalent to Nu² in the
     // convecting branch (Foley & Bercovici 2014, credits/planet.md).
     constexpr double ReferenceSurfaceKelvin = 288.0;
-    static const double referenceNu = mantleNusselt(ReferenceMantleKelvin - ReferenceSurfaceKelvin,
-                                                   mantleSolidLogViscosity(ReferenceMantleKelvin));
-    const double nu = mantleNusselt(potentialKelvin - surfaceKelvin, mantleSolidLogViscosity(potentialKelvin));
+    static const double referenceNu = mantleNusselt(ReferenceMantleKelvin, ReferenceSurfaceKelvin, 1.0);
+    const double nu = mantleNusselt(potentialKelvin, surfaceKelvin, 1.0);
     return solidWeight * ReferenceMantleSpeedMPerYear * (nu * nu - 1.0) / (referenceNu * referenceNu - 1.0);
 }
 
@@ -332,6 +497,17 @@ double mantleSolidViscosityRatio(double potentialKelvin) {
 
 double mantleEnthalpyJm2(double potentialKelvin) {
     return lookupMantle(potentialKelvin, &MantleKnot::kelvin, &MantleKnot::enthalpy);
+}
+
+double innerCoreRadiusForKelvin(double coreCmbKelvin) {
+    const double f = std::clamp((InnerCoreOnsetCmbK - coreCmbKelvin) / CoreFreezeSpanK, 0.0, 1.0);
+    return CoreRadiusM * std::sqrt(f);
+}
+
+double coreEnthalpyJm2(double coreCmbKelvin) {
+    const double rRatio = innerCoreRadiusForKelvin(coreCmbKelvin) / CoreRadiusM;
+    const double liquidShare = std::max(0.0, 1.0 - rRatio * rRatio * rRatio);
+    return CoreHeatCapacityJm2K * coreCmbKelvin + (CoreMassKg * CoreEffectiveLatentJkg / Area) * liquidShare;
 }
 
 double mantleMeltMassKgM2(double potentialKelvin) {
@@ -346,8 +522,10 @@ double mantleSolidMassKgM2(double potentialKelvin) {
 
 double surfaceEnthalpyJm2(const SpherePlanet& planet) {
     const auto column = surfaceColumn(planet);
+    const double dissolvedAndTrapped = (planet.ledger.dissolvedWater + planet.ledger.trappedWater) * WaterToColumnMass;
     return atmosphereEnthalpy(column, column.dry, vaporWaterVolume(planet) * WaterToColumnMass,
-                              planet.surfaceWater * WaterToColumnMass, planet.surfaceKelvin);
+                              planet.surfaceWater * WaterToColumnMass, dissolvedAndTrapped,
+                              planet.surfaceKelvin);
 }
 
 void updateSurfaceBoilingPoint(SpherePlanet& planet) {
@@ -361,30 +539,65 @@ void initializePlanetHeat(SpherePlanet& planet) {
     const double absorbed = absorbedShortwave(0.0, planet.state.bondAlbedo);
     const double skinKelvin = radiativeSkinKelvin(absorbed);
     const double potentialK = planet.state.mantlePotentialKelvin;
+    const double mobileShare = mobileLidShareFor(planet);
     planet.state.equilibratingMeltKgM2 = mantleMeltMassKgM2(potentialK);
     const auto mantle = mantleWaterAt(planet, potentialK);
     const auto carbon = magmaCarbonAt(planet, mantle.meltKgM2);
     const double kelvin = solveSurfaceKelvin(potentialK, potentialK + 400.0, [&](double candidate) {
         const auto surface = surfacePartitionAt(column, mantle, carbon, candidate);
-        return interiorFlux(potentialK, candidate, lid) + absorbed - outgoingLongwave(surface, candidate, skinKelvin);
+        return interiorFlux(potentialK, candidate, lid, mobileShare) + absorbed
+             - outgoingLongwave(surface, candidate, skinKelvin);
     });
-    setSurface(planet, column, lid, mantle, carbon, kelvin, skinKelvin);
-    planet.state.mantleHeatFlux = interiorFlux(potentialK, kelvin, lid);
+    setSurface(planet, column, lid, mantle, carbon, kelvin, skinKelvin, mobileShare);
+    planet.state.mantleHeatFlux = interiorFlux(potentialK, kelvin, lid, mobileShare);
+    planet.state.innerCoreRadiusM = innerCoreRadiusForKelvin(planet.state.coreKelvin);
+    planet.state.cmbHeatFlux = cmbHeatFluxSurfaceWm2(planet.state.coreKelvin, potentialK);
+    planet.state.magneticFieldMicroT = geodynamoFieldMicroT(planet.state.coreKelvin, planet.state.cmbHeatFlux,
+                                                            planet.state.innerCoreRadiusM, 0.0);
     updateSurfaceBoilingPoint(planet);
 }
 
 PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds, const LidConductance& lid) {
     const SurfaceColumn column = surfaceColumn(planet);
-    const double oldSurfaceE = atmosphereEnthalpy(column, column.dry, vaporWaterVolume(planet) * WaterToColumnMass,
-                                                 planet.surfaceWater * WaterToColumnMass, planet.surfaceKelvin);
     const double oldPotential = planet.state.mantlePotentialKelvin;
+    const double oldSurfaceE = surfaceEnthalpyJm2(planet);
     const double oldMantleE = mantleEnthalpyJm2(oldPotential);
     const double absorbed = absorbedShortwave(midAge, planet.state.bondAlbedo);
     const double skinKelvin = radiativeSkinKelvin(absorbed);
-    const double source = radiogenicFlux(midAge);
-    const double drivingEnergy = oldMantleE + seconds * (source - planet.state.magmaExtractionFlux);
+    const double mobileShare = mobileLidShareFor(planet);
+
+    // Separate crustal U/Th/K radiogenics (~7-8 TW on mature Earth) from depleted mantle
+    // radiogenics (~12-13 TW) and couple an explicit finite core thermal reservoir (Nimmo 2015).
+    const double bseRad = bseRadiogenicFlux(midAge);
+    const double crustalShare = crustalRadiogenicShare(planet);
+    const double crustalRad = bseRad * crustalShare;
+    const double mantleRad = bseRad - crustalRad;
+
+    // Advance explicit core thermal reservoir with CMB boundary-layer heat transfer.
+    const double oldCoreK = planet.state.coreKelvin > 0.0 ? planet.state.coreKelvin : 5250.0;
+    const double oldCoreE = coreEnthalpyJm2(oldCoreK);
+    const double oldIcR = innerCoreRadiusForKelvin(oldCoreK);
+    double cmbFlux = cmbHeatFluxSurfaceWm2(oldCoreK, oldPotential);
+    double newCoreK = oldCoreK;
+    if (seconds > 0.0 && std::abs(cmbFlux) > 0.0) {
+        // Trapezoidal predictor-corrector keeps core cooling unconditionally stable across large steps.
+        const double predCoreK = solveCoreKelvin(oldCoreE - cmbFlux * seconds);
+        const double cmbPred = cmbHeatFluxSurfaceWm2(predCoreK, oldPotential);
+        const double avgCmb = 0.5 * (cmbFlux + cmbPred);
+        newCoreK = solveCoreKelvin(oldCoreE - avgCmb * seconds);
+        cmbFlux = (oldCoreE - coreEnthalpyJm2(newCoreK)) / seconds;
+    }
+    const double newIcR = innerCoreRadiusForKelvin(newCoreK);
+    const double dIcMassKgS = seconds > 0.0
+        ? CoreMassKg * std::max(0.0, (newIcR * newIcR * newIcR - oldIcR * oldIcR * oldIcR)
+                                     / (CoreRadiusM * CoreRadiusM * CoreRadiusM)) / seconds
+        : 0.0;
+
+    const double totalInteriorSource = bseRad + cmbFlux;
+    const double drivingEnergy = oldMantleE + seconds * (mantleRad + cmbFlux - planet.state.magmaExtractionFlux);
     const double drivingTemperature = lookupMantle(drivingEnergy, &MantleKnot::enthalpy, &MantleKnot::kelvin);
     const double advected = planet.state.heatPipeFlux;
+
     struct Exchange {
         double potential;
         double conductive;
@@ -393,57 +606,105 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
         MagmaCarbonPartition carbon;
         double residual;
     };
+    // Continental crustal radiogenic heat generated inside the upper conductive lithosphere
+    // blankets the underlying mantle (1D steady conduction reduces mantle conductive loss by
+    // ~0.5 * crustalRad while total surface heat flow remains q_mantle + crustalRad; Jaupart et al. 2015).
+    const double crustalBlanket = 0.5 * crustalRad;
     const auto stateAt = [&](double kelvin) {
-        // Conductive flux cools the bulk mantle and heats the surface column; down-dip
-        // slabCooling in SphereMantle redistributes oceanic cooling laterally with zero
-        // global mean rather than double-counting bulk heat loss or heating the atmosphere.
         const double potential = solveTemperature(std::min(kelvin, drivingTemperature),
-                                                   std::max(kelvin, drivingTemperature),
+                                                  std::max(kelvin, drivingTemperature),
             [&](double t) {
-                return drivingEnergy - mantleEnthalpyJm2(t) - seconds * interiorFlux(t, kelvin, lid);
+                const double mantleLoss = std::max(0.0, interiorFlux(t, kelvin, lid, mobileShare) - crustalBlanket);
+                return drivingEnergy - mantleEnthalpyJm2(t) - seconds * mantleLoss;
             });
         const double conductive = (drivingEnergy - mantleEnthalpyJm2(potential)) / seconds;
         const auto mantle = mantleWaterAt(planet, potential);
         const auto carbon = magmaCarbonAt(planet, mantle.meltKgM2);
         const auto surface = surfacePartitionAt(column, mantle, carbon, kelvin);
         const double outgoing = outgoingLongwave(surface, kelvin, skinKelvin);
-        const double energy = atmosphereEnthalpy(column, surface.dry, surface.water.vaporKgM2, surface.water.liquidKgM2, kelvin);
+        const double dissolvedAndTrapped = surface.water.dissolvedKgM2 + mantle.isolatedKgM2 + mantle.trappedKgM2;
+        const double energy = atmosphereEnthalpy(column, surface.dry, surface.water.vaporKgM2,
+                                                 surface.water.liquidKgM2, dissolvedAndTrapped, kelvin);
         return Exchange{potential, conductive, outgoing, mantle, carbon,
-                        conductive + advected + absorbed - outgoing - (energy - oldSurfaceE) / seconds};
+                        conductive + crustalRad + advected + absorbed - outgoing - (energy - oldSurfaceE) / seconds};
     };
 
     const double maxBracketK = std::max({planet.surfaceKelvin, oldPotential, skinKelvin * 1.6}) + 600.0;
     const double kelvin = solveSurfaceKelvin(planet.surfaceKelvin, maxBracketK,
-                                            [&](double candidate) { return stateAt(candidate).residual; });
+                                             [&](double candidate) { return stateAt(candidate).residual; });
     const auto exchange = stateAt(kelvin);
     planet.state.mantlePotentialKelvin = exchange.potential;
-    planet.state.mantleHeatFlux = exchange.conductive + advected;
-    setSurface(planet, column, lid, exchange.mantle, exchange.carbon, kelvin, skinKelvin);
-    // Moist / runaway greenhouse hydrogen escape on solidified planets (Hunten 1973;
-    // Kasting 1988, credits/planet.md). Above the stratospheric cold-trap breakdown
-    // (~335-380 K), upper-atmosphere H2O photolyzes and escapes at the diffusion/XUV-limited
-    // rate (~1 Earth ocean per ~50 Myr at 100% steam), carrying its enthalpy to space.
+    planet.state.coreKelvin = newCoreK;
+    planet.state.innerCoreRadiusM = newIcR;
+    planet.state.cmbHeatFlux = cmbFlux;
+    planet.state.magneticFieldMicroT = geodynamoFieldMicroT(newCoreK, cmbFlux, newIcR, dIcMassKgS);
+    planet.state.mantleHeatFlux = exchange.conductive + crustalRad + advected;
+    setSurface(planet, column, lid, exchange.mantle, exchange.carbon, kelvin, skinKelvin, mobileShare);
+
+    // Hunten (1973) diffusion-limited + Watson et al. (1981) / Ribas et al. (2005) XUV/EUV
+    // energy-limited H escape driven by actual tropopause H₂O mixing ratio f_H2O(T_strat, P_total),
+    // conserving stoichiometric O₂ (8/9 of escaped H₂O mass) against magma-ocean and volcanic FeO sinks.
     double outgoingFlux = exchange.outgoing;
-    if (planet.state.magmaOceanClosed && kelvin > 335.0 && seconds > 0.0) {
+    if (seconds > 0.0) {
         const double vaporM3 = vaporWaterVolume(planet);
         if (vaporM3 > 0.0) {
             const double vaporKgM2 = vaporM3 * WaterToColumnMass;
             const auto pressures = gasPressures(dryGases(planet), vaporKgM2);
-            const double vaporMixing = pressures.totalPa > 0.0 ? pressures.vaporPa / pressures.totalPa : 0.0;
-            const double coldTrapOpen = std::clamp((kelvin - 335.0) / 45.0, 0.0, 1.0);
-            constexpr double MaxEscapeKgM2s = 1.8e-9; // ~1 Earth ocean per 50 Myr at full steam
-            const double lostKgM2 = std::min(vaporKgM2, MaxEscapeKgM2s * coldTrapOpen * vaporMixing * seconds);
+            const double totalPa = std::max(1.0, pressures.totalPa);
+            const double surfMixing = pressures.vaporPa / totalPa;
+            // Cold-trap mixing ratio at the radiative tropopause (Murphy & Koop 2005 ice saturation
+            // below 273 K), opening smoothly into the moist/runaway greenhouse when H₂O becomes a
+            // major atmospheric constituent (Kasting 1988; Wordsworth & Pierrehumbert 2013:
+            // high background CO₂/N₂ pressure protects the cold trap until surfMixing > 0.10).
+            const double tropSatPa = saturatedWaterPressurePa(std::max(180.0, skinKelvin));
+            const double coldTrapMixing = std::min(surfMixing, tropSatPa / totalPa);
+            const double moistOpen = smooth01((surfMixing - 0.10) / 0.35);
+            const double tropMixing = std::min(surfMixing, std::max(coldTrapMixing, surfMixing * moistOpen));
+
+            // Hunten (1973) diffusion-limited H₂O-equivalent escape (~3.0e-9 * f_H2O kg/(m² s)).
+            const double diffLimitKgM2s = 3.0e-9 * tropMixing;
+            // Ribas et al. (2005) solar XUV decay (t_sun/4.57 Gyr)^(-1.23) + RGB bolometric EUV growth.
+            const DeepTime sky = deepTimeAt(midAge);
+            const double xuvAgeRatio = std::max(0.08e9, sky.sunAge) / SunAgeToday;
+            const double orbitRatio = EarthOrbitAxis / std::max(EarthOrbitAxis, sky.earthOrbitAxis);
+            const double lumRatio = sky.luminosity / SolarLuminosity;
+            const double xuvScale = exact::pow(xuvAgeRatio, -1.23) * (orbitRatio * orbitRatio);
+            const double euvScale = std::max(xuvScale, lumRatio * orbitRatio * orbitRatio);
+            // Watson et al. (1981) energy-limited H₂O-equivalent escape (~2.2e-9 kg/(m² s) at 100x XUV).
+            const double xuvLimitKgM2s = 2.2e-11 * euvScale + 1.5e-9 * lumRatio * (orbitRatio * orbitRatio) * moistOpen;
+            const double escapeRate = (diffLimitKgM2s > 0.0 && xuvLimitKgM2s > 0.0)
+                ? (diffLimitKgM2s * xuvLimitKgM2s) / (diffLimitKgM2s + xuvLimitKgM2s)
+                : 0.0;
+            const double lostKgM2 = std::min(vaporKgM2, escapeRate * seconds);
             if (lostKgM2 > 0.0) {
                 const double energyBefore = surfaceEnthalpyJm2(planet);
                 planet.ledger.escapedWater += lostKgM2 / WaterToColumnMass;
+                // Stoichiometric O₂ production: 16 / 18.015 of escaped H₂O mass.
+                // Exposed molten magma-ocean FeO rapidly scrubs ~98% of abiotic O₂ (Schaefer et al. 2016).
+                constexpr double O2PerH2OMass = 15.999 / 18.015;
+                const double producedO2KgM2 = lostKgM2 * O2PerH2OMass;
+                const double magmaSinkShare = planet.state.magmaOceanClosed ? 0.0 : 0.98;
+                const double netO2KgM2 = producedO2KgM2 * (1.0 - magmaSinkShare);
+                const double currentO2KgM2 = planet.state.oxygenBar * Bar / Gravity;
+                planet.state.oxygenBar = std::max(0.0, currentO2KgM2 + netO2KgM2) * Gravity / Bar;
                 const double energyAfter = surfaceEnthalpyJm2(planet);
                 outgoingFlux += (energyBefore - energyAfter) / seconds;
             }
         }
+        // Volcanic basalt FeO (~8 wt% FeO -> ~0.009 kg O₂/kg rock) scrubs residual abiotic O₂
+        // even after atmospheric water is exhausted.
+        if (planet.state.oxygenBar > 0.0 && planet.state.volcanicExtrusionKgM2s > 0.0) {
+            const double energyBefore = surfaceEnthalpyJm2(planet);
+            const double volcFeOSinkKgM2 = 0.009 * planet.state.volcanicExtrusionKgM2s * seconds;
+            const double currentO2KgM2 = planet.state.oxygenBar * Bar / Gravity;
+            planet.state.oxygenBar = std::max(0.0, currentO2KgM2 - volcFeOSinkKgM2) * Gravity / Bar;
+            const double energyAfter = surfaceEnthalpyJm2(planet);
+            outgoingFlux += (energyBefore - energyAfter) / seconds;
+        }
     }
     updateSurfaceBoilingPoint(planet);
-    return {absorbed, outgoingFlux, planet.state.mantleHeatFlux, source, exchange.conductive,
-            mantleBoundaryDepth(exchange.potential, kelvin)};
+    return {absorbed, outgoingFlux, planet.state.mantleHeatFlux, totalInteriorSource, exchange.conductive,
+            mantleBoundaryDepth(exchange.potential, kelvin, mobileShare)};
 }
 
 } // namespace derivean::sim

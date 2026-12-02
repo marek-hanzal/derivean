@@ -23,6 +23,9 @@ struct DeepTime {
     double apsidalPeriod{};     // s, advance of the Moon's perigee against the equinox
     double siderealDay{};       // s, one turn of the Earth against the equinox
     double luminosity{};        // W
+    double solarMassRatio{1.0}; // M☉(t) / M☉(0), declining on the RGB (Schröder & Connon Smith 2008)
+    double earthOrbitAxis{};    // m, adiabatically expanding Earth semi-major axis a(t) = a₀ / solarMassRatio
+    double sunAge{};            // yr, solar age from ZAMS (strictly > 0 at Earth post-Theia Year 0)
     bool calibrated{};          // inside the range the record constrains
 };
 

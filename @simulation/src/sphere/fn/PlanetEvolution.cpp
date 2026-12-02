@@ -23,6 +23,11 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     PlanetaryState& st = planet.state;
     st.co2Bar = ranged(hash(s, 2), 10.0, 22.0); // initial atmospheric CO₂ before shallow magma-ocean outgassing (~35–47 bar post-solidification; Sleep & Zahnle 2001)
     st.mantlePotentialKelvin = ranged(hash(s, 1), 3900.0, 4100.0);
+    st.coreKelvin = ranged(hash(s, 3), 5150.0, 5350.0); // post-Theia superheated liquid Fe-Ni core at CMB (Nimmo 2015)
+    st.innerCoreRadiusM = innerCoreRadiusForKelvin(st.coreKelvin);
+    st.magneticFieldMicroT = 0.0;
+    st.cmbHeatFlux = 0.0;
+    st.crustRecyclingFlux = 0.0;
     st.bondAlbedo = 0.30;
     st.magmaOceanClosed = false;
     st.oxygenBar = 0.0;

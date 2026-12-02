@@ -51,6 +51,7 @@ MagmaVolatilePartition partitionMagmaVolatiles(double oxygenWeightPa, double kel
 WaterEnergyCurve waterEnergyCurve(DryGasColumn dry);
 double waterLatentJm2(const WaterEnergyCurve& curve, double vaporKgM2);
 WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa);
+double saturatedWaterPressurePa(double kelvin);    // Pa, Murphy & Koop (2005) ice sublimation (< 273.16 K) + IAPWS liquid/supercritical
 double saturatedLiquidWaterDensity(double kelvin); // kg/m³
 double waterVaporisationHeat(double kelvin);
 double boilingPointK(double totalPressurePa);

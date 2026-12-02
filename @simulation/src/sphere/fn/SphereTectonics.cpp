@@ -1,4 +1,4 @@
-// Cohesive tectonic substep coordinator (281 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (303 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -225,6 +225,26 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     }
     planet.tectonics.nucleated = planet.state.lithosphereM > 0.0;
     if (dtYears <= 0.0) return;
+    planet.state.crustRecyclingFlux = 0.0;
+    const double priorInteriorBasalt = planet.ledger.interiorBasalt;
+    const double priorInteriorFelsic = planet.ledger.interiorFelsic;
+    const auto commitRecyclingFlux = [&] {
+        const double recycledBasalt = std::max(0.0, planet.ledger.interiorBasalt - priorInteriorBasalt);
+        const double recycledFelsic = std::max(0.0, planet.ledger.interiorFelsic - priorInteriorFelsic);
+        const double recycledKg = recycledBasalt * BasaltDensity + recycledFelsic * FelsicDensity;
+        if (recycledKg <= 0.0) return;
+        // Diagnostic reheating flux of cold recycled crust (subducted slabs, foundered eclogite,
+        // remelted lid) returning to ambient mantle potential temperature (plus latent heat of
+        // fusion if entering a partially molten mantle). Bulk mantle heat balance stays closed
+        // separately in PlanetHeat + SphereHeatPipes.
+        const double tp = planet.state.mantlePotentialKelvin;
+        const double crustK = 0.5 * (planet.surfaceKelvin + std::min(PrimordialSolidusK, tp));
+        const double meltShare = 1.0 - mantleSolidFraction(tp);
+        const double specificJkg = SilicateHeatCapacity * std::max(0.0, tp - crustK)
+                                 + SilicateFusionJkg * meltShare;
+        constexpr double PlanetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        planet.state.crustRecyclingFlux = (recycledKg * specificJkg) / (PlanetArea * dtYears * JulianYear);
+    };
     remeltOpenCrust(planet);
     if (!planet.tectonics.nucleated) {
         planet.tectonics.slabPullMass.clear();
@@ -232,6 +252,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
             ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
             subductSphereCrustInto(planet, dtYears, planet.tectonics.arcSupply, workers, {}, sc.flow.openedCells);
         }
+        commitRecyclingFlux();
         return;
     }
     // Couple subduction withdrawal and finite-volume crust transport in substeps
@@ -276,6 +297,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         ScopedSphereTimer timer(prof ? &prof->crustExchangeUs : nullptr);
         exchangeSphereCrust(planet, dtYears, workers);
     }
+    commitRecyclingFlux();
 }
 
 } // namespace derivean::sim

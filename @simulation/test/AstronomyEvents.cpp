@@ -171,6 +171,14 @@ void testDeepTime() {
     expect(std::abs(rgbTipRatio - 2730.0) < 1.0, "RGB tip luminosity matches Schröder & Connon Smith (2008)", rgbTipRatio);
     // Across the world's ages (0 to 12.2 Gyr) everything moves one way and stays finite.
     DeepTime previous = deepTimeAt(0);
+    // W5-C3: Post-Theia Year 0 has Moon near fluid Roche limit (~3-5 R⊕), ~4-6 h sidereal day,
+    // and Sun strictly predating Earth (~60-100 Myr older than post-Theia Year 0).
+    expect(previous.moonAxis > 3.0 * PlanetRadius && previous.moonAxis < 5.0 * PlanetRadius,
+           "post-Theia Year 0 Moon starts near 3-5 R⊕", previous.moonAxis / PlanetRadius);
+    expect(previous.siderealDay > 4.0 * Hour && previous.siderealDay < 6.0 * Hour,
+           "post-Theia Year 0 sidereal day is ~4-6 h", previous.siderealDay / Hour);
+    expect(previous.sunAge >= 60e6 && previous.sunAge <= 100e6,
+           "Sun predates post-Theia Earth Year 0 by ~60-100 Myr", previous.sunAge / 1e6);
     for (double age = 1e8; age <= 12.2e9; age += 1e8) {
         const DeepTime next = deepTimeAt(age);
         expect(next.moonAxis > previous.moonAxis && next.siderealDay > previous.siderealDay && next.luminosity >= previous.luminosity,
@@ -178,6 +186,25 @@ void testDeepTime() {
         expect(next.siderealDay < next.siderealMonth && std::isfinite(next.siderealDay), "the day outgrows the month", age);
         previous = next;
     }
+    // C¹ derivative continuity at tidal rhythmite, PresentAge, and 9.5 Gyr RGB join knots.
+    for (const double knot : {PresentAge - OldestRhythmite, PresentAge - ElatinaAge, PresentAge}) {
+        const double eps = 1e4;
+        const double dl = (deepTimeAt(knot).moonAxis - deepTimeAt(knot - eps).moonAxis) / eps;
+        const double dr = (deepTimeAt(knot + eps).moonAxis - deepTimeAt(knot).moonAxis) / eps;
+        expect(std::abs(dl - dr) / std::max(1e-9, std::abs(dr)) < 1e-3,
+               "lunar tidal recession is C¹ continuous across knots", dl / dr);
+    }
+    {
+        const double joinAge = PresentAge + 9.5e9 - SunAgeToday;
+        const double eps = 1e5;
+        const double dl = (deepTimeAt(joinAge).luminosity - deepTimeAt(joinAge - eps).luminosity) / eps;
+        const double dr = (deepTimeAt(joinAge + eps).luminosity - deepTimeAt(joinAge).luminosity) / eps;
+        expect(std::abs(dl - dr) / std::max(1.0, std::abs(dr)) < 1e-3,
+               "solar luminosity joins C¹ continuously at 9.5 Gyr into the RGB track", dl / dr);
+    }
+    const DeepTime rgbTip = deepTimeAt(PresentAge + 12.17e9 - SunAgeToday);
+    expect(rgbTip.solarMassRatio < 0.70 && rgbTip.earthOrbitAxis > 1.45 * EarthOrbitAxis,
+           "RGB solar mass loss adiabatically expands Earth's orbit to ~1.5 AU", rgbTip.earthOrbitAxis / EarthOrbitAxis);
 
     // The sky of 620 Ma turns at that age's rates: mean noon to mean noon is its 22.1 h solar day (the
     // apparent day would add the equation of time's change, up to 30 s).

@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1120 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1220 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -7,8 +7,10 @@
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/MeltHeat.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/PlanetRadiation.hpp"
+#include "sphere/fn/SphereSurfacePhase.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "landscape/fn/Forcing.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -71,6 +73,104 @@ void checkAtmosphericRadiation() {
         const double above = planetLongwave(edge + 1.0e-5, 1.0e6, 1.0e6, water, skin);
         expect(std::isfinite(below) && std::isfinite(above) && std::abs(below - above) < 0.01,
                "the overlapping radiative models join without a flux jump", below, above);
+    }
+    // W5-C2: planetLongwave must be continuous and strictly monotonic across 100..2500 K
+    // for CO2 in [1e-6, 100 bar], H2O in [0, 300 bar], and stratospheric T from 180 K through RGB 1200 K.
+    for (const double tStrat : {180.0, 205.0, 236.0, 300.0, 350.0, 800.0, 1200.0}) {
+        for (const double cBar : {1.0e-6, 4.0e-4, 0.1, 1.0, 40.0, 100.0}) {
+            for (const double wBar : {0.0, 1.0, 270.0, 300.0}) {
+                double prev = -1.0;
+                for (int t = 100; t <= 2500; t += 25) {
+                    const double f = planetLongwave(double(t), wBar * 1.0e5, cBar * 1.0e5, wBar * 1.0e5, tStrat);
+                    expect(std::isfinite(f) && f > prev,
+                           "planetLongwave is strictly monotonic across 100..2500 K including RGB T_strat", double(t), f - prev);
+                    prev = f;
+                }
+            }
+        }
+    }
+    // Stagnant-lid convection must never outpace mobile-lid convection even at small theta (hot surface).
+    expect(mantleBoundaryDepth(1600.0, 1400.0, 0.0) >= mantleBoundaryDepth(1600.0, 1400.0, 1.0) - 1.0e-9,
+           "stagnant-lid boundary layer is never thinner than mobile-lid at small theta");
+    // High-stratosphere continuation above 236.67 K (RGB era) increases emission smoothly.
+    const double s236 = temperateLongwave(450.0, 236.67, 270.0e5, 40.0);
+    const double s300 = temperateLongwave(450.0, 300.0, 270.0e5, 40.0);
+    expect(s300 > s236, "stratospheric emission continues smoothly above 236.67 K", s236, s300);
+
+    // W5-H1: Murphy & Koop (2005) ice sublimation below 273.16 K & sub-triple boiling point.
+    const double p200 = saturatedWaterPressurePa(200.0);
+    expect(p200 > 0.14 && p200 < 0.19, "ice sublimation vapor pressure at 200 K matches Murphy & Koop (~0.163 Pa)", p200);
+    expect(boilingPointK(100.0) < 260.0 && boilingPointK(100.0) > 240.0,
+           "low-pressure sublimation temperature falls physically below 273.16 K", boilingPointK(100.0));
+
+    // W5-H3: MeltHeat caps liquid rain heating at 373.15 K and conducts into sub-freezing ice.
+    {
+        MeltHeat hotLava{1400.0, 1400.0, 1400.0, 0.0};
+        MeltContact rainDry{.airKelvin = 290.0, .rainMps = 0.0002, .groundKelvin = 290.0}; // extreme cloudburst (~720 mm/hr)
+        const auto cooledRain = coolMelt(hotLava, 0.5, 1180.0, rainDry, 12.0);
+        MeltContact dryOnly{.airKelvin = 290.0, .rainMps = 0.0, .groundKelvin = 290.0};
+        const auto cooledDry = coolMelt(hotLava, 0.5, 1180.0, dryOnly, 12.0);
+        // Rain removes sensible heat (290->373 K) + latent heat (~2.6 MJ/kg), not 4184*(1400-290).
+        expect(cooledRain.heat.surfaceKelvin < cooledDry.heat.surfaceKelvin
+               && cooledRain.heat.surfaceKelvin > 1000.0,
+               "rain cools lava physically without unphysical 1400 K liquid heating", cooledRain.heat.surfaceKelvin);
+        MeltHeat coldLava{270.0, 270.0, 270.0, 1000.0};
+        MeltContact subFreezingIce{.airKelvin = 240.0, .groundKelvin = 240.0, .iceDepthM = 5.0};
+        const auto cooledIce = coolMelt(coldLava, 0.5, 1180.0, subFreezingIce, 60.0);
+        expect(cooledIce.heat.baseKelvin < 270.0 && cooledIce.iceMeltM == 0.0,
+               "cool basalt conducts heat into sub-freezing ice below 273.15 K", cooledIce.heat.baseKelvin);
+    }
+
+    // W5-H3: SphereSurfacePhase evaporates overlying freshwater before marine water and
+    // preferentially boils ocean water at active lava-pool contact edges.
+    {
+        SpherePlanet evap = evolveSpherePlanet(42, 0.0, 1);
+        const size_t n = size_t(evap.grid->cells);
+        evap.surfaceKelvin = 300.0;
+        evap.state.boilingKelvin = 373.15;
+        evap.state.surfacePressurePa = 101325.0;
+        evap.state.co2Bar = 0.0004;
+        evap.state.surfaceThermalResponse = 0.0;
+        evap.seaLevel = 0.0;
+        evap.elevation.assign(n, -100.0f);
+        evap.magmaticCrust.assign(n, MagmaticCrust{});
+        evap.marineCellM3.assign(n, 1000.0);
+        evap.freshwaterCellM3.assign(n, 0.0);
+        evap.freshwaterCellM3[0] = 500.0; // buoyant freshwater overlying marine at cell 0
+        // Active lava pool at cell 1 heats cell 1 and its ocean neighbors to boiling.
+        const size_t hotCell = 1;
+        evap.magmaticCrust[hotCell].lava.volume = 50.0 * evap.grid->area[hotCell];
+        evap.surfaceWater = 1000.0 * double(n) + 500.0;
+        evap.ledger.waterInventory = evap.surfaceWater + 1.0e14;
+        evap.ledger.dissolvedWater = evap.ledger.trappedWater = evap.ledger.boundWater =
+            evap.ledger.slabWater = evap.ledger.magmaticWater = evap.ledger.escapedWater = 0.0;
+        const auto before = sphereSurfacePhaseBoundary(evap);
+        evap.surfaceWater -= 5000.0;
+        exchangeSphereSurfacePhase(evap, before, nullptr);
+        // Find a cell far from hotCell (not hotCell and not a neighbor of hotCell).
+        size_t farCell = 2;
+        for (size_t c = 2; c < n; ++c) {
+            bool adj = false;
+            for (uint8_t k = 0; k < evap.grid->degree[hotCell]; ++k)
+                if (size_t(evap.grid->neighbors[hotCell][k]) == c) adj = true;
+            if (!adj) { farCell = c; break; }
+        }
+        const double hotLoss = 1000.0 - evap.marineCellM3[hotCell];
+        const double farLoss = 1000.0 - evap.marineCellM3[farCell];
+        expect(hotLoss > farLoss * 5.0,
+               "lava-pool contact edge boils ocean water preferentially over cool ocean", hotLoss, farLoss);
+        // Now test freshwater-first evaporation at cell 0 with uniform temperature.
+        evap.magmaticCrust[hotCell].lava.volume = 0.0;
+        evap.marineCellM3.assign(n, 1000.0);
+        evap.freshwaterCellM3.assign(n, 0.0);
+        evap.freshwaterCellM3[0] = 500.0;
+        evap.surfaceWater = 1000.0 * double(n) + 500.0;
+        const auto before2 = sphereSurfacePhaseBoundary(evap);
+        evap.surfaceWater -= 200.0 * double(n);
+        exchangeSphereSurfacePhase(evap, before2, nullptr);
+        expect(evap.freshwaterCellM3[0] < 500.0 && evap.marineCellM3[0] == 1000.0,
+               "buoyant overlying freshwater evaporates before underlying denser marine water",
+               evap.freshwaterCellM3[0], evap.marineCellM3[0]);
     }
 }
 

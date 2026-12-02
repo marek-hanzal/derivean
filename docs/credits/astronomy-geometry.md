@@ -97,11 +97,28 @@ Kaplan, G. H. (2005). *The IAU Resolutions on Astronomical Reference Systems, Ti
 
 ## Deep time
 
-### Williams 2000: day length and the Moon's distance from tidal rhythmites
+### Williams 2000; Touma and Wisdom 1994; Farhat et al. 2022: tidal recession and Earth's rotation
 Williams, G. E. (2000). Geological constraints on the Precambrian history of Earth's rotation and the Moon's orbit. *Reviews of Geophysics* 38(1), 37–59. doi:10.1029/1999RG900016
-- **Model:** the Moon's distance before today from the rhythmite record (0.965 a₀ at 620 Ma, 1.24 cm/yr from 2450 to 620 Ma); the day from conserving the Earth–Moon angular momentum.
-- **Used in:** `@simulation/src/astronomy/constant/DeepTime.hpp:10`; `@simulation/src/astronomy/type/DeepTime.hpp:10`.
-- **Checked by:** `@simulation/test/AstronomyEvents.cpp:144`, `:156`–`:162`: at 620 Ma a day of 21.9 ± 0.4 h, 400 ± 7 days and 13.1 synodic months a year.
+
+Touma, J., Wisdom, J. (1994). Evolution of the Earth–Moon system. *The Astronomical Journal* 108(5), 1943–1961. doi:10.1086/117209
+
+Canup, R. M., Asphaug, E. (2001). Origin of the Moon in a giant impact near the end of the Earth's formation. *Nature* 412(6848), 708–712. doi:10.1038/35089010
+
+Farhat, M., Auclair-Desrotour, P., Boué, G., Laskar, J. (2022). The resonant tidal evolution of the Earth–Moon distance. *Astronomy & Astrophysics* 665, L1. doi:10.1051/0004-6361/202243445
+
+Fritsch, F. N., Carlson, R. E. (1980). Monotone piecewise cubic interpolation. *SIAM Journal on Numerical Analysis* 17(2), 238–246. doi:10.1137/0717021
+- **Model:** smooth $C^1$ integration of $\dot{a} \propto a^{-11/2} / Q(t)$ via $y = (a/a_0)^{13/2}$ from post-Theia near-Roche formation ($\sim 4\,R_\oplus$, $\sim 5.2\text{ h}$ sidereal day) through the Williams (2000) tidal rhythmites (Weeli Wolli at 2450 Ma, Elatina $0.965\,a_0$ at 620 Ma) and today's LLR rate ($3.82\text{ cm/yr}$); the day follows from conserving Earth–Moon angular momentum.
+- **Used in:** `@simulation/src/astronomy/constant/DeepTime.hpp`; `@simulation/src/astronomy/fn/DeepTime.cpp`; `@simulation/src/astronomy/type/DeepTime.hpp`.
+- **Checked by:** `@simulation/test/AstronomyEvents.cpp`: Year 0 Moon at $4\,R_\oplus$ ($\sim 5.2\text{ h}$ day), 620 Ma day $21.9 \pm 0.4\text{ h}$, $400 \pm 7\text{ d/yr}$, $13.1 \pm 0.1$ synodic months/yr, and $C^1$ continuity at all knots.
+
+### Connelly et al. 2012; Barboni et al. 2017; Kleine et al. 2009: solar ZAMS vs post-Theia Earth age
+Connelly, J. N., Bizzarro, M., Krot, A. N., Nordlund, Å., Wielandt, D., Ivanova, M. A. (2012). The absolute chronology and thermal processing of solids in the solar protoplanetary disk. *Science* 338(6107), 651–655. doi:10.1126/science.1226919
+
+Barboni, M., Boehnke, P., Keller, B., Kohl, I. E., Schoene, B., Young, E. D., McKeegan, K. D. (2017). Early formation of the Moon 4.51 billion years ago. *Science Advances* 3(1), e1602365. doi:10.1126/sciadv.1602365
+
+Kleine, T., Touboul, M., Bourdon, B., Nimmo, F., Mezger, K., Palme, H., Jacobsen, S. B., Yin, Q.-Z., Halliday, A. N. (2009). Hf–W chronology of the accretion and early evolution of asteroids and terrestrial planets. *Geochimica et Cosmochimica Acta* 73(17), 5150–5188. doi:10.1016/j.gca.2008.11.047
+- **Model:** the Sun predates Earth's post-Theia Year 0 by ~70 Myr (`SunAgeToday = 4.57 Gyr`, `PresentAge = 4.50 Gyr`).
+- **Used in:** `@simulation/src/astronomy/constant/DeepTime.hpp`, `@simulation/src/astronomy/fn/DeepTime.cpp`.
 
 ### Dickey et al. 1994; Murray and Dermott 1999: the Moon's recession and precessions
 Dickey, J. O., Bender, P. L., Faller, J. E., et al. (1994). Lunar laser ranging: a continuing legacy of the Apollo program. *Science* 265(5171), 482–490. doi:10.1126/science.265.5171.482
@@ -118,9 +135,9 @@ Gough, D. O. (1981). Solar interior structure and luminosity variations. *Solar 
 
 ### Schröder and Connon Smith 2008: subgiant and red-giant solar evolution
 Schröder, K.-P., Connon Smith, R. (2008). Distant future of the Sun and Earth revisited. *Monthly Notices of the Royal Astronomical Society* 386(1), 155–163. doi:10.1111/j.1365-2966.2008.13022.x
-- **Model:** Table 1 solar-mass (1 M☉, Z = 0.0188) post-main-sequence luminosity knots from 9.5 Gyr through the subgiant branch and tip of the red-giant branch (2,730 L☉ at 12.17 Gyr), interpolated in $\log L$ for continuous post-main-sequence insolation.
-- **Used in:** `@simulation/src/astronomy/fn/DeepTime.cpp` (`solarLuminosityAt`).
-- **Checked by:** `@simulation/test/AstronomyEvents.cpp`: continuous join at 9.5 Gyr, monotonic brightening, and 2,730 L☉ at 12.17 Gyr.
+- **Model:** Table 1 solar-mass (1 M☉, Z = 0.0188) post-main-sequence luminosity and Reimers RGB mass-loss knots from 9.5 Gyr through the tip of the red-giant branch (2,730 L☉ and 0.668 M☉ at 12.17 Gyr), joined $C^1$-smoothly onto Gough (1981) at 9.50 Gyr via monotone cubic Hermite interpolation, with adiabatic Earth orbital expansion $a(t) = a_0 M_\odot(0) / M_\odot(t)$.
+- **Used in:** `@simulation/src/astronomy/fn/DeepTime.cpp` (`solarLuminosityAt`, `solarMassRatioAt`), `@simulation/src/sphere/fn/PlanetHeat.cpp` (`absorbedShortwave`).
+- **Checked by:** `@simulation/test/AstronomyEvents.cpp`: $C^1$ join at 9.5 Gyr, monotonic brightening, 2,730 L☉ and $\sim 1.50\text{ AU}$ orbital expansion at 12.17 Gyr.
 
 ### Berger 1978: daily insolation
 Berger, A. (1978). Long-term variations of daily insolation and Quaternary climatic changes. *Journal of the Atmospheric Sciences* 35(12), 2362–2367. doi:10.1175/1520-0469(1978)035<2362:LTVODI>2.0.CO;2

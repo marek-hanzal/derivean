@@ -15,7 +15,6 @@ constexpr double ReferencePressure = 1.013 * Bar;
 constexpr double StefanBoltzmann = 5.670374419e-8; // W/(m² K⁴)
 constexpr double CarbonRadiationLimit = 64.0; // W/m²
 constexpr double MeltModelMinimumKelvin = 500.0;
-constexpr double CoolModelBlendTopKelvin = 550.0;
 
 // Carone et al. (2025), Appendix B, Eqs. 38–50 and Fig. 14 (credits/planet.md).
 const double WaterOpticalDepthPerBar = Bar * std::sqrt(0.75 * 0.25 / (Gravity * ReferencePressure));
@@ -44,9 +43,12 @@ double steamLongwave(double surfaceKelvin, double waterPartialPa, double carbonP
     if (pressureBar > 1.0) {
         // Hold the fitted lapse-rate correction at its cold boundary while the
         // thermal source intensity continues to follow the actual temperature.
+        // Clamp exponent >= -3.5 so T^4 * windowCorrection remains strictly increasing in T.
         const double fitKelvin = std::max(MeltModelMinimumKelvin, kelvin);
-        const double carbonWindow = exact::pow(fitKelvin / 1200.0, exact::log10(carbonBar + waterFraction));
-        const double waterWindow = exact::pow(fitKelvin / 1500.0, exact::log10(waterBar + carbonFraction));
+        const double carbonExp = std::max(-3.5, exact::log10(std::max(1.0e-6, carbonBar + waterFraction)));
+        const double waterExp = std::max(-3.5, exact::log10(std::max(1.0e-6, waterBar + carbonFraction)));
+        const double carbonWindow = exact::pow(fitKelvin / 1200.0, carbonExp);
+        const double waterWindow = exact::pow(fitKelvin / 1500.0, waterExp);
         windowCorrection = carbonFraction * carbonWindow + waterFraction * waterWindow;
     }
     const double windowFlux = blackbody * emissivity * windowCorrection;
@@ -70,13 +72,32 @@ double radiativeSkinKelvin(double absorbedShortwave) {
 
 double planetLongwave(double surfaceKelvin, double waterPartialPa, double carbonPartialPa,
                       double waterColumnPa, double stratosphereKelvin) {
-    if (surfaceKelvin >= CoolModelBlendTopKelvin) return steamLongwave(surfaceKelvin, waterPartialPa, carbonPartialPa);
-    const double cool = temperateLongwave(surfaceKelvin, stratosphereKelvin, waterColumnPa, carbonPartialPa);
-    if (surfaceKelvin <= MeltModelMinimumKelvin) return cool;
-    // Both models cover the overlap. Smooth the change in flux and its
-    // temperature derivative at the ends used by the implicit thermal step.
-    const double t = (surfaceKelvin - MeltModelMinimumKelvin) / (CoolModelBlendTopKelvin - MeltModelMinimumKelvin);
-    return std::lerp(cool, steamLongwave(surfaceKelvin, waterPartialPa, carbonPartialPa), t * t * (3.0 - 2.0 * t));
+    (void)waterPartialPa;
+    if (surfaceKelvin <= MeltModelMinimumKelvin)
+        return temperateLongwave(surfaceKelvin, stratosphereKelvin, waterColumnPa, carbonPartialPa);
+
+    // Anchor Carone et al. (2025) high-temperature magma-ocean emission continuously and
+    // monotonically to the correlated-k KT21 table at 500 K using the total H₂O column
+    // (eliminating the -142 W/m² dry-CO₂ drop, the +1129 W/m² missing-N₂ cliff at 400 ppm,
+    // and any discontinuity at the 647 K water critical point).
+    const double f0 = temperateLongwave(MeltModelMinimumKelvin, stratosphereKelvin, waterColumnPa, carbonPartialPa);
+    const double sT = steamLongwave(surfaceKelvin, waterColumnPa, carbonPartialPa);
+    const double s0 = steamLongwave(MeltModelMinimumKelvin, waterColumnPa, carbonPartialPa);
+    double flux;
+    if (s0 > f0 && s0 > 0.0) {
+        // Account for 1 bar N₂ broadening present in KT21 at 500 K; factor = (f0/s0)^(500/T)
+        // matches KT21 exactly at 500 K and relaxes monotonically toward 1 as Planck emission
+        // shifts into short-IR transparent windows at magma-ocean temperatures.
+        flux = sT * exact::pow(f0 / s0, MeltModelMinimumKelvin / surfaceKelvin);
+    } else {
+        // When Carone's optically thick 64 W/m² floor lies below KT21 at 500 K (e.g. dry 40 bar CO₂),
+        // continue smoothly upward from f0 until Carone's thermal window flux overtakes it.
+        flux = std::max(sT, f0 * (1.0 + 2.0e-4 * (surfaceKelvin - MeltModelMinimumKelvin)));
+    }
+    const double maxT = std::max(surfaceKelvin, stratosphereKelvin);
+    const double maxT2 = maxT * maxT;
+    const double blackbody = StefanBoltzmann * maxT2 * maxT2;
+    return std::min(blackbody, std::max(flux, f0 * (1.0 + 1.0e-4 * (surfaceKelvin - MeltModelMinimumKelvin))));
 }
 
 } // namespace derivean::sim

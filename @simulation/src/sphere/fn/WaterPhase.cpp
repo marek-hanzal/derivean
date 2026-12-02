@@ -1,5 +1,5 @@
 // Water saturation curve, boiling point, dry/moist enthalpy and atmosphere-ocean
-// phase partitioning share one thermodynamic owner (288 lines).
+// phase partitioning share one thermodynamic owner (312 lines).
 #include "sphere/fn/WaterPhase.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -13,8 +13,10 @@
 namespace derivean::sim {
 namespace {
 
-// IAPWS SR1-86(1992), eqs. 1–3 and 6–7. See docs/credits/planet.md.
+// IAPWS SR1-86(1992), eqs. 1–3 and 6–7, plus Murphy & Koop (2005) Eq. 7 ice sublimation.
 constexpr double TripleKelvin = 273.16;
+constexpr double TriplePressurePa = 611.657;
+constexpr double IceFusionHeatJkg = 333'550.0;
 constexpr double CriticalDensityKgM3 = 322.0;
 constexpr double NitrogenWeightPa = 0.78e5;
 constexpr double WaterMolarMass = 18.015;
@@ -61,7 +63,17 @@ double powerSum(const std::array<SaturationTerm, 6>& terms, double tau) {
 }
 
 double saturatedPressure(double kelvin) {
-    const double reduced = std::max(kelvin, TripleKelvin) / WaterCriticalKelvin;
+    const double t = std::max(50.0, kelvin);
+    if (t < TripleKelvin) {
+        // Murphy & Koop (2005), Eq. 7: hexagonal ice sublimation vapor pressure (Pa),
+        // joining IAPWS Wagner-Pruss continuously at 273.16 K (611.657 Pa).
+        return exact::exp(9.550426 - 5723.265 / t + 3.53068 * exact::log(t) - 0.00728332 * t);
+    }
+    if (t >= WaterCriticalKelvin) {
+        // Supercritical continuation along critical-point Clausius-Clapeyron slope.
+        return WaterCriticalPressurePa * exact::exp(7.85951783 * (1.0 - WaterCriticalKelvin / t));
+    }
+    const double reduced = t / WaterCriticalKelvin;
     return WaterCriticalPressurePa * exact::exp(powerSum(VaporPressureTerms, 1.0 - reduced) / reduced);
 }
 
@@ -95,13 +107,22 @@ GasPressures gasPressures(DryGasColumn dry, double vaporKgM2) {
     return {total, vaporWeight * ratio, dry.carbonWeightPa * (WaterMolarMass / CarbonMolarMass) * ratio, ratio};
 }
 
+double saturatedWaterPressurePa(double kelvin) {
+    return saturatedPressure(kelvin);
+}
+
 double saturatedLiquidWaterDensity(double kelvin) {
     const double tau = 1.0 - std::clamp(kelvin, TripleKelvin, WaterCriticalKelvin) / WaterCriticalKelvin;
     return CriticalDensityKgM3 * (1.0 + powerSum(LiquidDensityTerms, tau));
 }
 
 double waterVaporisationHeat(double kelvin) {
-    const double reduced = std::max(kelvin, TripleKelvin) / WaterCriticalKelvin;
+    if (kelvin < TripleKelvin) {
+        // Ice sublimation latent heat (~2.834 MJ/kg at 273.16 K, constant within ~0.2% over 150-273 K;
+        // Murphy & Koop 2005, §2).
+        return waterVaporisationHeat(TripleKelvin) + IceFusionHeatJkg;
+    }
+    const double reduced = std::min(kelvin, WaterCriticalKelvin) / WaterCriticalKelvin;
     const double tau = 1.0 - reduced;
     if (tau <= 0.0) return 0.0;
     double slope = 0.0;
@@ -276,8 +297,11 @@ WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {
 }
 
 double boilingPointK(double totalPressurePa) {
-    double lo = TripleKelvin, hi = WaterCriticalKelvin;
-    for (int i = 0; i < 28; ++i) {
+    if (totalPressurePa <= 0.0) return 50.0;
+    if (totalPressurePa >= WaterCriticalPressurePa) return WaterCriticalKelvin;
+    double lo = totalPressurePa < TriplePressurePa ? 50.0 : TripleKelvin;
+    double hi = totalPressurePa < TriplePressurePa ? TripleKelvin : WaterCriticalKelvin;
+    for (int i = 0; i < 32; ++i) {
         const double mid = std::midpoint(lo, hi);
         if (saturatedPressure(mid) <= totalPressurePa) lo = mid;
         else hi = mid;

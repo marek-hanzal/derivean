@@ -95,7 +95,7 @@ Bills, B. G., Adams, K. D., and Wesnousky, S. G. (2007). Viscosity structure of 
 
 Zhong, S., and Watts, A. B. (2013). Lithospheric deformation induced by loading of the Hawaiian Islands and its implications for mantle rheology. *Journal of Geophysical Research: Solid Earth* 118, 6025–6048. Seismogenic/semi-brittle lithospheric strength constraints alongside low-temperature olivine Peierls plasticity inform `LidStrength.cpp`. [DOI](https://doi.org/10.1002/2013JB010467)
 
-Monteux, J., Andrault, D., Samuel, H. (2016). On the cooling of a deep terrestrial magma ocean. *Earth and Planetary Science Letters* 448, 140–149. Section 2.1 models a 2,900 km mantle and discusses turbulent liquid heat transport and the sharp rheological transition near 35–40% melt. In `PlanetHeat.cpp` the effective heat-transport log-viscosity stays liquid-like above lock-up and steepens smoothly toward solid-state creep (`1 - (1 - transition)^8`) across 35–50% melt mass-averaged over the top two shallow mantle bins (`0–242 km`, lock-up at `Tp ≈ 1821 K`). The same transition weights the solid-framework contribution to coherent geological motion and gives the liquid branch zero coherent transport. [DOI](https://doi.org/10.1016/j.epsl.2016.05.010)
+Monteux, J., Andrault, D., Samuel, H. (2016). On the cooling of a deep terrestrial magma ocean. *Earth and Planetary Science Letters* 448, 140–149. Section 2.1 models a 2,900 km mantle and discusses turbulent liquid heat transport and the sharp rheological transition near 35–40% melt. In `PlanetHeat.cpp` the effective heat-transport log-viscosity stays liquid-like above lock-up and transitions smoothly via a Costa et al. (2009) `erf` + Roscoe–Einstein crystal-suspension blend into solid-state creep across $\phi_c = 0.35$ mass-averaged over the top two shallow mantle bins (`0–242 km`, lock-up at `Tp ≈ 1821 K`). The same transition weights the solid-framework contribution to coherent geological motion and gives the liquid branch zero coherent transport. [DOI](https://doi.org/10.1016/j.epsl.2016.05.010)
 
 Lenardic, A., Moresi, L.-N., Jellinek, A. M., and Manga, M. (2005). Continental insulation, mantle cooling, and the surface area of oceans and continents. *Earth and Planetary Science Letters* 234(3–4), 317–333. Section 2 treats lithospheric heat paths as a network of thermal resistances (`1 / max(boundaryM, lidM)` in `LidConductance.cpp` and `SphereRheology.cpp`, extended with series felsic crustal resistance and radiogenics in `SphereTectonics.cpp`). `SphereMantle.cpp` couples zero-mean lateral differences in mantle-base conductive flux and down-dip slab cooling to the 660 km PREM upper-mantle reservoir while `PlanetHeat.cpp` integrates global bulk conductive cooling without double-counting slabs. [DOI](https://doi.org/10.1016/j.epsl.2005.01.038)
 
@@ -404,15 +404,51 @@ Dziewoński, A. M., and Anderson, D. L. (1981). Preliminary reference Earth mode
 
 Herzberg, C., Condie, K. C., and Korenaga, J. (2010). Thermal history of the Earth and its petrological expression. *Earth and Planetary Science Letters* 292(1–2), 79–88. [DOI](https://doi.org/10.1016/j.epsl.2010.01.022). Archean upper-mantle potential temperatures (~1850–1900 K) constrain the magma-ocean rheological lock-up depth and whole-mantle secular cooling in `PlanetHeat.cpp`.
 
-Jaupart, C., Labrosse, S., Lucazeau, F., and Mareschal, J.-C. (2015). Temperatures, heat, and energy in the mantle of the Earth. In *Treatise on Geophysics* (2nd ed.), vol. 7, 223–270. [DOI](https://doi.org/10.1016/B978-0-444-53802-4.00126-3). Separates Bulk Silicate Earth radiogenic heating (~20 TW) from slowly decaying core–mantle boundary cooling (~12–15 TW) in `PlanetHeat.cpp`.
+Jaupart, C., Labrosse, S., Lucazeau, F., and Mareschal, J.-C. (2015). Temperatures, heat, and energy in the mantle of the Earth. In *Treatise on Geophysics* (2nd ed.), vol. 7, 223–270. [DOI](https://doi.org/10.1016/B978-0-444-53802-4.00126-3). Separates continental crustal U/Th/K radiogenic sequestration (~7–8 TW) from depleted-mantle radiogenics (~12–13 TW) in `PlanetHeat.cpp`.
 
-Nimmo, F. (2015). Energetics of the core. In *Treatise on Geophysics* (2nd ed.), vol. 8, 27–55. [DOI](https://doi.org/10.1016/B978-0-444-53802-4.00139-1). Informs the slowly decaying core–mantle boundary heat flux term in `PlanetHeat.cpp`.
+Nimmo, F. (2015). Energetics of the core. In *Treatise on Geophysics* (2nd ed.), vol. 8, 27–55. [DOI](https://doi.org/10.1016/B978-0-444-53802-4.00139-1). Supplies the explicit finite core thermal reservoir, CMB boundary-layer heat transfer (Eq. 51), inner-core latent/gravitational release (Table 3), and geodynamo buoyancy balance in `PlanetHeat.cpp`.
+
+Labrosse, S. (2015). Thermal evolution of the core with a high thermal conductivity. *Physics of the Earth and Planetary Interiors* 247, 36–55. [DOI](https://doi.org/10.1016/j.pepi.2015.02.002). Informs inner-core nucleation onset, quadratic radius growth $r_{\text{ic}}(T_{\text{cmb}})$, and core enthalpy curve in `PlanetHeat.cpp`.
+
+Lay, T., Hernlund, J., and Buffett, B. A. (2008). Core–mantle boundary heat flow. *Nature Geoscience* 1, 25–32. [DOI](https://doi.org/10.1038/ngeo.2007.44). Lower-mantle CMB thermal boundary-layer scaling in `PlanetHeat.cpp`.
+
+Ohta, K., Yagi, T., Taketoshi, N., Hirose, K., Komabayashi, T., Baba, T., Ohishi, Y., and Hernlund, J. (2012). Lattice thermal conductivity of MgSiO₃ perovskite and post-perovskite at the core–mantle boundary. *Earth and Planetary Science Letters* 349–350, 109–115. [DOI](https://doi.org/10.1016/j.epsl.2012.06.043). Lower-mantle CMB thermal conductivity and diffusivity in `PlanetHeat.cpp`.
+
+Pozzo, M., Davies, C., Gubbins, D., and Alfè, D. (2012). Thermal and electrical conductivity of iron at Earth's core conditions. *Nature* 485, 355–358. [DOI](https://doi.org/10.1038/nature11031). Outer-core adiabatic heat flow (~10 TW) gating thermal geodynamo convection in `PlanetHeat.cpp`.
+
+Christensen, U. R., and Aubert, J. (2006). Scaling properties of convection-driven dynamos in rotating spherical shells and application to planetary magnetic fields. *Geophysical Journal International* 166(1), 97–114. [DOI](https://doi.org/10.1111/j.1365-246X.2006.03009.x). Convective buoyancy-power scaling for surface geodynamo dipole intensity (`magneticFieldMicroT`) in `PlanetHeat.cpp`.
+
+Costa, A., Caricchi, L., and Bagdassarov, N. (2009). A model for the rheology of particle-bearing suspensions and partially molten rocks. *Geochemistry, Geophysics, Geosystems* 10(3), Q03010. [DOI](https://doi.org/10.1029/2008GC002138). Smooth `erf` crystal-suspension lock-up transition around $\phi_c = 0.35$ combined with Roscoe–Einstein stiffening in `PlanetHeat.cpp`.
+
+Karki, B. B., and Stixrude, L. P. (2010). Viscosity of MgSiO₃ liquid at Earth's mantle conditions: Implications for an early magma ocean. *Science* 328(5979), 740–742. [DOI](https://doi.org/10.1126/science.1188327). Liquid silicate magma-ocean viscosity baseline in `PlanetHeat.cpp`.
+
+Solomatov, V. S. (1995). Scaling of temperature- and stress-dependent viscosity convection. *Physics of Fluids* 7(2), 266–274. [DOI](https://doi.org/10.1063/1.868624). Mobile-lid to stagnant-lid convective heat-flow transition in `PlanetHeat.cpp`.
+
+Solomatov, V. S., and Moresi, L.-N. (2000). Scaling of time-dependent stagnant lid convection: Application to small-scale convection on Earth and other terrestrial planets. *Journal of Geophysical Research: Solid Earth* 105(B9), 21795–21817. [DOI](https://doi.org/10.1029/2000JB900197). Non-Newtonian effective Frank-Kamenetskii stagnant-lid Nusselt scaling in `PlanetHeat.cpp`.
+
+Solomatov, V. S. (2007). Magma oceans and primordial mantle differentiation. In *Treatise on Geophysics*, vol. 9, 91–119. [DOI](https://doi.org/10.1016/B978-044452748-6.00141-3) and Priestley, C. H. B. (1959). *Turbulent Transfer in the Lower Atmosphere*. University of Chicago Press. Turbulent high-Rayleigh magma-ocean Nusselt scaling ($Nu = 0.089\,Ra^{1/3}$) in `PlanetHeat.cpp`.
+
+Tackley, P. J. (2012). Dynamics and evolution of the deep mantle resulting from thermal, chemical, phase and melting effects. *Earth-Science Reviews* 110(1–4), 1–25. [DOI](https://doi.org/10.1016/j.earscirev.2011.10.001). Deep-mantle bridgmanite viscosity temperature sensitivity at the core–mantle boundary in `PlanetHeat.cpp`.
+
+Wordsworth, R. D., and Pierrehumbert, R. T. (2013). Water loss from terrestrial planets with CO₂-rich atmospheres. *The Astrophysical Journal* 778(2), 154. [DOI](https://doi.org/10.1088/0004-637X/778/2/154). High non-condensable CO₂/N₂ background pressure protecting the radiative tropopause cold trap against premature Hadean ocean loss until $f_{\text{H}_2\text{O}} > 0.10$ in `PlanetHeat.cpp`.
+
+Showman, A. P., Wordsworth, R. D., Merlis, T. M., and Kaspi, Y. (2013). Atmospheric circulation of terrestrial exoplanets. In *Comparative Climatology of Terrestrial Planets*, University of Arizona Press, 277–326. [DOI](https://doi.org/10.2458/azu_uapress_9780816530595-ch12).
+
+Koll, D. D. B., and Abbot, D. S. (2016). Temperature structure and atmospheric circulation of dry tidally locked rocky exoplanets. *The Astrophysical Journal* 825(2), 99. [DOI](https://doi.org/10.3847/0004-637X/825/2/99). Together with Showman et al. (2013), informs pressure-scaled atmospheric horizontal heat-transport conductance in `surfaceThermalResponse` (`PlanetHeat.cpp`).
 
 Charette, M. A., and Smith, W. H. F. (2010). The volume of Earth's ocean. *Oceanography* 23(2), 112–114. [DOI](https://doi.org/10.5670/oceanog.2010.51). The modern ocean volume of $1.335\times 10^{18}\ \mathrm{m^3}$ (plus mantle and crustal water retention) anchors `EarthOceanVolume` in `SpherePlanet.cpp`.
 
-Hunten, D. M. (1973). The escape of light gases from planetary atmospheres. *Journal of the Atmospheric Sciences* 30(8), 1481–1494. [DOI](https://doi.org/10.1175/1520-0469(1973)030<1481:TEOLGF>2.0.CO;2). Diffusion-limited upper-atmospheric hydrogen escape sets the conservative water-loss rate in `PlanetHeat.cpp`.
+Hunten, D. M. (1973). The escape of light gases from planetary atmospheres. *Journal of the Atmospheric Sciences* 30(8), 1481–1494. [DOI](https://doi.org/10.1175/1520-0469(1973)030<1481:TEOLGF>2.0.CO;2). Diffusion-limited upper-atmospheric hydrogen escape from tropopause $f_{\text{H}_2\text{O}}$ in `PlanetHeat.cpp`.
 
-Kasting, J. F. (1988). Runaway and moist greenhouse atmospheres and the evolution of Earth and Venus. *Icarus* 74(3), 472–494. [DOI](https://doi.org/10.1016/0019-1035(88)90116-9). Stratospheric cold-trap breakdown above ~335–380 K gates post-main-sequence moist/runaway greenhouse ocean loss in `PlanetHeat.cpp`.
+Watson, A. J., Donahue, T. M., and Walker, J. C. G. (1981). The dynamics of a rapidly escaping atmosphere: Applications to the evolution of Earth and Venus. *Icarus* 48(2), 150–166. [DOI](https://doi.org/10.1016/0019-1035(81)90101-9). XUV/EUV energy-limited hydrodynamic hydrogen escape combined harmonically with Hunten's diffusion limit in `PlanetHeat.cpp`.
+
+Ribas, I., Guinan, E. F., Güdel, M., and Audard, M. (2005). Evolution of the solar activity over time and effects on planetary atmospheres. I. High-energy irradiances (1–1700 Å). *The Astrophysical Journal* 622(1), 680–694. [DOI](https://doi.org/10.1086/427977). Young-Sun XUV irradiance decay $(t_\odot / 4.57\text{ Gyr})^{-1.23}$ driving early hydrodynamic H escape in `PlanetHeat.cpp`.
+
+Schaefer, L., Wordsworth, R. D., Berta-Thompson, Z., and Sasselov, D. (2016). Predictions of the atmospheric composition of GJ 1132b. *The Astrophysical Journal* 829(2), 63. [DOI](https://doi.org/10.3847/0004-637X/829/2/63). Stoichiometric abiotic O₂ production from water photolysis balanced by magma-ocean and volcanic FeO oxidation sinks in `PlanetHeat.cpp`.
+
+Kasting, J. F. (1988). Runaway and moist greenhouse atmospheres and the evolution of Earth and Venus. *Icarus* 74(3), 472–494. [DOI](https://doi.org/10.1016/0019-1035(88)90116-9). Tropopause cold-trap breakdown gating post-main-sequence moist/runaway greenhouse water loss in `PlanetHeat.cpp`.
+
+Murphy, D. M., and Koop, T. (2005). Review of the vapour pressures of ice and supercooled water for atmospheric applications. *Quarterly Journal of the Royal Meteorological Society* 131(608), 1539–1565. [DOI](https://doi.org/10.1256/qj.04.94). Equation 7 hexagonal-ice sublimation vapor pressure and sublimation latent heat below 273.16 K in `WaterPhase.cpp` (`saturatedWaterPressurePa`, `boilingPointK`, `waterVaporisationHeat`) and `SphereSurfacePhase.cpp`.
 
 These sources inform `PlanetHeat.cpp`. The Stefan balance in `SphereLid.cpp` uses the same silicate latent heat, with the conductive treatment and diffusivity range from Turcotte and Schubert above.
 

@@ -18,7 +18,7 @@ struct PlanetHeatFlux {
     double absorbed;   // W/m², stellar shortwave
     double outgoing;   // W/m², longwave to space
     double mantle;     // W/m², upwards across the interior boundary
-    double radiogenic; // W/m², production integrated over the mantle
+    double radiogenic; // W/m², total interior heat input (BSE radiogenics + CMB cooling)
     double conductive; // W/m² across the conductive lid, excluding heat pipes
     double mantleBoundaryM; // m equivalent thermal boundary-layer thickness below the lid
 };
@@ -29,11 +29,13 @@ void initializePlanetHeat(SpherePlanet& planet);
 PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds, const LidConductance& lid);
 double mantleSolidFraction(double potentialKelvin); // 1 - shallow melt convection lock-up transition
 double mantleEnthalpyJm2(double potentialKelvin);
+double coreEnthalpyJm2(double coreCmbKelvin);
+double innerCoreRadiusForKelvin(double coreCmbKelvin);
 double mantleMeltMassKgM2(double potentialKelvin);
 double mantleSolidMassKgM2(double potentialKelvin);
 double mantleSolidViscosityRatio(double potentialKelvin); // relative to the reference mantle potential temperature
 double mantleConvectionSpeed(double potentialKelvin, double surfaceKelvin); // coherent solid-mantle flow in m/yr
-double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin); // m below the conductive lid
+double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin, double mobileShare = 1.0); // m below the conductive lid
 double surfaceEnthalpyJm2(const SpherePlanet& planet);
 void updateSurfaceBoilingPoint(SpherePlanet& planet);
 
