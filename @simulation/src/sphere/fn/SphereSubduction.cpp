@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1089 lines).
+// Transit and arc projection stay in that contact's owner (1323 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -18,10 +18,12 @@
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -234,6 +236,7 @@ struct SubductionBlockOut {
     std::vector<SubductionArcEvent> arcEvents;
     std::vector<SubductionPullInit> pullInits;
     std::vector<int32_t> overridingHits;
+    std::vector<int32_t> activeDonors;
 
     void reset() {
         sinkingFelsic = recycledBasalt = sinkingWater = 0.0;
@@ -245,11 +248,35 @@ struct SubductionBlockOut {
         arcEvents.clear();
         pullInits.clear();
         overridingHits.clear();
+        activeDonors.clear();
+    }
+};
+
+struct PathShadowHit {
+    int32_t donor{};
+    int32_t over{};
+    double strength{};
+};
+
+struct StalledRetraction {
+    int32_t cell{};
+    SlabPathReturn ret;
+};
+
+struct StalledBlockOut {
+    double pathWater{};
+    std::vector<StalledRetraction> retracts;
+
+    void reset() {
+        pathWater = 0.0;
+        retracts.clear();
     }
 };
 
 struct SphereSubductionScratch {
     std::vector<SubductionColumn> columns;
+    std::vector<uint8_t> blockHasOpen;
+    std::vector<double> blockMaficHost;
     std::vector<int> pathSlot;
     std::vector<uint8_t> activeDonor;
     std::vector<uint8_t> overridingCell;
@@ -260,14 +287,19 @@ struct SphereSubductionScratch {
     std::vector<uint8_t> shadowed;
     std::vector<uint8_t> establishedMask;
     std::vector<Vec3> shadowDir;
+    std::vector<int32_t> activeDonorList;
     std::vector<int32_t> shadowFrontier;
     std::vector<int32_t> nextFrontier;
     std::vector<double> frontierStrength;
     std::vector<uint8_t> waveAdded;
     std::vector<SubductionBlockOut> blockOuts;
+    std::vector<std::vector<PathShadowHit>> pathShadowBlocks;
     std::vector<SubductionStagedJob> allStaged;
-    std::vector<SlabPathReturn> returns;
     std::vector<SlabPathAdvance> deliveries;
+    std::vector<uint8_t> slotFed;
+    std::vector<double> stalledDeepPull;
+    std::vector<StalledBlockOut> stalledBlocks;
+    std::vector<SlabPathContact> mergeBuf;
 };
 
 void SphereSubductionScratchDeleter::operator()(SphereSubductionScratch* s) const noexcept {
@@ -284,7 +316,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             std::span<double> edgeFlux, std::span<const double> localizedClosing,
                             std::vector<double>* edgeSlipAccumM,
                             SphereSubductionScratch* externalScratch,
-                            std::span<const SphereColumnLoad> cachedColumnLoads) {
+                            std::span<const SphereColumnLoad> cachedColumnLoads,
+                            bool finalizePaths) {
     const IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     if ((!compression.empty() && compression.size() != grid.edges.size()) ||
@@ -312,43 +345,96 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     constexpr double shallowReturn = 0.96;
     constexpr double buriedReturn = 0.92;
 
+    SphereProfile* prof = activeSphereProfile();
+    auto subClock = prof ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto markSub = [&](std::atomic<uint64_t>* field) {
+        if (!prof) return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(now - subClock).count();
+        field->fetch_add(uint64_t(us > 0 ? us : 0), std::memory_order_relaxed);
+        subClock = now;
+    };
     const bool hasCachedLoads = cachedColumnLoads.size() == size_t(n);
-    const auto prepareColumns = [&](int first, int last) {
-        for (int i = first; i < last; ++i) {
-            const double lid = lithosphereDepthAt(planet, size_t(i));
-            if (lid > 0.0) columns[size_t(i)] = {lid, hasCachedLoads ? cachedColumnLoads[size_t(i)] : sphereColumnLoadAt(planet, size_t(i))};
-            else columns[size_t(i)] = {lid, {}};
+    const bool needMaficHost = planet.carbon.carbonateMol > 0.0;
+    constexpr int ColBlockSize = 2048;
+    const int colBlocks = (n + ColBlockSize - 1) / ColBlockSize;
+    sc.blockHasOpen.assign(size_t(colBlocks), 0);
+    sc.blockMaficHost.assign(size_t(colBlocks), 0.0);
+    const auto prepareColumns = [&](int bBegin, int bEnd) {
+        for (int b = bBegin; b < bEnd; ++b) {
+            const int first = b * ColBlockSize;
+            const int last = std::min(first + ColBlockSize, n);
+            uint8_t hasOpen = 0;
+            double localMafic = 0.0;
+            for (int i = first; i < last; ++i) {
+                if (needMaficHost) localMafic += planet.basalt[size_t(i)] + planet.basaltSediment[size_t(i)];
+                const double lid = lithosphereDepthAt(planet, size_t(i));
+                if (lid > 0.0) {
+                    columns[size_t(i)] = {lid, hasCachedLoads
+                        ? cachedColumnLoads[size_t(i)]
+                        : sphereSubductionColumnAt(planet, size_t(i), lid)};
+                    if (!openedCells.empty() && openedCells[size_t(i)]) hasOpen = 1;
+                } else {
+                    columns[size_t(i)] = {lid, {}};
+                    hasOpen = 1;
+                }
+            }
+            sc.blockHasOpen[size_t(b)] = hasOpen;
+            sc.blockMaficHost[size_t(b)] = localMafic;
         }
     };
-    if (workers && n >= 4096) workers->parallelFor(n, prepareColumns, 2048);
-    else prepareColumns(0, n);
+    if (workers && n >= 4096 && colBlocks > 1) workers->parallelFor(colBlocks, prepareColumns);
+    else prepareColumns(0, colBlocks);
+    bool anyDisconnectedCell = false;
+    double maficHost = 0.0;
+    for (int b = 0; b < colBlocks; ++b) {
+        anyDisconnectedCell |= (sc.blockHasOpen[size_t(b)] != 0);
+        maficHost += sc.blockMaficHost[size_t(b)];
+    }
     const double drained = -exact::expm1(-dtYears / (24.0 * Myr));
     double sinkingFelsic = 0.0, recycledBasalt = 0.0, sinkingWater = 0.0;
     double remainingWater = 0.0, returnedWater = 0.0, retainedWater = 0.0, reattachedWater = 0.0;
     double remainingLid = 0.0, surfaceArea = 0.0;
-    double maficHost = 0.0, sunkMaficHost = 0.0;
-    if (planet.carbon.carbonateMol > 0.0)
-        for (int i = 0; i < n; ++i) maficHost += planet.basalt[i] + planet.basaltSediment[i];
+    double sunkMaficHost = 0.0;
     const double carbonatePerMafic = maficHost > 0.0 ? planet.carbon.carbonateMol / maficHost : 0.0;
     double shallowCarbon = 0.0, arrivingCarbon = 0.0, detachedCarbon = 0.0, reattachedCarbon = 0.0;
     auto& pathSlot = sc.pathSlot;
-    pathSlot.assign(!compression.empty() || !paths.empty() ? grid.edges.size() : 0, -1);
+    const size_t pathSlotSize = (!compression.empty() || !paths.empty()) ? grid.edges.size() : 0;
+    pathSlot.resize(pathSlotSize);
+    if (pathSlotSize > 0) {
+        const auto clearPathSlot = [&](int begin, int end) {
+            std::fill(pathSlot.begin() + begin, pathSlot.begin() + end, -1);
+        };
+        if (workers && pathSlotSize >= 12288) workers->parallelFor(int(pathSlotSize), clearPathSlot, 4096);
+        else clearPathSlot(0, int(pathSlotSize));
+    }
     // Build deterministic read-only trench role & directional back-trench shadow maps
     // strictly from actively pulling slabs (> 1e10 kg/m, ~0.05% of active slab pull;
     // Turcotte & Schubert 2014 §6.22), preventing expired exponential tails from
     // acting as eternal fossil trenches (Stern 2002).
     constexpr double ActivePullKgPerM = 1.0e10;
     constexpr double PrunePullKgPerM = 1.0e9;
+    constexpr double PullingShadowStrengthM = 1.0e9;
+    constexpr double DeepShadowFarM = 80'000.0;
+    constexpr double ShallowSliverFarM = 40'000.0;
     auto& activeDonor = sc.activeDonor;
     auto& overridingCell = sc.overridingCell;
     auto& donorDir = sc.donorDir;
     auto& shadowed = sc.shadowed;
     auto& establishedMask = sc.establishedMask;
-    activeDonor.assign(size_t(n), 0);
-    overridingCell.assign(size_t(n), 0);
-    donorDir.assign(size_t(n), Vec3{});
-    shadowed.assign(size_t(n), 0);
-    establishedMask.assign(size_t(n), 0);
+    auto& donorStrength = sc.donorStrength;
+    auto& overridingStrength = sc.overridingStrength;
+    auto& shadowStrength = sc.shadowStrength;
+    auto& shadowDir = sc.shadowDir;
+    activeDonor.resize(size_t(n));
+    overridingCell.resize(size_t(n));
+    donorDir.resize(size_t(n));
+    shadowed.resize(size_t(n));
+    establishedMask.resize(size_t(n));
+    donorStrength.resize(size_t(n));
+    overridingStrength.resize(size_t(n));
+    shadowStrength.resize(size_t(n));
+    shadowDir.resize(size_t(n));
 
     constexpr int SubBlockSize = 2048;
     const int blockCount = (n + SubBlockSize - 1) / SubBlockSize;
@@ -356,25 +442,33 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     if (blockOuts.size() != size_t(blockCount)) blockOuts.resize(size_t(blockCount));
     for (auto& out : blockOuts) out.reset();
 
-    // Snapshot pre-step established-trench bitmask and active deep slab-pull donors in parallel.
+    // Snapshot pre-step established-trench bitmask and active deep slab-pull donors in parallel,
+    // fused with clearing all per-cell shadow/trench scratch arrays.
     const bool hasCompressionInit = !compression.empty();
     const bool hasSlabPullInit = !slabPullMass.empty();
     const auto buildTrenchState = [&](int bBegin, int bEnd) {
         for (int b = bBegin; b < bEnd; ++b) {
             auto& hits = blockOuts[size_t(b)].overridingHits;
+            auto& donors = blockOuts[size_t(b)].activeDonors;
             const int first = b * SubBlockSize;
             const int last = std::min(first + SubBlockSize, n);
             for (int i = first; i < last; ++i) {
+                overridingCell[size_t(i)] = 0;
+                overridingStrength[size_t(i)] = 0.0;
+                shadowed[size_t(i)] = 0;
+                shadowStrength[size_t(i)] = 0.0;
+                shadowDir[size_t(i)] = {};
                 const uint8_t deg = grid.degree[size_t(i)];
                 const double areaMinBasalt = 100.0 * grid.area[size_t(i)];
                 uint8_t mask = 0;
                 Vec3 dirSum{};
                 uint8_t donor = 0;
                 for (uint8_t k = 0; k < deg; ++k) {
-                    const double edgeLen = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
-                    const bool pullActive = hasSlabPullInit && slabPullMass[size_t(i)][k] > ActivePullKgPerM * edgeLen;
+                    const double pullMass = hasSlabPullInit ? slabPullMass[size_t(i)][k] : 0.0;
+                    const bool pullActive = pullMass > 0.0
+                        && pullMass > ActivePullKgPerM * grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
                     const bool est = hasCompressionInit
-                        ? (planet.tectonics.slabBasalt[size_t(i)][k] > areaMinBasalt && pullActive)
+                        ? (pullActive && planet.tectonics.slabBasalt[size_t(i)][k] > areaMinBasalt)
                         : (planet.tectonics.slabBasalt[size_t(i)][k] > 0.0);
                     if (est) mask |= uint8_t(1u << k);
                     if (pullActive) {
@@ -385,85 +479,115 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     }
                 }
                 establishedMask[size_t(i)] = mask;
+                activeDonor[size_t(i)] = donor;
                 if (donor) {
-                    activeDonor[size_t(i)] = 1;
+                    donorStrength[size_t(i)] = PullingShadowStrengthM;
                     donorDir[size_t(i)] = dirSum;
+                    donors.push_back(i);
+                } else {
+                    donorStrength[size_t(i)] = 0.0;
+                    donorDir[size_t(i)] = {};
                 }
             }
         }
     };
     if (workers && n >= 4096 && blockCount > 1) workers->parallelFor(blockCount, buildTrenchState);
     else buildTrenchState(0, blockCount);
-    constexpr double PullingShadowStrengthM = 1.0e9;
-    constexpr double DeepShadowFarM = 80'000.0;
-    constexpr double ShallowSliverFarM = 40'000.0;
-    auto& donorStrength = sc.donorStrength;
-    auto& overridingStrength = sc.overridingStrength;
-    auto& shadowStrength = sc.shadowStrength;
-    donorStrength.assign(size_t(n), 0.0);
-    overridingStrength.assign(size_t(n), 0.0);
-    shadowStrength.assign(size_t(n), 0.0);
-    for (int i = 0; i < n; ++i)
-        if (activeDonor[size_t(i)]) donorStrength[size_t(i)] = PullingShadowStrengthM;
-    for (const auto& out : blockOuts)
+
+    auto& activeDonorList = sc.activeDonorList;
+    activeDonorList.clear();
+    for (const auto& out : blockOuts) {
+        for (int32_t d : out.activeDonors) activeDonorList.push_back(d);
         for (int32_t over : out.overridingHits) {
             overridingCell[size_t(over)] = 1;
             overridingStrength[size_t(over)] = PullingShadowStrengthM;
         }
+    }
     // Flexural outer-rise shadowing (Watts 2001; Gurnis et al. 2004):
     // pulling trenches and deeply nucleated trenches (>= 80 km down-dip) claim the
     // ~220 km bending wavelength and suppress shallower parallel ocean-ocean cracks
     // (< 40 km) without blocking active initiation on flanking cells.
-    for (size_t slot = 0; slot < paths.size(); ++slot) {
-        const auto& e = grid.edges[size_t(paths[slot].edge)];
-        const bool pulling = paths[slot].path.signedAttachedKg > ActivePullKgPerM * e.length;
-        const double farM = paths[slot].path.pending.empty() ? 0.0 : paths[slot].path.pending.front().farM;
-        const double strength = pulling ? PullingShadowStrengthM : (farM >= DeepShadowFarM ? farM : 0.0);
-        if (strength <= 0.0) continue;
-        const int donor = paths[slot].donor;
-        const int over = e.left == donor ? e.right : e.left;
-        activeDonor[size_t(donor)] = 1;
-        overridingCell[size_t(over)] = 1;
-        donorStrength[size_t(donor)] = std::max(donorStrength[size_t(donor)], strength);
-        overridingStrength[size_t(over)] = std::max(overridingStrength[size_t(over)], strength);
-        donorDir[size_t(donor)] = donorDir[size_t(donor)] + (grid.centre[size_t(over)] - grid.centre[size_t(donor)]);
+    // Parallelize pathSlot population (unique edge per non-empty slot) + sparse strong-trench scan.
+    if (!paths.empty()) {
+        constexpr size_t ScanBlockSize = 1024;
+        const int scanBlocks = int((paths.size() + ScanBlockSize - 1) / ScanBlockSize);
+        auto& shadowBlocks = sc.pathShadowBlocks;
+        if (shadowBlocks.size() != size_t(scanBlocks)) shadowBlocks.resize(size_t(scanBlocks));
+        for (auto& v : shadowBlocks) v.clear();
+        const auto scanPaths = [&](int bBegin, int bEnd) {
+            for (int b = bBegin; b < bEnd; ++b) {
+                auto& hits = shadowBlocks[size_t(b)];
+                const size_t first = size_t(b) * ScanBlockSize;
+                const size_t last = std::min(first + ScanBlockSize, paths.size());
+                for (size_t slot = first; slot < last; ++slot) {
+                    const auto& contact = paths[slot];
+                    if (contact.path.pending.empty()) continue;
+                    if (!anyDisconnectedCell) pathSlot[size_t(contact.edge)] = int(slot);
+                    const double farM = contact.path.pending.front().farM;
+                    const bool maybePulling = contact.path.signedAttachedKg > 0.0;
+                    if (!maybePulling && farM < DeepShadowFarM) continue;
+                    const auto& e = grid.edges[size_t(contact.edge)];
+                    const bool pulling = maybePulling && contact.path.signedAttachedKg > ActivePullKgPerM * e.length;
+                    const double strength = pulling ? PullingShadowStrengthM : (farM >= DeepShadowFarM ? farM : 0.0);
+                    if (strength <= 0.0) continue;
+                    const int donor = contact.donor;
+                    const int over = e.left == donor ? e.right : e.left;
+                    hits.push_back({donor, over, strength});
+                }
+            }
+        };
+        if (workers && paths.size() >= 1024 && scanBlocks > 1) workers->parallelFor(scanBlocks, scanPaths);
+        else scanPaths(0, scanBlocks);
+        for (const auto& hits : shadowBlocks) {
+            for (const auto& h : hits) {
+                if (!activeDonor[size_t(h.donor)]) {
+                    activeDonor[size_t(h.donor)] = 1;
+                    activeDonorList.push_back(h.donor);
+                }
+                overridingCell[size_t(h.over)] = 1;
+                donorStrength[size_t(h.donor)] = std::max(donorStrength[size_t(h.donor)], h.strength);
+                overridingStrength[size_t(h.over)] = std::max(overridingStrength[size_t(h.over)], h.strength);
+                donorDir[size_t(h.donor)] = donorDir[size_t(h.donor)] + (grid.centre[size_t(h.over)] - grid.centre[size_t(h.donor)]);
+            }
+        }
     }
     // Extend back-trench flexural outer-rise shadow across a physical ~220 km
     // bending wavelength (Watts 2001; Turcotte & Schubert 2014): 1 hop on L0-L5
     // (>=223 km spacing), 2 hops on L6 (~112 km spacing) to prevent parallel
     // ocean-ocean trench rows behind an active pulling or deeper nucleating slab.
     const int shadowHops = std::max(1, int(std::lround(220'000.0 / std::max(1.0, grid.meanSpacing))));
-    auto& shadowDir = sc.shadowDir;
     auto& shadowFrontier = sc.shadowFrontier;
     auto& nextFrontier = sc.nextFrontier;
     auto& waveAdded = sc.waveAdded;
-    shadowDir.assign(size_t(n), Vec3{});
     shadowFrontier.clear();
-    for (int i = 0; i < n; ++i) {
-        if (!activeDonor[size_t(i)]) continue;
-        const double dLen = length(donorDir[size_t(i)]);
-        if (dLen <= 0.0) continue;
-        const Vec3 dir = donorDir[size_t(i)] * (1.0 / dLen);
-        const double srcStrength = donorStrength[size_t(i)];
-        for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
-            const int nb = grid.neighbors[size_t(i)][k];
-            const Vec3 step = grid.centre[size_t(nb)] - grid.centre[size_t(i)];
-            const double sLen = length(step);
-            if (sLen <= 0.0) continue;
-            const double align = dot(step, dir) / sLen;
-            if (align < -0.35) {
-                if (!shadowed[size_t(nb)]) {
-                    shadowed[size_t(nb)] = 1;
-                    shadowFrontier.push_back(nb);
+    if (!activeDonorList.empty()) {
+        std::sort(activeDonorList.begin(), activeDonorList.end());
+        for (int32_t i : activeDonorList) {
+            const double dLen = length(donorDir[size_t(i)]);
+            if (dLen <= 0.0) continue;
+            const Vec3 dir = donorDir[size_t(i)] * (1.0 / dLen);
+            const double srcStrength = donorStrength[size_t(i)];
+            for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
+                const int nb = grid.neighbors[size_t(i)][k];
+                const Vec3 step = grid.centre[size_t(nb)] - grid.centre[size_t(i)];
+                const double sLen = length(step);
+                if (sLen <= 0.0) continue;
+                const double align = dot(step, dir) / sLen;
+                if (align < -0.35) {
+                    if (!shadowed[size_t(nb)]) {
+                        shadowed[size_t(nb)] = 1;
+                        shadowFrontier.push_back(nb);
+                    }
+                    shadowStrength[size_t(nb)] = std::max(shadowStrength[size_t(nb)], srcStrength);
+                    shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
                 }
-                shadowStrength[size_t(nb)] = std::max(shadowStrength[size_t(nb)], srcStrength);
-                shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
             }
         }
     }
+    if (shadowHops > 1 && !shadowFrontier.empty() && waveAdded.size() != size_t(n))
+        waveAdded.assign(size_t(n), 0);
     for (int hop = 1; hop < shadowHops && !shadowFrontier.empty(); ++hop) {
         nextFrontier.clear();
-        waveAdded.assign(size_t(n), 0);
         sc.frontierStrength.resize(shadowFrontier.size());
         for (size_t fi = 0; fi < shadowFrontier.size(); ++fi)
             sc.frontierStrength[fi] = shadowStrength[size_t(shadowFrontier[fi])];
@@ -491,28 +615,38 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
             }
         }
+        for (int32_t nb : nextFrontier) waveAdded[size_t(nb)] = 0;
         shadowFrontier.swap(nextFrontier);
     }
 
-    for (size_t slot = 0; slot < paths.size(); ++slot) {
-        auto& contact = paths[slot];
-        const auto& edge = grid.edges[contact.edge];
-        // Only thermal or magma disconnection of either host plate detaches a shallow
-        // slab directly into the mantle; stalled slabs remain in place to conduct heat
-        // or buoyantly exhume back to their donor plate (Gurnis et al. 2004; Stern 2002).
-        const bool disconnected = columns[edge.left].lidM <= 0.0 || columns[edge.right].lidM <= 0.0 ||
-            (!openedCells.empty() && (openedCells[edge.left] || openedCells[edge.right]));
-        if (!disconnected) {
-            pathSlot[contact.edge] = int(slot);
-            continue;
+    if (anyDisconnectedCell) {
+        for (size_t slot = 0; slot < paths.size(); ++slot) {
+            auto& contact = paths[slot];
+            if (contact.path.pending.empty()) continue;
+            const auto& edge = grid.edges[contact.edge];
+            // Only thermal or magma disconnection of either host plate detaches a shallow
+            // slab directly into the mantle; stalled slabs remain in place to conduct heat
+            // or buoyantly exhume back to their donor plate (Gurnis et al. 2004; Stern 2002).
+            const bool disconnected = columns[edge.left].lidM <= 0.0 || columns[edge.right].lidM <= 0.0 ||
+                (!openedCells.empty() && (openedCells[edge.left] || openedCells[edge.right]));
+            if (!disconnected) {
+                pathSlot[contact.edge] = int(slot);
+                continue;
+            }
+            const auto rock = slabPathInventory(contact.path);
+            recycledBasalt += rock.basalt + rock.basaltSediment + rock.residue;
+            sinkingFelsic += rock.felsicSediment;
+            retainedWater += rock.shallowWater + rock.buriedWater;
+            detachedCarbon += rock.carbonateMol;
+            contact.path.pending.clear();
+            contact.path.signedAttachedKg = 0.0;
         }
-        const auto rock = slabPathInventory(contact.path);
-        recycledBasalt += rock.basalt + rock.basaltSediment + rock.residue;
-        sinkingFelsic += rock.felsicSediment;
-        retainedWater += rock.shallowWater + rock.buriedWater;
-        detachedCarbon += rock.carbonateMol;
-        contact.path.pending.clear();
     }
+
+    const size_t initialPaths = paths.size();
+    sc.stalledDeepPull.resize(initialPaths);
+    sc.slotFed.assign(initialPaths, 0);
+    markSub(prof ? &prof->subPrepUs : nullptr);
 
     const bool hasSlabPull = !slabPullMass.empty();
     const bool hasSlabWater = !slabWater.empty();
@@ -549,27 +683,27 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     std::array<double, 6> candidateSlide{};
                     std::array<bool, 6> candidateStaged{};
                     for (uint8_t k = 0; k < deg; ++k) {
-                        const int edgeIndex = grid.cellEdges[size_t(i)][k];
-                        const auto& edge = grid.edges[size_t(edgeIndex)];
                         const int other = grid.neighbors[size_t(i)][k];
                         if (columns[size_t(other)].lidM <= 0.0 || (!openedCells.empty() && openedCells[size_t(other)])) continue;
+                        const int edgeIndex = grid.cellEdges[size_t(i)][k];
                         const bool established = (establishedMask[size_t(i)] & uint8_t(1u << k)) != 0;
                         const int slot = pathSlot.empty() ? -1 : pathSlot[size_t(edgeIndex)];
                         bool canOpenNewSlot = false;
                         if (slot >= 0) {
                             if (paths[size_t(slot)].donor != i) continue;
                             staged[k] = true;
-                            const auto& existing = paths[size_t(slot)].path;
-                            const bool isPulling = existing.signedAttachedKg > ActivePullKgPerM * edge.length;
                             // Close continental-subduction leak (W3-C2): once buoyant continental
                             // crust arrives at an existing trench slot, stop feeding new rock
                             // into the slab so the stalled slab delivers or rebounds cleanly.
                             if (rock.continental) continue;
+                            const auto& existing = paths[size_t(slot)].path;
                             // Stop feeding shallow non-pulling slivers (< 40 km) superseded by a
                             // deeply nucleated (>= 80 km) or actively pulling trench within the
                             // ~220 km flexural wavelength so they unbend cleanly back into their donor plate.
                             const double ownFarM = existing.pending.empty() ? 0.0 : existing.pending.front().farM;
-                            if (!established && !isPulling && ownFarM < ShallowSliverFarM
+                            if (!established && ownFarM < ShallowSliverFarM
+                                && !(existing.signedAttachedKg > 0.0
+                                     && existing.signedAttachedKg > ActivePullKgPerM * grid.edges[size_t(edgeIndex)].length)
                                 && (overridingStrength[size_t(i)] > 0.0
                                     || (!columns[size_t(other)].load.sinking.continental
                                         && shadowStrength[size_t(i)] > 0.0
@@ -603,7 +737,9 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                 : (rock.continental != otherCont) ? !rock.continental
                                 : (rock.wholeColumnExcessKgM2 != otherEx) ? (rock.wholeColumnExcessKgM2 > otherEx)
                                 : (i < other);
+                            if (hasCompression && !canOpenNewSlot) continue;
                         }
+                        const auto& edge = grid.edges[size_t(edgeIndex)];
                         const double closing = dot(planet.velocity[size_t(edge.left)] - planet.velocity[size_t(edge.right)], edge.normal);
                         if (closing <= 0.0) continue;
                         const bool hasLocalized = !localizedClosing.empty();
@@ -664,55 +800,70 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 }
 
                 const double area = grid.area[size_t(i)];
-                const double sinking = closingArea > 0.0 ? -approx::expm1(-dtYears * closingArea / area) : 0.0;
-                const double activeExcess = !hasCompression ? std::max(0.0, rock.excessKgM2)
-                    : std::max(0.0, std::max(rock.excessKgM2, rock.eclogiteExcessKgM2));
-                const double enteredMass = sinking * area * activeExcess;
-                if (hasLid) {
-                    planet.solidLid[size_t(i)] = float(column.lidM - column.load.sinkingLidM * sinking);
+                double sinking = 0.0;
+                double enteredMass = 0.0;
+                double fullBasaltM = 0.0;
+                double attachedBasalt = 0.0;
+                double basalt = 0.0;
+                double basaltSediment = 0.0;
+                double felsicSediment = 0.0;
+                double scrapedFelsic = 0.0;
+                double residue = 0.0;
+                SlabWater withdrawn;
+                if (closingArea > 0.0) {
+                    sinking = -approx::expm1(-dtYears * closingArea / area);
+                    const double activeExcess = !hasCompression ? std::max(0.0, rock.excessKgM2)
+                        : std::max(0.0, std::max(rock.excessKgM2, rock.eclogiteExcessKgM2));
+                    enteredMass = sinking * area * activeExcess;
+                    if (hasLid) {
+                        planet.solidLid[size_t(i)] = float(column.lidM - column.load.sinkingLidM * sinking);
+                        out.remainingLid += area * planet.solidLid[size_t(i)];
+                        out.surfaceArea += area;
+                    }
+                    fullBasaltM = planet.basalt[size_t(i)] / area;
+                    attachedBasalt = planet.basalt[size_t(i)] * rock.basaltShare;
+                    basalt = attachedBasalt * sinking;
+                    const double sedimentShare = sinking * rock.sedimentShare;
+                    basaltSediment = planet.basaltSediment[size_t(i)] * sedimentShare;
+                    // In coupled trenches, ~80% of continental felsic sediment is scraped off
+                    // into the overriding accretionary prism rather than subducted into the mantle
+                    // (Clift & Vannucchi 2004; Scholl & von Huene 2007).
+                    const double totalFelsicSediment = planet.sediment[size_t(i)] * sedimentShare;
+                    const double scrapedFelsicSediment = hasEdgeFlux ? 0.80 * totalFelsicSediment : 0.0;
+                    felsicSediment = totalFelsicSediment - scrapedFelsicSediment;
+                    scrapedFelsic = hasEdgeFlux ? planet.felsic[size_t(i)] * sinking + scrapedFelsicSediment : 0.0;
+                    if (hasEdgeFlux) planet.felsic[size_t(i)] -= planet.felsic[size_t(i)] * sinking;
+                    if (hasAltered && sinking > 0.0) {
+                        auto& altered = planet.alteredCrust[size_t(i)];
+                        residue = altered.residue * (sinking * rock.residueShare);
+                        altered.residue -= residue;
+                        withdrawn = withdrawSlabHydration(altered, area, planet.basalt[size_t(i)], attachedBasalt, sinking);
+                        out.sinkingWater += withdrawn.shallow + withdrawn.buried;
+                    }
+                    planet.basalt[size_t(i)] -= basalt;
+                    planet.basaltSediment[size_t(i)] -= basaltSediment;
+                    planet.sediment[size_t(i)] -= totalFelsicSediment;
+                } else if (hasLid) {
                     out.remainingLid += area * planet.solidLid[size_t(i)];
                     out.surfaceArea += area;
                 }
-                const double fullBasaltM = planet.basalt[size_t(i)] / area;
-                const double attachedBasalt = planet.basalt[size_t(i)] * rock.basaltShare;
-                const double basalt = attachedBasalt * sinking;
-                const double sedimentShare = sinking * rock.sedimentShare;
-                const double basaltSediment = planet.basaltSediment[size_t(i)] * sedimentShare;
-                // In coupled trenches, ~80% of continental felsic sediment is scraped off
-                // into the overriding accretionary prism rather than subducted into the mantle
-                // (Clift & Vannucchi 2004; Scholl & von Huene 2007).
-                const double totalFelsicSediment = planet.sediment[size_t(i)] * sedimentShare;
-                const double scrapedFelsicSediment = (hasEdgeFlux && closingArea > 0.0) ? 0.80 * totalFelsicSediment : 0.0;
-                const double felsicSediment = totalFelsicSediment - scrapedFelsicSediment;
-                const double scrapedFelsic = (hasEdgeFlux && closingArea > 0.0)
-                    ? planet.felsic[size_t(i)] * sinking + scrapedFelsicSediment : 0.0;
-                planet.felsic[size_t(i)] -= (hasEdgeFlux && closingArea > 0.0) ? planet.felsic[size_t(i)] * sinking : 0.0;
-                double residue = 0.0;
-                SlabWater withdrawn;
-                if (hasAltered && sinking > 0.0) {
-                    auto& altered = planet.alteredCrust[size_t(i)];
-                    residue = altered.residue * (sinking * rock.residueShare);
-                    altered.residue -= residue;
-                    withdrawn = withdrawSlabHydration(altered, area, planet.basalt[size_t(i)], attachedBasalt, sinking);
-                    out.sinkingWater += withdrawn.shallow + withdrawn.buried;
-                }
-                planet.basalt[size_t(i)] -= basalt;
-                planet.basaltSediment[size_t(i)] -= basaltSediment;
-                planet.sediment[size_t(i)] -= totalFelsicSediment;
 
                 for (uint8_t k = 0; k < deg; ++k) {
                     double& slab = planet.tectonics.slabBasalt[size_t(i)][k];
-                    const double recycled = slab * drained;
-                    out.recycledBasalt += recycled;
                     const double share = closingArea > 0.0 ? swept[k] / closingArea : 0.0;
-                    if (scrapedFelsic > 0.0 && share > 0.0)
-                        out.accreted.emplace_back(grid.neighbors[size_t(i)][k], scrapedFelsic * share);
                     if (staged[k]) {
+                        const double recycled = slab * drained;
+                        out.recycledBasalt += recycled;
+                        if (scrapedFelsic > 0.0 && share > 0.0)
+                            out.accreted.emplace_back(grid.neighbors[size_t(i)][k], scrapedFelsic * share);
                         const int edgeIndex = grid.cellEdges[size_t(i)][k];
-                        const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[size_t(i)];
-                        const double compVal = hasCompression ? compression[size_t(edgeIndex)] : 0.0;
-                        const double deepPullVal = hasSlabPull ? slabPullMass[size_t(i)][k] : 0.0;
-                        if (share > 0.0) {
+                        const double depth = share > 0.0
+                            ? sinking * area * share / grid.edges[size_t(edgeIndex)].length
+                            : 0.0;
+                        if (depth > 0.0) {
+                            const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[size_t(i)];
+                            const double compVal = hasCompression ? compression[size_t(edgeIndex)] : 0.0;
+                            const double deepPullVal = hasSlabPull ? slabPullMass[size_t(i)][k] : 0.0;
                             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[size_t(i)];
                             const double basaltTop = column.load.basaltBaseM - fullBasaltM;
                             const double solidBasaltM = attachedBasalt / area;
@@ -721,7 +872,6 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             const double middle = column.lidM > 0.0 ? (basaltTop + 0.5 * solidBasaltM) / column.lidM : 0.0;
                             const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double basaltKelvin = std::lerp(localSurface, lidBaseK, std::clamp(middle, 0.0, 1.0));
-                            const double depth = sinking * area * share / grid.edges[size_t(edgeIndex)].length;
                             const double carbonate = (basalt + basaltSediment) * share * carbonatePerMafic;
                             out.shallowCarbon += carbonate;
                             out.staged.push_back({
@@ -733,12 +883,50 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                  sinking * area * share * rock.thermalExcessKgM2, column.load.sinkingLidM}
                             });
                         } else {
-                            out.staged.push_back({
-                                i, k, edgeIndex, pathSlot[size_t(edgeIndex)], 0.0,
-                                localMantleK, recycled, compVal, deepPullVal, {}
-                            });
+                            // Stalled existing slot (depth == 0): advanceSlabPath/retreatSlabPath never
+                            // delivers to deep slab, so decay deep slab stocks directly in parallel here
+                            // and record pre-drain deep pull for Phase 2B buoyancy/retraction check.
+                            const int slot = pathSlot[size_t(edgeIndex)];
+                            if (slot >= 0) sc.stalledDeepPull[size_t(slot)] = hasSlabPull ? slabPullMass[size_t(i)][k] : 0.0;
+                            if (recycled > 0.0) slab -= recycled;
+                            if (hasSlabPull) {
+                                double& mass = slabPullMass[size_t(i)][k];
+                                if (mass != 0.0) {
+                                    mass = column.lidM > 0.0 ? mass * (1.0 - drained) : 0.0;
+                                    const double edgeLen = grid.edges[size_t(edgeIndex)].length;
+                                    if (mass < PrunePullKgPerM * edgeLen) mass = 0.0;
+                                }
+                            }
+                            double released = 0.0;
+                            if (hasSlabWater) {
+                                auto& water = slabWater[size_t(i)][k];
+                                if (water.shallow != 0.0 || water.buried != 0.0) {
+                                    const double shallow = water.shallow * drained;
+                                    const double buried = water.buried * drained;
+                                    water.shallow -= shallow;
+                                    water.buried -= buried;
+                                    out.remainingWater += water.shallow + water.buried;
+                                    released = shallow * shallowReturn + buried * buriedReturn;
+                                    out.returnedWater += released;
+                                    out.retainedWater += (shallow + buried) - released;
+                                }
+                            }
+                            if (recycled > 0.0 || released > 0.0) {
+                                const int side = grid.edges[size_t(edgeIndex)].left == i ? 0 : 1;
+                                out.arcEvents.push_back({edgeIndex, side, recycled, released});
+                            }
                         }
                     } else {
+                        if (share == 0.0 && slab == 0.0
+                            && (!hasSlabPull || slabPullMass[size_t(i)][k] == 0.0)
+                            && (!hasSlabWater || (slabWater[size_t(i)][k].shallow == 0.0
+                                                  && slabWater[size_t(i)][k].buried == 0.0))) {
+                            continue;
+                        }
+                        const double recycled = slab * drained;
+                        out.recycledBasalt += recycled;
+                        if (scrapedFelsic > 0.0 && share > 0.0)
+                            out.accreted.emplace_back(grid.neighbors[size_t(i)][k], scrapedFelsic * share);
                         const SlabPathMaterial material{basalt * share, basaltSediment * share, felsicSediment * share,
                                                         residue * share, withdrawn.shallow * share, withdrawn.buried * share};
                         const double deliveredExcessKg = enteredMass * share;
@@ -777,9 +965,9 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     };
     if (workers && n >= 4096 && blockCount > 1) workers->parallelFor(blockCount, phase1);
     else phase1(0, blockCount);
+    markSub(prof ? &prof->subPhase1Us : nullptr);
 
-    const size_t initialPaths = paths.size();
-    // Collect sparse staged jobs, apply flux deductions / accreted felsic / block totals in fixed order.
+    // Collect sparse active feeding jobs, apply flux deductions / accreted felsic / block totals in fixed order.
     auto& allStaged = sc.allStaged;
     allStaged.clear();
     size_t stagedCount = 0;
@@ -821,6 +1009,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             } else if (paths[size_t(slot)].donor != job.cell) {
                 throw std::logic_error("duplicate staged subduction donor on one edge");
             }
+            if (size_t(slot) < initialPaths) sc.slotFed[size_t(slot)] = 1;
             job.slot = slot;
             allStaged.push_back(job);
         }
@@ -842,83 +1031,124 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         if (shallowCarbon > initialCarbonate) shallowCarbon = initialCarbonate;
     }
 
-    // Phase 2: advance, conductively hold, or buoyantly exhume staged slab paths in
-    // parallel (each job owns a unique slot). Stalled shallow slabs keep their physical
-    // position and thermal history; when net buoyancy exceeds trench compression plus
-    // deep slab pull, they rebound up-dip at finite Stokes velocity (Gurnis et al. 2004;
-    // Stern 2002).
-    auto& returns = sc.returns;
+    // Phase 2A: advance active feeding slab paths in parallel (each job owns a unique slot).
     auto& deliveries = sc.deliveries;
-    returns.assign(allStaged.size(), SlabPathReturn{});
     deliveries.assign(allStaged.size(), SlabPathAdvance{});
-    const auto phase2 = [&](int begin, int end) {
+    const auto phase2Active = [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const auto& job = allStaged[size_t(idx)];
-            auto& path = paths[size_t(job.slot)].path;
-            if (job.depth > 0.0) {
-                deliveries[size_t(idx)] = advanceSlabPath(path, job.depth, job.intake,
-                                                          dtYears, job.ambientK);
-            } else {
-                const auto& edge = grid.edges[size_t(job.edgeIndex)];
-                const int other = edge.left == job.cell ? edge.right : edge.left;
-                const double ownFarM = path.pending.empty() ? 0.0 : path.pending.front().farM;
-                const bool thermallyAssimilated = !path.pending.empty()
-                    && ownFarM < ShallowSliverFarM
-                    && path.pending.front().intake.basaltKelvin >= 0.80 * job.ambientK;
-                const bool superseded = !path.pending.empty()
-                    && ownFarM < ShallowSliverFarM
-                    && path.signedAttachedKg <= 0.0
-                    && job.deepExcessKg <= 0.0
-                    && (thermallyAssimilated
-                        || overridingStrength[size_t(job.cell)] > 0.0
-                        || (!columns[size_t(other)].load.sinking.continental
-                            && shadowStrength[size_t(job.cell)] > 0.0
-                            && overridingStrength[size_t(other)] <= 0.0));
-                const double edgeDmg = std::max(double(planet.tectonics.damage[size_t(edge.left)]),
-                                                double(planet.tectonics.damage[size_t(edge.right)]));
-                const double effComp = superseded ? 0.0 : job.compression;
-                const double retractM = hasCompression
-                    ? retractingSlideM(edge, effComp, edgeDmg, job.deepExcessKg, path, dtYears)
-                    : 0.0;
-                if (retractM > 0.0) {
-                    returns[size_t(idx)] = retreatSlabPath(path, retractM, edge.length,
-                                                           dtYears, job.ambientK);
+            deliveries[size_t(idx)] = advanceSlabPath(paths[size_t(job.slot)].path, job.depth, job.intake,
+                                                      dtYears, job.ambientK);
+        }
+    };
+    if (workers && allStaged.size() >= 256) workers->parallelFor(int(allStaged.size()), phase2Active, 256);
+    else phase2Active(0, int(allStaged.size()));
+
+    // Phase 2B: conductively hold or buoyantly exhume stalled existing paths directly in
+    // cache-linear slot order, while summing remaining water of [0, initialPaths) in parallel.
+    constexpr size_t PathBlockSize = 512;
+    const int pathBlocks = int((initialPaths + PathBlockSize - 1) / PathBlockSize);
+    auto& stalledBlocks = sc.stalledBlocks;
+    if (stalledBlocks.size() != size_t(pathBlocks)) stalledBlocks.resize(size_t(pathBlocks));
+    for (auto& sb : stalledBlocks) sb.reset();
+    const auto phase2Stalled = [&](int bBegin, int bEnd) {
+        for (int b = bBegin; b < bEnd; ++b) {
+            auto& bOut = stalledBlocks[size_t(b)];
+            const size_t first = size_t(b) * PathBlockSize;
+            const size_t last = std::min(first + PathBlockSize, initialPaths);
+            for (size_t slot = first; slot < last; ++slot) {
+                auto& contact = paths[slot];
+                auto& path = contact.path;
+                if (path.pending.empty()) continue;
+                if (!sc.slotFed[slot]) {
+                    const int i = contact.donor;
+                    const double ambientK = planet.state.mantlePotentialKelvin + planet.mantleTemp[size_t(i)];
+                    double retractM = 0.0;
+                    double edgeLen = 0.0;
+                    if (hasCompression && path.signedAttachedKg < 0.0) {
+                        const auto& edge = grid.edges[size_t(contact.edge)];
+                        edgeLen = edge.length;
+                        const double rawComp = compression[size_t(contact.edge)];
+                        const double deepExcessKg = sc.stalledDeepPull[slot];
+                        double effComp = 0.0;
+                        double edgeDmg = 0.0;
+                        if (rawComp > 0.0) {
+                            const int other = edge.left == i ? edge.right : edge.left;
+                            const double ownFarM = path.pending.front().farM;
+                            const bool thermallyAssimilated = ownFarM < ShallowSliverFarM
+                                && path.pending.front().intake.basaltKelvin >= 0.80 * ambientK;
+                            const bool superseded = ownFarM < ShallowSliverFarM
+                                && deepExcessKg <= 0.0
+                                && (thermallyAssimilated
+                                    || overridingStrength[size_t(i)] > 0.0
+                                    || (!columns[size_t(other)].load.sinking.continental
+                                        && shadowStrength[size_t(i)] > 0.0
+                                        && overridingStrength[size_t(other)] <= 0.0));
+                            if (!superseded) {
+                                effComp = rawComp;
+                                edgeDmg = std::max(double(planet.tectonics.damage[size_t(edge.left)]),
+                                                   double(planet.tectonics.damage[size_t(edge.right)]));
+                            }
+                        }
+                        retractM = retractingSlideM(edge, effComp, edgeDmg, deepExcessKg, path, dtYears);
+                    }
+                    if (retractM > 0.0) {
+                        auto ret = retreatSlabPath(path, retractM, edgeLen, dtYears, ambientK);
+                        bOut.pathWater += ret.remainingWaterM3;
+                        bOut.retracts.push_back({i, ret});
+                    } else {
+                        bOut.pathWater += advanceSlabPathStalled(path, dtYears, ambientK);
+                    }
                 } else {
-                    deliveries[size_t(idx)] = advanceSlabPath(path, 0.0, {}, dtYears, job.ambientK);
+                    for (const auto& parcel : path.pending)
+                        bOut.pathWater += parcel.intake.material.shallowWater + parcel.intake.material.buriedWater;
                 }
             }
         }
     };
-    if (workers && allStaged.size() >= 256) workers->parallelFor(int(allStaged.size()), phase2, 256);
-    else phase2(0, int(allStaged.size()));
+    if (workers && initialPaths >= 512 && pathBlocks > 1) workers->parallelFor(pathBlocks, phase2Stalled);
+    else phase2Stalled(0, pathBlocks);
+    markSub(prof ? &prof->subPhase2Us : nullptr);
+
+    // Apply sparse stalled retractions and block-reduced path water in fixed slot order.
+    for (const auto& sb : stalledBlocks) {
+        remainingWater += sb.pathWater;
+        for (const auto& item : sb.retracts) {
+            const int i = item.cell;
+            const auto& ret = item.ret;
+            const auto& rm = ret.material;
+            const double retWater = rm.shallowWater + rm.buriedWater;
+            if (rm != SlabPathMaterial{} || ret.lidVolumeM3 > 0.0) {
+                planet.basalt[size_t(i)] += rm.basalt;
+                planet.basaltSediment[size_t(i)] += rm.basaltSediment;
+                planet.sediment[size_t(i)] += rm.felsicSediment;
+                if (rm.residue > 0.0 || retWater > 0.0) {
+                    if (planet.alteredCrust.empty()) planet.alteredCrust.resize(size_t(n));
+                    auto& altered = planet.alteredCrust[size_t(i)];
+                    altered.residue += rm.residue;
+                    altered.shallowWater += rm.shallowWater;
+                    altered.buriedWater += rm.buriedWater;
+                }
+                reattachedWater += retWater;
+                reattachedCarbon += rm.carbonateMol;
+                if (hasLid && ret.lidVolumeM3 > 0.0) {
+                    const double area = grid.area[size_t(i)];
+                    const double prevLid = planet.solidLid[size_t(i)];
+                    planet.solidLid[size_t(i)] = float(prevLid + ret.lidVolumeM3 / area);
+                    remainingLid += (double(planet.solidLid[size_t(i)]) - prevLid) * area;
+                }
+            }
+        }
+    }
+    for (size_t slot = initialPaths; slot < paths.size(); ++slot) {
+        for (const auto& parcel : paths[slot].path.pending)
+            remainingWater += parcel.intake.material.shallowWater + parcel.intake.material.buriedWater;
+    }
 
     for (size_t idx = 0; idx < allStaged.size(); ++idx) {
         const auto& job = allStaged[idx];
-        const auto& ret = returns[idx];
-        const auto& rm = ret.material;
         const int i = job.cell;
         const uint8_t k = job.side;
-        const double retWater = rm.shallowWater + rm.buriedWater;
-        if (rm != SlabPathMaterial{} || ret.lidVolumeM3 > 0.0) {
-            planet.basalt[size_t(i)] += rm.basalt;
-            planet.basaltSediment[size_t(i)] += rm.basaltSediment;
-            planet.sediment[size_t(i)] += rm.felsicSediment;
-            if (rm.residue > 0.0 || retWater > 0.0) {
-                if (planet.alteredCrust.empty()) planet.alteredCrust.resize(size_t(n));
-                auto& altered = planet.alteredCrust[size_t(i)];
-                altered.residue += rm.residue;
-                altered.shallowWater += rm.shallowWater;
-                altered.buriedWater += rm.buriedWater;
-            }
-            reattachedWater += retWater;
-            reattachedCarbon += rm.carbonateMol;
-            if (hasLid && ret.lidVolumeM3 > 0.0) {
-                const double area = grid.area[size_t(i)];
-                const double prevLid = planet.solidLid[size_t(i)];
-                planet.solidLid[size_t(i)] = float(prevLid + ret.lidVolumeM3 / area);
-                remainingLid += (double(planet.solidLid[size_t(i)]) - prevLid) * area;
-            }
-        }
         const auto& delivery = deliveries[idx];
         const auto& material = delivery.delivered;
         arrivingCarbon += material.carbonateMol;
@@ -959,30 +1189,33 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 supplyWedge(arcSupply, arcGeometry->wedge[size_t(ev.edge)][ev.side], {ev.recycled, ev.released});
         }
     }
-    // Existing paths [0, initialPaths) are already sorted by (donor, edge);
-    // compact in place while tracking the boundary, then sort only the newly
-    // appended tail and merge in O(M) instead of O(M log M).
-    const auto pathOrder = [](const SlabPathContact& a, const SlabPathContact& b) {
-        return a.donor < b.donor || (a.donor == b.donor && a.edge < b.edge);
-    };
-    size_t write = 0;
-    size_t sortedSplit = 0;
-    for (size_t read = 0; read < paths.size(); ++read) {
-        if (read == initialPaths) sortedSplit = write;
-        if (!paths[read].path.pending.empty()) {
-            if (write != read) paths[write] = std::move(paths[read]);
-            ++write;
+    // Compact and restore canonical (donor, edge) order on the final substep (or standalone call);
+    // intermediate substeps inside stepSphereTectonics address paths purely via pathSlot[edge]
+    // and skip empty pending slots directly, avoiding redundant 5+ MB moves per substep.
+    if (finalizePaths) {
+        const auto pathOrder = [](const SlabPathContact& a, const SlabPathContact& b) {
+            return a.donor < b.donor || (a.donor == b.donor && a.edge < b.edge);
+        };
+        size_t write = 0;
+        for (size_t read = 0; read < paths.size(); ++read) {
+            if (!paths[read].path.pending.empty()) {
+                if (write != read) paths[write] = std::move(paths[read]);
+                ++write;
+            }
         }
-    }
-    if (paths.size() == initialPaths) sortedSplit = write;
-    paths.resize(write);
-    if (sortedSplit < paths.size()) {
-        std::sort(paths.begin() + ptrdiff_t(sortedSplit), paths.end(), pathOrder);
-        if (sortedSplit > 0) std::inplace_merge(paths.begin(), paths.begin() + ptrdiff_t(sortedSplit), paths.end(), pathOrder);
-    }
-    for (const auto& contact : paths) {
-        const auto material = slabPathInventory(contact.path);
-        remainingWater += material.shallowWater + material.buriedWater;
+        paths.resize(write);
+        const auto splitIt = std::is_sorted_until(paths.begin(), paths.end(), pathOrder);
+        if (splitIt != paths.end()) {
+            std::sort(splitIt, paths.end(), pathOrder);
+            if (splitIt != paths.begin()) {
+                sc.mergeBuf.clear();
+                sc.mergeBuf.reserve(paths.size());
+                std::merge(std::make_move_iterator(paths.begin()), std::make_move_iterator(splitIt),
+                           std::make_move_iterator(splitIt), std::make_move_iterator(paths.end()),
+                           std::back_inserter(sc.mergeBuf), pathOrder);
+                paths.swap(sc.mergeBuf);
+            }
+        }
     }
     planet.ledger.interiorFelsic += sinkingFelsic;
     planet.ledger.interiorBasalt += recycledBasalt;
@@ -1012,6 +1245,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         }
         recordStepMegathrustQuake(planet, singleSlip);
     }
+    markSub(prof ? &prof->subFinishUs : nullptr);
 }
 
 std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers,

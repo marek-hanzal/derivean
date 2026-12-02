@@ -1,4 +1,4 @@
-// Lithospheric yield-strength envelope (262 lines): unified 2 K L1 lookup for olivine creep,
+// Lithospheric yield-strength envelope (293 lines): unified 2 K L1 lookup for olivine creep,
 // wet-quartz lower-crustal creep, and smooth Mei/Evans-Goetze Peierls plasticity plus damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 
@@ -8,6 +8,7 @@
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
@@ -154,6 +155,8 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;
     const double cohesion = CohesionPa * yieldBoost;
     const double crustDepth = std::max(0.0, felsicM);
+    float minEta = std::numeric_limits<float>::infinity();
+    float minYield = std::numeric_limits<float>::infinity();
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
         const double z = thicknessM * depthShare;
@@ -163,9 +166,15 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
         if (z < crustDepth) eta = std::min(eta, row.quartzEta * quartzScale);
         const double byerlee = cohesion + frictionGradient * z;
         const double peierls = row.peierlsYield * yieldBoost;
-        profile.eta[size_t(layer)] = float(std::min(MaxProfileEta, eta));
-        profile.yield[size_t(layer)] = float(std::max(cohesion * 0.25, std::min(byerlee, peierls)));
+        const float fEta = float(std::min(MaxProfileEta, eta));
+        const float fYield = float(std::max(cohesion * 0.25, std::min(byerlee, peierls)));
+        profile.eta[size_t(layer)] = fEta;
+        profile.yield[size_t(layer)] = fYield;
+        if (fEta < minEta) minEta = fEta;
+        if (fYield < minYield) minYield = fYield;
     }
+    profile.minEta = minEta;
+    profile.minYield = minYield;
     profile.valid = true;
     return profile;
 }
@@ -177,6 +186,10 @@ double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPer
     const double inverseRate = 0.5 / rate;
     const double cap = double(profile.localMaxViscosity);
     const double anderson = std::lerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
+    // Bit-identical cap fast-path: if the softest layer still exceeds cap, all 8 layers clamp to cap
+    // and (8 * cap) * (1/8) == cap exactly in IEEE-754.
+    if (double(profile.minEta) * factor >= cap && (double(profile.minYield) * anderson) * inverseRate >= cap)
+        return cap;
     double sum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
         const double ductile = double(profile.eta[size_t(layer)]) * factor;
@@ -184,6 +197,24 @@ double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPer
         sum += std::min({ductile, plastic, cap});
     }
     return sum * (1.0 / 8.0);
+}
+
+void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
+                                  const LidStrain* rates, const LidStrengthProfile* profiles,
+                                  double* outLengthSquared) {
+    for (int i = begin; i < end; ++i) {
+        const double thickness = cachedLid[size_t(i)];
+        if (thickness <= 0.0) {
+            outLengthSquared[size_t(i)] = 0.0;
+            continue;
+        }
+        const LidStrain& r = rates[size_t(i)];
+        const double extShare = (r.strain > 1.0e-18)
+            ? std::clamp(0.5 + 0.5 * (r.divergence / r.strain), 0.0, 1.0)
+            : 0.5;
+        const double visc = lidViscosityForStrain(profiles[size_t(i)], r.strain / JulianYear, extShare);
+        outLengthSquared[size_t(i)] = thickness * visc / BasalDrag;
+    }
 }
 
 LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {

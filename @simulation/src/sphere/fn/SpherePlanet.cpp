@@ -132,7 +132,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
         if (prof) prof->seaLevelCalls.fetch_add(1, std::memory_order_relaxed);
         if (!planet.marineCellM3.empty()) {
             if (fastDrawdown && settleMarineDrawdownFast(planet, false)) return;
-            settleSphereStandingWater(planet, false, false);
+            settleSphereStandingWater(planet, false, false, workers);
         } else {
             solveSphereSeaLevel(planet, false);
         }
@@ -189,7 +189,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             }
             if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh
                 || planet.surfaceWater != priorSurf || planet.surfaceWater != beforeHydration)
-                settleWater(false);
+                settleWater(!eroded && priorFresh == 0.0 && planet.freshwaterVolume == 0.0);
         } else {
             std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
             std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);

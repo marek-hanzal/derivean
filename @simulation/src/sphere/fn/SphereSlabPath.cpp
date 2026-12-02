@@ -1,5 +1,5 @@
 // Shallow slab parcel advection, conductive heating, eclogite phase buoyancy,
-// and buoyant up-dip exhumation share one ordered path representation (272 lines).
+// and buoyant up-dip exhumation share one ordered path representation (295 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -88,16 +88,24 @@ void exchangeHeat(SlabPathIntake& intake, double years, double ambientKelvin) {
     // mature slabs reach ~650-950 K and transform to eclogite (60-90%) by 100 km depth.
     constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
+    constexpr double InvBasaltDensityGravity = 1.0 / (BasaltDensity * Gravity);
     const double rootDepth = intake.thermalThicknessM;
-    const double rootRetained = approx::exp(-cooling * years / (rootDepth * rootDepth));
-    intake.thermalExcessKg *= rootRetained;
-
     const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
-        ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) / (BasaltDensity * Gravity)
+        ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) * InvBasaltDensityGravity
         : 7'000.0;
     const double interfaceDepth = std::min(rootDepth, std::max(2.0 * crustSpanM, 20'000.0));
-    const double crustRetained = approx::exp(-cooling * years / (interfaceDepth * interfaceDepth));
-    intake.basaltKelvin = std::lerp(ambientKelvin, intake.basaltKelvin, crustRetained);
+    const double negCoolingYears = -cooling * years;
+    const bool needRootExp = intake.thermalExcessKg != 0.0
+        || (interfaceDepth == rootDepth && intake.basaltKelvin != ambientKelvin);
+    const double rootRetained = needRootExp ? approx::exp(negCoolingYears / (rootDepth * rootDepth)) : 1.0;
+    intake.thermalExcessKg *= rootRetained;
+
+    if (intake.basaltKelvin != ambientKelvin) {
+        const double crustRetained = (interfaceDepth == rootDepth)
+            ? rootRetained
+            : approx::exp(negCoolingYears / (interfaceDepth * interfaceDepth));
+        intake.basaltKelvin = std::lerp(ambientKelvin, intake.basaltKelvin, crustRetained);
+    }
 }
 
 double rampMean(double left, double right, double onset, double width) {
@@ -242,6 +250,21 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
     return result;
 }
 
+double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelvin) {
+    if (!(dtYears >= 0.0) || !std::isfinite(dtYears) || !(ambientKelvin > 0.0) || !std::isfinite(ambientKelvin))
+        throw std::invalid_argument("invalid stalled slab path advance");
+    double attached = 0.0;
+    double water = 0.0;
+    for (auto& parcel : path.pending) {
+        if (dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0)
+            exchangeHeat(parcel.intake, dtYears, ambientKelvin);
+        attached += attachedExcess(parcel.intake, parcel.nearM, parcel.farM);
+        water += parcel.intake.material.shallowWater + parcel.intake.material.buriedWater;
+    }
+    path.signedAttachedKg = attached;
+    return water;
+}
+
 SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLengthM,
                                double dtYears, double ambientKelvin) {
     if (!(distanceM > 0.0 && trenchLengthM > 0.0 && dtYears >= 0.0 && ambientKelvin > 0.0) ||
@@ -265,7 +288,7 @@ SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLe
         parcel.farM = std::max(0.0, parcel.farM - distanceM);
     }
     while (!path.pending.empty() && path.pending.back().farM <= 0.0) path.pending.pop_back();
-    advanceSlabPath(path, 0.0, {}, dtYears, ambientKelvin);
+    result.remainingWaterM3 = advanceSlabPathStalled(path, dtYears, ambientKelvin);
     return result;
 }
 

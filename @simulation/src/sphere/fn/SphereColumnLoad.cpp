@@ -111,4 +111,57 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     return {crust, rise, potential, restoringPotential, sinkingLid + root, basaltBaseM, basaltBaseLoad, sinking};
 }
 
+SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_t cell, double lid) {
+    double crust = 0.0, mass = 0.0, sinkingLid = 0.0;
+    SphereSinkingLoad sinking;
+    const double inverseArea = 1.0 / planet.grid->area[cell];
+    const auto addLayer = [&](double volume, double density, bool canSink) {
+        const double thickness = volume * inverseArea;
+        const double layerMass = thickness * density;
+        const double attached = canSink ? std::clamp(lid - crust, 0.0, thickness) : 0.0;
+        if (attached > 0.0) {
+            sinkingLid += attached;
+            sinking.excessKgM2 += attached * (density - MantleDensity);
+        }
+        mass += layerMass;
+        crust += thickness;
+        return attached > 0.0 ? attached / thickness : 0.0;
+    };
+    static constexpr MagmaticCrust EmptyMagma{};
+    const auto& magma = planet.magmaticCrust.empty() ? EmptyMagma : planet.magmaticCrust[cell];
+    constexpr double MoltenDensityFactor = 0.90;
+    addLayer(magma.lava.volume, BasaltDensity * MoltenDensityFactor, false);
+    sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
+    const double felsicM = planet.felsic[cell] * inverseArea;
+    addLayer(planet.felsic[cell], FelsicDensity, false);
+    sinking.basaltShare = addLayer(planet.basalt[cell], BasaltDensity, true);
+    const double attachedBasaltM = sinking.basaltShare * (planet.basalt[cell] * inverseArea);
+    const double basaltBaseM = crust, basaltBaseLoad = mass;
+    addLayer(magma.felsic.volume, FelsicDensity * MoltenDensityFactor, false);
+    addLayer(magma.intrusion.volume, BasaltDensity * MoltenDensityFactor, false);
+    if (!planet.alteredCrust.empty())
+        sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), ResidualDensity, true);
+
+    const double root = std::max(0.0, lid - crust);
+    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
+    const double localMantleK = std::min(PrimordialSolidusK,
+        planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
+    const double contrast = std::max(0.0, localMantleK - surface);
+    const double cratonDepletionShare = cratonShareAt(planet, cell);
+    const double thermalExcess = root > 0.0
+        ? 0.5 * MantleDensity * LithosphereExpansion * contrast * (root / lid) * root
+        : 0.0;
+    constexpr double CratonDepletionKgM3 = 50.0;
+    const double depletionMass = std::min(thermalExcess, cratonDepletionShare * CratonDepletionKgM3 * root);
+    const double excess = std::max(0.0, thermalExcess - depletionMass);
+    const double felsicBuoyancy = felsicM * (FelsicDensity - MantleDensity);
+    sinking.excessKgM2 += excess;
+    sinking.wholeColumnExcessKgM2 = sinking.excessKgM2 + felsicBuoyancy;
+    sinking.thermalExcessKgM2 = excess;
+    const double eclogiteGain = attachedBasaltM * MantleDensity * (1.0 - BasaltDensity / ResidualDensity);
+    sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
+    sinking.continental = felsicM > 14'000.0 || cratonDepletionShare > 0.35;
+    return {crust, 0.0, 0.0, 0.0, sinkingLid + root, basaltBaseM, basaltBaseLoad, sinking};
+}
+
 } // namespace derivean::sim

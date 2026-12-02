@@ -85,6 +85,8 @@ struct LidMomentumGeometry {
     std::vector<TriDiv> triDiv;
     std::vector<TriGrad> triGrad;
     std::vector<std::array<CellSide, 6>> cellFaces;
+    std::vector<std::array<BasisStrain, 6>> cellTriBasis;
+    std::vector<std::array<double, 6>> cellTriHalfArea;
     std::vector<std::array<SymBlock2x2, 6>> cellDiagShear;
     std::vector<std::array<SymBlock2x2, 6>> cellDiagBulk;
     std::vector<EdgeShearBlocks> edgeShear;
@@ -95,7 +97,10 @@ struct LidMomentumGeometry {
 };
 
 struct LidMomentumWorkspace {
+    std::vector<double> assembledLenSq;
     std::vector<double> invLengthSquared;
+    std::vector<double> evalInvLenSq;
+    std::vector<uint8_t> cellChanged;
     std::vector<TriangleStress> triangles;
     std::vector<Block2x2> edgeBlocks;
     std::vector<Block2x2> diag;
@@ -107,6 +112,7 @@ struct LidMomentumWorkspace {
     std::vector<TangentVector> applied, residual, direction, preconditioned;
     std::vector<double> partialScalar;
     std::vector<LidStrain> squared;
+    std::vector<TangentVector> squaredNoShear;
     std::vector<PlanarStrain> triStrain;
     std::vector<PlanarStrain> triDeltaStress;
     std::vector<uint8_t> triChanged;
@@ -150,6 +156,8 @@ void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& ge
                               std::span<const TriangleStress> triangles,
                               std::span<const TangentVector> velocity, std::span<LidStrain> strain,
                               std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
-                              Workers* workers, std::span<const double> lengthSquared);
+                              std::vector<TangentVector>& squaredNoShear,
+                              Workers* workers, std::span<const double> invLengthSquared,
+                              bool computeShear = true);
 
 } // namespace derivean::sim

@@ -95,14 +95,20 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const Block2x2> fineEdges,
                        LidMultigridWorkspace& ws, Workers* workers);
 
+// First-step Chebyshev smoother weight exported so solvePcg can fuse L6 float32 RHS conversion
+// and step-1 pre-smoothing into the residual update sweep without an extra barrier.
+inline constexpr float LidChebOmega1 = float(1.0 / (1.70 + 1.35 * 0.70710678118654752440));
+
 // Applies mixed-precision float32 symmetric SPD V-cycle preconditioner out = M_V^-1 rhs
-// and returns exact double fused dot(rhs, out).
+// and returns exact double fused dot(rhs, out). When finePreStep1Ready is true, levels[L].b
+// and levels[L].tmp already hold float(rhs) and invDiag * float(rhs) * LidChebOmega1.
 double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
                                std::span<const LidRowF32> fineRows,
                                std::span<const ColBlock2x2F32> fineInvDiag,
                                LidMultigridWorkspace& ws,
                                std::span<const TangentVector> rhs,
                                std::span<TangentVector> out,
-                               Workers* workers);
+                               Workers* workers,
+                               bool finePreStep1Ready = false);
 
 } // namespace derivean::sim

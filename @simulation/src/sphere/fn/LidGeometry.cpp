@@ -48,6 +48,8 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
     const size_t nEdges = grid.edges.size();
     geometry.frame.resize(nCells);
     geometry.cellFaces.resize(nCells);
+    geometry.cellTriBasis.resize(nCells);
+    geometry.cellTriHalfArea.resize(nCells);
     geometry.cellDiagShear.resize(nCells);
     geometry.cellDiagBulk.resize(nCells);
     geometry.triPlane.resize(nTris);
@@ -105,18 +107,22 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
         }
     });
 
-    // Precompute sequential symmetric cell-diagonal shear & bulk blocks (eliminates random
-    // triangle gathers on every Picard pass).
+    // Precompute sequential symmetric cell-diagonal shear & bulk blocks, plus per-cell
+    // triangle basis and half-area (eliminates random triangle gathers on every Picard pass).
     forLidBlocks(grid.cells, prepWorkers, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             const auto& faces = geometry.cellFaces[size_t(i)];
+            auto& cBasis = geometry.cellTriBasis[size_t(i)];
+            auto& cHalfArea = geometry.cellTriHalfArea[size_t(i)];
             auto& dShear = geometry.cellDiagShear[size_t(i)];
             auto& dBulk = geometry.cellDiagBulk[size_t(i)];
             for (int side = 0; side < grid.degree[size_t(i)]; ++side) {
                 const int triIdx = faces[side].face;
                 const uint8_t v = faces[side].localVert;
-                const Block2x2 sb = shearBlockOf(geometry.triBasis[size_t(triIdx)].basis[v],
-                                                 geometry.triBasis[size_t(triIdx)].basis[v]);
+                const BasisStrain& bs = geometry.triBasis[size_t(triIdx)].basis[v];
+                cBasis[side] = bs;
+                cHalfArea[side] = 0.5 * geometry.triTwiceArea[size_t(triIdx)];
+                const Block2x2 sb = shearBlockOf(bs, bs);
                 dShear[side] = {sb.xx, sb.xy, sb.yy};
                 const TangentVector dv = geometry.triDiv[size_t(triIdx)].div[v];
                 dBulk[side] = {dv.x * dv.x, dv.x * dv.y, dv.y * dv.y};

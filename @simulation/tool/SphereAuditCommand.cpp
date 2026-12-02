@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (340 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (354 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -304,16 +304,30 @@ int sphereAuditCommand(const Arguments& arguments) {
         row("rheology (total)", profile.rheologyUs);
         row("  lidAssemble", profile.lidAssembleUs);
         row("  lidSolve (CG)", profile.lidSolveUs);
+        row("  lidStrain", profile.lidStrainUs);
+        row("  lidForceErr", profile.lidForceErrUs);
+        row("  lidContact", profile.lidContactUs);
         row("seaLevel", profile.seaLevelUs);
+        row("  basinSort", profile.basinSortUs);
+        row("  basinCatch", profile.basinCatchUs);
+        row("  basinSpill", profile.basinSpillUs);
+        row("  basinWrite", profile.basinWriteUs);
         row("publishMarine", profile.publishMarineUs);
         row("publishSurface", profile.publishSurfaceUs);
         row("crustTransport", profile.crustTransportUs);
+        row("  ctPack", profile.ctPackUs);
+        row("  ctShip", profile.ctShipUs);
+        row("  ctGather", profile.ctGatherUs);
         row("landform", profile.landformUs);
         row("  lfAdvect", profile.landformAdvectUs);
         row("  lfRoute", profile.landformRouteUs);
         row("climate", profile.climateUs);
         row("heatPipes", profile.heatPipesUs);
         row("subduction", profile.subductionUs);
+        row("  subPrep", profile.subPrepUs);
+        row("  subPhase1", profile.subPhase1Us);
+        row("  subPhase2", profile.subPhase2Us);
+        row("  subFinish", profile.subFinishUs);
         row("rivers", profile.riversUs);
         row("elevation", profile.elevationUs);
         row("crustExchange", profile.crustExchangeUs);

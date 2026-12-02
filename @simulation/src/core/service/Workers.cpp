@@ -1,4 +1,4 @@
-// Lock-free spin-then-park worker pool and priority-ordered task queue (378 lines).
+// Lock-free spin-then-park worker pool and priority-ordered task queue (380 lines).
 #include "core/service/Workers.hpp"
 
 #include <algorithm>
@@ -314,7 +314,9 @@ void Workers::notify() {
 
 void Workers::parallelForRaw(int count, const void* body, void (*invoke)(const void*, int, int), int grain, int priority) {
     if (count <= 0) return;
-    const int parts = std::clamp(count / std::max(1, grain), 1, int(threads_.size()) + 1);
+    const int maxThreads = int(threads_.size()) + 1;
+    const int avail = count / std::max(1, grain);
+    const int parts = avail >= 2 * maxThreads ? 2 * maxThreads : std::clamp(avail, 1, maxThreads);
     if (parts == 1) {
         invoke(body, 0, count);
         return;

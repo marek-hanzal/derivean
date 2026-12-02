@@ -8,6 +8,8 @@
 
 namespace derivean::sim {
 
+class Workers;
+
 // A physical source has already paid this volume into surfaceWater. Record
 // its position in the liquid inventory before the next hydraulic equilibrium.
 inline void placeSphereSurfaceWater(SpherePlanet& planet, size_t cell, double volume) {
@@ -23,7 +25,8 @@ inline void placeSphereSurfaceWater(SpherePlanet& planet, size_t cell, double vo
 
 // Remap the stored liquid after bed or inventory changes, then publish its
 // exact wet cells and, optionally, the reference basin's tide integrals.
-void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry = true);
+void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry = true,
+                               Workers* workers = nullptr);
 // Fast O(N) exact drawdown when marine water was only subtracted from already-wet ocean
 // cells without uncovering any sill or draining detached marine pools. Returns false if
 // full basin settling is required.

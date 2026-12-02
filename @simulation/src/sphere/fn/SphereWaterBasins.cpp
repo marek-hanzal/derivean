@@ -1,9 +1,11 @@
-// Closed-basin descent, saddle routing and terrace geometry form one solve (471 lines).
+// Closed-basin descent, saddle routing and terrace geometry form one solve (655 lines).
 // Barnes, Callaghan & Wickert (2020, 2021), docs/credits/landscape.md.
 // Uses byte-skipping LSD radix sort on order-preserving IEEE-754 keys and intrusive
 // pairing heaps (Fredman et al. 1986) for O(1) meld and sorted terrace insertion.
 #include "sphere/fn/SphereWaterBasins.hpp"
 
+#include "core/service/Workers.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 #include "sphere/type/IcoGrid.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -12,6 +14,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <tuple>
 #include <vector>
@@ -35,6 +38,12 @@ struct SaddleNode {
     int32_t child = None;
     int32_t sibling = None;
 };
+
+inline uint32_t floatToOrderKey(float v) {
+    uint32_t u = std::bit_cast<uint32_t>(v);
+    if (u == 0x80000000u) u = 0; // canonicalize -0.0f == +0.0f
+    return (u & 0x80000000u) ? ~u : (u | 0x80000000u);
+}
 
 inline uint64_t doubleToOrderKey(double v) {
     uint64_t u = std::bit_cast<uint64_t>(v);
@@ -131,13 +140,33 @@ struct Surface {
     bool settled{};
 };
 
+struct CrossEdge {
+    int32_t lo{};
+    int32_t hi{};
+    int32_t edge{};
+    double height{};
+};
+
+struct SaddleMapSlot {
+    uint64_t pairKey{};
+    double height{};
+    int32_t edge{};
+    uint32_t stamp{};
+};
+
 struct BasinWorkspace {
+    std::vector<uint32_t> fKeysA, fKeysB;
     std::vector<uint64_t> keysA, keysB;
     std::vector<int32_t> idxA, idxB;
+    std::vector<int32_t> downhill;
     std::vector<int32_t> catchment;
     std::vector<Basin> basins;
     std::vector<TerraceLink> terraces;
     std::vector<SaddleNode> saddles;
+    std::vector<std::vector<CrossEdge>> crossBlocks;
+    std::vector<SaddleMapSlot> saddleMap;
+    std::vector<uint32_t> dedupSlots;
+    uint32_t mapStamp{0};
     std::vector<int32_t> passBuf;
     std::vector<size_t> visited;
     std::vector<Surface> surface;
@@ -150,11 +179,67 @@ BasinWorkspace& basinWorkspace() {
 
 std::span<const int32_t> sortCellsByFloor(std::span<const double> floor, BasinWorkspace& ws) {
     const size_t cells = floor.size();
-    ws.keysA.resize(cells);
-    ws.keysB.resize(cells);
     ws.idxA.resize(cells);
     ws.idxB.resize(cells);
+    if (cells == 0) return {ws.idxA.data(), 0};
 
+    // Fast-path: planet elevations are 32-bit floats widened to double. When every floor[i]
+    // is exactly representable as float, 3-pass (11+11+10 bit) LSD radix sort on uint32_t keys
+    // produces the bit-identical ordering at ~4x lower bandwidth than 8-pass uint64_t radix.
+    ws.fKeysA.resize(cells);
+    uint32_t c0[2048]{}, c1[2048]{}, c2[1024]{};
+    constexpr double MaxFloat = double(std::numeric_limits<float>::max());
+    bool allFloat = true;
+    for (size_t i = 0; i < cells; ++i) {
+        const double v = floor[i];
+        if (!(v >= -MaxFloat && v <= MaxFloat)) {
+            allFloat = false;
+            break;
+        }
+        const float f = float(v);
+        if (double(f) != v) {
+            allFloat = false;
+            break;
+        }
+        const uint32_t k = floatToOrderKey(f);
+        ws.fKeysA[i] = k;
+        ws.idxA[i] = int32_t(i);
+        ++c0[k & 0x7FFu];
+        ++c1[(k >> 11) & 0x7FFu];
+        ++c2[(k >> 22) & 0x3FFu];
+    }
+    if (allFloat) {
+        ws.fKeysB.resize(cells);
+        uint32_t* srcK = ws.fKeysA.data();
+        uint32_t* dstK = ws.fKeysB.data();
+        int32_t* srcI = ws.idxA.data();
+        int32_t* dstI = ws.idxB.data();
+        const uint32_t firstK = srcK[0];
+        auto runPass = [&](uint32_t* counts, int buckets, int shift, uint32_t mask) {
+            if (counts[(firstK >> shift) & mask] == uint32_t(cells)) return;
+            uint32_t off = 0;
+            for (int b = 0; b < buckets; ++b) {
+                const uint32_t c = counts[b];
+                counts[b] = off;
+                off += c;
+            }
+            for (size_t i = 0; i < cells; ++i) {
+                const uint32_t k = srcK[i];
+                const uint32_t pos = counts[(k >> shift) & mask]++;
+                dstK[pos] = k;
+                dstI[pos] = srcI[i];
+            }
+            std::swap(srcK, dstK);
+            std::swap(srcI, dstI);
+        };
+        runPass(c0, 2048, 0, 0x7FFu);
+        runPass(c1, 2048, 11, 0x7FFu);
+        runPass(c2, 1024, 22, 0x3FFu);
+        return {srcI, cells};
+    }
+
+    ws.keysA.resize(cells);
+    ws.keysB.resize(cells);
     uint32_t counts[8][256]{};
     for (size_t i = 0; i < cells; ++i) {
         const uint64_t k = doubleToOrderKey(floor[i]);
@@ -174,7 +259,7 @@ std::span<const int32_t> sortCellsByFloor(std::span<const double> floor, BasinWo
     uint64_t* dstKeys = ws.keysB.data();
     int32_t* srcIdx = ws.idxA.data();
     int32_t* dstIdx = ws.idxB.data();
-    const uint64_t firstKey = cells > 0 ? srcKeys[0] : 0;
+    const uint64_t firstKey = srcKeys[0];
 
     for (int byte = 0; byte < 8; ++byte) {
         const int shift = byte * 8;
@@ -211,27 +296,43 @@ inline int32_t rootOf(std::vector<Basin>& basins, int32_t i) {
     return i;
 }
 
-inline bool lower(const TerrainBasins& terrain, int32_t a, int32_t b) {
-    const double fa = terrain.floor[a], fb = terrain.floor[b];
-    return fa < fb || (fa == fb && a < b);
-}
-
 void buildCatchments(TerrainBasins& terrain, std::span<const int32_t> ordered,
-                     std::span<const double> marine, std::span<const double> fresh) {
+                     std::span<const double> marine, std::span<const double> fresh,
+                     Workers* workers) {
     const auto& grid = terrain.grid;
     auto& ws = terrain.ws;
-    ws.catchment.resize(ordered.size());
+    const int n = int(ordered.size());
+    ws.downhill.resize(size_t(n));
+    ws.catchment.resize(size_t(n));
     ws.basins.clear();
-    ws.terraces.assign(ordered.size(), TerraceLink{});
+    ws.terraces.assign(size_t(n), TerraceLink{});
     ws.saddles.clear();
-    for (int32_t cell : ordered) {
-        int32_t downhill = cell;
-        const uint8_t deg = grid.degree[cell];
-        const auto& nbrs = grid.neighbors[cell];
-        for (int k = 0; k < deg; ++k) {
-            const int32_t neighbor = nbrs[k];
-            if (lower(terrain, neighbor, downhill)) downhill = neighbor;
+
+    // Compute steepest-descent neighbor in cache-linear cell order in parallel so the
+    // ascending-order catchment scan avoids random neighbor gathers.
+    const auto findDownhill = [&](int begin, int end) {
+        const double* __restrict floorPtr = terrain.floor.data();
+        for (int cell = begin; cell < end; ++cell) {
+            int32_t best = cell;
+            double bestFloor = floorPtr[cell];
+            const uint8_t deg = grid.degree[size_t(cell)];
+            const auto& nbrs = grid.neighbors[size_t(cell)];
+            for (int k = 0; k < deg; ++k) {
+                const int32_t nb = nbrs[k];
+                const double nbFloor = floorPtr[nb];
+                if (nbFloor < bestFloor || (nbFloor == bestFloor && nb < best)) {
+                    best = nb;
+                    bestFloor = nbFloor;
+                }
+            }
+            ws.downhill[size_t(cell)] = best;
         }
+    };
+    if (workers && n >= 4096) workers->parallelFor(n, findDownhill, 1024);
+    else findDownhill(0, n);
+
+    for (int32_t cell : ordered) {
+        const int32_t downhill = ws.downhill[size_t(cell)];
         if (downhill == cell) {
             ws.catchment[cell] = int32_t(ws.basins.size());
             ws.basins.push_back({ws.catchment[cell]});
@@ -259,20 +360,88 @@ void buildCatchments(TerrainBasins& terrain, std::span<const int32_t> ordered,
         basin.seawater = total > 0.0 && basin.saltVolume > 1.0e-3 * total;
     }
 
+    // Filter cross-catchment edges in parallel, then deduplicate parallel boundary edges
+    // between the same catchment pair keeping only the unique minimum (height, edge) saddle.
+    // Higher parallel edges between two basins can never be popped before their lowest saddle.
     const size_t edgeCount = grid.edges.size();
-    for (size_t i = 0; i < edgeCount; ++i) {
-        const auto& edge = grid.edges[i];
-        const int32_t left = ws.catchment[edge.left], right = ws.catchment[edge.right];
-        if (left == right) continue;
-        const double height = std::max(terrain.floor[edge.left], terrain.floor[edge.right]);
+    constexpr size_t EdgeBlock = 4096;
+    const int edgeBlocks = int((edgeCount + EdgeBlock - 1) / EdgeBlock);
+    if (ws.crossBlocks.size() != size_t(edgeBlocks)) ws.crossBlocks.resize(size_t(edgeBlocks));
+    for (auto& blk : ws.crossBlocks) blk.clear();
+    const auto filterEdges = [&](int bBegin, int bEnd) {
+        const int32_t* __restrict catchPtr = ws.catchment.data();
+        const double* __restrict floorPtr = terrain.floor.data();
+        for (int b = bBegin; b < bEnd; ++b) {
+            auto& out = ws.crossBlocks[size_t(b)];
+            const size_t first = size_t(b) * EdgeBlock;
+            const size_t last = std::min(first + EdgeBlock, edgeCount);
+            for (size_t i = first; i < last; ++i) {
+                const auto& edge = grid.edges[i];
+                int32_t left = catchPtr[edge.left], right = catchPtr[edge.right];
+                if (left == right) continue;
+                if (left > right) std::swap(left, right);
+                const double height = std::max(floorPtr[edge.left], floorPtr[edge.right]);
+                out.push_back({left, right, int32_t(i), height});
+            }
+        }
+    };
+    if (workers && edgeCount >= 12288 && edgeBlocks > 1) workers->parallelFor(edgeBlocks, filterEdges);
+    else filterEdges(0, edgeBlocks);
+
+    size_t crossCount = 0;
+    for (const auto& blk : ws.crossBlocks) crossCount += blk.size();
+    if (crossCount == 0) return;
+
+    const size_t desiredCap = std::bit_ceil(std::max<size_t>(64, crossCount * 2));
+    if (ws.saddleMap.size() < desiredCap) {
+        ws.saddleMap.assign(desiredCap, SaddleMapSlot{});
+        ws.mapStamp = 0;
+    }
+    ++ws.mapStamp;
+    if (ws.mapStamp == 0) {
+        for (auto& slot : ws.saddleMap) slot.stamp = 0;
+        ws.mapStamp = 1;
+    }
+    const uint32_t stamp = ws.mapStamp;
+    const size_t mask = ws.saddleMap.size() - 1;
+    ws.dedupSlots.clear();
+    ws.dedupSlots.reserve(crossCount);
+
+    for (const auto& blk : ws.crossBlocks) {
+        for (const auto& ce : blk) {
+            const uint64_t key = (uint64_t(uint32_t(ce.lo)) << 32) | uint64_t(uint32_t(ce.hi));
+            // SplitMix64 finalizer gives uniform open-addressing probes across arbitrary basin ids.
+            uint64_t h = key;
+            h ^= h >> 30;
+            h *= 0xbf58476d1ce4e5b9ULL;
+            h ^= h >> 27;
+            size_t slot = size_t(h) & mask;
+            while (ws.saddleMap[slot].stamp == stamp && ws.saddleMap[slot].pairKey != key)
+                slot = (slot + 1) & mask;
+            auto& entry = ws.saddleMap[slot];
+            if (entry.stamp != stamp) {
+                entry = {key, ce.height, ce.edge, stamp};
+                ws.dedupSlots.push_back(uint32_t(slot));
+            } else if (ce.height < entry.height || (ce.height == entry.height && ce.edge < entry.edge)) {
+                entry.height = ce.height;
+                entry.edge = ce.edge;
+            }
+        }
+    }
+
+    ws.saddles.reserve(ws.dedupSlots.size() * 2);
+    for (uint32_t slot : ws.dedupSlots) {
+        const auto& entry = ws.saddleMap[slot];
+        const int32_t lo = int32_t(entry.pairKey >> 32);
+        const int32_t hi = int32_t(entry.pairKey & 0xFFFFFFFFu);
         const auto addSaddle = [&](int32_t from, int32_t to) {
             const int32_t next = int32_t(ws.saddles.size());
-            ws.saddles.push_back({height, int32_t(i), to, None, None});
+            ws.saddles.push_back({entry.height, entry.edge, to, None, None});
             auto& outlet = ws.basins[from].saddles;
             outlet = meldSaddles(ws.saddles, outlet, next);
         };
-        addSaddle(left, right);
-        addSaddle(right, left);
+        addSaddle(lo, hi);
+        addSaddle(hi, lo);
     }
 }
 
@@ -446,7 +615,8 @@ void writeSurface(TerrainBasins& terrain, std::span<const int32_t> ordered,
 } // namespace
 
 void settleSphereWaterBasins(const IcoGrid& grid, std::span<const double> floor,
-                             std::span<double> marine, std::span<double> fresh, std::span<double> head) {
+                             std::span<double> marine, std::span<double> fresh, std::span<double> head,
+                             Workers* workers) {
     const size_t cells = size_t(grid.cells);
     if (floor.size() != cells || marine.size() != cells || fresh.size() != cells || head.size() != cells)
         throw std::invalid_argument("standing-water fields must match the grid");
@@ -461,11 +631,25 @@ void settleSphereWaterBasins(const IcoGrid& grid, std::span<const double> floor,
     if (!wet) return;
 
     auto& ws = basinWorkspace();
-    const auto ordered = sortCellsByFloor(floor, ws);
+    SphereProfile* prof = activeSphereProfile();
+    std::span<const int32_t> ordered;
+    {
+        ScopedSphereTimer t(prof ? &prof->basinSortUs : nullptr);
+        ordered = sortCellsByFloor(floor, ws);
+    }
     TerrainBasins terrain{grid, floor, ws};
-    buildCatchments(terrain, ordered, marine, fresh);
-    spillBasins(terrain);
-    writeSurface(terrain, ordered, marine, fresh, head);
+    {
+        ScopedSphereTimer t(prof ? &prof->basinCatchUs : nullptr);
+        buildCatchments(terrain, ordered, marine, fresh, workers);
+    }
+    {
+        ScopedSphereTimer t(prof ? &prof->basinSpillUs : nullptr);
+        spillBasins(terrain);
+    }
+    {
+        ScopedSphereTimer t(prof ? &prof->basinWriteUs : nullptr);
+        writeSurface(terrain, ordered, marine, fresh, head);
+    }
 }
 
 } // namespace derivean::sim

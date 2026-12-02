@@ -1,6 +1,6 @@
 // Cohesive P1 thin-sheet membrane assembly (sequential shear + step-invariant bulk, fused row
 // build), mixed-precision GMG-PCG solve with lazy V-cycle reuse and Eisenstat-Walker tolerance
-// scaling, and delta-only cached-strain force-residual evaluation (773 lines).
+// scaling, and delta-only cached-strain force-residual evaluation (889 lines).
 #include "sphere/fn/LidMomentumInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -141,9 +141,17 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
         return reduceSum();
     };
 
+    if (rebuildMg) ws.mgReady = false;
+    bool mgBuiltThisSolve = ws.mgReady && ws.mgGrid == &grid;
+    const bool hasMgFineLevel = geometry.multigrid.topLevel() >= 1;
+    const ColBlock2x2F32* __restrict invDiagF32Ptr = ws.invDiagF32.data();
+
     // Fused A*velocity + residual = rhs - A*velocity + max ||r/A||² in a single sweep.
-    const auto applyAndResidual = [&] {
+    // When fuseStep1 is true, also populates L6 float32 b and step-1 pre-smooth tmp in registers.
+    const auto applyAndResidual = [&](bool fuseStep1) {
         const TangentVector* __restrict uPtr = velPtr;
+        TangentVectorF32* __restrict mgBPtr = fuseStep1 ? ws.mg.levels.back().b.data() : nullptr;
+        TangentVectorF32* __restrict mgTmpPtr = fuseStep1 ? ws.mg.levels.back().tmp.data() : nullptr;
         sweep([&](int block, int first, int last) {
             double peak = 0.0;
             int i = first;
@@ -154,6 +162,14 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
                 const TangentVector r1 = rhsPtr[i + 1] - v1;
                 resPtr[i] = r0;
                 resPtr[i + 1] = r1;
+                if (fuseStep1) {
+                    const TangentVectorF32 b0{float(r0.x), float(r0.y)};
+                    const TangentVectorF32 b1{float(r1.x), float(r1.y)};
+                    mgBPtr[i] = b0;
+                    mgBPtr[i + 1] = b1;
+                    mgTmpPtr[i] = invDiagF32Ptr[i].apply(b0) * LidChebOmega1;
+                    mgTmpPtr[i + 1] = invDiagF32Ptr[i + 1].apply(b1) * LidChebOmega1;
+                }
                 const double ia0 = invAreaPtr[i], ia1 = invAreaPtr[i + 1];
                 const double sq0 = dot(r0, r0) * ia0 * ia0;
                 const double sq1 = dot(r1, r1) * ia1 * ia1;
@@ -164,6 +180,11 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
                 const TangentVector value = applyLidRow(rowPtr[i], nbrPtr[i], uPtr, i);
                 const TangentVector r = rhsPtr[i] - value;
                 resPtr[i] = r;
+                if (fuseStep1) {
+                    const TangentVectorF32 bi{float(r.x), float(r.y)};
+                    mgBPtr[i] = bi;
+                    mgTmpPtr[i] = invDiagF32Ptr[i].apply(bi) * LidChebOmega1;
+                }
                 const double invA = invAreaPtr[i];
                 const double resSq = dot(r, r) * invA * invA;
                 peak = std::isfinite(resSq) ? std::max(peak, resSq) : std::numeric_limits<double>::infinity();
@@ -173,8 +194,6 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
         return reduceMax();
     };
 
-    if (rebuildMg) ws.mgReady = false;
-    bool mgBuiltThisSolve = ws.mgReady && ws.mgGrid == &grid;
     const auto ensureMg = [&] {
         if (mgBuiltThisSolve) return;
         if (prof) prof->mgRebuilds.fetch_add(1, std::memory_order_relaxed);
@@ -185,9 +204,9 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
     };
 
     // Mixed-precision float32 SPD V-cycle preconditioner with exact double fused dot(r, z).
-    const auto precondition = [&](std::span<const TangentVector> r, std::span<TangentVector> z) {
+    const auto precondition = [&](std::span<const TangentVector> r, std::span<TangentVector> z, bool preStep1Ready) {
         ensureMg();
-        double rz = applyLidMultigridVcycle(geometry.multigrid, ws.rowsF32, ws.invDiagF32, ws.mg, r, z, cgWorkers);
+        double rz = applyLidMultigridVcycle(geometry.multigrid, ws.rowsF32, ws.invDiagF32, ws.mg, r, z, cgWorkers, preStep1Ready);
         if (!(rz > 0.0) || !std::isfinite(rz)) {
             const TangentVector* __restrict rIn = r.data();
             TangentVector* __restrict zOut = z.data();
@@ -207,17 +226,30 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
         return rz;
     };
 
+    const auto canFuseMg = [&] {
+        return hasMgFineLevel
+            && ws.mg.levels.size() == size_t(geometry.multigrid.topLevel()) + 1
+            && ws.mg.levels.back().b.size() == size_t(n)
+            && ws.mg.levels.back().tmp.size() == size_t(n);
+    };
+
     auto restart = [&](double& speedSqOut) {
-        speedSqOut = applyAndResidual();
+        const bool fuseStep1 = mgBuiltThisSolve && canFuseMg();
+        speedSqOut = applyAndResidual(fuseStep1);
         if (speedSqOut <= toleranceSquared) return 0.0;
-        return precondition(residual, direction);
+        return precondition(residual, direction, fuseStep1);
     };
 
     ws.residualExact = true;
-    if (applyAndResidual() <= toleranceSquared) return 0;
-    double rz = precondition(residual, direction);
+    const bool initFuse = mgBuiltThisSolve && canFuseMg();
+    if (applyAndResidual(initFuse) <= toleranceSquared) return 0;
+    double rz = precondition(residual, direction, initFuse);
     if (!std::isfinite(rz) || !(rz > 0.0))
         throw std::runtime_error("lid membrane preconditioner returned non-positive or non-finite dot product");
+
+    const bool loopFuse = canFuseMg();
+    TangentVectorF32* __restrict loopMgBPtr = loopFuse ? ws.mg.levels.back().b.data() : nullptr;
+    TangentVectorF32* __restrict loopMgTmpPtr = loopFuse ? ws.mg.levels.back().tmp.data() : nullptr;
 
     constexpr int MaxIterations = 4096;
     int iterations = 0;
@@ -238,6 +270,11 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
                 velPtr[i] = velPtr[i] + dirPtr[i] * step;
                 const auto r = resPtr[i] - appPtr[i] * step;
                 resPtr[i] = r;
+                if (loopFuse) {
+                    const TangentVectorF32 bi{float(r.x), float(r.y)};
+                    loopMgBPtr[i] = bi;
+                    loopMgTmpPtr[i] = invDiagF32Ptr[i].apply(bi) * LidChebOmega1;
+                }
                 const double invA = invAreaPtr[i];
                 const double resSq = dot(r, r) * invA * invA;
                 peak = std::isfinite(resSq) ? std::max(peak, resSq) : std::numeric_limits<double>::infinity();
@@ -259,7 +296,7 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
             if (speedSq <= toleranceSquared) return iterations;
             continue;
         }
-        const double nextRz = precondition(residual, preconditioned);
+        const double nextRz = precondition(residual, preconditioned, loopFuse);
         const double beta = nextRz / rz;
         sweep([&](int, int first, int last) {
             for (int i = first; i < last; ++i)
@@ -420,6 +457,8 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
         const bool canDeltaAsm = options.reuseTangentVelocity
             && ws.assembledGrid == &grid
             && &forcing == &ws.forcing
+            && ws.assembledLenSq.size() == size_t(cells)
+            && ws.invLengthSquared.size() == size_t(cells)
             && ws.triangles.size() == triCount
             && ws.edgeBlocks.size() == edgeCount
             && ws.diag.size() == size_t(cells)
@@ -427,13 +466,35 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
             && ws.rowsF32.size() == size_t(cells)
             && ws.invDiagF32.size() == size_t(cells);
 
+        ws.assembledLenSq.resize(size_t(cells));
         ws.invLengthSquared.resize(size_t(cells));
+        if (canDeltaAsm) ws.cellChanged.resize(size_t(cells));
         const double* __restrict lenSqPtr = lengthSquared.data();
+        double* __restrict asmLenPtr = ws.assembledLenSq.data();
         double* __restrict invLenPtr = ws.invLengthSquared.data();
-        forLidBlocks(cells, asmWorkers, [&](int, int first, int last) {
-            for (int i = first; i < last; ++i)
-                invLenPtr[i] = lenSqPtr[i] > 0.0 ? 1.0 / lenSqPtr[i] : 0.0;
-        });
+        uint8_t* __restrict cellChangedPtr = canDeltaAsm ? ws.cellChanged.data() : nullptr;
+        if (canDeltaAsm) {
+            forLidBlocks(cells, asmWorkers, [&](int, int first, int last) {
+                for (int i = first; i < last; ++i) {
+                    const double lNew = lenSqPtr[i];
+                    if (lNew == asmLenPtr[i]) {
+                        cellChangedPtr[i] = 0;
+                    } else {
+                        cellChangedPtr[i] = 1;
+                        asmLenPtr[i] = lNew;
+                        invLenPtr[i] = lNew > 0.0 ? 1.0 / lNew : 0.0;
+                    }
+                }
+            });
+        } else {
+            forLidBlocks(cells, asmWorkers, [&](int, int first, int last) {
+                for (int i = first; i < last; ++i) {
+                    const double lNew = lenSqPtr[i];
+                    asmLenPtr[i] = lNew;
+                    invLenPtr[i] = lNew > 0.0 ? 1.0 / lNew : 0.0;
+                }
+            });
+        }
 
         ws.triangles.resize(triCount);
         if (canDeltaAsm) ws.triChanged.resize(triCount);
@@ -449,6 +510,10 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
                     continue;
                 }
                 const auto [a, b, c] = grid.triangles[size_t(i)].v;
+                if (canDeltaAsm && !cellChangedPtr[a] && !cellChangedPtr[b] && !cellChangedPtr[c]) {
+                    ws.triChanged[size_t(i)] = 0;
+                    continue;
+                }
                 const double scaledLen = harmonicTriLengthFromInv(invLenPtr[a], invLenPtr[b], invLenPtr[c])
                                        * forcing.triCompliance[size_t(i)];
                 const double wNew = geometry.triTwiceArea[size_t(i)] * scaledLen;
@@ -562,8 +627,10 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
         });
     }
     if (!strain.empty()) {
+        ScopedSphereTimer strainTimer(prof ? &prof->lidStrainUs : nullptr);
         recoverLidMomentumStrain(grid, geometry, ws.triangles, ws.tangentVelocity, strain,
-                                 ws.triStrain, ws.squared, workers, lengthSquared);
+                                 ws.triStrain, ws.squared, ws.squaredNoShear, workers,
+                                 ws.invLengthSquared, options.recoverShear);
     } else {
         ws.triStrain.clear();
     }
@@ -574,6 +641,8 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
                                      const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
                                      LidMomentumWorkspace& ws, bool reuseCachedState) {
     if (grid.cells == 0) return 0.0;
+    SphereProfile* prof = activeSphereProfile();
+    ScopedSphereTimer errTimer(prof ? &prof->lidForceErrUs : nullptr);
     const size_t triCount = grid.triangles.size();
     Workers* workPool = grid.cells >= LidParallelCells ? workers : nullptr;
     const bool canDelta = reuseCachedState
@@ -584,21 +653,48 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
 
     if (canDelta) {
         // Exact delta residual: r_new = r_old - (A_new - A_old) u_k.
-        // Skips 70-90% of triangles & cells inside rigid plate interiors where dw == 0.
-        ws.invLengthSquared.resize(size_t(grid.cells));
+        // Cell-change mask skips 75-85% of reciprocal & harmonic-mean divisions in rigid plate interiors.
+        const bool canReuseAsm = ws.assembledGrid == &grid
+            && &forcing == &ws.forcing
+            && ws.assembledLenSq.size() == size_t(grid.cells)
+            && ws.invLengthSquared.size() == size_t(grid.cells);
+        ws.evalInvLenSq.resize(size_t(grid.cells));
+        if (canReuseAsm) ws.cellChanged.resize(size_t(grid.cells));
         const double* __restrict lenSqPtr = lengthSquared.data();
-        double* __restrict invLenPtr = ws.invLengthSquared.data();
-        forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
-            for (int i = first; i < last; ++i)
-                invLenPtr[i] = lenSqPtr[i] > 0.0 ? 1.0 / lenSqPtr[i] : 0.0;
-        });
+        const double* __restrict asmLenPtr = canReuseAsm ? ws.assembledLenSq.data() : nullptr;
+        const double* __restrict asmInvPtr = canReuseAsm ? ws.invLengthSquared.data() : nullptr;
+        double* __restrict evalInvPtr = ws.evalInvLenSq.data();
+        uint8_t* __restrict cellChangedPtr = canReuseAsm ? ws.cellChanged.data() : nullptr;
+        if (canReuseAsm) {
+            forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
+                for (int i = first; i < last; ++i) {
+                    const double lNew = lenSqPtr[i];
+                    if (lNew == asmLenPtr[i]) {
+                        cellChangedPtr[i] = 0;
+                        evalInvPtr[i] = asmInvPtr[i];
+                    } else {
+                        cellChangedPtr[i] = 1;
+                        evalInvPtr[i] = lNew > 0.0 ? 1.0 / lNew : 0.0;
+                    }
+                }
+            });
+        } else {
+            forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
+                for (int i = first; i < last; ++i)
+                    evalInvPtr[i] = lenSqPtr[i] > 0.0 ? 1.0 / lenSqPtr[i] : 0.0;
+            });
+        }
         ws.triDeltaStress.resize(triCount);
         ws.triChanged.resize(triCount);
         forLidBlocks(int(triCount), workPool, [&](int, int first, int last) {
             for (int i = first; i < last; ++i) {
                 if (!forcing.triActive[size_t(i)]) { ws.triChanged[size_t(i)] = 0; continue; }
                 const auto [a, b, c] = grid.triangles[size_t(i)].v;
-                const double scaledLen = harmonicTriLengthFromInv(invLenPtr[a], invLenPtr[b], invLenPtr[c])
+                if (canReuseAsm && !cellChangedPtr[a] && !cellChangedPtr[b] && !cellChangedPtr[c]) {
+                    ws.triChanged[size_t(i)] = 0;
+                    continue;
+                }
+                const double scaledLen = harmonicTriLengthFromInv(evalInvPtr[a], evalInvPtr[b], evalInvPtr[c])
                                        * forcing.triCompliance[size_t(i)];
                 const double wNew = geometry.triTwiceArea[size_t(i)] * scaledLen;
                 const double dw = wNew - ws.triangles[size_t(i)].weight;
@@ -611,26 +707,30 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
                 ws.triDeltaStress[size_t(i)] = {
                     dw * (2.0 * eps.xx + eps.yy),
                     dw * (eps.xx + 2.0 * eps.yy),
-                    dw * eps.xy
+                    2.0 * (dw * eps.xy)
                 };
             }
         });
 
         const auto evalDeltaResidual = [&] {
             ws.partialScalar.assign(size_t(lidBlockCount(grid.cells)), 0.0);
+            const auto* __restrict cellBasisPtr = geometry.cellTriBasis.data();
+            const PlanarStrain* __restrict deltaStressPtr = ws.triDeltaStress.data();
+            const uint8_t* __restrict triChgPtr = ws.triChanged.data();
             forLidBlocks(grid.cells, workPool, [&](int block, int first, int last) {
                 double maxResSq = 0.0;
                 for (int i = first; i < last; ++i) {
                     TangentVector residual = ws.residual[size_t(i)];
                     const auto& cellFaces = geometry.cellFaces[size_t(i)];
+                    const auto& cBasis = cellBasisPtr[size_t(i)];
                     const uint8_t deg = grid.degree[size_t(i)];
                     for (int side = 0; side < deg; ++side) {
                         const int face = cellFaces[side].face;
-                        if (!ws.triChanged[size_t(face)]) continue;
-                        const PlanarStrain& s = ws.triDeltaStress[size_t(face)];
-                        const auto& [x, y] = geometry.triBasis[size_t(face)].basis[cellFaces[side].localVert];
-                        residual.x -= s.xx * x.xx + s.yy * x.yy + 2.0 * s.xy * x.xy;
-                        residual.y -= s.xx * y.xx + s.yy * y.yy + 2.0 * s.xy * y.xy;
+                        if (!triChgPtr[size_t(face)]) continue;
+                        const PlanarStrain& s = deltaStressPtr[size_t(face)];
+                        const auto& [x, y] = cBasis[side];
+                        residual.x -= s.xx * x.xx + s.yy * x.yy + s.xy * x.xy;
+                        residual.y -= s.xx * y.xx + s.yy * y.yy + s.xy * y.xy;
                     }
                     const double invA = forcing.invArea[size_t(i)];
                     const double resSq = dot(residual, residual) * invA * invA;
@@ -724,6 +824,22 @@ void saveLidBestTangentVelocity(LidMomentumWorkspace& ws, Workers* workers) {
     forLidBlocks(n, workPool, [&](int, int first, int last) {
         std::copy(ws.tangentVelocity.begin() + first, ws.tangentVelocity.begin() + last,
                   ws.bestTangentVelocity.begin() + first);
+    });
+}
+
+void saveLidBestPicardState(LidMomentumWorkspace& ws, std::span<const LidStrain> rates,
+                            std::vector<LidStrain>& bestRates, std::span<const double> lengths,
+                            std::vector<double>& bestLengths, Workers* workers) {
+    const int n = int(ws.tangentVelocity.size());
+    ws.bestTangentVelocity.resize(size_t(n));
+    bestRates.resize(size_t(n));
+    bestLengths.resize(size_t(n));
+    Workers* workPool = n >= LidParallelCells ? workers : nullptr;
+    forLidBlocks(n, workPool, [&](int, int first, int last) {
+        std::copy(ws.tangentVelocity.begin() + first, ws.tangentVelocity.begin() + last,
+                  ws.bestTangentVelocity.begin() + first);
+        std::copy(rates.begin() + first, rates.begin() + last, bestRates.begin() + first);
+        std::copy(lengths.begin() + first, lengths.begin() + last, bestLengths.begin() + first);
     });
 }
 

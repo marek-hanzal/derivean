@@ -27,7 +27,8 @@ struct MegathrustPeak {
 };
 
 void remeltOpenCrust(SpherePlanet& planet);
-void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, Workers* workers);
+void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, Workers* workers,
+                     bool writeDivergence = true);
 std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr,
                                         std::span<const double> compression = {}, std::span<const uint8_t> openedCells = {},
                                         std::span<double> edgeFlux = {}, std::span<const double> localizedClosing = {},
@@ -38,7 +39,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             std::span<double> edgeFlux = {}, std::span<const double> localizedClosing = {},
                             std::vector<double>* edgeSlipAccumM = nullptr,
                             SphereSubductionScratch* scratch = nullptr,
-                            std::span<const SphereColumnLoad> cachedColumnLoads = {});
+                            std::span<const SphereColumnLoad> cachedColumnLoads = {},
+                            bool finalizePaths = true);
 void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, Workers* workers = nullptr);
 void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
 void updateSphereCrustGeotherm(SpherePlanet& planet, Workers* workers = nullptr);

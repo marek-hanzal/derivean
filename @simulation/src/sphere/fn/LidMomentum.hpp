@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace derivean::sim {
 
@@ -35,6 +36,7 @@ struct LidSolveOptions {
     bool reuseTangentVelocity{false}; // true skips Vec3 -> TangentVector projection
     bool writeBackVelocity{true};     // false keeps solved velocity in workspace tangent coordinates
     int* cgItersOut{nullptr};         // optional output of PCG iterations performed
+    bool recoverShear{true};          // false omits shear sqrt during inner Picard passes (recovered once at exit)
 };
 
 // Allocates a reusable solve workspace whose lifetime is tied to the caller (no persistent thread_local RAM).
@@ -98,8 +100,15 @@ double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double
                                      LidMomentumWorkspace& ws, bool reuseCachedState = false);
 
 void saveLidBestTangentVelocity(LidMomentumWorkspace& ws, Workers* workers = nullptr);
+void saveLidBestPicardState(LidMomentumWorkspace& ws, std::span<const LidStrain> rates,
+                            std::vector<LidStrain>& bestRates, std::span<const double> lengths,
+                            std::vector<double>& bestLengths, Workers* workers = nullptr);
 void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws);
 void projectLidVelocity(const IcoGrid& grid, const LidMomentumGeometry& geometry,
                         const LidMomentumWorkspace& ws, std::span<Vec3> velocity, Workers* workers);
+void recoverLidShearRates(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+                          const LidMomentumForcing& forcing, LidMomentumWorkspace& ws,
+                          std::span<const double> lengthSquared, std::span<LidStrain> strain,
+                          bool reuseCachedState, Workers* workers);
 
 } // namespace derivean::sim

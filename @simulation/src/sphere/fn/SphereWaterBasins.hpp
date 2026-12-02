@@ -4,6 +4,7 @@
 
 namespace derivean::sim {
 
+class Workers;
 struct IcoGrid;
 
 // Balance existing nonnegative volumes (m³) over a closed spherical terrain.
@@ -11,6 +12,7 @@ struct IcoGrid;
 // Connected or receiving basins become marine when mixed with seawater.
 // Dry cells use DryWaterLevel. Each field has one entry per grid cell.
 void settleSphereWaterBasins(const IcoGrid&, std::span<const double> floor,
-                             std::span<double> marine, std::span<double> fresh, std::span<double> head);
+                             std::span<double> marine, std::span<double> fresh, std::span<double> head,
+                             Workers* workers = nullptr);
 
 } // namespace derivean::sim

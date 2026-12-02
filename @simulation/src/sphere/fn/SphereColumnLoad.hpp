@@ -30,5 +30,7 @@ struct SphereColumnLoad {
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
 SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell);
+// Lightweight column-load variant for subduction substeps: omits unused GPE/restoring moments.
+SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_t cell, double lid);
 
 } // namespace derivean::sim

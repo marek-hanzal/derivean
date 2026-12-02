@@ -1,4 +1,4 @@
-// Cohesive marine drawdown fast-path, global-ocean fast-path, standing-water settling and wet-tide geometry (319 lines).
+// Cohesive marine drawdown fast-path, global-ocean fast-path, standing-water settling and wet-tide geometry (320 lines).
 #include "sphere/fn/SphereMarine.hpp"
 
 #include "geometry/constant/Sphere.hpp"
@@ -150,7 +150,8 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
     return true;
 }
 
-void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry) {
+void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry,
+                               Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const auto n = size_t(grid.cells);
     planet.oceanWet.assign(n, 0);
@@ -244,7 +245,7 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool p
     ws.floor.resize(n);
     for (size_t c = 0; c < n; ++c) ws.floor[c] = double(planet.elevation[c]);
     ws.head.resize(n);
-    settleSphereWaterBasins(grid, ws.floor, planet.marineCellM3, planet.freshwaterCellM3, ws.head);
+    settleSphereWaterBasins(grid, ws.floor, planet.marineCellM3, planet.freshwaterCellM3, ws.head, workers);
 
     double freshSum = 0.0, freshRem = 0.0;
     double marineSum = 0.0, marineRem = 0.0;

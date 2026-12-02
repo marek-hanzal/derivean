@@ -23,11 +23,13 @@ struct LidDamageEvolution {
     double nextDamage{};
 };
 
-// Precomputed depth-layer viscosity and yield profile for one column across Picard passes (72 B).
+// Precomputed depth-layer viscosity and yield profile for one column across Picard passes (80 B).
 struct LidStrengthProfile {
     std::array<float, 8> eta{};
     std::array<float, 8> yield{};
     float localMaxViscosity{};
+    float minEta{};
+    float minYield{};
     bool valid{false};
 };
 
@@ -44,6 +46,12 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
                                              double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
                                              double felsicM = 0.0, double minMaxViscosity = 0.0);
 double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
+// Batched lengthSquared = thickness * visc / BasalDrag over [begin, end) keeping strainFactor and
+// the 8-layer yield envelope fully inlined within LidStrength.cpp.
+struct LidStrain;
+void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
+                                  const LidStrain* rates, const LidStrengthProfile* profiles,
+                                  double* outLengthSquared);
 // Single-pass depth-averaged plastic strain rate (s⁻¹) and plastic work rate Ψ = τ_y * ε̇_p (W/m³).
 LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
 // Authoritative Bercovici & Ricard (2014) plastic-work damage evolution over dtYears.

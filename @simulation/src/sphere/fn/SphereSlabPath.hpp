@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace derivean::sim {
@@ -34,33 +35,35 @@ struct SlabPathParcel {
 };
 
 // Small-buffer head-indexed queue replacing std::deque and avoiding heap allocations
-// for typical 1-2 parcel shallow trenches while preserving contiguous queue semantics.
+// for typical 1-parcel shallow trenches while keeping SlabPathContact compact (160 B).
 struct SlabParcelQueue {
-    static constexpr size_t InlineCap = 2;
+    static constexpr size_t InlineCap = 1;
+    static_assert(InlineCap == 1, "move constructor/assignment copy only inlineBuf[0]");
     std::array<SlabPathParcel, InlineCap> inlineBuf{};
     std::vector<SlabPathParcel> heap;
-    size_t head{};
-    size_t inlineSize{};
+    uint32_t head{};
+    uint8_t inlineSize{};
     bool useHeap{};
 
     SlabParcelQueue() = default;
     SlabParcelQueue(const SlabParcelQueue&) = default;
     SlabParcelQueue& operator=(const SlabParcelQueue&) = default;
     SlabParcelQueue(SlabParcelQueue&& other) noexcept
-        : inlineBuf(other.inlineBuf), heap(std::move(other.heap)),
+        : heap(std::move(other.heap)),
           head(other.head), inlineSize(other.inlineSize), useHeap(other.useHeap) {
+        if (!useHeap && inlineSize > head) inlineBuf[0] = other.inlineBuf[0];
         other.head = 0;
         other.inlineSize = 0;
         other.useHeap = false;
     }
     SlabParcelQueue& operator=(SlabParcelQueue&& other) noexcept {
         if (this != &other) {
-            inlineBuf = other.inlineBuf;
             heap = std::move(other.heap);
             other.heap.clear();
             head = other.head;
             inlineSize = other.inlineSize;
             useHeap = other.useHeap;
+            if (!useHeap && inlineSize > head) inlineBuf[0] = other.inlineBuf[0];
             other.head = 0;
             other.inlineSize = 0;
             other.useHeap = false;
@@ -70,10 +73,10 @@ struct SlabParcelQueue {
 
     SlabPathParcel* data() { return useHeap ? heap.data() : inlineBuf.data(); }
     const SlabPathParcel* data() const { return useHeap ? heap.data() : inlineBuf.data(); }
-    size_t totalCount() const { return useHeap ? heap.size() : inlineSize; }
+    size_t totalCount() const { return useHeap ? heap.size() : size_t(inlineSize); }
 
-    bool empty() const { return head >= totalCount(); }
-    size_t size() const { return totalCount() - head; }
+    bool empty() const { return size_t(head) >= totalCount(); }
+    size_t size() const { return totalCount() - size_t(head); }
     SlabPathParcel& front() { return data()[head]; }
     const SlabPathParcel& front() const { return data()[head]; }
     SlabPathParcel& back() { return data()[totalCount() - 1]; }
@@ -90,14 +93,14 @@ struct SlabParcelQueue {
             inlineSize = 0;
             useHeap = true;
         } else if (useHeap) {
-            heap.reserve(head + count);
+            heap.reserve(size_t(head) + count);
         }
     }
     void push_back(const SlabPathParcel& p) {
         if (!useHeap) {
             if (inlineSize == InlineCap && head > 0) {
-                const size_t count = inlineSize - head;
-                for (size_t i = 0; i < count; ++i) inlineBuf[i] = inlineBuf[head + i];
+                const uint8_t count = uint8_t(inlineSize - head);
+                for (uint8_t i = 0; i < count; ++i) inlineBuf[i] = inlineBuf[head + i];
                 inlineSize = count;
                 head = 0;
             }
@@ -105,7 +108,7 @@ struct SlabParcelQueue {
                 inlineBuf[inlineSize++] = p;
                 return;
             }
-            heap.reserve(8);
+            heap.reserve(4);
             for (size_t i = head; i < inlineSize; ++i) heap.push_back(inlineBuf[i]);
             head = 0;
             inlineSize = 0;
@@ -120,10 +123,10 @@ struct SlabParcelQueue {
                 inlineSize = 0;
                 head = 0;
             }
-        } else if (head >= heap.size()) {
+        } else if (size_t(head) >= heap.size()) {
             heap.clear();
             head = 0;
-        } else if (head >= 8 && head * 2 >= heap.size()) {
+        } else if (head >= 8 && size_t(head) * 2 >= heap.size()) {
             heap.erase(heap.begin(), heap.begin() + ptrdiff_t(head));
             head = 0;
         }
@@ -137,7 +140,7 @@ struct SlabParcelQueue {
             }
         } else {
             heap.pop_back();
-            if (head >= heap.size()) {
+            if (size_t(head) >= heap.size()) {
                 heap.clear();
                 head = 0;
             }
@@ -170,6 +173,7 @@ struct SlabPathReturn {
     SlabPathMaterial material;
     double areaM2{};
     double lidVolumeM3{};
+    double remainingWaterM3{};
 };
 
 // Syracuse & Abers (2006), credits/planet.md. Shares the arc footprint geometry.
@@ -182,6 +186,10 @@ SlabPathMaterial slabPathInventory(const SlabPath& path);
 // Only the portion that passes the represented arc depth enters deep transit.
 SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPathIntake intake,
                                 double dtYears, double ambientKelvin);
+
+// Fast-path for stalled shallow slabs (zero accepted distance, zero incoming material):
+// conducts heat, updates signedAttachedKg, and returns remaining path water in a single pass.
+double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelvin);
 
 // Buoyant exhumation back up the dipping interface when net buoyancy exceeds
 // trench compression plus attached deep pull, conserving rock, water, carbon, and lid.

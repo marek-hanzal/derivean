@@ -1,4 +1,4 @@
-// Cohesive viscoplastic sheet rheology (761 lines): column prep, slab pull, Eisenstat-Walker
+// Cohesive viscoplastic sheet rheology (755 lines): column prep, slab pull, Eisenstat-Walker
 // Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
@@ -25,6 +25,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 namespace derivean::sim {
@@ -51,8 +52,8 @@ struct SphereRheologyWorkspace {
     std::vector<double> plasticFrac;
     std::vector<float> damageScratch;
     std::vector<uint8_t> damageActive;
-    std::array<std::vector<double>, MaxAnderson> aaX;
-    std::array<std::vector<double>, MaxAnderson> aaF;
+    std::vector<std::array<double, MaxAnderson>> aaX;
+    std::vector<std::array<double, MaxAnderson>> aaF;
     std::vector<double> aaLogX, aaPrevX, aaPrevF;
     std::vector<uint8_t> aaActive;
     std::vector<std::array<double, GramEntries>> gramBlocks;
@@ -364,16 +365,16 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     constexpr int MaxPicardPasses = 48;
     constexpr int AndersonM = SphereRheologyWorkspace::MaxAnderson;
     constexpr int GramEntries = SphereRheologyWorkspace::GramEntries;
-    for (int h = 0; h < AndersonM; ++h) {
-        ws.aaX[size_t(h)].resize(nSize);
-        ws.aaF[size_t(h)].resize(nSize);
-    }
+    ws.aaX.resize(nSize);
+    ws.aaF.resize(nSize);
     const int blocks = lidBlockCount(n);
     ws.gramBlocks.resize(size_t(blocks));
     ws.deltaSqBlocks.resize(size_t(blocks));
     Workers* workPool = n >= 2048 ? workers : nullptr;
 
     int aaCount = 0;
+    std::array<int, AndersonM> aaOrder{};
+    std::iota(aaOrder.begin(), aaOrder.end(), 0);
     double bestError = std::numeric_limits<double>::infinity();
     double prevError = std::numeric_limits<double>::infinity();
     int baseCgIters = 0, prevCgIters = 0;
@@ -384,14 +385,8 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
         if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
         forCells(n, workers, [&](int begin, int end) {
-            for (int i = begin; i < end; ++i) {
-                const double thickness = ws.cachedLid[size_t(i)];
-                if (thickness <= 0.0) { ws.updated[size_t(i)] = 0.0; continue; }
-                const double extShare = extensionShareFor(ws.rates[size_t(i)]);
-                const double visc = lidViscosityForStrain(ws.strengthProfiles[size_t(i)],
-                                                          ws.rates[size_t(i)].strain / JulianYear, extShare);
-                ws.updated[size_t(i)] = thickness * visc / BasalDrag;
-            }
+            computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
+                                         ws.strengthProfiles.data(), ws.updated.data());
         });
 
         if (pass > 0) {
@@ -408,13 +403,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
             if (improved) {
                 bestError = error;
                 if (pass < MaxPicardPasses) {
-                    saveLidBestTangentVelocity(lidWs, workPool);
-                    ws.bestRates.resize(nSize);
-                    ws.bestLengths.resize(nSize);
-                    forLidBlocks(n, workPool, [&](int, int first, int last) {
-                        std::copy(ws.rates.begin() + first, ws.rates.begin() + last, ws.bestRates.begin() + first);
-                        std::copy(ws.updated.begin() + first, ws.updated.begin() + last, ws.bestLengths.begin() + first);
-                    });
+                    saveLidBestPicardState(lidWs, ws.rates, ws.bestRates, ws.updated, ws.bestLengths, workPool);
                 }
             }
             if (pass == MaxPicardPasses) {
@@ -433,22 +422,20 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
             }
 
             // Fused residual-difference update (dX, dF) + parallel block-reduced Anderson Gram matrix.
-            // Active-cell mask skips unchanged rigid plate interiors (70-85% of L6 cells) bit-identically.
+            // Interleaved per-cell history (aaX/aaF) streams 2 contiguous arrays instead of 12.
             bool usedAnderson = false;
             std::array<double, AndersonM> gamma{};
             const bool spike = error > 2.5 * prevError;
             if (pass >= 2) {
-                const int slot = aaCount < AndersonM ? aaCount : (AndersonM - 1);
+                int slot = 0;
                 if (aaCount == AndersonM) {
-                    for (int h = 0; h + 1 < AndersonM; ++h) {
-                        ws.aaX[size_t(h)].swap(ws.aaX[size_t(h + 1)]);
-                        ws.aaF[size_t(h)].swap(ws.aaF[size_t(h + 1)]);
-                    }
+                    slot = aaOrder[0];
+                    for (int h = 0; h + 1 < AndersonM; ++h) aaOrder[size_t(h)] = aaOrder[size_t(h + 1)];
+                    aaOrder[AndersonM - 1] = slot;
                 } else {
+                    slot = aaOrder[size_t(aaCount)];
                     ++aaCount;
                 }
-                auto& dX = ws.aaX[size_t(slot)];
-                auto& dF = ws.aaF[size_t(slot)];
                 forLidBlocks(n, workPool, [&](int block, int first, int last) {
                     std::array<double, GramEntries> acc{};
                     for (int i = first; i < last; ++i) {
@@ -457,28 +444,28 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                         if (!ws.aaActive[size_t(i)]) {
                             if (!moved) continue;
                             ws.aaActive[size_t(i)] = 1;
-                            for (int r = 0; r < slot; ++r) {
-                                ws.aaX[size_t(r)][size_t(i)] = 0.0;
-                                ws.aaF[size_t(r)][size_t(i)] = 0.0;
-                            }
+                            ws.aaX[size_t(i)] = {};
+                            ws.aaF[size_t(i)] = {};
                             ws.aaPrevX[size_t(i)] = ws.aaLogX[size_t(i)];
                             ws.aaPrevF[size_t(i)] = 0.0;
                         }
+                        auto& xRow = ws.aaX[size_t(i)];
+                        auto& fVec = ws.aaF[size_t(i)];
                         double fp = 0.0;
                         if (valid) {
                             const double xk = ws.aaLogX[size_t(i)];
                             fp = !moved ? 0.0 : (approx::log(ws.updated[size_t(i)]) - xk);
-                            dX[size_t(i)] = xk - ws.aaPrevX[size_t(i)];
-                            dF[size_t(i)] = fp - ws.aaPrevF[size_t(i)];
+                            xRow[size_t(slot)] = xk - ws.aaPrevX[size_t(i)];
+                            fVec[size_t(slot)] = fp - ws.aaPrevF[size_t(i)];
                             ws.aaPrevX[size_t(i)] = xk;
                             ws.aaPrevF[size_t(i)] = fp;
                         } else {
-                            dX[size_t(i)] = dF[size_t(i)] = 0.0;
+                            xRow[size_t(slot)] = fVec[size_t(slot)] = 0.0;
                             ws.aaPrevX[size_t(i)] = ws.aaPrevF[size_t(i)] = 0.0;
                         }
                         if (!spike) {
                             double fRow[AndersonM];
-                            for (int r = 0; r < aaCount; ++r) fRow[r] = ws.aaF[size_t(r)][size_t(i)];
+                            for (int r = 0; r < aaCount; ++r) fRow[r] = fVec[size_t(aaOrder[size_t(r)])];
                             int idx = 0;
                             for (int r = 0; r < aaCount; ++r) acc[size_t(idx++)] += fRow[r] * fp;
                             for (int r = 0; r < aaCount; ++r)
@@ -519,6 +506,8 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             && ws.updated[size_t(i)] != ws.lengthSquared[size_t(i)]) {
                             const double xk = ws.aaLogX[size_t(i)];
                             ws.aaActive[size_t(i)] = 1;
+                            ws.aaX[size_t(i)] = {};
+                            ws.aaF[size_t(i)] = {};
                             ws.aaPrevX[size_t(i)] = xk;
                             ws.aaPrevF[size_t(i)] = approx::log(ws.updated[size_t(i)]) - xk;
                         }
@@ -537,8 +526,12 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                         if (ws.lengthSquared[size_t(i)] > 0.0 && ws.updated[size_t(i)] > 0.0) {
                             const double prevLog = ws.aaPrevX[size_t(i)];
                             double nextLog = prevLog + beta * ws.aaPrevF[size_t(i)];
-                            for (int r = 0; r < aaCount; ++r)
-                                nextLog -= gamma[size_t(r)] * (ws.aaX[size_t(r)][size_t(i)] + beta * ws.aaF[size_t(r)][size_t(i)]);
+                            const auto& xRow = ws.aaX[size_t(i)];
+                            const auto& fVec = ws.aaF[size_t(i)];
+                            for (int r = 0; r < aaCount; ++r) {
+                                const int s = aaOrder[size_t(r)];
+                                nextLog -= gamma[size_t(r)] * (xRow[size_t(s)] + beta * fVec[size_t(s)]);
+                            }
                             const double lo = std::min(prevLog, prevLog + ws.aaPrevF[size_t(i)]) - stepBound;
                             const double hi = std::max(prevLog, prevLog + ws.aaPrevF[size_t(i)]) + stepBound;
                             nextLog = std::clamp(nextLog, lo, hi);
@@ -598,12 +591,13 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
         int cgIters = 0;
         solveLidMomentumPrepared(grid, ws.lengthSquared, planet.velocity, workers, ws.rates,
                                  geometry, forcing, lidWs,
-                                 {tolScale, rebuildMg, pass > 0, false, &cgIters});
+                                 {tolScale, rebuildMg, pass > 0, false, &cgIters, false});
         if (pass == 0) baseCgIters = std::max(4, cgIters);
         else if (tolScale <= 1.5 && baseCgIters <= 4) baseCgIters = std::max(4, cgIters);
         prevCgIters = cgIters;
     }
 
+    recoverLidShearRates(grid, geometry, forcing, lidWs, ws.lengthSquared, ws.rates, stateMatchesBest, workers);
     projectLidVelocity(grid, geometry, lidWs, planet.velocity, workers);
     return stateMatchesBest;
 }
