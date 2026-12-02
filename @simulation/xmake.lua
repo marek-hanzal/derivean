@@ -72,6 +72,7 @@ add_requires("core-math 2026.11.27")
 
 target("derivean-simulation")
     set_kind("static")
+    -- LTO is macOS-only: native Windows clang-cl links with MSVC link.exe, which cannot read LLVM bitcode.
     if is_plat("macosx") and is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
         set_policy("build.optimization.lto", true)
     end
@@ -93,6 +94,9 @@ target("derivean-simulation")
             end
         else
             add_cxflags("-ffp-contract=on", "-fno-math-errno", "-mavx2", "-mfma", "-mbmi", "-mbmi2", "-mpopcnt", "-mlzcnt", {public = true, force = true})
+            if is_mode("release") and get_config("sanitize") ~= "asan" and get_config("sanitize") ~= "tsan" then
+                add_cxflags("-O3", {force = true})
+            end
         end
         -- M_PI and friends, <windows.h> without min/max macros, and the standard C library without
         -- the deprecation warnings that only the Microsoft runtime raises.

@@ -31,7 +31,10 @@ inline float erf(float x) { return float(erf(double(x))); }
 // Complementary error function. Fast 1 - erf(x) where no cancellation occurs (x <= 0.5),
 // delegating extreme positive tails to exact::erfc to preserve full 1e-10 relative accuracy.
 inline double erfc(double x) {
-    if (x <= 0.5) return 1.0 - erf(x);
+    if (x <= 0.5) {
+        const double e = erf(x);
+        return 1.0 - e;
+    }
     return exact::erfc(x);
 }
 inline float erfc(float x) { return float(erfc(double(x))); }

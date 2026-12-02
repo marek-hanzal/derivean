@@ -31,7 +31,7 @@ Sun Microsystems (1993). *FDLIBM 5.3*, `e_sinh.c` (SunSoft; freely distributable
 ### Estrin 1960: parallel polynomial evaluation
 Estrin, G. (1960). Organization of computer systems — the Fixed Plus Variable structure computer. *Papers Presented at the May 3–5, 1960, Western Joint IRE-AIEE-ACM Computer Conference (IRE-AIEE-ACM '60 Western)*, 33–40. doi:10.1145/1460361.1460365
 - **Model:** recursive pairwise grouping $p(t) = \sum_i (c_{2i} + c_{2i+1} t)(t^2)^i$ using explicit IEEE-754 `std::fma`, cutting polynomial latency chain depth logarithmically while preserving bit-identical rounding across macOS arm64 and Windows x64.
-- **Used in:** `@simulation/src/core/fn/Approx.hpp:52` (`detail::horner`), evaluated across all Chebyshev kernels in `Approx.hpp`, `ApproxAngle.hpp` and `ApproxErf.hpp`.
+- **Used in:** `@simulation/src/core/fn/Approx.hpp:53` (`detail::horner`), evaluated across all Chebyshev kernels in `Approx.hpp`, `ApproxAngle.hpp` and `ApproxErf.hpp`.
 - **Checked by:** `@simulation/test/Approx.cpp`, `terra approx-check`.
 
 ### IEEE 802.3 CRC-32 and Ziv and Lempel 1977: checkpoint integrity and block compression

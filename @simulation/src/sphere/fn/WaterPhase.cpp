@@ -1,5 +1,5 @@
 // Water saturation curve, boiling point, dry/moist enthalpy and atmosphere-ocean
-// phase partitioning share one thermodynamic owner (324 lines).
+// phase partitioning share one thermodynamic owner (325 lines).
 #include "sphere/fn/WaterPhase.hpp"
 
 #include "core/fn/Approx.hpp"
@@ -287,7 +287,8 @@ WaterPhase waterPhaseAt(double kelvin, double waterInventoryPa) {
         const double u3 = u2 * u;
         const auto& a = table[i];
         const auto& b = table[i + 1];
-        // Cubic Hermite interpolation matches IAPWS Wagner-Pruss to < 1e-8 relative (~1e-4 Pa at 373 K).
+        // Cubic Hermite interpolation matches IAPWS Wagner-Pruss to < 1e-8 relative in the
+        // temperate range (< 3.2e-6 near T_crit at 646.8 K).
         satPa = (2.0 * u3 - 3.0 * u2 + 1.0) * a.p + (u3 - 2.0 * u2 + u) * a.dp
               + (-2.0 * u3 + 3.0 * u2) * b.p + (u3 - u2) * b.dp;
     } else {

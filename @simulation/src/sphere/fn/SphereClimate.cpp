@@ -1,4 +1,4 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (451 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (509 lines).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
@@ -49,9 +49,15 @@ Vec3 beltWindDirection(Vec3 u, double hadleyRad) {
     return normalized(f.first * zonal + f.second * merid);
 }
 
+struct UpwindSample {
+    std::array<int32_t, 3> v{};
+    std::array<float, 3> w{};
+};
+
 struct StaticClimateTable {
+    double hadleyRad = 0.0;
     std::vector<Vec3> tradeWind;
-    std::vector<TriangleSample> upwindSamples; // 10 samples per cell along tradeWind
+    std::vector<UpwindSample> upwindSamples; // 10 samples per cell along tradeWind (24 B/sample)
     std::vector<double> itcz;
     std::vector<double> stormTrack;
     std::vector<double> subtropSubside;
@@ -66,15 +72,39 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
         : std::clamp(int(std::lround((hadleyRad - 0.21) / BucketStep)), 0, 52);
     const double tableHadley = nearModern ? (std::numbers::pi / 6.0) : (0.21 + BucketStep * double(bucket));
 
+    // Bounded per-level cache: 1 pinned modern slot + 3-slot LRU for historical spin buckets
+    // (~47 MB worst-case at L6 instead of >1 GB for an unbounded 64-bucket table).
+    constexpr size_t MaxDynamicSlots = 3;
+    struct LevelCache {
+        std::shared_ptr<const StaticClimateTable> modern;
+        struct Entry {
+            int bucket = -1;
+            uint64_t stamp = 0;
+            std::shared_ptr<const StaticClimateTable> table;
+        };
+        std::array<Entry, MaxDynamicSlots> lru{};
+    };
     static std::mutex tableMutex;
-    static std::array<std::array<std::shared_ptr<const StaticClimateTable>, 64>, 8> tables;
+    static uint64_t lruClock = 0;
+    static std::array<LevelCache, 8> caches;
     const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
     {
         std::lock_guard<std::mutex> lock(tableMutex);
-        if (auto cached = tables[lvl][size_t(bucket)]) return cached;
+        auto& cache = caches[lvl];
+        if (bucket == ModernBucket) {
+            if (cache.modern) return cache.modern;
+        } else {
+            for (auto& e : cache.lru) {
+                if (e.bucket == bucket && e.table) {
+                    e.stamp = ++lruClock;
+                    return e.table;
+                }
+            }
+        }
     }
 
     auto tbl = std::make_shared<StaticClimateTable>();
+    tbl->hadleyRad = tableHadley;
     const size_t n = size_t(grid.cells);
     tbl->tradeWind.resize(n);
     tbl->upwindSamples.resize(n * 10);
@@ -112,7 +142,9 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
                 pos = normalized(pos - wDir * StepRad);
                 const TriangleSample tri = locateTriangle(grid, pos, hint);
                 hint = tri.v[0];
-                tbl->upwindSamples[size_t(c) * 10 + size_t(step)] = tri;
+                tbl->upwindSamples[size_t(c) * 10 + size_t(step)] = {
+                    tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}
+                };
             }
         }
     };
@@ -120,9 +152,25 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
     else traceUpwind(0, grid.cells);
 
     std::lock_guard<std::mutex> lock(tableMutex);
-    auto& slot = tables[lvl][size_t(bucket)];
-    if (!slot) slot = tbl;
-    return slot;
+    auto& cache = caches[lvl];
+    if (bucket == ModernBucket) {
+        if (!cache.modern) cache.modern = tbl;
+        return cache.modern;
+    }
+    for (auto& e : cache.lru) {
+        if (e.bucket == bucket && e.table) {
+            e.stamp = ++lruClock;
+            return e.table;
+        }
+    }
+    auto* victim = &cache.lru[0];
+    for (auto& e : cache.lru) {
+        if (!e.table || e.stamp < victim->stamp) victim = &e;
+    }
+    victim->bucket = bucket;
+    victim->stamp = ++lruClock;
+    victim->table = tbl;
+    return tbl;
 }
 
 double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
@@ -165,11 +213,12 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const size_t nCells = size_t(grid.cells);
     const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : 7.292115e-5;
     const double hadleyRad = hadleyLatitudeRad(omega);
-    const double sinHadley = approx::sin(hadleyRad);
-    const double sinStorm = approx::sin(std::min(1.36, hadleyRad + 0.38));
     const std::shared_ptr<const StaticClimateTable> climateTablePtr =
         (grid.level >= 0 && grid.level <= 7) ? climateTableFor(grid, hadleyRad, workers) : nullptr;
     const StaticClimateTable* staticTable = climateTablePtr.get();
+    const double effHadleyRad = staticTable ? staticTable->hadleyRad : hadleyRad;
+    const double sinHadley = approx::sin(effHadleyRad);
+    const double sinStorm = approx::sin(std::min(1.36, effHadleyRad + 0.38));
     const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr);
     if (!useStaticUpwind) {
         if (SphereProfile* prof = activeSphereProfile())
@@ -199,7 +248,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
 
     struct DryWarmCell {
         float precip;
-        float tempC;
+        float demand;
         double area;
     };
     struct ClimateWorkspace {
@@ -268,26 +317,31 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 bool hitOcean = false;
                 constexpr double StepRad = 240000.0 / PlanetRadius;
                 for (int step = 0; step < 10; ++step) {
-                    TriangleSample tri;
+                    UpwindSample sample;
                     if (useStaticUpwind) {
-                        tri = staticTable->upwindSamples[i * 10 + size_t(step)];
+                        sample = staticTable->upwindSamples[i * 10 + size_t(step)];
                     } else {
                         const Vec3 wDir = ws.cellWindDir[size_t(hint)];
                         pos = normalized(pos - wDir * StepRad);
-                        tri = locateTriangle(grid, pos, hint);
+                        const TriangleSample tri = locateTriangle(grid, pos, hint);
                         hint = tri.v[0];
+                        sample = {tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}};
                     }
-                    const double upwindGround = sampleField(planet.elevation, tri);
+                    const double upwindGround =
+                        double(sample.w[0]) * planet.elevation[size_t(sample.v[0])]
+                        + double(sample.w[1]) * planet.elevation[size_t(sample.v[1])]
+                        + double(sample.w[2]) * planet.elevation[size_t(sample.v[2])];
                     double marineShare = 0.0, headSum = 0.0, sstAnomaly = 0.0, freshwaterRise = 0.0;
                     for (size_t k = 0; k < 3; ++k) {
-                        const size_t cell = size_t(tri.v[k]);
+                        const size_t cell = size_t(sample.v[k]);
+                        const double wk = double(sample.w[k]);
                         if (hasFreshwater)
-                            freshwaterRise += tri.w[k] * std::max(0.0, double(planet.freshwaterLevel[cell]) - planet.elevation[cell]);
+                            freshwaterRise += wk * std::max(0.0, double(planet.freshwaterLevel[cell]) - planet.elevation[cell]);
                         const double head = ws.cellMarineHead[cell];
                         if (head == DryWaterLevel) continue;
-                        marineShare += tri.w[k];
-                        headSum += tri.w[k] * head;
-                        if (oceanTemperature) sstAnomaly += tri.w[k] * ((*oceanTemperature)[cell] - ws.cellRefSst[cell]);
+                        marineShare += wk;
+                        headSum += wk * head;
+                        if (oceanTemperature) sstAnomaly += wk * ((*oceanTemperature)[cell] - ws.cellRefSst[cell]);
                     }
                     if (marineShare > 0.5) {
                         const double head = headSum / marineShare;
@@ -382,6 +436,10 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
         double openEvapM3Yr = 0.0;
         double landRunoffM3Yr = 0.0;
         ws.dryWarm.clear();
+        const auto runoffFromDemand = [](float rain, float demand) -> float {
+            if (rain <= 1e-4f) return 0.0f;
+            return rain * (StormShare + (1.0f - StormShare) * float(approx::exp(-double(demand) / double(rain))));
+        };
         for (size_t i = 0; i < nCells; ++i) {
             const double fresh = hasFresh ? planet.freshwaterLevel[i] : DryWaterLevel;
             const float tK = planet.temperature[i];
@@ -393,10 +451,10 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 if (tK > 273.15f) openEvapM3Yr += double(evaporativeDemand(tK - 273.15f)) * grid.area[i];
             } else if (tK > 273.15f) {
                 const float p = planet.precipitation[i];
-                const float tC = tK - 273.15f;
+                const float demand = evaporativeDemand(tK - 273.15f);
                 const double a = grid.area[i];
-                landRunoffM3Yr += double(runoffOf(p, tC)) * a;
-                if (p > 0.0f) ws.dryWarm.push_back({p, tC, a});
+                landRunoffM3Yr += double(runoffFromDemand(p, demand)) * a;
+                if (p > 0.0f) ws.dryWarm.push_back({p, demand, a});
             }
         }
         if (openEvapM3Yr <= 0.0) {
@@ -407,7 +465,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 const float midScale = float(s);
                 double scaledRunoff = 0.0;
                 for (const auto& cell : ws.dryWarm)
-                    scaledRunoff += double(runoffOf(cell.precip * midScale, cell.tempC)) * cell.area;
+                    scaledRunoff += double(runoffFromDemand(cell.precip * midScale, cell.demand)) * cell.area;
                 const double diff = openEvapM3Yr - scaledRunoff;
                 if (diff >= 0.0 && s > safeLo) safeLo = s;
                 return diff;

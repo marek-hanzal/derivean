@@ -1,3 +1,4 @@
+// Cohesive accuracy, boundary and property test suite for Approx, ApproxAngle and ApproxErf (303 lines).
 #include "core/fn/Approx.hpp"
 #include "core/fn/ApproxAngle.hpp"
 #include "core/fn/ApproxErf.hpp"
@@ -18,8 +19,7 @@
 // The bounds and properties core/fn/Approx.hpp, ApproxAngle.hpp and ApproxErf.hpp promise, against
 // CORE-MATH: random arguments over each function's domain, dense runs of neighbouring floats where
 // the argument reduction changes branch, and the exact values the comments name. Every float is
-// checked by `terra approx-check` on the heavy machine. 303 lines: one table of functions and the
-// checks of the same three headers, cohesive.
+// checked by `terra approx-check` on the heavy machine.
 
 namespace {
 
