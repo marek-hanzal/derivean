@@ -6,6 +6,7 @@
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/ArcPetrology.hpp"
 #include "sphere/fn/ArcWedge.hpp"
 #include "sphere/fn/CrustHydration.hpp"
@@ -137,10 +138,10 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double opening = std::max(0.0, lidRate);
     const double passive = opening;
     // Active plume ascent beneath a non-opening lid requires a genuine hot
-    // thermal plume anomaly (> +70 K tail above ambient upper-mantle convection;
+    // thermal plume anomaly (> MantlePlumeExcessK above ambient upper-mantle convection;
     // Davies 1988; Sleep 1990; Crisp 1984; Herzberg et al. 2007, credits/planet.md).
     const double anomaly = interpolateMantle(sample, mantle.temp);
-    const double plumeFocus = std::clamp((anomaly - 70.0) / 110.0, 0.0, 1.0);
+    const double plumeFocus = std::clamp((anomaly - MantlePlumeExcessK) / 110.0, 0.0, 1.0);
     const double buoyant = std::max(0.0, mantleDivergence - opening) * plumeFocus;
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
     const double potential = planet.state.mantlePotentialKelvin + anomaly;
@@ -164,13 +165,31 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // Localized plate-boundary rifting (damage) opens a spreading or continental-rift
     // strip where passive upwelling competes with downward thermal conduction and actual
     // crustal Moho load (White & McKenzie 1989; Bown & White 1994; Montési & Behn 2007).
-    // Intact plates stay capped by their full solid lid; rifting continental crust melts
-    // naturally once crustal thinning lowers mohoDepthM below the peridotite solidus.
-    const double damage = planet.tectonics.damage.empty()
-        ? 0.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
-    const double riftShare = damage;
+    // Intact unfailed plates (damage == 0) do not generate mid-ocean ridge decompression
+    // magma from elastic/viscous interior divergence noise (Hirschmann 2010).
+    const double riftShare = planet.tectonics.damage.empty()
+        ? 1.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
     constexpr double ThermalDiffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
-    const double halfSpreadingMps = 0.5 * passive * std::sqrt(area) / JulianYear;
+    // Mesh-independent half-spreading speed from actual edge opening velocity jumps when
+    // velocity is available (falling back to passive * sqrt(area) for standalone unit tests).
+    double openingSpeedMPerYr = passive * std::sqrt(area);
+    if (passive > 0.0 && planet.velocity.size() == size_t(planet.grid->cells)) {
+        const auto& grid = *planet.grid;
+        const Vec3 vi = planet.velocity[size_t(cell)];
+        const Vec3 ci = grid.centre[size_t(cell)];
+        double maxJump = 0.0;
+        for (uint8_t k = 0; k < grid.degree[size_t(cell)]; ++k) {
+            const int nb = grid.neighbors[size_t(cell)][k];
+            const Vec3 d = grid.centre[size_t(nb)] - ci;
+            const double len = length(d);
+            if (len > 0.0) {
+                const double jump = dot(planet.velocity[size_t(nb)] - vi, d) / len;
+                if (jump > maxJump) maxJump = jump;
+            }
+        }
+        if (maxJump > 0.0) openingSpeedMPerYr = std::max(openingSpeedMPerYr, maxJump);
+    }
+    const double halfSpreadingMps = 0.5 * openingSpeedMPerYr / JulianYear;
     const double conductiveRoofM = halfSpreadingMps > 0.0
         ? (2.0 * ThermalDiffusivity) / halfSpreadingMps
         : lid;
@@ -200,8 +219,9 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // with the mean axial conductive boundary layer (0.5 * conductiveRoofM) at slow
     // and ultraslow ridges (Bown & White 1994; Montési & Behn 2007).
     const double ridgeDikeRoofM = std::min(riftRoofM, std::max(CrustHydrationDepthM, 0.5 * conductiveRoofM));
-    const auto riftRidge = decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction);
-    const auto intactRidge = decompressionSupply(sweptArea * passive * (1.0 - riftShare), ridgePotential, surface, lid, 0.0, waterLookup, basaltFraction);
+    const auto riftRidge = riftShare > 0.0
+        ? decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction)
+        : MeltSupply{};
     const auto plume = (buoyant > 0.0 && anomaly > 0.0)
         ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly, waterLookup, basaltFraction) : MeltSupply{};
     // Corner flow in the sub-arc mantle wedge draws ambient asthenosphere from
@@ -220,12 +240,12 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double arcDissolvedWater = wedge.volume > 0.0
         ? std::min(arc.water * batchMeltWaterFraction(wedgeFraction), wedge.volume * MaxArcWaterVolRatio)
         : 0.0;
-    return {.magma = {riftRidge.magma.volume + intactRidge.magma.volume + plume.magma.volume + wedge.volume,
-                      riftRidge.magma.enthalpy + intactRidge.magma.enthalpy + plume.magma.enthalpy + wedgeHeat},
+    return {.magma = {riftRidge.magma.volume + plume.magma.volume + wedge.volume,
+                      riftRidge.magma.enthalpy + plume.magma.enthalpy + wedgeHeat},
             .arcVolume = wedge.volume,
-            .waterSourceVolume = riftRidge.waterSourceVolume + intactRidge.waterSourceVolume + plume.waterSourceVolume
+            .waterSourceVolume = riftRidge.waterSourceVolume + plume.waterSourceVolume
                                + wedgeThroughput * batchMeltWaterFraction(wedgeFraction),
-            .carbonSourceVolume = riftRidge.carbonSourceVolume + intactRidge.carbonSourceVolume + plume.carbonSourceVolume
+            .carbonSourceVolume = riftRidge.carbonSourceVolume + plume.carbonSourceVolume
                                 + wedgeThroughput * batchMeltCarbonFraction(wedgeFraction),
             .buoyantVolume = plume.magma.volume,
             .buoyantEnthalpy = plume.magma.enthalpy,

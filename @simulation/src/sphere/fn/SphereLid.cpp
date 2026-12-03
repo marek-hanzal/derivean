@@ -119,8 +119,8 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
     const double conduction = SilicateConductivity * deltaK;
     const double thickness = planet.solidLid[cell];
     double plumeErosionJm2 = 0.0;
-    if (planet.state.magmaOceanClosed && plumeExcessK > 80.0 && thickness > 0.0) {
-        const double activeExcessK = plumeExcessK - 80.0;
+    if (planet.state.magmaOceanClosed && plumeExcessK > MantlePlumeExcessK && thickness > 0.0) {
+        const double activeExcessK = plumeExcessK - MantlePlumeExcessK;
         const double viscScale = std::max(0.05, approx::cbrt(mantleSolidViscosityRatio(localMantleKelvin)));
         constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
         const double plumeFluxWm2 = SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);

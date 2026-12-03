@@ -99,17 +99,13 @@ ImpactEnvironment sphereImpactEnvironment(const SpherePlanet& planet, size_t cel
         const double sedM = planet.sediment.size() == n ? sedimentVolume(planet, cell) / area : 0.0;
         const double felM = planet.felsic[cell] / area;
         const double basM = planet.basalt[cell] / area;
-        if (sedM >= 500.0) {
-            rockDensity = SedimentDensity;
-        } else {
-            constexpr double SampleDepthM = 15'000.0;
-            const double useSed = std::min(sedM, SampleDepthM);
-            const double useFel = std::min(felM, std::max(0.0, SampleDepthM - useSed));
-            const double useBas = std::min(basM, std::max(0.0, SampleDepthM - useSed - useFel));
-            const double tot = useSed + useFel + useBas;
-            if (tot > 1.0)
-                rockDensity = (useSed * SedimentDensity + useFel * FelsicDensity + useBas * BasaltDensity) / tot;
-        }
+        constexpr double SampleDepthM = 15'000.0;
+        const double useSed = std::min(sedM, SampleDepthM);
+        const double useFel = std::min(felM, std::max(0.0, SampleDepthM - useSed));
+        const double useBas = std::min(basM, std::max(0.0, SampleDepthM - useSed - useFel));
+        const double tot = useSed + useFel + useBas;
+        if (tot > 1.0)
+            rockDensity = (useSed * SedimentDensity + useFel * FelsicDensity + useBas * BasaltDensity) / tot;
     }
     return {
         .airDensityKgM3 = pressure / (Gravity * scaleHeight),
@@ -315,7 +311,8 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
     for (ImpactCrater& c : planet.craters) {
         if (c.excavationAttempted || c.excavatedOnGrid) continue;
         c.excavationAttempted = true;
-        if (c.radiusM < 25000.0 || c.freshness < 0.12) continue;
+        const double minResolvedRadiusM = std::max(25'000.0, 0.25 * grid.meanSpacing);
+        if (c.radiusM < minResolvedRadiusM || c.freshness < 0.12) continue;
 
         const double R = c.radiusM;
         const double ell = std::clamp(c.ellipticity, 1.0, 2.4);

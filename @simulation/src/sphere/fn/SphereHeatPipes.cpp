@@ -402,7 +402,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
                 const auto streamExtrusive = [&](double partVol, double streamArea, double roofM,
                                                  double rSed, double rFel, double rBas,
-                                                 double extraWater = 0.0, double liquidDensityKgM3 = 2700.0) {
+                                                 double extraWater = 0.0, double liquidDensityKgM3 = BasaltLiquidDensityKgM3) {
                     if (!(partVol > 0.0) || !(streamArea > 0.0)) return 0.0;
                     std::array<DikeRoofLayer, 4> layers{};
                     const size_t nLayers = buildColumnRoof(roofM, rSed, rFel, rBas, localSurface, lidBaseK, layers);
@@ -424,17 +424,22 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 }
                 if (arcPart > 0.0) {
                     const double arcColumnM = std::min(depth, ArcSourceDepthM);
-                    // Realistic brittle-ductile arc conduit roof (~30% of arc column, 4-14 km;
-                    // Crisp 1984; White et al. 2006) without the 2 km cap that stifled arcs under
-                    // sediment or clamped extrusives to 3.6%.
-                    const double arcDikeRoofM = std::min(arcColumnM, std::clamp(0.30 * arcColumnM, 4'000.0, 14'000.0));
+                    // Derive brittle-ductile arc conduit roof directly from the ~873 K brittle-ductile
+                    // isotherm rather than arbitrary 4-14 km clamps (Crisp 1984; White et al. 2006).
+                    const double arcIsothermM = lidBaseK > localSurface
+                        ? depth * std::clamp((873.15 - localSurface) / (lidBaseK - localSurface), 0.0, 1.0)
+                        : arcColumnM;
+                    const double arcDikeRoofM = std::clamp(arcIsothermM, std::min(2'000.0, arcColumnM), arcColumnM);
                     const double upperArcShare = arcColumnM > 0.0 ? std::clamp(arcDikeRoofM / arcColumnM, 0.0, 1.0) : 1.0;
                     const double arcUpperWater = std::max(arcWaterAbsorbed[size_t(i)], fraction * arrival[i].arcDissolvedWaterM3) * upperArcShare;
-                    // Continental-arc magma traversing thick felsic crust (>8 km) differentiates into
-                    // buoyant andesitic/dacitic melt (~2420 kg/m³ anhydrous; Lange & Carmichael 1987;
-                    // Jagoutz & Kelemen 2015), enabling subaerial stratovolcanoes to erupt through
-                    // granite and upper-crustal sedimentary cover.
-                    const double arcMeltDensity = std::fma(std::clamp((felsicM - 8'000.0) / 17'000.0, 0.0, 1.0), -280.0, 2700.0);
+                    // Derive differentiated arc melt density directly from Moho fractionation pressure
+                    // (Nandedkar et al. 2014; Lange & Carmichael 1987; Jagoutz & Kelemen 2015) instead
+                    // of a hardcoded 8-25 km felsic ramp.
+                    const double mohoPrePa = surfacePressure + Gravity * (
+                        (felsicCover * FelsicDensity + sedimentCover * SedimentDensity + planet.basalt[i] * BasaltDensity) / area);
+                    const double diffShare = arcFractionation(std::min(mohoPrePa, 1.0e9)).liquidShare;
+                    const double arcMeltDensity = std::fma(std::clamp(diffShare / 0.40, 0.0, 1.0),
+                                                           2420.0 - BasaltLiquidDensityKgM3, BasaltLiquidDensityKgM3);
                     arcExtrusiveVol = streamExtrusive(arcPart * upperArcShare, beltArea, arcDikeRoofM,
                                                       sedM, felsicM, basaltM, arcUpperWater, arcMeltDensity);
                     extrusiveVol += arcExtrusiveVol;
@@ -520,33 +525,22 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             // basalt and above the incoming mafic intrusion and dense residue.
             const double felsicBottom = basaltBottom + felsicMeltDepth;
             const double emplacementDepth = felsicBottom > 0.0 ? std::min(depth, felsicBottom) : depth;
-            // Submarine and ocean-adjacent lava pools experience hydrothermal seawater quenching
-            // (Lister 1974; Hardee 1980), solidifying lava-pool rims from the ocean edge inward
-            // while strictly conserving total enthalpy released to the surface.
+            // Submarine lava pools experience hydrothermal seawater quenching (Lister 1974;
+            // Hardee 1980) strictly on wet cells (zero mesh-spacing-dependent neighbor leakage).
             double lavaQuench = 1.0;
             if (planet.surfaceWater > 0.0 && planet.surfaceKelvin < planet.state.boilingKelvin
-                && planet.oceanWet.size() == size_t(cells)) {
-                if (planet.oceanWet[i] != 0) {
-                    lavaQuench = 4.0;
-                } else {
-                    const uint8_t deg = grid.degree[i];
-                    int wetNbrs = 0;
-                    for (uint8_t k = 0; k < deg; ++k)
-                        if (planet.oceanWet[size_t(grid.neighbors[i][k])] != 0) ++wetNbrs;
-                    if (wetNbrs > 0 && deg > 0) lavaQuench = 1.0 + 2.5 * (double(wetNbrs) / double(deg));
-                }
+                && planet.oceanWet.size() == size_t(cells) && planet.oceanWet[i] != 0) {
+                lavaQuench = 4.0;
             }
-            // Crustal magma-chamber cooling uses the actual solid conductive roof thickness
-            // (not inflated by liquid magma thickness, capped at the ~35 km transient host-rock
-            // cooling halo for deeply buried lower-crustal sills) plus internal Rayleigh-Bénard
-            // magma convection / hydrothermal roof circulation for thick chambers (Marsh 1989;
-            // Annen et al. 2006, credits/planet.md).
-            constexpr double MaxChamberCoolingHaloM = 35'000.0;
+            // Crustal magma-chamber cooling uses the actual solid conductive roof bounded by
+            // the local thermal diffusion halo (sqrt(kappa * t) floored at 15 km and <= depth)
+            // plus internal convective circulation (Marsh 1989; Annen et al. 2006).
+            const double coolingHaloM = std::min(depth, std::max(diffusionDepth * 2.0, 15'000.0));
             const double solidRoofM = std::min(depth, (sedimentCover + felsicCover + planet.basalt[i]) / area);
             const double intrusionRoofM = std::clamp(
-                solidRoofM > 0.0 ? solidRoofM : depth, 1'000.0, MaxChamberCoolingHaloM);
+                solidRoofM > 0.0 ? solidRoofM : depth, std::min(1'000.0, depth), std::max(1'000.0, coolingHaloM));
             const double felsicRoofM = std::clamp(
-                solidRoofM > 0.0 ? solidRoofM : basaltBottom, 1'000.0, MaxChamberCoolingHaloM);
+                solidRoofM > 0.0 ? solidRoofM : basaltBottom, std::min(1'000.0, depth), std::max(1'000.0, coolingHaloM));
             const double intrusionThickM = (hot.intrusion.volume + 0.5 * maficIntrusive.volume) / area;
             const double felsicThickM = (hot.felsic.volume + 0.5 * arcFelsicIncoming.volume) / area;
             const double intrusionConvect = 1.0 + std::min(15.0, intrusionThickM / 1'500.0);
@@ -625,20 +619,26 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             drainSubLidMagma();
             transfer.waterInMagma += hot.intrusion.water + hot.lava.water + hot.felsic.water;
             transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;
-            if (extrusive.volume > 0.05 * area) {
+            // Rate-based volcanic classification (strictly independent of dtYears):
+            // >= 0.05 m/Myr (5e-8 m/yr) active extrusion updates meltTime/Basement::Arc.
+            const double extrusiveRateMYr = dtYears > 0.0 ? (extrusive.volume / (area * dtYears)) : 0.0;
+            const double arcRateMYr = dtYears > 0.0 ? (std::min(extrusive.volume, arcExtrusiveVol) / (area * dtYears)) : 0.0;
+            if (extrusiveRateMYr > 5.0e-8) {
                 planet.meltTime[i] = float(planet.time + dtYears);
-                const bool arcDominated = std::min(extrusive.volume, arcExtrusiveVol) > 0.05 * area;
+                const bool arcDominated = arcRateMYr > 5.0e-8;
                 if (arcDominated) {
                     planet.basement[i] = Basement::Arc;
                 } else if (planet.basement[i] == Basement::Arc) {
                     planet.basement[i] = Basement::Oceanic;
                 }
-                // Resolution-independent LIP / super-eruption intensity: normalized to a
-                // standard 2.0e11 m² (~450 km) volcanic province footprint.
+                // Resolution- and dt-independent LIP / super-eruption intensity: normalized
+                // eruption flux (m³/Myr) over a standard 2.0e11 m² (~450 km) volcanic province.
                 constexpr double ReferenceProvinceAreaM2 = 2.0e11;
-                const double normalizedVol = (extrusive.volume / area) * ReferenceProvinceAreaM2;
-                if (normalizedVol > localPeak.volume) {
-                    localPeak = {normalizedVol, extrusive.enthalpy * (ReferenceProvinceAreaM2 / area), int32_t(i),
+                const double normalizedPerMyr = extrusiveRateMYr * 1.0e6 * ReferenceProvinceAreaM2;
+                if (normalizedPerMyr > localPeak.volume) {
+                    localPeak = {normalizedPerMyr,
+                                 (extrusive.enthalpy / (area * dtYears)) * 1.0e6 * ReferenceProvinceAreaM2,
+                                 int32_t(i),
                                  arcDominated || reaction.felsic.volume > 0.25 * extrusive.volume};
                 }
             }
