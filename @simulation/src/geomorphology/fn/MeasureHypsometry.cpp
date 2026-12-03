@@ -3,8 +3,8 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "planet/type/Planet.hpp"
-#include "sphere/fn/SphereColumnLoad.hpp"
-#include "sphere/fn/SphereLid.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/LidCooling.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
 
 #include <algorithm>
@@ -102,8 +102,8 @@ Hypsometry measureHypsometry(const planet::Planet& planet) {
         const double fKm = (!planet.crust.felsic.empty() ? planet.crust.felsic[idx] / a : 0.0) / 1000.0;
         const double bKm = (!planet.crust.basalt.empty() ? planet.crust.basalt[idx] / a : 0.0) / 1000.0;
         const double sKm = (!planet.crust.sediment.empty() ? isostasy::sedimentVolume(planet, idx) / a : 0.0) / 1000.0;
-        const double lidKm = sim::lithosphereDepthAt(planet, idx) / 1000.0;
-        const double keel = sim::cratonShareAt(planet, idx);
+        const double lidKm = tectonics::lithosphereDepthAt(planet, idx) / 1000.0;
+        const double keel = tectonics::cratonShareAt(planet, idx);
 
         if (isOcean) {
             oceanArea += a;
@@ -190,7 +190,7 @@ Hypsometry measureHypsometry(const planet::Planet& planet) {
                 ? (planet.crust.magmaticCrust[mi].lava.volume + planet.crust.magmaticCrust[mi].intrusion.volume
                    + planet.crust.magmaticCrust[mi].felsic.volume) / ma
                 : 0.0) / 1000.0;
-            h.maxCellLidKm = sim::lithosphereDepthAt(planet, mi) / 1000.0;
+            h.maxCellLidKm = tectonics::lithosphereDepthAt(planet, mi) / 1000.0;
         }
     }
     if (oceanArea > 0.0) {

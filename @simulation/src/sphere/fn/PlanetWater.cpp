@@ -1,6 +1,6 @@
 #include "sphere/fn/PlanetWater.hpp"
 
-#include "sphere/fn/SphereCrustWater.hpp"
+#include "tectonics/fn/CrustWater.hpp"
 #include "planet/type/Planet.hpp"
 
 #include <algorithm>
@@ -43,8 +43,8 @@ double vaporWaterVolume(const planet::Planet& planet) {
 
 double waterBudgetError(const planet::Planet& planet) {
     const double inventory = planet.ledger.waterInventory;
-    const double bound = boundCrustWaterVolume(planet);
-    const double slabs = slabWaterVolume(planet);
+    const double bound = tectonics::boundCrustWaterVolume(planet);
+    const double slabs = tectonics::slabWaterVolume(planet);
     const double magma = magmaticWaterVolume(planet);
     const double residual = uncondensedWaterResidual(planet);
     const double total = mantleWaterVolume(planet) + planet.ocean.surfaceWater + planet.ledger.iceSheetWater

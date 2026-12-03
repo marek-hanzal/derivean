@@ -9,23 +9,25 @@
 #include "seismology/fn/GeoEvents.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "carbon/fn/Carbon.hpp"
-#include "weather/fn/SpectralAir.hpp"
-#include "sphere/fn/SphereColumnLoad.hpp"
-#include "sphere/fn/SphereCrust.hpp"
-#include "sphere/fn/SphereCrustWater.hpp"
-#include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereLid.hpp"
-#include "ocean/fn/Marine.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/SphereRheology.hpp"
-#include "sphere/fn/SphereSlabPath.hpp"
-#include "sphere/fn/SphereTectonics.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "ocean/fn/SeaLevel.hpp"
+#include "rheology/fn/Rheology.hpp"
+#include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereQuery.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/Crust.hpp"
+#include "tectonics/fn/CrustTransport.hpp"
+#include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/fn/LidCooling.hpp"
+#include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/fn/Subduction.hpp"
+#include "tectonics/fn/Tectonics.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "volcanism/fn/VolcanicSource.hpp"
+#include "weather/fn/SpectralAir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -211,10 +213,10 @@ void checkSlabRollbackAndBackArc() {
     //    upper-plate motion control (Lallemand et al. 2005; Heuret & Lallemand 2005;
     //    Schellart et al. 2007, 2008; Funiciello et al. 2008; Syracuse & Abers 2006).
     constexpr double DegPerRad = 180.0 / std::numbers::pi;
-    const SlabDynamics mariana = computeSlabDynamics({90'000.0, 35'000.0, 3.6e6, 0.0, 0.04, 1.0});
-    const SlabDynamics andeanYoung = computeSlabDynamics({25'000.0, 10'000.0, -0.5e6, 0.0, 0.04, 1.0});
-    const SlabDynamics retreatingUpper = computeSlabDynamics({70'000.0, 26'000.0, 2.3e6, -0.02, 0.05, 1.0});
-    const SlabDynamics advancingUpper = computeSlabDynamics({70'000.0, 26'000.0, 2.3e6, +0.03, 0.05, 1.0});
+    const tectonics::SlabDynamics mariana = tectonics::computeSlabDynamics({90'000.0, 35'000.0, 3.6e6, 0.0, 0.04, 1.0});
+    const tectonics::SlabDynamics andeanYoung = tectonics::computeSlabDynamics({25'000.0, 10'000.0, -0.5e6, 0.0, 0.04, 1.0});
+    const tectonics::SlabDynamics retreatingUpper = tectonics::computeSlabDynamics({70'000.0, 26'000.0, 2.3e6, -0.02, 0.05, 1.0});
+    const tectonics::SlabDynamics advancingUpper = tectonics::computeSlabDynamics({70'000.0, 26'000.0, 2.3e6, +0.03, 0.05, 1.0});
 
     expect(mariana.dipRad * DegPerRad > 55.0 && mariana.dipRad <= petrology::SlabMaxDipRad,
            "old 90 km dense oceanic slab steepens into Mariana dip regime", mariana.dipRad * DegPerRad);
@@ -230,12 +232,12 @@ void checkSlabRollbackAndBackArc() {
            "trenchward upper-plate advance flattens dip, suppresses rollback, and widens forearc");
     expect(mariana.arcOffsetM < 75'000.0 && andeanYoung.arcOffsetM > 210'000.0
            && mariana.arcPathM < andeanYoung.arcPathM
-           && slabBendRadiusM(mariana.dipRad) < slabBendRadiusM(andeanYoung.dipRad),
+           && tectonics::slabBendRadiusM(mariana.dipRad) < tectonics::slabBendRadiusM(andeanYoung.dipRad),
            "dip-dependent arc geometry narrows Mariana forearc and tightens hinge bend radius",
            mariana.arcOffsetM / andeanYoung.arcOffsetM);
-    const double marianaSuction = slabTrenchSuctionNPerM(4.0e12, mariana.dipRad, mariana.rollbackPropensity);
-    const double youngSuction = slabTrenchSuctionNPerM(4.0e12, andeanYoung.dipRad, andeanYoung.rollbackPropensity);
-    expect(marianaSuction > 1.0e12 && marianaSuction <= MaxTrenchSuctionShare * MaxNetSlabPullNPerM
+    const double marianaSuction = tectonics::slabTrenchSuctionNPerM(4.0e12, mariana.dipRad, mariana.rollbackPropensity);
+    const double youngSuction = tectonics::slabTrenchSuctionNPerM(4.0e12, andeanYoung.dipRad, andeanYoung.rollbackPropensity);
+    expect(marianaSuction > 1.0e12 && marianaSuction <= tectonics::MaxTrenchSuctionShare * tectonics::MaxNetSlabPullNPerM
            && youngSuction == 0.0,
            "trench suction is strong and bounded for Mariana rollback and zero for young buoyant slabs",
            marianaSuction);
@@ -300,7 +302,7 @@ void checkSlabRollbackAndBackArc() {
                     const double nLon = std::atan2(g.centre[size_t(nb)].y, g.centre[size_t(nb)].x);
                     if (nLon <= 0.0 && nLon > -0.4) {
                         const double edgeLen = g.edges[size_t(g.cellEdges[i][k])].length;
-                        p.tectonics.slabPullMass[size_t(i)][k] = 4.2e12 * edgeLen / (SlabStressGuideEfficiency * physics::Gravity);
+                        p.tectonics.slabPullMass[size_t(i)][k] = 4.2e12 * edgeLen / (tectonics::SlabStressGuideEfficiency * physics::Gravity);
                     }
                 }
             }
@@ -337,8 +339,8 @@ void checkSlabRollbackAndBackArc() {
     double preBackArcFelsic = 0.0;
     for (int i : backArcCells) preBackArcFelsic += rollbackPlanet.crust.felsic[size_t(i)];
     for (int step = 0; step < 3; ++step) {
-        const LidFlow rbFlow = solveSphereRheology(rollbackPlanet, 1.0e6, {}, nullptr);
-        const LidFlow rbParFlow = solveSphereRheology(rollbackParallel, 1.0e6, {}, &workers);
+        const rheology::LidFlow rbFlow = rheology::solveRheology(rollbackPlanet, 1.0e6, {}, nullptr, &tectonics::computeSlabForcing);
+        const rheology::LidFlow rbParFlow = rheology::solveRheology(rollbackParallel, 1.0e6, {}, &workers, &tectonics::computeSlabForcing);
         expect(rollbackPlanet.tectonics.lastSolveConverged && rollbackPlanet.tectonics.lastForceError <= 1.0,
                "Mariana rollback rheology converges strictly", rollbackPlanet.tectonics.lastForceError);
         bool velSame = rollbackPlanet.lid.velocity.size() == rollbackParallel.lid.velocity.size();
@@ -349,10 +351,10 @@ void checkSlabRollbackAndBackArc() {
         expect(velSame && rollbackPlanet.lid.divergence == rollbackParallel.lid.divergence
                && rbFlow.flux == rbParFlow.flux,
                "trench-suction rheology is bit-identical between serial and parallel execution");
-        moveSphereCrust(rollbackPlanet, rbFlow.flux, 1.0e6, nullptr);
-        moveSphereCrust(rollbackParallel, rbParFlow.flux, 1.0e6, &workers);
+        tectonics::moveCrust(rollbackPlanet, rbFlow.flux, 1.0e6, nullptr);
+        tectonics::moveCrust(rollbackParallel, rbParFlow.flux, 1.0e6, &workers);
 
-        solveSphereRheology(andeanPlanet, 1.0e6, {}, nullptr);
+        rheology::solveRheology(andeanPlanet, 1.0e6, {}, nullptr, &tectonics::computeSlabForcing);
         expect(andeanPlanet.tectonics.lastSolveConverged && andeanPlanet.tectonics.lastForceError <= 1.0,
                "Andean compression rheology converges strictly", andeanPlanet.tectonics.lastForceError);
     }
@@ -408,7 +410,7 @@ void checkSlabRollbackAndBackArc() {
         double recordedDip = 0.0, recordedRollback = 0.0;
         bool delivered = false;
         for (int step = 0; step < 16 && !delivered; ++step) {
-            const auto arc = subductSphereCrust(p, 0.75e6, nullptr, compression);
+            const auto arc = tectonics::subductCrust(p, 0.75e6, nullptr, compression);
             if (!p.tectonics.underthrust.empty() && recordedDip == 0.0) {
                 recordedDip = p.tectonics.underthrust.front().path.dipRad;
                 recordedRollback = p.tectonics.underthrust.front().path.rollbackPropensity;
@@ -493,9 +495,9 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     planet::Planet dryArc = makeArcHost(0.0, 0.0);
     planet::Planet wetArc = makeArcHost(1.0e16, 0.0);
     planet::Planet mixedArc = makeArcHost(1.0e16, 2.0e-8);
-    stepSphereHeatPipes(dryArc, 1.0e6);
-    stepSphereHeatPipes(wetArc, 1.0e6);
-    stepSphereHeatPipes(mixedArc, 1.0e6);
+    magmatism::stepHeatPipes(dryArc, 1.0e6);
+    magmatism::stepHeatPipes(wetArc, 1.0e6);
+    magmatism::stepHeatPipes(mixedArc, 1.0e6);
 
     const double dryFelsic = dryArc.crust.felsic[0]
         + (dryArc.crust.magmaticCrust.empty() ? 0.0 : dryArc.crust.magmaticCrust[0].felsic.volume);
@@ -534,13 +536,13 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     const auto fullCarbonErr = [](const planet::Planet& p) {
         const auto& c = p.carbon;
         const double total = carbon::atmosphericCarbonMol(p) + c.mantleMol + c.dissolvedMol
-            + c.carbonateMol + c.buriedCarbonateMol + c.slabMol + magmaticCrustCarbonMol(p);
+            + c.carbonateMol + c.buriedCarbonateMol + c.slabMol + magmatism::magmaticCrustCarbonMol(p);
         return std::abs(total - c.inventoryMol) / std::max(1.0, c.inventoryMol);
     };
     const double mantle0 = carb.carbon.mantleMol;
     const double atm0 = carbon::atmosphericCarbonMol(carb);
-    stepSphereHeatPipes(carb, 0.2e6);
-    const double magmaC = magmaticCrustCarbonMol(carb);
+    magmatism::stepHeatPipes(carb, 0.2e6);
+    const double magmaC = magmatism::magmaticCrustCarbonMol(carb);
     const double dMantle = mantle0 - carb.carbon.mantleMol;
     const double dAtm = carbon::atmosphericCarbonMol(carb) - atm0;
     expect(magmaC > 0.0 && dMantle > dAtm
@@ -553,8 +555,8 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     drained.lid.divergence[0] = 0.0f;
     drained.lid.solidLid[0] = 0.0f;
     const double mantleBeforeDrain = drained.carbon.mantleMol;
-    stepSphereHeatPipes(drained, 1.0e6);
-    expect(magmaticCrustCarbonMol(drained) == 0.0
+    magmatism::stepHeatPipes(drained, 1.0e6);
+    expect(magmatism::magmaticCrustCarbonMol(drained) == 0.0
            && std::abs((drained.carbon.mantleMol - mantleBeforeDrain) - magmaC) / std::max(1.0, mantleBeforeDrain) < 1.0e-12
            && fullCarbonErr(drained) < 1.0e-12,
            "lid opening returns dissolved magmatic carbon conservatively to the mantle");
@@ -567,27 +569,27 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     carb.lid.divergence[0] = 0.0f;
     const double atmBeforeCool = carbon::atmosphericCarbonMol(carb);
     const double mantleBeforeCool = carb.carbon.mantleMol;
-    for (int s = 0; s < 5 && magmaticCrustCarbonMol(carb) > 0.0; ++s)
-        stepSphereHeatPipes(carb, 5.0e8);
-    expect(magmaticCrustCarbonMol(carb) == 0.0
+    for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(carb) > 0.0; ++s)
+        magmatism::stepHeatPipes(carb, 5.0e8);
+    expect(magmatism::magmaticCrustCarbonMol(carb) == 0.0
            && std::abs((carbon::atmosphericCarbonMol(carb) - atmBeforeCool) - lavaC) / std::max(1.0, atmBeforeCool + magmaC) < 1.0e-12
            && std::abs((carb.carbon.mantleMol - mantleBeforeCool) - intrC) / std::max(1.0, mantleBeforeCool) < 1.0e-12
            && fullCarbonErr(carb) < 1.0e-12,
            "deep solidification sequesters intrusion CO2 to mantle and vents lava CO2 to atmosphere",
-           magmaticCrustCarbonMol(carb));
+           magmatism::magmaticCrustCarbonMol(carb));
 
     // Branch C: shallow emplacement (<= CrustHydrationDepthM) vents all dissolved CO2 to atmosphere.
     shallow.lid.divergence[0] = 0.0f;
     shallow.crust.basalt[0] = 1'000.0 * g.area[0];
     shallow.ledger.initialBasalt -= 19'000.0 * g.area[0];
     const double atmBeforeShallow = carbon::atmosphericCarbonMol(shallow);
-    for (int s = 0; s < 5 && magmaticCrustCarbonMol(shallow) > 0.0; ++s)
-        stepSphereHeatPipes(shallow, 5.0e8);
-    expect(magmaticCrustCarbonMol(shallow) == 0.0
+    for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(shallow) > 0.0; ++s)
+        magmatism::stepHeatPipes(shallow, 5.0e8);
+    expect(magmatism::magmaticCrustCarbonMol(shallow) == 0.0
            && std::abs((carbon::atmosphericCarbonMol(shallow) - atmBeforeShallow) - magmaC) / std::max(1.0, atmBeforeShallow + magmaC) < 1.0e-12
            && fullCarbonErr(shallow) < 1.0e-12,
            "shallow crystallization exsolves dissolved magmatic carbon conservatively to the atmosphere",
-           magmaticCrustCarbonMol(shallow));
+           magmatism::magmaticCrustCarbonMol(shallow));
 
     std::printf("  [ArcWaterCarbon] dryFelsic=%.1f, wetFelsic=%.3g m³, dissolvedMagmaC=%.3g mol\n",
                 dryFelsic, wetFelsic, magmaC);
@@ -615,10 +617,10 @@ void checkMoltenColumnMassAndPressure() {
     lavaCol.crust.magmaticCrust.resize(size_t(base.grid->cells));
     lavaCol.crust.magmaticCrust[0].lava.volume = 10'000.0 * area;
 
-    const SphereColumnLoad solidLoad = sphereColumnLoadAt(solidCol, 0);
-    const SphereColumnLoad lavaLoad = sphereColumnLoadAt(lavaCol, 0);
-    const SphereColumnLoad solidSub = sphereSubductionColumnAt(solidCol, 0, 80'000.0);
-    const SphereColumnLoad lavaSub = sphereSubductionColumnAt(lavaCol, 0, 80'000.0);
+    const tectonics::ColumnLoad solidLoad = tectonics::columnLoadAt(solidCol, 0);
+    const tectonics::ColumnLoad lavaLoad = tectonics::columnLoadAt(lavaCol, 0);
+    const tectonics::ColumnLoad solidSub = tectonics::subductionColumnAt(solidCol, 0, 80'000.0);
+    const tectonics::ColumnLoad lavaSub = tectonics::subductionColumnAt(lavaCol, 0, 80'000.0);
     const double expectedExpandM = 10'000.0 * (1.0 / petrology::MoltenDensityFactor - 1.0);
     expect(std::abs(lavaLoad.basaltBaseLoadKgM2 - solidLoad.basaltBaseLoadKgM2)
                / solidLoad.basaltBaseLoadKgM2 < 1.0e-12
@@ -635,7 +637,7 @@ void checkMoltenColumnMassAndPressure() {
     intrCol.crust.basalt[0] = 10'000.0 * area;
     intrCol.crust.magmaticCrust.resize(size_t(base.grid->cells));
     intrCol.crust.magmaticCrust[0].intrusion.volume = 10'000.0 * area;
-    const SphereColumnLoad intrLoad = sphereColumnLoadAt(intrCol, 0);
+    const tectonics::ColumnLoad intrLoad = tectonics::columnLoadAt(intrCol, 0);
     const double solidMass = (solidLoad.crustM - solidLoad.airyM) * petrology::AsthenosphereDensity;
     const double intrMass = (intrLoad.crustM - intrLoad.airyM) * petrology::AsthenosphereDensity;
     expect(std::abs(intrMass - solidMass) / solidMass < 1.0e-12
@@ -743,7 +745,7 @@ void checkSlabThermalStateOwnership() {
     intake.basaltTemperatureSpanK = 200.0;
     intake.thermalThicknessM = 75'000.0;
     intake.thermalExcessKg = 2.0e16;
-    const SlabPathAdvance adv = advanceSlabPath(path, 350'000.0, intake, 5.0e6, 1600.0);
+    const tectonics::SlabPathAdvance adv = tectonics::advanceSlabPath(path, 350'000.0, intake, 5.0e6, 1600.0);
     expect(adv.deliveredThermalDeficitJ > 0.0,
            "advanceSlabPath computes positive thermal enthalpy deficit for delivered slab lithosphere",
            adv.deliveredThermalDeficitJ);
@@ -762,10 +764,10 @@ void checkSlabThermalStateOwnership() {
     for (int i = 0; i < g.cells; ++i) p.crust.basalt[size_t(i)] = 7'000.0 * g.area[size_t(i)];
     p.tectonics.slabBasalt[0][0] = 6'000.0 * g.area[0];
     // Run one tectonic step so stepSphereTectonics owns and populates slabThermalDeficitJ.
-    stepSphereTectonics(p, 1.0e6, {}, nullptr);
+    tectonics::stepTectonics(p, 1.0e6, {}, nullptr);
     expect(p.tectonics.slabThermalDeficitJ.size() == size_t(g.cells)
            && p.tectonics.slabThermalDeficitJ[0][0] > 0.0,
-           "stepSphereTectonics populates slab-owned thermal deficit stock");
+           "tectonics::stepTectonics populates slab-owned thermal deficit stock");
 
     const auto totalSlabPowerW = [&](const std::vector<double>& cooling) {
         const spectral::SpectralBasis& sb = p.mantle.spectralBasis();
@@ -781,13 +783,13 @@ void checkSlabThermalStateOwnership() {
     };
 
     std::vector<double> cond, coolingBefore, coolingAfter;
-    projectTectonicFeedbackToMantle(p, 50'000.0, cond, coolingBefore);
+    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, coolingBefore);
     const double powerBeforeGW = totalSlabPowerW(coolingBefore) * 1.0e-9;
 
     // Mutate the surface donor cell destructively (zero lid and zero basalt).
     p.lid.solidLid[0] = 0.0f;
     p.crust.basalt[0] = 0.0;
-    projectTectonicFeedbackToMantle(p, 50'000.0, cond, coolingAfter);
+    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, coolingAfter);
     const double powerAfterGW = totalSlabPowerW(coolingAfter) * 1.0e-9;
 
     expect(powerBeforeGW > 1.0 && coolingAfter == coolingBefore && powerAfterGW == powerBeforeGW,

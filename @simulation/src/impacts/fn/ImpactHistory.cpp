@@ -6,7 +6,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "sphere/fn/SphereTectonics.hpp"
+#include "tectonics/fn/Tectonics.hpp"
 #include "weather/fn/Climate.hpp"
 
 #include <algorithm>
@@ -56,7 +56,7 @@ void advanceCrater(const planet::Planet& planet, ImpactCrater& crater, double dt
     const double thermalRelax = lidKm < 25.0 ? ((25.0 - lidKm) / 25.0) / (45.0 * chronology::Myr) : 0.0;
     const double gardening = 1.0 / (2.5e9 * radiusKm);
     const double viscous = melt * melt / (8.0 * chronology::Myr) + thermalRelax;
-    const double erased = sim::slabVolumeAt(planet, ci) / (grid.area[ci] * 7100.0) / (28.0 * chronology::Myr);
+    const double erased = tectonics::slabVolumeAt(planet, ci) / (grid.area[ci] * 7100.0) / (28.0 * chronology::Myr);
     crater.freshness *= core::exact::exp(-dt * (gardening + erosion + tectonicShear + viscous + erased));
 }
 

@@ -1,0 +1,167 @@
+#include "tectonics/fn/LidCooling.hpp"
+
+#include "core/fn/Approx.hpp"
+#include "mantle/constant/Mantle.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "physics/constant/Earth.hpp"
+#include "planet/type/Planet.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numeric>
+
+namespace derivean::tectonics {
+
+double lithosphereDepthAt(const planet::Planet& planet, std::size_t cell) {
+    return planet.lid.solidLid.empty() ? planet.state.lithosphereM : planet.lid.solidLid[cell];
+}
+
+double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK, double viscosityPaS, double seconds,
+                        double chemicalDensityKgM3) {
+    const double thickness = std::max(0.0, thicknessM);
+    const double crust = std::max(0.0, crustDepthM);
+    const double root = thickness - crust;
+    if (!(root > 0.0 && contrastK > 0.0 && viscosityPaS > 0.0 && seconds > 0.0) || !std::isfinite(thickness))
+        return thickness;
+
+    // Linear geotherm through the lid. Only the colder mantle below the
+    // crust supplies the root density contrast (Houseman et al. 1981).
+    // Compositional buoyancy enters the Conrad & Molnar (1997) Eq. 61 RT growth rate
+    // on the same basis as twice the depth-mean thermal density anomaly.
+    const double bareBuoyancy = mantle::MantleDensity * petrology::LithosphereExpansion * contrastK * physics::Gravity / viscosityPaS;
+    const double mantleShare = root / thickness;
+    const double chemicalRate = 2.0 * chemicalDensityKgM3 * physics::Gravity / viscosityPaS;
+    const double buoyancyRate = bareBuoyancy * mantleShare + chemicalRate;
+    if (!(buoyancyRate > 0.0)) return thickness;
+
+    // Conrad & Molnar (1997), Eq. 61 and Fig. 12, credits/planet.md.
+    // Compare thermal diffusion with RT growth using the full density span.
+    constexpr double CriticalRayleigh = 100.0;
+    constexpr double NeutralRate = CriticalRayleigh * mantle::SilicateThermalDiffusivity;
+    double stableRoot;
+    if (chemicalRate == 0.0) {
+        const double neutralCube = NeutralRate / bareBuoyancy;
+        if (mantleShare * root * root * root <= neutralCube) return thickness;
+
+        // The span diminishes as the root thins. At neutrality, d⁴/(C+d) is
+        // neutralCube. Scale by the neutral thickness a of a crust-free lid.
+        const double bareRoot = core::approx::cbrt(neutralCube);
+        stableRoot = bareRoot;
+        if (crust > 0.0 && bareRoot > 0.0) {
+            const double cover = crust / bareRoot;
+            // The tangent at y=1 and 1+cover^(1/4) both bound the convex root
+            // of y⁴-y-cover from above. The original unstable thickness does too.
+            double y = std::min({1.0 + cover / 3.0, 1.0 + std::sqrt(std::sqrt(cover)), root / bareRoot});
+            for (int i = 0; i < 8; ++i) {
+                const double square = y * y;
+                const double residual = square * square - y - cover;
+                if (residual <= 0.0) break;
+                y -= residual / (4.0 * square * y - 1.0);
+            }
+            stableRoot *= y;
+        }
+    } else {
+        if (buoyancyRate * root * root * root <= NeutralRate) return thickness;
+        // Freeze the composition at its representative pressure for this step.
+        // The positive Rayleigh number increases strictly monotonically with root thickness;
+        // safeguarded Newton converges to machine precision in ~5-6 steps vs 32 bisections.
+        double low = 0.0, high = root;
+        double d = (bareBuoyancy + chemicalRate > 0.0)
+            ? std::clamp(core::approx::cbrt(NeutralRate / (bareBuoyancy + chemicalRate)), 0.0, root)
+            : 0.5 * root;
+        for (int i = 0; i < 32; ++i) {
+            const double invDen = 1.0 / (crust + d);
+            const double d2 = d * d;
+            const double d3 = d2 * d;
+            const double rate = bareBuoyancy * d * invDen + chemicalRate;
+            const double f = rate * d3 - NeutralRate;
+            if (f <= 0.0) low = d;
+            else high = d;
+            if (high - low <= 1.0e-12 * root) break;
+            const double df = d2 * (bareBuoyancy * d * (4.0 * crust + 3.0 * d) * invDen * invDen + 3.0 * chemicalRate);
+            if (df > 0.0) {
+                const double step = f / df;
+                if (f > 0.0 && step <= 1.0e-12 * root) break;
+                const double next = d - step;
+                d = (next > low && next < high) ? next : std::midpoint(low, high);
+            } else {
+                d = std::midpoint(low, high);
+            }
+        }
+        stableRoot = high;
+    }
+    const double excess = root - stableRoot;
+    if (excess <= 0.0) return thickness;
+
+    // Viscous Rayleigh-Taylor growth rate prefactor C ~ 0.15 for a cold boundary
+    // layer over a viscous mantle half-space (Houseman & Molnar 1997; Conrad &
+    // Molnar 1997). Hold the sinking coefficient fixed and integrate x' = -C * Δρ g x² / η.
+    constexpr double ViscousRtPrefactor = 0.15;
+    const double remaining = excess / (1.0 + ViscousRtPrefactor * buoyancyRate * excess * seconds);
+    return std::min(thickness, crust + stableRoot + remaining);
+}
+
+void stepLid(planet::Planet& planet, std::size_t cell, double surfaceKelvin, double energyJm2,
+             double seconds, double localMantleKelvin, double plumeExcessK) {
+    if (seconds <= 0.0 || planet.lid.solidLid.empty()) return;
+    // Open magma ocean: Stefan freezing removes both latent heat of fusion and
+    // sensible cooling of the newly solidified crust (Turcotte & Schubert 2014, §4.18).
+    // Once sealed, lithospheric thickening cools already-solid asthenosphere using the
+    // actual local mantle base temperature capped at PrimordialSolidusK, while genuine
+    // hot mantle plumes (lateral excess > +80 K above ambient Tp) thermally erode the
+    // lithospheric root from below (Davies 1994; Sleep 1994), enabling continental rifting.
+    const double baseKelvin = std::min(mantle::PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
+    const double deltaK = baseKelvin - surfaceKelvin;
+    const double coolingEnergy = planet.state.magmaOceanClosed
+        ? mantle::MantleDensity * (0.5 * mantle::SilicateHeatCapacity * std::max(50.0, deltaK))
+        : mantle::MantleDensity * (mantle::SilicateFusionJkg + 0.5 * mantle::SilicateHeatCapacity * std::max(0.0, deltaK));
+    const double conduction = mantle::SilicateConductivity * deltaK;
+    const double thickness = planet.lid.solidLid[cell];
+    double plumeErosionJm2 = 0.0;
+    if (planet.state.magmaOceanClosed && plumeExcessK > mantle::MantlePlumeExcessK && thickness > 0.0) {
+        const double activeExcessK = plumeExcessK - mantle::MantlePlumeExcessK;
+        const double viscScale = std::max(0.05, core::approx::cbrt(mantle::mantleSolidViscosityRatio(localMantleKelvin)));
+        constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
+        const double plumeFluxWm2 = mantle::SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
+        plumeErosionJm2 = plumeFluxWm2 * seconds;
+    }
+    // Magmatic emplacement already heats and remelts its local host stock.
+    // The cooling heat that reached the surface bypasses this Stefan front.
+    const double mantleHeat = (energyJm2 + plumeErosionJm2) / coolingEnergy;
+    const double netThickness = thickness - mantleHeat;
+    const double frozenArea = seconds * conduction / coolingEnergy;
+    double next;
+    if (frozenArea > 0.0) {
+        // Positive root of the implicit thickness equation H - H₀ = a/H - b.
+        const double discriminant = std::sqrt(netThickness * netThickness + 4.0 * frozenArea);
+        next = netThickness >= 0.0 ? 0.5 * (netThickness + discriminant)
+                                 : 2.0 * frozenArea / (discriminant - netThickness);
+    } else {
+        const double heatedLid = std::sqrt(std::max(0.0, thickness * thickness + 2.0 * frozenArea));
+        // Basal cooling can build an existing front. An open hot surface
+        // cannot nucleate a surface lid from cooling below it alone.
+        next = heatedLid > 0.0 ? std::max(0.0, heatedLid - mantleHeat) : 0.0;
+    }
+
+    planet.lid.solidLid[cell] = float(next);
+    const double solidDepth = planet.lid.solidLid[cell];
+    // Total remelting into open magma wipes mechanical fault memory; conductive basal
+    // thickening at the bottom of a solid plate preserves shallow brittle rift/ridge damage.
+    if (!planet.tectonics.damage.empty() && solidDepth <= 0.0) {
+        planet.tectonics.damage[cell] = 0.0f;
+    }
+    if (planet.tectonics.faultPlasticSlipM.size() == std::size_t(planet.grid->cells) && solidDepth <= 0.0) {
+        planet.tectonics.faultPlasticSlipM[cell] = 0.0f;
+    }
+    // Quench a finite local mafic liquid stock. Only growth of the solid lid
+    // can crystallize more of it, and it never supplies later ridge eruptions.
+    const double addedM = std::max(0.0, solidDepth - thickness);
+    const double frozen = std::min(planet.crust.primordialMafic[cell], planet.grid->area[cell] * addedM);
+    const double oldBasalt = planet.crust.basalt[cell];
+    planet.crust.primordialMafic[cell] -= frozen;
+    planet.crust.basalt[cell] += frozen;
+    if (frozen > 0.0) planet.crust.crustAge[cell] *= float(oldBasalt / planet.crust.basalt[cell]);
+}
+
+} // namespace derivean::tectonics

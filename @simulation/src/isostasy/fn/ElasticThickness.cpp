@@ -3,7 +3,7 @@
 #include "core/fn/Approx.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereColumnLoad.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,27 +23,27 @@ double effectiveElasticThicknessAt(const planet::Planet& planet, size_t i, bool 
 
     const double felsicM = planet.crust.felsic.size() == size_t(planet.grid->cells)
         ? planet.crust.felsic[i] / planet.grid->area[i] : 0.0;
-    const double craton = sim::cratonShareAt(planet, i);
+    const double craton = tectonics::cratonShareAt(planet, i);
     // Smooth two-layer steady conductive + radiogenic geotherm across all felsic thicknesses
     // (no C0 cliff at 4 km; Jaupart & Mareschal 2015; Burov & Diament 1995; Watts 2001).
-    const double radProdWm3 = felsicM > 0.0 ? sim::crustalRadiogenicProductionWm3(radScale, craton) : 0.0;
+    const double radProdWm3 = felsicM > 0.0 ? tectonics::crustalRadiogenicProductionWm3(radScale, craton) : 0.0;
     // 800 K (~525 C) olivine elastic core isotherm (Burov & Diament 1995; Watts 2001).
     // Depleted cratons naturally obtain deeper zOlivine from their 0.42 uW/m³ radiogenic
     // production (Jaupart & Mareschal 2015 Table 4) without any artificial Te multiplier.
     const double zOlivine = felsicM > 0.0
-        ? sim::crustalIsothermDepthM(OlivineElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3)
+        ? tectonics::crustalIsothermDepthM(OlivineElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3)
         : localLid * std::clamp((OlivineElasticK - surfaceK) / spanK, 0.0, 1.0);
     double te = std::min(localLid, zOlivine);
     if (felsicM > 0.0) {
         // Burov & Diament (1995) Eqs. 6-8: crust-mantle mechanical decoupling initiates once
         // the Moho exceeds the 600 K wet-quartz ductile threshold and completes across the
         // 600-800 K quartz-to-olivine ductile transition span.
-        const double mohoK = sim::conductiveGeothermAt(felsicM, localLid, felsicM, surfaceK, lidBaseK, radProdWm3);
+        const double mohoK = tectonics::conductiveGeothermAt(felsicM, localLid, felsicM, surfaceK, lidBaseK, radProdWm3);
         const double decouple = std::clamp(
             (mohoK - QuartzElasticK) / (OlivineElasticK - QuartzElasticK), 0.0, 1.0);
         if (decouple > 0.0) {
             const double zQuartz = std::min(
-                felsicM, sim::crustalIsothermDepthM(QuartzElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
+                felsicM, tectonics::crustalIsothermDepthM(QuartzElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
             const double hMantle = std::max(0.0, zOlivine - felsicM);
             const double teDecoupled = core::approx::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
             te = std::fma(decouple, teDecoupled - te, te);
@@ -88,13 +88,13 @@ double brittleCrustShareAt(const planet::Planet& planet, size_t idx, double fels
     const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
     const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK + 100.0,
                                      planet.state.mantlePotentialKelvin + mTemp));
-    const double craton = sim::cratonShareAt(planet, idx);
-    const double radProdWm3 = sim::crustalRadiogenicProductionWm3(radScale, craton);
+    const double craton = tectonics::cratonShareAt(planet, idx);
+    const double radProdWm3 = tectonics::crustalRadiogenicProductionWm3(radScale, craton);
     // Partition excess crustal thickening into supracrustal brittle thrust sheets
     // in exact proportion to the upper-crustal brittle fraction above the 600 K
     // wet-quartz décollement isotherm (Beaumont 1981; Burov & Diament 1995).
     const double upperCrustCapM = std::min(
-        felsicM, sim::crustalIsothermDepthM(QuartzElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
+        felsicM, tectonics::crustalIsothermDepthM(QuartzElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
     return upperCrustCapM / felsicM;
 }
 

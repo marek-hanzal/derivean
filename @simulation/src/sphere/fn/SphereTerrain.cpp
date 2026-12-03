@@ -7,13 +7,13 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
-#include "sphere/fn/SphereColumnLoad.hpp"
 #include "geomorphology/fn/Landform.hpp"
 #include "hydrology/fn/RiverWater.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "weather/fn/Climate.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
 #include "volcanism/fn/VolcanicDeposit.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
+#include "weather/fn/Climate.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
@@ -151,7 +151,7 @@ SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid
         const size_t i = size_t(tri.v[k]);
         const double weight = tri.w[k] / grid.area[i];
         const double basaltScale = (canEvalLoad && planet.crust.basalt[i] > 0.0)
-            ? (petrology::BasaltDensity / sphereColumnLoadAt(planet, i).basaltDensityKgM3)
+            ? (petrology::BasaltDensity / tectonics::columnLoadAt(planet, i).basaltDensityKgM3)
             : 1.0;
         column.basaltM += weight * planet.crust.basalt[i] * basaltScale;
         if (!planet.crust.magmaticCrust.empty()) {

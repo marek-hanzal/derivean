@@ -8,7 +8,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SphereCrustWater.hpp"
+#include "tectonics/fn/CrustWater.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
 
@@ -179,7 +179,7 @@ bool applyCratersToPlanet(planet::Planet& planet) {
             releasedWater += cut.water;
             ocean::placeSurfaceWater(planet, i, cut.water);
         }
-        sim::releaseBoundWater(planet, releasedWater, sim::CrustWaterDestination::Surface);
+        tectonics::releaseBoundWater(planet, releasedWater, tectonics::CrustWaterDestination::Surface);
         // Giant impact ocean vaporization (Sleep et al. 1989; Zahnle & Sleep 2006):
         // ~15% of impact kinetic energy flash-boils ocean water into atmospheric vapor,
         // conserving total planetary water inventory identically and updating surface pressure.

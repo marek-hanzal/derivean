@@ -3,7 +3,7 @@
 #include "astronomy/constant/Sky.hpp"
 #include "mantle/fn/MantleMelting.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
-#include "sphere/fn/SphereLid.hpp"
+#include "tectonics/fn/LidCooling.hpp"
 #include "ocean/fn/Marine.hpp"
 
 #include <algorithm>
@@ -93,7 +93,7 @@ std::vector<GeoSite> extractGeoSites(const planet::Planet& planet) {
             quakeCands.push_back({c, quakeScore, wet, -div >= std::max(2.5e-10, 0.5 * strain)});
         }
 
-        if (!selectVents || magma >= 1.0 || sim::lithosphereDepthAt(planet, i) <= 0.0) continue;
+        if (!selectVents || magma >= 1.0 || tectonics::lithosphereDepthAt(planet, i) <= 0.0) continue;
         // A pressurized conduit requires a lid and replenishment by newly extracted melt.
         const auto& feed = planet.volcanism.feed[i];
         if (!(feed.extrusiveM3S > 0.0) || !std::isfinite(feed.extrusiveM3S)) continue;
@@ -102,7 +102,7 @@ std::vector<GeoSite> extractGeoSites(const planet::Planet& planet) {
         const double activeFelsicMelt = planet.crust.magmaticCrust.size() == n
             ? planet.crust.magmaticCrust[i].felsic.volume / grid.area[i] : 0.0;
         const double mantleAnomaly = planet.mantleTemp.size() == n ? double(planet.mantleTemp[i]) : 0.0;
-        const double lidM = sim::lithosphereDepthAt(planet, i);
+        const double lidM = tectonics::lithosphereDepthAt(planet, i);
         const auto meltCol = mantle::decompressionMelting(planet.state.mantlePotentialKelvin + mantleAnomaly,
                                                   std::max(7'000.0, 0.25 * lidM));
         const double solvedF = meltCol.sourceFluxDepthM > 0.0

@@ -11,7 +11,7 @@
 #include <numeric>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean;
 
 namespace {
 

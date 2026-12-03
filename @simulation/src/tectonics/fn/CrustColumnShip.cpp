@@ -1,0 +1,144 @@
+#include "tectonics/fn/CrustTransportInternal.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace derivean::tectonics {
+
+// Barth-Jespersen / CICSAM column shipping with fused 8-lane SIMD neighbor stencil,
+// split 96 B core + sparse 72 B melt edges, and exact double remainder conservation.
+void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
+                CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
+                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip) {
+    const std::size_t idx = std::size_t(cell);
+    const double sweptFraction = ws.outflow[idx];
+    if (sweptFraction == 0.0) return;
+
+    const ColumnCore& col = ws.stateCore[idx];
+    const CoreStocks& stock = col.stock;
+    const uint8_t deg = mesh.degree[idx];
+    const auto& nbrs = mesh.neighbors[idx];
+    const auto& cEdges = mesh.cellEdges[idx];
+    const auto& faces = geometry.cells[idx];
+
+    OutgoingFaces out{};
+    out.sweptFraction = sweptFraction;
+    out.unsweptArea = mesh.area[idx] * (1.0 - sweptFraction);
+    for (int k = 0; k < deg; ++k) {
+        const int eIdx = cEdges[k];
+        const Sweep& sw = ws.sweeps[std::size_t(eIdx)];
+        if (sw.donor != cell || sw.area <= 0.0) continue;
+        const auto& face = faces[k];
+        out.face[out.count] = k;
+        out.edge[out.count] = eIdx;
+        out.area[out.count] = sw.area;
+        out.frac[out.count] = sw.fraction;
+        out.x[out.count] = face.centre.x - face.outwardPerM.x * sw.halfWidth;
+        out.y[out.count] = face.centre.y - face.outwardPerM.y * sw.halfWidth;
+        ++out.count;
+    }
+
+    ColumnCore rem = col;
+    rem.stock = {};
+    ColumnCore outBuf[6]{};
+
+    const CellStencil& meanS = ws.stencil[idx];
+    alignas(64) double sxArr[8], syArr[8], loArr[8], hiArr[8];
+    computeStencilGradients8(meanS, ws.stencil.data(), nbrs.data(), faces.data(), deg,
+                             sxArr, syArr, loArr, hiArr);
+
+    for (std::size_t hi = 0; hi < activeCoreCount; ++hi) {
+        const std::size_t h = activeCoreHosts[hi];
+        const double st = stock[h];
+        if (st <= 0.0) continue;
+        double paidBuf[6]{};
+        rem.stock[h] = shipExtensiveFaces(out, faces.data(), nbrs.data(), ws.stencil.data(), deg,
+                                          st, meanS.v[h], sxArr[h], syArr[h], loArr[h], hiArr[h], h == Felsic, paidBuf);
+        for (int o = 0; o < out.count; ++o) outBuf[o].stock[h] = paidBuf[o];
+    }
+
+    const double donorSupport = hasLid ? stock[Lid] : (stock[Felsic] + stock[Basalt]);
+    const double remSupport = hasLid ? rem.stock[Lid] : (rem.stock[Felsic] + rem.stock[Basalt]);
+    const auto shipIntensiveGrad = [&](double m, double sx, double sy, double low, double high,
+                                       double totalMoment, double& remMoment, auto setEdgeMoment) {
+        if (!(donorSupport > 0.0) || !(totalMoment > 0.0)) return;
+        if (low == high) {
+            for (int o = 0; o < out.count; ++o) {
+                const double pSup = hasLid ? outBuf[o].stock[Lid] : (outBuf[o].stock[Felsic] + outBuf[o].stock[Basalt]);
+                const double paid = std::clamp(pSup * m, 0.0, std::min(remMoment, pSup));
+                setEdgeMoment(o, paid);
+                remMoment -= paid;
+            }
+            return;
+        }
+        double lim = 1.0;
+        const double hiDiff = high - m, loDiff = low - m;
+        for (int k = 0; k < deg; ++k) {
+            const double delta = sx * faces[k].centre.x + sy * faces[k].centre.y;
+            if (delta * lim > hiDiff) { lim = hiDiff / delta; if (lim == 0.0) break; }
+            else if (delta * lim < loDiff) { lim = loDiff / delta; if (lim == 0.0) break; }
+        }
+        double proposed[6], uniformSum = 0.0, propSum = 0.0;
+        for (int o = 0; o < out.count; ++o) {
+            const double pSup = hasLid ? outBuf[o].stock[Lid] : (outBuf[o].stock[Felsic] + outBuf[o].stock[Basalt]);
+            const double fVal = std::clamp(m + std::clamp(lim * (sx * out.x[o] + sy * out.y[o]), loDiff, hiDiff), 0.0, 1.0);
+            proposed[o] = pSup * fVal;
+            propSum += proposed[o];
+            uniformSum += pSup * m;
+        }
+        const double maxShip = std::max(uniformSum, totalMoment - low * remSupport);
+        const double minShip = std::min(uniformSum, totalMoment - high * remSupport);
+        double corr = 1.0;
+        if (propSum > maxShip && propSum > uniformSum) corr = (maxShip - uniformSum) / (propSum - uniformSum);
+        else if (propSum < minShip && uniformSum > propSum) corr = (uniformSum - minShip) / (uniformSum - propSum);
+        for (int o = 0; o < out.count; ++o) {
+            const double pSup = hasLid ? outBuf[o].stock[Lid] : (outBuf[o].stock[Felsic] + outBuf[o].stock[Basalt]);
+            const double amount = corr == 1.0 ? proposed[o] : ctFlerp(pSup * m, proposed[o], corr);
+            const double paid = std::clamp(amount, 0.0, std::min(remMoment, pSup));
+            setEdgeMoment(o, paid);
+            remMoment -= paid;
+        }
+    };
+
+    if (col.tracers.damageMoment > 0.0)
+        shipIntensiveGrad(meanS.v[6], sxArr[6], syArr[6], loArr[6], hiArr[6], col.tracers.damageMoment,
+                          rem.tracers.damageMoment, [&](int o, double v) { outBuf[o].tracers.damageMoment = v; });
+    if (hasCraton && col.tracers.cratonMoment > 0.0)
+        shipIntensiveGrad(meanS.v[7], sxArr[7], syArr[7], loArr[7], hiArr[7], col.tracers.cratonMoment,
+                          rem.tracers.cratonMoment, [&](int o, double v) { outBuf[o].tracers.cratonMoment = v; });
+    if (hasFaultSlip && col.tracers.faultSlipMoment > 0.0) {
+        const double mf = ws.faultVal[idx];
+        double loF = mf, hiF = mf, sxF = 0.0, syF = 0.0;
+        for (int k = 0; k < deg; ++k) {
+            const double a = ws.faultVal[std::size_t(nbrs[k])];
+            const double d = a - mf;
+            sxF = std::fma(d, faces[k].weight.x, sxF);
+            syF = std::fma(d, faces[k].weight.y, syF);
+            loF = std::min(loF, a); hiF = std::max(hiF, a);
+        }
+        shipIntensiveGrad(mf, sxF, syF, loF, hiF, col.tracers.faultSlipMoment,
+                          rem.tracers.faultSlipMoment, [&](int o, double v) { outBuf[o].tracers.faultSlipMoment = v; });
+    }
+    if (const double donorBasalt = stock[Basalt]; donorBasalt > 0.0) {
+        const double invBasalt = 1.0 / donorBasalt;
+        for (int o = 0; o < out.count; ++o) {
+            const double partBasalt = outBuf[o].stock[Basalt];
+            if (partBasalt <= 0.0) continue;
+            const double frac = std::min(1.0, partBasalt * invBasalt);
+            auto& stTr = outBuf[o].tracers;
+            const double agePart = std::min(rem.tracers.ageMoment, col.tracers.ageMoment * frac);
+            stTr.ageMoment = agePart; rem.tracers.ageMoment -= agePart;
+            if (hasAltered) {
+                const double shPart = std::min(rem.tracers.shallowWater, col.tracers.shallowWater * frac);
+                const double buPart = std::min(rem.tracers.buriedWater, col.tracers.buriedWater * frac);
+                stTr.shallowWater = shPart; stTr.buriedWater = buPart;
+                rem.tracers.shallowWater -= shPart; rem.tracers.buriedWater -= buPart;
+            }
+        }
+    }
+    ws.remCore[idx] = rem;
+    for (int o = 0; o < out.count; ++o) ws.shippedCore[std::size_t(out.edge[o])] = outBuf[o];
+    if (hasMelt) shipMeltColumn(idx, out, faces.data(), nbrs.data(), deg, ws);
+}
+
+} // namespace derivean::tectonics

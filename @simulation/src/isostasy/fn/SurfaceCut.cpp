@@ -1,9 +1,9 @@
 #include "isostasy/fn/SurfaceCut.hpp"
 
 #include "petrology/constant/Crust.hpp"
-#include "sphere/fn/SphereCrustWater.hpp"
-#include "sphere/fn/SphereSlabPath.hpp"
-#include "sphere/fn/SphereTectonics.hpp"
+#include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/fn/Tectonics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +58,7 @@ SurfaceCut cutBedrock(planet::Planet& planet, size_t cell, double volume) {
         cut.basalt += basaltEquivalent;
         cut.volume += residueVolume(basaltEquivalent);
         if (basalt > 0.0)
-            cut.water = sim::cutCrustWater(altered, planet.grid->area[cell], priorBasalt, basalt, sim::CrustSide::Surface);
+            cut.water = tectonics::cutCrustWater(altered, planet.grid->area[cell], priorBasalt, basalt, tectonics::CrustSide::Surface);
     }
     return cut;
 }
@@ -82,10 +82,10 @@ double rockBudgetError(const planet::Planet& planet) {
             basalt += planet.crust.magmaticCrust[i].intrusion.volume + planet.crust.magmaticCrust[i].lava.volume;
         }
         if (!planet.crust.alteredCrust.empty()) basalt += planet.crust.alteredCrust[i].residue;
-        basalt += sim::slabVolumeAt(planet, i);
+        basalt += tectonics::slabVolumeAt(planet, i);
     }
     for (const auto& contact : planet.tectonics.underthrust) {
-        const auto stock = sim::slabPathInventory(contact.path);
+        const auto stock = tectonics::slabPathInventory(contact.path);
         felsic += stock.felsicSediment;
         basalt += stock.basalt + stock.basaltSediment + stock.residue;
     }

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "petrology/constant/Crust.hpp"
+
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
@@ -13,6 +16,12 @@ inline constexpr double MaximumLithosphereViscosity = 1.5e24;
 inline constexpr double MegathrustShearStressPa = 15.0e6;
 inline constexpr double MegathrustRefStrainPerSec = 5.0e-15;
 inline constexpr double MegathrustViscosityPaS = MegathrustShearStressPa / (2.0 * MegathrustRefStrainPerSec);
+// Li & Gurnis (2024), credits/planet.md: characteristic shear-zone weakening slip (~6 km).
+inline constexpr double FaultWeakeningSlipM = 6'000.0;
+
+inline constexpr double inheritedFaultStrengthShare(double slipM) {
+    return 1.0 - (1.0 - petrology::MinFaultFriction) * std::clamp(slipM / FaultWeakeningSlipM, 0.0, 1.0);
+}
 
 struct LidStrength {
     double viscosityPaS{};

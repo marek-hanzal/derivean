@@ -11,7 +11,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "planet/type/Planet.hpp"
-#include "sphere/fn/SphereCrustWater.hpp"
+#include "tectonics/fn/CrustWater.hpp"
 
 #include <algorithm>
 #include <array>
@@ -221,7 +221,7 @@ void erodeCoasts(planet::Planet& planet, double dtYears, core::Workers* workers,
             planet.ledger.deposited += isostasy::sedimentVolume(cut.felsic, cut.basalt);
         }
     }
-    sim::releaseBoundWater(planet, releasedWater, sim::CrustWaterDestination::Surface);
+    tectonics::releaseBoundWater(planet, releasedWater, tectonics::CrustWaterDestination::Surface);
 }
 
 } // namespace derivean::ocean

@@ -29,9 +29,9 @@ namespace derivean::hydrology {
 struct RiverWater;
 } // namespace derivean::hydrology
 
-namespace derivean::sim {
+namespace derivean::tectonics {
 struct CrustTransportGeometry;
-} // namespace derivean::sim
+} // namespace derivean::tectonics
 
 namespace derivean::volcanism {
 struct VolcanicDepositSnapshot;
@@ -56,7 +56,7 @@ struct Planet {
 
     // Shared immutable geometry and mantle-to-cell coupling caches.
     std::shared_ptr<const grid::IcoGrid> grid;
-    std::shared_ptr<const sim::CrustTransportGeometry> crustTransport;
+    std::shared_ptr<const tectonics::CrustTransportGeometry> crustTransport;
     std::shared_ptr<const std::vector<grid::TriangleSample>> mantleSurfaceSamples;
     std::shared_ptr<const std::vector<mantle::MantleInterpolation>> mantleCellSamples;
     std::vector<float> mantleTemp; // K cached mantle thermal anomaly per Voronoi cell

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/fn/SphereLid.hpp"
+#include "tectonics/fn/LidCooling.hpp"
 
 namespace derivean::core { class Workers; }
 
@@ -11,6 +11,6 @@ namespace derivean::sim {
 void seedInitialPlanetaryState(planet::Planet& planet);
 
 // Integrates mantle and atmosphere heat and the water phase for `dtYears`.
-LidHeat stepPlanetaryState(planet::Planet& planet, double dtYears, core::Workers* workers = nullptr);
+tectonics::LidHeat stepPlanetaryState(planet::Planet& planet, double dtYears, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

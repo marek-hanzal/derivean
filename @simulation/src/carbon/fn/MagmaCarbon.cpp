@@ -9,8 +9,8 @@
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereSlabPath.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
+#include "tectonics/fn/SlabPath.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +31,7 @@ constexpr double MagmaDegassingMantleShare = 0.166;
 double shallowSlabCarbonMol(const planet::Planet& planet) {
     double moles = 0.0;
     for (const auto& contact : planet.tectonics.underthrust)
-        moles += sim::slabPathInventory(contact.path).carbonateMol;
+        moles += tectonics::slabPathInventory(contact.path).carbonateMol;
     return moles;
 }
 
@@ -165,7 +165,7 @@ double carbonBudgetError(const planet::Planet& planet) {
     const auto& c = planet.carbon;
     const double total = atmosphericCarbonMol(planet) + c.mantleMol + c.dissolvedMol
                        + c.carbonateMol + c.buriedCarbonateMol + c.slabMol
-                       + shallowSlabCarbonMol(planet) + sim::magmaticCrustCarbonMol(planet);
+                       + shallowSlabCarbonMol(planet) + magmatism::magmaticCrustCarbonMol(planet);
     return std::abs(total - c.inventoryMol) / std::max(1.0, c.inventoryMol);
 }
 

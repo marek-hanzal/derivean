@@ -211,10 +211,10 @@ void seedInitialPlanetaryState(planet::Planet& planet) {
     initializePlanetHeat(planet);
 }
 
-LidHeat stepPlanetaryState(planet::Planet& planet, double dtYears, core::Workers* workers) {
+tectonics::LidHeat stepPlanetaryState(planet::Planet& planet, double dtYears, core::Workers* workers) {
     if (dtYears <= 0.0) return {};
     const auto conductance = rheology::lidConductance(planet.grid.get(), planet.lid.solidLid, planet.state.lithosphereM, workers);
-    LidHeat heat;
+    tectonics::LidHeat heat;
     const bool localSurface = planet.grid && planet.ocean.marineCellM3.size() == size_t(planet.grid->cells)
                            && planet.hydrology.freshwaterCellM3.size() == size_t(planet.grid->cells);
 

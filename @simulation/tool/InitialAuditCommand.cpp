@@ -16,12 +16,12 @@
 #include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereLid.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
+#include "tectonics/fn/LidCooling.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereTectonics.hpp"
+#include "tectonics/fn/Tectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
@@ -92,7 +92,7 @@ planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double wate
     }
     initializePlanetHeat(p);
     mantle::refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.climate.surfaceKelvin);
-    stepSphereTectonics(p, 0.0, {}, workers);
+    tectonics::stepTectonics(p, 0.0, {}, workers);
     isostasy::updateElevation(p, workers);
     ocean::solveSeaLevel(p, false);
     return p;
@@ -214,7 +214,7 @@ void runEnergyBalanceAudit(uint64_t seed, core::Workers* workers) {
             const double eSurf0 = surfaceEnthalpyJm2(p);
             const double eMag0 = magmaticEnthalpyJm2(p);
 
-            stepSphereHeatPipes(p, ph.dtYr, workers);
+            magmatism::stepHeatPipes(p, ph.dtYr, workers);
             const double eMag1 = magmaticEnthalpyJm2(p);
             const double hpAccount = (p.state.magmaExtractionFlux - p.state.heatPipeFlux) * dtSec;
             const double hpDiff = std::abs((eMag1 - eMag0) - hpAccount);
@@ -223,7 +223,7 @@ void runEnergyBalanceAudit(uint64_t seed, core::Workers* workers) {
             const auto cond = rheology::lidConductance(p.grid.get(), p.lid.solidLid, p.state.lithosphereM, workers);
             const auto flux = stepPlanetHeat(p, p.time + 0.5 * ph.dtYr, dtSec, cond);
             p.time += ph.dtYr;
-            stepSphereTectonics(p, ph.dtYr, {flux.conductive * dtSec, flux.mantleBoundaryM}, workers);
+            tectonics::stepTectonics(p, ph.dtYr, {flux.conductive * dtSec, flux.mantleBoundaryM}, workers);
 
             const double eMantle1 = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin);
             const double eSurf1 = surfaceEnthalpyJm2(p);

@@ -7,6 +7,12 @@
 #include "geomorphology/fn/AeolianWind.hpp"
 #include "geomorphology/fn/Landform.hpp"
 #include "geomorphology/fn/LandformFlow.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "hydrology/fn/ChannelEvolution.hpp"
+#include "hydrology/fn/ChannelMesh.hpp"
+#include "hydrology/fn/ChannelProfile.hpp"
+#include "ocean/fn/CoastErosion.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "geomorphology/fn/Landform.hpp"
@@ -20,7 +26,7 @@
 #include "ocean/fn/CoastErosion.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
-#include "sphere/fn/SphereColumnLoad.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "weather/fn/Climate.hpp"
 
@@ -752,7 +758,7 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
             "flooding an unchanged 100 m sediment column leaves surface and 50 m subsurface material/density identical");
 
     // Verify compressed mafic crust base and Moho match SphereColumnLoad to 0 m (< 1e-6 m).
-    const SphereColumnLoad load = sphereColumnLoadAt(world, 0);
+    const tectonics::ColumnLoad load = tectonics::columnLoadAt(world, 0);
     require(load.basaltDensityKgM3 > petrology::BasaltDensity + 100.0,
             "deeply buried mafic lower crust compresses under P-T metamorphic densification");
     const double sampledBasaltBase = dryCol.geologicalLavaM + dryCol.cover + dryCol.felsicM + dryCol.basaltM;

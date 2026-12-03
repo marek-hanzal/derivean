@@ -8,7 +8,7 @@
 #include "petrology/fn/CrustHydration.hpp"
 #include "physics/constant/Codata.hpp"
 #include "planet/type/Planet.hpp"
-#include "sphere/fn/SphereLid.hpp"
+#include "tectonics/fn/LidCooling.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
@@ -123,7 +123,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core
             const int first = block * cellsPerBlock;
             const int last = std::min(first + cellsPerBlock, grid.cells);
             for (int i = first; i < last; ++i) {
-                const double lid = sim::lithosphereDepthAt(planet, size_t(i));
+                const double lid = tectonics::lithosphereDepthAt(planet, size_t(i));
                 if (lid <= 0.0) continue;
                 const double area = grid.area[size_t(i)];
                 double solidShare = hasMagmaShare ? 1.0 - double(planet.crust.magmaShare[size_t(i)]) : 1.0;

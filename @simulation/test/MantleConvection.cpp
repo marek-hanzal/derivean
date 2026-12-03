@@ -19,10 +19,11 @@
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
-#include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereMeltSupply.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
+#include "magmatism/fn/MeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereTectonics.hpp"
+#include "tectonics/fn/CrustTransport.hpp"
+#include "tectonics/fn/Tectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
@@ -169,7 +170,7 @@ void checkSupercontinentNoDipoleCollapse() {
     const double boundaryM = mantle::mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
     for (int step = 0; step < 200; ++step) {
         std::vector<double> cond, slab, velE, velN, rad;
-        projectTectonicFeedbackToMantle(planet, boundaryM, cond, slab, &velE, &velN, &rad);
+        tectonics::projectTectonicFeedbackToMantle(planet, boundaryM, cond, slab, &velE, &velN, &rad);
         mantle::stepMantle(planet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
                          slab, double(step) * 2.5e6, 2.5e6, velE, velN);
     }
@@ -208,7 +209,7 @@ void checkSupercontinentNoDipoleCollapse() {
     }
     for (int step = 0; step < 120; ++step) {
         std::vector<double> cond, slab, rad;
-        projectTectonicFeedbackToMantle(statPlanet, boundaryM, cond, slab, nullptr, nullptr, &rad);
+        tectonics::projectTectonicFeedbackToMantle(statPlanet, boundaryM, cond, slab, nullptr, nullptr, &rad);
         mantle::stepMantle(statPlanet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
                          slab, double(step) * 2.5e6, 2.5e6);
     }
@@ -325,7 +326,7 @@ void checkSubCratonicPlumeMelting() {
     p.lid.divergence[0] = 0.0f;
     std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 220.0);
     std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 1.0e-8);
-    const auto supply = mantleMeltSupply(p, 0, {}, 1.0e6);
+    const auto supply = magmatism::mantleMeltSupply(p, 0, {}, 1.0e6);
     require(supply.magma.volume > 0.0 && supply.buoyantVolume > 0.0 && supply.magma.enthalpy > 0.0,
             "mantleMeltSupply generates buoyant plume melt beneath a 180 km craton");
 }
@@ -378,7 +379,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     slabTest.crust.basalt[0] = 7'000.0 * slabTest.grid->area[0];
     slabTest.tectonics.slabBasalt[0][0] = 6'000.0 * slabTest.grid->area[0];
     std::vector<double> cond, slabCooling;
-    projectTectonicFeedbackToMantle(slabTest, 50'000.0, cond, slabCooling);
+    tectonics::projectTectonicFeedbackToMantle(slabTest, 50'000.0, cond, slabCooling);
     const geometry::Vec3 cDonor = slabTest.grid->centre[0];
     const geometry::Vec3 cOver = slabTest.grid->centre[size_t(slabTest.grid->neighbors[0][0])];
     const geometry::Vec3 trenchMid = normalized(cDonor + cOver);
@@ -429,10 +430,10 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     p.tectonics.slabBasalt[0][0] = 5'000.0 * p.grid->area[0];
 
     std::vector<double> cond, slabStd, slabThin;
-    projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabStd);
+    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabStd);
     // Depleted 2 km donor basalt must NOT inflate slab enthalpy above the 7 km MORB floor.
     p.crust.basalt[0] = 2'000.0 * p.grid->area[0];
-    projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabThin);
+    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabThin);
 
     const spectral::SpectralBasis& sb = p.mantle.spectralBasis();
     const double dLon = 2.0 * std::numbers::pi / double(sb.nLon);
@@ -484,7 +485,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     const double boundaryM = mantle::mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
     for (int step = 0; step < 80; ++step) {
         std::vector<double> cFlux, sFlux, rFlux;
-        projectTectonicFeedbackToMantle(blank, boundaryM, cFlux, sFlux, nullptr, nullptr, &rFlux);
+        tectonics::projectTectonicFeedbackToMantle(blank, boundaryM, cFlux, sFlux, nullptr, nullptr, &rFlux);
         mantle::stepMantle(blank.mantle, {cFlux, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rFlux},
                          sFlux, double(step) * 2.5e6, 2.5e6);
     }
@@ -763,9 +764,9 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
         edgeFlux[e] = dot(vel, edge.normal) * edge.length;
     }
     for (int step = 0; step < 5; ++step) {
-        stepSphereHeatPipes(track, 2.5e6);
+        magmatism::stepHeatPipes(track, 2.5e6);
         track.time += 2.5e6;
-        moveSphereCrust(track, edgeFlux, 2.5e6, nullptr, false);
+        tectonics::moveCrust(track, edgeFlux, 2.5e6, nullptr, false);
     }
     const geometry::Vec3 eastAtPlume = normalized(cross(geometry::Vec3{0.0, 0.0, 1.0}, plumePos));
     const geometry::Vec3 northAtPlume = normalized(cross(plumePos, eastAtPlume));
@@ -836,7 +837,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     for (size_t i = 0; i < ln; ++i) lip.ledger.initialBasalt += lip.crust.basalt[i];
     lip.ledger.erupted = 0.0;
 
-    stepSphereHeatPipes(lip, 1.5e6);
+    magmatism::stepHeatPipes(lip, 1.5e6);
     lip.time += 1.5e6;
     require(lip.events.events.size() == 2,
             "two simultaneous opposite-hemisphere plume-head LIPs both record in EventLedger without global cooldown");
@@ -852,7 +853,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             "EventLedger records exact actual integrated erupted volume, mass, and energy (zero extrapolation)");
 
     // Step 2 on the same two active plume heads merges into the same 2 province entries.
-    stepSphereHeatPipes(lip, 1.5e6);
+    magmatism::stepHeatPipes(lip, 1.5e6);
     lip.time += 1.5e6;
     const double sumVol2M3 = (lip.events.events[0].magnitude + lip.events.events[1].magnitude) * 1.0e9;
     require(lip.events.events.size() == 2

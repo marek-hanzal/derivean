@@ -14,8 +14,8 @@
 #include "impacts/fn/Impacts.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
+#include "tectonics/fn/Crust.hpp"
 #include "weather/fn/SpectralAir.hpp"
-#include "sphere/fn/SphereCrust.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -75,7 +75,7 @@ SphereWorld makeSphereWorld(planet::Planet geology, double ageYears, int spectra
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
     if (world.planet.ocean.surfaceWater > 0.0) {
         weather::finalizeClimate(world.planet, &world.air, workers);
-        updateSphereCrustGeotherm(world.planet, workers);
+        tectonics::updateCrustGeotherm(world.planet, workers);
         weather::syncSpectralAirSurface(world.air, world.planet);
     }
     world.air.timeSeconds = world.instant.seconds;

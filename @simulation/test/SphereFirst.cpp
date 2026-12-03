@@ -18,8 +18,9 @@
 #include "sphere/fn/PlanetWater.hpp"
 #include "weather/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
-#include "sphere/fn/SphereCrust.hpp"
-#include "sphere/fn/SphereHeatPipes.hpp"
+#include "tectonics/fn/Crust.hpp"
+#include "tectonics/fn/CrustTransport.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
@@ -28,8 +29,8 @@
 #include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "tectonics/fn/Tectonics.hpp"
 #include "weather/fn/Climate.hpp"
-#include "sphere/fn/SphereTectonics.hpp"
 #include "weather/fn/StormSystems.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
 #include "hydrology/fn/Rivers.hpp"
@@ -1267,7 +1268,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         const double storedBefore = intrH + felMagH;
         const double dtYears = 1.0e6;
         const double interiorBasaltBefore = p.ledger.interiorBasalt;
-        stepSphereHeatPipes(p, dtYears);
+        magmatism::stepHeatPipes(p, dtYears);
         const double magmaM = p.crust.magmaticCrust.empty() ? 0.0
             : (p.crust.magmaticCrust[0].intrusion.volume + p.crust.magmaticCrust[0].felsic.volume + p.crust.magmaticCrust[0].lava.volume) / area0;
         const double maficMagmaM = p.crust.magmaticCrust.empty() ? 0.0
@@ -1340,7 +1341,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         shelf.ledger.initialFelsic = shelf.crust.felsic[core] + shelf.crust.felsic[margin] + shelf.crust.sediment[margin];
         shelf.ledger.interiorBasalt = shelf.ledger.initialBasalt;
         const double marginBefore = shelf.crust.felsic[margin];
-        exchangeSphereCrust(shelf, 5.0e6);
+        tectonics::exchangeCrust(shelf, 5.0e6);
         expect(shelf.crust.felsic[margin] > marginBefore + 1.0 && shelf.crust.felsic[abyss] == 0.0 &&
                    isostasy::rockBudgetError(shelf) < 1.0e-13,
                "passive-margin shelf taper spreads into thin warm shelf crust without smearing into abyssal ocean",
@@ -1375,7 +1376,7 @@ void checkMagmaDrainageFlexureAndShelves() {
             const geometry::Vec3 mid = normalized(ga.centre[size_t(edge.left)] + ga.centre[size_t(edge.right)]);
             rotFlux[e] = dot(cross(omega, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
         }
-        for (int s = 0; s < 25; ++s) moveSphereCrust(adv, rotFlux, 1.0e6, nullptr);
+        for (int s = 0; s < 25; ++s) tectonics::moveCrust(adv, rotFlux, 1.0e6, nullptr);
         int shelfCells = 0, cleanAbyssCells = 0;
         double totalFelsicAfter = 0.0;
         for (size_t i = 0; i < na; ++i) {

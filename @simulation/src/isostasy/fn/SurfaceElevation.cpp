@@ -14,9 +14,9 @@
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/fn/SphereColumnLoad.hpp"
-#include "sphere/fn/SphereSlabPath.hpp"
-#include "sphere/fn/SphereTectonics.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/fn/Tectonics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +34,7 @@ bool gatherSlabLoads(const planet::Planet& planet, FlexWorkspace& ws) {
     bool anyBroken = false;
     const auto activeBreakKgFor = [&](int donor) {
         const double lid = planet.lid.solidLid.empty() ? planet.state.lithosphereM : double(planet.lid.solidLid[size_t(donor)]);
-        return sim::activeSlabPullThresholdKgPerM(effectiveElasticThicknessM(planet, size_t(donor), false), lid);
+        return tectonics::activeSlabPullThresholdKgPerM(effectiveElasticThicknessM(planet, size_t(donor), false), lid);
     };
     for (const auto& contact : planet.tectonics.underthrust) {
         if (contact.donor < 0 || contact.donor >= n || contact.edge < 0 || size_t(contact.edge) >= grid.edges.size()) continue;
@@ -121,7 +121,7 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
         for (int i = begin; i < end; ++i) {
             const size_t idx = size_t(i);
             const double area = grid.area[idx];
-            const auto load = sim::sphereColumnLoadAt(planet, idx);
+            const auto load = tectonics::columnLoadAt(planet, idx);
             planet.crust.crust[idx] = float(load.crustM);
 
             const double te = effectiveElasticThicknessAt(planet, idx, true, radScale);
@@ -137,7 +137,7 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
             // (Zhong & Gurnis 1994; Billen & Gurnis 2001). Falls back to eclogite contrast if needed.
             double attachedExcessKg = ws.slabMassKg[idx];
             if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
-                const double slabVol = sim::slabVolumeAt(planet, idx);
+                const double slabVol = tectonics::slabVolumeAt(planet, idx);
                 if (slabVol > 0.0)
                     attachedExcessKg = slabVol * (petrology::BasaltDensity / petrology::ResidualDensity) * (petrology::ResidualDensity - mantle::MantleDensity);
             }
@@ -146,7 +146,7 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
                 const double alphaM = dFlex > 0.0 ? std::sqrt(std::sqrt(4.0 * dFlex / (restoringDensity * physics::Gravity))) : 0.0;
                 const double slabFootprint = std::max(area, std::sqrt(area) * std::numbers::pi * alphaM);
                 constexpr double MaxTrenchDrawdownM = 6'500.0;
-                const double rawSlabNorm = (sim::SlabStressGuideEfficiency * attachedExcessKg / slabFootprint) / petrology::AsthenosphereDensity;
+                const double rawSlabNorm = (tectonics::SlabStressGuideEfficiency * attachedExcessKg / slabFootprint) / petrology::AsthenosphereDensity;
                 const double maxSlabNorm = MaxTrenchDrawdownM * ws.kNorm[idx];
                 slabStressOverRhoM = maxSlabNorm * core::approx::tanh(rawSlabNorm / maxSlabNorm);
             }

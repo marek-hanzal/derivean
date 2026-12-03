@@ -6,7 +6,7 @@
 #include "hydrology/fn/LakeInternal.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "planet/type/Planet.hpp"
-#include "sphere/fn/SphereCrustWater.hpp"
+#include "tectonics/fn/CrustWater.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
 
@@ -167,7 +167,7 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchang
         detail::routeMarineMouths(planet, ws, dtYears, exchange, releasedWater);
     }
     detail::erodeHillslopes(planet, ws, preCover, dtYears, exchange, releasedWater);
-    sim::releaseBoundWater(planet, releasedWater, sim::CrustWaterDestination::Surface);
+    tectonics::releaseBoundWater(planet, releasedWater, tectonics::CrustWaterDestination::Surface);
 }
 
 } // namespace derivean::hydrology
