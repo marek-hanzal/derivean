@@ -185,7 +185,8 @@ void stepSlabCarbon(SpherePlanet& planet, double sinkingFraction, double drained
     if (totalReleased > 0.0) addAtmosphericCarbon(planet, totalReleased);
 }
 
-void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
+void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
+                      std::span<const SphereRiverExchange> stepExchange) {
     auto& carbon = planet.carbon;
     if (carbon.inventoryMol <= 0.0) return;
 
@@ -218,7 +219,7 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
     // to preserve bit-exact seek determinism.
     double seaIceFrac = 0.0;
     if (waterKg > 0.0) {
-        const double tFreeze = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
+        const double tFreeze = seawaterFreezeKelvin(planet.salinity);
         const double spanT = std::clamp((planet.surfaceKelvin - 270.0) / 100.0, 0.0, 1.0);
         const double span = std::lerp(36.0, 20.0, spanT * spanT * (3.0 - 2.0 * spanT));
         const auto smoothIce = [](double u) {
@@ -283,7 +284,7 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers) {
         const double effSubDt = subDt * lidOpen;
         const double initialCo2Bar = std::max(1.0e-7, planet.state.co2Bar);
         const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0 && mobile > 0.0
-            ? prepareCarbonWeathering(planet, workers) : CarbonWeatheringCache{};
+            ? prepareCarbonWeathering(planet, workers, stepExchange, dtYears) : CarbonWeatheringCache{};
         for (int step = 0; step < substeps; ++step) {
             if (step > 0 && mobile > 0.0) {
                 // Track CO₂ greenhouse temperature drift across carbon substeps (~3.5 K per e-folding).

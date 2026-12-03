@@ -14,7 +14,6 @@ namespace {
 // Alt et al. (1996), Site 504, and Violay et al. (2012), credits/planet.md.
 // The reduced column represents the connected extrusive and sheeted-dike
 // section. It admits hydration through the cool part of that section.
-constexpr double HydrothermalKelvin = 673.15;
 constexpr double NearSurfacePermeability = 2.0e-14; // m², Becker & Fisher (2000)
 constexpr double ColdWaterViscosity = 1.0e-3;       // Pa s, effective inlet resistance
 constexpr double WaterExpansion = 4.0e-4;          // K⁻¹, representative liquid buoyancy

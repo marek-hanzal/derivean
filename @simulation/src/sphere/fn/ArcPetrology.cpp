@@ -2,12 +2,24 @@
 
 #include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
+#include "hydrology/constant/Water.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 
 namespace derivean::sim {
+
+double hydrousPeridotiteWaterSatWtPercent(double pressurePa) {
+    const double pSatGPa = std::min(3.0, std::max(0.0, pressurePa) * 1e-9);
+    return 12.0 * exact::pow(pSatGPa, 0.60) + pSatGPa;
+}
+
+double hydrousPeridotiteSolidusShiftK(double meltWaterWtPercent) {
+    if (!(meltWaterWtPercent > 0.0)) return 0.0;
+    return 43.0 * std::sqrt(meltWaterWtPercent * std::sqrt(meltWaterWtPercent));
+}
 
 double equilibriumPeridotiteMeltFraction(const PeridotiteMeltingCurve& curve, double kelvin) {
     if (kelvin <= curve.cpxOut) {
@@ -68,13 +80,11 @@ HydrousMantleMelt hydrousMantleMelting(double pressurePa, double kelvin, double 
 
     // Cache the common constant wedge pressure curve and water saturation to
     // avoid recomputing cbrt and pow on every arc cell.
-    constexpr double DefaultWedgePressurePa = 3300.0 * 9.81 * 55'000.0;
+    constexpr double DefaultWedgePressurePa = MantleDensity * Gravity * ArcSourceDepthM;
     static const PeridotiteMeltingCurve defaultCurve = dryPeridotiteCurve(DefaultWedgePressurePa);
-    static const double defaultSaturation = 12.0 * exact::pow(DefaultWedgePressurePa * 1e-9, 0.60)
-                                          + DefaultWedgePressurePa * 1e-9;
+    static const double defaultSaturation = hydrousPeridotiteWaterSatWtPercent(DefaultWedgePressurePa);
 
     const bool useDefault = (pressurePa == DefaultWedgePressurePa);
-    const double pressureGPa = pressurePa * 1e-9;
     const PeridotiteMeltingCurve curve = useDefault ? defaultCurve : dryPeridotiteCurve(pressurePa);
     if (!(curve.solidus > 0.0 && curve.cpxOut > curve.solidus && curve.liquidus > curve.cpxOut)) return {};
     // Xie & Tackley (2004), §2.3.1, credits/planet.md: scale remaining fertility cap
@@ -85,12 +95,11 @@ HydrousMantleMelt hydrousMantleMelting(double pressurePa, double kelvin, double 
     const double dry = std::min(capacity, equilibriumPeridotiteMeltFraction(curve, phaseKelvin));
     if (dry >= capacity || !(bulkWaterMassFraction > 0.0)) return {dry, dry};
 
-    constexpr double WaterPartition = 0.01;
     const double bulkWtPercent = 100.0 * std::min(1.0, bulkWaterMassFraction);
-    const double saturation = useDefault ? defaultSaturation : (12.0 * exact::pow(pressureGPa, 0.60) + pressureGPa);
+    const double saturation = useDefault ? defaultSaturation : hydrousPeridotiteWaterSatWtPercent(pressurePa);
     const auto predictedMelt = [&](double melt) {
-        const double water = std::min(saturation, bulkWtPercent / (WaterPartition + (1.0 - WaterPartition) * melt));
-        const double shift = 43.0 * std::sqrt(water * std::sqrt(water));
+        const double water = std::min(saturation, bulkWtPercent / (PeridotiteWaterPartition + (1.0 - PeridotiteWaterPartition) * melt));
+        const double shift = hydrousPeridotiteSolidusShiftK(water);
         return std::min(capacity, equilibriumPeridotiteMeltFraction(curve, phaseKelvin + shift));
     };
 

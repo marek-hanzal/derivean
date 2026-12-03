@@ -49,7 +49,9 @@ struct LidStrengthProfile {
 // Local strain invariant is in s⁻¹. Both outputs are averages through the lid.
 // Optional cratonShare (0..1) adds dehydrated cratonic keel strength (Hirth & Kohlstedt 1996; Jordan 1978).
 // Optional damage (0..1) weakens both ductile creep and brittle yield without a craton floor (Bercovici & Ricard 2014).
-// Optional baseKelvin tracks local sub-lid mantle temperature (capped at PrimordialSolidusK); felsicM enables
+// Optional baseKelvin tracks local sub-lid mantle temperature (conductive geotherm capped at
+// PrimordialSolidusK; values above PrimordialSolidusK encode positive sub-continental warming
+// anomalies for magma-assisted rifting, Buck 2004; Bialas et al. 2010); felsicM enables
 // wet quartz/feldspar lower-crustal ductile creep ("jelly sandwich"; Gleason & Tullis 1995; Burov & Watts 2006).
 // Optional minMaxViscosity ensures intact lithosphere stays >= 100x stiffer than underlying mantle on cooling.
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,

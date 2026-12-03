@@ -1,5 +1,6 @@
 // Cohesive Priority-Flood routing, lake settlement, fluvial/glacial/hillslope erosion and sediment sweeps sharing one graph (1159 lines).
 #include "sphere/fn/SphereSurface.hpp"
+#include "sphere/fn/WaterPhase.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -211,7 +212,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
             marineHead[i] = head;
             filled[i] = head;
             // Open seawater supplies moisture even if a fresh layer lies below it.
-            if (!settling && head > planet.freshwaterLevel[i] && kelvin > 271.35f) {
+            if (!settling && head > planet.freshwaterLevel[i] && kelvin > float(seawaterFreezeKelvin(planet.salinity))) {
                 const double demand = double(evaporativeDemand(kelvin - 273.15f)) * grid.area[i];
                 marineEvaporation += demand;
                 if (hasMarineStock && demand > 0.0) {
@@ -559,8 +560,14 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     if (dtYears > 0.0 && !exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("river exchanges must have one entry per cell");
     const RiverNetwork& flow = routeWater(planet, dtYears, false, riverFunding);
-    if (dtYears <= 0.0 || flow.order.empty()) return;
+    if (dtYears <= 0.0 || planet.elevation.size() != n) return;
     RiverWorkspace& ws = riverWorkspace();
+    if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
+    double releasedWater = 0.0;
+    auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)
+    preCover.resize(n);
+    for (size_t i = 0; i < n; ++i) preCover[i] = sedimentVolume(planet, i);
+    if (!flow.order.empty()) {
     auto& load = ws.load;
     auto& marineMouthQ = ws.marineMouthQ;
     auto& marineMouthLoad = ws.marineMouthLoad;
@@ -575,7 +582,6 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     if (sinkRingSpill.size() != n) sinkRingSpill.assign(n, Load{});
     dirtySpillCells.clear();
     activeMouths.clear();
-    if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
     const auto temperatureAt = [&](size_t cell) {
         return planet.temperature.empty() ? 288.15f : planet.temperature[cell];
     };
@@ -590,10 +596,6 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         }
     }
     const double dtMyr = dtYears / Myr;
-    double releasedWater = 0.0;
-    auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)
-    preCover.resize(n);
-    for (size_t i = 0; i < n; ++i) preCover[i] = sedimentVolume(planet, i);
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
         const size_t i = size_t(*it);
         const int32_t below = flow.downstream[i];
@@ -1033,6 +1035,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             }
         }
     }
+    } // end if (!flow.order.empty())
     // Mass-conserving nonlinear hillslope creep & bedrock landsliding diffusion
     // (Culling 1960; Roering et al. 1999; Montgomery & Brandon 2002; Avouac & Burov 1996,
     // credits/planet.md). Flat plains/cratons below the macro-relief threshold remain
@@ -1048,10 +1051,12 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         const bool hasCellEdges = grid.cellEdges.size() == n;
         const bool hasMagma = planet.magmaShare.size() == n;
         const bool hasAltered = !planet.alteredCrust.empty();
+        const bool hasFreshwater = planet.freshwaterLevel.size() == n;
         for (size_t i = 0; i < n; ++i) {
             if (hasMagma && planet.magmaShare[i] >= 0.35f) continue;
             const double elevI = double(planet.elevation[i]);
-            if (std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > elevI) continue;
+            const double freshI = hasFreshwater ? planet.freshwaterLevel[i] : DryWaterLevel;
+            if (std::max(freshI, marineLevelAt(planet, i)) > elevI) continue;
             const double availCheck = planet.felsic[i] + planet.basalt[i] + preCover[i]
                 + (hasAltered ? planet.alteredCrust[i].residue : 0.0);
             if (!(availCheck > 0.0)) continue;
@@ -1065,7 +1070,8 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             int lastIdx = -1;
             for (uint8_t k = 0; k < deg; ++k) {
                 const size_t nb = size_t(grid.neighbors[i][k]);
-                const double baseNb = std::max({double(planet.elevation[nb]), planet.freshwaterLevel[nb], marineLevelAt(planet, nb)});
+                const double freshNb = hasFreshwater ? planet.freshwaterLevel[nb] : DryWaterLevel;
+                const double baseNb = std::max({double(planet.elevation[nb]), freshNb, marineLevelAt(planet, nb)});
                 const double drop = elevI - baseNb;
                 if (drop <= HillslopeMinDropM) continue;
                 const int32_t eIdx = hasCellEdges ? grid.cellEdges[i][k] : -1;

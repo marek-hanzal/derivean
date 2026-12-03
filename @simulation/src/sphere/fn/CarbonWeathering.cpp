@@ -64,10 +64,15 @@ struct LandWeatheringSupply {
 };
 
 // Exhumation-limited fresh silicate Ca supply rate (mol/(m² yr)) from rock composition
-// and actual relief/runoff mechanical erosion rate E_dot (Foley 2015 Eq. 11; West 2012).
+// and actual mechanical erosion rate E_dot (Foley 2015 Eq. 11; West 2012, credits/planet.md).
+// When stepExchange from erodeSphereSurface is provided, fresh mineral supply uses the exact
+// mesh-independent bedrock exhumation plus net freshly deposited glacial/fluvial/talus rock flour
+// (zero double-counting and zero mesh-dependent macroGrad threshold). Falls back to macro-slope
+// scaling only in standalone callers without a preceding erosion pass.
 LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double basaltM,
                                            double felsicSedimentM, double basaltSedimentM, double coverM,
-                                           double slope, double runoff) {
+                                           double slope, double runoff, double area,
+                                           const SphereRiverExchange* ex, double exchangeDtYears) {
     const double access = std::min(lid, LandReactionDepth);
     if (access <= 0.0) return {};
     const double sedimentShare = coverM > 0.0 ? std::min(1.0, access / coverM) : 0.0;
@@ -77,6 +82,14 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
     const double totalCaInZone = FelsicCaMolM3 * (felsicReach + sedimentShare * felsicSedimentM)
                                + MaficCaMolM3 * (basaltReach + sedimentShare * basaltSedimentM);
     const double meanCaMolM3 = totalCaInZone / access;
+    if (ex && exchangeDtYears > 0.0 && area > 0.0) {
+        const double bedCa = FelsicCaMolM3 * ex->removedM3[0] + MaficCaMolM3 * ex->removedM3[1];
+        const double netDepF = std::max(0.0, ex->depositedM3[0] - ex->removedM3[2]);
+        const double netDepB = std::max(0.0, ex->depositedM3[1] - ex->removedM3[3]);
+        const double depCa = FelsicCaMolM3 * netDepF + MaficCaMolM3 * netDepB;
+        const double erodedCaRate = (bedCa + depCa) / (area * exchangeDtYears);
+        return {meanCaMolM3 * BackgroundExhumationMYr + erodedCaRate, meanCaMolM3};
+    }
     const double slopeFactor = std::min(1.0, slope / 0.012);
     const double runoffFactor = std::min(2.5, std::max(0.0, runoff) / ReferenceRunoff);
     const double exhumationMYr = BackgroundExhumationMYr + OrogenicExhumationMYr * slopeFactor * runoffFactor;
@@ -85,11 +98,14 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
 
 } // namespace
 
-CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Workers* workers) {
+CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Workers* workers,
+                                              std::span<const SphereRiverExchange> stepExchange,
+                                              double exchangeDtYears) {
     CarbonWeatheringCache cache;
     if (planet.surfaceWater <= 0.0 || !planet.grid) return cache;
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
+    const bool hasStepExchange = stepExchange.size() == n && exchangeDtYears > 0.0;
     const bool hasRain = planet.precipitation.size() == n;
     const bool hasTemperature = planet.temperature.size() == n;
     const bool hasFreshwater = planet.freshwaterLevel.size() == n;
@@ -125,8 +141,9 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                 double solidShare = hasMagmaShare ? 1.0 - double(planet.magmaShare[size_t(i)]) : 1.0;
                 if (hasLava && planet.magmaticCrust[size_t(i)].lava.volume > 0.0) {
                     const double lava = planet.magmaticCrust[size_t(i)].lava.volume / area;
-                    const double relief = hasSlope ? length(planet.macroGrad[size_t(i)]) * std::sqrt(area) : 0.0;
-                    solidShare *= 1.0 - lava / std::max(lava, relief);
+                    // Mesh-independent sub-grid lava blanket sealing scale (~50 m solidifying flow sheet).
+                    constexpr double LavaSealScaleM = 50.0;
+                    solidShare *= LavaSealScaleM / (lava + LavaSealScaleM);
                 }
                 if (solidShare <= 0.0) continue;
                 const double basalt = planet.basalt[size_t(i)] / area;
@@ -141,7 +158,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                 const double kelvin = hasTemperature ? planet.temperature[size_t(i)] : planet.surfaceKelvin;
                 if (head != DryWaterLevel && saltDepth > 0.0) {
                     const double marineCover = cover + felsic;
-                    const double coverSeal = std::clamp(1.0 - std::max(0.0, marineCover - 1000.0) / 5000.0, 0.0, 1.0);
+                    const double coverSeal = hydrothermalCoverAttenuation(marineCover);
                     const double basaltReach = std::min({basalt, std::max(0.0, lid - marineCover),
                                                          CrustHydrationDepthM * coverSeal});
                     if (basaltReach <= 0.0) continue;
@@ -155,8 +172,9 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                     const double runoff = runoffOf(planet.precipitation[size_t(i)], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
                     const double slope = hasSlope ? length(planet.macroGrad[size_t(i)]) : 0.0;
-                    const auto [supplyRate, caConc] = landSupplyRateMolM2Yr(lid, felsic, basalt, felsicSediment, basaltSediment,
-                                                                            cover, slope, runoff);
+                    const auto [supplyRate, caConc] = landSupplyRateMolM2Yr(
+                        lid, felsic, basalt, felsicSediment, basaltSediment, cover, slope, runoff,
+                        area, hasStepExchange ? &stepExchange[size_t(i)] : nullptr, exchangeDtYears);
                     if (supplyRate <= 0.0 || caConc <= 0.0) continue;
                     const double kineticBase = (caConc / FelsicReferenceMolM3) * (runoff / ReferenceRunoff)
                         * approx::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);

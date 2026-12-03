@@ -281,14 +281,9 @@ const MeltingSlice<DryDepthSegments>& dryMeltingSlice() {
     return slice;
 }
 
-double waterSaturationWtPercent(double pressurePa) {
-    const double pSatGPa = std::min(3.0, std::max(0.0, pressurePa) * 1e-9);
-    return 12.0 * exact::pow(pSatGPa, 0.60) + pSatGPa;
-}
-
 double hydrousSolidusPotentialK(double pressurePa, double bulkWaterReq) {
-    const double w0 = std::min(waterSaturationWtPercent(pressurePa), bulkWaterReq);
-    const double shift = 43.0 * std::sqrt(w0 * std::sqrt(w0));
+    const double w0 = std::min(hydrousPeridotiteWaterSatWtPercent(pressurePa), bulkWaterReq);
+    const double shift = hydrousPeridotiteSolidusShiftK(w0);
     return (dryPeridotiteCurve(pressurePa).solidus - shift) * exact::exp(-Adiabat * pressurePa);
 }
 
@@ -337,15 +332,14 @@ double bisectHydrousOnset(double potentialK, double pStart, double bulkWaterReq)
 double hydrousMeltAt(double potentialK, double pressurePa, double waterMassFraction) {
     const auto curve = dryPeridotiteCurve(pressurePa);
     const double unmeltedK = potentialK * exact::exp(Adiabat * pressurePa);
-    constexpr double WaterPartition = 0.01;
     const double bulkWtPercent = 100.0 * std::min(1.0, waterMassFraction);
-    const double saturation = waterSaturationWtPercent(pressurePa);
-    const double w0 = std::min(saturation, bulkWtPercent / WaterPartition);
-    const double maxShift = 43.0 * std::sqrt(w0 * std::sqrt(w0));
+    const double saturation = hydrousPeridotiteWaterSatWtPercent(pressurePa);
+    const double w0 = std::min(saturation, bulkWtPercent / PeridotiteWaterPartition);
+    const double maxShift = hydrousPeridotiteSolidusShiftK(w0);
     if (unmeltedK + maxShift <= curve.solidus) return 0.0;
     const auto residual = [&](double f) {
-        const double water = std::min(saturation, bulkWtPercent / (WaterPartition + (1.0 - WaterPartition) * f));
-        const double shift = 43.0 * std::sqrt(water * std::sqrt(water));
+        const double water = std::min(saturation, bulkWtPercent / (PeridotiteWaterPartition + (1.0 - PeridotiteWaterPartition) * f));
+        const double shift = hydrousPeridotiteSolidusShiftK(water);
         return equilibriumPeridotiteMeltFraction(curve, unmeltedK * exact::exp(-EntropyRatio * f) + shift) - f;
     };
     const double hi = equilibriumPeridotiteMeltFraction(curve, unmeltedK + maxShift);

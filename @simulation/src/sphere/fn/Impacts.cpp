@@ -17,6 +17,8 @@
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "astronomy/constant/Sky.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
 #include <algorithm>
@@ -28,8 +30,8 @@ namespace {
 
 constexpr double kTntJPerKt = 4.184e12;       // J per kiloton TNT
 constexpr double kDragCd = 2.0;               // hypersonic blunt-body drag coefficient
-constexpr double kSecondsPerYear = 365.2422 * 86400.0;
-constexpr double kRockThermalDiff = 1.0e-6;   // m^2/s silicate thermal diffusivity (Carslaw & Jaeger 1959)
+constexpr double kSecondsPerYear = JulianYear;
+constexpr double kRockThermalDiff = SilicateThermalDiffusivity;
 constexpr double kTargetStrengthPa = 5.0e7;   // 50 MPa competent rock Poncelet resistance
 
 double smooth01(double e0, double e1, double x) {

@@ -3,25 +3,39 @@
 namespace derivean::sim {
 
 inline constexpr double BasaltDensity = 2990.0;        // kg/m³, shallow mafic crust
+inline constexpr double MoltenDensityFactor = 0.90;    // ~10% volume expansion on fusion (Lange & Carmichael 1987)
+inline constexpr double BasaltLiquidDensityKgM3 = BasaltDensity * MoltenDensityFactor; // ~2691 kg/m³
 inline constexpr double FelsicDensity = 2835.0;        // kg/m³, whole continental crust mean, Christensen & Mooney (1995)
 inline constexpr double AsthenosphereDensity = 3200.0; // kg/m³, hot asthenospheric mantle (~1300 °C), Lachenbruch & Morgan (1990)
 inline constexpr double ResidualDensity = 3490.0;      // kg/m³, eclogite residue, Jain et al. (2019), credits/planet.md
 // Extractable MORB fraction in NCFMAS-O pyrolite (Nakagawa et al. 2012, credits/planet.md).
 inline constexpr double PrimordialBasaltFraction = 0.17;
+// Archean cratonic peridotite melt-depletion ceiling (~30% F; Jordan 1978; Lee et al. 2011).
+inline constexpr double CratonMaxDepletionPercent = 30.0;
 inline constexpr double SedimentDensity = 2550.0; // kg/m³, bulk sedimentary rock
 // Solid thickness carried by a representative shallow subduction channel (Lallemand et al. 2024, credits/planet.md).
 inline constexpr double TrenchSedimentCapacityM = 625.0;
 inline constexpr double FelsicConductivity = 2.3; // W/(m K), felsic continental crust, Jaupart & Mareschal (2015), credits/planet.md
 inline constexpr double CrustalRadiogenicProductionWm3 = 1.05e-6; // W/m³, continental crust radiogenic heat at 4.6 Gyr, Jaupart et al. (2015), credits/planet.md
 inline constexpr double LithosphereExpansion = 3.0e-5; // K⁻¹ shallow mantle, Parsons & Sclater (1977), credits/planet.md
+inline constexpr double LithosphereYoungsModulusPa = 70.0e9; // Pa, Turcotte & Schubert (2014)
+inline constexpr double LithospherePoissonRatio = 0.25;      // Turcotte & Schubert (2014)
 inline constexpr double LithosphereViscosity = 2.0e22; // Pa s reference viscosity for silicate rock
+// Physical fault-gouge friction floor (serpentinite/smectite phyllosilicate shear zones;
+// Saffer & Tobin 2011; Gao & Wang 2014; Li & Gurnis 2024, credits/planet.md).
+inline constexpr double MinFaultFriction = 0.04;
 // Oceanic low-viscosity asthenospheric shear layer (~2.5e19 Pa s over 200 km -> BasalDrag = 1.25e14 Pa s/m;
 // Paulson & Richards 2009; Becker 2006; Conrad & Lithgow-Bertelloni 2006, credits/planet.md).
 inline constexpr double AsthenosphereViscosity = 2.5e19; // Pa s, effective steady shear layer
 inline constexpr double AsthenosphereShearDepthM = 200'000.0;
 inline constexpr double BasalDrag = AsthenosphereViscosity / AsthenosphereShearDepthM;
+// Maximum conductive lithospheric root depth (Archean cratonic keels; Lee et al. 2011).
+inline constexpr double MaxLithosphereDepthM = 300'000.0;
 
-// Representative slab depth at the volcanic arc. Syracuse & Abers (2006), credits/planet.md.
+// Representative slab depth at the volcanic arc (Syracuse & Abers 2006), slab-mantle decoupling
+// depth (Wada & Wang 2009 §4.1), and representative arc-wedge melt source depth.
 inline constexpr double ArcDepthM = 100'000.0;
+inline constexpr double ArcDecouplingDepthM = 70'000.0;
+inline constexpr double ArcSourceDepthM = 55'000.0;
 
 } // namespace derivean::sim

@@ -1,5 +1,6 @@
-// Planetary geology audit CLI (361 lines): runs deep-time evolution, prints
-// physical Earth-reference diagnostics and renders equirectangular PNG maps.
+// Planetary geology audit CLI (472 lines): runs deep-time evolution, prints
+// physical Earth-reference diagnostics, honeycomb/Nyquist terrain sensors,
+// optional --fail-fast guardrails, and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -7,14 +8,17 @@
 #include "diagnostics/fn/Png.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/fn/CarbonWeathering.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereHypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
@@ -77,7 +81,98 @@ void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
     writePng(path, W, H, rgb);
 }
 
-void printRow(const SpherePlanet& p, double wallSec) {
+struct TerrainArtifactDiag {
+    double maxSpikeM{};
+    double p95SpikeM{};
+    double nyquistPct{};
+    double maxMagmaKm{};
+    double maxLandElevM{};
+    int landCells{};
+};
+
+TerrainArtifactDiag measureTerrainArtifacts(const SpherePlanet& p) {
+    TerrainArtifactDiag out;
+    const IcoGrid& g = *p.grid;
+    const int n = g.cells;
+    const bool hasOcean = p.surfaceWater > 0.0 && p.seaLevel > DryWaterLevel * 0.5;
+    const bool hasMagma = p.magmaticCrust.size() == size_t(n);
+    std::vector<double> spikes;
+    spikes.reserve(size_t(n / 4));
+    std::vector<int8_t> signCell(size_t(n), 0);
+    for (int i = 0; i < n; ++i) {
+        if (hasMagma) {
+            const auto& m = p.magmaticCrust[size_t(i)];
+            const double magKm = (m.intrusion.volume + m.felsic.volume + m.lava.volume) / g.area[size_t(i)] / 1000.0;
+            out.maxMagmaKm = std::max(out.maxMagmaKm, magKm);
+        }
+        if (hasOcean && p.oceanWet[size_t(i)]) continue;
+        ++out.landCells;
+        const double ei = double(p.elevation[size_t(i)]);
+        const double rel = hasOcean ? ei - p.seaLevel : ei;
+        out.maxLandElevM = std::max(out.maxLandElevM, rel);
+        const uint8_t deg = g.degree[size_t(i)];
+        if (deg == 0) continue;
+        double nbMean = 0.0;
+        int landNb = 0;
+        for (uint8_t k = 0; k < deg; ++k) {
+            const size_t nb = size_t(g.neighbors[size_t(i)][k]);
+            if (hasOcean && p.oceanWet[nb]) continue;
+            nbMean += double(p.elevation[nb]);
+            ++landNb;
+        }
+        if (landNb == 0) continue;
+        nbMean /= double(landNb);
+        const double dev = ei - nbMean;
+        if (dev > 0.0 && landNb >= int(deg) - 1) {
+            out.maxSpikeM = std::max(out.maxSpikeM, dev);
+            spikes.push_back(dev);
+        }
+        if (dev > 250.0) signCell[size_t(i)] = 1;
+        else if (dev < -250.0) signCell[size_t(i)] = -1;
+    }
+    if (!spikes.empty()) {
+        std::sort(spikes.begin(), spikes.end());
+        out.p95SpikeM = spikes[size_t(0.95 * double(spikes.size() - 1))];
+    }
+    int landEdges = 0, flipEdges = 0;
+    for (const auto& e : g.edges) {
+        if (hasOcean && (p.oceanWet[size_t(e.left)] || p.oceanWet[size_t(e.right)])) continue;
+        ++landEdges;
+        const int8_t sa = signCell[size_t(e.left)];
+        const int8_t sb = signCell[size_t(e.right)];
+        if (sa != 0 && sb != 0 && sa == -sb) ++flipEdges;
+    }
+    out.nyquistPct = landEdges > 0 ? 100.0 * double(flipEdges) / double(landEdges) : 0.0;
+    return out;
+}
+
+std::string checkFailFastGuardrails(const SpherePlanet& p, const TerrainArtifactDiag& td, double uLidCmYr, double felKm, double basMeanKm) {
+    const double rErr = budgetError(p), wErr = waterBudgetError(p);
+    const double cErr = carbonBudgetError(p), caErr = calciumBudgetError(p);
+    if (!std::isfinite(p.state.mantlePotentialKelvin) || !std::isfinite(p.surfaceKelvin) || !std::isfinite(uLidCmYr))
+        return "non-finite state detected";
+    if (rErr > 1.0e-12 || wErr > 1.0e-12 || cErr > 1.0e-12 || caErr > 1.0e-12)
+        return "conservation leak > 1e-12 (rock=" + std::to_string(rErr) + " water=" + std::to_string(wErr)
+            + " carbon=" + std::to_string(cErr) + " calcium=" + std::to_string(caErr) + ")";
+    const double ageMyr = p.time / 1.0e6;
+    if (ageMyr >= 100.0 && td.maxMagmaKm > 15.0)
+        return "stagnant magma spire (" + std::to_string(td.maxMagmaKm) + " km > 15 km)";
+    if (ageMyr >= 100.0 && td.maxLandElevM > 11'000.0)
+        return "extreme land elevation (" + std::to_string(td.maxLandElevM) + " m > 11000 m)";
+    if (ageMyr >= 1'000.0 && ageMyr <= 5'000.0) {
+        if (uLidCmYr > 20.0)
+            return "runaway plate speed (" + std::to_string(uLidCmYr) + " cm/yr > 20 cm/yr)";
+        if (p.state.mantlePotentialKelvin < 1490.0)
+            return "mantle overcooled (" + std::to_string(p.state.mantlePotentialKelvin) + " K < 1490 K)";
+        if (felKm < 1.5)
+            return "continental felsic starvation (" + std::to_string(felKm) + " km < 1.5 km)";
+        if (basMeanKm < 2.5)
+            return "basalt crust starvation (" + std::to_string(basMeanKm) + " km < 2.5 km)";
+    }
+    return {};
+}
+
+void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullptr, double* outFelKm = nullptr, double* outOcnBasKm = nullptr) {
     const IcoGrid& grid = *p.grid;
     const int n = grid.cells;
     double area = 0.0, lidSum = 0.0, basSum = 0.0, felSum = 0.0, contArea = 0.0, landArea = 0.0;
@@ -134,14 +229,20 @@ void printRow(const SpherePlanet& p, double wallSec) {
     std::sort(basKm.begin(), basKm.end());
     const double bP95 = basKm[size_t(0.95 * (n - 1))];
     const double liqPct = p.ledger.waterInventory > 0.0 ? 100.0 * p.surfaceWater / p.ledger.waterInventory : 0.0;
+    const double uLidCmYr = 100.0 * std::sqrt(u2 / area);
+    const double felMeanKm = felSum / area / 1000.0;
+    const double basMeanKm = basSum / area / 1000.0;
+    if (outULidCmYr) *outULidCmYr = uLidCmYr;
+    if (outFelKm) *outFelKm = felMeanKm;
+    if (outOcnBasKm) *outOcnBasKm = basMeanKm;
     std::printf("%7.1f %6.0f %6.1f %6.3f %6.3f %6.3f %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f %6.0f %6.0f %5.2f %5.2f %5.1f %5.1f %6.2f %5.2f %5.1f\n",
         p.time / 1e6, p.state.mantlePotentialKelvin, p.surfaceKelvin,
         p.state.mantleHeatFlux, p.state.heatPipeFlux, p.state.co2Bar, liqPct,
-        lidSum / area / 1000.0, basSum / area / 1000.0, bP95, felSum / area / 1000.0,
+        lidSum / area / 1000.0, basMeanKm, bP95, felMeanKm,
         100.0 * contArea / area, 100.0 * landArea / area,
         landArea > 0.0 ? landElev / landArea : 0.0,
         oceanArea > 0.0 ? oceanElev / oceanArea : 0.0,
-        100.0 * p.mantle.rmsSpeed, 100.0 * std::sqrt(u2 / area),
+        100.0 * p.mantle.rmsSpeed, uLidCmYr,
         100.0 * deformArea / area, 100.0 * subArea / area,
         dragSum > 0.0 ? pullSum / dragSum : 0.0, corr, wallSec);
     std::fflush(stdout);
@@ -159,6 +260,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     const bool enableProfile = arguments.number("profile", 0) != 0;
     const bool enableTrace = arguments.number("trace", 0) != 0;
     const bool checkHypso = arguments.number("check-hypsometry", 0) != 0;
+    const bool failFast = arguments.number("fail-fast", 0) != 0;
     SphereProfile profile{};
     if (enableProfile) setActiveSphereProfile(&profile);
     Workers::setCurrentThreadHints(WorkerQos::Interactive, "terra-main");
@@ -207,7 +309,19 @@ int sphereAuditCommand(const Arguments& arguments) {
         const auto s0 = std::chrono::steady_clock::now();
         planet = seekSpherePlanet(planet, ages[k], &workers, traceCb);
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
-        printRow(planet, sec);
+        double rowULid = 0.0, rowFelKm = 0.0, rowBasKm = 0.0;
+        printRow(planet, sec, &rowULid, &rowFelKm, &rowBasKm);
+        if (failFast) {
+            const TerrainArtifactDiag td = measureTerrainArtifacts(planet);
+            const std::string failReason = checkFailFastGuardrails(planet, td, rowULid, rowFelKm, rowBasKm);
+            if (!failReason.empty()) {
+                std::fprintf(stderr, "FAIL-FAST ABORT at %.1f Myr: %s (maxSpike=%.0f m p95Spike=%.0f m nyq=%.1f%% maxMag=%.2f km)\n",
+                             planet.time / 1.0e6, failReason.c_str(), td.maxSpikeM, td.p95SpikeM, td.nyquistPct, td.maxMagmaKm);
+                std::fflush(stderr);
+                if (enableProfile) setActiveSphereProfile(nullptr);
+                return 2;
+            }
+        }
         if (!out.empty() && (ages[k] == 50e6 || ages[k] == 200e6 || ages[k] == 1000e6 || ages[k] == 2500e6 ||
                              ages[k] == 4600e6 || ages[k] == 7000e6 || ages[k] == maxAge)) {
             const int myr = int(std::lround(ages[k] / 1e6));
@@ -294,6 +408,65 @@ int sphereAuditCommand(const Arguments& arguments) {
     const SphereHypsometry hypso = measureSphereHypsometry(planet);
     const SphereHypsometryGate hypsoGate = checkSphereHypsometry(hypso);
     printSphereHypsometry(hypso, checkHypso ? &hypsoGate : nullptr);
+    const TerrainArtifactDiag td = measureTerrainArtifacts(planet);
+    std::printf("Terrain diag: max1CellSpike=%.0f m (p95=%.0f m) | nyquist2Cell=%.1f%% | maxMagma=%.2f km (landCells=%d)\n",
+        td.maxSpikeM, td.p95SpikeM, td.nyquistPct, td.maxMagmaKm, td.landCells);
+    {
+        double posDivKm2Yr = 0.0, riftDivKm2Yr = 0.0, intactDivKm2Yr = 0.0;
+        double trenchAdjDivKm2Yr = 0.0, dipoleDivKm2Yr = 0.0, contDivKm2Yr = 0.0;
+        double riftRidgeKm3Yr = 0.0, intactRidgeKm3Yr = 0.0, carbonSrcKm3Yr = 0.0;
+        int posDivCells = 0, riftCells = 0;
+        std::vector<uint8_t> trenchCell(size_t(g.cells), 0);
+        for (const auto& c : planet.tectonics.underthrust) {
+            const auto& e = g.edges[size_t(c.edge)];
+            trenchCell[size_t(e.left)] = 1;
+            trenchCell[size_t(e.right)] = 1;
+        }
+        const double basaltFrac = mantleBasaltFraction(planet);
+        const double pot = planet.state.mantlePotentialKelvin;
+        const double mantleMass = totalAreaSum * (mantleSolidMassKgM2(pot) + mantleMeltMassKgM2(pot));
+        const double solidMass = totalAreaSum * mantleSolidMassKgM2(pot);
+        const double wFrac = solidMass > 0.0
+            ? std::clamp(planet.ledger.trappedWater * 1000.0 / solidMass, 0.0, 0.05) : 0.0;
+        const auto wLookup = prepareMantleWaterLookup(wFrac);
+        for (int i = 0; i < g.cells; ++i) {
+            const double a = g.area[size_t(i)];
+            const double posDiv = std::max(0.0, double(planet.divergence[size_t(i)]));
+            if (posDiv > 0.0) {
+                ++posDivCells;
+                const double dmg = planet.tectonics.damage.empty()
+                    ? 0.0 : std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0);
+                const double dA = a * posDiv / 1.0e6;
+                posDivKm2Yr += dA;
+                riftDivKm2Yr += dA * dmg;
+                intactDivKm2Yr += dA * (1.0 - dmg);
+                if (dmg > 0.5) ++riftCells;
+                if (planet.felsic[size_t(i)] / a >= 8000.0) contDivKm2Yr += dA;
+                bool adjTrench = trenchCell[size_t(i)] != 0;
+                bool hasNegNbr = false;
+                for (uint8_t k = 0; k < g.degree[size_t(i)]; ++k) {
+                    const int nb = g.neighbors[size_t(i)][k];
+                    if (trenchCell[size_t(nb)]) adjTrench = true;
+                    if (double(planet.divergence[size_t(nb)]) < -0.25 * posDiv) hasNegNbr = true;
+                }
+                if (adjTrench) trenchAdjDivKm2Yr += dA;
+                if (hasNegNbr) dipoleDivKm2Yr += dA;
+            }
+            const auto ms = mantleMeltSupply(planet, i, {}, 1.0, &wLookup, basaltFrac);
+            riftRidgeKm3Yr += ms.ridgeOpenVolume / 1.0e9;
+            intactRidgeKm3Yr += std::max(0.0, ms.magma.volume - ms.buoyantVolume - ms.ridgeOpenVolume) / 1.0e9;
+            carbonSrcKm3Yr += ms.carbonSourceVolume / 1.0e9;
+        }
+        const double cPerM3 = mantleMass > 0.0 ? planet.carbon.mantleMol * BasaltDensity / mantleMass : 0.0;
+        const double rawRidgeC = carbonSrcKm3Yr * 1.0e9 * cPerM3 / 1.0e12;
+        const double weatherTmol = weatherableCationsMol(planet, planet.state.co2Bar * 1.0e5, planet.carbon.oceanPH, 1.0, &workers) / 1.0e12;
+        std::printf("Melt/Carbon diag: posDiv=%.2f km2/yr (rift=%.2f intact=%.2f trenchAdj=%.2f dipole=%.2f cont=%.2f, cells=%d rift>0.5=%d) | rdgVol(rift=%.2f intact=%.2f) km3/yr | basFrac=%.3f | rawC=%.1f Tmol/yr wthr(pH%.2f)=%.1f Tmol/yr | C(atm=%.2g mnt=%.2g carb=%.2g bur=%.2g slb=%.2g)\n",
+            posDivKm2Yr, riftDivKm2Yr, intactDivKm2Yr, trenchAdjDivKm2Yr, dipoleDivKm2Yr, contDivKm2Yr,
+            posDivCells, riftCells,
+            riftRidgeKm3Yr, intactRidgeKm3Yr, basaltFrac, rawRidgeC, planet.carbon.oceanPH, weatherTmol,
+            atmosphericCarbonMol(planet), planet.carbon.mantleMol, planet.carbon.carbonateMol,
+            planet.carbon.buriedCarbonateMol, planet.carbon.slabMol);
+    }
     if (enableProfile) {
         setActiveSphereProfile(nullptr);
         const uint64_t totalUs = profile.mantleUs + profile.heatPipesUs + profile.planetHeatUs

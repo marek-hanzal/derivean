@@ -187,6 +187,12 @@ inline constexpr double SlabArcDepthM = 100'000.0;
 // Exact IEEE-754 hypot(SlabArcDepthM = 100 km, SlabArcOffsetM = 227.5 km).
 inline constexpr double SlabArcPathM = 0x1.e55e062a166b0p+17;
 inline constexpr double SlabDescent = SlabArcDepthM / SlabArcPathM;
+// Net horizontal slab-pull transmission efficiency (~14% of negative buoyancy weight;
+// Schellart 2004; Conrad & Lithgow-Bertelloni 2002, credits/planet.md), active trench
+// pull threshold (~0.05% of active slab pull), and upper-mantle deep-slab residence time.
+inline constexpr double SlabStressGuideEfficiency = 0.14;
+inline constexpr double ActiveSlabPullKgPerM = 1.0e10;
+inline constexpr double DeepSlabResidenceYears = 24.0e6;
 // Li & Gurnis (2024), credits/planet.md: characteristic shear-zone weakening slip (~6 km).
 inline constexpr double SlabFaultWeakeningSlipM = 6'000.0;
 

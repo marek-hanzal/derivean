@@ -1,3 +1,4 @@
+#include "astronomy/constant/Sky.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/MantleMelting.hpp"
@@ -12,7 +13,7 @@ namespace derivean::sim {
 namespace {
 
 constexpr double MinSiteCosSep = 0.9948; // ~5.8 degrees between distinct source sites
-constexpr double YearSeconds = 365.2422 * 86400.0;
+constexpr double YearSeconds = JulianYear;
 
 struct CandidateSite {
     int32_t cell{};

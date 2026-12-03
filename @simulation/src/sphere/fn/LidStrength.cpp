@@ -1,4 +1,4 @@
-// Lithospheric yield-strength envelope (336 lines): unified 2 K L1 lookup for olivine creep,
+// Lithospheric yield-strength envelope (374 lines): unified 2 K L1 lookup for olivine creep,
 // wet-quartz lower-crustal creep, and smooth Mei/Evans-Goetze Peierls plasticity plus damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 

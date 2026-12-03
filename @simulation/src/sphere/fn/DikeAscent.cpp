@@ -17,9 +17,6 @@
 namespace derivean::sim {
 namespace {
 
-// Huppert & Sparks (1988), Table 1; Giordano et al. (2008), Table 1, credits/planet.md.
-constexpr double BasaltLiquidDensityKgM3 = 2700.0;
-
 // Giordano et al. (2008) VFT melt viscosity for tholeiitic/arc basalt as a function
 // of actual magma temperature (K) and dissolved H2O (wt%): log10(η) = A + B(H2O)/(T - C(H2O)).
 double basaltMeltViscosityPaS(double magmaKelvin, double waterWtPct) {
@@ -39,9 +36,7 @@ constexpr double CollectionSeconds = 1.0e11;
 // Rivalta & Dahm (2006), §5.2, credits/planet.md. Effective fracture toughness
 // at dike scale matched to lithospheric elastic moduli.
 constexpr double FractureToughnessPaSqrtM = 100.0e6;
-constexpr double YoungModulusPa = 70.0e9;
-constexpr double Poisson = 0.25;
-constexpr double ShearModulusPa = YoungModulusPa / (2.0 * (1.0 + Poisson));
+constexpr double ShearModulusPa = LithosphereYoungsModulusPa / (2.0 * (1.0 + LithospherePoissonRatio));
 constexpr double DiffusivityM2s = SilicateConductivity / (BasaltDensity * SilicateHeatCapacity);
 
 constexpr int CoolingIntervals = 128;
@@ -172,7 +167,7 @@ double dikeExtrusiveShare(const DikeSupply& supply, std::span<const DikeRoofLaye
     // dike propagation independent of step duration dt (no dt⁴ cutoff below 3169 yr).
     const double radius = dikeHeadRadiusM(gradient);
     const double radiusSq = radius * radius;
-    const double criticalVolume = (16.0 * (1.0 - Poisson) / (9.0 * ShearModulusPa)) * gradient * radiusSq * radiusSq;
+    const double criticalVolume = (16.0 * (1.0 - LithospherePoissonRatio) / (9.0 * ShearModulusPa)) * gradient * radiusSq * radiusSq;
     const double strike = std::sqrt(std::min(supply.areaM2, 4.0 * radiusSq));
     if (!(strike > 0.0)) return 0.0;
     const double steadyFluxRateM2s = (scale / supply.areaM2) * (strike * liquidVol) / supply.seconds;

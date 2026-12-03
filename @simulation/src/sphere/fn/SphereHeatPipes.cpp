@@ -38,10 +38,6 @@
 namespace derivean::sim {
 namespace {
 
-// Syracuse & Abers (2006) & Grove et al. (2012), credits/planet.md. Hydrous
-// sub-arc wedge melt originates at ~55 km and feeds focused volcanic conduits
-// along the arc front.
-constexpr double ArcSourceDepthM = 55'000.0;
 // Active ridge/arc neovolcanic dike-injection zone width (~1.5 km, matching the
 // dike-head catchment scale 2*R in DikeAscent.cpp), keeping axial flux per
 // unit strike length independent of mesh spacing and time-step size.
@@ -357,20 +353,22 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 stock.water = drainAll ? 0.0 : stock.water - drainW;
                 return drainVol;
             };
-            // Any liquid magma extending below the base of the solid conductive lithosphere
-            // (solidLid) sits inside the convecting asthenosphere and drains back to the mantle
-            // conservatively (volume, enthalpy, water), preventing stagnant molten pile-ups.
-            auto drainSubLidMagma = [&](double solidCrustM) {
-                const double magmaColM = (hot.lava.volume + hot.felsic.volume + hot.intrusion.volume) / area;
-                if (solidCrustM + magmaColM <= depth) return;
-                double excessVol = (solidCrustM + magmaColM - depth) * area;
+            // Any dense mafic liquid magma (intrusion/lava) whose own molten column exceeds the
+            // solid conductive lithosphere thickness (solidLid) protrudes into the convecting
+            // asthenosphere and drains back to the mantle conservatively (volume, enthalpy, water),
+            // preventing stagnant 30-80 km molten pile-ups. Buoyant granitic/felsic melt
+            // (2420-2550 kg/m³ vs 3300 kg/m³ mantle) never sinks into the mantle while a solid lid
+            // exists (depth > 0); thin hot arc/ridge chambers (< depth) remain hosted in the crust
+            // and solidify via convective roof cooling.
+            auto drainSubLidMagma = [&]() {
+                const double maficMagmaM = (hot.lava.volume + hot.intrusion.volume) / area;
+                if (maficMagmaM <= depth) return;
+                double excessVol = (maficMagmaM - depth) * area;
                 excessVol -= drainMagmaStock(hot.intrusion, excessVol, false);
-                excessVol -= drainMagmaStock(hot.felsic, excessVol, true);
                 if (hot.lava.volume / area > depth)
                     drainMagmaStock(hot.lava, hot.lava.volume - depth * area, false);
             };
-            const double preSolidCrustM = (sedimentVolume(planet, i) + planet.felsic[i] + planet.basalt[i]) / area;
-            drainSubLidMagma(preSolidCrustM);
+            drainSubLidMagma();
             const double volume = fraction * arrival[i].magma.volume;
             const double enthalpy = fraction * arrival[i].magma.enthalpy;
             const double water = waterPerSourceVolume * arrival[i].waterSourceVolume + arcWaterAbsorbed[size_t(i)];
@@ -545,8 +543,8 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             // Annen et al. 2006, credits/planet.md).
             constexpr double MaxChamberCoolingHaloM = 35'000.0;
             const double solidRoofM = std::min(depth, (sedimentCover + felsicCover + planet.basalt[i]) / area);
-            const double intrusionRoofM = solidRoofM > 0.0
-                ? std::clamp(solidRoofM, 1'000.0, MaxChamberCoolingHaloM) : depth;
+            const double intrusionRoofM = std::clamp(
+                solidRoofM > 0.0 ? solidRoofM : depth, 1'000.0, MaxChamberCoolingHaloM);
             const double felsicRoofM = std::clamp(
                 solidRoofM > 0.0 ? solidRoofM : basaltBottom, 1'000.0, MaxChamberCoolingHaloM);
             const double intrusionThickM = (hot.intrusion.volume + 0.5 * maficIntrusive.volume) / area;
@@ -624,8 +622,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     transfer.waterCrystallized += crystallizedLava.water + crystallizedIntrusion.water;
                 }
             }
-            const double postSolidCrustM = (sedimentCover + planet.felsic[i] + planet.basalt[i]) / area;
-            drainSubLidMagma(postSolidCrustM);
+            drainSubLidMagma();
             transfer.waterInMagma += hot.intrusion.water + hot.lava.water + hot.felsic.water;
             transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;
             if (extrusive.volume > 0.05 * area) {

@@ -153,7 +153,6 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     // Follow the terrain and emplacement stack from the exposed surface.
     // Molten silicate stocks are ~10% less dense than solid rock (Stolper et al. 1981).
     // Only the part of a sinking layer above the Stefan front carries lid.
-    constexpr double MoltenDensityFactor = 0.90;
     addLayer(magma.lava.volume, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
@@ -258,7 +257,6 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     };
     static constexpr MagmaticCrust EmptyMagma{};
     const auto& magma = planet.magmaticCrust.empty() ? EmptyMagma : planet.magmaticCrust[cell];
-    constexpr double MoltenDensityFactor = 0.90;
     addLayer(magma.lava.volume, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];

@@ -1,4 +1,4 @@
-// Cohesive viscoplastic sheet rheology (803 lines): column prep, slab pull, Eisenstat-Walker
+// Cohesive viscoplastic sheet rheology (833 lines): column prep, slab pull, Eisenstat-Walker
 // Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
@@ -311,9 +311,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                 // so magma-assisted rifting (Buck 2004; Bialas et al. 2010) responds to local blanketing/plumes
                 // across all epochs while keeping the conductive geotherm cap at PrimordialSolidusK exact.
                 const double localAnomalyK = double(planet.mantleTemp[size_t(i)]);
-                const double strengthBaseK = ambientK >= PrimordialSolidusK
-                    ? (PrimordialSolidusK + std::max(0.0, localAnomalyK))
-                    : ambientK;
+                const double strengthBaseK = std::min(ambientK, PrimordialSolidusK + std::max(0.0, localAnomalyK));
                 prepareLidStrengthProfileInto(
                     ws.surfaceKelvin[size_t(i)], thickness, localFriction,
                     ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],

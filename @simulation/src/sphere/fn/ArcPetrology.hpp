@@ -4,6 +4,12 @@
 
 namespace derivean::sim {
 
+// Katz et al. (2003), Table 2 & Eqs. 16-18, credits/planet.md: shared hydrous peridotite
+// water partition coefficient, melt water saturation (wt% H2O), and solidus depression (K).
+inline constexpr double PeridotiteWaterPartition = 0.01;
+double hydrousPeridotiteWaterSatWtPercent(double pressurePa);
+double hydrousPeridotiteSolidusShiftK(double meltWaterWtPercent);
+
 struct PeridotiteMeltingCurve {
     double solidus;
     double lherzoliteSpan;

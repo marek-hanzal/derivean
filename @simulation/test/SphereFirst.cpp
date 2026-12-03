@@ -1258,20 +1258,23 @@ void checkMagmaDrainageFlexureAndShelves() {
                                 + p.ledger.iceSheetWater + p.ledger.escapedWater;
         const double storedBefore = intrH + felMagH;
         const double dtYears = 1.0e6;
+        const double interiorBasaltBefore = p.ledger.interiorBasalt;
         stepSphereHeatPipes(p, dtYears);
         const double magmaM = p.magmaticCrust.empty() ? 0.0
             : (p.magmaticCrust[0].intrusion.volume + p.magmaticCrust[0].felsic.volume + p.magmaticCrust[0].lava.volume) / area0;
-        const double solidM = (p.felsic[0] + p.basalt[0] + sedimentVolume(p, 0)) / area0;
+        const double maficMagmaM = p.magmaticCrust.empty() ? 0.0
+            : (p.magmaticCrust[0].intrusion.volume + p.magmaticCrust[0].lava.volume) / area0;
         double storedAfter = 0.0;
         for (const auto& m : p.magmaticCrust)
             storedAfter += m.intrusion.enthalpy + m.lava.enthalpy + m.felsic.enthalpy;
         const double heatBudget = storedAfter + planetArea * (dtYears * JulianYear)
             * (p.state.heatPipeFlux - p.state.magmaExtractionFlux);
-        expect(solidM + magmaM <= double(p.solidLid[0]) + 1.0 && magmaM < 3'500.0 &&
-                   p.ledger.interiorFelsic > 0.0 &&
+        expect(maficMagmaM <= double(p.solidLid[0]) + 1.0 && magmaM < 15'000.0 &&
+                   p.ledger.interiorBasalt > interiorBasaltBefore + 15'000.0 * area0 &&
+                   p.felsic[0] > fel0 + 1'000.0 * area0 && p.ledger.interiorFelsic == 0.0 &&
                    std::abs(heatBudget - storedBefore) <= 1.0e-12 * storedBefore &&
                    budgetError(p) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
-               "sub-lid excess liquid magma drains conservatively back to the mantle",
+               "excess sub-lid mafic magma drains conservatively while buoyant felsic melt crystallizes in crust",
                magmaM, std::abs(heatBudget - storedBefore) / storedBefore);
     }
 

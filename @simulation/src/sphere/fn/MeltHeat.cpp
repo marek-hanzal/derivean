@@ -1,6 +1,7 @@
 #include "sphere/fn/MeltHeat.hpp"
 
 #include "core/fn/Exact.hpp"
+#include "sphere/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,9 +15,8 @@ constexpr double SpecificHeat = 1100.0;
 constexpr double Conductivity = 2.0;
 constexpr double LatentCrystallization = 360'000.0;
 constexpr double CrystallizationInterval = 190.0;
-constexpr double MeltingHeatOfIce = 334'000.0;
+constexpr double MeltingHeatOfIce = IceFusionJkg;
 constexpr double IceDensity = 917.0;
-constexpr double StefanBoltzmann = 5.670374419e-8;
 
 double enthalpy(double kelvin, double solidus) {
     return SpecificHeat * kelvin + LatentCrystallization * std::clamp((kelvin - solidus) / CrystallizationInterval, 0.0, 1.0);

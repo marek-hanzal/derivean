@@ -369,9 +369,9 @@ void dehydrateSlabMafic(SlabPathIntake& intake, const SlabDehydrationStep& step)
         return;
     }
     const double shallowVolume = material.basalt * upper;
-    // Bound the buried hydrated host and its P-T interval consistently to the upper ~5 km
-    // gabbro/bend-fault zone below the 2 km sheeted-dike layer (Ranero et al. 2003; van Keken et al. 2011).
-    constexpr double MaxBuriedHydratedRatio = 5'000.0 / CrustHydrationDepthM;
+    // Bound the buried hydrated host and its P-T interval consistently to the shared
+    // bend-fault zone (BendFaultHydrationDepthM) below the 2 km sheeted-dike layer.
+    constexpr double MaxBuriedHydratedRatio = BendFaultHydrationDepthM / CrustHydrationDepthM;
     const double buriedEndShare = upper > 0.0
         ? std::min(1.0, upper * (1.0 + MaxBuriedHydratedRatio))
         : 1.0;

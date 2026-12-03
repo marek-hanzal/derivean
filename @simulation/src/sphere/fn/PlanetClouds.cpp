@@ -13,9 +13,8 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double TripleKelvin = 273.16;
+constexpr double TripleKelvin = WaterTripleKelvin;
 constexpr double LiquidWaterHeatCapacityJkgK = 4184.0; // UNESCO (1981), credits/planet.md
-constexpr double IceFusionJkg = 333'550.0; // Feistel & Wagner (2006) Table 18, credits/atmosphere.md
 constexpr double IceHeatCapacityJkgK = 2100.0;
 constexpr double WaterGasConstantJkgK = 8.31446261815324 / 0.01801528;
 

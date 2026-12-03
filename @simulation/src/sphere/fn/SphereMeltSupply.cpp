@@ -66,7 +66,6 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
         // decoupling depth (Wada & Wang 2009 §4.1, 5.2) so deep cratonic keels inside a
         // coarse cell do not extinguish active continental (Andean) arcs, while thick crust
         // (>100 km) still closes the wedge aperture.
-        constexpr double ArcDecouplingDepthM = 70'000.0;
         const double roofM = std::max(std::min(lidM, ArcDecouplingDepthM), crustM);
         const double apertureM = ArcDepthM - roofM;
         if (apertureM <= 0.0) return {};

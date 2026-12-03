@@ -117,7 +117,7 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
     constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
     constexpr double InvBasaltDensityGravity = 1.0 / (BasaltDensity * Gravity);
-    constexpr double MaxHydratedCrustM = CrustHydrationDepthM + 5'000.0;
+    constexpr double MaxHydratedCrustM = CrustHydrationDepthM + BendFaultHydrationDepthM;
     const double rootDepth = intake.thermalThicknessM;
     const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
         ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) * InvBasaltDensityGravity

@@ -149,7 +149,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             //    downwellings active for continental arc accretion.
             // 3. Oceanic crust thickness is floored at standard 7 km MORB crust so depleted donor cells
             //    cannot fabricate phantom slab lithosphere volume.
-            constexpr double SlabDrainSec = 24.0 * Myr * JulianYear;
+            constexpr double SlabDrainSec = DeepSlabResidenceYears * JulianYear;
             constexpr double UpperMantleSlabFraction = 0.35;
             constexpr double StandardOceanBasaltM = 7000.0;
             constexpr double ArcAngle = SlabArcOffsetM / PlanetRadius;

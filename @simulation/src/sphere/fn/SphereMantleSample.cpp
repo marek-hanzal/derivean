@@ -24,7 +24,6 @@ double computeMantleStokesScale(double potentialKelvin, double surfaceKelvin) {
     // Physical Stokes buoyancy scaling coupled to thermal boundary-layer thickness
     // δ/δ_ref = (Ra/Ra_ref)^(-1/3) (Turcotte & Schubert 2014; Foley & Bercovici 2014;
     // Mitrovica & Forte 2004: η_upper_ref = 3.5e20 Pa s, η_lower/η_upper = 20).
-    constexpr double UpperMantleRefViscosity = 3.5e20;
     constexpr double ReferenceDeltaT = ReferenceMantleKelvin - 288.0;
     constexpr double ReferenceBoundaryM = 70'000.0;
     constexpr double MaxBlDepthRatio = MantleShellDepthM / ReferenceBoundaryM;

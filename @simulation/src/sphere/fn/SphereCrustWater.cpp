@@ -71,18 +71,17 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
             double exposedArea = area;
             if (!planet.magmaticCrust.empty() && planet.magmaticCrust[i].lava.volume > 0.0) {
                 const double lava = planet.magmaticCrust[i].lava.volume / area;
-                const double relief = planet.macroGrad.empty() ? 0.0 : length(planet.macroGrad[i]) * std::sqrt(area);
-                exposedArea *= 1.0 - lava / std::max(lava, relief);
+                // Mesh-independent sub-grid lava blanket sealing scale (~50 m solidifying flow sheet).
+                constexpr double LavaSealScaleM = 50.0;
+                exposedArea *= LavaSealScaleM / (lava + LavaSealScaleM);
             }
             if (exposedArea <= 0.0) continue;
             const double felsicM = planet.felsic[i] / area;
             const double basaltM = planet.basalt[i] / area;
             const double cover = (planet.felsic[i] + sedimentVolume(planet, i)) / area;
             const double lid = lithosphereDepthAt(planet, size_t(i));
-            // Fault-hosted hydrothermal circulation penetrates thin pelagic cover on
-            // oceanic crust, sealing off smoothly beneath >6 km continental cover
-            // (Fisher & Becker 2000; Ranero et al. 2003; Alt et al. 1996).
-            const double coverSeal = std::clamp(1.0 - std::max(0.0, cover - 1000.0) / 5000.0, 0.0, 1.0);
+            // Smooth Ingebritsen & Manning (1999) permeability attenuation through overlying cover.
+            const double coverSeal = hydrothermalCoverAttenuation(cover);
             const double basaltDepth = std::min({basaltM, std::max(0.0, lid - cover),
                                                  CrustHydrationDepthM * coverSeal});
             if (basaltDepth <= 0.0) continue;
@@ -102,29 +101,19 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
             const double capacity = hydration.capacityKg / LiquidEquivalentDensity;
             const double existing = hasAlteredCrust ? planet.alteredCrust[i].shallowWater : 0.0;
             const double shallowReq = std::max(0.0, capacity - existing) * hydration.reactedFraction;
-            // Outer-rise bend faulting in mature rigid oceanic lithosphere (lid >= 35 km)
-            // opens deep seawater pathways through lower gabbro into serpentinized uppermost
-            // mantle below ~673 K (~2 wt% H2O; Ranero et al. 2003; Faccenda et al. 2009;
-            // van Keken et al. 2011).
+            // Outer-rise bend faulting in mature oceanic lithosphere opens deep seawater
+            // pathways into serpentinized lower gabbro/uppermost mantle below HydrothermalKelvin
+            // (Ranero et al. 2003; Faccenda et al. 2009; van Keken et al. 2011).
             double buriedReq = 0.0;
             const double dmg = hasDamage ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
-            const double bendShare = std::clamp((dmg - 0.35) / 0.65, 0.0, 1.0);
-            if (bendShare > 0.0 && lid >= 35'000.0 && coverSeal > 0.0 && felsicM < 8'000.0
-                && basaltM > CrustHydrationDepthM && waterPhaseAt(top, pressure).liquidShare > 0.0) {
-                constexpr double SerpentiniteKelvin = 673.15;
-                constexpr double SerpentiniteWaterFraction = 0.020; // 2.0 wt% H2O (van Keken et al. 2011)
-                const double deepTop = surface + gradient * (cover + CrustHydrationDepthM);
-                if (deepTop < SerpentiniteKelvin) {
-                    const double thermalRoom = gradient > 0.0
-                        ? (SerpentiniteKelvin - deepTop) / gradient : 3'000.0;
-                    const double bendDepth = std::min({std::max(0.0, lid - cover - CrustHydrationDepthM),
-                                                       thermalRoom, 3'000.0 * bendShare * coverSeal});
-                    if (bendDepth > 0.0) {
-                        const double deepCap = bendDepth * exposedArea
-                            * (MantleDensity * SerpentiniteWaterFraction / LiquidEquivalentDensity);
-                        const double existingBuried = hasAlteredCrust ? planet.alteredCrust[i].buriedWater : 0.0;
-                        buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
-                    }
+            if (dmg > 0.35 && waterPhaseAt(top, pressure).liquidShare > 0.0) {
+                const double bendDepth = bendFaultSerpentiniteDepthM(
+                    lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);
+                if (bendDepth > 0.0) {
+                    const double deepCap = bendDepth * exposedArea
+                        * (MantleDensity * SerpentiniteWaterFraction / LiquidEquivalentDensity);
+                    const double existingBuried = hasAlteredCrust ? planet.alteredCrust[i].buriedWater : 0.0;
+                    buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
                 }
             }
             const double cellLimit = localStock ? planet.marineCellM3[i] : waterDepth * area;

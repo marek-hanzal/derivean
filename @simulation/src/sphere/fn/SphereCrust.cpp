@@ -179,12 +179,12 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 if (unstableRoot > 0.0) {
                     // Local sub-Moho viscosity (Jull & Kelemen 2001 §3.3; Hirth & Kohlstedt 1996):
                     // anchored at hot-arc Moho (~850 C = 1123.15 K) where wet/fertile subcrustal
-                    // olivine approaches local asthenospheric viscosity (10^20-10^21 Pa s for
-                    // T_Moho >= 750-850 C), stiffening exponentially to >= 10^22 Pa s under cold
+                    // olivine approaches ~10^20 Pa s (decoupled from oceanic LVZ AsthenosphereViscosity
+                    // used for plate basal drag), stiffening exponentially to >= 10^22 Pa s under cold
                     // cratons (T_Moho < 600 C).
                     constexpr double HotMohoRefK = 1123.15;
                     const double mohoK = std::max(300.0, botK);
-                    const double asthenoVisc = AsthenosphereViscosity * mantleSolidViscosityRatio(ambientK);
+                    const double asthenoVisc = SubMohoRefViscosity * mantleSolidViscosityRatio(ambientK);
                     const double mohoThermalFactor = mohoK < HotMohoRefK
                         ? approx::exp(std::min(30.0, WetOlivineEffActK * (1.0 / mohoK - 1.0 / HotMohoRefK)))
                         : 1.0;
@@ -214,12 +214,12 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         double maxBuriedWater = buriedBasaltM * area
                             * (BasaltDensity * HydratedBasaltWaterFraction / LiquidEquivalentDensity);
                         const double dmg = hasDamage ? std::clamp(double(planet.tectonics.damage[idx]), 0.0, 1.0) : 0.0;
-                        const double bendShare = std::clamp((dmg - 0.35) / 0.65, 0.0, 1.0);
-                        if (bendShare > 0.0 && rigidDepth >= 35'000.0 && planet.felsic[idx] / area < 8'000.0
-                            && planet.basalt[idx] / area > CrustHydrationDepthM) {
-                            const double serpDepth = rigidDepth * std::clamp((673.15 - surfaceK) / spanK, 0.0, 1.0);
-                            const double bendRoom = std::min(std::max(0.0, serpDepth - coverM - CrustHydrationDepthM), 3'000.0 * bendShare);
-                            constexpr double SerpentiniteWaterFraction = 0.020;
+                        if (dmg > 0.35) {
+                            const double coverSeal = hydrothermalCoverAttenuation(coverM);
+                            const double gradientKm = spanK / rigidDepth;
+                            const double bendRoom = bendFaultSerpentiniteDepthM(
+                                rigidDepth, planet.felsic[idx] / area, planet.basalt[idx] / area,
+                                coverM, surfaceK, gradientKm, dmg, coverSeal);
                             maxBuriedWater = std::max(maxBuriedWater,
                                 bendRoom * area * (MantleDensity * SerpentiniteWaterFraction / LiquidEquivalentDensity));
                         }
@@ -306,12 +306,11 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double deepCraton = postCratonShare * std::clamp((260'000.0 - rigidDepth) / 60'000.0, 0.0, 1.0);
                     const double rootM = std::max(0.0, rigidDepth - crustM);
                     const double rootMidPressurePa = Gravity * (crustM * FelsicDensity + 0.5 * MantleDensity * rootM);
-                    const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(30.0 * deepCraton, rootMidPressurePa);
+                    const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(CratonMaxDepletionPercent * deepCraton, rootMidPressurePa);
                     const double contrastK = std::max(0.0, lidBaseK - surfaceK);
                     const double lidVisc = lidRootViscosity(deepCraton) * mantleSolidViscosityRatio(ambientK);
-                    // Lithospheric roots pushed deeper than the ~300 km asthenospheric shear
-                    // ceiling (Jordan 1978; Lee et al. 2011) detach into convecting mantle.
-                    constexpr double MaxLithosphereDepthM = 300'000.0;
+                    // Lithospheric roots pushed deeper than MaxLithosphereDepthM (~300 km;
+                    // Jordan 1978; Lee et al. 2011) detach into convecting mantle.
                     const double drippedLid = unstableLidAfter(rigidDepth, crustM, contrastK, lidVisc, seconds,
                                                                chemicalDensityKgM3);
                     planet.solidLid[idx] = float(std::min(drippedLid, MaxLithosphereDepthM));
@@ -518,19 +517,36 @@ void updateSphereCrustGeotherm(SpherePlanet& planet, Workers* workers) {
     planet.geotherm.resize(n);
     planet.digFloor.resize(n);
     const bool hasTemp = planet.temperature.size() == n;
-    const bool hasMelt = planet.meltTime.size() == n;
+    const bool hasMantleTemp = planet.mantleTemp.size() == n;
     const bool hasFelsic = planet.felsic.size() == n;
+    const double radScale = std::max(0.0, planet.mantle.radiogenicHeat);
     const auto compute = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
             const double hf = hasFelsic ? (planet.felsic[i] / grid.area[i]) : 0.0;
-            const bool cont = hf >= 12000.0;
-            const double recentMelt = hasMelt && (planet.time - double(planet.meltTime[i])) < 35.0 * Myr ? 0.024 : 0.0;
-            const double g = ((cont ? 0.022 : 0.032) * (0.65 + 0.35 * planet.mantle.radiogenicHeat)) + recentMelt;
+            const double lid = lithosphereDepthAt(planet, i);
+            const double surfT = hasTemp ? double(planet.temperature[i]) : planet.surfaceKelvin;
+            const double ambientK = planet.state.mantlePotentialKelvin
+                + (hasMantleTemp ? double(planet.mantleTemp[i]) : 0.0);
+            const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfT, ambientK));
+            if (!(lid > 0.0) || !(lidBaseK > surfT)) {
+                planet.geotherm[i] = 0.05f;
+                planet.digFloor[i] = 500.0f;
+                continue;
+            }
+            const double radProd = crustalRadiogenicProductionWm3(radScale, cratonShareAt(planet, i));
+            // Derive surface geothermal gradient and brittle-ductile dig floor directly from
+            // the unified two-layer conductive geotherm (Jaupart & Mareschal 2015) rather than
+            // a hardcoded linear proxy. Creep onset smoothly interpolates wet quartz (623 K)
+            // in felsic crust vs dry basalt/olivine (873 K) in mafic crust.
+            const double probeM = std::min(1'000.0, 0.25 * lid);
+            const double tProbe = conductiveGeothermAt(probeM, lid, hf, surfT, lidBaseK, radProd);
+            const double g = std::max(1.0e-3, (tProbe - surfT) / probeM);
             planet.geotherm[i] = float(g);
-            const double creepTemp = cont ? 623.0 : 873.0;
-            const double surfT = std::min(580.0, hasTemp ? double(planet.temperature[i]) : planet.surfaceKelvin);
-            planet.digFloor[i] = float(std::clamp((creepTemp - surfT) / std::max(0.01, g), 500.0, 38000.0));
+            const double felsicShare = std::clamp(hf / 12'000.0, 0.0, 1.0);
+            const double creepTemp = std::lerp(873.0, 623.0, felsicShare);
+            const double bdtM = crustalIsothermDepthM(creepTemp, lid, hf, surfT, lidBaseK, radProd);
+            planet.digFloor[i] = float(std::clamp(bdtM, 500.0, 38'000.0));
         }
     };
     if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, compute, 2048);

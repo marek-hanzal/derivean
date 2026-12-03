@@ -32,7 +32,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double GravityAccel = 9.81;
+constexpr double GravityAccel = Gravity;
 
 void refreshGeoEvents(SphereWorld& world) {
     const double now = world.instant.seconds;
@@ -87,7 +87,7 @@ SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT
 
 bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps) {
     if (!std::isfinite(calendarSeconds)) return false;
-    constexpr double SecondsPerYear = 365.2422 * 86400.0;
+    constexpr double SecondsPerYear = JulianYear;
     const double prev = world.instant.seconds;
     const double target = std::max(prev, calendarSeconds);
     world.instant.seconds = target;

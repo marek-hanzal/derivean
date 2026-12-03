@@ -152,6 +152,8 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
     };
     if (planet.surfaceWater > 0.0 || wasWet) settleWater(false);
     const bool weathered = wasWet && planet.surfaceWater > 0.0;
+    thread_local std::vector<SphereRiverExchange> stepRiverExchange;
+    bool hasStepRiverExchange = false;
     if (weathered) {
         {
             ScopedSphereTimer timer(prof ? &prof->climateUs : nullptr);
@@ -179,10 +181,16 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             const double priorEroded = planet.ledger.eroded;
             const double priorFresh = planet.freshwaterVolume;
             const double priorSurf = planet.surfaceWater;
+            stepRiverExchange.assign(size_t(planet.grid->cells), SphereRiverExchange{});
             {
                 ScopedSphereTimer timer(prof ? &prof->riversUs : nullptr);
-                erodeSphereSurface(planet, dtYears, planet.landformExchange);
+                erodeSphereSurface(planet, dtYears, stepRiverExchange);
             }
+            for (size_t i = 0; i < stepRiverExchange.size(); ++i) {
+                for (size_t k = 0; k < 4; ++k) planet.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k];
+                for (size_t k = 0; k < 2; ++k) planet.landformExchange[i].depositedM3[k] += stepRiverExchange[i].depositedM3[k];
+            }
+            hasStepRiverExchange = true;
             {
                 ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
                 erodeSphereCoasts(planet, dtYears, workers);
@@ -235,7 +243,9 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
     // The first wet endpoint can dissolve CO₂ without past wet weathering.
     {
         ScopedSphereTimer timer(prof ? &prof->carbonUs : nullptr);
-        stepPlanetCarbon(planet, weathered ? dtYears : 0.0, workers);
+        stepPlanetCarbon(planet, weathered ? dtYears : 0.0, workers,
+                         hasStepRiverExchange ? std::span<const SphereRiverExchange>(stepRiverExchange)
+                                              : std::span<const SphereRiverExchange>{});
     }
     // Erosion and chemistry for the elapsed interval precede its arrivals.
     bool impacted = false;

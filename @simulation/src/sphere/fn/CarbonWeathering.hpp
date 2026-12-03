@@ -1,7 +1,9 @@
 #pragma once
 
 #include "sphere/constant/Crust.hpp"
+#include "sphere/type/SphereRiverExchange.hpp"
 
+#include <span>
 #include <vector>
 
 namespace derivean::sim {
@@ -30,7 +32,9 @@ struct CarbonWeatheringCache {
     std::vector<LandCellWeathering> landCells;
 };
 
-CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Workers* workers = nullptr);
+CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Workers* workers = nullptr,
+                                              std::span<const SphereRiverExchange> stepExchange = {},
+                                              double exchangeDtYears = 0.0);
 double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa, double oceanPH,
                              double dtYears);
 
