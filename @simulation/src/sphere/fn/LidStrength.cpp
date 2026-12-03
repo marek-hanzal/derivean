@@ -205,7 +205,6 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     const double quartzScale = (1.0 + 4.0 * craton) * damageWeakening;
     const double baseCap = std::max(MaximumViscosity, minMaxViscosity);
     meta.localMaxViscosity = float(std::min(MaxProfileEta, baseCap * (1.0 + 2.0 * craton) / (1.0 + 99.0 * dmg)));
-    const double effFriction = friction * brittleWeakening;
     const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;
     const double cohesion = CohesionPa * yieldBoost;
     const double crustDepth = std::max(0.0, felsicM);
@@ -232,7 +231,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     const double magmaAssist = felsicShare * std::clamp((effAnomalyK - MagmaRiftOnsetAnomalyK) / MagmaRiftSpanK, 0.0, 1.0);
     meta.minEta = minEta;
     meta.minYield = minYield;
-    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(effFriction));
+    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(friction));
 }
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
@@ -351,13 +350,11 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
     const double baseExt = std::max(0.15, decodeAndersonExt(meta.valid));
     const double extRatio = effectiveExtensionRatio(meta, extensionShare);
     const double magmaWorkScale = std::min(1.0, extRatio / baseExt);
-    // Mesh-invariant fault-zone bandwidth normalization: for fixed slip speed Δv across a
-    // 1-cell fault band, volumetric dissipation Ψ ~ τ_y (Δv/h) scales as 1/h, so normalizing
-    // thresholds by RefFaultCellM / max(FaultZoneWidthM, h) enforces constant fracture energy
-    // per unit fault area G_c across L4/L5/L6.
-    const double workMeshScale = cellSpacingM > 0.0
-        ? RefFaultCellM / std::max(FaultZoneWidthM, cellSpacingM) : 1.0;
-    const double workFloorWm3 = IntactDamageWorkFloorWm3 * workMeshScale * magmaWorkScale * (1.0 - DamageYieldDrop * old);
+    // Continuum Bercovici & Ricard (2014) plastic-work damage evolution: intact and diffuse
+    // deformation use local continuum work density Ψ = τ_y ε̇_p without artificially penalizing
+    // fine-grid fault nucleation (L5/L6), while already-localized narrow bands scale gently.
+    const double workMeshScale = 1.0;
+    const double workFloorWm3 = IntactDamageWorkFloorWm3 * magmaWorkScale * (1.0 - DamageYieldDrop * old);
     const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
     if (old == 0.0 && netWorkWm3 == 0.0)
         return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, 0.0, 0.0, 0.0, 0.0};

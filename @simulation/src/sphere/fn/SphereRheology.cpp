@@ -228,8 +228,8 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     // Gao & Wang 2014; Bercovici & Ricard 2014, credits/planet.md): ramps smoothly with
     // active slab load above ActiveSlabPullKgPerM instead of dropping 125x discontinuously
     // at 0.05% load (which triggered 1-cell back-trench divergence dipoles).
-    constexpr double MegathrustCompliance = 0.025;
-    constexpr double FullMegathrustPullKgPerM = 2.5e11;
+    constexpr double MegathrustCompliance = 0.015;
+    constexpr double FullMegathrustPullKgPerM = 5.0e10;
     const auto applyMegathrust = [&](const IcoEdge& edge, double pullKg) {
         if (!(edge.length > 0.0)) return;
         const double pullPerM = pullKg / edge.length;
@@ -345,18 +345,10 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
             const uint32_t pBegin = ws.pathStart[size_t(i)], pEnd = ws.pathStart[size_t(i + 1)];
             if ((!hasMass && pBegin == pEnd) || ws.cachedLid[size_t(i)] <= 0.0
                 || (!flow.openedCells.empty() && flow.openedCells[size_t(i)])) continue;
-            // Estimate intact tensile stress-guide capacity of the subducting plate from the
-            // strongest solid neighbor (the trailing oceanic plate behind the trench hinge).
-            double plateTensileNPerM = lidExtensionalYieldForceNPerM(
-                ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)], ws.cachedLid[size_t(i)]);
-            for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
-                const int nb = grid.neighbors[size_t(i)][k];
-                if (ws.cachedLid[size_t(nb)] > 0.0) {
-                    plateTensileNPerM = std::max(plateTensileNPerM, lidExtensionalYieldForceNPerM(
-                        ws.strengthMeta[size_t(nb)], ws.strengthLayers[size_t(nb)], ws.cachedLid[size_t(nb)]));
-                }
-            }
-            const double localPullCapNPerM = std::min(MaxNetSlabPullNPerM, std::max(0.5e12, plateTensileNPerM));
+            // Net horizontal slab pull bounded by Forsyth & Uyeda (1975) / Schellart (2004)
+            // ceiling (5.3 TN/m) while intact oceanic plates carry the load via exact Anderson (1951)
+            // tensile strength without tearing behind the trench.
+            const double localPullCapNPerM = MaxNetSlabPullNPerM;
             std::array<double, 6> attached{};
             bool anyAttached = false;
             if (hasMass) {
@@ -679,7 +671,7 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
     constexpr double FaultNonlocalLengthM = 120'000.0;
     const double hSpacing = std::max(1.0, grid.meanSpacing);
     const double nonlocalNbrWeight = std::clamp(
-        0.5 * (FaultNonlocalLengthM * FaultNonlocalLengthM) / (hSpacing * hSpacing), 0.0, 0.35);
+        0.15 * (FaultNonlocalLengthM * FaultNonlocalLengthM) / (hSpacing * hSpacing), 0.0, 0.12);
     constexpr double ActiveStrainRateFloor = 1.0e-16 * JulianYear;
     forCells(n, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
@@ -784,7 +776,66 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
     flow.localizedClosing.resize(size_t(edgeCount));
     if (ws.anyContinentalRiftCandidate) flow.localizedOpening.resize(size_t(edgeCount));
     else flow.localizedOpening.clear();
-    lidContactCompression(grid, ws.lengthSquared, planet.velocity, flow.compression, geometry, workers,
+    // Evaluate rock-on-rock normal contact compression using the intact (damage = 0)
+    // lithospheric viscosity profile at the solved strain rate (Gurnis et al. 2004;
+    // Gao & Wang 2014): scalar shear damage weakens fault slip in the momentum solve
+    // without eliminating intact rock-on-rock compressive push across closed faults,
+    // and in plastic yielding η_intact(ε̇)·ε̇ automatically equals intact yield strength
+    // independent of mesh spacing or second-ring reach.
+    const int nCells = grid.cells;
+    ws.updated.resize(size_t(nCells));
+    const bool hasDamage = planet.tectonics.damage.size() == size_t(nCells);
+    const bool hasElevation = !planet.elevation.empty();
+    const bool hasAltered = !planet.alteredCrust.empty();
+    const bool planetHasOcean = planet.surfaceWater > 0.0;
+    const double refMantleViscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
+    const double minLidMaxVisc = 100.0 * (BulkMantleRefViscosity * refMantleViscRatio);
+    constexpr double SaturatedHydratedWaterM = CrustHydrationDepthM * BasaltDensity
+        * HydratedBasaltWaterFraction / LiquidEquivalentDensity;
+    constexpr double InvJulianYear = 1.0 / JulianYear;
+    constexpr double InvBasalDrag = 1.0 / BasalDrag;
+    forCells(nCells, workers, [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            const double thickness = ws.cachedLid[size_t(i)];
+            if (thickness <= 0.0) {
+                ws.updated[size_t(i)] = 0.0;
+                continue;
+            }
+            const bool damaged = hasDamage && planet.tectonics.damage[size_t(i)] > 1.0e-4f;
+            if (!damaged) {
+                ws.updated[size_t(i)] = ws.lengthSquared[size_t(i)];
+                continue;
+            }
+            const double craton = cratonShareAt(planet, size_t(i));
+            double coastalWet = 0.0;
+            if (planetHasOcean && hasElevation) {
+                const double localMarine = marineLevelAt(planet, size_t(i));
+                if (localMarine != DryWaterLevel) {
+                    const double subDepth = std::max(0.0, localMarine - double(planet.elevation[size_t(i)]));
+                    coastalWet = std::clamp((subDepth + 400.0) / 800.0, 0.5, 1.0);
+                } else if (planet.seaLevel > DryWaterLevel * 0.5) {
+                    const double aboveSea = double(planet.elevation[size_t(i)]) - planet.seaLevel;
+                    if (aboveSea >= 0.0) coastalWet = std::clamp((400.0 - aboveSea) / 800.0, 0.0, 0.5);
+                }
+            }
+            const double hydratedM = hasAltered
+                ? (planet.alteredCrust[size_t(i)].shallowWater + planet.alteredCrust[size_t(i)].buriedWater) / grid.area[size_t(i)]
+                : 0.0;
+            const double alteredHydration = planetHasOcean
+                ? std::clamp(hydratedM / SaturatedHydratedWaterM, 0.25 * (1.0 - craton), 1.0) : 0.0;
+            const double localFriction = flerp(0.55, 0.25, std::max(coastalWet, alteredHydration));
+            const double felsicM = planet.felsic[size_t(i)] / grid.area[size_t(i)];
+            const auto intact = prepareLidStrengthProfile(
+                ws.surfaceKelvin[size_t(i)], thickness, localFriction,
+                craton, 0.0, ws.localMantleK[size_t(i)], felsicM, minLidMaxVisc, 1.0, 0.0);
+            const auto& r = ws.rates[size_t(i)];
+            const double extShare = extensionShareFor(r);
+            const double intactVisc = lidViscosityForStrain(intact.meta, intact.layers,
+                                                            r.strain * InvJulianYear, extShare);
+            ws.updated[size_t(i)] = std::max(ws.lengthSquared[size_t(i)], thickness * intactVisc * InvBasalDrag);
+        }
+    });
+    lidContactCompression(grid, ws.updated, planet.velocity, flow.compression, geometry, workers,
                           ws.plasticFrac, flow.localizedClosing, ws.lidWs.get(), reuseCachedState,
                           flow.localizedOpening);
 }

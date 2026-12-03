@@ -181,8 +181,8 @@ double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, do
     const double faultForce = std::max(0.0, intactResistance - rawBendingForce) * faultWeakening;
     const double hinge = bendingForce + faultForce;
     const double slope = slabPathBurialM(1.0);
-    // LidContact already samples intact flanking plate-interior compression without
-    // megathrust compliance reduction; use it directly without artificial 5x inflation.
+    // LidContact recovers rock-on-rock normal compression across shear-damaged closed faults
+    // directly on bridgeLoad without inflating intact flanking plate stress.
     const double normalPush = compression;
     // Exact down-dip gravitational force balance at the trench hinge (Conrad & Hager 1999;
     // Schellart 2004): a buoyant shallow attachment (attachedExcess < 0) resists sinking,
