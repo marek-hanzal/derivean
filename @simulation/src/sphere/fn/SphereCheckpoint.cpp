@@ -195,6 +195,9 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p, uint32_t physi
     w.pod(p.mantle.omega);
     w.pod(p.mantle.dayHours);
     w.pod(p.mantle.radiogenicHeat);
+    w.vecPod(p.mantle.dynamicTopographyM);
+    w.vecPod(p.mantle.plumes);
+    w.pod(p.mantle.nextPlumeId);
 
     // Tectonics
     w.flag(p.tectonics.nucleated);
@@ -211,6 +214,9 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p, uint32_t physi
         w.pod(c.donor);
         w.pod(c.edge);
         w.pod(c.path.signedAttachedKg);
+        w.pod(c.path.dipRad);
+        w.pod(c.path.rollbackPropensity);
+        w.pod(c.path.rollbackSpeedMPerYr);
         w.pod(uint64_t(c.path.pending.size()));
         for (const auto& parcel : c.path.pending) w.pod(parcel);
     }
@@ -468,6 +474,9 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
     r.pod(p.mantle.omega);
     r.pod(p.mantle.dayHours);
     r.pod(p.mantle.radiogenicHeat);
+    r.vecPod(p.mantle.dynamicTopographyM);
+    r.vecPod(p.mantle.plumes);
+    r.pod(p.mantle.nextPlumeId);
 
     r.flag(p.tectonics.nucleated);
     r.pod(p.tectonics.lastForceError);
@@ -486,6 +495,9 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
         r.pod(c.donor);
         r.pod(c.edge);
         r.pod(c.path.signedAttachedKg);
+        r.pod(c.path.dipRad);
+        r.pod(c.path.rollbackPropensity);
+        r.pod(c.path.rollbackSpeedMPerYr);
         uint64_t parcelCount = 0;
         r.pod(parcelCount);
         if (!r.ok || parcelCount > 4096) return std::nullopt;
