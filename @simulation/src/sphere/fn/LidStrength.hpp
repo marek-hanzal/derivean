@@ -5,8 +5,8 @@
 
 namespace derivean::sim {
 
-// Rigid plate interior viscosity ceiling (~1.5e24 Pa s oceanic, up to ~4.5e24 Pa s intact cratons;
-// Flesch et al. 2000; Rudi et al. 2020, docs/credits/planet.md).
+// Rigid plate interior viscosity ceiling (~1.5e24 Pa s; Flesch et al. 2000; Rudi et al. 2020,
+// docs/credits/planet.md). Dry cratonic strength contrast emerges from Hirth & Kohlstedt (2003).
 inline constexpr double MaximumLithosphereViscosity = 1.5e24;
 
 struct LidStrength {

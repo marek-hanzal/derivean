@@ -20,7 +20,14 @@ inline constexpr double CrustalRadiogenicProductionWm3 = 1.05e-6; // W/m³, cont
 inline constexpr double LithosphereExpansion = 3.0e-5; // K⁻¹ shallow mantle, Parsons & Sclater (1977), credits/planet.md
 inline constexpr double LithosphereYoungsModulusPa = 70.0e9; // Pa, Turcotte & Schubert (2014)
 inline constexpr double LithospherePoissonRatio = 0.25;      // Turcotte & Schubert (2014)
+inline constexpr double LithosphereShearModulusPa = LithosphereYoungsModulusPa
+    / (2.0 * (1.0 + LithospherePoissonRatio)); // 28 GPa, G = E / (2(1 + nu)), Turcotte & Schubert (2014)
 inline constexpr double LithosphereViscosity = 2.0e22; // Pa s reference viscosity for silicate rock
+// Byerlee (1978), credits/planet.md: piecewise rock frictional strength
+// tau = 0.85 * sigma_n' (sigma_n' < 200 MPa); tau = 50 MPa + 0.60 * sigma_n' (sigma_n' >= 200 MPa).
+inline constexpr double ByerleeLowFriction = 0.85;
+inline constexpr double ByerleeHighFriction = 0.60;
+inline constexpr double ByerleeHighCohesionPa = 50.0e6;
 // Physical fault-gouge friction floor (serpentinite/smectite phyllosilicate shear zones;
 // Saffer & Tobin 2011; Gao & Wang 2014; Li & Gurnis 2024, credits/planet.md).
 inline constexpr double MinFaultFriction = 0.04;

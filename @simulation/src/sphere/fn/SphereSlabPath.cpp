@@ -405,24 +405,45 @@ SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLe
 }
 
 double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM) {
-    const double bendTe = std::min(std::max(0.0, intactElasticThicknessM), 0.26 * std::max(0.0, donorLidM));
+    const double te = std::max(0.0, intactElasticThicknessM);
+    const double h = std::max(0.0, donorLidM);
+    if (!(te > 0.0) || !(h > 0.0)) return 0.0;
+    const double r = slabBendRadiusM();
+    // Elastic-plastic bending yield thickness T_e,bend (Lallemand et al. 2008 Eqs. 3-5;
+    // Buffett & Rowley 2006; Turcotte & Schubert 2014 §3.18): equate elastic bending moment
+    // M_e = E T_e,bend^3 / (12 (1 - nu^2) R_bend) to the force-balanced Byerlee-Anderson plastic
+    // hinge moment M_p = (1/4) sigma_y_mean H^2 with hydrostatic pore pressure (Brace & Kohlstedt 1980).
+    static const double bendRatio = [] {
+        const double muHyd = ByerleeHighFriction * (1.0 - SeawaterDensity / MantleDensity);
+        const double sinPhi = ByerleeHighFriction / std::sqrt(1.0 + ByerleeHighFriction * ByerleeHighFriction);
+        const double extRatio = (1.0 - sinPhi) / (1.0 + sinPhi);
+        const double coupleFactor = (2.0 * extRatio) / (1.0 + extRatio);
+        const double muCouple = coupleFactor * muHyd;
+        const double oneMinusNu2 = 1.0 - LithospherePoissonRatio * LithospherePoissonRatio;
+        return exact::cbrt((3.0 * oneMinusNu2 * slabBendRadiusM() * muCouple * MantleDensity * Gravity)
+                           / (2.0 * LithosphereYoungsModulusPa));
+    }();
+    const double bendTe = std::min(te, bendRatio * h);
     if (!(bendTe > 0.0)) return 0.0;
     const double rigidity = LithosphereYoungsModulusPa * (bendTe * bendTe * bendTe)
         / (12.0 * (1.0 - LithospherePoissonRatio * LithospherePoissonRatio));
-    const double r = slabBendRadiusM();
     return 0.5 * rigidity / (r * r);
 }
 
 double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM) {
+    // Megathrust shear contact spans down-dip width min(H_lid, ArcDecouplingDepthM) / SlabDescent
+    // (Wada & Wang 2009 §4.1 70 km decoupling depth; Gao & Wang 2014 15 MPa megathrust stress).
+    const double contactWidthM = std::min(std::max(0.0, donorLidM), ArcDecouplingDepthM) / SlabDescent;
     return std::max(slabBendingForceNPerM(intactElasticThicknessM, donorLidM),
-                    MegathrustShearStressPa * (0.25 * std::max(0.0, donorLidM)));
+                    MegathrustShearStressPa * contactWidthM);
 }
 
 double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM) {
     const double hinge = slabHingeResistanceNPerM(intactElasticThicknessM, donorLidM);
-    // Exact down-dip gravitational force at the trench hinge is (pullKg / L) * g * SlabDescent
-    // (same projection as forcedSlideM; Conrad & Hager 1999; Lallemand et al. 2008).
-    return hinge > 0.0 ? (0.05 * hinge) / (Gravity * SlabDescent) : 0.0;
+    // Down-dip gravitational force at the trench hinge is (pullKg / L) * g * SlabDescent;
+    // a slab becomes self-sustaining once pull overcomes the weakened megathrust hinge
+    // MinFaultFriction * hinge (Conrad & Hager 1999; Lallemand et al. 2008; Gao & Wang 2014).
+    return hinge > 0.0 ? (MinFaultFriction * hinge) / (Gravity * SlabDescent) : 0.0;
 }
 
 double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM) {

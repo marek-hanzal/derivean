@@ -207,20 +207,22 @@ inline constexpr double MegathrustViscosityPaS = MegathrustShearStressPa / (2.0 
 inline constexpr double SlabFaultWeakeningSlipM = 6'000.0;
 
 inline constexpr double inheritedFaultStrengthShare(double slipM) {
-    return 1.0 - 0.96 * std::clamp(slipM / SlabFaultWeakeningSlipM, 0.0, 1.0);
+    return 1.0 - (1.0 - MinFaultFriction) * std::clamp(slipM / SlabFaultWeakeningSlipM, 0.0, 1.0);
 }
 
 inline constexpr double slabBendRadiusM() {
     return (SlabArcOffsetM * SlabArcOffsetM + SlabArcDepthM * SlabArcDepthM) / (2.0 * SlabArcDepthM);
 }
-// Lallemand et al. (2008) Eqs. 3–5; Turcotte & Schubert (2014): elastic-plastic slab bending
-// force per trench metre D(T_e,bend) / (2 R_bend^2) with plastic bending yield bound 0.26 * H_lid.
+// Lallemand et al. (2008) Eqs. 3–5; Buffett & Rowley (2006); Turcotte & Schubert (2014):
+// elastic-plastic slab bending force per trench metre D(T_e,bend) / (2 R_bend^2) with plastic
+// bending yield bound derived from Byerlee/Anderson yield moment equivalence.
 double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM);
-// Physical trench-hinge resistance (N/m) combining elastic-plastic bending (Lallemand et al. 2008)
-// and megathrust contact shear resistance (Gao & Wang 2014; Zhong & Gurnis 1996).
+// Physical trench-hinge resistance (N/m) combining elastic-plastic bending (Lallemand et al. 2008;
+// Buffett & Rowley 2006) and megathrust contact shear resistance across Wada & Wang (2009)
+// decoupling depth (min(donorLidM, ArcDecouplingDepthM) / SlabDescent; Gao & Wang 2014).
 double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM);
 // Attached slab mass per trench metre (kg/m) whose down-dip gravitational pull (g * SlabDescent)
-// equals 5% of the plate's physical trench-hinge resistance (zero hardcoded kg/m threshold).
+// overcomes the weakened megathrust hinge resistance (MinFaultFriction * hinge; Gao & Wang 2014).
 double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM);
 // Watts (2001) Eq. 3.16; Turcotte & Schubert (2014) Eq. 3.128: flexural outer-rise half-wavelength
 // pi * alpha = pi * (4 D(T_e) / ((rho_m - rho_w) g))^(1/4), evaluated with IEEE-754 exact sqrt.

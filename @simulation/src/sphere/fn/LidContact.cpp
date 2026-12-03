@@ -384,8 +384,10 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
             if (!bothFlanksSupported) continue;
             const double chordM = PlanetRadius * length(grid.centre[size_t(edge.right)] - grid.centre[size_t(edge.left)]);
             if (wantClosing && bridgeClosePlastic > 0.0) {
-                const double excessTotal = bridgeCloseTotal / bridgeArea - 0.55 * flankCloseTotal;
-                const double excessPlastic = bridgeClosePlastic / bridgeArea - 0.55 * flankClosePlastic;
+                // Symmetric central-versus-flanking localization contrast (Li & Gurnis 2024;
+                // Buck et al. 2005, credits/planet.md).
+                const double excessTotal = bridgeCloseTotal / bridgeArea - flankCloseTotal;
+                const double excessPlastic = bridgeClosePlastic / bridgeArea - flankClosePlastic;
                 if (excessTotal > 1e-12 && excessPlastic > 1e-12) {
                     const double rate = chordM * std::min(excessTotal, excessPlastic);
                     if (std::isfinite(rate)) localizedClosing[size_t(i)] = rate;

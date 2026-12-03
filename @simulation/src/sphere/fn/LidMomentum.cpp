@@ -438,20 +438,10 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
                                               + grad.gradC * (potentialC - potentialA);
                 const double area = 0.5 * geometry.triTwiceArea[size_t(i)];
                 f.triPressureForce[size_t(i)] = geometry.triPlane[size_t(i)].vector(gradient) * (-area / 3.0);
-                // Smooth Reuss-Voigt bulk blend (Reuss 1929; Hughes 2000 §4.2, credits/planet.md):
-                // inside continuous continental belts, harmonic bulk averaging matches harmonicTriLength
-                // shear so damaged fault rows relax bulk stiffness rather than hitting the Voigt 3:1
-                // floor and locking P1 triangles into 2-cell Nyquist stripes; across sharp coast or
-                // lava-ridge jumps (bMin/bMax < 0.04), stays arithmetic for monotone explicit-GPE stability.
-                const double bMax = std::max({bulkA, bulkB, bulkC});
-                const double bMin = std::min({bulkA, bulkB, bulkC});
-                const double arith = (bulkA + bulkB + bulkC) * (1.0 / 3.0);
-                double triBulk = arith;
-                if (bMin > 0.0 && bMax > 0.0) {
-                    const double harm = harmonicTriLength(bulkA, bulkB, bulkC);
-                    const double continuity = std::clamp((bMin / bMax - 0.04) / 0.12, 0.0, 1.0);
-                    triBulk = arith + continuity * (harm - arith);
-                }
+                // Reuss (1929) harmonic (series-compliance) bulk averaging matches harmonicTriLength
+                // shear so damaged fault rows relax bulk stiffness without hitting the Voigt 3:1
+                // floor or locking P1 triangles (Hughes 2000 §4.2, credits/planet.md).
+                const double triBulk = harmonicTriLength(bulkA, bulkB, bulkC);
                 f.triBulkWeight[size_t(i)] = area * triBulk;
             } else {
                 f.triPressureForce[size_t(i)] = {};

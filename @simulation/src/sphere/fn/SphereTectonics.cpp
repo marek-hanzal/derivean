@@ -355,9 +355,9 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     }
     recordStepMegathrustQuake(planet, sc.stepEdgeSlip, workers);
     // Accumulate and thermally heal localized plastic fault slip (Li & Gurnis 2024;
-    // Buck et al. 2005, credits/planet.md): convergent shear zones (weighted smoothly by
-    // lidM / 25 km) and localized extensional rifts on continental crust (>= 8 km felsic)
-    // retain brittle weakening across tectonic cycles once plastic damage has nucleated.
+    // Buck et al. 2005, credits/planet.md): active convergent shear zones and localized
+    // extensional rifts on continental crust (felsic > 0) retain brittle weakening across
+    // tectonic cycles once plastic grain-size damage has nucleated.
     if (!sc.flow.localizedClosing.empty() || !sc.flow.localizedOpening.empty()) {
         auto& history = planet.tectonics.faultPlasticSlipM;
         if (history.size() != size_t(grid.cells)) history.assign(size_t(grid.cells), 0.0f);
@@ -373,9 +373,8 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                     continue;
                 }
                 double rate = 0.0;
-                const double lidGate = std::clamp(lidM / 25'000.0, 0.0, 1.0);
-                if (lidGate > 0.0 && hasDamage && planet.tectonics.damage[size_t(i)] > 0.0f) {
-                    const bool continentalRift = hasOpening && (planet.felsic[size_t(i)] / grid.area[size_t(i)]) >= 8'000.0;
+                if (hasDamage && planet.tectonics.damage[size_t(i)] > 0.0f) {
+                    const bool continentalRift = hasOpening && planet.felsic[size_t(i)] > 0.0;
                     const uint8_t deg = grid.degree[size_t(i)];
                     const auto& cEdges = grid.cellEdges[size_t(i)];
                     for (uint8_t k = 0; k < deg; ++k) {
@@ -393,7 +392,6 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                             if (locOpen > rate) rate = locOpen;
                         }
                     }
-                    rate *= lidGate;
                 }
                 if (history[size_t(i)] == 0.0f && rate == 0.0) continue;
                 const double anomaly = hasMantleTemp ? double(planet.mantleTemp[size_t(i)]) : 0.0;
