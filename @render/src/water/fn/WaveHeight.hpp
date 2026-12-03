@@ -19,7 +19,7 @@ struct UnderwaterState {
 
 // Populates `WaveUniforms` and `UnderwaterUniforms` and advances dive/emerge blur state.
 void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& frame,
-                              const derivean::sim::WaterFlowGrid* flowGrid,
+                              const derivean::water::WaterFlowGrid* flowGrid,
                               const CameraMatrices& cam, const SkyUniforms& sky,
                               float dt, uint32_t width, uint32_t height,
                               WaveUniforms& outWave, UnderwaterUniforms& outUw);

@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::water {
 
 // Physical equilibrium state of seasonal lake/river freshwater ice (Stefan 1891; Ashton 1986; Gold 1971).
 struct FreshwaterIce {
@@ -9,4 +9,4 @@ struct FreshwaterIce {
     bool walkable{};     // true when thicknessM >= 0.10 m (Gold 1971 safe foot-bearing black-ice threshold)
 };
 
-} // namespace derivean::sim
+} // namespace derivean::water

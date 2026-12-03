@@ -1,5 +1,6 @@
 // Cohesive local ocean/river water projection, async WaterFlow/WaveForcing bake, sea-ice, freshwater ice & impact waves (394 lines).
 #include "game/fn/GameWater.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Tide.hpp"
@@ -29,14 +30,14 @@ constexpr double FlowRefreshSeconds = 1.5;
 constexpr double FlowTideTolerance = double(VoxelSize) / 10.0;
 constexpr double FlowTideRefreshSeconds = 60.0;
 
-Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye, bool* foundMarine = nullptr) {
+Position marineForcingPoint(const water::WaterFlowGrid& grid, Position eye, bool* foundMarine = nullptr) {
     double nearest = std::numeric_limits<double>::infinity();
     Position point = eye;
     bool found = false;
     for (int z = 0; z < grid.size; ++z) {
         for (int x = 0; x < grid.size; ++x) {
             const size_t i = size_t(z) * size_t(grid.size) + size_t(x);
-            if (grid.medium[i] != sim::WaterMedium::Marine || grid.waterDepth[i] <= 0.15f) continue;
+            if (grid.medium[i] != water::WaterMedium::Marine || grid.waterDepth[i] <= 0.15f) continue;
             const double wx = grid.originX + (double(x) + 0.5) * grid.cell;
             const double wz = grid.originZ + (double(z) + 0.5) * grid.cell;
             const double d = (eye[0] - wx) * (eye[0] - wx) + (eye[2] - wz) * (eye[2] - wz);
@@ -53,7 +54,7 @@ Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye, bool* 
 // When standing on a coastal hill/mountain beyond the 512 m WaterFlowGrid, probe outward up to 28 km
 // so the visible distant ocean still receives real basin swell and fetch instead of going flat glass.
 Position oceanForcingPoint(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
-                           const sim::WaterFlowGrid& grid, Position eye, double seaSurfaceY,
+                           const water::WaterFlowGrid& grid, Position eye, double seaSurfaceY,
                            bool* foundOcean = nullptr) {
     bool found = false;
     const Position local = marineForcingPoint(grid, eye, &found);
@@ -78,10 +79,10 @@ Position oceanForcingPoint(const planet::Planet& planet, const geometry::Tangent
             const double wx = eye[0] + d[0] * r;
             const double wz = eye[2] + d[1] * r;
             const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * wx + anchor.south * wz);
-            const auto col = sim::sampleSphereTerrain(planet, u, &hint, foot);
+            const auto col = terrain::sampleTerrain(planet, u, &hint, foot);
             if (col.oceanConnected && col.ground < seaSurfaceY - 0.5) {
                 // Confirm exact micro-relief (foot = 0.0) so computeWaveForcing::openAt(0, 0, 0) never rejects a skerry.
-                const auto fine = sim::sampleSphereTerrain(planet, u, &hint, 0.0);
+                const auto fine = terrain::sampleTerrain(planet, u, &hint, 0.0);
                 if (fine.oceanConnected && fine.ground < seaSurfaceY - 0.15) {
                     if (foundOcean) *foundOcean = true;
                     return {wx, eye[1], wz};
@@ -108,7 +109,7 @@ double sampleMarineSeaIce(const planet::Planet& planet, const geometry::TangentA
 
 } // namespace
 
-void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& column) {
+void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column) {
     const sim::SphereWorld& sw = game.nature.sphere;
     const Position eye = game.physics.eye();
     const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, eye[0], column.ground, eye[2]);
@@ -118,10 +119,10 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     const double liquidRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
     // Base optical media are independent of the observer's ground material and
     // altitude. Spatial sediment variation comes from the water grid.
-    sim::WaterChemistry chem{};
+    water::WaterChemistry chem{};
     chem.salinity = sw.planet.ocean.salinity;
     chem.marineBio = sw.planet.state.marineBio;
-    sim::pruneWaveImpulses(game.waveImpulses, game.clock);
+    water::pruneWaveImpulses(game.waveImpulses, game.clock);
     if (!game.emittedOceanImpacts.empty()) {
         std::erase_if(game.emittedOceanImpacts, [&](uint64_t id) {
             return std::none_of(sw.activeImpacts.begin(), sw.activeImpacts.end(),
@@ -148,7 +149,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
                 const Position origin{eye[0] + dirX * clampedDist, sample.seaLevel, eye[2] + dirZ * clampedDist};
                 const double spread = distM <= 280.0 ? 1.0 : 280.0 / distM;
                 const double effEnergy = ev.waterEnergyJoules * spread * spread;
-                pushWaveImpulse(game.waveImpulses, origin, game.clock, effEnergy, sim::WaveImpulseKind::Impact);
+                pushWaveImpulse(game.waveImpulses, origin, game.clock, effEnergy, water::WaveImpulseKind::Impact);
                 game.emittedOceanImpacts.insert(ev.id);
             }
         }
@@ -160,10 +161,10 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         ? geometry::normalized(ecefGround) * (geometry::PlanetRadius + sample.seaLevel)
         : ecefGround;
     const double pressureAnomalyPa = hasOcean && !sw.air.pressure.empty()
-        ? sim::waterSurfacePressureAnomaly(sample.seaLevelPressure, sw.air.referencePressurePa,
+        ? water::waterSurfacePressureAnomaly(sample.seaLevelPressure, sw.air.referencePressurePa,
                                            sample.seaLevel - weather::weatherDatum(sw.planet))
         : 0.0;
-    const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefSea, seaScale, pressureAnomalyPa, tideMean);
+    const water::TideEstimate tide = water::computeTideEstimate(sw.sky, ecefSea, seaScale, pressureAnomalyPa, tideMean);
     const double calendarTime = sw.instant.seconds;
 
     // Collect any completed background WaterFlow + WaveForcing bake before deciding if a new refresh is due.
@@ -197,7 +198,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
 
     const double airTempC = sample.temperature - 273.15;
     // sample.temperature is evaluated at max(ground, sphereWaterSurface(column)) in SphereQuery.cpp (never at submerged seabed).
-    const double refAirElev = std::max(column.ground, sim::sphereWaterSurface(column));
+    const double refAirElev = std::max(column.ground, terrain::waterSurface(column));
     game.lastFreshwaterIce = sample.freshwaterIce;
     game.lastFreshwaterIceThicknessM = sample.freshwaterIceThicknessM;
     const double moved = std::hypot(eye[0] - game.waterFlowOrigin[0], eye[2] - game.waterFlowOrigin[2]);
@@ -220,7 +221,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         game.groundFlows.waterTerrainDirty = false;
         if (movedOrigin) game.waterFlowOrigin = eye;
         core::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
-        game.waterFlow = sim::buildWaterFlowGrid(
+        game.waterFlow = water::buildWaterFlowGrid(
             sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
             tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain,
             fastPool, airTempC, refAirElev);
@@ -236,7 +237,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         bool foundOcean = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight - 0.15;
         const Position point = foundOcean
             ? eye : oceanForcingPoint(sw.planet, game.anchor, game.waterFlow, eye, sample.seaLevel + tide.tideHeight, &foundOcean);
-        game.waveForcing = sim::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
+        game.waveForcing = water::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
             sample.seaLevel, tide.tideHeight);
         game.waveForcingSeaIce = foundOcean ? sampleMarineSeaIce(sw.planet, game.anchor, point, sample.seaLevel) : 0.0;
         game.waveForcingTime = game.clock;
@@ -260,18 +261,18 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             auto planetSnap = game.nature.planetSnapshot;
             auto mailbox = game.waterFlowJobs.finished;
             // Move cached terrain samples into the background job (zero copy); returned on completion.
-            auto terrainCache = std::make_shared<sim::WaterFlowTerrain>(std::move(game.waterFlowTerrain));
+            auto terrainCache = std::make_shared<water::WaterFlowTerrain>(std::move(game.waterFlowTerrain));
             game.waterFlowJobs.inFlight = true;
             pool->submit([ticket, epoch, nextOrigin, eye, anchor, moonDir, seaLvl, tideH, springNeap,
                           wx, wz, calendarTime, airTempC, refElev, eyeIsMarine, planetSnap = std::move(planetSnap),
                           terrainCache = std::move(terrainCache), mailbox = std::move(mailbox)]() mutable {
-                sim::WaterFlowGrid grid = sim::buildWaterFlowGrid(
+                water::WaterFlowGrid grid = water::buildWaterFlowGrid(
                     *planetSnap, moonDir, anchor, nextOrigin[0], nextOrigin[2], seaLvl,
                     tideH, springNeap, wx, wz, calendarTime, terrainCache.get(), nullptr, airTempC, refElev);
                 bool foundOcean = eyeIsMarine;
                 const Position point = eyeIsMarine
                     ? eye : oceanForcingPoint(*planetSnap, anchor, grid, eye, seaLvl + tideH, &foundOcean);
-                sim::WaveForcing forcing = sim::computeWaveForcing(
+                water::WaveForcing forcing = water::computeWaveForcing(
                     *planetSnap, anchor, point[0], point[2], wx, wz, seaLvl, tideH);
                 const double seaIce = foundOcean ? sampleMarineSeaIce(*planetSnap, anchor, point, seaLvl) : 0.0;
                 mailbox->post(WaterFlowJobResult{
@@ -281,7 +282,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             }, -4);
         } else {
             if (movedOrigin) game.waterFlowOrigin = eye;
-            game.waterFlow = sim::buildWaterFlowGrid(
+            game.waterFlow = water::buildWaterFlowGrid(
                 sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
                 tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain,
                 nullptr, airTempC, refAirElev);
@@ -294,7 +295,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             bool foundOcean = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight - 0.15;
             const Position point = foundOcean
                 ? eye : oceanForcingPoint(sw.planet, game.anchor, game.waterFlow, eye, sample.seaLevel + tide.tideHeight, &foundOcean);
-            game.waveForcing = sim::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
+            game.waveForcing = water::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
                 sample.seaLevel, tide.tideHeight);
             game.waveForcingSeaIce = foundOcean ? sampleMarineSeaIce(sw.planet, game.anchor, point, sample.seaLevel) : 0.0;
             game.waveForcingTime = game.clock;
@@ -302,7 +303,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         }
     }
 
-    auto next = sim::computeWaveField(sw.sky, ecefSea, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
+    auto next = water::computeWaveField(sw.sky, ecefSea, sample.seaLevel, windLocal.x, windLocal.z, game.clock,
         seaScale, pressureAnomalyPa, liquidRainMmH, chem, tideMean, game.waveForcing);
     // Pack ice damps wind-sea and ocean swell (Squire et al. 1995) while floating freely on astronomical tides.
     // Reuses the cached marine-point sea ice refreshed alongside waveForcing (zero per-frame terrain probes).
@@ -315,7 +316,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     }
     if (game.waveAnchor && geometry::dot(game.waveAnchor->up, game.anchor.up) > 0.99985) {
         const geometry::Vec3 prev = geometry::ecefToLocal(*game.waveAnchor, ecefGround);
-        sim::rebaseWaveField(next, game.waves, prev.x, prev.z, eye[0], eye[2]);
+        water::rebaseWaveField(next, game.waves, prev.x, prev.z, eye[0], eye[2]);
     }
     game.waveAnchor = game.anchor;
     next.impulses = game.waveImpulses;
@@ -349,7 +350,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
 }
 
 void projectWaterState(const Game& game, Frame& frame) {
-    const sim::WaterOptics fresh = sim::computeWaterOptics({
+    const water::WaterOptics fresh = water::computeWaterOptics({
         .salinity = 0.0,
         .sedimentTurbidity = 0.06,
     }, 0.0);

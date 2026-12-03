@@ -76,7 +76,7 @@ struct OceanWorkspace {
 
 OceanWorkspace& oceanWorkspace();
 void prepareOcean(const planet::Planet& planet, OceanWorkspace& ws);
-void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const geometry::Vec3> wind850,
+void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
                      double omega, double rhoAir, double rhoWater, core::Workers* workers);
 void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double meanSal, double rhoWater,
                            core::Workers* workers);

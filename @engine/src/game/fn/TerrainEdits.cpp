@@ -1,4 +1,5 @@
 #include "game/type/TerrainEdits.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "granular/fn/Slope.hpp"
 
@@ -56,7 +57,7 @@ bool belowDigFloor(const Game& game, Cell point) {
     const double ly = (point.y + 0.5) * double(VoxelSize);
     const double lz = (point.z + 0.5) * double(VoxelSize);
     const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
-    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(game.nature.sphere.planet, u);
     return (col.ground - ly) >= col.digFloor;
 }
 
@@ -66,7 +67,7 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
     const double cy = (center.y + 0.5) * double(VoxelSize);
     const double cz = (center.z + 0.5) * double(VoxelSize);
     const geometry::Vec3 cu = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
-    const sim::SphereTerrainColumn ccol = sim::sampleSphereTerrain(game.nature.sphere.planet, cu);
+    const terrain::TerrainColumn ccol = terrain::sampleTerrain(game.nature.sphere.planet, cu);
     const double margin = double(radius) * double(VoxelSize) + 16.0;
     const bool nearFloor = (ccol.ground - cy) + margin >= ccol.digFloor;
     const SurfaceCover centerCover = coverAt(game.world.cover, center);

@@ -1,6 +1,7 @@
 // Cohesive SphereLandform conservation, Priority-Flood continuity, coastal/aeolian
 // exchange, multi-tributary incision, LOD fade and worker-determinism suite (753 lines).
 #include "core/service/Workers.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
 #include "petrology/constant/Crust.hpp"
@@ -128,8 +129,8 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
         const auto& layers = detailed.landform->relief[i];
         const double height = std::abs(std::accumulate(layers.begin(), layers.end(), 0.0));
         if (height <= largest) continue;
-        const auto col = sampleSphereTerrain(regional, fine.centre[i]);
-        if (sphereWaterSurface(col) > col.ground) continue;
+        const auto col = terrain::sampleTerrain(regional, fine.centre[i]);
+        if (terrain::waterSurface(col) > col.ground) continue;
         best = i;
         largest = height;
     }
@@ -142,8 +143,8 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
     require(length(u - directionAt(regional.grid->centre, anchor)) < 1e-12 &&
             length(u - directionAt(fine.centre, local)) < 1e-12,
             "the owning coarse face and nested fine triangles locate the same ECEF point");
-    const auto original = sampleSphereTerrain(regional, u);
-    const auto refined = sampleSphereTerrain(detailed, u);
+    const auto original = terrain::sampleTerrain(regional, u);
+    const auto refined = terrain::sampleTerrain(detailed, u);
     const auto layers = detailed.landform->relief[best];
     constexpr double ToleranceM = 1e-5;
     require(std::abs((refined.felsicM - original.felsicM) - layers[0]) < ToleranceM &&
@@ -152,13 +153,13 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
             std::abs((refined.ground - original.ground) - std::accumulate(layers.begin(), layers.end(), 0.0)) < ToleranceM,
             "the queried bed and constituent layers use the stored refinement");
     const double contact = std::midpoint(original.ground, refined.ground);
-    require((sphereSolidAt(regional, original, u, contact) == material::Material::Air) !=
-            (sphereSolidAt(detailed, refined, u, contact) == material::Material::Air), "solid material follows the refined surface");
+    require((terrain::solidAt(regional, original, u, contact) == material::Material::Air) !=
+            (terrain::solidAt(detailed, refined, u, contact) == material::Material::Air), "solid material follows the refined surface");
 
-    const auto horizon = sampleSphereTerrain(detailed, u, nullptr, 0.5 * fine.meanSpacing);
-    const auto midLod = sampleSphereTerrain(detailed, u, nullptr, 0.75 * fine.meanSpacing);
-    const auto globeLod = sampleSphereTerrain(detailed, u, nullptr, 2.0 * fine.meanSpacing);
-    const auto coarseLod = sampleSphereTerrain(detailed, u, nullptr, regional.grid->meanSpacing);
+    const auto horizon = terrain::sampleTerrain(detailed, u, nullptr, 0.5 * fine.meanSpacing);
+    const auto midLod = terrain::sampleTerrain(detailed, u, nullptr, 0.75 * fine.meanSpacing);
+    const auto globeLod = terrain::sampleTerrain(detailed, u, nullptr, 2.0 * fine.meanSpacing);
+    const auto coarseLod = terrain::sampleTerrain(detailed, u, nullptr, regional.grid->meanSpacing);
     const double fullDelta = refined.ground - original.ground;
     const double midDelta = midLod.ground - original.ground;
     require(horizon.ground == refined.ground && horizon.cover == refined.cover &&
@@ -213,12 +214,12 @@ void checkShoreline(core::Workers& workers) {
     }), "accepted transfer creates fine relief in the dry part of a coastal column");
 
     const auto checkPoint = [&](geometry::Vec3 u) {
-        const auto bed = sampleSphereTerrain(regional, u);
-        const auto fineBed = sampleSphereTerrain(detailed, u);
+        const auto bed = terrain::sampleTerrain(regional, u);
+        const auto fineBed = terrain::sampleTerrain(detailed, u);
         require(fineBed.ground == bed.ground && fineBed.cover == bed.cover &&
                 fineBed.felsicM == bed.felsicM && fineBed.basaltM == bed.basaltM,
                 "both sides of a mixed coarse shoreline retain the regional material surface");
-        return sphereWaterSurface(fineBed) > fineBed.ground;
+        return terrain::waterSurface(fineBed) > fineBed.ground;
     };
     for (const double wetWeight : {0.80, 0.98}) {
         grid::TriangleSample across{mixed->v, {}};
@@ -590,8 +591,8 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
                 const double endWeight = 0.5 * (1.0 - cWeight);
                 const geometry::Vec3 interfluve = normalized(reach.rim[0] * endWeight + reach.rim[1] * endWeight +
                                                    reach.rim[size_t(2 + side)] * cWeight);
-                const auto bareCol = sampleSphereTerrain(world, interfluve);
-                const auto cutCol = sampleSphereTerrain(withChannels, interfluve);
+                const auto bareCol = terrain::sampleTerrain(world, interfluve);
+                const auto cutCol = terrain::sampleTerrain(withChannels, interfluve);
                 require(cutCol.ground <= bareCol.ground + 1.0e-9,
                         "multi-tributary incision creates zero raised shoulders above undisturbed interfluve");
             }
@@ -740,20 +741,20 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     }
 
     const geometry::Vec3 u0 = grid.centre[0];
-    const auto dryCol = sampleSphereTerrain(world, u0);
-    const material::Material drySurf = sphereSolidAt(world, dryCol, u0, dryCol.ground - 1.0);
-    const material::Material dryDeep = sphereSolidAt(world, dryCol, u0, dryCol.ground - 50.0);
+    const auto dryCol = terrain::sampleTerrain(world, u0);
+    const material::Material drySurf = terrain::solidAt(world, dryCol, u0, dryCol.ground - 1.0);
+    const material::Material dryDeep = terrain::solidAt(world, dryCol, u0, dryCol.ground - 50.0);
     const float dryDeepDensity = material::definitionOf(dryDeep).density;
 
     // Now flood the exact same unchanged rock/sediment column by raising sea level above ground.
     planet::Planet flooded = world;
     flooded.ocean.seaLevel = 500.0;
     std::fill(flooded.ocean.oceanWet.begin(), flooded.ocean.oceanWet.end(), uint8_t{1});
-    const auto wetCol = sampleSphereTerrain(flooded, u0);
-    const material::Material wetSurf = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 1.0);
-    const material::Material wetDeep = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 50.0);
+    const auto wetCol = terrain::sampleTerrain(flooded, u0);
+    const material::Material wetSurf = terrain::solidAt(flooded, wetCol, u0, wetCol.ground - 1.0);
+    const material::Material wetDeep = terrain::solidAt(flooded, wetCol, u0, wetCol.ground - 50.0);
     const float wetDeepDensity = material::definitionOf(wetDeep).density;
-    require(sphereMarineSurface(dryCol) == ocean::DryWaterLevel && sphereMarineSurface(wetCol) != ocean::DryWaterLevel
+    require(terrain::marineSurface(dryCol) == ocean::DryWaterLevel && terrain::marineSurface(wetCol) != ocean::DryWaterLevel
                 && drySurf == wetSurf && dryDeep == wetDeep && dryDeepDensity == wetDeepDensity,
             "flooding an unchanged 100 m sediment column leaves surface and 50 m subsurface material/density identical");
 
@@ -767,10 +768,10 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     require(std::abs(sampledBasaltBase - load.basaltBaseM) < 1.0e-6
                 && std::abs(sampledCrustBase - load.crustM) < 1.0e-6,
             "SphereTerrain sampled compressed mafic crust base and Moho match SphereColumnLoad to 0 m");
-    const material::Material aboveMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM - 5.0));
-    const material::Material belowMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM + 5.0));
+    const material::Material aboveMoho = terrain::solidAt(world, dryCol, u0, dryCol.ground - (load.crustM - 5.0));
+    const material::Material belowMoho = terrain::solidAt(world, dryCol, u0, dryCol.ground - (load.crustM + 5.0));
     require(aboveMoho == material::Material::Basalt && belowMoho == material::Material::Peridotite,
-            "sphereSolidAt transitions from mafic lower crust to mantle Peridotite exactly at SphereColumnLoad Moho");
+            "terrain::solidAt transitions from mafic lower crust to mantle Peridotite exactly at SphereColumnLoad Moho");
 }
 
 } // namespace

@@ -14,7 +14,7 @@ struct Footing {
     double freshwaterIceCover{};
     double freshwaterIceThicknessM{};
     bool walkableIce{};
-    sim::SphereTerrainColumn column{};
+    terrain::TerrainColumn column{};
 };
 
 struct SphereStart {
@@ -22,8 +22,8 @@ struct SphereStart {
     Position feet;
 };
 
-sim::SphereTerrainColumn footingColumnAt(Game& game, Position point);
-Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* cached = nullptr);
+terrain::TerrainColumn footingColumnAt(Game& game, Position point);
+Footing footingAt(Game& game, Position point, const terrain::TerrainColumn* cached = nullptr);
 PlayerMove playerMove(const Game& game, const Command& command, double scale, const Footing& footing);
 bool awaitsGround(const Game& game);
 void resolveOverlap(Game& game);

@@ -11,7 +11,7 @@
 #include <limits>
 #include <optional>
 
-namespace derivean::sim {
+namespace derivean::water {
 
 // Raw terrain samples reused across tides/weather. Owners invalidate after in-place geometry edits.
 struct WaterFlowTerrain {
@@ -50,7 +50,7 @@ WaveForcing computeWaveForcing(
     double localBedDepth = 40.0);
 
 WaveForcing computeWaveForcing(
-    const SphereWorld& world,
+    const sim::SphereWorld& world,
     const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
@@ -81,7 +81,7 @@ WaterFlowGrid buildWaterFlowGrid(
     double refElevM = 0.0);
 
 WaterFlowGrid buildWaterFlowGrid(
-    const SphereWorld& world,
+    const sim::SphereWorld& world,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
@@ -115,4 +115,4 @@ WaterVortexSample sampleWaterVortices(const WaterFlowGrid& grid, double x, doubl
 WaterFlowSample sampleWaterFlow(const WaterFlowGrid& grid, double x, double z,
                                 WaterMedium expected = WaterMedium::Any);
 
-} // namespace derivean::sim
+} // namespace derivean::water

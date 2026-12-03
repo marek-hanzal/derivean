@@ -1,4 +1,5 @@
 #include "game/type/Player.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,8 +30,8 @@ SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<
         anchor = geometry::anchorAt(u);
         lx = lz = 0;
     }
-    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(sphere.planet, anchor.up);
-    double feet = std::max(col.ground, sim::sphereWaterSurface(col) - FloatingFeet);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(sphere.planet, anchor.up);
+    double feet = std::max(col.ground, terrain::waterSurface(col) - FloatingFeet);
     // Never spawn below the shared voxel floor boundary (DREV-036).
     feet = std::max(feet, floorMeters + 2.0);
     return {anchor, {lx, feet + StandOff, lz}};

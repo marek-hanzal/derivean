@@ -151,9 +151,9 @@ struct WaveFrame {
     double seaLevel{};
     std::array<double, 3> absorption{0.36, 0.055, 0.018};
     std::array<double, 3> scatter{0.0016, 0.014, 0.032};
-    std::array<sim::WaveComponent, sim::WaveComponentCount> components{};
-    std::vector<sim::WaveImpulse> impulses;
-    std::vector<sim::WaterVortex> vortices;
+    std::array<water::WaveComponent, water::WaveComponentCount> components{};
+    std::vector<water::WaveImpulse> impulses;
+    std::vector<water::WaterVortex> vortices;
     std::array<double, 3> freshAbsorption{0.37, 0.09, 0.09};
     std::array<double, 3> freshScatter{0.006, 0.017, 0.027};
     std::vector<TsunamiProjection> tsunamis;
@@ -163,7 +163,7 @@ struct WaveFrame {
 
 struct WaterFlowProjection {
     uint64_t version{};
-    sim::WaterFlowGrid grid;
+    water::WaterFlowGrid grid;
 };
 
 // Local terrain-derived acoustic geometry around the player (cached per 1.5 m movement).

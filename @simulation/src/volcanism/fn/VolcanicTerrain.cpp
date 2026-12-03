@@ -1,7 +1,7 @@
 #include "volcanism/fn/VolcanicTerrain.hpp"
 
 #include "seismology/fn/GeoEvents.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 namespace derivean::volcanism {
 
@@ -14,10 +14,10 @@ void locateVolcanicVents(planet::Planet& planet) {
     // when queried, so refreshing the datum must exclude those layers.
     for (VolcanicVent& vent : planet.volcanism.vents) {
         auto& site = vent.site;
-        const auto terrain = sim::sampleSphereTerrain(planet, site.unitDir);
+        const auto terrain = terrain::sampleTerrain(planet, site.unitDir);
         const auto& deposit = terrain.volcanicDeposit;
         site.ventElevationM = terrain.ground - deposit.lavaM - deposit.pyroclastM + deposit.iceMeltM;
-        site.submarine = sim::sphereWaterSurface(terrain) > terrain.ground;
+        site.submarine = terrain::waterSurface(terrain) > terrain.ground;
     }
 }
 

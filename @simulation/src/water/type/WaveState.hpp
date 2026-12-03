@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::water {
 
 inline constexpr std::size_t WaveComponentCount = 6;
 inline constexpr std::size_t MaxWaveImpulses = 8;
@@ -179,4 +179,4 @@ struct WaveSample {
     double breaking{};   // 0..1 wave breaking intensity (shore shoaling + wind whitecap)
 };
 
-} // namespace derivean::sim
+} // namespace derivean::water

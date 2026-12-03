@@ -159,7 +159,7 @@ double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKe
     return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), freezing, hi);
 }
 
-void solveOcean(planet::Planet& planet, std::span<const geometry::Vec3> wind850, core::Workers* workers) {
+void solveOcean(planet::Planet& planet, std::span<const geometry::Vec3> surfaceWind, core::Workers* workers) {
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     planet.ocean.oceanCurrent.assign(n, geometry::Vec3{});
@@ -185,7 +185,7 @@ void solveOcean(planet::Planet& planet, std::span<const geometry::Vec3> wind850,
     const double rhoAir = std::clamp(airThermo.densityKgM3, 0.05, 200.0);
     const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.climate.surfaceKelvin - 277.15), 900.0, 1300.0);
 
-    solveOceanGyres(planet, ws, wind850, omega, rhoAir, rhoWater, workers);
+    solveOceanGyres(planet, ws, surfaceWind, omega, rhoAir, rhoWater, workers);
     solveOceanThermalSalt(planet, ws, meanSal, rhoWater, workers);
 }
 

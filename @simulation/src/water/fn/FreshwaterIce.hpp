@@ -2,7 +2,7 @@
 
 #include "water/type/FreshwaterIce.hpp"
 
-namespace derivean::sim {
+namespace derivean::water {
 
 // Computes freshwater lake/river ice cover, Stefan-law thickness, and safe walking bearing from
 // live air temperature, seasonal climate baseline, river discharge/speed, depth, and salinity.
@@ -14,4 +14,4 @@ FreshwaterIce freshwaterIceState(
     bool salinePool = false,
     double flowSpeedMs = -1.0);
 
-} // namespace derivean::sim
+} // namespace derivean::water

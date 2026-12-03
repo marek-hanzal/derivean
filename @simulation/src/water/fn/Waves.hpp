@@ -5,7 +5,7 @@
 
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::water {
 
 struct TideEstimate {
     double tideHeight{};      // m total sea-level shift (astroTide + barometricSurge)
@@ -70,4 +70,4 @@ WaveSample sampleWaveField(
     double lakeFetch = 0.34,
     const WaterFlowGrid* localFlow = nullptr);
 
-} // namespace derivean::sim
+} // namespace derivean::water

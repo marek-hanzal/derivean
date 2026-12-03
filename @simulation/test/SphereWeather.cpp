@@ -71,7 +71,7 @@ void checkPoles(const SphereWorld& world) {
 void checkSignedAltitude(const SphereWorld& world) {
     const geometry::Vec3 u{1.0, 0.0, 0.0};
     const double datum = weather::weatherDatum(world.planet);
-    SphereTerrainColumn col{};
+    terrain::TerrainColumn col{};
     col.seaLevel = datum;
     col.ground = datum - 500.0;
     col.oceanConnected = false;

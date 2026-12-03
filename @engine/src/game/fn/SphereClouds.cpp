@@ -3,6 +3,7 @@
 // lift & foehn rain shadows (wind · ∇terrain), physically separated WMO cloud regimes, seamless base-to-tropopause
 // Cumulonimbus supercells, and downwind-sheared ice anvils (incus).
 #include "game/fn/SphereClouds.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include "core/fn/Noise.hpp"
 #include "weather/constant/Weather.hpp"
@@ -132,8 +133,8 @@ CloudProjection projectSphereClouds(
                 const size_t idx = size_t(z) * GridCells + size_t(x);
                 const geometry::Vec3 ecef = geometry::localToEcef(anchor, lx, sea, lz);
                 const geometry::Vec3 uDir = geometry::normalized(ecef);
-                const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &rowHint, CellMetres);
-                const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
+                const terrain::TerrainColumn col = terrain::sampleTerrain(planet, uDir, &rowHint, CellMetres);
+                const double localGround = std::max(terrain::waterSurface(col), col.ground);
                 const weather::AirSample air = weather::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
                 const geometry::Vec3 wind = geometry::ecefVectorToLocal(anchor, air.wind);
                 const grid::TriangleSample tri = grid::locateTriangle(*planet.grid, uDir, rowHint);

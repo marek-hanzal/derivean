@@ -1,4 +1,6 @@
 #include "core/service/Workers.hpp"
+#include "terrain/fn/Terrain.hpp"
+#include "weather/constant/Weather.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "mantle/constant/Mantle.hpp"
@@ -127,8 +129,8 @@ void checkAsh(const planet::Planet& planet, seismology::GeoSite vent) {
 
     const std::array one{vent};
     const double from = onset - 300.0, end = onset + 7200.0;
-    for (double start = from; start < end; start += WeatherStepSeconds) {
-        const double dt = std::min(WeatherStepSeconds, end - start);
+    for (double start = from; start < end; start += weather::WeatherStepSeconds) {
+        const double dt = std::min(weather::WeatherStepSeconds, end - start);
         volcanism::advanceVolcanicForcing(dry, planet, one, start, dt);
         volcanism::advanceVolcanicForcing(wet, planet, one, start, dt);
     }
@@ -817,9 +819,9 @@ void testSphereVolcanic() {
     expect(vent != sites.end(), "mature planet maps a dry volcanic vent");
     for (const auto& site : sites) {
         if (site.kind != seismology::GeoEventKind::Eruption) continue;
-        const auto floor = sampleSphereTerrain(planet, site.unitDir);
+        const auto floor = terrain::sampleTerrain(planet, site.unitDir);
         expect(floor.ground == site.ventElevationM
-               && (sphereWaterSurface(floor) > floor.ground) == site.submarine,
+               && (terrain::waterSurface(floor) > floor.ground) == site.submarine,
                "every atmospheric source starts at the geological surface with correct water classification", floor.ground);
     }
     checkTerrainIntercept(planet, *vent);

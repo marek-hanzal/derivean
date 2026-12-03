@@ -35,11 +35,11 @@ geometry::Vec3 streamVelocityAt(const grid::IcoGrid& grid, const std::vector<dou
 
 } // namespace
 
-void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const geometry::Vec3> wind850,
+void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
                      double omega, double rhoAir, double rhoWater, core::Workers* workers) {
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    const bool hasWind = wind850.size() == n;
+    const bool hasWind = surfaceWind.size() == n;
     // Stommel (1948) Eq. 14 / Vallis (2017) §19.1: western boundary layer width L_S = 100 km
     // sets bottom drag r = L_S * β_mid, strictly independent of mesh spacing grid.meanSpacing.
     const double betaMid = 2.0 * omega * (0.5 * std::numbers::sqrt2) / geometry::PlanetRadius;
@@ -70,7 +70,7 @@ void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const
 
             // Open-ocean marine 10 m wind retains ~0.65 of geostrophic flow (low sea-surface roughness z0 ~ 2e-4 m),
             // matching the boundary-layer profile at 850 m AGL rather than rough-land damping at 0 m.
-            const geometry::Vec3 rawWind = hasWind ? wind850[i] : prevailingWind(u, omega);
+            const geometry::Vec3 rawWind = hasWind ? surfaceWind[i] : prevailingWind(u, omega);
             const double rawSpd = length(rawWind);
             // Large & Pond (1981) Eq. 14 neutral drag C_D(U_10), capped at Powell et al. (2003) drag saturation (33 m/s).
             const double spd = std::min(rawSpd, DragSaturationWindMs);

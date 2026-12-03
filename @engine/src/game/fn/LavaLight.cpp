@@ -1,4 +1,5 @@
 #include "game/type/LavaLight.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include "game/type/Game.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -25,7 +26,7 @@ void projectPrimordialLight(Game& game, Frame& frame) {
         const auto& anchor = game.anchor;
         const auto sample = [&](double x, double z, float radius) {
             const auto u = geometry::normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
-            const auto col = sim::sampleSphereTerrain(planet, u, &hint);
+            const auto col = terrain::sampleTerrain(planet, u, &hint);
             if (!material::voxelIsMolten(col.surface)) return;
             // At full melt the absolute temperature can exceed the upper phase boundary.
             const float kelvin = col.primordialMeltFraction < 1.0

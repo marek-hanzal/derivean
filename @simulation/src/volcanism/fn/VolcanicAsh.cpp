@@ -2,7 +2,7 @@
 
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "volcanism/constant/VolcanicAsh.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 #include "volcanism/fn/VolcanicSource.hpp"
@@ -25,8 +25,8 @@ constexpr double FallWetCoefficient = 600.0; // (m water)⁻¹; wet aggregation 
 constexpr double MinimumAirborneKg = 0.01;
 
 double surfaceOf(const planet::Planet& planet, geometry::Vec3 dir) {
-    const auto terrain = sim::sampleSphereTerrain(planet, dir, nullptr, 150.0);
-    return std::max(terrain.ground, sim::sphereWaterSurface(terrain));
+    const auto terrain = terrain::sampleTerrain(planet, dir, nullptr, 150.0);
+    return std::max(terrain.ground, terrain::waterSurface(terrain));
 }
 
 void transportPuff(weather::SpectralAir& air, const planet::Planet& planet, VolcanicAshPuff& puff, double dt) {
@@ -137,7 +137,7 @@ void advanceVolcanicForcing(weather::SpectralAir& air, const planet::Planet& pla
     if (volcanic.sources.empty() && volcanic.puffs.empty()) return;
     const double before = volcanic.fallenKg;
     for (double from = start; from < end;) {
-        const double to = std::min(end, from + sim::WeatherStepSeconds);
+        const double to = std::min(end, from + weather::WeatherStepSeconds);
         for (VolcanicAshPuff& puff : volcanic.puffs) transportPuff(air, planet, puff, to - from);
         std::erase_if(volcanic.puffs, [](const VolcanicAshPuff& puff) { return puff.massKg <= 0.0; });
         for (const seismology::GeoEvent& event : volcanic.sources) emit(air, planet, event, from, to);

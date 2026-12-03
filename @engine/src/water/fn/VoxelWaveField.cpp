@@ -4,6 +4,7 @@
 // synchronized 1/16 foam spray cubes, river-to-sea currents, 80 kg player & debris wakes,
 // material-conserving Shields (1936) 1/16 erosion/deposition, and optics-decoupled greedy meshing (1121 lines).
 #include "water/type/VoxelWaveField.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "physics/constant/Gravity.hpp"
@@ -156,7 +157,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
     BoundaryForcing out{};
     const planet::Planet& planet = game.nature.sphere.planet;
     const geometry::Vec3 dir = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * wx + game.anchor.south * wz);
-    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, dir, &hint);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(planet, dir, &hint);
     const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
     // Skip expensive 2x2x25 voxel bed walks on the coarse 1.25 m outer ring or in deep open ocean.
     out.bedY = (!sampleSubVoxels || (hasOcean && col.oceanConnected && col.ground < planet.ocean.seaLevel - 10.0))
@@ -167,7 +168,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
         const double meanSea = planet.ocean.seaLevel + game.waves.tideHeight;
         const double bedDepth = std::max(0.0, meanSea - out.bedY);
         // Match Water.vert.slang (foot = 0.0) so outer voxel-wave boundary matches level 1+ WaterSheet elevation.
-        const sim::WaveSample ws = sim::sampleWaveField(game.waves, wx, wz, bedDepth, true, 0.0, &game.waterFlow);
+        const water::WaveSample ws = water::sampleWaveField(game.waves, wx, wz, bedDepth, true, 0.0, &game.waterFlow);
         const auto tsunami = ocean::sampleTsunami(game.nature.sphere, dir, bedDepth, calendarSeconds);
         const double eta = planet.ocean.seaLevel + ws.height + tsunami.height;
         if (eta > out.bedY + DryEps) {
@@ -176,7 +177,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
             out.openOcean = true;
             out.saline = true;
             out.wet = true;
-            const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, wx, wz, sim::WaterMedium::Marine);
+            const water::WaterFlowSample flow = water::sampleWaterFlow(game.waterFlow, wx, wz, water::WaterMedium::Marine);
             const geometry::Vec3 tsVel = geometry::ecefVectorToLocal(game.anchor, tsunami.velocity);
             // Linear shallow-layer orbital surge velocity u = (c / h_eff) * eta_wave using the static Airy layer depth.
             const double effDepth = std::clamp(bedDepth, 0.35, VirtualFloorDepth);
@@ -204,7 +205,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
 
     // River / inland lake forcing (plus river-to-sea mouth jet discharge into coastal water!).
     if (col.freshwaterLevel > out.bedY + DryEps) {
-        const sim::WaterFlowSample fresh = sim::sampleWaterFlow(game.waterFlow, wx, wz, sim::WaterMedium::Fresh);
+        const water::WaterFlowSample fresh = water::sampleWaterFlow(game.waterFlow, wx, wz, water::WaterMedium::Fresh);
         if (!out.wet || col.freshwaterLevel > out.surfaceY) {
             out.meanSurfaceY = col.freshwaterLevel;
             out.surfaceY = col.freshwaterLevel;

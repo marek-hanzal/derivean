@@ -12,6 +12,8 @@ namespace derivean::weather {
 inline constexpr double StandardPressurePa = 101325.0;
 inline constexpr double WeatherScaleHeight = 8400.0; // m, reference Earth scale height (U.S. Standard Atmosphere 1976)
 inline constexpr double WeatherLapseRate = 0.0065;   // K/m, reference tropospheric lapse rate
+// Fixed quarter-hour weather advection/convection substep interval.
+inline constexpr double WeatherStepSeconds = 15.0 * 60.0;
 
 inline double weatherDatum(const planet::Planet& planet) { return planet.climate.weatherDatumM; }
 

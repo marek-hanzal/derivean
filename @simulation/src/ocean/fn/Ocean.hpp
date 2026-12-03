@@ -25,8 +25,8 @@ double oceanIceCover(double salinity, double surfaceKelvin);
 // Solves steady-state wind-driven ocean gyres with westward intensification (Sverdrup 1947; Stommel 1948; Munk 1950),
 // coastal & equatorial Ekman upwelling (Ekman 1905), and thermohaline overturning + coupled SST, salinity & sea ice
 // (Stommel 1961; Millero 1978; Budyko 1969) directly on the planet's wet IcoGrid basins.
-// Pass per-cell 850 m AGL winds in `wind850`, or an empty span to fall back to `prevailingWind`.
-void solveOcean(planet::Planet& planet, std::span<const geometry::Vec3> wind850 = {},
+// Pass per-cell surface marine winds in `surfaceWind`, or an empty span to fall back to `prevailingWind`.
+void solveOcean(planet::Planet& planet, std::span<const geometry::Vec3> surfaceWind = {},
                 core::Workers* workers = nullptr);
 
 } // namespace derivean::ocean

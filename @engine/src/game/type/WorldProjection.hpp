@@ -14,6 +14,6 @@ void projectScene(Game& game, Frame& frame);
 void prepareClouds(Game& game, Frame& frame, bool recentered);
 GlobalWeatherMap packGlobalWeatherSnapshot(const weather::SpectralAir& air);
 void projectSky(Game& game, Frame& frame, std::optional<double> ground, bool recentered,
-                const sim::SphereTerrainColumn* groundColumn = nullptr, bool teleported = false);
+                const terrain::TerrainColumn* groundColumn = nullptr, bool teleported = false);
 
 } // namespace derivean

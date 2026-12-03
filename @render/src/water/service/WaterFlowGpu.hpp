@@ -16,7 +16,7 @@ public:
     void destroy(SDL_GPUDevice* device);
 
     [[nodiscard]] SDL_GPUTexture* texture() const noexcept { return flowTex_; }
-    [[nodiscard]] const derivean::sim::WaterFlowGrid& grid() const noexcept { return grid_; }
+    [[nodiscard]] const derivean::water::WaterFlowGrid& grid() const noexcept { return grid_; }
     [[nodiscard]] bool active() const noexcept {
         return flowTex_ != nullptr && grid_.size > 0
             && grid_.bedDepth.size() == size_t(grid_.size) * size_t(grid_.size);
@@ -27,7 +27,7 @@ private:
     SDL_GPUTransferBuffer* staging_{};
     uint32_t stagingCap_{};
     std::vector<float> packed_;
-    derivean::sim::WaterFlowGrid grid_{};
+    derivean::water::WaterFlowGrid grid_{};
     uint64_t uploadedVersion_{0};
 };
 

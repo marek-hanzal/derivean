@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::water {
 namespace {
 
 constexpr double kSecondsPerYear = 365.25 * 86400.0;
@@ -62,4 +62,4 @@ FreshwaterIce freshwaterIceState(
     return {cover, thick, thick >= kWalkableThicknessM};
 }
 
-} // namespace derivean::sim
+} // namespace derivean::water

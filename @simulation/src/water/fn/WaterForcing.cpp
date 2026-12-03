@@ -2,13 +2,13 @@
 #include "core/fn/Exact.hpp"
 
 #include "geometry/fn/Frame.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::water {
 
 WaveForcing computeWaveForcing(
     const planet::Planet& planet,
@@ -35,7 +35,7 @@ WaveForcing computeWaveForcing(
     const auto openAt = [&](double dx, double dz, double footprint) {
         const geometry::Vec3 direction = normalized(anchor.up * anchor.radius
             + anchor.east * (eyeX + dx) + anchor.south * (eyeZ + dz));
-        const auto column = sampleSphereTerrain(planet, direction, &hint, footprint);
+        const auto column = terrain::sampleTerrain(planet, direction, &hint, footprint);
         return column.oceanConnected && column.ground < sea - 0.15;
     };
     if (!openAt(0.0, 0.0, 0.0)) return f;
@@ -130,7 +130,7 @@ WaveForcing computeWaveForcing(
 }
 
 WaveForcing computeWaveForcing(
-    const SphereWorld& world,
+    const sim::SphereWorld& world,
     const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
@@ -146,4 +146,4 @@ WaveForcing computeWaveForcing(
         localCurrentX, localCurrentZ, localBedDepth);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::water

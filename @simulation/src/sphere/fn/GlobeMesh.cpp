@@ -10,6 +10,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
@@ -372,16 +373,16 @@ GlobeMeshData buildGlobeMesh(const planet::Planet& planet, core::Workers* worker
             const size_t i = size_t(idx);
             const geometry::Vec3 u = verts[i];
             const grid::TriangleSample& tri = samples[i];
-            const SphereTerrainColumn col = sampleSphereTerrain(planet, tri, u, globeFilter, topo.coarseFace[i]);
+            const terrain::TerrainColumn col = terrain::sampleTerrain(planet, tri, u, globeFilter, topo.coarseFace[i]);
             const double elev = col.ground;
 
             mesh.positions[i * 3 + 0] = float(u.x);
             mesh.positions[i * 3 + 1] = float(u.y);
             mesh.positions[i * 3 + 2] = float(u.z);
             mesh.elevations[i] = float(elev);
-            const double water = sphereWaterSurface(col);
+            const double water = terrain::waterSurface(col);
             mesh.waterLevel[i] = float(water);
-            const double marineHead = sphereMarineSurface(col);
+            const double marineHead = terrain::marineSurface(col);
             auto marine = tri;
             const bool marineSample = marineHead != ocean::DryWaterLevel && ocean::restrictMarineTriangle(planet, marineHead, marine);
             const double hf = tri.w[0] * (planet.crust.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
@@ -426,12 +427,12 @@ GlobeMeshData buildGlobeMesh(const planet::Planet& planet, core::Workers* worker
                 const double thickness = 1.5 * filling * col.preVolcanicCoverM / material.grainSize;
                 const double slopeExpose = core::approx::exp(-col.slope / 0.030);
                 coverage = float(-core::approx::expm1(-thickness) * slopeExpose);
-                if (coverage < 1.0f) substrate = material::definitionOf(sphereBedrockAt(planet, col, u)).color;
+                if (coverage < 1.0f) substrate = material::definitionOf(terrain::bedrockAt(planet, col, u)).color;
             }
             const double aboveSea = (planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0)
                 ? (col.ground - planet.ocean.seaLevel) : 0.0;
             const float snow = (!marineSample && magma < 0.1f)
-                ? float(sphereSnowCover(col.temperatureK, aboveSea, col.slope, col.precipitation))
+                ? float(terrain::snowCover(col.temperatureK, aboveSea, col.slope, col.precipitation))
                 : 0.0f;
             const uint32_t snowRgb = material::definitionOf(material::Material::Snow).color;
             const uint32_t melt = material::definitionOf(material::Material::Magma).color;

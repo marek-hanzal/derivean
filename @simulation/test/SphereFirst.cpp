@@ -2,6 +2,7 @@
 // checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "core/fn/Noise.hpp"
 #include "core/service/Workers.hpp"
 #include "astronomy/fn/Place.hpp"
@@ -218,7 +219,7 @@ void checkSphereWorld() {
     double maxZeroSlope = 0.0;
     for (int i = 0; i < 64; ++i) {
         const geometry::Vec3 dir = yearZero.grid->centre[size_t(i * (yearZero.grid->cells / 64))];
-        const SphereTerrainColumn col = sampleSphereTerrain(yearZero, dir);
+        const terrain::TerrainColumn col = terrain::sampleTerrain(yearZero, dir);
         maxZeroSlope = std::max(maxZeroSlope, col.slope);
     }
     expect(maxZeroSlope < 0.02 && !yearZero.tectonics.nucleated && isostasy::rockBudgetError(yearZero) < 1e-12,
@@ -283,9 +284,9 @@ void checkSphereWorld() {
            petrology::primordialMeltSilica(hadean.primitiveSilicaMassFraction, 0.5) > hadean.primitiveSilicaMassFraction,
            "full melting preserves the bulk composition while residual melt gains silica");
     const geometry::Vec3 primordialDirection = hadean.grid->centre.front();
-    const auto primordial = sampleSphereTerrain(hadean, primordialDirection);
-    const material::Material primordialSurface = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 0.1);
-    const material::Material primordialDepth = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 6.0);
+    const auto primordial = terrain::sampleTerrain(hadean, primordialDirection);
+    const material::Material primordialSurface = terrain::solidAt(hadean, primordial, primordialDirection, primordial.ground - 0.1);
+    const material::Material primordialDepth = terrain::solidAt(hadean, primordial, primordialDirection, primordial.ground - 6.0);
     expect(material::voxelLithology(primordialSurface) == material::voxelLithology(primordialDepth) && material::voxelIsMolten(primordialDepth),
            "surface and connected molten rock below retain the same primordial lithology");
     expect(petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == material::Material::Basalt &&
@@ -402,8 +403,8 @@ void checkSphereWorld() {
     expect(dot(surf.gravity, surf.unitDir) < -9.8, "gravity points toward centre");
     expect(surf.digFloor >= 2500.0 && surf.digFloor <= 38000.0, "physical dig floor in range", surf.digFloor);
     expect(surf.pressure > 50000.0 && surf.pressure < 110000.0, "realistic surface pressure", surf.pressure);
-    const auto spawnColumn = sampleSphereTerrain(world.planet, spawnDir);
-    expect(sphereWaterSurface(spawnColumn) <= surf.groundHeight && surf.waterDepth == 0.0 &&
+    const auto spawnColumn = terrain::sampleTerrain(world.planet, spawnDir);
+    expect(terrain::waterSurface(spawnColumn) <= surf.groundHeight && surf.waterDepth == 0.0 &&
                length(surf.oceanCurrent) == 0.0 && surf.oceanUpwelling == 0.0,
            "dry coastal land reports zero oceanCurrent and oceanUpwelling in sampleSphere",
            length(surf.oceanCurrent), surf.oceanUpwelling);
@@ -463,7 +464,7 @@ void checkSphereWorld() {
         for (int32_t c = 0; c < grid.cells; ++c) {
             if (!world.planet.ocean.oceanWet[size_t(c)]) continue;
             const geometry::Vec3 pos = grid.centre[size_t(c)] * (geometry::PlanetRadius + world.planet.ocean.seaLevel);
-            const WaveField wf = computeWaveField(phSky, pos, world.planet.ocean.seaLevel, 0, 0, 0, 1.0, 0.0, 0.0, {}, meanEq);
+            const water::WaveField wf = water::computeWaveField(phSky, pos, world.planet.ocean.seaLevel, 0, 0, 0, 1.0, 0.0, 0.0, {}, meanEq);
             tideVol += wf.tideHeight * grid.area[size_t(c)];
         }
         expect(std::abs(tideVol) / std::max(1.0, world.planet.ocean.tideMoments.wetArea) < 1e-11,
@@ -1018,7 +1019,7 @@ void checkOceanGyresAndUpwelling() {
 void checkLithology() {
     const planet::Planet planet = evolveSpherePlanet(77, 300.0e6, 2);
     const geometry::Vec3 direction = planet.grid->centre.front();
-    SphereTerrainColumn column = sampleSphereTerrain(planet, direction);
+    terrain::TerrainColumn column = terrain::sampleTerrain(planet, direction);
     column.basement = petrology::Basement::Craton;
     column.felsicM = 20.0;
     column.basaltM = 50.0;
@@ -1029,17 +1030,17 @@ void checkLithology() {
     column.digFloor = 200.0;
     column.preVolcanicCoverM = 3.0;
     column.preVolcanicSurface = material::Material::Gravel;
-    expect(sphereSolidAt(planet, column, direction, column.ground - 1.0) == material::Material::Gravel,
+    expect(terrain::solidAt(planet, column, direction, column.ground - 1.0) == material::Material::Gravel,
            "sediment thickness caps the rock column");
-    expect(sphereSolidAt(planet, column, direction, column.ground - 10.0) == material::Material::Granite
-               && sphereSolidAt(planet, column, direction, column.ground - 35.0) == material::Material::Basalt,
+    expect(terrain::solidAt(planet, column, direction, column.ground - 10.0) == material::Material::Granite
+               && terrain::solidAt(planet, column, direction, column.ground - 35.0) == material::Material::Basalt,
            "rock samples read the conserved felsic and mafic thicknesses");
-    expect(sphereSolidAt(planet, column, direction, column.ground - 75.0) == material::moltenMaterial(material::Material::Granite)
-               && sphereSolidAt(planet, column, direction, column.ground - 80.0) == material::moltenMaterial(material::Material::Basalt)
-               && sphereSolidAt(planet, column, direction, column.ground - 85.0) == material::Material::Eclogite,
+    expect(terrain::solidAt(planet, column, direction, column.ground - 75.0) == material::moltenMaterial(material::Material::Granite)
+               && terrain::solidAt(planet, column, direction, column.ground - 80.0) == material::moltenMaterial(material::Material::Basalt)
+               && terrain::solidAt(planet, column, direction, column.ground - 85.0) == material::Material::Eclogite,
            "the felsic melt, mafic melt and residue lie below the solid basalt in order");
-    expect(sphereSolidAt(planet, column, direction, column.ground + 0.1) == material::Material::Air
-               && sphereSolidAt(planet, column, direction, column.ground - 90.0) == material::Material::Peridotite,
+    expect(terrain::solidAt(planet, column, direction, column.ground + 0.1) == material::Material::Air
+               && terrain::solidAt(planet, column, direction, column.ground - 90.0) == material::Material::Peridotite,
            "material column has one exposed surface and a mantle floor");
 
     // 3. Whipple & Tucker (1999) lithology-coupled incision: unconsolidated sediment/arc erodes faster than crystalline craton.

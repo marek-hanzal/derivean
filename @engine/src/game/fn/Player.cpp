@@ -1,5 +1,6 @@
 // Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (358 lines).
 #include "game/type/Player.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "weather/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Tsunami.hpp"
@@ -67,26 +68,26 @@ bool clearOfGround(const Game& game, Position feet) {
         for (int dx = -1; dx <= 1; ++dx) {
             const double lx = feet[0] + dx * ChunkMeters, lz = feet[2] + dz * ChunkMeters;
             const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
-            highest = std::max(highest, sim::sampleSphereTerrain(game.nature.sphere.planet, u, &hint).ground);
+            highest = std::max(highest, terrain::sampleTerrain(game.nature.sphere.planet, u, &hint).ground);
         }
     return feet[1] - highest > SettledClearance;
 }
 
 } // namespace
 
-sim::SphereTerrainColumn footingColumnAt(Game& game, Position point) {
+terrain::TerrainColumn footingColumnAt(Game& game, Position point) {
     const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * point[0] + game.anchor.south * point[2]);
-    return sim::sampleSphereTerrain(game.nature.sphere.planet, u, &game.terrainCellHint);
+    return terrain::sampleTerrain(game.nature.sphere.planet, u, &game.terrainCellHint);
 }
 
-Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* cached) {
+Footing footingAt(Game& game, Position point, const terrain::TerrainColumn* cached) {
     Footing footing;
     footing.column = cached ? *cached : footingColumnAt(game, point);
-    const sim::SphereTerrainColumn& col = footing.column;
+    const terrain::TerrainColumn& col = footing.column;
     footing.ground = col.ground;
     if (col.oceanConnected && col.seaLevel > -50000.0) {
         const double bedDepth = std::max(0.0, col.seaLevel + game.waves.tideHeight - col.ground);
-        const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true, 0.34, &game.waterFlow);
+        const water::WaveSample ws = water::sampleWaveField(game.waves, point[0], point[2], bedDepth, true, 0.34, &game.waterFlow);
         const auto& world = game.nature.sphere;
         const auto dir = geometry::normalized(geometry::localToEcef(game.anchor, point[0], 0.0, point[2]));
         const auto tsunami = ocean::sampleTsunami(world, dir, bedDepth, world.instant.seconds);
@@ -113,16 +114,16 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
         double flowSpd = geometry::length(col.riverVelocity);
         const bool saline = !river && col.marinePool;
         if (!river) {
-            const auto flow = sim::sampleWaterFlow(game.waterFlow, point[0], point[2], sim::WaterMedium::Fresh);
+            const auto flow = water::sampleWaterFlow(game.waterFlow, point[0], point[2], water::WaterMedium::Fresh);
             // Recover open-water speed from the velocity already damped by the ice lid.
             const double lidScale = std::max(0.15, 1.0 - 0.85 * std::clamp(flow.iceCover, 0.0, 1.0));
             flowSpd = flow.valid ? std::hypot(flow.velX, flow.velZ) / lidScale : -1.0;
         }
-        const sim::FreshwaterIce fIce = sim::freshwaterIceState(
+        const water::FreshwaterIce fIce = water::freshwaterIceState(
             air.temperature - 273.15, meanTempC, river ? 0.0 : col.riverDischarge, depth, saline, flowSpd);
         double surface = inlandLevel;
         if (!river) {
-            const auto wave = sim::sampleWaveField(game.waves, point[0], point[2], depth, false, 0.0, &game.waterFlow);
+            const auto wave = water::sampleWaveField(game.waves, point[0], point[2], depth, false, 0.0, &game.waterFlow);
             surface += wave.height * (1.0 - fIce.cover);
         }
         if (surface > col.ground && (!footing.water || surface > *footing.water)) {
@@ -259,8 +260,8 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
                 move.velocity[0] += float(footing.tsunamiVelocity.x);
                 move.velocity[2] += float(footing.tsunamiVelocity.z);
             }
-            const auto medium = footing.overOcean ? sim::WaterMedium::Marine : sim::WaterMedium::Fresh;
-            const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, feet[0], feet[2], medium);
+            const auto medium = footing.overOcean ? water::WaterMedium::Marine : water::WaterMedium::Fresh;
+            const water::WaterFlowSample flow = water::sampleWaterFlow(game.waterFlow, feet[0], feet[2], medium);
             move.velocity[0] += float(std::clamp(flow.velX * submerge, -4.5, 4.5));
             move.velocity[2] += float(std::clamp(flow.velZ * submerge, -4.5, 4.5));
             if (flow.downPull > 0.05 && move.lift > 0.05f) {

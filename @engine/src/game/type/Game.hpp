@@ -118,9 +118,9 @@ struct WaterFlowJobResult {
     double calendar{};
     double tide{};
     double tempC{15.0};
-    sim::WaterFlowGrid grid;
-    sim::WaterFlowTerrain terrain;
-    sim::WaveForcing forcing;
+    water::WaterFlowGrid grid;
+    water::WaterFlowTerrain terrain;
+    water::WaveForcing forcing;
     double seaIce{};
     bool hasForcing{};
 };
@@ -235,11 +235,11 @@ struct Game {
 
     // Authoritative ocean/lake wave field, extensible impulse sources (splashes, landslides, earthquakes, volcanoes),
     // and coastal weather environment for porous infiltration and evaporation.
-    sim::WaveField waves;
+    water::WaveField waves;
     std::optional<geometry::TangentAnchor> waveAnchor;
-    std::vector<sim::WaveImpulse> waveImpulses;
-    sim::WaterFlowGrid waterFlow;
-    sim::WaterFlowTerrain waterFlowTerrain;
+    std::vector<water::WaveImpulse> waveImpulses;
+    water::WaterFlowGrid waterFlow;
+    water::WaterFlowTerrain waterFlowTerrain;
     Position waterFlowOrigin{1e12, 0.0, 1e12};
     uint64_t waterFlowEpoch{};
     uint64_t waterFlowVersion{};
@@ -249,7 +249,7 @@ struct Game {
     double waterFlowTempC{15.0};
     double lastFreshwaterIce{};
     double lastFreshwaterIceThicknessM{};
-    sim::WaveForcing waveForcing;
+    water::WaveForcing waveForcing;
     double waveForcingSeaIce{};
     double waveForcingTime{-1e9};
     double waveForcingTide{};
@@ -291,7 +291,7 @@ Frame advance(Game& game, const Command& command);
 
 // Injects a radial wave impulse (splash, landslide, earthquake, volcanic eruption) into the active
 // wave field so oceans and lakes respond physically with propagating wave packets and coastal run-up.
-void emitWaveImpulse(Game& game, Position origin, double energyJoules, sim::WaveImpulseKind kind);
+void emitWaveImpulse(Game& game, Position origin, double energyJoules, water::WaveImpulseKind kind);
 
 std::vector<Edit> takeEdits(Game& game);
 

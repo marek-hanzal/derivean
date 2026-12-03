@@ -1,5 +1,6 @@
 // Cohesive coastal swash, ocean-path checks wave-driven spray, and tsunami boundary inflow (about 400 lines).
 #include "water/fn/CoastalWaves.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "astronomy/fn/Tide.hpp"
 #include "weather/constant/Weather.hpp"
@@ -76,7 +77,7 @@ bool isOpenExteriorSea(const OceanBoundary& ocean, int vx, int passY, int vz) {
                 (double(vx) + 0.5) * double(VoxelSize),
                 double(passY) * double(VoxelSize),
                 (double(vz) + 0.5) * double(VoxelSize)));
-            const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(*planet, u);
+            const terrain::TerrainColumn col = terrain::sampleTerrain(*planet, u);
             return col.oceanConnected && col.ground < baseSea;
         }
         return false;
@@ -163,7 +164,7 @@ bool hasOceanPath(OceanBoundary& ocean, Cell start, int passY) {
 
 // An emerged receiver has no local wave. A wet approach column can supply a crest
 // head through a clear path at that elevation, while the receiver remains dry otherwise.
-double approachingCrest(OceanBoundary& ocean, const sim::WaveField& field, const sim::WaterFlowGrid* flow,
+double approachingCrest(OceanBoundary& ocean, const water::WaveField& field, const water::WaterFlowGrid* flow,
                         Cell target, int minY, int maxY) {
     const VoxelWorld& world = ocean.world;
     const double baseSea = ocean.sea;
@@ -178,7 +179,7 @@ double approachingCrest(OceanBoundary& ocean, const sim::WaveField& field, const
             if (depth <= 0.0) continue;
             const double x = (double(donor.x) + 0.5) * VoxelSize;
             const double z = (double(donor.z) + 0.5) * VoxelSize;
-            const double crest = field.seaLevel + sim::sampleWaveField(field, x, z, depth, true, 0.34, flow).height;
+            const double crest = field.seaLevel + water::sampleWaveField(field, x, z, depth, true, 0.34, flow).height;
             if (crest <= surface) continue;
             const int y = int(std::floor(crest / VoxelSize));
             if (y < target.y) continue;
@@ -194,24 +195,24 @@ double approachingCrest(OceanBoundary& ocean, const sim::WaveField& field, const
 } // namespace
 
 void pushWaveImpulse(
-    std::vector<sim::WaveImpulse>& impulses,
+    std::vector<water::WaveImpulse>& impulses,
     Position origin,
     double waveTime,
     double energyJoules,
-    sim::WaveImpulseKind kind) {
-    if (impulses.size() >= sim::MaxWaveImpulses) impulses.erase(impulses.begin());
-    impulses.push_back(sim::makeWaveImpulse({origin[0], origin[1], origin[2]}, waveTime, energyJoules, kind));
+    water::WaveImpulseKind kind) {
+    if (impulses.size() >= water::MaxWaveImpulses) impulses.erase(impulses.begin());
+    impulses.push_back(water::makeWaveImpulse({origin[0], origin[1], origin[2]}, waveTime, energyJoules, kind));
 }
 
 void stepCoastalWaves(
     WaterState& water,
     const VoxelWorld& world,
-    const sim::WaveField& field,
+    const water::WaveField& field,
     Position eye,
     uint64_t& cursor,
     const planet::Planet* planet,
     const geometry::TangentAnchor* anchor,
-    const sim::WaterFlowGrid* flow) {
+    const water::WaterFlowGrid* flow) {
     // Only operate when the world has an ocean and the player is near sea level.
     if (field.seaLevel < -50000.0) return;
     const double baseSea = field.seaLevel + field.tideHeight;
@@ -244,7 +245,7 @@ void stepCoastalWaves(
         const double wz = (double(vz) + 0.5) * VoxelSize;
         const double groundY = double(*top + 1) * VoxelSize;
         const double bedDepth = std::max(0.0, baseSea - groundY);
-        const sim::WaveSample sample = sim::sampleWaveField(field, wx, wz, bedDepth, true, 0.34, flow);
+        const water::WaveSample sample = water::sampleWaveField(field, wx, wz, bedDepth, true, 0.34, flow);
         const double surfaceY = field.seaLevel + sample.height;
 
         // Voxel water enters only from a verified ocean path. A crest measured above a
@@ -340,10 +341,10 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
         if (ocean::tsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
         // The pressure and astronomical tide are evaluated at this coast, never
         // at a player. Hold them constant over a four-metre chunk.
-        const double pressureAnomalyPa = sphere.air.pressure.empty() ? 0.0 : sim::waterSurfacePressureAnomaly(
+        const double pressureAnomalyPa = sphere.air.pressure.empty() ? 0.0 : water::waterSurfacePressureAnomaly(
             weather::sampleSpectralAir(sphere.air, dir, waterHeightAboveDatum).seaLevelPressure,
             sphere.air.referencePressurePa, waterHeightAboveDatum);
-        const double sea = meanSea + sim::computeTideEstimate(
+        const double sea = meanSea + water::computeTideEstimate(
             sky, dir * (geometry::PlanetRadius + meanSea), 1.0, pressureAnomalyPa, tideMean).tideHeight;
         ocean.sea = sea;
         const int seaCell = int(std::ceil(sea / VoxelSize)) - 1;

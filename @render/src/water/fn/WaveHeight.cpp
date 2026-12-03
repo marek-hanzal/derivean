@@ -11,7 +11,7 @@ constexpr double kTwoPi = 6.28318530717958647692;
 } // namespace
 
 void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& frame,
-                              const derivean::sim::WaterFlowGrid* flowGrid,
+                              const derivean::water::WaterFlowGrid* flowGrid,
                               const CameraMatrices& cam, const SkyUniforms& sky,
                               float dt, uint32_t width, uint32_t height,
                               WaveUniforms& outWave, UnderwaterUniforms& outUw) {
@@ -47,7 +47,7 @@ void updateWaterAndUnderwater(UnderwaterState& state, const derivean::Frame& fra
         flowValid ? (1.0f / std::max(flowSpan, 1.0f)) : 0.0f,
         0.0f);
     outWave.flowMeta = glm::vec4(
-        flowValid ? float(flowGrid->size) : float(derivean::sim::WaterFlowGridSize),
+        flowValid ? float(flowGrid->size) : float(derivean::water::WaterFlowGridSize),
         flowValid ? 1.0f : 0.0f,
         float(wf.fetchMeters),
         float(std::clamp(wf.freshwaterIce, 0.0, 1.0)));

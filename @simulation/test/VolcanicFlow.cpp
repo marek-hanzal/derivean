@@ -1,6 +1,7 @@
 // Cohesive near-field verification (313 lines): timing, transport, thermal contact,
 // overlapping deposits and immutable terrain are exercised by the same eruption contract.
 #include "sphere/fn/PlanetWater.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -147,20 +148,20 @@ void checkLava() {
 }
 
 void checkContact() {
-    SphereTerrainColumn column;
+    terrain::TerrainColumn column;
     column.ground = 13.0;
     column.volcanicDeposit.lavaM = 3.0;
     column.volcanicDeposit.contactSeconds = 36'000.0;
     column.volcanicDeposit.contactTemperatureK = 1105.0;
-    require(volcanicContactMaterial(material::Material::Clay, 9.98, column) == material::Material::BakedEarth,
+    require(terrain::volcanicContactMaterial(material::Material::Clay, 9.98, column) == material::Material::BakedEarth,
             "contact-metamorphic change occurs below the pre-flow soil surface");
-    require(volcanicContactMaterial(material::Material::Shale, 9.99, column) == material::Material::Hornfels,
+    require(terrain::volcanicContactMaterial(material::Material::Shale, 9.99, column) == material::Material::Hornfels,
             "sustained hot contact changes a suitable shale substrate into hornfels");
-    require(volcanicContactMaterial(material::Material::Sand, 9.98, column) == material::Material::Sand,
+    require(terrain::volcanicContactMaterial(material::Material::Sand, 9.98, column) == material::Material::Sand,
             "insufficient temperature for glass leaves quartz sand intact");
-    require(volcanicContactMaterial(material::Material::Clay, 10.01, column) == material::Material::Clay
-        && volcanicContactMaterial(material::Material::Clay, 8.0, column) == material::Material::Clay
-        && volcanicContactMaterial(material::Material::Clay, 9.98, {}) == material::Material::Clay,
+    require(terrain::volcanicContactMaterial(material::Material::Clay, 10.01, column) == material::Material::Clay
+        && terrain::volcanicContactMaterial(material::Material::Clay, 8.0, column) == material::Material::Clay
+        && terrain::volcanicContactMaterial(material::Material::Clay, 9.98, {}) == material::Material::Clay,
             "no alteration above the original ground, deep below contact, or outside the heated footprint");
     // W4-C4: Conductive contact never inflates contactSeconds beyond physical elapsed duration,
     // and multi-tick heating through >= 0.25 m tuff diffuses without a discrete Zeno trap.
@@ -276,7 +277,7 @@ void checkFirstJump() {
     volcanism::locateVolcanicVents(world.planet);
     const auto& vents = world.planet.volcanism.vents;
     const auto vent = std::ranges::find_if(vents, [&](const volcanism::VolcanicVent& v) { return v.site.cell == source.cell; });
-    const auto column = sampleSphereTerrain(world.planet, source.unitDir);
+    const auto column = terrain::sampleTerrain(world.planet, source.unitDir);
     require(vent != vents.end() && std::abs(vent->site.ventElevationM + column.volcanicDeposit.lavaM +
            column.volcanicDeposit.pyroclastM - column.volcanicDeposit.iceMeltM - column.ground) < 1e-6,
            "geology refresh keeps the vent datum beneath live deposits without double counting them");

@@ -1,5 +1,6 @@
 // Cohesive asynchronous voxel column planning, publication and localized refresh (about 270 lines).
 #include "terrain/type/TerrainStream.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "nature/service/Nature.hpp"
 #include "particles/type/VoxelContact.hpp"
 
@@ -24,7 +25,7 @@ Cell columnOf(Cell chunk) { return {chunk.x, 0, chunk.z}; }
 double groundAtColumn(const planet::Planet& planet, const geometry::TangentAnchor& anchor, Cell column, int32_t& hint) {
     const double lx = (column.x + 0.5) * ChunkMeters, lz = (column.z + 0.5) * ChunkMeters;
     const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-    return sim::sampleSphereTerrain(planet, u, &hint).ground;
+    return terrain::sampleTerrain(planet, u, &hint).ground;
 }
 
 void drop(TerrainStream& stream, VoxelWorld& world, Cell column, StreamColumn& state) {

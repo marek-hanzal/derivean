@@ -267,7 +267,7 @@ void AudioEngine::update(const derivean::Frame* frame, const ListenerPose& liste
             maxImpulseTime = std::max(maxImpulseTime, imp.startTime);
             const Position pos{imp.origin.x, imp.origin.y, imp.origin.z};
             const float energy = float(std::clamp(imp.amplitude / 1.5, 0.2, 1.0));
-            const bool isBig = imp.amplitude >= 0.45 || imp.kind != sim::WaveImpulseKind::Splash;
+            const bool isBig = imp.amplitude >= 0.45 || imp.kind != water::WaveImpulseKind::Splash;
             triggerSplash(pos, energy, isBig);
         }
     }

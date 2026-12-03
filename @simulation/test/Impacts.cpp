@@ -1,5 +1,6 @@
 // Impact scaling, material transfer and live-effects checks share controlled strikes (559 lines).
 #include "mantle/fn/SilicateThermal.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "radiation/type/HeatContext.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
@@ -702,7 +703,7 @@ void testImpacts() {
             for (int k = 0; k < N; ++k) {
                 const double r = (double(k) + 0.5) * dr;
                 const double ringArea = 2.0 * std::numbers::pi * r * dr;
-                const auto col = sampleSphereTerrain(seaWorld, dirAtDist(r));
+                const auto col = terrain::sampleTerrain(seaWorld, dirAtDist(r));
                 waterBefore += std::max(0.0, seaWorld.ocean.seaLevel - bedDepth) * ringArea;
                 waterAfter += std::max(0.0, seaWorld.ocean.seaLevel - col.ground) * ringArea;
             }

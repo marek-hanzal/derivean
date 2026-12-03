@@ -1,6 +1,7 @@
 // Cohesive hydrology and atmospheric radiation coverage (2058 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "chronology/constant/Timeline.hpp"
@@ -1126,9 +1127,9 @@ void checkDeepLake() {
     auto p = evolveSpherePlanet(42, 0.0, 1);
     p.ocean.surfaceWater = 1e16;
     const geometry::Vec3 centre = p.grid->centre[0];
-    const double ground = sampleSphereTerrain(p, centre).ground;
+    const double ground = terrain::sampleTerrain(p, centre).ground;
     p.hydrology.freshwaterLevel[0] = float(ground + 150.0);
-    const auto sample = sampleSphereTerrain(p, centre);
+    const auto sample = terrain::sampleTerrain(p, centre);
     expect(sample.freshwaterLevel - sample.ground > 100.0, "deep standing water reaches the playable terrain query");
 }
 

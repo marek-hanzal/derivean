@@ -3,6 +3,7 @@
 // cooling (Harris et al. 2007; Keszthelyi et al. 2003), crust solidification, and Hulme (1974)
 // Bingham 1/16 height-step viscous slumping (~510 lines).
 #include "granular/type/ViscousLava.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "material/constant/Materials.hpp"
@@ -143,7 +144,7 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
             for (int lx = 0; lx < ChunkSide; ++lx) {
                 const double cx = (double(box.min.x + lx) + 0.5) * double(VoxelSize);
                 const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
-                colExposure[size_t(lz * ChunkSide + lx)] = sim::sampleSphereTerrain(*game.nature.planetSnapshot, u, &hint).primordialExposure;
+                colExposure[size_t(lz * ChunkSide + lx)] = terrain::sampleTerrain(*game.nature.planetSnapshot, u, &hint).primordialExposure;
             }
         }
     }

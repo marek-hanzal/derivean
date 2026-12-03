@@ -1,4 +1,5 @@
 #include "game/type/AshFall.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include "game/type/Game.hpp"
 #include "game/type/TerrainCover.hpp"
@@ -106,8 +107,8 @@ void settleColumn(Game& game, Cell key) {
     if (target <= 0) return;
     auto& checked = ash.checked[key];
     checked = {streamColumn->second.surfaceTicket, target};
-    const auto terrain = sim::sampleSphereTerrain(world.planet, mid);
-    const double standingWater = sim::sphereWaterSurface(terrain);
+    const auto terrain = terrain::sampleTerrain(world.planet, mid);
+    const double standingWater = terrain::waterSurface(terrain);
 
     std::array<CoverDeposit, ChunkSide * ChunkSide> requests;
     std::array<size_t, ChunkSide * ChunkSide> stamps;

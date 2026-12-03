@@ -1,6 +1,7 @@
 // End-to-end flowing river, subgrid incised channel, and checkpoint tests (399 lines).
 // Section inversion, bank storage, live reserve, and channel incision share one valley fixture.
 #include "geometry/constant/Sphere.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "geometry/fn/Metric.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "hydrology/fn/ChannelEvolution.hpp"
@@ -149,25 +150,25 @@ void checkRiverStorage() {
     const auto point = [&](double t) { return normalized((a + b) * (0.5 * (1.0 - t)) + c * t); };
     const double widthShare = bank.depthM / bank.riseM;
     const geometry::Vec3 channel = point(0.25 * widthShare);
-    const auto wet = sampleSphereTerrain(capped, channel);
-    const auto outside = sampleSphereTerrain(capped, point(std::midpoint(widthShare, 1.0)));
-    const auto coarse = sampleSphereTerrain(capped, channel, nullptr, bank.runM * widthShare * 2.0);
+    const auto wet = terrain::sampleTerrain(capped, channel);
+    const auto outside = terrain::sampleTerrain(capped, point(std::midpoint(widthShare, 1.0)));
+    const auto coarse = terrain::sampleTerrain(capped, channel, nullptr, bank.runM * widthShare * 2.0);
     require(std::abs(wet.riverLevel - wet.ground - 0.75 * bank.depthM) < 1e-7 &&
-            sphereWaterSurface(wet) == wet.riverLevel && sphereMarineSurface(wet) == ocean::DryWaterLevel &&
+            terrain::waterSurface(wet) == wet.riverLevel && terrain::marineSurface(wet) == ocean::DryWaterLevel &&
             length(wet.riverVelocity) > 0.0 && std::abs(dot(wet.riverVelocity, channel)) < 1e-12 &&
-            sphereWaterSurface(outside) == ocean::DryWaterLevel && coarse.riverLevel == ocean::DryWaterLevel,
+            terrain::waterSurface(outside) == ocean::DryWaterLevel && coarse.riverLevel == ocean::DryWaterLevel,
             "the sampler distinguishes running freshwater from dry bank, coarse LOD and sea");
 
     // Local water-flow grid reads resolved river depth and velocity directly.
     const geometry::TangentAnchor anchor = geometry::anchorAt(channel);
-    const WaterFlowGrid flowGrid = buildWaterFlowGrid(capped, geometry::Vec3{1, 0, 0}, anchor, 0.0, 0.0,
+    const water::WaterFlowGrid flowGrid = water::buildWaterFlowGrid(capped, geometry::Vec3{1, 0, 0}, anchor, 0.0, 0.0,
                                                       capped.ocean.seaLevel, 0.0, 0.0, 0.0, 0.0, 0.0);
-    const WaterFlowSample flow = sampleWaterFlow(flowGrid, 0.0, 0.0, WaterMedium::Fresh);
+    const water::WaterFlowSample flow = water::sampleWaterFlow(flowGrid, 0.0, 0.0, water::WaterMedium::Fresh);
     const geometry::Vec3 expectedLocal = geometry::ecefVectorToLocal(anchor, wet.riverVelocity);
-    require(flow.valid && flow.medium == WaterMedium::Fresh &&
+    require(flow.valid && flow.medium == water::WaterMedium::Fresh &&
             std::hypot(flow.velX, flow.velZ) > 0.0 &&
             (flow.velX * expectedLocal.x + flow.velZ * expectedLocal.z) > 0.0,
-            "WaterFlowGrid carries the resolved channel velocity downstream");
+            "water::WaterFlowGrid carries the resolved channel velocity downstream");
 
     // Checkpoint round-trip preserves river storage and sampled channel state identically.
     const auto bytes = serializeSpherePlanet(capped);
@@ -177,7 +178,7 @@ void checkRiverStorage() {
             restored->riverWater->banks.size() == river.banks.size() &&
             restored->riverWater->receipts.size() == river.receipts.size(),
             "checkpoint round-trip preserves river storage");
-    const auto wetRestored = sampleSphereTerrain(*restored, channel);
+    const auto wetRestored = terrain::sampleTerrain(*restored, channel);
     require(wetRestored.riverLevel == wet.riverLevel &&
             wetRestored.riverVelocity.x == wet.riverVelocity.x &&
             wetRestored.riverVelocity.y == wet.riverVelocity.y &&
@@ -187,8 +188,8 @@ void checkRiverStorage() {
     fillRivers(capped, funding, 10.0, nullptr);
     require(capped.riverWater == snapshot, "repeated publication cannot charge the same reach again");
     drainRivers(capped);
-    const auto dry = sampleSphereTerrain(capped, channel);
-    require(!capped.riverWater && sphereWaterSurface(dry) == ocean::DryWaterLevel && dry.ground == wet.ground &&
+    const auto dry = terrain::sampleTerrain(capped, channel);
+    require(!capped.riverWater && terrain::waterSurface(dry) == ocean::DryWaterLevel && dry.ground == wet.ground &&
             std::abs(storedStanding(capped) / bare.ocean.surfaceWater - 1.0) < 1e-13,
             "downstream drainage returns exactly the running inventory and the bed survives");
 }
@@ -288,15 +289,15 @@ void checkIncision() {
     planet.landform = bed;
     const auto& original = shapes->cuts.front();
     const geometry::Vec3 center = normalized(original.rim[0] + original.rim[1]);
-    const auto reference = sampleSphereTerrain(bare, center);
-    const auto dry = sampleSphereTerrain(planet, center);
+    const auto reference = terrain::sampleTerrain(bare, center);
+    const auto dry = terrain::sampleTerrain(planet, center);
     require(std::abs(reference.ground - dry.ground - original.depthM[1]) < 1e-5 &&
             std::abs(reference.basaltM - dry.basaltM - original.depthM[1]) < 1e-5 &&
-            sphereWaterSurface(dry) == ocean::DryWaterLevel,
+            terrain::waterSurface(dry) == ocean::DryWaterLevel,
             "the unpaid water snapshot leaves a dry cut in the gameplay terrain");
     const double footprint = 2.0 * shapes->widthM.front();
-    require(sampleSphereTerrain(planet, center, nullptr, footprint).ground ==
-                sampleSphereTerrain(bare, center, nullptr, footprint).ground,
+    require(terrain::sampleTerrain(planet, center, nullptr, footprint).ground ==
+                terrain::sampleTerrain(bare, center, nullptr, footprint).ground,
             "unresolved incision averages out with its matching material restoration");
 
     // Rigid plate spin at the rotation pole preserves cut depth & center.
@@ -329,7 +330,7 @@ void checkIncision() {
     require(coastalCut->cuts.size() == 1 && std::abs(coastalCut->cuts[0].depthM[1] - 1.0) < 1e-5,
             "a cut entering a dry marine halo uses the still-water margin of the whole footprint");
     shelf->channels = coastalCut;
-    require(sphereMarineSurface(sampleSphereTerrain(shore, center)) == ocean::DryWaterLevel,
+    require(terrain::marineSurface(terrain::sampleTerrain(shore, center)) == ocean::DryWaterLevel,
             "the cut has no unbooked seawater below the former bank");
 
     // Funded river water fills the incised cut, survives checkpoint round-trip, and drains cleanly.
@@ -342,7 +343,7 @@ void checkIncision() {
         [](const RiverChannel& water) { return water.depthM > 0.0; }) - planet.riverWater->channels.begin());
     const auto& wetReach = shapes->cuts[current];
     const geometry::Vec3 wetAxis = normalized(wetReach.rim[0] + wetReach.rim[1]);
-    const auto wet = sampleSphereTerrain(planet, wetAxis);
+    const auto wet = terrain::sampleTerrain(planet, wetAxis);
     require(std::abs(wet.riverLevel - wet.ground - planet.riverWater->channels[current].depthM) < 1e-6,
             "the flooded profile matches its paid axis depth");
 
@@ -352,7 +353,7 @@ void checkIncision() {
             restored->landform->channels->cuts.size() == shapes->cuts.size() &&
             restored->riverWater && restored->riverWater->channels.size() == planet.riverWater->channels.size(),
             "checkpoint round-trip preserves persistent subgrid channels and their river water");
-    const auto wetRestored = sampleSphereTerrain(*restored, wetAxis);
+    const auto wetRestored = terrain::sampleTerrain(*restored, wetAxis);
     require(wetRestored.ground == wet.ground && wetRestored.riverLevel == wet.riverLevel &&
             wetRestored.riverVelocity.x == wet.riverVelocity.x &&
             wetRestored.riverVelocity.y == wet.riverVelocity.y &&
@@ -360,8 +361,8 @@ void checkIncision() {
             "checkpoint round-trip reproduces incised channel elevation and river flow bit-for-bit");
 
     drainRivers(planet);
-    const auto drained = sampleSphereTerrain(planet, wetAxis);
-    require(drained.ground == wet.ground && sphereWaterSurface(drained) == ocean::DryWaterLevel,
+    const auto drained = terrain::sampleTerrain(planet, wetAxis);
+    require(drained.ground == wet.ground && terrain::waterSurface(drained) == ocean::DryWaterLevel,
             "the channel after runoff ceases still has its excavated bed");
 
     // Regression: advanceLandform on a routing step must account for non-zero advected

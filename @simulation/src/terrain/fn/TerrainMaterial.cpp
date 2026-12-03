@@ -1,0 +1,146 @@
+#include "terrain/fn/TerrainInternal.hpp"
+
+#include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
+#include "ocean/constant/SeaLevel.hpp"
+#include "petrology/fn/MagmaComposition.hpp"
+#include "volcanism/fn/VolcanicDeposit.hpp"
+#include "volcanism/fn/VolcanicFlow.hpp"
+
+#include <algorithm>
+
+namespace derivean::terrain {
+namespace {
+
+material::Material depositMaterialAt(const volcanism::VolcanicDepositSample& deposit, double depth) {
+    if (deposit.surfaceMaterial == deposit.lavaMaterial)
+        return depth < deposit.lavaM ? deposit.lavaMaterial : deposit.pyroclastMaterial;
+    return depth < deposit.pyroclastM ? deposit.pyroclastMaterial : deposit.lavaMaterial;
+}
+
+} // namespace
+
+material::Material rockAtDepth(const TerrainColumn& column, double depth) {
+    if (column.basement == petrology::Basement::Primordial) {
+        const material::Material rock = petrology::volcanicRock(column.primordialSilicaMassFraction);
+        return depth >= column.primordialCrustM && column.primordialMeltFraction > 0.35 ? material::moltenMaterial(rock) : rock;
+    }
+    double bedDepth = std::max(0.0, depth - column.preVolcanicCoverM);
+    if (bedDepth < column.felsicM)
+        return column.basement == petrology::Basement::Orogen ? material::Material::Gneiss : material::Material::Granite;
+    bedDepth -= column.felsicM;
+    if (bedDepth < column.basaltM) return material::Material::Basalt;
+    bedDepth -= column.basaltM;
+    if (bedDepth < column.felsicIntrusionM) return material::moltenMaterial(material::Material::Granite);
+    bedDepth -= column.felsicIntrusionM;
+    if (bedDepth < column.maficIntrusionM) return material::moltenMaterial(material::Material::Basalt);
+    bedDepth -= column.maficIntrusionM;
+    if (bedDepth < column.residueM) return material::Material::Eclogite;
+    return material::Material::Peridotite;
+}
+
+void applyVolcanicDeposit(TerrainColumn& column, const planet::Planet& planet, geometry::Vec3 u,
+                          double filterMeters, geometry::Vec3& gradient) {
+    if (!planet.volcanicDeposits) return;
+    column.volcanicDeposit = volcanism::volcanicFlowDepositAt(planet, u, filterMeters);
+    auto& deposit = column.volcanicDeposit;
+    const bool hadIce = column.surface == material::Material::Snow || column.surface == material::Material::Ice;
+    const double iceBefore = hadIce ? column.cover : 0.0;
+    if (hadIce && deposit.iceMeltM > 0.0) {
+        deposit.iceMeltM = std::min(deposit.iceMeltM, column.cover);
+        column.ground -= deposit.iceMeltM;
+        column.cover -= deposit.iceMeltM;
+        column.preVolcanicCoverM = column.cover;
+        if (column.cover <= 0.001) column.preVolcanicSurface = column.surface = rockAtDepth(column, column.cover);
+    }
+    const double deposited = deposit.lavaM + deposit.pyroclastM;
+    if (deposited > 0.0) {
+        column.ground += deposited;
+        column.rock = column.ground;
+        column.cover = 0.0;
+        column.surface = deposit.surfaceMaterial;
+    } else if (deposit.contactSeconds > 0.0) {
+        column.surface = volcanicContactMaterial(column.surface, column.ground, column);
+    }
+    if (deposited > 0.0 || (hadIce && column.cover != iceBefore)) {
+        const double stepM = std::max(filterMeters, volcanism::VolcanicFlowCellM);
+        const double stepRad = stepM / geometry::PlanetRadius;
+        const auto frame = geometry::geographicFrame(u);
+        const auto netOffset = [&](geometry::Vec3 dir) {
+            const auto s = volcanism::volcanicFlowDepositAt(planet, normalized(dir), filterMeters);
+            return s.lavaM + s.pyroclastM - (hadIce ? std::min(s.iceMeltM, iceBefore) : 0.0);
+        };
+        const double dE = (netOffset(u + frame.first * stepRad) - netOffset(u - frame.first * stepRad)) / (2.0 * stepM);
+        const double dN = (netOffset(u + frame.second * stepRad) - netOffset(u - frame.second * stepRad)) / (2.0 * stepM);
+        gradient = gradient + frame.first * dE + frame.second * dN;
+        column.slope = length(gradient - u * dot(gradient, u));
+    }
+    if (deposit.contactSeconds > 0.0) {
+        const material::Material contact = deposit.contactBaseM > 0.005 && deposit.pyroclastMaterial != material::Material::Air
+            ? deposit.pyroclastMaterial
+            : column.geologicalLavaM > 0.0 ? material::moltenMaterial(material::Material::Basalt) : column.preVolcanicSurface;
+        deposit.alterationDepthM = volcanism::volcanicContactDepth(contact, deposit.contactSeconds,
+                                                        deposit.contactTemperatureK, deposit.ambientKelvin);
+    }
+}
+
+double waterSurface(const TerrainColumn& column) {
+    const double ocean = column.oceanConnected && column.seaLevel > column.ground ? column.seaLevel : ocean::DryWaterLevel;
+    const double fresh = column.freshwaterLevel > column.ground ? column.freshwaterLevel : ocean::DryWaterLevel;
+    const double river = column.riverLevel > column.ground ? column.riverLevel : ocean::DryWaterLevel;
+    return std::max({ocean, fresh, river});
+}
+
+double marineSurface(const TerrainColumn& column) {
+    const double head = column.marinePool ? column.freshwaterLevel
+        : column.oceanConnected ? column.seaLevel : ocean::DryWaterLevel;
+    return head > column.ground ? head : ocean::DryWaterLevel;
+}
+
+double snowCover(double tempK, double aboveSea, double slope, double precip) {
+    if (aboveSea <= 0.0) return 0.0;
+    const double coldSnow = std::clamp((273.15 - tempK) / 3.5, 0.0, 1.0);
+    const double highSnow = std::clamp((273.65 - tempK) / 3.2, 0.0, 1.0)
+                          * std::clamp((aboveSea - 1650.0) / 500.0, 0.0, 1.0);
+    // Dry polar interiors (Antarctica-like polar deserts) still accumulate permanent snow/ice
+    // once temperatures stay below freezing because ablation ceases.
+    const double polarFloor = std::clamp((272.5 - tempK) / 4.5, 0.35, 1.0);
+    const double dryLimit = std::clamp((precip - 0.03) / 0.10, polarFloor, 1.0);
+    const double slopeShed = std::clamp((0.90 - slope) / 0.28, 0.0, 1.0);
+    return std::max(coldSnow, highSnow) * dryLimit * slopeShed;
+}
+
+material::Material volcanicContactMaterial(material::Material material, double altitude, const TerrainColumn& column) {
+    const auto& deposit = column.volcanicDeposit;
+    const double depth = column.ground - (deposit.lavaM + deposit.pyroclastM) + deposit.contactBaseM - altitude;
+    return volcanism::volcanicContactAt(material, depth, deposit.contactSeconds,
+                             deposit.contactTemperatureK, deposit.ambientKelvin);
+}
+
+material::Material solidAt(const planet::Planet&, const TerrainColumn& column, geometry::Vec3, double altitude) {
+    if (altitude > column.ground) return material::Material::Air;
+    const auto& deposit = column.volcanicDeposit;
+    const double depth = column.ground - deposit.lavaM - deposit.pyroclastM - altitude;
+    const double rockDepth = depth - column.geologicalLavaM;
+    // Below a shallow unconsolidated surficial veneer (~4 m), buried sediment compacts into
+    // lithified sedimentary rock determined strictly by provenance & burial depth
+    // (Sclater & Christie 1980, credits/planet.md), never by instantaneous surface flooding.
+    constexpr double UnconsolidatedCoverM = 4.0;
+    const auto sedimentAtDepth = [&]() -> material::Material {
+        if (rockDepth < UnconsolidatedCoverM) return column.preVolcanicSurface;
+        return column.preVolcanicSurface == material::Material::Silt ? material::Material::Mudstone : material::Material::Sandstone;
+    };
+    const material::Material material = depth < 0.0 ? depositMaterialAt(deposit, column.ground - altitude)
+        : rockDepth < 0.0 ? material::moltenMaterial(material::Material::Basalt)
+        : rockDepth < column.preVolcanicCoverM ? sedimentAtDepth() : rockAtDepth(column, rockDepth);
+    return volcanicContactMaterial(material, altitude, column);
+}
+
+material::Material bedrockAt(const planet::Planet&, const TerrainColumn& column, geometry::Vec3) {
+    if (column.volcanicDeposit.lavaM + column.volcanicDeposit.pyroclastM > 0.0) return column.surface;
+    const double depth = column.preVolcanicCoverM;
+    const double altitude = column.ground - column.geologicalLavaM - depth;
+    return material::voxelLithology(volcanicContactMaterial(rockAtDepth(column, depth), altitude, column));
+}
+
+} // namespace derivean::terrain

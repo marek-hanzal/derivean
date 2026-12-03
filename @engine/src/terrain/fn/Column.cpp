@@ -2,6 +2,7 @@
 // edits & volcanic contact alteration, compresses chunks, and pre-meshes with per-voxel thermal
 // encoding for molten columns (288 lines).
 #include "terrain/type/Column.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "volcanism/fn/VolcanicDeposit.hpp"
 
 #include <algorithm>
@@ -143,7 +144,7 @@ FaceMesh mesh(const planet::Planet& planet, const geometry::TangentAnchor& ancho
             for (int lx = 0; lx < ChunkSide; ++lx) {
                 const double cx = (double(area.min.x + lx) + 0.5) * double(VoxelSize);
                 const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
-                const sim::SphereTerrainColumn c = sim::sampleSphereTerrain(planet, u, &hint);
+                const terrain::TerrainColumn c = terrain::sampleTerrain(planet, u, &hint);
                 colExposure[size_t(lz * ChunkSide + lx)] = c.primordialExposure;
                 const bool p = c.primordialMeltFraction > 0.35;
                 colPrimordial[size_t(lz * ChunkSide + lx)] = p ? 1 : 0;
@@ -215,7 +216,7 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
             for (int i = 0; i < ChunkSide; i += 4) {
                 const double lx = x0 + (i + 0.5) * VoxelSize, lz = z0 + (j + 0.5) * VoxelSize;
                 const geometry::Vec3 u = geometry::normalized(request.anchor.up * request.anchor.radius + request.anchor.east * lx + request.anchor.south * lz);
-                const double ground = sim::sampleSphereTerrain(planet, u, &hint).ground;
+                const double ground = terrain::sampleTerrain(planet, u, &hint).ground;
                 lowest = std::min(lowest, ground);
                 highest = std::max(highest, ground);
             }
@@ -241,7 +242,7 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
     };
     for (int level = request.low; level <= request.high; ++level) ensure(level);
     for (int level : request.refreshLevels) ensure(level);
-    using Contacts = std::array<std::optional<sim::SphereTerrainColumn>, ChunkSide * ChunkSide>;
+    using Contacts = std::array<std::optional<terrain::TerrainColumn>, ChunkSide * ChunkSide>;
     const auto contacts = planet.volcanicDeposits && !request.edits.empty() ? std::make_unique<Contacts>() : nullptr;
     for (const auto& [level, edits] : request.edits) {
         if (!request.surface && (level < request.low || level > request.high)) continue;
@@ -259,7 +260,7 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
                     const double x = x0 + (double(column % ChunkSide) + 0.5) * VoxelSize;
                     const double z = z0 + (double(column / ChunkSide) + 0.5) * VoxelSize;
                     const auto& a = request.anchor;
-                    terrain = sim::sampleSphereTerrain(planet, geometry::normalized(a.up * a.radius + a.east * x + a.south * z));
+                    terrain = terrain::sampleTerrain(planet, geometry::normalized(a.up * a.radius + a.east * x + a.south * z));
                 }
                 const auto& deposit = terrain->volcanicDeposit;
                 const double floor = terrain->ground - deposit.lavaM - deposit.pyroclastM;

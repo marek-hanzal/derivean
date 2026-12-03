@@ -214,7 +214,7 @@ void coastalSwash() {
                 for (int y = 0; y < 6; ++y) setVoxel(sealed, {x, y, z}, Material::Granite);
         }
     WaterState swashWater;
-    sim::WaveField calm{};
+    water::WaveField calm{};
     calm.seaLevel = 0.14;
     uint64_t cursor = 0;
     for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(swashWater, sealed, calm, {0, 1.4, 0}, cursor);
@@ -237,7 +237,7 @@ void coastalSwash() {
                 }
             }
         WaterState dikeWater;
-        sim::WaveField stillSea{};
+        water::WaveField stillSea{};
         stillSea.seaLevel = 0.14;
         uint64_t dikeCursor = 0;
         for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(dikeWater, dike, stillSea, {0, 1.4, 0}, dikeCursor);
@@ -265,7 +265,7 @@ void coastalSwash() {
             }
         sDike.streamed->loaded.erase({0, 0, 0});
         WaterState sDikeWater;
-        sim::WaveField sea{};
+        water::WaveField sea{};
         sea.seaLevel = 0.14;
         uint64_t cur = 0;
         for (int tick = 0; tick < 300; ++tick) stepCoastalWaves(sDikeWater, sDike, sea, {0, 1.4, 0}, cur);
@@ -304,8 +304,8 @@ void coastalSwash() {
         setVoxel(ledge, {-1, y, 0}, Material::Granite);
         setVoxel(ledge, {0, y, -1}, Material::Granite);
     }
-    sim::WaveField surge{};
-    sim::WaveImpulse crest{};
+    water::WaveField surge{};
+    water::WaveImpulse crest{};
     crest.origin = {0.0625, 0.0, 0.0625};
     crest.amplitude = 0.5;
     surge.impulses.push_back(crest);

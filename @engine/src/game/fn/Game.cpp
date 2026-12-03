@@ -1,5 +1,7 @@
 // Cohesive real-time game loop & floating-origin ENU world session coordinator (918 lines).
 #include "game/fn/DebrisSplash.hpp"
+#include "terrain/fn/Terrain.hpp"
+#include "weather/constant/Weather.hpp"
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
 #include "game/fn/TeleportAim.hpp"
@@ -87,8 +89,8 @@ bool isSolidAfterReanchor(const Game& game, const geometry::TangentAnchor& ancho
     const double ly = (double(point.y) + 0.5) * double(VoxelSize);
     const double lz = (double(point.z) + 0.5) * double(VoxelSize);
     const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-    const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
-    const Material m = sim::sphereSolidAt(game.nature.sphere.planet, col, u, ly);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(game.nature.sphere.planet, u);
+    const Material m = terrain::solidAt(game.nature.sphere.planet, col, u, ly);
     return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
 }
 
@@ -177,7 +179,7 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
         if (hit) {
             const Position& pos = hit->contact;
             game.splashedBodies.insert(bodyKey);
-            emitWaveImpulse(game, pos, hit->energy, sim::WaveImpulseKind::Splash);
+            emitWaveImpulse(game, pos, hit->energy, water::WaveImpulseKind::Splash);
             injectVoxelWaveWake(game.voxelWaves, pos, game.physics.bodyVelocity(body.id).first,
                                 std::clamp(std::cbrt(double(body.mass)) * 0.25, 0.5, 2.2),
                                 std::clamp(hit->energy * 0.002, 0.35, 1.5));
@@ -332,7 +334,7 @@ void reanchorLoadedFrame(Game& game, const geometry::TangentAnchor& prevAnchor, 
     });
 
     // 3. Transform wave impulse origins into the new local frame.
-    std::erase_if(game.waveImpulses, [&](sim::WaveImpulse& imp) {
+    std::erase_if(game.waveImpulses, [&](water::WaveImpulse& imp) {
         const geometry::Vec3 ecef = geometry::localToEcef(prevAnchor, imp.origin.x, imp.origin.y, imp.origin.z);
         if (!withinLocalProjection(nextAnchor, ecef)) return true;
         imp.origin = geometry::ecefToLocal(nextAnchor, ecef);
@@ -499,7 +501,7 @@ void streamTerrain(Game& game, Frame& frame, bool moved) {
 }
 
 void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
-                   const sim::SphereTerrainColumn* cachedColumn, double elapsed) {
+                   const terrain::TerrainColumn* cachedColumn, double elapsed) {
     const auto start = Clock::now();
     const Footing footing = footingAt(game, frame.eye, cachedColumn);
     const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
@@ -653,8 +655,8 @@ Frame advance(Game& game, const Command& command) {
         const geometry::TangentAnchor prevAnchor = game.anchor;
         flushEdits(game);
         const geometry::Vec3 u = geometry::normalized(*command.teleportSphere);
-        const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
-        const double surface = std::max(col.ground, sim::sphereWaterSurface(col));
+        const terrain::TerrainColumn col = terrain::sampleTerrain(game.nature.sphere.planet, u);
+        const double surface = std::max(col.ground, terrain::waterSurface(col));
         ensurePlayableFloor(game.world, surface);
         const double feetY = surface + (game.flying ? 60.0 : 2.5);
         game.anchor = geometry::anchorAt(u);
@@ -722,7 +724,7 @@ Frame advance(Game& game, const Command& command) {
             sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
             game.nature.publishAirSnapshot();
         } else if (!game.airJobs.inFlight
-                   && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= sim::WeatherStepSeconds) {
+                   && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {
             const uint64_t ticket = ++game.airJobs.tickets;
             const double targetSec = game.calendar.seconds;
             const astronomy::Instant baseInstant = game.nature.sphere.instant;
@@ -734,12 +736,12 @@ Frame advance(Game& game, const Command& command) {
             game.nature.bgCrew()->submit([ticket, targetSec, baseInstant, planetSnap = std::move(planetSnap),
                                           airCopy = std::move(airCopy), geoSites = std::move(geoSites),
                                           mailbox = std::move(mailbox)]() mutable {
-                for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= sim::WeatherStepSeconds; ++done) {
+                for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
                     const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                    volcanism::advanceVolcanicForcing(*airCopy, *planetSnap, geoSites, sub.seconds, sim::WeatherStepSeconds);
+                    volcanism::advanceVolcanicForcing(*airCopy, *planetSnap, geoSites, sub.seconds, weather::WeatherStepSeconds);
                     const auto stepImp = impacts::activeImpactEvents(*planetSnap, sub.seconds);
-                    impacts::injectImpactEjectaDust(*airCopy, *planetSnap, stepImp, sim::WeatherStepSeconds);
-                    weather::stepSpectralAir(*airCopy, *planetSnap, sub, sim::WeatherStepSeconds);
+                    impacts::injectImpactEjectaDust(*airCopy, *planetSnap, stepImp, weather::WeatherStepSeconds);
+                    weather::stepSpectralAir(*airCopy, *planetSnap, sub, weather::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
                 mailbox->post(AirJobResult{ticket, std::move(*airCopy), std::move(gw)});
@@ -775,14 +777,14 @@ Frame advance(Game& game, const Command& command) {
     }
     prepareClouds(game, frame, recentered);
     const Position footingAtPos = game.physics.feet();
-    const sim::SphereTerrainColumn column = footingColumnAt(game, footingAtPos);
+    const terrain::TerrainColumn column = footingColumnAt(game, footingAtPos);
     prepareWater(game, frame, column);
     if (command.active) {
         game.jumpQueued |= command.jump;
         game.accumulator += std::clamp(command.elapsed, 0.0, 0.1);
         const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
         Position cachedPoint = footingAtPos;
-        sim::SphereTerrainColumn cachedColumn = column;
+        terrain::TerrainColumn cachedColumn = column;
         const double calendarRate = std::clamp(command.timeRate, 0.0, MaxTimeRate);
         while (game.accumulator + 1e-9 >= FixedStep) {
             const Position feet = game.physics.feet();
@@ -908,7 +910,7 @@ Frame advance(Game& game, const Command& command) {
     return frame;
 }
 
-void emitWaveImpulse(Game& game, Position origin, double energyJoules, sim::WaveImpulseKind kind) {
+void emitWaveImpulse(Game& game, Position origin, double energyJoules, water::WaveImpulseKind kind) {
     pushWaveImpulse(game.waveImpulses, origin, game.clock, energyJoules, kind);
     game.waves.impulses = game.waveImpulses;
 }

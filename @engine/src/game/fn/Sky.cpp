@@ -2,6 +2,7 @@
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/NightSky.hpp"
@@ -164,7 +165,7 @@ GlobalWeatherMap packGlobalWeatherSnapshot(const weather::SpectralAir& air) {
 }
 
 void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
-                const sim::SphereTerrainColumn* groundColumn, bool teleported) {
+                const terrain::TerrainColumn* groundColumn, bool teleported) {
     const chronology::Calendar& calendar = game.calendar;
     frame.calendar = calendar;
     frame.dayOfYear = chronology::dayOfYear(calendar);
@@ -330,9 +331,9 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         int32_t probeHint = game.terrainCellHint;
         const auto sampleColAt = [&](double dx, double dz) {
             const geometry::Vec3 pEcef = geometry::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
-            return sim::sampleSphereTerrain(game.nature.sphere.planet, geometry::normalized(pEcef), &probeHint);
+            return terrain::sampleTerrain(game.nature.sphere.planet, geometry::normalized(pEcef), &probeHint);
         };
-        const auto isOceanCol = [&](const sim::SphereTerrainColumn& col) {
+        const auto isOceanCol = [&](const terrain::TerrainColumn& col) {
             return hasOcean && col.oceanConnected && col.ground < col.seaLevel + game.waves.tideHeight + 0.15;
         };
 
@@ -552,8 +553,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         }
     }
     if (bestTor.active) {
-        const sim::SphereTerrainColumn tCol = sim::sampleSphereTerrain(game.nature.sphere.planet, bestTor.unitPos);
-        const double tFloor = std::max(tCol.ground, sim::sphereWaterSurface(tCol));
+        const terrain::TerrainColumn tCol = terrain::sampleTerrain(game.nature.sphere.planet, bestTor.unitPos);
+        const double tFloor = std::max(tCol.ground, terrain::waterSurface(tCol));
         const geometry::Vec3 localTor = geometry::ecefToLocal(game.anchor, bestTor.unitPos * (geometry::PlanetRadius + tFloor));
         sf.tornadoStrength = bestTor.strength;
         sf.tornadoPos = {localTor.x, localTor.y, localTor.z};

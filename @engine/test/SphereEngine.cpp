@@ -1,5 +1,6 @@
 // Shared spherical engine fixtures exercise boot, streaming, terrain, water and frame reanchoring (~940 lines).
 #include "game/fn/GameWater.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "game/fn/ImpactExcavation.hpp"
 #include "ocean/fn/Tsunami.hpp"
 #include "weather/constant/Weather.hpp"
@@ -191,7 +192,7 @@ void testSphereBootAndStreaming() {
     const auto& planet = game.nature.sphere.planet;
     geometry::Vec3 offshore{};
     for (const geometry::Vec3 u : planet.grid->centre) {
-        const auto candidate = sim::sampleSphereTerrain(planet, u);
+        const auto candidate = terrain::sampleTerrain(planet, u);
         if (candidate.oceanConnected && candidate.ground < planet.ocean.seaLevel - 100.0) {
             offshore = u;
             break;
@@ -226,7 +227,7 @@ void testSphereBootAndStreaming() {
         sphere.tsunamis.routes.push_back(route);
         sphere.tsunamis.sources.push_back({1, 0, sphere.instant.seconds - arrival - period * 2.0 / 3.0,
                                          period, 1.0, 4000.0, 25000.0});
-        const auto col = sim::sampleSphereTerrain(planet, game.anchor.up);
+        const auto col = terrain::sampleTerrain(planet, game.anchor.up);
         const auto dir = game.anchor.up;
         const auto before = ocean::sampleTsunami(sphere, dir, 10.0, sphere.instant.seconds);
         const auto surface = footingAt(game, originalFeet, &col);
@@ -425,10 +426,10 @@ void testSphereBootAndStreaming() {
         seaHitB.id = 0x5EA10002ULL;
         seaHitB.startSeconds = game.nature.sphere.instant.seconds - 200.0; // arrived (~194 s travel)
         game.nature.sphere.activeImpacts = {seaHitA, seaHitB};
-        const sim::SphereTerrainColumn seaCol = sim::sampleSphereTerrain(planet, game.anchor.up);
+        const terrain::TerrainColumn seaCol = terrain::sampleTerrain(planet, game.anchor.up);
         Frame waveTmp{};
         prepareWater(game, waveTmp, seaCol);
-        expect(game.waveImpulses.size() == 1 && game.waveImpulses[0].kind == sim::WaveImpulseKind::Impact,
+        expect(game.waveImpulses.size() == 1 && game.waveImpulses[0].kind == water::WaveImpulseKind::Impact,
                "only the arrived ocean impact emits a causal Impact wave impulse");
         prepareWater(game, waveTmp, seaCol);
         expect(game.waveImpulses.size() == 1,
@@ -528,11 +529,11 @@ void testColumnDeterminism() {
     }
     const geometry::Vec3 mid = geometry::normalized(grid.centre[size_t(cellA)] + grid.centre[size_t(cellB)]);
     const geometry::Vec3 dir = geometry::normalized(grid.centre[size_t(cellB)] - grid.centre[size_t(cellA)]);
-    double prevH = sim::sampleSphereTerrain(nature.sphere.planet, geometry::normalized(mid - dir * (200.0 / geometry::PlanetRadius))).ground;
+    double prevH = terrain::sampleTerrain(nature.sphere.planet, geometry::normalized(mid - dir * (200.0 / geometry::PlanetRadius))).ground;
     double maxStep = 0.0;
     for (int i = -199; i <= 200; ++i) {
         const geometry::Vec3 p = geometry::normalized(mid + dir * (double(i) / geometry::PlanetRadius));
-        const double h = sim::sampleSphereTerrain(nature.sphere.planet, p).ground;
+        const double h = terrain::sampleTerrain(nature.sphere.planet, p).ground;
         maxStep = std::max(maxStep, std::abs(h - prevH));
         prevH = h;
     }
@@ -684,7 +685,7 @@ void testPolarTransportAndEditPersistence() {
     {
         auto clearAirHeight = [&](double x, double z) {
             const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(game.anchor, x, 0.0, z));
-            return std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, u).ground) + 12.0;
+            return std::max(*ready.ground, terrain::sampleTerrain(game.nature.sphere.planet, u).ground) + 12.0;
         };
         const Cell poolOrigin = cellAt({feet[0] - 4.0, clearAirHeight(feet[0] - 4.0, feet[2] - 4.0), feet[2] - 4.0});
         for (int dz = -2; dz <= 2; ++dz)
@@ -854,7 +855,7 @@ void testPolarTransportAndEditPersistence() {
             return geometry::normalized(baseUp * geometry::PlanetRadius + east * metersEast);
         };
         const geometry::Vec3 uEdit = geometry::normalized(geometry::localToEcef(game.anchor, feet[0] + 2.0, 0.0, feet[2] + 2.0));
-        const double editAirY = std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, uEdit).ground) + 10.0;
+        const double editAirY = std::max(*ready.ground, terrain::sampleTerrain(game.nature.sphere.planet, uEdit).ground) + 10.0;
         const Cell editCell = cellAt({feet[0] + 2.0, editAirY, feet[2] + 2.0});
         const Cell waterLoopCell = editCell + Cell{-1, 0, 0};
         setVoxel(game.world, editCell, Material::Basalt);

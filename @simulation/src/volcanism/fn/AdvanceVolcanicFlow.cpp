@@ -2,7 +2,7 @@
 #include "volcanism/fn/VolcanicFlowInternal.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/SpectralAir.hpp"
 
@@ -61,13 +61,13 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, planet::Planet
             auto& edited = changes[site];
             edited.timeSeconds = to;
             if (air && air->basis.nLat > 0 && region.weather.timeSeconds != air->timeSeconds && air->timeSeconds <= from) {
-                const auto terrain = sim::sampleSphereTerrain(planet, region.anchor.up, nullptr, VolcanicFlowCellM);
+                const auto terrain = terrain::sampleTerrain(planet, region.anchor.up, nullptr, VolcanicFlowCellM);
                 const auto ambient = weather::sampleAmbientSpectralAir(*air, region.anchor.up, terrain.ground - weather::weatherDatum(planet));
                 region.weather = {ambient.temperature, length(ambient.wind), ambient.precipitation * (1.0 - ambient.snowShare), air->timeSeconds};
             }
             const auto ground = [&](uint32_t cell) {
                 const geometry::Vec3 dir = volcanicFlowDirection(region.anchor, cell);
-                const auto terrain = sim::sampleSphereTerrain(planet, dir);
+                const auto terrain = terrain::sampleTerrain(planet, dir);
                 const auto& d = terrain.volcanicDeposit;
                 const double base = terrain.ground - d.lavaM - d.pyroclastM + d.iceMeltM;
                 const double water = std::max({terrain.oceanConnected ? terrain.seaLevel : ocean::DryWaterLevel,
