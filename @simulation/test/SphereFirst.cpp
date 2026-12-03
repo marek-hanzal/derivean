@@ -1,4 +1,4 @@
-// End-to-end spherical world suite (1220 lines). The shared fixture exercises geology through gameplay queries.
+// End-to-end spherical world suite (1393 lines). The shared fixture exercises geology through gameplay queries.
 // checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
 #include "core/fn/Hash.hpp"
@@ -11,10 +11,14 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
+#include "sphere/fn/SphereCrust.hpp"
+#include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
@@ -1207,6 +1211,174 @@ void checkGeoEvents() {
                 quakeSites, subQuakeSites, volcSites, seenQuakes, minMw, maxMw);
 }
 
+void checkMagmaDrainageFlexureAndShelves() {
+    // 1. Sub-lid liquid magma drainage & convective cooling: excess liquid magma extending below
+    //    solidLid drains back to the mantle with exact volume, enthalpy, and water conservation.
+    {
+        SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        p.time = 200.0e6;
+        p.surfaceKelvin = 300.0;
+        p.state.surfaceThermalResponse = 0.0;
+        p.state.mantlePotentialKelvin = 1600.0;
+        p.state.magmaOceanClosed = true;
+        p.state.lithosphereM = 28'000.0;
+        p.solidLid.assign(n, 28'000.0f);
+        std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0);
+        std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 0.0);
+        p.divergence.assign(n, 0.0f);
+        p.felsic.assign(n, 0.0);
+        p.basalt.assign(n, 0.0);
+        p.primordialMafic.clear();
+        p.sediment.assign(n, 0.0);
+        p.basaltSediment.assign(n, 0.0);
+        p.alteredCrust.assign(n, {});
+        p.magmaticCrust.assign(n, {});
+        const double area0 = g.area[0];
+        const double bas0 = 20'000.0 * area0;
+        const double fel0 = 5'000.0 * area0;
+        const double intrVol = 50'000.0 * area0;
+        const double felMagVol = 5'000.0 * area0;
+        const double intrH = intrVol * BasaltDensity * (SilicateFusionJkg + SilicateHeatCapacity * (1500.0 - 300.0));
+        const double felMagH = felMagVol * FelsicDensity * (SilicateFusionJkg + SilicateHeatCapacity * (1100.0 - 300.0));
+        const double intrW = intrVol * 0.01;
+        const double felMagW = felMagVol * 0.02;
+        p.basalt[0] = bas0;
+        p.felsic[0] = fel0;
+        p.magmaticCrust[0].intrusion = {intrVol, intrH, intrW};
+        p.magmaticCrust[0].felsic = {felMagVol, felMagH, felMagW};
+        p.ledger.initialFelsic = fel0 + felMagVol;
+        p.ledger.interiorFelsic = 0.0;
+        p.ledger.interiorBasalt = std::max(0.0, p.ledger.initialBasalt - bas0 - intrVol);
+        p.ledger.magmaticWater = intrW + felMagW;
+        p.ledger.waterInventory = p.surfaceWater + p.ledger.dissolvedWater + p.ledger.trappedWater
+                                + p.ledger.boundWater + p.ledger.slabWater + p.ledger.magmaticWater
+                                + p.ledger.iceSheetWater + p.ledger.escapedWater;
+        const double storedBefore = intrH + felMagH;
+        const double dtYears = 1.0e6;
+        stepSphereHeatPipes(p, dtYears);
+        const double magmaM = p.magmaticCrust.empty() ? 0.0
+            : (p.magmaticCrust[0].intrusion.volume + p.magmaticCrust[0].felsic.volume + p.magmaticCrust[0].lava.volume) / area0;
+        const double solidM = (p.felsic[0] + p.basalt[0] + sedimentVolume(p, 0)) / area0;
+        double storedAfter = 0.0;
+        for (const auto& m : p.magmaticCrust)
+            storedAfter += m.intrusion.enthalpy + m.lava.enthalpy + m.felsic.enthalpy;
+        const double heatBudget = storedAfter + planetArea * (dtYears * JulianYear)
+            * (p.state.heatPipeFlux - p.state.magmaExtractionFlux);
+        expect(solidM + magmaM <= double(p.solidLid[0]) + 1.0 && magmaM < 3'500.0 &&
+                   p.ledger.interiorFelsic > 0.0 &&
+                   std::abs(heatBudget - storedBefore) <= 1.0e-12 * storedBefore &&
+                   budgetError(p) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
+               "sub-lid excess liquid magma drains conservatively back to the mantle",
+               magmaM, std::abs(heatBudget - storedBefore) / storedBefore);
+    }
+
+    // 2. Bounded fractured-lithosphere elastic thickness (Burov & Diament 1995; Watts 2001):
+    //    damaged orogens retain ~45% of intact effective elastic thickness (not 15% collapse).
+    {
+        SpherePlanet flex = evolveSpherePlanet(42, 0.0, 2);
+        const size_t n = size_t(flex.grid->cells);
+        flex.time = PresentAge;
+        flex.surfaceKelvin = 288.0;
+        flex.state.surfaceThermalResponse = 0.0;
+        flex.state.mantlePotentialKelvin = 1600.0;
+        flex.solidLid.assign(n, 120'000.0f);
+        flex.magmaShare.assign(n, 0.0f);
+        flex.mantleTemp.assign(n, 0.0f);
+        flex.cratonKeel.assign(n, 0.0f);
+        flex.felsic.assign(n, 45'000.0 * flex.grid->area[0]);
+        flex.tectonics.damage.assign(n, 1.0f);
+        const double intactTe = effectiveElasticThicknessM(flex, 0, false);
+        const double damagedTe = effectiveElasticThicknessM(flex, 0, true);
+        expect(intactTe > 10'000.0 && std::abs(damagedTe / intactTe - 0.45) < 1.0e-6,
+               "damaged lithosphere retains 45% effective elastic thickness without 296x rigidity collapse",
+               damagedTe, intactTe);
+    }
+
+    // 3. Smooth passive-margin continental shelf taper in FelsicCreep and CICSAM abyssal-toe
+    //    advection: spreads smoothly into thin shelf crust while keeping zero-felsic abyssal
+    //    plains clean and preserving graded shelves under advection.
+    {
+        SpherePlanet shelf = evolveSpherePlanet(42, 0.0, 2);
+        const auto& g = *shelf.grid;
+        const size_t n = size_t(g.cells);
+        shelf.time = PresentAge;
+        shelf.surfaceKelvin = 300.0;
+        shelf.state.surfaceThermalResponse = 0.0;
+        shelf.state.mantlePotentialKelvin = 1650.0;
+        shelf.solidLid.assign(n, 20'000.0f);
+        shelf.mantleTemp.assign(n, 0.0f);
+        shelf.cratonKeel.assign(n, 0.0f);
+        shelf.felsic.assign(n, 0.0);
+        shelf.basalt.assign(n, 0.0);
+        shelf.primordialMafic.clear();
+        shelf.sediment.assign(n, 0.0);
+        shelf.basaltSediment.assign(n, 0.0);
+        shelf.alteredCrust.assign(n, {});
+        const size_t core = 0;
+        const size_t margin = size_t(g.neighbors[core][0]);
+        const size_t abyss = size_t(g.neighbors[core][1]);
+        // Warm 2.5 km shelf margin receives lower-crustal spreading; 0 km abyssal seafloor stays zero.
+        shelf.felsic[core] = 32'000.0 * g.area[core];
+        shelf.felsic[margin] = 2'500.0 * g.area[margin];
+        shelf.sediment[margin] = 4'000.0 * g.area[margin]; // buried shelf warms past 650 K
+        shelf.ledger.initialFelsic = shelf.felsic[core] + shelf.felsic[margin] + shelf.sediment[margin];
+        shelf.ledger.interiorBasalt = shelf.ledger.initialBasalt;
+        const double marginBefore = shelf.felsic[margin];
+        exchangeSphereCrust(shelf, 5.0e6);
+        expect(shelf.felsic[margin] > marginBefore + 1.0 && shelf.felsic[abyss] == 0.0 &&
+                   budgetError(shelf) < 1.0e-13,
+               "passive-margin shelf taper spreads into thin warm shelf crust without smearing into abyssal ocean",
+               shelf.felsic[margin] / g.area[margin], shelf.felsic[abyss]);
+
+        // Advect a graded continental shelf under rigid solid-body rotation: intermediate shelf
+        // thicknesses survive smoothly without collapsing into a vertical 1-cell cliff or dissolving.
+        SpherePlanet adv = evolveSpherePlanet(42, 0.0, 3);
+        const auto& ga = *adv.grid;
+        const size_t na = size_t(ga.cells);
+        adv.solidLid.assign(na, 80'000.0f);
+        adv.felsic.assign(na, 0.0);
+        adv.basalt.assign(na, 0.0);
+        adv.primordialMafic.clear();
+        adv.sediment.assign(na, 0.0);
+        adv.basaltSediment.assign(na, 0.0);
+        double totalFelsicBefore = 0.0;
+        for (size_t i = 0; i < na; ++i) {
+            const double x = ga.centre[i].x;
+            double thickM = 0.0;
+            if (x > 0.55) thickM = 35'000.0;
+            else if (x > 0.25) thickM = 35'000.0 * (x - 0.25) / 0.30; // graded shelf
+            adv.felsic[i] = thickM * ga.area[i];
+            totalFelsicBefore += adv.felsic[i];
+        }
+        adv.ledger.initialFelsic = totalFelsicBefore;
+        adv.ledger.interiorBasalt = adv.ledger.initialBasalt;
+        std::vector<double> rotFlux(ga.edges.size(), 0.0);
+        const Vec3 omega{0.0, 0.0, 0.05 / PlanetRadius};
+        for (size_t e = 0; e < ga.edges.size(); ++e) {
+            const auto& edge = ga.edges[e];
+            const Vec3 mid = normalized(ga.centre[size_t(edge.left)] + ga.centre[size_t(edge.right)]);
+            rotFlux[e] = dot(cross(omega, mid) * PlanetRadius, edge.normal) * edge.length;
+        }
+        for (int s = 0; s < 25; ++s) moveSphereCrust(adv, rotFlux, 1.0e6, nullptr);
+        int shelfCells = 0, cleanAbyssCells = 0;
+        double totalFelsicAfter = 0.0;
+        for (size_t i = 0; i < na; ++i) {
+            const double h = adv.felsic[i] / ga.area[i];
+            totalFelsicAfter += adv.felsic[i];
+            if (h >= 3'000.0 && h <= 28'000.0) ++shelfCells;
+            if (h < 10.0) ++cleanAbyssCells;
+        }
+        expect(shelfCells >= 20 && cleanAbyssCells >= int(na / 2) &&
+                   std::abs(totalFelsicAfter - totalFelsicBefore) <= 1.0e-13 * totalFelsicBefore &&
+                   budgetError(adv) < 1.0e-13,
+               "continental shelf advection preserves graded shelf cells and clean zero-felsic abyssal plains",
+               double(shelfCells), double(cleanAbyssCells));
+    }
+}
+
 } // namespace
 
 void testSphereFirst() {
@@ -1215,6 +1387,7 @@ void testSphereFirst() {
     checkOceanGyresAndUpwelling();
     checkLithology();
     checkGeoEvents();
+    checkMagmaDrainageFlexureAndShelves();
     checkSphereWorld();
     checkSphereBitDeterminism();
 }

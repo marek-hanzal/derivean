@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (654 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (659 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
@@ -81,7 +81,9 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
     }
     const double damage = (includeDamage && planet.tectonics.damage.size() == size_t(planet.grid->cells))
         ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
-    te *= (1.0 - 0.85 * damage) * solid;
+    // Intensely faulted/damaged orogens retain ~45% of intact effective elastic thickness
+    // (~11x flexural rigidity drop rather than 296x collapse; Burov & Diament 1995; Watts 2001).
+    te *= (1.0 - 0.55 * damage) * solid;
     return std::clamp(te, 0.0, 100'000.0);
 }
 
@@ -558,12 +560,15 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                 const double radProdWm3 = crustalRadiogenicProductionWm3(radScale, craton);
                 // Active supracrustal fold-and-thrust wedge above the 41.5 km reference
                 // continental platform (Beaumont 1981; Jordan 1981; Christensen & Mooney 1995;
-                // Burov & Diament 1995): excess crustal thickness above ReferencePlatformFelsicM
-                // loads the top of the foreland elastic plate up to the ~600 K brittle quartz
-                // décollement depth, while deeper thickening acts as a subsurface ductile root.
+                // Burov & Diament 1995): ~35% of excess crustal thickening forms the supracrustal
+                // thrust sheet loading the top of the foreland elastic plate (up to the ~600 K
+                // brittle quartz décollement depth), while the deeper ~65% forms the compensating
+                // subsurface ductile root, preventing uncompensated 1-cell spires and moats while
+                // preserving exact Airy equilibrium at long wavelengths.
+                constexpr double SupracrustalWedgeShare = 0.35;
                 const double upperCrustCapM = std::min(
                     felsicM, crustalIsothermDepthM(600.0, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
-                thrustLoadM = orogenWeight * std::min(felsicM - ReferencePlatformFelsicM, upperCrustCapM);
+                thrustLoadM = orogenWeight * std::min(SupracrustalWedgeShare * (felsicM - ReferencePlatformFelsicM), upperCrustCapM);
             }
             const double hExt = sedM + lavaM + thrustLoadM;
             externalM[idx] = hExt;

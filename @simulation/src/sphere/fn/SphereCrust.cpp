@@ -1,5 +1,5 @@
 // Cohesive crustal column budget, craton keel maturation, burial diagenesis, mafic foundering,
-// lower-crustal non-Newtonian channel flow and conductive geotherm/brittle-ductile floor (534 lines).
+// lower-crustal non-Newtonian channel flow and conductive geotherm/brittle-ductile floor (540 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -452,9 +452,15 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         if (ha == hb) continue;
                         const bool leftDonor = ha > hb;
                         const double hRecv = leftDonor ? hb : ha;
-                        // Keep sharp continental/oceanic margins rather than smearing felsic rock
-                        // across zero-felsic abyssal seafloor (Christensen & Mooney 1995; Beaumont et al. 2004).
-                        if (hRecv < 4'000.0) continue;
+                        // Smooth passive-margin taper across thin continental shelf crust (800 m .. 4 km)
+                        // so ductile lower-crustal channel flow builds graded shelves rather than 35 km
+                        // vertical walls while keeping zero-felsic abyssal seafloor (< 800 m) un-smeared
+                        // (Christensen & Mooney 1995; Beaumont et al. 2004; Rey et al. 2001).
+                        constexpr double ShelfToeFelsicM = 800.0;
+                        constexpr double ShelfFullFelsicM = 4'000.0;
+                        if (hRecv <= ShelfToeFelsicM) continue;
+                        const double marginTaper = std::clamp(
+                            (hRecv - ShelfToeFelsicM) / (ShelfFullFelsicM - ShelfToeFelsicM), 0.0, 1.0);
                         const double thickness = std::min(ca.solidM, cb.solidM);
                         if (!(thickness > 0.0)) continue;
                         const double headPa = BuoyancyFactor * (ha - hb);
@@ -462,9 +468,9 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         const double reliefM = AiryShare * (ha - hb);
                         const double pathM = std::sqrt(edge.distance * edge.distance + reliefM * reliefM);
                         const double normalThicknessM = thickness * (edge.distance / pathM);
-                        const double request = advanceFelsicFaceM3(headPa, pressureDropPaPerM3,
-                                                                   edge.length, pathM, normalThicknessM,
-                                                                   ca.mobilityK, cb.mobilityK, subSeconds);
+                        const double request = marginTaper * advanceFelsicFaceM3(headPa, pressureDropPaPerM3,
+                                                                                 edge.length, pathM, normalThicknessM,
+                                                                                 ca.mobilityK, cb.mobilityK, subSeconds);
                         if (request == 0.0) continue;
                         const bool leftToRight = request > 0.0;
                         const size_t donor = leftToRight ? a : bIdx;

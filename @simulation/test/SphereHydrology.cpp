@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1664 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1766 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -1636,6 +1636,107 @@ void checkTrack1FluvialLowlandsAndDeltas() {
     }
 }
 
+void checkGlacialBuzzsawAndHillslopeDiffusion() {
+    // 1. Frozen alpine peak (< 0 C, zero liquid runoff) actively erodes via temperate glacial
+    //    quarrying ("glacial buzzsaw"; Hallet et al. 1996; Egholm et al. 2009) + nonlinear
+    //    hillslope mass wasting (Roering et al. 1999), delivering sediment downslope while
+    //    conserving rock mass and bound crustal water to < 1e-13.
+    {
+        auto g = std::make_shared<IcoGrid>();
+        g->cells = 3; // 0 = warm ocean, 1 = proglacial valley, 2 = frozen alpine peak
+        g->area = {1.25e10, 1.25e10, 1.25e10};
+        g->degree = {1, 2, 1};
+        g->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+        g->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+        g->edges = {{.left = 0, .right = 1, .length = 64'600.0, .distance = 112'000.0},
+                    {.left = 1, .right = 2, .length = 64'600.0, .distance = 112'000.0}};
+        SpherePlanet p;
+        p.grid = g;
+        p.seaLevel = 0.0;
+        p.salinity = 35.0;
+        p.surfaceWater = 1.0e16;
+        p.oceanWet = {1, 0, 0};
+        p.elevation = {-200.0f, 900.0f, 4100.0f};
+        p.temperature = {288.0f, 281.0f, 265.0f}; // peak at -8 C (sub-freezing!)
+        p.precipitation = {0.0f, 1.0f, 1.5f};
+        p.basement = {Basement::Oceanic, Basement::Orogen, Basement::Orogen};
+        p.felsic = {0.0, 25'000.0 * g->area[1], 40'000.0 * g->area[2]};
+        p.basalt = {0.0, 5'000.0 * g->area[1], 5'000.0 * g->area[2]};
+        p.sediment = {0.0, 0.0, 0.0};
+        p.basaltSediment = {0.0, 0.0, 0.0};
+        p.alteredCrust.resize(3);
+        p.alteredCrust[2].shallowWater = 5.0 * g->area[2];
+        p.ledger.boundWater = p.alteredCrust[2].shallowWater;
+        p.ledger.waterInventory = p.surfaceWater + p.ledger.boundWater;
+        p.ledger.initialFelsic = p.felsic[1] + p.felsic[2];
+        p.ledger.initialBasalt = p.basalt[1] + p.basalt[2];
+        std::vector<SphereRiverExchange> ex(3);
+        erodeSphereSurface(p, 2.0e6, ex);
+        const double peakCutM = (40'000.0 * g->area[2] - p.felsic[2]) / g->area[2];
+        const double downslopeSed = p.sediment[0] + p.sediment[1];
+        double depSum = 0.0, remSum = 0.0;
+        for (const auto& cellEx : ex) {
+            depSum += cellEx.depositedM3[0];
+            remSum += cellEx.removedM3[0];
+        }
+        expect(p.riverDischarge[2] == 0.0f && peakCutM > 300.0 && downslopeSed > 0.0 &&
+                   std::abs(depSum - remSum) <= 1.0e-12 * std::max(1.0, remSum) &&
+                   budgetError(p) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
+               "frozen alpine peaks erode via glacial buzzsaw and hillslope diffusion with exact rock/water conservation",
+               peakCutM, budgetError(p));
+
+        // 2. Flat cold polar craton (-33 C, low slope 0.001) remains protected (< 50 m cut over 10 Myr).
+        SpherePlanet polar = p;
+        polar.elevation = {-200.0f, 100.0f, 220.0f};
+        polar.temperature = {285.0f, 245.0f, 240.0f};
+        polar.precipitation = {0.0f, 0.3f, 0.3f};
+        polar.basement = {Basement::Oceanic, Basement::Craton, Basement::Craton};
+        polar.felsic = {0.0, 35'000.0 * g->area[1], 35'000.0 * g->area[2]};
+        polar.basalt = {0.0, 5'000.0 * g->area[1], 5'000.0 * g->area[2]};
+        polar.sediment = {0.0, 0.0, 0.0};
+        polar.basaltSediment = {0.0, 0.0, 0.0};
+        polar.alteredCrust.assign(3, {});
+        polar.ledger.boundWater = 0.0;
+        polar.ledger.waterInventory = polar.surfaceWater;
+        polar.ledger.initialFelsic = polar.felsic[1] + polar.felsic[2];
+        polar.ledger.initialBasalt = polar.basalt[1] + polar.basalt[2];
+        erodeSphereSurface(polar, 10.0e6);
+        const double polarCutM = (35'000.0 * g->area[2] - polar.felsic[2]) / g->area[2];
+        expect(polarCutM < 50.0 && (peakCutM / 2.0) > 20.0 * (polarCutM / 10.0) &&
+                   budgetError(polar) < 1.0e-13,
+               "flat cold polar cratons remain protected relative to steep temperate alpine peaks",
+               polarCutM, peakCutM);
+
+        // 3. Hyper-arid steep 1-cell spire (zero precipitation, slope 0.04) diffuses via nonlinear
+        //    Roering hillslope mass wasting while conserving bedrock & bound water to < 1e-13.
+        SpherePlanet drySpire;
+        drySpire.grid = g;
+        drySpire.seaLevel = 0.0;
+        drySpire.surfaceWater = 1.0e16;
+        drySpire.oceanWet = {1, 0, 0};
+        drySpire.elevation = {-200.0f, 200.0f, 4700.0f};
+        drySpire.temperature = {290.0f, 290.0f, 290.0f};
+        drySpire.precipitation = {0.0f, 0.0f, 0.0f};
+        drySpire.felsic = {0.0, 0.0, 0.0};
+        drySpire.basalt = {0.0, 10'000.0 * g->area[1], 20'000.0 * g->area[2]};
+        drySpire.sediment = {0.0, 0.0, 0.0};
+        drySpire.basaltSediment = {0.0, 0.0, 0.0};
+        drySpire.alteredCrust.resize(3);
+        drySpire.alteredCrust[2].shallowWater = 20.0 * g->area[2];
+        drySpire.ledger.boundWater = drySpire.alteredCrust[2].shallowWater;
+        drySpire.ledger.waterInventory = drySpire.surfaceWater + drySpire.ledger.boundWater;
+        drySpire.ledger.initialFelsic = 0.0;
+        drySpire.ledger.initialBasalt = drySpire.basalt[1] + drySpire.basalt[2];
+        erodeSphereSurface(drySpire, 5.0e6);
+        const double spireCutM = (20'000.0 * g->area[2] - drySpire.basalt[2]) / g->area[2];
+        expect(spireCutM > 500.0 && drySpire.basaltSediment[1] > 0.0 &&
+                   drySpire.alteredCrust[2].shallowWater < 20.0 * g->area[2] &&
+                   budgetError(drySpire) < 1.0e-13 && waterBudgetError(drySpire) < 1.0e-13,
+               "hyper-arid steep 1-cell spires shed talus via nonlinear hillslope diffusion with exact rock/water conservation",
+               spireCutM, waterBudgetError(drySpire));
+    }
+}
+
 } // namespace
 
 void testSphereHydrology() {
@@ -1661,4 +1762,5 @@ void testSphereHydrology() {
     checkHyperpycnalThresholdAndHydroClosure();
     checkW6ClimateCarbonOceanAndLavaPlumes();
     checkTrack1FluvialLowlandsAndDeltas();
+    checkGlacialBuzzsawAndHillslopeDiffusion();
 }

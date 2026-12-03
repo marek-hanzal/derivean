@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (945 lines).
+// Cohesive Priority-Flood routing, lake settlement, fluvial/glacial/hillslope erosion and sediment sweeps sharing one graph (1159 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -32,16 +32,17 @@ struct RiverNetwork {
     std::vector<int32_t> downstream, downstreamEdge, order;
     std::vector<double> discharge;
     std::vector<double> lakeVolumeM3;
+    bool rains{};
 };
 
 struct RiverWorkspace {
     RiverNetwork flow;
-    std::vector<double> carried, filled, own, evaporation, marineHead;
+    std::vector<double> carried, filled, own, evaporation, marineHead, iceFlux;
     std::vector<std::pair<double, int32_t>> heap;
     std::vector<uint8_t> visited;
     std::vector<int32_t> lakeOf, pondOf;
     std::vector<LakeBasin> lakes;
-    std::vector<Load> load, marineMouthLoad, sinkRingSpill;
+    std::vector<Load> load, marineMouthLoad, sinkRingSpill, hillDep;
     std::vector<double> marineMouthQ;
     std::vector<uint32_t> dirtySpillCells, activeMouths;
 };
@@ -101,6 +102,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
     if (flow.order.capacity() < n) flow.order.reserve(n);
     flow.discharge.assign(n, 0.0);
     flow.lakeVolumeM3.assign(n, 0.0);
+    flow.rains = false;
     if (!settling) {
         planet.riverDischarge.assign(n, 0.0f);
         planet.riverLevel.assign(n, float(DryWaterLevel));
@@ -248,6 +250,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
         heapBuild();
     }
     const bool rains = marineEvaporation > 0.0 || exposedFreshwater;
+    flow.rains = rains;
     if (!rains) std::fill(own.begin(), own.end(), 0.0);
     const auto rainRunoff = rains ? std::span<const double>(own) : std::span<const double>{};
     int32_t dryOutlet = -1;
@@ -499,6 +502,48 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
             coverCut.volume + rockCut.volume};
 }
 
+// Alpine glacial quarrying/abrasion & periglacial frost-shattering ("glacial buzzsaw";
+// Hallet et al. 1996; Egholm et al. 2009; Koppes & Montgomery 2009, credits/planet.md).
+// Scales with accumulated ice flux, temperate-vs-cold basal thermal regime, and basal
+// driving-stress slope factor so steep alpine peaks above 0 °C erode (~0.2-2 mm/yr)
+// while flat cold polar cratons remain protected (< 0.01 mm/yr).
+constexpr double GlacialErosionScale = 140'000.0; // m/Myr of rock per unit slope at reference unit flux
+
+SurfaceCut entrainGlacialBed(SpherePlanet& planet, size_t cell, double drop, double reach,
+                             double iceFluxM3Yr, double regimeWeight, double dtMyr,
+                             SphereRiverExchange* exchange) {
+    if (!(drop > 0.0) || !(iceFluxM3Yr > 0.0) || !(regimeWeight > 0.0) || !(dtMyr > 0.0)) return {};
+    const double area = planet.grid->area[cell];
+    const Basement basement = planet.basement.empty() ? Basement::Oceanic : planet.basement[cell];
+    const double rockK = basement == Basement::Craton ? 0.84
+                       : basement == Basement::Orogen ? 0.90
+                       : basement == Basement::Arc ? 1.04
+                       : 1.0;
+    const double rockDensity = planet.felsic[cell] > 0.0 ? FelsicDensity : BasaltDensity;
+    const double fIso = std::max(0.05, 1.0 - rockDensity / AsthenosphereDensity);
+    const double widthM = riverChannelWidthM(iceFluxM3Yr, area / std::max(reach, 1.0));
+    const double unitFlux = widthM > 0.0 ? iceFluxM3Yr / widthM : 0.0;
+    const double power = unitFlux > 0.0
+        ? GlacialErosionScale * regimeWeight * approx::pow(unitFlux / ReferenceChannelUnitQ, 0.90) : 0.0;
+    const double deltaZ = drop * -approx::expm1(-fIso * rockK * power * dtMyr / std::max(reach, 1.0));
+    const double removed = area * std::min(deltaZ / fIso, 2.0 * drop);
+    if (!(removed > 0.0)) return {};
+    const auto stocks = [&] {
+        const double res = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cell].residue;
+        return std::array{planet.felsic[cell], planet.basalt[cell] + res,
+                          planet.sediment[cell], planet.basaltSediment[cell]};
+    };
+    const auto prior = exchange ? stocks() : std::array<double, 4>{};
+    const auto coverCut = cutSphereCover(planet, cell, removed);
+    const auto rockCut = cutSphereBedrock(planet, cell, std::max(0.0, removed - coverCut.volume));
+    if (exchange) {
+        const auto after = stocks();
+        for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
+    }
+    return {coverCut.felsic + rockCut.felsic, coverCut.basalt + rockCut.basalt, rockCut.water,
+            coverCut.volume + rockCut.volume};
+}
+
 } // namespace
 
 void settleSphereLakes(SpherePlanet& planet) {
@@ -522,15 +567,33 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     auto& sinkRingSpill = ws.sinkRingSpill;
     auto& dirtySpillCells = ws.dirtySpillCells;
     auto& activeMouths = ws.activeMouths;
+    auto& iceFlux = ws.iceFlux;
     load.assign(n, Load{});
     marineMouthQ.assign(n, 0.0);
     marineMouthLoad.assign(n, Load{});
+    iceFlux.assign(n, 0.0);
     if (sinkRingSpill.size() != n) sinkRingSpill.assign(n, Load{});
     dirtySpillCells.clear();
     activeMouths.clear();
     if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
+    const auto temperatureAt = [&](size_t cell) {
+        return planet.temperature.empty() ? 288.15f : planet.temperature[cell];
+    };
+    if (flow.rains && !planet.precipitation.empty()) {
+        for (size_t i = 0; i < n; ++i) {
+            const float kelvin = temperatureAt(i);
+            if (kelvin > 273.15f) continue;
+            if (std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > double(planet.elevation[i])) continue;
+            if (!planet.magmaShare.empty() && planet.magmaShare[i] >= 0.35f) continue;
+            if (planet.precipitation[i] > 0.0f)
+                iceFlux[i] = double(runoffOf(planet.precipitation[i], kelvin - 273.15f)) * grid.area[i];
+        }
+    }
     const double dtMyr = dtYears / Myr;
     double releasedWater = 0.0;
+    auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)
+    preCover.resize(n);
+    for (size_t i = 0; i < n; ++i) preCover[i] = sedimentVolume(planet, i);
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
         const size_t i = size_t(*it);
         const int32_t below = flow.downstream[i];
@@ -618,7 +681,48 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 load[j].felsic += outgoing.felsic;
                 load[j].basalt += outgoing.basalt;
             }
+        } else if (below >= 0 && iceFlux[i] > 0.0) {
+            const size_t j = size_t(below);
+            const int32_t edgeIdx = flow.downstreamEdge[i];
+            const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
+            const bool submerged = std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > double(planet.elevation[i]);
+            const double base = std::max({double(planet.elevation[j]), planet.freshwaterLevel[j], marineLevelAt(planet, j)});
+            const double drop = submerged ? 0.0 : std::max(0.0, double(planet.elevation[i]) - base);
+            const double slope = drop / std::max(reach, 1.0);
+            if (!submerged && drop > 0.0) {
+                // Temperate alpine glaciers near 0 °C erode strongly ("glacial buzzsaw"; Hallet et al. 1996;
+                // Egholm et al. 2009; Koppes & Montgomery 2009), tapering toward cold-based polar ice sheets
+                // below -20 °C and zeroing smoothly on flat polar cratons (slope -> 0).
+                const double thermalRegime = 0.08 + 0.92 * std::clamp((double(temperatureAt(i)) - 238.15) / 30.0, 0.0, 1.0);
+                const double slopeEff = std::clamp(slope / 0.005, 0.0, 1.0);
+                entrained = entrainGlacialBed(planet, i, drop, reach, iceFlux[i], thermalRegime * slopeEff, dtMyr, transfers);
+                releasedWater += entrained.water;
+                placeSphereSurfaceWater(planet, i, entrained.water);
+                planet.ledger.eroded += entrained.volume;
+            }
+            // Accumulate glacial ice downslope until entering the warm ablation zone or standing water.
+            if (temperatureAt(j) <= 273.15f
+                && std::max(planet.freshwaterLevel[j], marineLevelAt(planet, j)) <= double(planet.elevation[j])) {
+                iceFlux[j] += iceFlux[i];
+            }
+            // Steep glaciers convey subglacial till/moraine downslope to proglacial meltwater valleys or coasts.
+            const double glacPass = drop > 0.0 ? std::clamp(0.15 + 0.80 * std::clamp(slope / 0.005, 0.0, 1.0), 0.15, 0.95) : 0.0;
+            outgoing.felsic = glacPass * (incoming.felsic + entrained.felsic);
+            outgoing.basalt = glacPass * (incoming.basalt + entrained.basalt);
+            if (marineLevelAt(planet, i) <= planet.elevation[i] && marineLevelAt(planet, j) > planet.elevation[j]
+                && (outgoing.felsic + outgoing.basalt) > 0.0) {
+                if (marineMouthLoad[j].felsic == 0.0 && marineMouthLoad[j].basalt == 0.0)
+                    activeMouths.push_back(uint32_t(j));
+                marineMouthLoad[j].felsic += outgoing.felsic;
+                marineMouthLoad[j].basalt += outgoing.basalt;
+            } else {
+                load[j].felsic += outgoing.felsic;
+                load[j].basalt += outgoing.basalt;
+            }
         }
+        // Record remaining pre-existing cover before in-step deposition so the subsequent
+        // hillslope pass never cannibalizes freshly deposited same-step fluvial sediment.
+        preCover[i] = sedimentVolume(planet, i);
         const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
         const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
         // If an endorheic land sink (below < 0, non-marine) receives more sediment in one step than
@@ -927,6 +1031,116 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 if (nextSea < 0) break;
                 cur = size_t(nextSea);
             }
+        }
+    }
+    // Mass-conserving nonlinear hillslope creep & bedrock landsliding diffusion
+    // (Culling 1960; Roering et al. 1999; Montgomery & Brandon 2002; Avouac & Burov 1996,
+    // credits/planet.md). Flat plains/cratons below the macro-relief threshold remain
+    // undisturbed while steep mountain flanks and 1-cell Nyquist spires shed talus downslope
+    // with exact solid-rock and bound-water conservation and analytical exponential stability.
+    {
+        constexpr double HillslopeOnsetSlope = 0.003;
+        constexpr double HillslopeMinDropM = 300.0;
+        constexpr double HillslopeCriticalSlope = 0.055;
+        constexpr double HillslopeDiffusivityM2Yr = 2'500.0;
+        auto& hillDep = ws.hillDep;
+        hillDep.assign(n, Load{});
+        const bool hasCellEdges = grid.cellEdges.size() == n;
+        const bool hasMagma = planet.magmaShare.size() == n;
+        const bool hasAltered = !planet.alteredCrust.empty();
+        for (size_t i = 0; i < n; ++i) {
+            if (hasMagma && planet.magmaShare[i] >= 0.35f) continue;
+            const double elevI = double(planet.elevation[i]);
+            if (std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > elevI) continue;
+            const double availCheck = planet.felsic[i] + planet.basalt[i] + preCover[i]
+                + (hasAltered ? planet.alteredCrust[i].residue : 0.0);
+            if (!(availCheck > 0.0)) continue;
+            const uint8_t deg = grid.degree[i];
+            if (deg == 0) continue;
+            const double rockDensity = planet.felsic[i] > 0.0 ? FelsicDensity : BasaltDensity;
+            const double fIso = std::max(0.05, 1.0 - rockDensity / AsthenosphereDensity);
+            const double areaI = grid.area[i];
+            std::array<double, 6> edgeRate{};
+            double sumRate = 0.0, sumLambda = 0.0, maxDrop = 0.0, maxExDrop = 0.0;
+            int lastIdx = -1;
+            for (uint8_t k = 0; k < deg; ++k) {
+                const size_t nb = size_t(grid.neighbors[i][k]);
+                const double baseNb = std::max({double(planet.elevation[nb]), planet.freshwaterLevel[nb], marineLevelAt(planet, nb)});
+                const double drop = elevI - baseNb;
+                if (drop <= HillslopeMinDropM) continue;
+                const int32_t eIdx = hasCellEdges ? grid.cellEdges[i][k] : -1;
+                const double reach = (eIdx >= 0 && grid.edges[size_t(eIdx)].distance > 0.0)
+                    ? grid.edges[size_t(eIdx)].distance : grid.meanSpacing;
+                if (!(reach > 0.0)) continue;
+                const double width = (eIdx >= 0 && grid.edges[size_t(eIdx)].length > 0.0)
+                    ? grid.edges[size_t(eIdx)].length : (areaI / reach);
+                if (!(width > 0.0)) continue;
+                const double slope = drop / reach;
+                if (slope <= HillslopeOnsetSlope) continue;
+                const double exSlope = slope - HillslopeOnsetSlope;
+                const double ratio = slope / HillslopeCriticalSlope;
+                const double dEff = HillslopeDiffusivityM2Yr / (1.0 - std::min(0.92, ratio * ratio));
+                const double rate = width * dEff * exSlope;
+                edgeRate[k] = rate;
+                sumRate += rate;
+                sumLambda += fIso * width * dEff * (1.0 / reach) * (1.0 / areaI + 1.0 / grid.area[nb]);
+                maxDrop = std::max(maxDrop, drop);
+                maxExDrop = std::max(maxExDrop, exSlope * reach);
+                lastIdx = int(k);
+            }
+            if (!(sumRate > 0.0) || lastIdx < 0) continue;
+            const double lambdaDt = sumLambda * dtYears;
+            const double damp = lambdaDt > 1.0e-9 ? (-approx::expm1(-lambdaDt)) / lambdaDt : 1.0;
+            const double eqCap = areaI * std::min(0.45 * maxExDrop / fIso, 1.5 * maxDrop);
+            const double cutRequest = std::min(sumRate * dtYears * damp, eqCap);
+            if (!(cutRequest > 0.0)) continue;
+
+            const auto stocks = [&] {
+                const double res = hasAltered ? planet.alteredCrust[i].residue : 0.0;
+                return std::array{planet.felsic[i], planet.basalt[i] + res,
+                                  planet.sediment[i], planet.basaltSediment[i]};
+            };
+            const auto prior = !exchange.empty() ? stocks() : std::array<double, 4>{};
+            const auto coverCut = preCover[i] > 0.0
+                ? cutSphereCover(planet, i, std::min(cutRequest, preCover[i])) : SurfaceCut{};
+            const auto rockCut = cutSphereBedrock(planet, i, std::max(0.0, cutRequest - coverCut.volume));
+            if (!exchange.empty()) {
+                const auto after = stocks();
+                for (size_t part = 0; part < 4; ++part)
+                    exchange[i].removedM3[part] += prior[part] - after[part];
+            }
+            const double cutF = coverCut.felsic + rockCut.felsic;
+            const double cutB = coverCut.basalt + rockCut.basalt;
+            const double cutVol = coverCut.volume + rockCut.volume;
+            if (!(cutVol > 0.0)) continue;
+            releasedWater += rockCut.water;
+            placeSphereSurfaceWater(planet, i, rockCut.water);
+            planet.ledger.eroded += cutVol;
+
+            double remF = cutF, remB = cutB;
+            for (uint8_t k = 0; k < deg; ++k) {
+                if (!(edgeRate[k] > 0.0)) continue;
+                const size_t nb = size_t(grid.neighbors[i][k]);
+                const bool isLast = int(k) == lastIdx;
+                const double share = edgeRate[k] / sumRate;
+                const double addF = std::max(0.0, isLast ? remF : std::min(remF, cutF * share));
+                const double addB = std::max(0.0, isLast ? remB : std::min(remB, cutB * share));
+                remF -= addF;
+                remB -= addB;
+                hillDep[nb].felsic += addF;
+                hillDep[nb].basalt += addB;
+            }
+        }
+        for (size_t i = 0; i < n; ++i) {
+            if (hillDep[i].felsic <= 0.0 && hillDep[i].basalt <= 0.0) continue;
+            const double pF = planet.sediment[i], pB = planet.basaltSediment[i];
+            planet.sediment[i] = pF + hillDep[i].felsic;
+            planet.basaltSediment[i] = pB + hillDep[i].basalt;
+            if (!exchange.empty()) {
+                exchange[i].depositedM3[0] += planet.sediment[i] - pF;
+                exchange[i].depositedM3[1] += planet.basaltSediment[i] - pB;
+            }
+            planet.ledger.deposited += sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
         }
     }
     releaseBoundWater(planet, releasedWater, CrustWaterDestination::Surface);

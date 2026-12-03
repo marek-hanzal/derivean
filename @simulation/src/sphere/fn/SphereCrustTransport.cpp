@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (972 lines) so every tracer follows its accepted material parcel.
+// owner (978 lines) so every tracer follows its accepted material parcel.
 // Uses 64 B cache-line-aligned double CellStencil SIMD neighbor pass (NEON/AVX2),
 // split 96 B ShippedEdgeCore + sparse 72 B ShippedEdgeMelt, zero-copy stationary
 // cells, and exact double remainder conservation.
@@ -370,7 +370,12 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                 const double change = lim * (sx * outX[o] + sy * outY[o]);
                 const double bounded = std::clamp(change, loDiff, hiDiff);
                 double faceDens = std::max(0.0, m + bounded);
-                if (isFelsic && gradNormSq > 0.0 && low < 1'500.0 && high > 3'000.0) {
+                // Restrict compressive CICSAM foot-sharpening strictly to the outer abyssal toe
+                // (m < 1.5 km meeting < 200 m pure oceanic seafloor) so graded continental shelves
+                // (1.5-35 km) preserve their monotonic Barth-Jespersen slope without anti-diffusion
+                // into 1-cell vertical cliffs, while preventing trace < 200 m numerical films from
+                // smearing across abyssal plains (Barth & Jespersen 1989; Ubbink & Issa 1999).
+                if (isFelsic && gradNormSq > 0.0 && low < 200.0 && m < 1'500.0 && high > 1'500.0) {
                     const double recv = ws.stencil[size_t(nbrs[outFace[o]])].v[Felsic];
                     const double upw = std::clamp(2.0 * m - recv, low, high);
                     const double span = recv - upw;
@@ -384,7 +389,8 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                             const double uqDens = upw + phiF * span;
                             const double fLo = std::min(m, recv);
                             const double fHi = std::max(m, recv);
-                            faceDens = std::clamp(uqDens, fLo, fHi);
+                            const double toeWeight = std::clamp((1'500.0 - m) / 1'300.0, 0.0, 1.0);
+                            faceDens = flerp(faceDens, std::clamp(uqDens, fLo, fHi), toeWeight);
                         }
                     }
                 }

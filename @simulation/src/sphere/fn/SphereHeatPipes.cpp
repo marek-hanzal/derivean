@@ -1,4 +1,4 @@
-// Magmatic emplacement (682 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (731 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -340,6 +340,37 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 hot = {};
                 continue;
             }
+            const double area = grid.area[i];
+            auto drainMagmaStock = [&](MagmaticStock& stock, double maxDrainVol, bool isFelsic) -> double {
+                if (!(maxDrainVol > 0.0) || !(stock.volume > 0.0)) return 0.0;
+                const double drainVol = std::min(stock.volume, maxDrainVol);
+                const bool drainAll = drainVol >= stock.volume;
+                const double frac = drainAll ? 1.0 : drainVol / stock.volume;
+                const double drainH = drainAll ? stock.enthalpy : stock.enthalpy * frac;
+                const double drainW = drainAll ? stock.water : stock.water * frac;
+                if (isFelsic) transfer.felsicToMantle += drainVol;
+                else transfer.volumeToMantle += drainVol;
+                transfer.heatToMantle += drainH;
+                transfer.waterToMantle += drainW;
+                stock.volume = drainAll ? 0.0 : stock.volume - drainVol;
+                stock.enthalpy = drainAll ? 0.0 : stock.enthalpy - drainH;
+                stock.water = drainAll ? 0.0 : stock.water - drainW;
+                return drainVol;
+            };
+            // Any liquid magma extending below the base of the solid conductive lithosphere
+            // (solidLid) sits inside the convecting asthenosphere and drains back to the mantle
+            // conservatively (volume, enthalpy, water), preventing stagnant molten pile-ups.
+            auto drainSubLidMagma = [&](double solidCrustM) {
+                const double magmaColM = (hot.lava.volume + hot.felsic.volume + hot.intrusion.volume) / area;
+                if (solidCrustM + magmaColM <= depth) return;
+                double excessVol = (solidCrustM + magmaColM - depth) * area;
+                excessVol -= drainMagmaStock(hot.intrusion, excessVol, false);
+                excessVol -= drainMagmaStock(hot.felsic, excessVol, true);
+                if (hot.lava.volume / area > depth)
+                    drainMagmaStock(hot.lava, hot.lava.volume - depth * area, false);
+            };
+            const double preSolidCrustM = (sedimentVolume(planet, i) + planet.felsic[i] + planet.basalt[i]) / area;
+            drainSubLidMagma(preSolidCrustM);
             const double volume = fraction * arrival[i].magma.volume;
             const double enthalpy = fraction * arrival[i].magma.enthalpy;
             const double water = waterPerSourceVolume * arrival[i].waterSourceVolume + arcWaterAbsorbed[size_t(i)];
@@ -347,7 +378,6 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             const double surfacePressure = sphereSurfaceOverburden(planet, size_t(i));
             const double anomaly = interpolateMantle(samples[i], mantle.temp);
             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
-            const double area = grid.area[i];
             const double felsicCover = planet.felsic[i];
             const double felsicMeltDepth = hot.felsic.volume / area;
             const double sedimentCover = sedimentVolume(planet, i);
@@ -508,12 +538,29 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     if (wetNbrs > 0 && deg > 0) lavaQuench = 1.0 + 2.5 * (double(wetNbrs) / double(deg));
                 }
             }
-            auto crystallizedIntrusion = coolStock(hot.intrusion, maficIntrusive, emplacementDepth, localSurface, seconds);
+            // Crustal magma-chamber cooling uses the actual solid conductive roof thickness
+            // (not inflated by liquid magma thickness, capped at the ~35 km transient host-rock
+            // cooling halo for deeply buried lower-crustal sills) plus internal Rayleigh-Bénard
+            // magma convection / hydrothermal roof circulation for thick chambers (Marsh 1989;
+            // Annen et al. 2006, credits/planet.md).
+            constexpr double MaxChamberCoolingHaloM = 35'000.0;
+            const double solidRoofM = std::min(depth, (sedimentCover + felsicCover + planet.basalt[i]) / area);
+            const double intrusionRoofM = solidRoofM > 0.0
+                ? std::clamp(solidRoofM, 1'000.0, MaxChamberCoolingHaloM) : depth;
+            const double felsicRoofM = std::clamp(
+                solidRoofM > 0.0 ? solidRoofM : basaltBottom, 1'000.0, MaxChamberCoolingHaloM);
+            const double intrusionThickM = (hot.intrusion.volume + 0.5 * maficIntrusive.volume) / area;
+            const double felsicThickM = (hot.felsic.volume + 0.5 * arcFelsicIncoming.volume) / area;
+            const double intrusionConvect = 1.0 + std::min(15.0, intrusionThickM / 1'500.0);
+            const double felsicConvect = 1.0 + std::min(8.0, felsicThickM / 2'000.0);
+            const double lavaConvect = lavaQuench * (1.0 + std::min(10.0, lavaDepth / 1'000.0));
+            auto crystallizedIntrusion = coolStock(hot.intrusion, maficIntrusive, intrusionRoofM, localSurface, seconds,
+                                                   PrimordialSolidusK, intrusionConvect);
             auto crystallizedLava = coolStock(hot.lava, extrusive, lavaDepth, localSurface, seconds,
-                                              PrimordialSolidusK, lavaQuench);
+                                              PrimordialSolidusK, lavaConvect);
             auto crystallizedFelsic = coolStock(hot.felsic, arcFelsicIncoming,
-                                                std::max(1000.0, basaltBottom + 0.5 * felsicMeltDepth),
-                                                localSurface, seconds, definition::Granite.solidus);
+                                                felsicRoofM,
+                                                localSurface, seconds, definition::Granite.solidus, felsicConvect);
             const double contact = std::min(emplacementDepth, basaltBottom);
             const double gap = emplacementDepth - contact;
             const double reach = std::max(0.0, diffusionDepth - gap);
@@ -558,13 +605,11 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     surfacePressure + Gravity * aboveFelsic, FelsicDensity, 0.0, true);
                 transfer.waterExsolved += released;
                 if (!waterAtVent.empty()) waterAtVent[i] = released;
-                transfer.waterInMagma += hot.intrusion.water + hot.lava.water + hot.felsic.water;
             }
             // Crustal basal remelting consumes basalt (already debited above), NOT the
             // conductive mantle lithosphere thickness solidLid (W3-H1).
             transfer.heatAtSurface += crystallizedIntrusion.enthalpy - basalMelt.enthalpy
                                     + crystallizedLava.enthalpy + crystallizedFelsic.enthalpy + reaction.conductedHeat;
-            transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;
             const double solid = crystallizedIntrusion.volume + crystallizedLava.volume;
             if (solid > 0.0 || crystallizedFelsic.volume > 0.0) {
                 const double oldBasalt = planet.basalt[i];
@@ -579,6 +624,10 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     transfer.waterCrystallized += crystallizedLava.water + crystallizedIntrusion.water;
                 }
             }
+            const double postSolidCrustM = (sedimentCover + planet.felsic[i] + planet.basalt[i]) / area;
+            drainSubLidMagma(postSolidCrustM);
+            transfer.waterInMagma += hot.intrusion.water + hot.lava.water + hot.felsic.water;
+            transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;
             if (extrusive.volume > 0.05 * area) {
                 planet.meltTime[i] = float(planet.time + dtYears);
                 const bool arcDominated = std::min(extrusive.volume, arcExtrusiveVol) > 0.05 * area;
