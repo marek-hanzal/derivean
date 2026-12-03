@@ -76,7 +76,7 @@ inline double sphereSurfaceOverburden(const SpherePlanet& planet, size_t cell) {
 
 // Keep only contributors from the sampled water body. Two nearby flooded
 // cells can belong to different basins separated by a sill.
-inline bool restrictMarineTriangle(const SpherePlanet& planet, double level, TriangleSample& tri) {
+inline bool restrictMarineTriangle(const SpherePlanet& planet, double level, grid::TriangleSample& tri) {
     double weight = 0.0;
     for (size_t k = 0; k < tri.v.size(); ++k) {
         if (marineLevelAt(planet, size_t(tri.v[k])) != level) tri.w[k] = 0.0;

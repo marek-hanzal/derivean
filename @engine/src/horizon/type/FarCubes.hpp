@@ -67,7 +67,7 @@ struct CubeDelta {
     std::vector<uint32_t> removed;
 };
 
-void advanceCubes(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor, uint64_t epoch,
+void advanceCubes(FarCubes& far, Nature& nature, const geometry::TangentAnchor& anchor, uint64_t epoch,
                   Position eye, double clearance, double speed, CubeDelta& delta);
 void resetCubes(FarCubes& far, uint64_t newEpoch, CubeDelta& delta);
 void invalidateCubes(FarCubes& far, std::span<const TerrainRegion> regions);

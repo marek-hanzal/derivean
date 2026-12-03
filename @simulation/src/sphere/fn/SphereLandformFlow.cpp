@@ -5,7 +5,7 @@
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/constant/Fluvial.hpp"
-#include "sphere/type/SphereDetail.hpp"
+#include "grid/type/DetailGrid.hpp"
 
 #include <algorithm>
 #include <array>
@@ -62,7 +62,7 @@ void forLandformVertices(core::Workers* workers, int count, const Fn& fn) {
 // Deterministic Priority-Flood depression filling and shortest-path breaching
 // (Barnes, Lehman & Mulla 2014, Algorithm 2; credits/landscape.md) seeded from
 // all submerged marine and L5 endorheic-lake outlets, tie-broken by vertex index.
-void runPriorityFlood(FlowGraph& graph, const SphereDetailGrid& grid, std::span<const LandformColumn> column) {
+void runPriorityFlood(FlowGraph& graph, const grid::DetailGrid& grid, std::span<const LandformColumn> column) {
     const int n = int(column.size());
     using Entry = std::pair<double, int32_t>;
     auto& heap = graph.heap;
@@ -213,7 +213,7 @@ void runPriorityFlood(FlowGraph& graph, const SphereDetailGrid& grid, std::span<
     }
 }
 
-void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span<const LandformColumn> column,
+void routeLandformInto(FlowGraph& graph, const grid::DetailGrid& grid, std::span<const LandformColumn> column,
                        std::span<const LandformLayers> relief, core::Workers* workers) {
     const int n = int(column.size());
     auto& discharge = graph.discharge;
@@ -294,7 +294,7 @@ void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span
     }
 }
 
-LandformDrainage collectDrainage(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
+LandformDrainage collectDrainage(const grid::DetailGrid& grid, std::span<const LandformColumn> column,
                                  const FlowGraph& graph) {
     const size_t n = column.size();
     LandformDrainage result{graph.elevation, std::vector<LandformDrain>(n)};
@@ -353,7 +353,7 @@ FlowGraph& sharedFlowGraph() {
 
 } // namespace
 
-std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
+std::vector<LandformFlow> routeLandformRunoff(const grid::DetailGrid& grid,
                                             std::span<const LandformColumn> column,
                                             std::span<const LandformLayers> advected,
                                             core::Workers* workers,
@@ -386,7 +386,7 @@ std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
     return result;
 }
 
-LandformDrainage routeLandformChannels(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
+LandformDrainage routeLandformChannels(const grid::DetailGrid& grid, std::span<const LandformColumn> column,
                                       std::span<const LandformLayers> relief, core::Workers* workers) {
     auto& tlsGraph = sharedFlowGraph();
     routeLandformInto(tlsGraph, grid, column, relief, workers);

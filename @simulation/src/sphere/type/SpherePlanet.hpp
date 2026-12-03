@@ -4,7 +4,7 @@
 #include "geometry/type/Vec3.hpp"
 #include "petrology/type/Basement.hpp"
 #include "sphere/type/EventLedger.hpp"
-#include "sphere/type/IcoGrid.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "sphere/type/Impacts.hpp"
 #include "sphere/type/SphereMantle.hpp"
 #include "sphere/type/SphereRiverExchange.hpp"
@@ -143,7 +143,7 @@ struct SpherePlanet {
     double surfaceKelvin{1800.0};  // K mean radiating surface temperature
     double primitiveSilicaMassFraction{0.45}; // bulk silicate mantle seeded at planet formation
     double salinity{};             // kg/m³ ocean salinity
-    std::shared_ptr<const IcoGrid> grid;
+    std::shared_ptr<const grid::IcoGrid> grid;
     std::shared_ptr<const CrustTransportGeometry> crustTransport; // immutable geometry shared across checkpoints
     SphereMantle mantle;
     SphereLedger ledger;
@@ -207,7 +207,7 @@ struct SpherePlanet {
     std::vector<float> seaIce;        // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
 
     // Static per-cell cached factors (derived purely from seed/grid/mantle basis; immutable after init).
-    std::shared_ptr<const std::vector<TriangleSample>> mantleSurfaceSamples; // crust interpolation at each mantle grid node
+    std::shared_ptr<const std::vector<grid::TriangleSample>> mantleSurfaceSamples; // crust interpolation at each mantle grid node
     std::shared_ptr<const std::vector<MantleInterpolation>> mantleCellSamples; // mantle stencil at each crust cell
 
     // Preserved geological impact craters & multi-ring basins accumulated across deep time (Holsapple 1993; Neukum & Ivanov 1994).

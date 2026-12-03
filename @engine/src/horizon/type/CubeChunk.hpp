@@ -52,6 +52,6 @@ struct CubeColumn {
 };
 
 // Direct lock-free 3D spherical cube column builder in the active ENU tangent frame.
-CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor, CubeKey key);
+CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor, CubeKey key);
 
 } // namespace derivean

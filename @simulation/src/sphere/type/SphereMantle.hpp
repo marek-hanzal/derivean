@@ -1,7 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
-#include "sphere/type/SpectralBasis.hpp"
+#include "spectral/type/SpectralBasis.hpp"
 
 #include <array>
 #include <cstdint>
@@ -41,7 +41,7 @@ struct PlumeSample {
 
 // Reduced spherical mantle with thermal upwellings and downwellings.
 struct SphereMantle {
-    std::shared_ptr<const SpectralBasis> basis; // shared immutable spectral basis (zero copy across seeks)
+    std::shared_ptr<const spectral::SpectralBasis> basis; // shared immutable spectral basis (zero copy across seeks)
     std::vector<double> temp;               // K, mantle thermal anomaly θ on Gauss-Legendre grid
     std::vector<double> velEast;            // m/yr, mantle basal flow east component
     std::vector<double> velNorth;           // m/yr, mantle basal flow north component
@@ -56,7 +56,7 @@ struct SphereMantle {
     double dayHours{24.0};                  // h, current solar day length
     double radiogenicHeat{1.0};             // dimensionless internal heat production relative to present Earth
 
-    const SpectralBasis& spectralBasis() const { return *basis; }
+    const spectral::SpectralBasis& spectralBasis() const { return *basis; }
 };
 
 struct MantleSample {

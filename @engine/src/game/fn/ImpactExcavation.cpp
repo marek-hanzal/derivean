@@ -80,7 +80,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
         strikePos = *overrideLocalPos;
     } else {
         const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, ev.unitDir);
-        const geometry::Vec3 local = sim::ecefToLocal(game.anchor, ev.unitDir * (geometry::PlanetRadius + col.ground));
+        const geometry::Vec3 local = geometry::ecefToLocal(game.anchor, ev.unitDir * (geometry::PlanetRadius + col.ground));
         const Position eye = game.physics.eye();
         if (std::hypot(local.x - eye[0], local.z - eye[2]) > 88.0) return out;
         strikePos = {local.x, local.y, local.z};
@@ -92,7 +92,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
     const Cell center{centerApprox.x, *surfYOpt, centerApprox.z};
 
     // Derive horizontal downrange flight axis in local ENU from incoming radiant `ev.entryDir`.
-    const geometry::Vec3 entryLocal = sim::ecefVectorToLocal(game.anchor, ev.entryDir);
+    const geometry::Vec3 entryLocal = geometry::ecefVectorToLocal(game.anchor, ev.entryDir);
     double fwdX = -entryLocal.x;
     double fwdZ = -entryLocal.z;
     const double fwdLen = std::hypot(fwdX, fwdZ);

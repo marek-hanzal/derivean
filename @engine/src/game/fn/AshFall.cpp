@@ -143,7 +143,7 @@ void settleColumn(Game& game, Cell key) {
         if (stamp == NoStamp) {
             ash.applied.emplace(horizontal(deposit.surface), ash.world.size());
             const auto p = cellCenter(deposit.surface);
-            ash.world.push_back({sim::localToEcef(game.anchor, p[0], p[1], p[2]), applied});
+            ash.world.push_back({geometry::localToEcef(game.anchor, p[0], p[1], p[2]), applied});
         } else {
             ash.world[stamp].sixteenths = applied;
             auto& preferred = ash.applied.at(horizontal(deposit.surface));
@@ -170,7 +170,7 @@ void reanchorAshFall(Game& game) {
     for (size_t i = 0; i < ash.world.size(); ++i) {
         const auto& stamp = ash.world[i];
         if (!withinLocalProjection(game.anchor, stamp.position)) continue;
-        const auto local = sim::ecefToLocal(game.anchor, stamp.position);
+        const auto local = geometry::ecefToLocal(game.anchor, stamp.position);
         const Cell surface = cellAt({local.x, local.y, local.z});
         const auto [it, added] = ash.applied.try_emplace(horizontal(surface), i);
         if (added) continue;

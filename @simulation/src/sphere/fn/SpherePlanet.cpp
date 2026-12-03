@@ -11,7 +11,7 @@
 #include "chronology/constant/Timeline.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
@@ -27,7 +27,7 @@
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereRiverWater.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -81,11 +81,11 @@ void publishSurface(SpherePlanet& planet, core::Workers* workers) {
 // and converges max(|dS|, |delev|) < 0.5 m in 2-4 passes while always ending on settleWater
 // to preserve exact (< 1e-12) water volume conservation.
 template <typename SettleFn>
-void equilibrateElevationAndWater(SpherePlanet& planet, SphereProfile* prof, core::Workers* workers,
+void equilibrateElevationAndWater(SpherePlanet& planet, profile::StepProfile* prof, core::Workers* workers,
                                   bool settleNeeded, bool fastDrawdownFirst,
                                   const SettleFn& settleWater, bool skipFirstElevation = false) {
     const auto runElevation = [&] {
-        ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
         updateSphereElevation(planet, workers);
     };
     if (!settleNeeded || planet.surfaceWater <= 0.0) {
@@ -123,9 +123,9 @@ struct MantleFeedbackScratch {
 };
 
 void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* workers,
-                       SphereTectonicsScratch* tectonicsScratch, SpectralWorkspace* spectralWs,
+                       SphereTectonicsScratch* tectonicsScratch, spectral::SpectralWorkspace* spectralWs,
                        MantleFeedbackScratch& feedback) {
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
     drainSphereRivers(planet);
     const double previous = planet.time;
@@ -133,7 +133,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
     const double potential = planet.state.mantlePotentialKelvin;
     const double surface = planet.surfaceKelvin;
     {
-        ScopedSphereTimer timer(prof ? &prof->mantleUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->mantleUs : nullptr);
         projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
                                         feedback.conductance, feedback.slabCooling,
                                         &feedback.plateVelEast, &feedback.plateVelNorth,
@@ -150,12 +150,12 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
                          feedback.plateVelEast, feedback.plateVelNorth, spectralWs, workers);
     }
     {
-        ScopedSphereTimer timer(prof ? &prof->heatPipesUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->heatPipesUs : nullptr);
         stepSphereHeatPipes(planet, dtYears, workers);
     }
     LidHeat lidHeat{};
     {
-        ScopedSphereTimer timer(prof ? &prof->planetHeatUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr);
         lidHeat = stepPlanetaryState(planet, dtYears, workers);
     }
     rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
@@ -184,7 +184,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
             planet.marineCellM3[i] += std::exchange(planet.freshwaterCellM3[i], 0.0);
     }
     const auto settleWater = [&](bool fastDrawdown) {
-        ScopedSphereTimer timer(prof ? &prof->seaLevelUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->seaLevelUs : nullptr);
         if (prof) prof->seaLevelCalls.fetch_add(1, std::memory_order_relaxed);
         if (!planet.marineCellM3.empty()) {
             if (fastDrawdown && settleMarineDrawdownFast(planet, false)) return;
@@ -195,7 +195,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
     };
     equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
     {
-        ScopedSphereTimer timer(prof ? &prof->climateUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->climateUs : nullptr);
         updateMeanSphereRain(planet, workers);
     }
     updateSphereCrustGeotherm(planet, workers);
@@ -228,7 +228,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
             const double priorSurf = planet.surfaceWater;
             stepRiverExchange.assign(size_t(planet.grid->cells), SphereRiverExchange{});
             {
-                ScopedSphereTimer timer(prof ? &prof->riversUs : nullptr);
+                profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
                 erodeSphereSurface(planet, dtYears, stepRiverExchange);
             }
             for (size_t i = 0; i < stepRiverExchange.size(); ++i) {
@@ -237,17 +237,17 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
             }
             hasStepRiverExchange = true;
             {
-                ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
+                profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
                 erodeSphereCoasts(planet, dtYears, workers, planet.landformExchange);
             }
             SphereWindStep wind{};
             {
-                ScopedSphereTimer timer(prof ? &prof->windUs : nullptr);
+                profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
                 wind = transportSphereSand(planet, dtYears, true, workers, planet.landformExchange);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
-                ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+                profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
                 updateSphereElevation(planet, workers);
                 postGeomChanged = true;
             }
@@ -255,7 +255,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
             // closure so both crust mass redistribution and ocean drawdown share one loop.
             const double beforeHydration = planet.surfaceWater;
             {
-                ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
+                profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
                 stepSphereCrustWater(planet, dtYears, workers);
             }
             if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh
@@ -269,7 +269,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
             std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);
             const double beforeHydration = planet.surfaceWater;
             {
-                ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
+                profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
                 stepSphereCrustWater(planet, dtYears, workers);
             }
             if (planet.surfaceWater != beforeHydration)
@@ -280,7 +280,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
         planet.landformExchange.resize(size_t(planet.grid->cells));
         SphereWindStep wind{};
         {
-            ScopedSphereTimer timer(prof ? &prof->windUs : nullptr);
+            profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
             wind = transportSphereSand(planet, dtYears, false, workers, planet.landformExchange);
         }
         if (wind.moved) {
@@ -294,7 +294,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
     // CO2 dissolves without fabricating past wet weathering during the dry interval.
     const double carbonDtYears = (weathered || planet.surfaceWater <= 0.0) ? dtYears : 0.0;
     {
-        ScopedSphereTimer timer(prof ? &prof->carbonUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
         stepPlanetCarbon(planet, carbonDtYears, workers,
                          hasStepRiverExchange ? std::span<const SphereRiverExchange>(stepRiverExchange)
                                               : std::span<const SphereRiverExchange>{});
@@ -302,24 +302,24 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
     // Erosion and chemistry for the elapsed interval precede its arrivals.
     bool impacted = false;
     {
-        ScopedSphereTimer timer(prof ? &prof->impactsUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->impactsUs : nullptr);
         impacted = stepPlanetaryImpacts(planet, previous, planet.time, workers);
     }
     if (impacted) {
         equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
         postGeomChanged = true;
         {
-            ScopedSphereTimer timer(prof ? &prof->carbonUs : nullptr);
+            profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
             stepPlanetCarbon(planet, 0.0, workers);
         }
     }
     if (postGeomChanged) updateSphereCrustGeotherm(planet, workers);
     if (!planet.marineCellM3.empty() && (planet.surfaceWater > 0.0 || wasWet)) {
-        ScopedSphereTimer timer(prof ? &prof->publishMarineUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->publishMarineUs : nullptr);
         publishSphereMarineGeometry(planet, false);
     }
     {
-        ScopedSphereTimer timer(prof ? &prof->landformUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->landformUs : nullptr);
         advanceSphereLandform(planet, workers, dtYears, weathered);
     }
 }
@@ -383,7 +383,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* wor
                     const std::atomic<bool>* cancel = nullptr) {
     bool changed = false;
     SphereTectonicsScratch tectonicsScratch;
-    SpectralWorkspace spectralWs;
+    spectral::SpectralWorkspace spectralWs;
     MantleFeedbackScratch feedbackScratch;
     const double startYears = planet.time;
     const auto report = [&] {
@@ -429,8 +429,8 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* wor
             const double minimum = adaptive ? std::min(nominal, MinCondensationStepYears) : nominal;
             if (remaining < minimum) break;
             if (adaptive) {
-                SphereProfile* prof = activeSphereProfile();
-                ScopedSphereTimer timer(prof ? &prof->condensationUs : nullptr);
+                profile::StepProfile* prof = profile::activeProfile();
+                profile::ScopedTimer timer(prof ? &prof->condensationUs : nullptr);
                 planet.nextStepYears = condensationStepYears(planet, nominal, workers);
             } else {
                 planet.nextStepYears = nominal;
@@ -453,8 +453,8 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* wor
 } // namespace
 
 void publishSpherePlanetSurface(SpherePlanet& planet, core::Workers* workers) {
-    SphereProfile* prof = activeSphereProfile();
-    ScopedSphereTimer timer(prof ? &prof->publishSurfaceUs : nullptr);
+    profile::StepProfile* prof = profile::activeProfile();
+    profile::ScopedTimer timer(prof ? &prof->publishSurfaceUs : nullptr);
     publishSurface(planet, workers);
 }
 
@@ -472,27 +472,27 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::
     planet.seed = seed;
     planet.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(seed));
     planet.primitiveSilicaMassFraction = seedPrimitiveSilica(seed);
-    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(icoLevel));
-    const IcoGrid& grid = *planet.grid;
+    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
 
     // The molten surface has a uniform mafic inventory and no rigid continents.
     planet.mantle = makeSphereMantle(seed);
     {
-        const SpectralBasis& mb = planet.mantle.spectralBasis();
+        const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
         auto samples = std::make_shared<std::vector<MantleInterpolation>>();
         samples->reserve(n);
         for (geometry::Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
         planet.mantleCellSamples = std::move(samples);
 
-        auto surfSamples = std::make_shared<std::vector<TriangleSample>>();
+        auto surfSamples = std::make_shared<std::vector<grid::TriangleSample>>();
         surfSamples->reserve(size_t(mb.nLat) * size_t(mb.nLon));
         int32_t hint = -1;
         for (int j = 0; j < mb.nLat; ++j) {
             const double cosLat = mb.cosLat[size_t(j)];
             for (int i = 0; i < mb.nLon; ++i) {
                 const geometry::Vec3 u{cosLat * mb.cosLon[size_t(i)], cosLat * mb.sinLon[size_t(i)], mb.mu[size_t(j)]};
-                const TriangleSample sample = locateTriangle(grid, u, hint);
+                const grid::TriangleSample sample = grid::locateTriangle(grid, u, hint);
                 surfSamples->push_back(sample);
                 hint = sample.v[0];
             }

@@ -13,10 +13,10 @@
 #include "sphere/constant/Crust.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -30,7 +30,7 @@
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/fn/StormSystems.hpp"
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
 #include "sphere/type/SphereRiverWater.hpp"
 
@@ -54,7 +54,7 @@ void expect(bool ok, const char* msg, double a = 0, double b = 0, double c = 0) 
 
 void checkIcoGrid() {
     for (int level : {0, 2, 4, 5}) {
-        const IcoGrid grid = makeIcoGrid(level);
+        const grid::IcoGrid grid = grid::makeIcoGrid(level);
         const int32_t expectedCells = 10 * (1 << (2 * level)) + 2;
         expect(grid.cells == expectedCells, "ico cell count matches 10*4^L+2", level, grid.cells, expectedCells);
         expect(int(grid.edges.size()) == 30 * (1 << (2 * level)), "ico edge count", level);
@@ -74,7 +74,7 @@ void checkIcoGrid() {
 
         // Strict orthogonality: dual Voronoi edge (triB - triA) is perpendicular to primal chord (right - left).
         double maxOrtho = 0;
-        for (const IcoEdge& e : grid.edges) {
+        for (const grid::IcoEdge& e : grid.edges) {
             const geometry::Vec3 primal = normalized(grid.centre[size_t(e.right)] - grid.centre[size_t(e.left)]);
             const geometry::Vec3 dual = normalized(grid.triangles[size_t(e.triB)].circumcentre - grid.triangles[size_t(e.triA)].circumcentre);
             maxOrtho = std::max(maxOrtho, std::abs(dot(primal, dual)));
@@ -84,13 +84,13 @@ void checkIcoGrid() {
     }
 
     // locateCell & locateTriangle exactness on 500 pseudo-random directions on S² at level 4 (2,562 cells).
-    const IcoGrid grid = makeIcoGrid(4);
+    const grid::IcoGrid grid = grid::makeIcoGrid(4);
     for (int s = 0; s < 500; ++s) {
         const double z = 2.0 * core::unit(core::hash(0x1234ULL, s, 1)) - 1.0;
         const double phi = 2.0 * std::numbers::pi * core::unit(core::hash(0x1234ULL, s, 2));
         const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
         const geometry::Vec3 dir{r * std::cos(phi), r * std::sin(phi), z};
-        const int32_t got = locateCell(grid, dir);
+        const int32_t got = grid::locateCell(grid, dir);
         int32_t brute = 0;
         double best = dot(dir, grid.centre[0]);
         for (int32_t i = 1; i < grid.cells; ++i) {
@@ -99,7 +99,7 @@ void checkIcoGrid() {
         }
         expect(got == brute, "locateCell matches global argmax", s, got, brute);
 
-        const TriangleSample tri = locateTriangle(grid, dir, got);
+        const grid::TriangleSample tri = grid::locateTriangle(grid, dir, got);
         const double wSum = tri.w[0] + tri.w[1] + tri.w[2];
         expect(std::abs(wSum - 1.0) < 1e-12, "barycentric sum = 1", wSum);
         expect(tri.w[0] >= 0 && tri.w[1] >= 0 && tri.w[2] >= 0, "barycentric non-negative");
@@ -111,23 +111,23 @@ void checkIcoGrid() {
 }
 
 void checkSpectralBasis() {
-    const SpectralBasis b = makeSpectralBasis(21);
+    const spectral::SpectralBasis b = spectral::makeSpectralBasis(21);
     double wSum = 0;
     for (double w : b.weight) wSum += w;
     expect(std::abs(wSum - 2.0) < 1e-13, "Gauss-Legendre weights sum to 2", wSum);
 
     // Round-trip test for a combination of spherical harmonics up to degree 15.
     std::vector<double> specRe(size_t(b.modes), 0.0), specIm(size_t(b.modes), 0.0);
-    specRe[size_t(spectralMode(21, 0, 0))] = 1.5;
-    specRe[size_t(spectralMode(21, 1, 0))] = -2.0;
-    specRe[size_t(spectralMode(21, 4, 2))] = 0.7;
-    specIm[size_t(spectralMode(21, 4, 2))] = -0.35;
-    specRe[size_t(spectralMode(21, 15, 7))] = 0.12;
-    specIm[size_t(spectralMode(21, 15, 7))] = 0.28;
+    specRe[size_t(spectral::spectralMode(21, 0, 0))] = 1.5;
+    specRe[size_t(spectral::spectralMode(21, 1, 0))] = -2.0;
+    specRe[size_t(spectral::spectralMode(21, 4, 2))] = 0.7;
+    specIm[size_t(spectral::spectralMode(21, 4, 2))] = -0.35;
+    specRe[size_t(spectral::spectralMode(21, 15, 7))] = 0.12;
+    specIm[size_t(spectral::spectralMode(21, 15, 7))] = 0.28;
 
     std::vector<double> grid, backRe, backIm;
-    toGrid(b, specRe, specIm, grid);
-    toSpectral(b, grid, backRe, backIm);
+    spectral::toGrid(b, specRe, specIm, grid);
+    spectral::toSpectral(b, grid, backRe, backIm);
     double maxErr = 0;
     for (int k = 0; k < b.modes; ++k) {
         maxErr = std::max(maxErr, std::abs(specRe[size_t(k)] - backRe[size_t(k)]));
@@ -137,9 +137,9 @@ void checkSpectralBasis() {
 
     // Analytic curl check: ψ = -√3 * sin(lat) (mode l=1, m=0 with coeff -1.0) → u = +√3/R * cos(lat), v = 0.
     std::vector<double> psiRe(size_t(b.modes), 0.0), psiIm(size_t(b.modes), 0.0);
-    psiRe[size_t(spectralMode(21, 1, 0))] = -1.0 * geometry::PlanetRadius;   // scale by R so u = √3 * cos(lat)
+    psiRe[size_t(spectral::spectralMode(21, 1, 0))] = -1.0 * geometry::PlanetRadius;   // scale by R so u = √3 * cos(lat)
     std::vector<double> u, v;
-    windFromStream(b, psiRe, psiIm, u, v);
+    spectral::windFromStream(b, psiRe, psiIm, u, v);
     double maxWindErr = 0;
     for (int j = 0; j < b.nLat; ++j) {
         const double wantU = std::sqrt(3.0) * b.cosLat[size_t(j)];
@@ -321,7 +321,7 @@ void checkSphereWorld() {
            liveLandShare, budgetError(liveCopy));
 
     // Check ocean volume closure.
-    const IcoGrid& grid = *world.planet.grid;
+    const grid::IcoGrid& grid = *world.planet.grid;
     double oceanVol = 0, landArea = 0;
     for (size_t c = 0; c < size_t(grid.cells); ++c) {
         const double bed = world.planet.elevation[c];
@@ -357,7 +357,7 @@ void checkSphereWorld() {
            "evolved surface has relief above and below the coastal datum", *summit, *base);
 
     // Verify westerly mid-latitude jets (eastWind > 0) in both hemispheres!
-    const SpectralBasis& ab = world.air.basis;
+    const spectral::SpectralBasis& ab = world.air.basis;
     double nhJet = 0, shJet = 0;
     int nhN = 0, shN = 0;
     for (int j = 0; j < ab.nLat; ++j) {
@@ -383,12 +383,12 @@ void checkSphereWorld() {
     const double airMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a0).count();
 
     // Verify default TangentAnchor is right-handed (det = +1).
-    const TangentAnchor defAnchor{};
+    const geometry::TangentAnchor defAnchor{};
     expect(dot(cross(defAnchor.east, defAnchor.up), defAnchor.south) > 0.999999, "default TangentAnchor is right-handed");
 
     // Verify pure 3D ECEF query + TangentAnchor + batched sampleSphereBlock exact consistency!
     const geometry::Vec3 spawnDir = findSphereSpawn(world);
-    const TangentAnchor anchor = anchorAt(spawnDir);
+    const geometry::TangentAnchor anchor = geometry::anchorAt(spawnDir);
     const SphereSample surf = sampleSphereSurface(world, spawnDir);
     expect(std::isfinite(surf.groundHeight) && std::isfinite(surf.temperature), "finite sphere sample");
     expect(std::abs(length(surf.gravity) - 9.81) < 1e-9, "radial gravity 9.81 m/s^2");
@@ -418,8 +418,8 @@ void checkSphereWorld() {
     // DREV-015: coupled Priority-Flood sea level conserves volume exactly across sill overflow & excludes dry basins.
     {
         SpherePlanet p;
-        p.grid = std::make_shared<const IcoGrid>(makeIcoGrid(0));
-        const IcoGrid& g = *p.grid;
+        p.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(0));
+        const grid::IcoGrid& g = *p.grid;
         const int ocean = 0, saddle = g.neighbors[ocean][0];
         int trapped = 0;
         for (int i = 1; i < g.cells; ++i) {
@@ -497,8 +497,8 @@ void checkSphereWorld() {
     // DREV-015: coupled Priority-Flood sea level conserves volume exactly even across a sill into a sub-sill depression.
     {
         SpherePlanet sillPlanet;
-        sillPlanet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(1));
-        const IcoGrid& g1 = *sillPlanet.grid;
+        sillPlanet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(1));
+        const grid::IcoGrid& g1 = *sillPlanet.grid;
         const auto isAdj = [&](int32_t a, int32_t b) {
             return std::find(g1.neighbors[size_t(a)].begin(),
                              g1.neighbors[size_t(a)].begin() + g1.degree[size_t(a)], b)
@@ -627,8 +627,8 @@ void checkSphereWorld() {
         // Nested 7-node secondary-sill chain & symmetric Y-fork + neighbor cyclic-permutation invariance on L2 grid.
         {
             SpherePlanet l2;
-            l2.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
-            const IcoGrid& g2 = *l2.grid;
+            l2.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
+            const grid::IcoGrid& g2 = *l2.grid;
             auto adj2 = [&](int32_t a, int32_t b) {
                 const auto* nb = g2.neighbors[size_t(a)].data();
                 return std::find(nb, nb + g2.degree[size_t(a)], b) != nb + g2.degree[size_t(a)];
@@ -670,13 +670,13 @@ void checkSphereWorld() {
             expect(std::abs(levelB - levelD) < 1e-3 && levelB > -3.8
                        && l2.marinePoolLevel[size_t(S2)] == DryWaterLevel && l2.marinePoolLevel[size_t(S2b)] == DryWaterLevel,
                    "symmetric Y-fork behind equal sills fills both branches equally with dry sills", levelB, levelD);
-            IcoGrid rotatedGrid = g2;
+            grid::IcoGrid rotatedGrid = g2;
             const uint8_t degA = rotatedGrid.degree[size_t(A)];
             std::rotate(rotatedGrid.neighbors[size_t(A)].begin(),
                         rotatedGrid.neighbors[size_t(A)].begin() + 1,
                         rotatedGrid.neighbors[size_t(A)].begin() + degA);
             SpherePlanet l2Rot = l2;
-            l2Rot.grid = std::make_shared<const IcoGrid>(std::move(rotatedGrid));
+            l2Rot.grid = std::make_shared<const grid::IcoGrid>(std::move(rotatedGrid));
             solveSphereSeaLevel(l2Rot);
             expect(std::abs(l2Rot.marinePoolLevel[size_t(B)] - levelB) < 1e-5
                        && std::abs(l2Rot.marinePoolLevel[size_t(D)] - levelD) < 1e-5,
@@ -762,7 +762,7 @@ void checkSphereWorld() {
     for (int y = 0; y < side; ++y)
         for (int z = 0; z < side; ++z)
             for (int x = 0; x < side; ++x) {
-                const geometry::Vec3 ecef = localToEcef(anchor, -2.0 + (x + 0.5) * step, originY + (y + 0.5) * step, -2.0 + (z + 0.5) * step);
+                const geometry::Vec3 ecef = geometry::localToEcef(anchor, -2.0 + (x + 0.5) * step, originY + (y + 0.5) * step, -2.0 + (z + 0.5) * step);
                 const material::Material one = sampleSphere(world, ecef).material;
                 const material::Material got = block[(size_t(y) * side + size_t(z)) * side + size_t(x)];
                 expect(got == one, "sampleSphereBlock matches sampleSphere voxel-for-voxel");
@@ -893,8 +893,8 @@ void checkOceanGyresAndUpwelling() {
     // Western boundary of the ocean lies just East of the continent (lon in [+32 deg, +58 deg]);
     // Eastern boundary of the ocean lies just West of the continent (lon in [-58 deg, -32 deg]).
     SpherePlanet basin;
-    basin.grid = std::make_shared<const IcoGrid>(makeIcoGrid(4));
-    const IcoGrid& g = *basin.grid;
+    basin.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(4));
+    const grid::IcoGrid& g = *basin.grid;
     const size_t n = size_t(g.cells);
     basin.surfaceWater = 1.0e18;
     basin.surfaceKelvin = 288.0;
@@ -1039,7 +1039,7 @@ void checkLithology() {
     auto makeSlopePlanet = [&](petrology::Basement bm, bool withSedCover) {
         SpherePlanet sp;
         sp.seed = 77;
-        sp.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+        sp.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
         const size_t m = size_t(sp.grid->cells);
         sp.surfaceWater = 1.0e18;
         sp.seaLevel = 0.0;
@@ -1083,7 +1083,7 @@ void checkGeoEvents() {
     // 1. Dead/empty planet yields zero sites and zero events safely.
     {
         SpherePlanet dead;
-        dead.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+        dead.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
         const size_t n = size_t(dead.grid->cells);
         dead.divergence.assign(n, 0.0f);
         dead.strainRate.assign(n, 0.0f);

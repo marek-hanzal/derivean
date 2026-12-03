@@ -7,7 +7,7 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidBlock.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -16,7 +16,7 @@
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include <algorithm>
@@ -147,7 +147,7 @@ FlexWorkspace& flexWorkspace() {
 // and R(x) = D(x) / (ρ_m g). Active subduction megathrust edges zero their stencil coupling
 // symmetrically (broken-plate free-edge condition; Zhong & Gurnis 1994; Turcotte & Schubert 2014),
 // keeping the area-weighted operator strictly SPD on the closed sphere.
-void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
+void flexSphereSystem(const grid::IcoGrid& grid, FlexWorkspace& ws,
                       std::vector<double>& solution,
                       std::span<const double> rhsIn,
                       std::span<const double> kNorm,
@@ -211,7 +211,7 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
     double* __restrict partAPtr = ws.partialA.data();
     double* __restrict partBPtr = ws.partialB.data();
     auto* __restrict part4Ptr = ws.partial4.data();
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
 
     // Persistent-team PCG eliminates per-iteration thread-pool wakeups while fixed ascending
     // block reductions keep 1-vs-N thread outputs bit-identical. Cap at 8 threads on L6
@@ -448,7 +448,7 @@ SurfaceCut cutSphereSurface(SpherePlanet& planet, size_t cell, double volume) {
 }
 
 void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int32_t n = grid.cells;
     const size_t nSize = size_t(n);
     FlexWorkspace& ws = flexWorkspace();
@@ -529,7 +529,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             if (ws.dynTopo.size() == planet.mantle.temp.size()) dynTopoField = ws.dynTopo;
         }
         if (!dynTopoField.empty()) {
-            const SpectralBasis& mb = planet.mantle.spectralBasis();
+            const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
             const double invLon = mb.nLon > 0 ? 1.0 / double(mb.nLon) : 0.0;
             const int southBase = (mb.nLat - 1) * mb.nLon;
             for (int i = 0; i < mb.nLon; ++i) {
@@ -584,7 +584,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
 
             double thermal = 0.0;
             if (!dynTopoField.empty()) {
-                const SpectralBasis& mb = planet.mantle.spectralBasis();
+                const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
                 thermal = interpolateMantle((*planet.mantleCellSamples)[idx], dynTopoField);
                 const geometry::Vec3 u = grid.centre[idx];
                 if (!mb.mu.empty() && (u.z > mb.mu.front() || u.z < mb.mu.back())) {

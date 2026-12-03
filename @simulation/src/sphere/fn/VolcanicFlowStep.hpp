@@ -15,7 +15,7 @@ struct VolcanicFlowEdits {
 
     void touch(uint32_t cell);
     bool empty() const { return minX > maxX; }
-    VolcanicFlowPatch patch(const TangentAnchor& anchor) const;
+    VolcanicFlowPatch patch(const geometry::TangentAnchor& anchor) const;
 };
 
 struct VolcanicFlowBalance {

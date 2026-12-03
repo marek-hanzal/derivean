@@ -9,7 +9,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
@@ -115,7 +115,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
 
 geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers) {
     const SpherePlanet& planet = world.planet;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const bool hasOcean = planet.surfaceWater > 0.0;
 
     auto evalChunk = [&](int32_t begin, int32_t end) -> std::pair<double, int32_t> {
@@ -249,12 +249,12 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     s.digFloor = col.digFloor;
     s.surface = col.surface;
     s.basement = col.basement;
-    const TriangleSample tri = locateTriangle(*world.planet.grid, u, cellHint ? *cellHint : -1);
+    const grid::TriangleSample tri = grid::locateTriangle(*world.planet.grid, u, cellHint ? *cellHint : -1);
     const int32_t cell = tri.v[0];
     s.plateVelocity = world.planet.velocity[size_t(cell)];
-    s.divergence = sampleField(world.planet.divergence, tri);
+    s.divergence = grid::sampleField(world.planet.divergence, tri);
     s.mantleTemp = sampleMantleAt(world.planet.mantle, u).temp;
-    s.magmaShare = sampleField(world.planet.magmaShare, tri);
+    s.magmaShare = grid::sampleField(world.planet.magmaShare, tri);
     s.primordialSilicaMassFraction = col.primordialSilicaMassFraction;
     s.volcanicDeposit = col.volcanicDeposit;
     s.dayHours = world.planet.mantle.dayHours;
@@ -291,26 +291,26 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     const bool hasMarineSample = overMarine && restrictMarineTriangle(world.planet, marineHead, marine);
     if (overMarine && altitude <= marineHead) {
         s.salinity = hasMarineSample && world.planet.oceanSalinity.size() == nCells
-            ? sampleField(world.planet.oceanSalinity, marine) : world.planet.salinity;
+            ? grid::sampleField(world.planet.oceanSalinity, marine) : world.planet.salinity;
     }
     if (hasOceanFields && hasMarineSample) {
         const geometry::Vec3 cur = world.planet.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
                        + world.planet.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
                        + world.planet.oceanCurrent[size_t(marine.v[2])] * marine.w[2];
         s.oceanCurrent = cur - u * dot(cur, u);
-        s.seaSurfaceTemp = sampleField(world.planet.seaSurfaceTemp, marine);
-        s.oceanUpwelling = sampleField(world.planet.oceanUpwelling, marine);
-        s.seaIce = world.planet.seaIce.size() == nCells ? std::clamp(sampleField(world.planet.seaIce, marine), 0.0, 1.0) : 0.0;
+        s.seaSurfaceTemp = grid::sampleField(world.planet.seaSurfaceTemp, marine);
+        s.oceanUpwelling = grid::sampleField(world.planet.oceanUpwelling, marine);
+        s.seaIce = world.planet.seaIce.size() == nCells ? std::clamp(grid::sampleField(world.planet.seaIce, marine), 0.0, 1.0) : 0.0;
     } else {
         s.oceanCurrent = {};
-        s.seaSurfaceTemp = hasOceanFields ? sampleField(world.planet.seaSurfaceTemp, tri) : air.temperature;
+        s.seaSurfaceTemp = hasOceanFields ? grid::sampleField(world.planet.seaSurfaceTemp, tri) : air.temperature;
         s.oceanUpwelling = 0.0;
         s.seaIce = 0.0;
     }
 
     if (oceanDepth <= 0.0 && inlandDepth > 0.05) {
         const double meanTempC = world.planet.temperature.size() == nCells
-            ? (sampleField(world.planet.temperature, tri) - 273.15)
+            ? (grid::sampleField(world.planet.temperature, tri) - 273.15)
             : (air.temperature - 273.15);
         const bool running = col.riverLevel > col.ground && col.riverLevel >= col.freshwaterLevel;
         const double flowSpeed = running ? length(col.riverVelocity) : -1.0;
@@ -331,7 +331,7 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     return s;
 }
 
-void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
+void sampleSphereBlock(const SpherePlanet& planet, const geometry::TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, material::Material* out) {
     int32_t hint = -1;
@@ -350,7 +350,7 @@ void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
     }
 }
 
-void sampleSphereBlock(const SphereWorld& world, const TangentAnchor& anchor,
+void sampleSphereBlock(const SphereWorld& world, const geometry::TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, material::Material* out) {
     sampleSphereBlock(world.planet, anchor, originX, originY, originZ, step, countX, countY, countZ, out);

@@ -389,7 +389,7 @@ PlanetHeatContext buildHeatContext(const SpherePlanet& planet) {
         }
         return prof;
     }
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const bool hasWet = planet.surfaceWater > 0.0 && planet.oceanWet.size() == n;
     const bool hasMagma = planet.magmaShare.size() == n;

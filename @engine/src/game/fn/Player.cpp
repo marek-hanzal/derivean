@@ -1,7 +1,7 @@
 // Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (358 lines).
 #include "game/type/Player.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/Tsunami.hpp"
@@ -88,13 +88,13 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
         const double bedDepth = std::max(0.0, col.seaLevel + game.waves.tideHeight - col.ground);
         const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true, 0.34, &game.waterFlow);
         const auto& world = game.nature.sphere;
-        const auto dir = geometry::normalized(sim::localToEcef(game.anchor, point[0], 0.0, point[2]));
+        const auto dir = geometry::normalized(geometry::localToEcef(game.anchor, point[0], 0.0, point[2]));
         const auto tsunami = sim::sampleTsunami(world, dir, bedDepth, world.instant.seconds);
         const double surfaceY = col.seaLevel + ws.height + tsunami.height;
         if (surfaceY > col.ground) {
             footing.water = surfaceY;
             footing.overOcean = true;
-            footing.tsunamiVelocity = sim::ecefVectorToLocal(game.anchor, tsunami.velocity);
+            footing.tsunamiVelocity = geometry::ecefVectorToLocal(game.anchor, tsunami.velocity);
         }
     }
     const bool river = col.riverLevel > col.ground && col.riverLevel > col.freshwaterLevel;
@@ -102,13 +102,13 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
     const double depth = inlandLevel - col.ground;
     if (depth > (river ? 0.0 : 0.05)) {
         const auto& sw = game.nature.sphere;
-        const geometry::Vec3 u = geometry::normalized(sim::localToEcef(game.anchor, point[0], inlandLevel, point[2]));
+        const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(game.anchor, point[0], inlandLevel, point[2]));
         const auto air = sim::sampleSpectralAirAt(sw.air, u, inlandLevel - sim::weatherDatum(sw.planet),
                                                  sw.activeEvents, sw.instant.seconds);
         double meanTempC = air.temperature - 273.15;
         if (sw.planet.grid && sw.planet.temperature.size() == size_t(sw.planet.grid->cells)) {
-            const sim::TriangleSample tri = sim::locateTriangle(*sw.planet.grid, u, game.terrainCellHint);
-            meanTempC = sim::sampleField(sw.planet.temperature, tri) - 273.15;
+            const grid::TriangleSample tri = grid::locateTriangle(*sw.planet.grid, u, game.terrainCellHint);
+            meanTempC = grid::sampleField(sw.planet.temperature, tri) - 273.15;
         }
         double flowSpd = geometry::length(col.riverVelocity);
         const bool saline = !river && col.marinePool;
@@ -251,7 +251,7 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
             move.velocity[0] += float(std::clamp(naturalWave->velX * submerge, -4.5, 4.5));
             move.velocity[2] += float(std::clamp(naturalWave->velZ * submerge, -4.5, 4.5));
         } else if (footing.overRiver) {
-            const geometry::Vec3 flow = sim::ecefVectorToLocal(game.anchor, footing.column.riverVelocity);
+            const geometry::Vec3 flow = geometry::ecefVectorToLocal(game.anchor, footing.column.riverVelocity);
             move.velocity[0] += float(std::clamp(flow.x * submerge, -4.5, 4.5));
             move.velocity[2] += float(std::clamp(flow.z * submerge, -4.5, 4.5));
         } else {

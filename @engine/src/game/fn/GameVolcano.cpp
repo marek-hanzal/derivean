@@ -31,8 +31,8 @@ double arcDistance(double chordSq) {
     return 2.0 * geometry::PlanetRadius * std::asin(std::min(1.0, 0.5 * std::sqrt(chordSq)));
 }
 
-Position project(const sim::TangentAnchor& anchor, geometry::Vec3 direction, double altitude) {
-    const auto point = sim::ecefToLocal(anchor, direction * (anchor.radius + altitude));
+Position project(const geometry::TangentAnchor& anchor, geometry::Vec3 direction, double altitude) {
+    const auto point = geometry::ecefToLocal(anchor, direction * (anchor.radius + altitude));
     return {point.x, point.y, point.z};
 }
 
@@ -127,7 +127,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
         if (cloud.opticalDepth > 0.0) {
             const auto air = sim::sampleAmbientSpectralAir(
                 sphere.air, cloud.unitDir, cloud.altitudeM - sphere.air.volcanic.datumM);
-            const auto wind = sim::ecefVectorToLocal(game.anchor, air.wind);
+            const auto wind = geometry::ecefVectorToLocal(game.anchor, air.wind);
             geo.eruptionWindX = wind.x;
             geo.eruptionWindZ = wind.z;
         }
@@ -158,7 +158,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
     } else {
         geo.eruptionUmbrellaPos = geo.eruptionPos;
     }
-    const auto wind = sim::ecefVectorToLocal(game.anchor, column.wind);
+    const auto wind = geometry::ecefVectorToLocal(game.anchor, column.wind);
     geo.eruptionWindX = wind.x;
     geo.eruptionWindZ = wind.z;
     if (age < opening && event.energyJoules > 0.0) {

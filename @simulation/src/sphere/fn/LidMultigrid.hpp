@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sphere/fn/LidBlock.hpp"
-#include "sphere/type/IcoGrid.hpp"
+#include "grid/type/IcoGrid.hpp"
 
 #include <array>
 #include <cstdint>
@@ -59,13 +59,13 @@ struct MgTransition {
 };
 
 struct LidMultigridHierarchy {
-    const IcoGrid* fineGrid{};
-    std::vector<IcoGrid> coarseGrids; // levels 0 .. L-1
+    const grid::IcoGrid* fineGrid{};
+    std::vector<grid::IcoGrid> coarseGrids; // levels 0 .. L-1
     std::vector<MgTransition> transitions; // transition l maps coarse level l <-> fine level l+1
     std::vector<std::vector<std::array<int32_t, 6>>> levelNbr; // immutable padded neighbor table per level 0 .. L
     std::vector<std::vector<LidNbr4>> levelNbr4; // AoSoA-4 packed neighbor table per level 0 .. L
 
-    const IcoGrid& gridAt(int level) const {
+    const grid::IcoGrid& gridAt(int level) const {
         return level == int(coarseGrids.size()) ? *fineGrid : coarseGrids[size_t(level)];
     }
     int topLevel() const { return int(coarseGrids.size()); }
@@ -89,7 +89,7 @@ struct LidMultigridWorkspace {
     void ensure(const LidMultigridHierarchy& mg);
 };
 
-LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::span<const TangentFrame> frames);
+LidMultigridHierarchy buildLidMultigridHierarchy(const grid::IcoGrid& fineGrid, std::span<const TangentFrame> frames);
 
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const LidRow> fineRows,

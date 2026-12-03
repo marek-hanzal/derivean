@@ -1,10 +1,11 @@
 #pragma once
 
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
 namespace derivean::core { class Workers; }
+namespace derivean::grid { struct TriangleSample; }
 
 namespace derivean::sim {
 
@@ -74,13 +75,12 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
 // Picks a habitable coastal/land spawn direction on S² for a given seed.
 geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers = nullptr);
 
-struct TriangleSample;
 
 // Lock-free terrain column evaluation on S² (reads immutable SpherePlanet only).
 // `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.
 SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, geometry::Vec3 unitDir, int32_t* cellHint = nullptr,
                                         double filterMeters = 0.0);
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, geometry::Vec3 unitDir,
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
                                         double filterMeters = 0.0, int32_t coarseFace = -1);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
@@ -100,10 +100,10 @@ SphereSample sampleSphereSurface(const SphereWorld& world, geometry::Vec3 unitDi
 
 // Batched terrain voxel block sampler in a local orthonormal tangent frame (X=east, Y=up, Z=south).
 // Thread-safe: reads only immutable `planet`. Returns Air above ground (ocean is represented via `seaLevel`).
-void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
+void sampleSphereBlock(const SpherePlanet& planet, const geometry::TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, material::Material* out);
-void sampleSphereBlock(const SphereWorld& world, const TangentAnchor& anchor,
+void sampleSphereBlock(const SphereWorld& world, const geometry::TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, material::Material* out);
 

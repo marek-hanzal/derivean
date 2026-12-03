@@ -26,7 +26,7 @@ geometry::Vec3 terrainEditPosition(const Game& game, Cell point, const TerrainEd
         if (origin != origins->end()) return origin->second;
     }
     const Position center = cellCenter(point);
-    return sim::localToEcef(game.anchor, center[0], center[1], center[2]);
+    return geometry::localToEcef(game.anchor, center[0], center[1], center[2]);
 }
 
 // Every voxel write is journalled; this is where the journal becomes the edits that outlive the
@@ -255,7 +255,7 @@ std::optional<VoxelBox> voxelBox(const Game& game, Cell center) {
 
 } // namespace
 
-bool withinLocalProjection(const sim::TangentAnchor& anchor, geometry::Vec3 ecef) {
+bool withinLocalProjection(const geometry::TangentAnchor& anchor, geometry::Vec3 ecef) {
     // The same local ENU angular bound applies to every kind of world-space state.
     constexpr double LocalProjectionCos = 0.99985; // cos of about 110 km of Earth arc
     const double radius = geometry::length(ecef);

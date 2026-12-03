@@ -249,7 +249,7 @@ void checkSlabRollbackAndBackArc() {
     //    slab driving Andean-style overriding compression, with solver error <= 1.0.
     auto makeMarginPlanet = [](float donorLidM, bool addMaturePull, double donorMantlePushEast) {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
-        const IcoGrid& g = *p.grid;
+        const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
         p.surfaceKelvin = 288.0;
@@ -322,7 +322,7 @@ void checkSlabRollbackAndBackArc() {
     SpherePlanet rollbackPlanet = makeMarginPlanet(90'000.0f, true, 0.0);
     SpherePlanet rollbackParallel = rollbackPlanet;
     SpherePlanet andeanPlanet = makeMarginPlanet(25'000.0f, false, -0.08);
-    const IcoGrid& g4 = *rollbackPlanet.grid;
+    const grid::IcoGrid& g4 = *rollbackPlanet.grid;
     std::vector<int> backArcCells;
     for (int i = 0; i < g4.cells; ++i) {
         const geometry::Vec3 c = g4.centre[size_t(i)];
@@ -372,7 +372,7 @@ void checkSlabRollbackAndBackArc() {
     //    trench than a shallow 25 km Andean slab, with < 1e-12 rock/water/carbon/calcium drift.
     auto runArcOffsetExperiment = [](float donorLidM) {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 5);
-        const IcoGrid& g = *p.grid;
+        const grid::IcoGrid& g = *p.grid;
         const int edgeIndex = g.cellEdges[0][0];
         const int over = g.neighbors[0][0];
         const auto& edge = g.edges[size_t(edgeIndex)];
@@ -455,7 +455,7 @@ void checkSlabRollbackAndBackArc() {
 void checkArcWaterCarbonAndIntrusionSpecies() {
     auto makeArcHost = [](double surfaceWaterM3, double divergencePerYr) {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 3);
-        const IcoGrid& g = *p.grid;
+        const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = 1580.0;
         p.surfaceKelvin = 288.0;
@@ -512,7 +512,7 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
 
     // 2. Undegassed dissolved magmatic carbon transport & exact (< 1e-12) conservation (#58 Item 4).
     SpherePlanet carb = evolveSpherePlanet(42, 0.0, 3);
-    const IcoGrid& g = *carb.grid;
+    const grid::IcoGrid& g = *carb.grid;
     carb.state.magmaOceanClosed = true;
     carb.state.mantlePotentialKelvin = 1620.0;
     carb.surfaceKelvin = 288.0;
@@ -648,7 +648,7 @@ void checkMoltenColumnMassAndPressure() {
 void checkHydroIsostaticClosureAndPublishReadOnly() {
     // 1. Oceanic hydro-isostatic flexure <-> sea-level fixed-point convergence (#54 Item 3).
     SpherePlanet ocean = evolveSpherePlanet(42, 0.0, 3);
-    const IcoGrid& g = *ocean.grid;
+    const grid::IcoGrid& g = *ocean.grid;
     ocean.state.magmaOceanClosed = true;
     ocean.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     ocean.surfaceKelvin = 288.0;
@@ -749,7 +749,7 @@ void checkSlabThermalStateOwnership() {
     // 2. Slab cooling in projectTectonicFeedbackToMantle is owned by the subducted slab
     //    and stays strictly unchanged when the surface donor cell is mutated afterward (#56 Item 2).
     SpherePlanet p = evolveSpherePlanet(42, 0.0, 3);
-    const IcoGrid& g = *p.grid;
+    const grid::IcoGrid& g = *p.grid;
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     p.surfaceKelvin = 288.0;
@@ -766,7 +766,7 @@ void checkSlabThermalStateOwnership() {
            "stepSphereTectonics populates slab-owned thermal deficit stock");
 
     const auto totalSlabPowerW = [&](const std::vector<double>& cooling) {
-        const SpectralBasis& sb = p.mantle.spectralBasis();
+        const spectral::SpectralBasis& sb = p.mantle.spectralBasis();
         const double dLon = 2.0 * std::numbers::pi / double(sb.nLon);
         const double r2 = geometry::PlanetRadius * geometry::PlanetRadius;
         double sumW = 0.0;

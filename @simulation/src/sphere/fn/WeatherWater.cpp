@@ -5,7 +5,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
 
@@ -71,7 +71,7 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
         for (int i = 0; i < b.nLon; ++i) {
             const double lon = 2.0 * std::numbers::pi * double(i) / b.nLon;
             const geometry::Vec3 u{b.cosLat[j] * core::exact::cos(lon), b.cosLat[j] * core::exact::sin(lon), b.mu[j]};
-            const auto tri = locateTriangle(grid, u, hint);
+            const auto tri = grid::locateTriangle(grid, u, hint);
             hint = tri.v[0];
             double marineShare = 0.0, surface = 0.0, marineSst = 0.0, marineIce = 0.0;
             for (int k = 0; k < 3; ++k) {
@@ -97,7 +97,7 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
                                                           surface - air.orography[idx], floorK);
             air.orography[idx] = surface;
             air.landMask[idx] = 1.0 - std::clamp(marineShare, 0.0, 1.0);
-            double magmaFrac = sampleField(planet.magmaShare, tri);
+            double magmaFrac = grid::sampleField(planet.magmaShare, tri);
             if (planet.magmaticCrust.size() == size_t(grid.cells)) {
                 double lavaFrac = 0.0;
                 for (int k = 0; k < 3; ++k) {
@@ -109,7 +109,7 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
             }
             air.magma[idx] = std::clamp(magmaFrac, 0.0, 1.0);
             if (hasSst) air.seaSurfaceTemp[idx] = marineShare > 0.0
-                ? marineSst / marineShare : sampleField(planet.seaSurfaceTemp, tri);
+                ? marineSst / marineShare : grid::sampleField(planet.seaSurfaceTemp, tri);
             air.seaIce[idx] = hasSeaIce && marineShare > 0.0 ? std::clamp(marineIce / marineShare, 0.0, 1.0) : 0.0;
         }
     }

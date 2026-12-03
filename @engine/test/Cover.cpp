@@ -94,9 +94,9 @@ void promotionKeepsAliasedOrigin() {
     game.anchor = rotated;
     const int y = 800;
     const Cell primary{-4, y, -1}, secondary{-4, y, 0}, merged{-3, y, 2}, up{0, 1, 0};
-    const auto ecefAt = [](const sim::TangentAnchor& anchor, Cell cell) {
+    const auto ecefAt = [](const geometry::TangentAnchor& anchor, Cell cell) {
         const Position center = cellCenter(cell);
-        return sim::localToEcef(anchor, center[0], center[1], center[2]);
+        return geometry::localToEcef(anchor, center[0], center[1], center[2]);
     };
     const auto loadSupport = [&](Cell point) {
         const Cell key = chunkOf(point), column{key.x, 0, key.z};

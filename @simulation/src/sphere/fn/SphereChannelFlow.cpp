@@ -4,8 +4,8 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
-#include "sphere/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/type/SphereChannels.hpp"
@@ -29,9 +29,9 @@ bool hasVertex(int32_t vertex, std::size_t count) {
 
 double uncutHeight(const SpherePlanet& planet, geometry::Vec3 point, int32_t coarseHint) {
     int32_t coarseFace = -1;
-    const auto tri = locateTriangleUnit(*planet.grid, point, coarseHint, &coarseFace);
+    const auto tri = grid::locateTriangleUnit(*planet.grid, point, coarseHint, &coarseFace);
     const auto broad = sampleSphereLandformLayers(*planet.landform, tri, coarseFace);
-    return std::accumulate(broad.begin(), broad.end(), sampleField(planet.elevation, tri));
+    return std::accumulate(broad.begin(), broad.end(), grid::sampleField(planet.elevation, tri));
 }
 
 bool followsGrade(const SpherePlanet& planet, geometry::Vec3 from, geometry::Vec3 to, double start, double incision, int32_t hint) {
@@ -90,18 +90,18 @@ std::vector<RoutedSphereChannel> routeSphereChannelWater(const SpherePlanet& pla
         if (!(depth > 0.0) || !std::isfinite(depth)) continue;
 
         const auto& [from, to, leftRim, rightRim] = channel.rim;
-        const int32_t a = locateSphereDetailVertex(detail, from, lastA);
+        const int32_t a = grid::locateDetailVertex(detail, from, lastA);
         lastA = a;
         const auto& flow = drainage.reach[size_t(a)];
         if (!drySupport(columns[size_t(a)]) || !(flow.dischargeM3Yr > 0.0) || !std::isfinite(flow.dischargeM3Yr) ||
             !hasVertex(flow.outlet, columns.size())) continue;
-        const int32_t b = locateSphereDetailVertex(detail, to, a);
+        const int32_t b = grid::locateDetailVertex(detail, to, a);
         if (b == a || flow.downstream != b || !drySupport(columns[size_t(b)]) ||
             drainage.reach[size_t(b)].outlet != flow.outlet || !columns[size_t(flow.outlet)].submerged ||
             !std::isfinite(columns[size_t(flow.outlet)].head)) continue;
 
-        const std::array nearest{a, b, locateSphereDetailVertex(detail, leftRim, a),
-                                      locateSphereDetailVertex(detail, rightRim, a)};
+        const std::array nearest{a, b, grid::locateDetailVertex(detail, leftRim, a),
+                                      grid::locateDetailVertex(detail, rightRim, a)};
         if (!drySupport(columns[size_t(nearest[2])]) || !drySupport(columns[size_t(nearest[3])])) continue;
         std::array<double, 4> height;
         double standingHead = columns[size_t(a)].head;

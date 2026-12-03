@@ -8,7 +8,7 @@
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/DikeAscent.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidMomentumInternal.hpp"
 #include "sphere/fn/LidStrength.hpp"
@@ -20,7 +20,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
@@ -127,7 +127,7 @@ void checkRheologyLawsAndContinuity() {
 void checkNarrowFaultLocalizationAndPlateness() {
     // Set up an L4 sphere with two hemispheres rotating oppositely across a single 1-cell equatorial fault ring.
     SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
-    const IcoGrid& grid = *p.grid;
+    const grid::IcoGrid& grid = *p.grid;
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     p.surfaceKelvin = 288.0;
@@ -148,7 +148,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
         if (std::abs(grid.centre[size_t(i)].z) < 0.075) p.tectonics.damage[size_t(i)] = 0.95f;
     }
     // Opposite rigid-hemisphere mantle driving velocities across the equator.
-    const SpectralBasis& b = p.mantle.spectralBasis();
+    const spectral::SpectralBasis& b = p.mantle.spectralBasis();
     for (int j = 0; j < b.nLat; ++j) {
         const double sign = b.mu[size_t(j)] >= 0.0 ? 1.0 : -1.0;
         for (int i = 0; i < b.nLon; ++i) {
@@ -198,7 +198,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
     // thinned equatorial band (20 km vs 85 km plates) under opposite hemisphere forcing must
     // converge natively on L5 (error <= 1.0) and emerge with P1 >= 0.80 and rigid interiors.
     SpherePlanet l5 = evolveSpherePlanet(42, 0.0, AuthoritativeGlobeLevel);
-    const IcoGrid& g5 = *l5.grid;
+    const grid::IcoGrid& g5 = *l5.grid;
     l5.state.magmaOceanClosed = true;
     l5.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     l5.surfaceKelvin = 288.0;
@@ -215,7 +215,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
     for (int i = 0; i < g5.cells; ++i) {
         l5.solidLid[size_t(i)] = std::abs(g5.centre[size_t(i)].z) < 0.05 ? 20'000.0f : 85'000.0f;
     }
-    const SpectralBasis& b5 = l5.mantle.spectralBasis();
+    const spectral::SpectralBasis& b5 = l5.mantle.spectralBasis();
     for (int j = 0; j < b5.nLat; ++j) {
         const double sign = b5.mu[size_t(j)] >= 0.0 ? 1.0 : -1.0;
         for (int i = 0; i < b5.nLon; ++i) {
@@ -262,7 +262,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
 void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     // 1. Plume (+220 K) + ambient extension splits a mature 180 km supercontinent cap surrounded by ocean.
     SpherePlanet r = evolveSpherePlanet(42, 0.0, 3);
-    const IcoGrid& grid = *r.grid;
+    const grid::IcoGrid& grid = *r.grid;
     r.state.magmaOceanClosed = true;
     r.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     r.surfaceKelvin = 288.0;
@@ -297,7 +297,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
         }
     }
     // Place a linear +220 K plume belt along lon = 0 (cutting the supercontinent) with diverging mantle flow.
-    const SpectralBasis& b = r.mantle.spectralBasis();
+    const spectral::SpectralBasis& b = r.mantle.spectralBasis();
     for (int j = 0; j < b.nLat; ++j) {
         for (int i = 0; i < b.nLon; ++i) {
             const size_t idx = size_t(j * b.nLon + i);
@@ -350,7 +350,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     //    moves coherently when pulled by slab buoyancy while the megathrust decouples the
     //    overriding plate across the trench.
     SpherePlanet s = evolveSpherePlanet(42, 0.0, 3);
-    const IcoGrid& sGrid = *s.grid;
+    const grid::IcoGrid& sGrid = *s.grid;
     s.state.magmaOceanClosed = true;
     s.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     s.surfaceKelvin = 288.0;
@@ -432,7 +432,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     // 4. W3-C5 & W3-H1 invariants: zero water drift over 1,000 transport steps (including basalt==0 cell)
     //    and dt/mesh-independent dikeExtrusiveShare (Giordano 2008 + steady Lister 1994).
     SpherePlanet tr = evolveSpherePlanet(42, 0.0, 2);
-    const IcoGrid& gTr = *tr.grid;
+    const grid::IcoGrid& gTr = *tr.grid;
     tr.alteredCrust.assign(size_t(gTr.cells), {});
     double initWater = 0.0;
     for (int i = 0; i < gTr.cells; ++i) {
@@ -489,7 +489,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
 void checkColdPlanetMultigridBasalDragPreservation() {
     // Cooling-planet stress test (Tp = 1000 K, K/M > 1e7): double-precision Galerkin coarsening
     // + float32 V-cycle must keep L0 SPD and converge cleanly without losing basal drag M.
-    const IcoGrid grid = makeIcoGrid(4);
+    const grid::IcoGrid grid = grid::makeIcoGrid(4);
     const auto geomPtr = prepareLidMomentumGeometry(grid, nullptr);
     const LidMomentumGeometry& geom = *geomPtr;
     const size_t n = size_t(grid.cells);
@@ -532,7 +532,7 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
     // 2. Shortening localizes cleanly inside the converging thrust belt without alternating-sign
     //    period-2 Nyquist divergence oscillations across adjacent cells.
     SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
-    const IcoGrid& grid = *p.grid;
+    const grid::IcoGrid& grid = *p.grid;
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     p.surfaceKelvin = 288.0;
@@ -550,7 +550,7 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
         p.cratonKeel[size_t(i)] = isOrogen ? 0.0f : 0.6f;
         p.tectonics.damage[size_t(i)] = isOrogen ? 0.85f : 0.0f;
     }
-    const SpectralBasis& b = p.mantle.spectralBasis();
+    const spectral::SpectralBasis& b = p.mantle.spectralBasis();
     for (int j = 0; j < b.nLat; ++j) {
         for (int i = 0; i < b.nLon; ++i) {
             const size_t idx = size_t(j * b.nLon + i);
@@ -777,7 +777,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     //    initiates yielding/plate motion across both modern (Tp = 1600 K) and hot Archean (Tp = 1790 K) states.
     auto runTractionProbe = [](double potentialK, double surfaceK, double mantleRmsMPerYr) {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 3);
-        const IcoGrid& g = *p.grid;
+        const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = potentialK;
         p.surfaceKelvin = surfaceK;
@@ -793,7 +793,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         p.marineCellM3.assign(size_t(g.cells), 3000.0 * g.area[0]);
         p.tectonics.damage.assign(size_t(g.cells), 0.0f);
         // Pure degree-2 poloidal diverging/converging convective mantle flow at target RMS speed.
-        const SpectralBasis& b = p.mantle.spectralBasis();
+        const spectral::SpectralBasis& b = p.mantle.spectralBasis();
         double velSqArea = 0.0, areaSum = 0.0;
         for (int j = 0; j < b.nLat; ++j) {
             const double w = b.weight[size_t(j)];
@@ -836,7 +836,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     //    must immediately yield exact 0 slab pull, 0 trench suction, and 0 spurious drift in solveSphereRheology.
     auto checkDetachedZeroDrift = [](double signedShallowKg, double deepKg, bool openOverriding, bool refreezeOpened) {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
-        const IcoGrid& g = *p.grid;
+        const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
         p.surfaceKelvin = refreezeOpened ? 500.0 : 2000.0;
@@ -889,7 +889,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     //    bounded realistic basaltic melt (<< 50 km, never ~1,600 km).
     {
         SpherePlanet m = evolveSpherePlanet(42, 0.0, AuthoritativeGlobeLevel);
-        const IcoGrid& g = *m.grid;
+        const grid::IcoGrid& g = *m.grid;
         const double area = g.area[0];
         m.state.magmaOceanClosed = true;
         m.state.mantlePotentialKelvin = 1790.0;
@@ -915,7 +915,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     //    caps inner transport substeps strictly (<= 64) and conserves rock, lid, water, and magma to < 1e-12.
     {
         SpherePlanet tr = evolveSpherePlanet(42, 0.0, 2);
-        const IcoGrid& g = *tr.grid;
+        const grid::IcoGrid& g = *tr.grid;
         tr.alteredCrust.assign(size_t(g.cells), {});
         tr.magmaticCrust.assign(size_t(g.cells), {});
         double initBasalt = 0.0, initFelsic = 0.0, initLid = 0.0, initWater = 0.0, initEnthalpy = 0.0;
@@ -942,10 +942,10 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
             const geometry::Vec3 mid = normalized(g.centre[size_t(edge.left)] + g.centre[size_t(edge.right)]);
             extremeFlux[e] = dot(cross(rot, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
         }
-        SphereProfile prof{};
-        setActiveSphereProfile(&prof);
+        profile::StepProfile prof{};
+        profile::setActiveProfile(&prof);
         moveSphereCrust(tr, extremeFlux, 1.0e5, nullptr);
-        setActiveSphereProfile(nullptr);
+        profile::setActiveProfile(nullptr);
         double finBasalt = 0.0, finFelsic = 0.0, finLid = 0.0, finWater = 0.0, finEnthalpy = 0.0;
         for (int i = 0; i < g.cells; ++i) {
             const double a = g.area[size_t(i)];

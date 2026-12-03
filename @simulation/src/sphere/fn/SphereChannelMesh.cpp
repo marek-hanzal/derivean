@@ -5,8 +5,8 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
-#include "sphere/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -152,7 +152,7 @@ ChannelWeights sphereChannelWeights(const SphereChannel& channel, int side, geom
     return result;
 }
 
-void sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel,
+void sphereChannelCoarseFaces(const grid::IcoGrid& grid, const SphereChannel& channel,
                               std::vector<int32_t>& found, int32_t hint) {
     const std::array banks{footprint(bankVertices(channel, 0)), footprint(bankVertices(channel, 1))};
     found.clear();
@@ -160,9 +160,9 @@ void sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel,
         if (!bank.valid) continue;
         const geometry::Vec3 centre = bank.vertices[0] + bank.vertices[1] + bank.vertices[2];
         int32_t seed = -1;
-        const auto sample = locateTriangle(grid, centre, hint, &seed);
+        const auto sample = grid::locateTriangle(grid, centre, hint, &seed);
         hint = sample.v[0];
-        if (seed < 0) seed = coarseFaceOf(grid, sample.v);
+        if (seed < 0) seed = grid::coarseFaceOf(grid, sample.v);
         if (found.empty() || found.front() != seed) found.push_back(seed);
     }
     // Walk the connected covering faces. Closed-set half-space tests can
@@ -189,13 +189,13 @@ void sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel,
     std::sort(found.begin(), found.end());
 }
 
-std::vector<int32_t> sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel, int32_t hint) {
+std::vector<int32_t> sphereChannelCoarseFaces(const grid::IcoGrid& grid, const SphereChannel& channel, int32_t hint) {
     std::vector<int32_t> found;
     sphereChannelCoarseFaces(grid, channel, found, hint);
     return found;
 }
 
-void indexSphereChannels(const IcoGrid& grid, SphereChannels& channels) {
+void indexSphereChannels(const grid::IcoGrid& grid, SphereChannels& channels) {
     channels.faceOffsets.assign(channels.cuts.empty() ? 0 : grid.triangles.size() + 1, 0);
     channels.supported.assign(channels.cuts.empty() ? 0 : size_t(grid.cells), 0);
     channels.widthM.resize(channels.cuts.size());
@@ -228,13 +228,13 @@ bool sphereChannelsOverlap(const SphereChannel& a, const SphereChannel& b) {
     return false;
 }
 
-LandformSample sampleSphereChannelTerrain(const SphereChannels& channels, const IcoGrid& grid,
-                                         const TriangleSample& coarse, geometry::Vec3 direction, double footprintM,
+LandformSample sampleSphereChannelTerrain(const SphereChannels& channels, const grid::IcoGrid& grid,
+                                         const grid::TriangleSample& coarse, geometry::Vec3 direction, double footprintM,
                                          int32_t coarseFace) {
     LandformSample result;
     if (channels.supported.empty() || !channels.supported[size_t(coarse.v[0])] ||
         !channels.supported[size_t(coarse.v[1])] || !channels.supported[size_t(coarse.v[2])]) return result;
-    const int32_t face = coarseFace >= 0 ? coarseFace : coarseFaceOf(grid, coarse.v);
+    const int32_t face = coarseFace >= 0 ? coarseFace : grid::coarseFaceOf(grid, coarse.v);
     for (uint32_t i = channels.faceOffsets[size_t(face)]; i < channels.faceOffsets[size_t(face) + 1]; ++i) {
         const uint32_t index = channels.faceIndices[i];
         const auto& cut = channels.cuts[index];

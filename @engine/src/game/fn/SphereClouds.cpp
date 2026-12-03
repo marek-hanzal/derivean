@@ -6,10 +6,10 @@
 
 #include "core/fn/Noise.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "sphere/fn/VolcanicAsh.hpp"
 #include "weather/constant/SnowLadder.hpp"
 #include "weather/type/CloudGenus.hpp"
@@ -58,7 +58,7 @@ struct AnvilSeed {
 CloudProjection projectSphereClouds(
     const sim::SpherePlanet& planet,
     const sim::SpectralAir& airState,
-    const sim::TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double calendarSeconds,
@@ -111,7 +111,7 @@ CloudProjection projectSphereClouds(
         proj.ashGround.resize(total);
         for (int z = 0; z < GridCells; ++z) {
             for (int x = 0; x < GridCells; ++x) {
-                const auto dir = geometry::normalized(sim::localToEcef(
+                const auto dir = geometry::normalized(geometry::localToEcef(
                     anchor, ashX + (x + 0.5) * ashCell, 0.0, ashZ + (z + 0.5) * ashCell));
                 proj.ashGround[size_t(z) * GridCells + size_t(x)] = float(sim::volcanicAshFallAt(airState, dir));
             }
@@ -130,15 +130,15 @@ CloudProjection projectSphereClouds(
             for (int x = 0; x < GridCells; ++x) {
                 const double lx = proj.origin[0] + (double(x) + 0.5) * CellMetres;
                 const size_t idx = size_t(z) * GridCells + size_t(x);
-                const geometry::Vec3 ecef = sim::localToEcef(anchor, lx, sea, lz);
+                const geometry::Vec3 ecef = geometry::localToEcef(anchor, lx, sea, lz);
                 const geometry::Vec3 uDir = geometry::normalized(ecef);
                 const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &rowHint, CellMetres);
                 const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
                 const sim::AirSample air = sim::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
-                const geometry::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
-                const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, uDir, rowHint);
-                const double macroElev = sim::sampleField(planet.elevation, tri);
-                const double climateT = sim::sampleField(planet.temperature, tri) - LapseRate * (localGround - macroElev);
+                const geometry::Vec3 wind = geometry::ecefVectorToLocal(anchor, air.wind);
+                const grid::TriangleSample tri = grid::locateTriangle(*planet.grid, uDir, rowHint);
+                const double macroElev = grid::sampleField(planet.elevation, tri);
+                const double climateT = grid::sampleField(planet.temperature, tri) - LapseRate * (localGround - macroElev);
                 cells[idx] = {uDir, air, wind, localGround, macroElev, climateT};
             }
         }
@@ -458,7 +458,7 @@ CloudProjection projectSphereClouds(
 
 CloudProjection projectSphereClouds(
     const sim::SphereWorld& sphere,
-    const sim::TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double calendarSeconds,

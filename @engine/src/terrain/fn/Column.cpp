@@ -21,7 +21,7 @@ constexpr int MaxBandGrowth = 64;
 int levelOf(double y) { return int(std::floor(y / ChunkMeters)); }
 size_t slabIndex(Cell p) { return size_t((p.y * ChunkSide + p.z) * ChunkSide + p.x); }
 
-Slab sample(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor, Bounds box) {
+Slab sample(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor, Bounds box) {
     const Cell size = box.size();
     Slab voxels(size_t(size.x) * size.y * size.z);
     sim::sampleSphereBlock(planet, anchor,
@@ -94,7 +94,7 @@ Bounds faceBox(Bounds area, Cell normal) {
     return face;
 }
 
-FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
+FaceMesh mesh(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor,
               const std::map<int, Slab>& slabs, Cell key, const Slab& voxels) {
     const Bounds area = chunkBounds(key);
     Voxels padded(area.padded(1));

@@ -1,6 +1,6 @@
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Tsunami.hpp"
 
 #include <cmath>
@@ -24,7 +24,7 @@ SphereWorld basin() {
     planet.seed = 42;
     planet.surfaceWater = 1.0;
     planet.tectonics.nucleated = true;
-    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(5));
+    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(5));
     const size_t cells = size_t(planet.grid->cells);
     planet.elevation.assign(cells, -4000.0f);
     planet.oceanWet.assign(cells, 1);

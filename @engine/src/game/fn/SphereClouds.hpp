@@ -2,7 +2,7 @@
 
 #include "core/service/Workers.hpp"
 #include "game/type/Frame.hpp"
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
 namespace derivean {
@@ -14,7 +14,7 @@ namespace derivean {
 CloudProjection projectSphereClouds(
     const sim::SpherePlanet& planet,
     const sim::SpectralAir& air,
-    const sim::TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double calendarSeconds,
@@ -23,7 +23,7 @@ CloudProjection projectSphereClouds(
 
 CloudProjection projectSphereClouds(
     const sim::SphereWorld& sphere,
-    const sim::TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double calendarSeconds,

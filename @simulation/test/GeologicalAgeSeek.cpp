@@ -23,7 +23,7 @@
 #include "sphere/fn/DikeAscent.hpp"
 #include "sphere/fn/FelsicChannelProfile.hpp"
 #include "sphere/fn/FelsicCreep.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/LidMomentum.hpp"
@@ -290,7 +290,7 @@ void checkLidForceBalance() {
             lidDamageRecoveryPerYear(700.0) > 1000.0 * referenceRecovery,
             "cold deformation persists while a hot lid anneals much faster");
     const auto planet = evolveSpherePlanet(42, 0.0, 1);
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     constexpr double LengthSquared = 2.0e12;
     std::vector<double> lengthSquared(size_t(grid.cells), LengthSquared);
     std::vector<geometry::Vec3> target(size_t(grid.cells));
@@ -342,7 +342,7 @@ void checkLidForceBalance() {
 
     // Verify geometric multigrid hierarchy mathematical invariants on L3 (642 cells).
     {
-        const IcoGrid mgGrid = makeIcoGrid(3);
+        const grid::IcoGrid mgGrid = grid::makeIcoGrid(3);
         std::vector<TangentFrame> frames(size_t(mgGrid.cells));
         for (int i = 0; i < mgGrid.cells; ++i) {
             const geometry::Vec3 u = mgGrid.centre[size_t(i)];
@@ -354,8 +354,8 @@ void checkLidForceBalance() {
         const geometry::Vec3 omega{0.071, -0.042, 0.035};
         // 1. Rigid-rotation prolongation exactness across all levels L0 -> L3 (exact double MG operator).
         for (int l = 0; l < mg.topLevel(); ++l) {
-            const IcoGrid& cGrid = mg.gridAt(l);
-            const IcoGrid& fGrid = mg.gridAt(l + 1);
+            const grid::IcoGrid& cGrid = mg.gridAt(l);
+            const grid::IcoGrid& fGrid = mg.gridAt(l + 1);
             const auto& tr = mg.transitions[size_t(l)];
             std::vector<TangentVector> uc(size_t(cGrid.cells));
             for (int i = 0; i < cGrid.cells; ++i)
@@ -386,7 +386,7 @@ void checkLidForceBalance() {
         }
         LidMultigridWorkspace mgWs;
         setupLidMultigrid(mg, fDiag, fEdges, mgWs, nullptr);
-        const auto quadForm = [](const IcoGrid& g, std::span<const Block2x2> diag,
+        const auto quadForm = [](const grid::IcoGrid& g, std::span<const Block2x2> diag,
                                  std::span<const Block2x2> edges, std::span<const TangentVector> v) {
             double q = 0.0;
             for (int i = 0; i < g.cells; ++i) q += dot(v[size_t(i)], diag[size_t(i)].apply(v[size_t(i)]));
@@ -397,8 +397,8 @@ void checkLidForceBalance() {
             return q;
         };
         for (int l = 0; l < mg.topLevel(); ++l) {
-            const IcoGrid& cGrid = mg.gridAt(l);
-            const IcoGrid& fGrid = mg.gridAt(l + 1);
+            const grid::IcoGrid& cGrid = mg.gridAt(l);
+            const grid::IcoGrid& fGrid = mg.gridAt(l + 1);
             const auto& tr = mg.transitions[size_t(l)];
             std::vector<TangentVector> vc(size_t(cGrid.cells));
             for (int i = 0; i < cGrid.cells; ++i)
@@ -421,7 +421,7 @@ void checkLidForceBalance() {
                     "Galerkin coarse operator satisfies v_c^T A_c v_c == (P v_c)^T A_f (P v_c)");
         }
         // 3. 1-vs-N thread determinism for solveLidMomentum on L4.
-        const IcoGrid l4 = makeIcoGrid(4);
+        const grid::IcoGrid l4 = grid::makeIcoGrid(4);
         const auto l4Geom = prepareLidMomentumGeometry(l4, nullptr);
         std::vector<double> l4Len(size_t(l4.cells));
         std::vector<geometry::Vec3> l4Target(size_t(l4.cells));
@@ -628,7 +628,7 @@ void checkConductiveColumnLoad() {
 
 void checkTrack1ContinentalStructure() {
     auto planet = evolveSpherePlanet(42, 0.0, 2);
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const double area0 = grid.area[0];
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = 1600.0;
@@ -1442,12 +1442,12 @@ void checkHydratedArcMelting() {
 
 void checkCrustFaceTransport() {
     SpherePlanet planet;
-    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(3));
-    const IcoGrid& grid = *planet.grid;
+    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(3));
+    const grid::IcoGrid& grid = *planet.grid;
     const int from = 100;
     const int to = grid.neighbors[from][0];
     const int contact = grid.cellEdges[from][0];
-    const IcoEdge& edge = grid.edges[contact];
+    const grid::IcoEdge& edge = grid.edges[contact];
     const geometry::Vec3 radial = grid.centre[from];
     const double direction = edge.left == from ? 1.0 : -1.0;
     const geometry::Vec3 normal = edge.normal * direction;
@@ -2042,7 +2042,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
 
 void checkAuthoritativeLidMechanics() {
     // 1. Authoritative L5 solves plate mechanics natively via exact O(N) GMG-PCG.
-    const IcoGrid grid5 = makeIcoGrid(AuthoritativeGlobeLevel);
+    const grid::IcoGrid grid5 = grid::makeIcoGrid(AuthoritativeGlobeLevel);
     const auto geo5 = prepareLidMomentumGeometry(grid5, nullptr);
     require(geo5 != nullptr, "authoritative L5 mechanics prepares native GMG-PCG hierarchy");
 
@@ -2058,7 +2058,7 @@ void checkAuthoritativeLidMechanics() {
     std::fill(rigid.primordialMafic.begin(), rigid.primordialMafic.end(), 0.0);
     std::fill(rigid.felsic.begin(), rigid.felsic.end(), 0.0);
     const geometry::Vec3 omega{0.015, -0.025, 0.010};
-    const SpectralBasis& rb = rigid.mantle.spectralBasis();
+    const spectral::SpectralBasis& rb = rigid.mantle.spectralBasis();
     const int nLat = rb.nLat, nLon = rb.nLon;
     for (int j = 0; j < nLat; ++j) {
         const double cosLat = rb.cosLat[size_t(j)];
@@ -2139,7 +2139,7 @@ void checkBalik2PhysicsKernels() {
             faultedStrength.plasticStrainPerSecond > intactStrength.plasticStrainPerSecond,
             "inherited fault slip weakens brittle yield in conductiveLidStrength without touching ductile interiors");
     {
-        const IcoGrid grid = makeIcoGrid(2);
+        const grid::IcoGrid grid = grid::makeIcoGrid(2);
         const auto geo = prepareLidMomentumGeometry(grid, nullptr);
         std::vector<double> lenSq(size_t(grid.cells), 1.0e11);
         std::vector<double> plastic(size_t(grid.cells), 1.0);

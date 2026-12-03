@@ -4,7 +4,7 @@
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/Tsunami.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/GameVolcano.hpp"
 #include "game/type/Player.hpp"
@@ -213,7 +213,7 @@ void testSphereBootAndStreaming() {
         auto& sphere = game.nature.sphere;
         auto priorTsunamis = std::move(sphere.tsunamis);
         const auto originalFeet = game.physics.feet();
-        const int32_t receiver = sim::locateCell(*planet.grid, game.anchor.up);
+        const int32_t receiver = grid::locateCell(*planet.grid, game.anchor.up);
         int32_t source = -1;
         for (uint8_t k = 0; k < planet.grid->degree[size_t(receiver)]; ++k) {
             const int32_t neighbor = planet.grid->neighbors[size_t(receiver)][k];
@@ -396,7 +396,7 @@ void testSphereBootAndStreaming() {
         projectSky(game, flashFrame, std::nullopt, false, nullptr);
         expect(flashFrame.geodynamics.impactFlash > 0.25 && flashFrame.geodynamics.impactBlastPa == 0.0,
                "live bolide projects immediate optical sky flash before acoustic arrival");
-        const auto eye = sim::localToEcef(game.anchor, flashFrame.eye[0], flashFrame.eye[1], flashFrame.eye[2]);
+        const auto eye = geometry::localToEcef(game.anchor, flashFrame.eye[0], flashFrame.eye[1], flashFrame.eye[2]);
         const double slantM = geometry::length(bolide.unitDir * (geometry::PlanetRadius + bolide.airburstAltM) - eye);
         game.nature.sphere.activeImpacts[0].startSeconds = game.nature.sphere.instant.seconds - (slantM / 340.0 + 0.4);
         game.emittedImpactBooms.clear();
@@ -500,7 +500,7 @@ void testSphereBootAndStreaming() {
 
 void testColumnDeterminism() {
     Nature nature(NatureOptions{42, 4.6e9, 2, 5, 42});
-    const sim::TangentAnchor anchor = sim::anchorAt(sim::findSphereSpawn(nature.sphere));
+    const geometry::TangentAnchor anchor = geometry::anchorAt(sim::findSphereSpawn(nature.sphere));
     const ColumnRequest req{0, 0, 1, 1, anchor, true, 0, -1, true, {}};
     const ColumnResult a = generateColumn(nature.sphere.planet, req);
     const ColumnResult b = generateColumn(nature.sphere.planet, req);
@@ -512,7 +512,7 @@ void testColumnDeterminism() {
     expect(!cubes.chunks.empty() && cubes.faces > 0, "Sphere FarCubes must build meshes directly without flat tiles");
 
     // Verify 3D terrain relief is C0-continuous across Voronoi cell boundaries and noise octaves (no straight-line cliff cuts).
-    const sim::IcoGrid& grid = *nature.sphere.planet.grid;
+    const grid::IcoGrid& grid = *nature.sphere.planet.grid;
     int32_t cellA = 0, cellB = grid.neighbors[0][0];
     for (int32_t c = 0; c < grid.cells; ++c) {
         const petrology::Basement ba = nature.sphere.planet.basement[size_t(c)];
@@ -541,11 +541,11 @@ void testColumnDeterminism() {
 
 void testPolarTransportAndEditPersistence() {
     // DREV-034: minimal-arc geodesic parallel transport stays smooth across |up.z| > 0.999 and directly over the pole.
-    sim::TangentAnchor cur = sim::anchorAt(geometry::normalized(geometry::Vec3{0.0, 0.06, 0.9982}));
+    geometry::TangentAnchor cur = geometry::anchorAt(geometry::normalized(geometry::Vec3{0.0, 0.06, 0.9982}));
     for (int step = 1; step <= 12; ++step) {
         const double y = 0.06 - double(step) * 0.01;
         const geometry::Vec3 nextDir = geometry::normalized(geometry::Vec3{0.0, y, std::sqrt(std::max(0.0, 1.0 - y * y))});
-        const sim::TangentAnchor next = sim::transportAnchor(cur, nextDir);
+        const geometry::TangentAnchor next = geometry::transportAnchor(cur, nextDir);
         const double eastCont = geometry::dot(cur.east, next.east);
         const double det = geometry::dot(geometry::cross(next.east, next.up), next.south);
         expect(eastCont > 0.99, "Parallel transport must keep East continuous across North Pole (no 90 deg jump)");
@@ -683,7 +683,7 @@ void testPolarTransportAndEditPersistence() {
     // 2b. DREV-051: 1 m wide falling slab whose EDGE (not center!) intersects a local voxel water pool must emit Splash!
     {
         auto clearAirHeight = [&](double x, double z) {
-            const geometry::Vec3 u = geometry::normalized(sim::localToEcef(game.anchor, x, 0.0, z));
+            const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(game.anchor, x, 0.0, z));
             return std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, u).ground) + 12.0;
         };
         const Cell poolOrigin = cellAt({feet[0] - 4.0, clearAirHeight(feet[0] - 4.0, feet[2] - 4.0), feet[2] - 4.0});
@@ -853,7 +853,7 @@ void testPolarTransportAndEditPersistence() {
         const auto shiftUp = [&](double metersEast) {
             return geometry::normalized(baseUp * geometry::PlanetRadius + east * metersEast);
         };
-        const geometry::Vec3 uEdit = geometry::normalized(sim::localToEcef(game.anchor, feet[0] + 2.0, 0.0, feet[2] + 2.0));
+        const geometry::Vec3 uEdit = geometry::normalized(geometry::localToEcef(game.anchor, feet[0] + 2.0, 0.0, feet[2] + 2.0));
         const double editAirY = std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, uEdit).ground) + 10.0;
         const Cell editCell = cellAt({feet[0] + 2.0, editAirY, feet[2] + 2.0});
         const Cell waterLoopCell = editCell + Cell{-1, 0, 0};
@@ -866,12 +866,12 @@ void testPolarTransportAndEditPersistence() {
         s1.teleportSphere = shiftUp(0.05);
         advance(game, s1);
         streamUntilReady();
-        const geometry::Vec3 origEcef = sim::localToEcef(
-            sim::anchorAt(baseUp),
+        const geometry::Vec3 origEcef = geometry::localToEcef(
+            geometry::anchorAt(baseUp),
             (editCell.x + 0.5) * double(VoxelSize),
             (editCell.y + 0.5) * double(VoxelSize),
             (editCell.z + 0.5) * double(VoxelSize));
-        const geometry::Vec3 loc1 = sim::ecefToLocal(game.anchor, origEcef);
+        const geometry::Vec3 loc1 = geometry::ecefToLocal(game.anchor, origEcef);
         const Cell cell1 = cellAt({loc1.x, loc1.y, loc1.z});
         setVoxel(game.world, cell1, Material::Air);
         markTerrainChanged(game, std::array{cell1});

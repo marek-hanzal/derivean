@@ -4,14 +4,14 @@
 #include "sphere/type/SphereLandform.hpp"
 
 namespace derivean::core { class Workers; }
+namespace derivean::grid { struct TriangleSample; }
 
 namespace derivean::sim {
 
 struct SpherePlanet;
-struct TriangleSample;
 void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers = nullptr, double stepYears = 0.0,
                            bool runoffAvailable = true);
-LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const TriangleSample& coarse,
+LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const grid::TriangleSample& coarse,
                                           int32_t coarseFace = -1);
 
 struct LandformSample {
@@ -19,7 +19,7 @@ struct LandformSample {
     geometry::Vec3 gradient;
 };
 
-LandformSample sampleSphereLandform(const SphereLandform& landform, const TriangleSample& coarse,
+LandformSample sampleSphereLandform(const SphereLandform& landform, const grid::TriangleSample& coarse,
                                    geometry::Vec3 direction, double footprintM, int32_t coarseFace = -1);
 
 } // namespace derivean::sim

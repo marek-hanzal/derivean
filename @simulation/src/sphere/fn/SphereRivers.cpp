@@ -98,7 +98,7 @@ void exchangeLakeWater(SpherePlanet& planet, std::span<double> evaporation,
 
 RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = false,
                          SphereRiverFunding* riverFunding = nullptr) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     RiverWorkspace& ws = riverWorkspace();
     RiverNetwork& flow = ws.flow;
@@ -685,7 +685,7 @@ void settleSphereLakes(SpherePlanet& planet) {
 
 void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange,
                         SphereRiverFunding* riverFunding) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     if (dtYears > 0.0 && !exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("river exchanges must have one entry per cell");

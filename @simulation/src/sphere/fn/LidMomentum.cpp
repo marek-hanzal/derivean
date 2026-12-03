@@ -6,7 +6,7 @@
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,7 +31,7 @@ struct DrivingForce {
     TangentVector rhs, speed;
 };
 
-void validateFields(const IcoGrid& grid, std::span<const double> lengthSquared,
+void validateFields(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                     std::span<const geometry::Vec3> target, std::span<const geometry::Vec3> velocity,
                     std::span<const LidColumnStress> columnStress, std::span<const geometry::Vec3> slabPull,
                     const LidMomentumGeometry* geometry, std::span<const double> basalDragScale = {}) {
@@ -72,7 +72,7 @@ double forceToleranceSquared(double peakForcingSquared) {
 int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
              std::span<const TangentVector> rhs, std::span<const double> invArea,
              double toleranceSquared, double tolScale, bool rebuildMg, core::Workers* workers) {
-    const IcoGrid& grid = *geometry.grid;
+    const grid::IcoGrid& grid = *geometry.grid;
     const int n = grid.cells;
     const size_t blocks = size_t(lidBlockCount(n));
     ws.partialScalar.resize(blocks);
@@ -90,8 +90,8 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
 
     core::Workers* cgWorkers = n >= LidParallelCells ? workers : nullptr;
 
-    SphereProfile* prof = activeSphereProfile();
-    ScopedSphereTimer solveTimer(prof ? &prof->lidSolveUs : nullptr);
+    profile::StepProfile* prof = profile::activeProfile();
+    profile::ScopedTimer solveTimer(prof ? &prof->lidSolveUs : nullptr);
     if (prof) prof->lidSolves.fetch_add(1, std::memory_order_relaxed);
 
     const LidRow* __restrict rowPtr = ws.rows.data();
@@ -390,7 +390,7 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
 
 } // namespace
 
-const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::span<const double> lidThickness,
+const LidMomentumForcing& prepareLidMomentumForcing(const grid::IcoGrid& grid, std::span<const double> lidThickness,
                                                     std::span<const geometry::Vec3> target,
                                                     std::span<const LidColumnStress> columnStress,
                                                     std::span<const geometry::Vec3> slabPull,
@@ -530,7 +530,7 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
     return f;
 }
 
-void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
+void solveLidMomentumPrepared(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                               std::span<geometry::Vec3> velocity, core::Workers* workers, std::span<LidStrain> strain,
                               const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
                               LidMomentumWorkspace& ws, const LidSolveOptions& options) {
@@ -539,9 +539,9 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
     const auto& frames = geometry.frame;
     core::Workers* asmWorkers = cells >= LidParallelCells ? workers : nullptr;
 
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     {
-        ScopedSphereTimer asmTimer(prof ? &prof->lidAssembleUs : nullptr);
+        profile::ScopedTimer asmTimer(prof ? &prof->lidAssembleUs : nullptr);
         const size_t triCount = grid.triangles.size();
         const size_t edgeCount = grid.edges.size();
         const size_t row4Groups = size_t((cells + 3) / 4);
@@ -720,7 +720,7 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
         });
     }
     if (!strain.empty()) {
-        ScopedSphereTimer strainTimer(prof ? &prof->lidStrainUs : nullptr);
+        profile::ScopedTimer strainTimer(prof ? &prof->lidStrainUs : nullptr);
         recoverLidMomentumStrain(grid, geometry, ws.triangles, ws.tangentVelocity, strain,
                                  ws.triStrain, ws.squared, ws.squaredNoShear, workers,
                                  ws.invLengthSquared, options.recoverShear);
@@ -729,13 +729,13 @@ void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengt
     }
 }
 
-double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
+double lidMomentumForceErrorPrepared(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                                      std::span<const geometry::Vec3> velocity, core::Workers* workers,
                                      const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
                                      LidMomentumWorkspace& ws, bool reuseCachedState) {
     if (grid.cells == 0) return 0.0;
-    SphereProfile* prof = activeSphereProfile();
-    ScopedSphereTimer errTimer(prof ? &prof->lidForceErrUs : nullptr);
+    profile::StepProfile* prof = profile::activeProfile();
+    profile::ScopedTimer errTimer(prof ? &prof->lidForceErrUs : nullptr);
     const size_t triCount = grid.triangles.size();
     core::Workers* workPool = grid.cells >= LidParallelCells ? workers : nullptr;
     const bool canDelta = reuseCachedState
@@ -943,7 +943,7 @@ void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws) {
     ws.triStrain.clear();
 }
 
-void projectLidVelocity(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+void projectLidVelocity(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                         const LidMomentumWorkspace& ws, std::span<geometry::Vec3> velocity, core::Workers* workers) {
     core::Workers* workPool = grid.cells >= LidParallelCells ? workers : nullptr;
     forLidBlocks(grid.cells, workPool, [&](int, int first, int last) {
@@ -952,7 +952,7 @@ void projectLidVelocity(const IcoGrid& grid, const LidMomentumGeometry& geometry
     });
 }
 
-void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared,
+void solveLidMomentum(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                       std::span<const geometry::Vec3> target, std::span<geometry::Vec3> velocity, core::Workers* workers,
                       std::span<LidStrain> strain, std::span<const LidColumnStress> columnStress,
                       std::span<const geometry::Vec3> slabPull, const LidMomentumGeometry* prepared,
@@ -969,7 +969,7 @@ void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared
     solveLidMomentumPrepared(grid, lengthSquared, velocity, workers, strain, geometry, forcing, ws);
 }
 
-double lidMomentumForceError(const IcoGrid& grid, std::span<const double> lengthSquared,
+double lidMomentumForceError(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                              std::span<const geometry::Vec3> target, std::span<const geometry::Vec3> velocity, core::Workers* workers,
                              std::span<const LidColumnStress> columnStress, std::span<const geometry::Vec3> slabPull,
                              const LidMomentumGeometry& geometry, std::span<const double> basalDragScale) {

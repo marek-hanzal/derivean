@@ -1,5 +1,5 @@
 #include "core/service/Workers.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereCoast.hpp"
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/type/SpherePlanet.hpp"
@@ -32,9 +32,9 @@ bool close(double a, double b) {
 
 void testSphereCoast() {
     SpherePlanet original;
-    original.grid = std::make_shared<IcoGrid>(makeIcoGrid(5));
+    original.grid = std::make_shared<grid::IcoGrid>(grid::makeIcoGrid(5));
     const auto& grid = *original.grid;
-    const int sea = locateCell(grid, {1.0, 0.0, 0.0});
+    const int sea = grid::locateCell(grid, {1.0, 0.0, 0.0});
     original.mantle.omega = 7.292115e-5;
     original.seaLevel = 0.0;
     original.surfaceKelvin = 290.0;

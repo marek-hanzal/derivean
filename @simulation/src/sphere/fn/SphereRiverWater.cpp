@@ -10,7 +10,7 @@
 #include "sphere/fn/RiverSection.hpp"
 #include "sphere/fn/SphereChannelFlow.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/type/SphereChannels.hpp"
@@ -60,7 +60,7 @@ bool fitsReach(const Reach& reach, RiverSectionFlow water, double volume, double
 }
 
 int32_t receivingCell(const SpherePlanet& planet, int32_t outlet, float head) {
-    const auto anchor = sphereDetailAnchorAt(*planet.landform->grid, outlet);
+    const auto anchor = grid::detailAnchorAt(*planet.landform->grid, outlet);
     int32_t best = -1;
     double bestWeight = 0.0;
     for (size_t k = 0; k < anchor.v.size(); ++k) {
@@ -74,8 +74,8 @@ int32_t receivingCell(const SpherePlanet& planet, int32_t outlet, float head) {
     return best;
 }
 
-BankSide readBank(const SphereDetailGrid& detail, BankSlot slot, std::span<const float> z) {
-    const auto v = sphereDetailFaceAt(detail, slot.face);
+BankSide readBank(const grid::DetailGrid& detail, BankSlot slot, std::span<const float> z) {
+    const auto v = grid::detailFaceAt(detail, slot.face);
     const int32_t a = v[(slot.bankCorner + 1) % 3], b = v[(slot.bankCorner + 2) % 3], c = v[slot.bankCorner];
     const geometry::Vec3 u = detail.centre[size_t(a)], w = detail.centre[size_t(b)], side = detail.centre[size_t(c)];
     const geometry::Vec3 chord = w - u;
@@ -90,7 +90,7 @@ BankSide readBank(const SphereDetailGrid& detail, BankSlot slot, std::span<const
     return {slot.face, slot.bankCorner, run, rise, area};
 }
 
-bool overlapsIncision(const SphereChannels& cuts, const SphereDetailGrid& detail, const Reach& reach,
+bool overlapsIncision(const SphereChannels& cuts, const grid::DetailGrid& detail, const Reach& reach,
                       geometry::Vec3 from, geometry::Vec3 to) {
     if (cuts.faceOffsets.empty()) return false;
     const auto& left = reach.banks[0];
@@ -99,8 +99,8 @@ bool overlapsIncision(const SphereChannels& cuts, const SphereDetailGrid& detail
     const auto occupied = [&](int32_t f) { return cuts.faceOffsets[size_t(f)] != cuts.faceOffsets[size_t(f) + 1]; };
     if (!occupied(faces[0]) && !occupied(faces[1])) return false;
     const SphereChannel footprint{{from, to,
-        detail.centre[size_t(sphereDetailFaceAt(detail, left.face)[left.bankCorner])],
-        detail.centre[size_t(sphereDetailFaceAt(detail, right.face)[right.bankCorner])]}};
+        detail.centre[size_t(grid::detailFaceAt(detail, left.face)[left.bankCorner])],
+        detail.centre[size_t(grid::detailFaceAt(detail, right.face)[right.bankCorner])]}};
     for (const int32_t f : faces)
         for (uint32_t slot = cuts.faceOffsets[size_t(f)]; slot < cuts.faceOffsets[size_t(f) + 1]; ++slot)
             if (sphereChannelsOverlap(footprint, cuts.cuts[cuts.faceIndices[slot]])) return true;
@@ -117,7 +117,7 @@ std::vector<Reach> resolveReaches(const SpherePlanet& planet, double seconds, co
     std::vector<std::array<BankSlot, 2>> slots(columns.size());
     const auto scan = [&](int begin, int end) {
         for (int32_t f = begin; f < end; ++f) {
-            const auto v = sphereDetailFaceAt(detail, f);
+            const auto v = grid::detailFaceAt(detail, f);
             if (std::any_of(v.begin(), v.end(), [&](int32_t i) {
                     return !columns[size_t(i)].stableBasin || columns[size_t(i)].submerged;
                 })) continue;
@@ -334,7 +334,7 @@ void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, d
     }
 }
 
-RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const TriangleSample& coarse,
+RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const grid::TriangleSample& coarse,
                                   geometry::Vec3 direction, double footprintM, int32_t coarseFace) {
     if (!planet.riverWater || !planet.landform) return {};
     const auto& storage = *planet.riverWater;
@@ -342,7 +342,7 @@ RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const TriangleSam
     if (cuts && !cuts->supported.empty() && storage.channels.size() == cuts->cuts.size() &&
         cuts->supported[size_t(coarse.v[0])] && cuts->supported[size_t(coarse.v[1])] &&
         cuts->supported[size_t(coarse.v[2])]) {
-        const int32_t cf = coarseFace >= 0 ? coarseFace : coarseFaceOf(*planet.grid, coarse.v);
+        const int32_t cf = coarseFace >= 0 ? coarseFace : grid::coarseFaceOf(*planet.grid, coarse.v);
         for (uint32_t slot = cuts->faceOffsets[size_t(cf)]; slot < cuts->faceOffsets[size_t(cf) + 1]; ++slot) {
             const uint32_t i = cuts->faceIndices[slot];
             const auto& water = storage.channels[i];
@@ -364,7 +364,7 @@ RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const TriangleSam
     const auto& detail = *planet.landform->grid;
     if (footprintM > 0.5 * detail.meanSpacing) return {};
     int32_t face = -1;
-    const auto fine = locateSphereDetailTriangle(detail, coarse, &face, coarseFace);
+    const auto fine = grid::locateDetailTriangle(detail, coarse, &face, coarseFace);
     const auto begin = storage.banks.begin() + storage.coarseFaces[size_t(face / 16)];
     const auto end = storage.banks.begin() + storage.coarseFaces[size_t(face / 16 + 1)];
     const auto bank = std::lower_bound(begin, end, face,

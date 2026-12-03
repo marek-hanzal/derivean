@@ -10,7 +10,7 @@
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MeltHeat.hpp"
@@ -20,7 +20,7 @@
 #include "sphere/fn/PlanetRadiation.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
 #include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereLake.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -310,7 +310,7 @@ struct Basin {
     size_t ocean = 0, sill{}, floor{};
 
     Basin() {
-        planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(1));
+        planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(1));
         const auto& g = *planet.grid;
         const auto adjacent = [&](size_t a, int32_t b) {
             const auto first = g.neighbors[a].begin(), last = first + g.degree[a];
@@ -583,7 +583,7 @@ void checkFreshwaterExhaustion() {
            "the terminal cell shares a closed freshwater lake with its actual wet neighbors",
            p.freshwaterVolume, p.surfaceWater);
 
-    auto unequalArea = std::make_shared<IcoGrid>(*p.grid);
+    auto unequalArea = std::make_shared<grid::IcoGrid>(*p.grid);
     unequalArea->area[fixture.ocean] = 12'301'234'567.0;
     p.grid = unequalArea;
     p.elevation[fixture.ocean] = -10000.0f;
@@ -599,7 +599,7 @@ void checkFreshwaterExhaustion() {
 }
 
 void checkNestedLakeSpill() {
-    auto grid = std::make_shared<IcoGrid>();
+    auto grid = std::make_shared<grid::IcoGrid>();
     grid->cells = 5;
     grid->area.assign(5, 1.0);
     grid->centre.assign(5, geometry::Vec3{1, 0, 0});
@@ -695,7 +695,7 @@ void checkCoveredFreshwaterWeather() {
            "test basin holds detached saltwater above reserved freshwater");
 
     SpectralAir air;
-    air.basis = makeSpectralBasis(16);
+    air.basis = spectral::makeSpectralBasis(16);
     const size_t columns = size_t(air.basis.nLat) * size_t(air.basis.nLon);
     air.orography.resize(columns);
     air.landMask.resize(columns);
@@ -720,7 +720,7 @@ void checkCoveredFreshwaterWeather() {
 
 void checkRetainedSeawaterCirculation() {
     SpherePlanet split;
-    split.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+    split.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
     const auto& grid = *split.grid;
     const size_t cells = size_t(grid.cells);
     const int32_t north = int32_t(std::max_element(grid.centre.begin(), grid.centre.end(),
@@ -873,7 +873,7 @@ void checkSediment() {
 
 void checkLakeSedimentOutlet() {
     enum Site { Sea, Outlet, OtherSill, OutletFloor, OtherFloor, OtherInlet, OutletInlet, Count };
-    auto grid = std::make_shared<IcoGrid>();
+    auto grid = std::make_shared<grid::IcoGrid>();
     grid->cells = Count;
     grid->area.assign(Count, 1.0);
     grid->degree.resize(Count);
@@ -941,7 +941,7 @@ void checkMeshIndependentFluvialErosion() {
         constexpr double HeadwaterQ = 1.0e11; // m³/yr
         const double dx = ReachLengthM / double(landCells);
         const int count = landCells + 1; // cell 0 = ocean mouth, 1..landCells = river reach
-        auto grid = std::make_shared<IcoGrid>();
+        auto grid = std::make_shared<grid::IcoGrid>();
         grid->cells = count;
         grid->area.assign(size_t(count), dx * BasinWidthM);
         grid->degree.resize(size_t(count));
@@ -999,7 +999,7 @@ void checkMeshIndependentFluvialErosion() {
     // and alteredCrust.residue removal must be tracked in exchange->removedM3[1].
     {
         auto makeReach = [](double coverM, bool residueOnly) {
-            auto g = std::make_shared<IcoGrid>();
+            auto g = std::make_shared<grid::IcoGrid>();
             g->cells = 2;
             g->area = {1.0e10, 1.0e10};
             g->degree = {1, 1};
@@ -1049,7 +1049,7 @@ void checkMeshIndependentFluvialErosion() {
             constexpr double WidthM = 200'000.0;
             const double dx = SlopeLen / double(slopeCells);
             const int count = slopeCells + 2; // 0 = high land, 1..slopeCells = marine slope, count-1 = abyss
-            auto g = std::make_shared<IcoGrid>();
+            auto g = std::make_shared<grid::IcoGrid>();
             g->cells = count;
             g->area.assign(size_t(count), dx * WidthM);
             g->area[0] = 2.0e11; // semi-arid mountain catchment (Yellow-River-like hyperpycnal flux)
@@ -1128,7 +1128,7 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     // 1. Single warm marine cell on L5 must not produce global land runoff exceeding
     //    available open-water potential evaporation (Budyko 1974; Peixoto & Oort 1992).
     SpherePlanet dryWorld;
-    dryWorld.grid = std::make_shared<IcoGrid>(makeIcoGrid(5));
+    dryWorld.grid = std::make_shared<grid::IcoGrid>(grid::makeIcoGrid(5));
     const auto& g = *dryWorld.grid;
     dryWorld.mantle.omega = 7.292115e-5;
     dryWorld.surfaceKelvin = 300.0;
@@ -1146,7 +1146,7 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     dryWorld.precipitation.assign(g.cells, 0.0f);
     dryWorld.geotherm.assign(g.cells, 0.03f);
     dryWorld.digFloor.assign(g.cells, 10'000.0f);
-    const int sea = locateCell(g, {1.0, 0.0, 0.0});
+    const int sea = grid::locateCell(g, {1.0, 0.0, 0.0});
     dryWorld.elevation[sea] = -100.0f;
     dryWorld.oceanWet[sea] = 1;
     dryWorld.oceanMask[sea] = 1.0f;
@@ -1165,7 +1165,7 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     // 2. Hypopycnal river mouth with dilute (1e8 m^3) sediment must NOT carve a submarine canyon
     //    (Mulder & Syvitski 1995 density criterion).
     SpherePlanet margin;
-    margin.grid = std::make_shared<IcoGrid>(makeIcoGrid(3));
+    margin.grid = std::make_shared<grid::IcoGrid>(grid::makeIcoGrid(3));
     const auto& mg = *margin.grid;
     margin.surfaceKelvin = 290.0;
     margin.salinity = 35.0;
@@ -1440,7 +1440,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
     //    exposure ~ 0 under multi-Myr cumulative incoming sediment load.
     {
         auto makeChain = [] {
-            auto g = std::make_shared<IcoGrid>();
+            auto g = std::make_shared<grid::IcoGrid>();
             g->cells = 3; // 0 = ocean, 1 = coastal plain (500 m), 2 = mountain (3500 m)
             g->area = {1.0e11, 1.0e11, 1.0e11};
             g->degree = {1, 2, 1};
@@ -1479,7 +1479,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
     // 2. Endorheic sink ring-spreading: excess >300 m deposition in a closed basin floor spreads
     //    only onto basin-floor neighbors below the horizontal fill level (never uphill onto high rims).
     {
-        auto g = std::make_shared<IcoGrid>();
+        auto g = std::make_shared<grid::IcoGrid>();
         // 0 = sink floor (100 m), 1..2 = adjacent low basin floor (150 m),
         // 3 = wet eroding highland feeder (3000 m), 4 = dry high mountain rim (3000 m)
         g->cells = 5;
@@ -1525,7 +1525,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
     // 3. Hypopycnal coastal delta progradation: excess shelf-mouth sediment progrades seaward
     //    onto the deeper outer shelf instead of stacking into a single-cell mud tower.
     {
-        auto g = std::make_shared<IcoGrid>();
+        auto g = std::make_shared<grid::IcoGrid>();
         g->cells = 3; // 0 = deep outer shelf (-1200 m), 1 = shallow mouth (-30 m), 2 = steep land (2500 m)
         g->area = {1.0e10, 1.0e10, 1.0e10};
         g->degree = {1, 2, 1};
@@ -1565,7 +1565,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
     //    peaks exceed it deposit the bulk (>85%) hypopycnally onto the coastal shelf while sending
     //    only the flood-peak share down the submarine slope into deep-sea turbidite fans.
     {
-        auto g = std::make_shared<IcoGrid>();
+        auto g = std::make_shared<grid::IcoGrid>();
         g->cells = 4; // 0 = abyssal (-2500 m), 1 = slope (-1600 m), 2 = deep shelf mouth (-900 m), 3 = highland (3500 m)
         g->area = {1.0e10, 1.0e10, 1.0e10, 1.0e10};
         g->degree = {1, 2, 2, 1};
@@ -1649,7 +1649,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
     //    hillslope mass wasting (Roering et al. 1999), delivering sediment downslope while
     //    conserving rock mass and bound crustal water to < 1e-13.
     {
-        auto g = std::make_shared<IcoGrid>();
+        auto g = std::make_shared<grid::IcoGrid>();
         g->cells = 3; // 0 = warm ocean, 1 = proglacial valley, 2 = frozen alpine peak
         g->area = {1.25e10, 1.25e10, 1.25e10};
         g->degree = {1, 2, 1};

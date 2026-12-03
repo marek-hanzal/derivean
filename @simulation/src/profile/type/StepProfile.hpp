@@ -1,12 +1,11 @@
 #pragma once
 
 #include <atomic>
-#include <chrono>
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::profile {
 
-struct SphereProfile {
+struct StepProfile {
     std::atomic<uint64_t> steps{};
     std::atomic<uint64_t> mantleUs{};
     std::atomic<uint64_t> heatPipesUs{};
@@ -56,34 +55,4 @@ struct SphereProfile {
     std::atomic<uint64_t> landformRouteUs{};
 };
 
-inline std::atomic<SphereProfile*>& sphereProfileSlot() {
-    static std::atomic<SphereProfile*> slot{nullptr};
-    return slot;
-}
-
-inline SphereProfile* activeSphereProfile() {
-    return sphereProfileSlot().load(std::memory_order_relaxed);
-}
-
-inline void setActiveSphereProfile(SphereProfile* profile) {
-    sphereProfileSlot().store(profile, std::memory_order_relaxed);
-}
-
-struct ScopedSphereTimer {
-    std::atomic<uint64_t>* target{};
-    std::chrono::steady_clock::time_point start{};
-
-    explicit ScopedSphereTimer(std::atomic<uint64_t>* field) : target(field) {
-        if (target) start = std::chrono::steady_clock::now();
-    }
-
-    ~ScopedSphereTimer() {
-        if (target) {
-            const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now() - start).count();
-            target->fetch_add(uint64_t(elapsed > 0 ? elapsed : 0), std::memory_order_relaxed);
-        }
-    }
-};
-
-} // namespace derivean::sim
+} // namespace derivean::profile

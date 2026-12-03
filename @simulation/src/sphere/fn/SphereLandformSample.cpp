@@ -2,14 +2,14 @@
 
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 
 #include <algorithm>
 
 namespace derivean::sim {
 namespace {
 
-LandformLayers interpolateRelief(const SphereLandform& landform, const TriangleSample& point) {
+LandformLayers interpolateRelief(const SphereLandform& landform, const grid::TriangleSample& point) {
     LandformLayers result{};
     for (size_t k = 0; k < point.v.size(); ++k) {
         const auto& source = landform.relief[point.v[k]];
@@ -19,19 +19,19 @@ LandformLayers interpolateRelief(const SphereLandform& landform, const TriangleS
     return result;
 }
 
-bool hasRelief(const SphereLandform& landform, const TriangleSample& coarse) {
+bool hasRelief(const SphereLandform& landform, const grid::TriangleSample& coarse) {
     return landform.active[coarse.v[0]] || landform.active[coarse.v[1]] || landform.active[coarse.v[2]];
 }
 
 } // namespace
 
-LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const TriangleSample& coarse,
+LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const grid::TriangleSample& coarse,
                                           int32_t coarseFace) {
     if (!hasRelief(landform, coarse)) return {};
-    return interpolateRelief(landform, locateSphereDetailTriangle(*landform.grid, coarse, nullptr, coarseFace));
+    return interpolateRelief(landform, grid::locateDetailTriangle(*landform.grid, coarse, nullptr, coarseFace));
 }
 
-LandformSample sampleSphereLandform(const SphereLandform& landform, const TriangleSample& coarse,
+LandformSample sampleSphereLandform(const SphereLandform& landform, const grid::TriangleSample& coarse,
                                    geometry::Vec3 direction, double footprintM, int32_t coarseFace) {
     const auto& grid = *landform.grid;
     LandformSample sample;
@@ -42,7 +42,7 @@ LandformSample sampleSphereLandform(const SphereLandform& landform, const Triang
     // (fade across [0.5, 1.0] fine spacings to respect Nyquist sampling).
     const double resolved = 1.0 - std::clamp(2.0 * (footprintM / grid.meanSpacing) - 1.0, 0.0, 1.0);
     if (resolved <= 0.0 || !hasRelief(landform, coarse)) return sample;
-    const auto fine = locateSphereDetailTriangle(grid, coarse, nullptr, coarseFace);
+    const auto fine = grid::locateDetailTriangle(grid, coarse, nullptr, coarseFace);
     const auto& [a, b, c] = fine.v;
     if (landform.relief[a] == LandformLayers{} && landform.relief[b] == LandformLayers{}
         && landform.relief[c] == LandformLayers{}) return sample;

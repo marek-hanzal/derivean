@@ -7,10 +7,9 @@
 #include <vector>
 
 namespace derivean::core { class Workers; }
+namespace derivean::grid { struct IcoGrid; }
 
 namespace derivean::sim {
-
-struct IcoGrid;
 struct LidMomentumGeometry;
 struct LidMomentumForcing;
 struct LidMomentumWorkspace;
@@ -44,14 +43,14 @@ struct LidSolveOptions {
 LidMomentumWorkspacePtr makeLidMomentumWorkspace();
 
 // The geometry is reusable for solves on this same immutable grid.
-std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, core::Workers* workers);
+std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const grid::IcoGrid& grid, core::Workers* workers);
 
 // Screening length squared (m²) is the integrated lid viscosity divided by
 // reference basal drag. Zero marks an open cell. Target and warm start use m/yr.
 // Optional rates in yr⁻¹ are area-weighted RMS invariants of the solved sheet.
 // Slab pull is the integrated force in N applied at each attached contact host.
 // Optional basalDragScale scales the local asthenospheric drag relative to BasalDrag.
-void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared,
+void solveLidMomentum(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                       std::span<const geometry::Vec3> target, std::span<geometry::Vec3> velocity, core::Workers* workers,
                       std::span<LidStrain> strain = {}, std::span<const LidColumnStress> columnStress = {},
                       std::span<const geometry::Vec3> slabPull = {}, const LidMomentumGeometry* geometry = nullptr,
@@ -59,7 +58,7 @@ void solveLidMomentum(const IcoGrid& grid, std::span<const double> lengthSquared
 
 // Peak area-normalized force error divided by the solver tolerance. A value
 // at most one satisfies the force criterion for the supplied coefficients.
-double lidMomentumForceError(const IcoGrid& grid, std::span<const double> lengthSquared,
+double lidMomentumForceError(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                              std::span<const geometry::Vec3> target, std::span<const geometry::Vec3> velocity, core::Workers* workers,
                              std::span<const LidColumnStress> columnStress, std::span<const geometry::Vec3> slabPull,
                              const LidMomentumGeometry& geometry, std::span<const double> basalDragScale = {});
@@ -70,7 +69,7 @@ double lidMomentumForceError(const IcoGrid& grid, std::span<const double> length
 // also reports the excess plastic shortening and extension rates (m/yr) localized
 // on each candidate fault relative to its flanking triangles (Buck et al. 2005;
 // Gurnis et al. 2004; Li & Gurnis 2024).
-void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSquared,
+void lidContactCompression(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                            std::span<const geometry::Vec3> velocity, std::span<double> compression,
                            const LidMomentumGeometry& geometry, core::Workers* workers,
                            std::span<const double> nodalPlasticFraction = {},
@@ -82,7 +81,7 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
 // Precompute step-invariant forcing (pressure gradients, bulk weights, RHS,
 // basal drag, and force tolerance) once per rheological step so Picard passes
 // and force-error checks reuse it without reassembling invariant terms.
-const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::span<const double> lidThickness,
+const LidMomentumForcing& prepareLidMomentumForcing(const grid::IcoGrid& grid, std::span<const double> lidThickness,
                                                     std::span<const geometry::Vec3> target,
                                                     std::span<const LidColumnStress> columnStress,
                                                     std::span<const geometry::Vec3> slabPull,
@@ -92,12 +91,12 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
                                                     std::span<const double> passiveDragScale = {},
                                                     std::span<const double> triCompliance = {});
 
-void solveLidMomentumPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
+void solveLidMomentumPrepared(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                               std::span<geometry::Vec3> velocity, core::Workers* workers, std::span<LidStrain> strain,
                               const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
                               LidMomentumWorkspace& ws, const LidSolveOptions& options = {});
 
-double lidMomentumForceErrorPrepared(const IcoGrid& grid, std::span<const double> lengthSquared,
+double lidMomentumForceErrorPrepared(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                                      std::span<const geometry::Vec3> velocity, core::Workers* workers,
                                      const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
                                      LidMomentumWorkspace& ws, bool reuseCachedState = false);
@@ -107,9 +106,9 @@ void saveLidBestPicardState(LidMomentumWorkspace& ws, std::span<const LidStrain>
                             std::vector<LidStrain>& bestRates, std::span<const double> lengths,
                             std::vector<double>& bestLengths, core::Workers* workers = nullptr);
 void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws);
-void projectLidVelocity(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+void projectLidVelocity(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                         const LidMomentumWorkspace& ws, std::span<geometry::Vec3> velocity, core::Workers* workers);
-void recoverLidShearRates(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+void recoverLidShearRates(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                           const LidMomentumForcing& forcing, LidMomentumWorkspace& ws,
                           std::span<const double> lengthSquared, std::span<LidStrain> strain,
                           bool reuseCachedState, core::Workers* workers);

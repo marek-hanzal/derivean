@@ -12,7 +12,7 @@ namespace derivean::sim {
 
 WaveForcing computeWaveForcing(
     const SpherePlanet& planet,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
     double windX,
@@ -43,7 +43,7 @@ WaveForcing computeWaveForcing(
     // Prescribed fair-weather incoming swell (Ardhuin et al. 2009, credits/coasts.md).
     // Exposure to basin-scale water gates the boundary. Geographic directions carry
     // a broad eastward bias and stay coherent through changes of local wind or anchor.
-    const geometry::Vec3 u = normalized(localToEcef(anchor, eyeX, 0.0, eyeZ));
+    const geometry::Vec3 u = normalized(geometry::localToEcef(anchor, eyeX, 0.0, eyeZ));
     const geometry::SurfaceFrame geographic = geometry::geographicFrame(u);
     constexpr std::array<double, 6> distances{512.0, 2000.0, 8000.0, 32000.0, 128000.0, 256000.0};
     constexpr double shelterProbe = 256.0;
@@ -131,7 +131,7 @@ WaveForcing computeWaveForcing(
 
 WaveForcing computeWaveForcing(
     const SphereWorld& world,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
     double windX,

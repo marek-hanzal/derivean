@@ -26,14 +26,14 @@ void testVolcanicAsh() {
     options.seed = 42;
     options.cubeReach = 64;
     Game game(options);
-    const sim::TangentAnchor initial = game.anchor;
+    const geometry::TangentAnchor initial = game.anchor;
     const Cell feet = cellAt(game.physics.feet());
     // Sample 1 m beside the player's capsule so sub-voxel spawn rounding cannot block promotion via overlapsMovingVoxel.
     const auto surface = [&] { return coverSurface(game, feet.x + 8, feet.z); };
     waitFor(game, [&] { return surface().has_value(); }, "the initial dry voxel column must stream");
     const Cell original = *surface();
     const Cell key = chunkOf(original);
-    const auto direction = geometry::normalized(sim::localToEcef(
+    const auto direction = geometry::normalized(geometry::localToEcef(
         initial, (key.x + 0.5) * ChunkMeters, 0.0, (key.z + 0.5) * ChunkMeters));
     constexpr double sigma = 2000.0;
     const double stepMass = materialInfo(Material::VolcanicAsh).density * CoverStepHeight;

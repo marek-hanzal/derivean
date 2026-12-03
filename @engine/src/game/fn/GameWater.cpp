@@ -5,7 +5,7 @@
 #include "astronomy/fn/Tide.hpp"
 #include "game/type/Game.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -52,7 +52,7 @@ Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye, bool* 
 
 // When standing on a coastal hill/mountain beyond the 512 m WaterFlowGrid, probe outward up to 28 km
 // so the visible distant ocean still receives real basin swell and fetch instead of going flat glass.
-Position oceanForcingPoint(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
+Position oceanForcingPoint(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor,
                            const sim::WaterFlowGrid& grid, Position eye, double seaSurfaceY,
                            bool* foundOcean = nullptr) {
     bool found = false;
@@ -93,17 +93,17 @@ Position oceanForcingPoint(const sim::SpherePlanet& planet, const sim::TangentAn
     return eye;
 }
 
-double sampleMarineSeaIce(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
+double sampleMarineSeaIce(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor,
                           Position pt, double seaLevel) {
     if (planet.surfaceWater <= 0.0 || seaLevel < -50000.0 || !planet.grid
         || planet.seaIce.size() != size_t(planet.grid->cells)) {
         return 0.0;
     }
     int32_t hint = -1;
-    const geometry::Vec3 dir = geometry::normalized(sim::localToEcef(anchor, pt[0], seaLevel, pt[2]));
-    sim::TriangleSample tri = sim::locateTriangle(*planet.grid, dir, hint);
+    const geometry::Vec3 dir = geometry::normalized(geometry::localToEcef(anchor, pt[0], seaLevel, pt[2]));
+    grid::TriangleSample tri = grid::locateTriangle(*planet.grid, dir, hint);
     if (!sim::restrictMarineTriangle(planet, seaLevel, tri)) return 0.0;
-    return std::clamp(sim::sampleField(planet.seaIce, tri), 0.0, 1.0);
+    return std::clamp(grid::sampleField(planet.seaIce, tri), 0.0, 1.0);
 }
 
 } // namespace
@@ -111,9 +111,9 @@ double sampleMarineSeaIce(const sim::SpherePlanet& planet, const sim::TangentAnc
 void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& column) {
     const sim::SphereWorld& sw = game.nature.sphere;
     const Position eye = game.physics.eye();
-    const geometry::Vec3 ecefGround = sim::localToEcef(game.anchor, eye[0], column.ground, eye[2]);
+    const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, eye[0], column.ground, eye[2]);
     const sim::SphereSample sample = sim::sampleSphere(sw, ecefGround, &game.terrainCellHint, &column);
-    const geometry::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, sample.wind);
+    const geometry::Vec3 windLocal = geometry::ecefVectorToLocal(game.anchor, sample.wind);
     const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
     const double liquidRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
     // Base optical media are independent of the observer's ground material and
@@ -141,7 +141,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             const double arrivalSec = std::max(0.0, (distM - clampedDist) / kImpactWaveSpeedMs);
             const double tau = sw.instant.seconds - ev.startSeconds;
             if (tau >= arrivalSec && tau <= arrivalSec + 90.0) {
-                const geometry::Vec3 localHit = sim::ecefToLocal(game.anchor, ev.unitDir * (geometry::PlanetRadius + sample.seaLevel));
+                const geometry::Vec3 localHit = geometry::ecefToLocal(game.anchor, ev.unitDir * (geometry::PlanetRadius + sample.seaLevel));
                 const double horiz = std::hypot(localHit.x - eye[0], localHit.z - eye[2]);
                 const double dirX = horiz > 1.0 ? ((localHit.x - eye[0]) / horiz) : 1.0;
                 const double dirZ = horiz > 1.0 ? ((localHit.z - eye[2]) / horiz) : 0.0;
@@ -249,7 +249,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         if (auto* pool = game.nature.bgCrew(); pool && game.nature.planetSnapshot && game.waterFlowJobs.finished) {
             const uint64_t ticket = ++game.waterFlowJobs.tickets;
             const uint64_t epoch = game.anchorEpoch;
-            const sim::TangentAnchor anchor = game.anchor;
+            const geometry::TangentAnchor anchor = game.anchor;
             const geometry::Vec3 moonDir = sw.sky.moon;
             const double seaLvl = sample.seaLevel;
             const double tideH = tide.tideHeight;
@@ -314,7 +314,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         next.waveEnergy *= iceAtten * iceAtten;
     }
     if (game.waveAnchor && geometry::dot(game.waveAnchor->up, game.anchor.up) > 0.99985) {
-        const geometry::Vec3 prev = sim::ecefToLocal(*game.waveAnchor, ecefGround);
+        const geometry::Vec3 prev = geometry::ecefToLocal(*game.waveAnchor, ecefGround);
         sim::rebaseWaveField(next, game.waves, prev.x, prev.z, eye[0], eye[2]);
     }
     game.waveAnchor = game.anchor;
@@ -326,7 +326,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         game.waterEnv.evaporationAt = [&game](Cell point) {
             const auto& world = game.nature.sphere;
             const Position local = cellCenter(point);
-            const geometry::Vec3 ecef = sim::localToEcef(game.anchor, local[0], local[1], local[2]);
+            const geometry::Vec3 ecef = geometry::localToEcef(game.anchor, local[0], local[1], local[2]);
             const double radius = geometry::length(ecef);
             const geometry::Vec3 up = ecef * (1.0 / radius);
             const auto air = sim::sampleSpectralAirAt(world.air, up, radius - geometry::PlanetRadius - sim::weatherDatum(world.planet),
@@ -381,9 +381,9 @@ void projectWaterState(const Game& game, Frame& frame) {
     const auto& world = game.nature.sphere;
     const Position eye = game.physics.eye();
     const auto& anchor = game.anchor;
-    const auto dir = geometry::normalized(sim::localToEcef(anchor, eye[0], 0.0, eye[2]));
+    const auto dir = geometry::normalized(geometry::localToEcef(anchor, eye[0], 0.0, eye[2]));
     for (const auto& signal : sim::tsunamiSignals(world, dir, world.instant.seconds, 4000.0)) {
-        const auto slowness = sim::ecefVectorToLocal(anchor, signal.slowness);
+        const auto slowness = geometry::ecefVectorToLocal(anchor, signal.slowness);
         frame.waves.tsunamis.push_back({signal.age, signal.period, signal.amplitude, signal.depth,
                                        slowness.x, slowness.z});
     }

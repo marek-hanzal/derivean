@@ -1,7 +1,7 @@
 #pragma once
 
 #include "material/constant/Materials.hpp"
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 
 #include <array>
 #include <cstddef>
@@ -47,7 +47,7 @@ struct VolcanicDepositPage {
 };
 
 struct VolcanicDepositRegion {
-    TangentAnchor anchor;
+    geometry::TangentAnchor anchor;
     std::unordered_map<uint32_t, std::shared_ptr<VolcanicDepositPage>> pages;
 };
 
@@ -99,7 +99,7 @@ struct VolcanicFlowGround {
 };
 
 struct VolcanicFlowRegion {
-    TangentAnchor anchor;
+    geometry::TangentAnchor anchor;
     int32_t site{-1};
     uint64_t source{};
     bool silicic{};

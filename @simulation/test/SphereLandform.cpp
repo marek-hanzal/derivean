@@ -5,12 +5,12 @@
 #include "geometry/fn/Metric.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereChannelEvolution.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
 #include "sphere/fn/SphereCoast.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -41,7 +41,7 @@ void require(bool pass, const char* message) {
 
 SpherePlanet slopedDrainage() {
     SpherePlanet world;
-    world.grid = std::make_shared<const IcoGrid>(makeIcoGrid(3));
+    world.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(3));
     const auto& grid = *world.grid;
     world.time = 16e6;
     world.seaLevel = -1800.0;
@@ -102,7 +102,7 @@ std::array<double, 4> checkLayerVolumes(const SphereLandform& landform) {
     return totalMoved;
 }
 
-geometry::Vec3 directionAt(const std::vector<geometry::Vec3>& positions, const TriangleSample& sample) {
+geometry::Vec3 directionAt(const std::vector<geometry::Vec3>& positions, const grid::TriangleSample& sample) {
     return normalized(positions[sample.v[0]] * sample.w[0] + positions[sample.v[1]] * sample.w[1] +
                       positions[sample.v[2]] * sample.w[2]);
 }
@@ -123,9 +123,9 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
     require(best >= 0 && largest > 0.01, "actual river exchange creates measurable dry relief");
 
     const geometry::Vec3 u = fine.centre[best];
-    const auto anchor = sphereDetailAnchorAt(fine, best);
-    const auto coarse = locateTriangle(*regional.grid, u);
-    const auto local = locateSphereDetailTriangle(fine, coarse);
+    const auto anchor = grid::detailAnchorAt(fine, best);
+    const auto coarse = grid::locateTriangle(*regional.grid, u);
+    const auto local = grid::locateDetailTriangle(fine, coarse);
     require(length(u - directionAt(regional.grid->centre, anchor)) < 1e-12 &&
             length(u - directionAt(fine.centre, local)) < 1e-12,
             "the owning coarse face and nested fine triangles locate the same ECEF point");
@@ -181,7 +181,7 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
 void checkShoreline(core::Workers& workers) {
     auto regional = slopedDrainage();
     const auto& grid = *regional.grid;
-    const auto mixed = std::find_if(grid.triangles.begin(), grid.triangles.end(), [&](const IcoTriangle& face) {
+    const auto mixed = std::find_if(grid.triangles.begin(), grid.triangles.end(), [&](const grid::IcoTriangle& face) {
         return std::count_if(face.v.begin(), face.v.end(), [&](int i) { return regional.oceanWet[i]; }) == 1;
     });
     require(mixed != grid.triangles.end(), "the coastal fixture has one wet corner and two dry corners");
@@ -208,7 +208,7 @@ void checkShoreline(core::Workers& workers) {
         return sphereWaterSurface(fineBed) > fineBed.ground;
     };
     for (const double wetWeight : {0.80, 0.98}) {
-        TriangleSample across{mixed->v, {}};
+        grid::TriangleSample across{mixed->v, {}};
         for (size_t k = 0; k < across.v.size(); ++k)
             across.w[k] = regional.oceanWet[across.v[k]] ? wetWeight : 0.5 * (1.0 - wetWeight);
         const bool submerged = std::lerp(DryRiseM, -WetDepthM, wetWeight) < 0.0;
@@ -223,7 +223,7 @@ void checkShoreline(core::Workers& workers) {
         if (wet == 0 || wet == 3) continue;
         const int first = 16 * coarse;
         for (int face = first; face < first + 16; ++face)
-            checkPoint(directionAt(fine.centre, {sphereDetailFaceAt(fine, face), {1.0, 1.0, 1.0}}));
+            checkPoint(directionAt(fine.centre, {grid::detailFaceAt(fine, face), {1.0, 1.0, 1.0}}));
     }
 }
 
@@ -254,7 +254,7 @@ void checkDrainageContinuity(core::Workers& single, core::Workers& parallel) {
     world.elevation[size_t(lakeCell)] -= 600.0f;
     world.freshwaterLevel[size_t(lakeCell)] = double(world.elevation[size_t(lakeCell)]) + 250.0;
 
-    auto detail = makeSphereDetailGrid(world.grid);
+    auto detail = grid::makeDetailGrid(world.grid);
     auto landform = std::make_shared<SphereLandform>();
     landform->grid = detail;
     landform->relief.assign(detail->centre.size(), LandformLayers{});
@@ -373,10 +373,10 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
     // 2b. Coastal cliff retreat & sediment rework exchange conservation (< 1e-12).
     {
         SpherePlanet coast;
-        coast.grid = std::make_shared<const IcoGrid>(makeIcoGrid(4));
+        coast.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(4));
         const auto& grid = *coast.grid;
         const size_t n = size_t(grid.cells);
-        const int sea = locateCell(grid, {1.0, 0.0, 0.0});
+        const int sea = grid::locateCell(grid, {1.0, 0.0, 0.0});
         coast.mantle.omega = 7.292115e-5;
         coast.seaLevel = 0.0;
         coast.surfaceKelvin = 290.0;
@@ -438,7 +438,7 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
     // 2c. Aeolian sand deflation & deposition exchange conservation (< 1e-12).
     {
         SpherePlanet wind;
-        wind.grid = std::make_shared<const IcoGrid>(makeIcoGrid(4));
+        wind.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(4));
         const auto& grid = *wind.grid;
         const size_t n = size_t(grid.cells);
         wind.elevation.assign(n, 100.0f);
@@ -527,7 +527,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         auto world = slopedDrainage();
         const auto& grid = *world.grid;
         auto bed = std::make_shared<SphereLandform>();
-        bed->grid = makeSphereDetailGrid(world.grid);
+        bed->grid = grid::makeDetailGrid(world.grid);
         bed->relief.assign(bed->grid->centre.size(), LandformLayers{});
         bed->active.assign(size_t(grid.cells), 0);
         world.landform = bed;
@@ -549,7 +549,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         std::vector<int> cutsPerOwner(size_t(grid.cells), 0);
         double geometry = 0.0;
         for (const auto& reach : shapes->cuts) {
-            const int32_t owner = locateCellUnit(grid, normalized(reach.rim[0] + reach.rim[1]));
+            const int32_t owner = grid::locateCellUnit(grid, normalized(reach.rim[0] + reach.rim[1]));
             ++cutsPerOwner[size_t(owner)];
             for (int side = 0; side < 2; ++side) {
                 geometry += reach.depthM[1] * channelCutShare(reach.fraction[size_t(side)]) *
@@ -634,8 +634,8 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
             if (cut > deepestCut) {
                 deepestCut = cut;
                 deepestVertex = v;
-                const auto anchor = sphereDetailAnchorAt(detail, v);
-                deepestMargin = sampleField(gorge.elevation, anchor) - gorge.seaLevel;
+                const auto anchor = grid::detailAnchorAt(detail, v);
+                deepestMargin = grid::sampleField(gorge.elevation, anchor) - gorge.seaLevel;
             }
         }
         require(deepestVertex >= 0 && deepestCut > 0.50 * deepestMargin && deepestCut <= deepestMargin,
@@ -648,7 +648,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         auto rec = gorge;
         auto pre = std::make_shared<SphereLandform>(*gorge.landform);
         const double priorDeepest = -double(pre->relief[size_t(deepestVertex)][0]);
-        const double deepestGround = sampleField(rec.elevation, sphereDetailAnchorAt(detail, deepestVertex));
+        const double deepestGround = grid::sampleField(rec.elevation, grid::detailAnchorAt(detail, deepestVertex));
         double minRingElev = double(rec.elevation[size_t(target)]);
         for (int k = 0; k < grid.degree[size_t(target)]; ++k)
             minRingElev = std::min(minRingElev, double(rec.elevation[size_t(grid.neighbors[size_t(target)][k])]));
@@ -686,7 +686,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
 // base matches SphereColumnLoad mechanical crust base to 0 m.
 void checkSubsurfaceLithologyAndMohoAlignment() {
     SpherePlanet world;
-    world.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+    world.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
     const auto& grid = *world.grid;
     const size_t n = size_t(grid.cells);
     world.time = 4.6e9;

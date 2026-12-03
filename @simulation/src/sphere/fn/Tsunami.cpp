@@ -2,7 +2,7 @@
 
 #include "core/fn/Exact.hpp"
 #include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 
 #include <limits>
 #include <numbers>
@@ -21,14 +21,14 @@ double waterDepth(const SpherePlanet& planet, int32_t cell) {
     return std::max(0.0, planet.seaLevel - double(planet.elevation[size_t(cell)]));
 }
 
-geometry::Vec3 incomingDirection(const IcoGrid& grid, const TsunamiArrival& arrival, int32_t cell) {
+geometry::Vec3 incomingDirection(const grid::IcoGrid& grid, const TsunamiArrival& arrival, int32_t cell) {
     if (arrival.upstream < 0 || arrival.upstream == cell) return {};
     const geometry::Vec3 up = grid.centre[size_t(cell)], from = grid.centre[size_t(arrival.upstream)];
     return normalized(up * dot(from, up) - from);
 }
 
 TsunamiSignal signalAt(const SphereWorld& world, const TsunamiSource& source, const TsunamiRoute& route,
-                       geometry::Vec3 u, const TriangleSample& triangle, double calendarSeconds) {
+                       geometry::Vec3 u, const grid::TriangleSample& triangle, double calendarSeconds) {
     const auto& planet = world.planet;
     const auto& grid = *planet.grid;
     double weight = 0.0, travel = 0.0, range = 0.0, depth = 0.0;
@@ -140,7 +140,7 @@ std::vector<TsunamiSignal> tsunamiSignals(const SphereWorld& world, geometry::Ve
     std::vector<TsunamiSignal> signals;
     if (world.tsunamis.sources.empty() || !world.planet.grid) return signals;
     const geometry::Vec3 u = normalized(unitDir);
-    const auto triangle = locateTriangle(*world.planet.grid, u);
+    const auto triangle = grid::locateTriangle(*world.planet.grid, u);
     for (const auto& source : world.tsunamis.sources) {
         const auto signal = signalAt(world, source, world.tsunamis.routes[source.route], u, triangle, calendarSeconds);
         const double margin = marginMeters * length(signal.slowness);

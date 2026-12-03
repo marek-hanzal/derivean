@@ -7,7 +7,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "material/constant/Materials.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 
@@ -31,7 +31,7 @@ struct GlobeTopology {
     std::vector<geometry::Vec3> verts;
     std::vector<std::array<uint32_t, 3>> tris;
     std::vector<uint32_t> indices;
-    std::vector<TriangleSample> samples;
+    std::vector<grid::TriangleSample> samples;
     std::vector<int32_t> coarseFace;
     std::vector<uint32_t> triHead;
     std::vector<uint32_t> triList;
@@ -45,7 +45,7 @@ uint64_t edgePairKey(uint32_t a, uint32_t b) {
     return (uint64_t(lo) << 32) | uint64_t(hi);
 }
 
-int32_t findEdgeBetween(const IcoGrid& grid, int32_t a, int32_t b) {
+int32_t findEdgeBetween(const grid::IcoGrid& grid, int32_t a, int32_t b) {
     const uint8_t deg = grid.degree[size_t(a)];
     for (uint8_t k = 0; k < deg; ++k) {
         if (grid.neighbors[size_t(a)][k] == b) return grid.cellEdges[size_t(a)][k];
@@ -53,7 +53,7 @@ int32_t findEdgeBetween(const IcoGrid& grid, int32_t a, int32_t b) {
     return -1;
 }
 
-std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int subdivideSteps) {
+std::shared_ptr<const GlobeTopology> buildGlobeTopology(const grid::IcoGrid& grid, int subdivideSteps) {
     auto topo = std::make_shared<GlobeTopology>();
     topo->coarseCells = grid.cells;
     topo->coarseTris = grid.triangles.size();
@@ -70,7 +70,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
     std::vector<int32_t> triCoarseFace;
     std::vector<uint8_t> hasSample(size_t(grid.cells), 0);
     for (size_t f = 0; f < grid.triangles.size(); ++f) {
-        const IcoTriangle& t = grid.triangles[f];
+        const grid::IcoTriangle& t = grid.triangles[f];
         for (int k = 0; k < 3; ++k) {
             const size_t vi = size_t(t.v[k]);
             if (!hasSample[vi]) {
@@ -84,7 +84,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
 
     if (subdivideSteps <= 0) {
         topo->tris.reserve(grid.triangles.size());
-        for (const IcoTriangle& t : grid.triangles)
+        for (const grid::IcoTriangle& t : grid.triangles)
             topo->tris.push_back({uint32_t(t.v[0]), uint32_t(t.v[1]), uint32_t(t.v[2])});
     } else if (grid.cellEdges.size() == size_t(grid.cells)
                && grid.degree.size() == size_t(grid.cells)
@@ -98,7 +98,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
         topo->coarseFace.resize(baseVerts + edgeCount, -1);
         coeffSum.resize(baseVerts + edgeCount, 1.0);
         for (size_t ei = 0; ei < edgeCount; ++ei) {
-            const IcoEdge& e = grid.edges[ei];
+            const grid::IcoEdge& e = grid.edges[ei];
             const size_t mv = baseVerts + ei;
             const geometry::Vec3 chord = grid.centre[size_t(e.left)] + grid.centre[size_t(e.right)];
             const double norm = length(chord);
@@ -107,8 +107,8 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
             const int32_t f = e.triA;
             assert(f >= 0 && size_t(f) < grid.triangles.size());
             topo->coarseFace[mv] = f;
-            const IcoTriangle& t = grid.triangles[size_t(f)];
-            TriangleSample s{{t.v[0], t.v[1], t.v[2]}, {0.0, 0.0, 0.0}};
+            const grid::IcoTriangle& t = grid.triangles[size_t(f)];
+            grid::TriangleSample s{{t.v[0], t.v[1], t.v[2]}, {0.0, 0.0, 0.0}};
             for (int k = 0; k < 3; ++k) {
                 if (t.v[k] == e.left || t.v[k] == e.right) s.w[k] = 0.5;
             }
@@ -117,7 +117,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
         topo->tris.reserve(grid.triangles.size() * 4);
         if (subdivideSteps >= 2) triCoarseFace.reserve(grid.triangles.size() * 4);
         for (size_t f = 0; f < grid.triangles.size(); ++f) {
-            const IcoTriangle& t = grid.triangles[f];
+            const grid::IcoTriangle& t = grid.triangles[f];
             const uint32_t v0 = uint32_t(t.v[0]), v1 = uint32_t(t.v[1]), v2 = uint32_t(t.v[2]);
             const int32_t e01 = findEdgeBetween(grid, t.v[0], t.v[1]);
             const int32_t e12 = findEdgeBetween(grid, t.v[1], t.v[2]);
@@ -143,7 +143,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
         coeffSum.reserve(coeffSum.size() + grid.triangles.size() * 3 / 2);
         topo->tris.reserve(grid.triangles.size() * 4);
         if (subdivideSteps >= 2) triCoarseFace.reserve(grid.triangles.size() * 4);
-        const auto split = [&](const IcoTriangle& t, int32_t f, int ia, int ib) -> uint32_t {
+        const auto split = [&](const grid::IcoTriangle& t, int32_t f, int ia, int ib) -> uint32_t {
             const uint32_t a = uint32_t(t.v[ia]), b = uint32_t(t.v[ib]);
             const auto [it, inserted] = mid.emplace(edgePairKey(a, b), uint32_t(topo->verts.size()));
             if (inserted) {
@@ -151,7 +151,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
                 const double norm = length(chord);
                 topo->verts.push_back(chord * (1.0 / norm));
                 coeffSum.push_back(2.0 / norm);
-                TriangleSample s{{t.v[0], t.v[1], t.v[2]}, {0.0, 0.0, 0.0}};
+                grid::TriangleSample s{{t.v[0], t.v[1], t.v[2]}, {0.0, 0.0, 0.0}};
                 s.w[ia] = 0.5;
                 s.w[ib] = 0.5;
                 topo->samples.push_back(s);
@@ -160,7 +160,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
             return it->second;
         };
         for (size_t f = 0; f < grid.triangles.size(); ++f) {
-            const IcoTriangle& t = grid.triangles[f];
+            const grid::IcoTriangle& t = grid.triangles[f];
             const uint32_t v0 = uint32_t(t.v[0]), v1 = uint32_t(t.v[1]), v2 = uint32_t(t.v[2]);
             const uint32_t m01 = split(t, int32_t(f), 0, 1);
             const uint32_t m12 = split(t, int32_t(f), 1, 2);
@@ -189,7 +189,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
         std::vector<std::array<uint32_t, 3>> nextTris;
         nextTris.reserve(parentTris * 4);
         const auto addHomog = [&](uint32_t v, const std::array<int32_t, 3>& orig, std::array<double, 3>& c) {
-            const TriangleSample& s = topo->samples[v];
+            const grid::TriangleSample& s = topo->samples[v];
             const double cs = coeffSum[v];
             for (int k = 0; k < 3; ++k) {
                 if (s.w[k] == 0.0) continue;
@@ -290,7 +290,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
     return topo;
 }
 
-std::shared_ptr<const GlobeTopology> cachedGlobeTopology(const IcoGrid& grid, int subdivideSteps) {
+std::shared_ptr<const GlobeTopology> cachedGlobeTopology(const grid::IcoGrid& grid, int subdivideSteps) {
     assert(subdivideSteps >= 0 && subdivideSteps <= 2);
     if (grid.level >= 0 && grid.level <= 7 && !grid.centre.empty()) {
         const size_t scale = size_t(1) << (2 * grid.level);
@@ -323,7 +323,7 @@ std::shared_ptr<const GlobeTopology> cachedGlobeTopology(const IcoGrid& grid, in
 } // namespace
 
 GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers, bool subdivide) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
 
     // Authoritative L5 (~223 km) subdivides 2x -> ~55.8 km (1:1 vertex-aligned with SphereDetailGrid),
     // L6 (~112 km) subdivides 1x -> ~55.8 km, and L7+ renders without extra subdivision.
@@ -370,7 +370,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
         for (int idx = begin; idx < end; ++idx) {
             const size_t i = size_t(idx);
             const geometry::Vec3 u = verts[i];
-            const TriangleSample& tri = samples[i];
+            const grid::TriangleSample& tri = samples[i];
             const SphereTerrainColumn col = sampleSphereTerrain(planet, tri, u, globeFilter, topo.coarseFace[i]);
             const double elev = col.ground;
 
@@ -387,8 +387,8 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
                             + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
                             + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
             mesh.crust[i] = float(hf);
-            const double divergence = planet.divergence.size() == size_t(grid.cells) ? sampleField(planet.divergence, tri) : 0.0;
-            const double shear = planet.shearRate.size() == size_t(grid.cells) ? sampleField(planet.shearRate, tri) : 0.0;
+            const double divergence = planet.divergence.size() == size_t(grid.cells) ? grid::sampleField(planet.divergence, tri) : 0.0;
+            const double shear = planet.shearRate.size() == size_t(grid.cells) ? grid::sampleField(planet.shearRate, tri) : 0.0;
             // Rates in % per Myr. A zero crossing in volume change alone
             // can't appear as shear. The deviatoric field must dominate.
             mesh.tectonics[i * 3 + 0] = float(std::max(0.0, -divergence) * 1.0e8);
@@ -396,7 +396,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
             mesh.tectonics[i * 3 + 2] = float(std::max(0.0, shear - 0.5 * std::abs(divergence)) * 1.0e8);
 
             const bool hasSst = marineSample && planet.seaSurfaceTemp.size() == size_t(grid.cells);
-            const double temp = hasSst ? sampleField(planet.seaSurfaceTemp, marine) : col.temperatureK;
+            const double temp = hasSst ? grid::sampleField(planet.seaSurfaceTemp, marine) : col.temperatureK;
             const double prec = col.precipitation;
             const double relief = std::max(1.0, col.slope * meshSpacing);
             double lavaCover = 0.0;
@@ -412,7 +412,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
                     lavaCover += tri.w[k] * cover;
                 }
             }
-            const float magma = float(std::clamp(std::max(lavaCover, sampleField(planet.magmaShare, tri)), 0.0, 1.0));
+            const float magma = float(std::clamp(std::max(lavaCover, grid::sampleField(planet.magmaShare, tri)), 0.0, 1.0));
             mesh.meltShare[i] = magma;
             const material::Material surface = lavaSurface ? col.preVolcanicSurface : col.surface;
             const auto& material = material::definitionOf(surface);
@@ -455,9 +455,9 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
                      + planet.oceanCurrent[size_t(marine.v[2])] * marine.w[2])
                     : geometry::Vec3{};
                 const double ice = (planet.seaIce.size() == size_t(grid.cells))
-                    ? std::clamp(sampleField(planet.seaIce, marine), 0.0, 1.0) : 0.0;
+                    ? std::clamp(grid::sampleField(planet.seaIce, marine), 0.0, 1.0) : 0.0;
                 const double upw = (planet.oceanUpwelling.size() == size_t(grid.cells))
-                    ? sampleField(planet.oceanUpwelling, marine) * 86400.0 : 0.0;
+                    ? grid::sampleField(planet.oceanUpwelling, marine) * 86400.0 : 0.0;
                 mesh.oceanFlow[i * 4 + 0] = float(dot(cur, frame.first));
                 mesh.oceanFlow[i * 4 + 1] = float(dot(cur, frame.second));
                 mesh.oceanFlow[i * 4 + 2] = float(ice);

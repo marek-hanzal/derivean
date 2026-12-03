@@ -18,7 +18,7 @@ inline std::array<int, 2> volcanicFlowCoordinates(uint32_t cell) {
     return {int(cell % VolcanicFlowSide) - VolcanicFlowHalfCells, int(cell / VolcanicFlowSide) - VolcanicFlowHalfCells};
 }
 
-geometry::Vec3 volcanicFlowDirection(const TangentAnchor& anchor, uint32_t cell);
+geometry::Vec3 volcanicFlowDirection(const geometry::TangentAnchor& anchor, uint32_t cell);
 const VolcanicDepositCell& volcanicDepositCell(const VolcanicDepositRegion& region, uint32_t cell);
 VolcanicDepositCell& editVolcanicDepositCell(VolcanicDepositRegion& region, uint32_t cell);
 VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snapshot, geometry::Vec3 direction, double filterMeters,

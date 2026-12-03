@@ -19,12 +19,12 @@ constexpr int MaxQuantaPerFrame = 384;
 constexpr double VisibleFlowRangeM = 50000.0;
 constexpr size_t VisibleFlowCells = 2048;
 
-std::optional<TerrainRegion> projectRegion(const sim::TangentAnchor& anchor, sim::VolcanicFlowPatch patch) {
+std::optional<TerrainRegion> projectRegion(const geometry::TangentAnchor& anchor, sim::VolcanicFlowPatch patch) {
     const double angularRadius = patch.radiusM / anchor.radius;
     const double minimumCos = geometry::dot(anchor.up, patch.unitDir) - angularRadius;
     // Even the outer horizon lies well within this tangent-chart domain.
     if (minimumCos <= 0.5) return std::nullopt;
-    const geometry::Vec3 local = sim::ecefToLocal(anchor, patch.unitDir * anchor.radius);
+    const geometry::Vec3 local = geometry::ecefToLocal(anchor, patch.unitDir * anchor.radius);
     const double reach = patch.radiusM / (minimumCos * minimumCos);
     return TerrainRegion{local.x - reach, local.x + reach, local.z - reach, local.z + reach};
 }
@@ -50,7 +50,7 @@ void resolvePlacements(Game& game, double throughCalendar) {
         WorldVoxelEdit& edit = item->second;
         edit.priorContact = placementContact(game, edit.ecef);
         if (!withinLocalProjection(game.anchor, edit.ecef)) continue;
-        const auto local = sim::ecefToLocal(game.anchor, edit.ecef);
+        const auto local = geometry::ecefToLocal(game.anchor, edit.ecef);
         const Cell point = cellAt({local.x, local.y, local.z});
         const auto projected = game.localEditKeys.find(point);
         if (projected == game.localEditKeys.end() || projected->second.empty() ||
@@ -139,8 +139,8 @@ void projectGroundFlows(const Game& game, Frame& frame) {
     const auto samples = sim::volcanicFlowsNear(game.nature.sphere, observer, VisibleFlowRangeM, VisibleFlowCells);
     frame.volcanicFlows.reserve(samples.size());
     for (const sim::VolcanicFlowSample& sample : samples) {
-        const auto floor = sim::ecefToLocal(anchor, sample.unitDir * (anchor.radius + sample.floorAltitudeM));
-        const auto velocity = sim::ecefVectorToLocal(anchor, sample.velocity);
+        const auto floor = geometry::ecefToLocal(anchor, sample.unitDir * (anchor.radius + sample.floorAltitudeM));
+        const auto velocity = geometry::ecefVectorToLocal(anchor, sample.velocity);
         frame.volcanicFlows.push_back({{floor.x, sample.floorAltitudeM, floor.z}, float(sample.depthM),
             float(sample.radiusM), float(sample.temperatureK), float(velocity.x), float(velocity.z),
             float(sample.opticalDepth), sample.kind == sim::VolcanicFlowKind::Lava

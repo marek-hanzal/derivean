@@ -146,14 +146,14 @@ void prepareOcean(const SpherePlanet& planet, OceanWorkspace& ws) {
 }
 
 // Reconstructs cell-centered tangent velocity u = r_hat x grad(psi) from streamfunction psi on IcoGrid.
-geometry::Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const MarineCell& cell, int32_t c) {
+geometry::Vec3 streamVelocityAt(const grid::IcoGrid& grid, const std::vector<double>& psi, const MarineCell& cell, int32_t c) {
     const size_t i = size_t(c);
     const geometry::Vec3 u = grid.centre[i];
     const uint8_t deg = grid.degree[i];
     geometry::Vec3 gradPsi{};
     double wSum = 0.0;
     for (uint8_t k = 0; k < deg; ++k) {
-        const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
+        const grid::IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
         const double sign = (e.left == c) ? 1.0 : -1.0;
         const double psiNb = psi[cell.across[k]];
         const double dPsi = (psiNb - psi[i]) / std::max(e.distance, 1.0);
@@ -240,7 +240,7 @@ double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKe
 }
 
 void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Workers* workers) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     planet.oceanCurrent.assign(n, geometry::Vec3{});
     planet.seaSurfaceTemp.assign(n, float(FreezeTemp));
@@ -325,7 +325,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
             double ekDivSum = 0.0;
             for (uint8_t k = 0; k < deg; ++k) {
                 const int32_t j = cell.across[k];
-                const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
+                const grid::IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
                 const double sign = (e.left == c) ? 1.0 : -1.0;
                 const geometry::Vec3 nOut = e.normal * sign;
                 const geometry::Vec3 tCcw = cross(grid.centre[i], nOut);
@@ -583,7 +583,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
             for (uint8_t f = 0; f < cell.openCount; ++f) {
                 const uint8_t k = cell.openFaces[f];
                 const int32_t j = cell.across[k];
-                const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
+                const grid::IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
                 const double sign = (e.left == c) ? 1.0 : -1.0;
                 const double flux = dot((ws.totalVel[i] + ws.totalVel[size_t(j)]) * 0.5, e.normal * sign) * e.length;
                 const double cij = (std::max(0.0, -flux) + Kappa * e.weight) * invA;

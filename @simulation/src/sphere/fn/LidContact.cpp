@@ -4,7 +4,7 @@
 #include "astronomy/constant/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,7 +14,7 @@
 
 namespace derivean::sim {
 
-void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+void recoverLidMomentumStrain(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                               std::span<const TriangleStress> triangles,
                               std::span<const TangentVector> velocity, std::span<LidStrain> strain,
                               std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
@@ -119,7 +119,7 @@ void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& ge
     }
 }
 
-void recoverLidShearRates(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+void recoverLidShearRates(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                           const LidMomentumForcing& forcing, LidMomentumWorkspace& ws,
                           std::span<const double> lengthSquared, std::span<LidStrain> strain,
                           bool reuseCachedState, core::Workers* workers) {
@@ -187,7 +187,7 @@ void recoverLidShearRates(const IcoGrid& grid, const LidMomentumGeometry& geomet
     });
 }
 
-void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSquared,
+void lidContactCompression(const grid::IcoGrid& grid, std::span<const double> lengthSquared,
                            std::span<const geometry::Vec3> velocity, std::span<double> compression,
                            const LidMomentumGeometry& geometry, core::Workers* workers,
                            std::span<const double> nodalPlasticFraction,
@@ -198,8 +198,8 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
     if (compression.size() != grid.edges.size() || velocity.size() != size_t(grid.cells)
         || lengthSquared.size() != size_t(grid.cells) || geometry.grid != &grid)
         throw std::invalid_argument("lid contact fields do not match the grid");
-    SphereProfile* prof = activeSphereProfile();
-    ScopedSphereTimer contactTimer(prof ? &prof->lidContactUs : nullptr);
+    profile::StepProfile* prof = profile::activeProfile();
+    profile::ScopedTimer contactTimer(prof ? &prof->lidContactUs : nullptr);
     const bool wantClosing = !localizedClosing.empty();
     const bool wantOpening = !localizedOpening.empty();
     const bool wantLocalized = wantClosing || wantOpening;

@@ -186,7 +186,7 @@ void VolcanicFlowEdits::touch(uint32_t cell) {
     maxX = std::max(maxX, x); maxZ = std::max(maxZ, z);
 }
 
-VolcanicFlowPatch VolcanicFlowEdits::patch(const TangentAnchor& anchor) const {
+VolcanicFlowPatch VolcanicFlowEdits::patch(const geometry::TangentAnchor& anchor) const {
     const double x = 0.5 * (minX + maxX) * VolcanicFlowCellM;
     const double z = 0.5 * (minZ + maxZ) * VolcanicFlowCellM;
     const double radius = 0.5 * VolcanicFlowCellM * std::hypot(double(maxX - minX + 1), double(maxZ - minZ + 1));

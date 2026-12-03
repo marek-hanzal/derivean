@@ -12,10 +12,10 @@
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereMantle.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/type/SpherePlanet.hpp"
@@ -39,7 +39,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                                     std::vector<double>* crustalHeatFlux, core::Workers* workers) {
     if (!planet.mantleSurfaceSamples || !planet.mantle.basis || !planet.grid) return;
     const auto& samples = *planet.mantleSurfaceSamples;
-    const SpectralBasis& mb = planet.mantle.spectralBasis();
+    const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
     const bool basisMatches = mb.nLat > 0 && mb.nLon > 0
         && samples.size() == size_t(mb.nLat) * size_t(mb.nLon)
         && mb.mu.size() == size_t(mb.nLat) && mb.cosLat.size() == size_t(mb.nLat)
@@ -105,7 +105,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         const double* __restrict fluxPtr = crustalHeatFlux ? fb.cellFlux.data() : nullptr;
         for (int si = begin; si < end; ++si) {
             const size_t i = size_t(si);
-            const TriangleSample& sample = samples[i];
+            const grid::TriangleSample& sample = samples[i];
             const auto [a, b, c] = sample.v;
             const double ca = condPtr[size_t(a)], cb = condPtr[size_t(b)], cc = condPtr[size_t(c)];
             conductance[i] = ca + sample.w[1] * (cb - ca) + sample.w[2] * (cc - ca);
@@ -134,7 +134,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
     // Physical down-dip slab enthalpy flux (W/m²) centered SlabArcOffsetM past the trench
     // under the overriding plate, normalized conservatively on Gauss-Legendre node areas.
     if (basisMatches && planet.grid && !planet.tectonics.slabBasalt.empty()) {
-        const IcoGrid& grid = *planet.grid;
+        const grid::IcoGrid& grid = *planet.grid;
         const bool hasSlabThermal = planet.tectonics.slabThermalDeficitJ.size() == size_t(grid.cells);
         const double tp = planet.state.mantlePotentialKelvin;
         const double ts = planet.surfaceKelvin;
@@ -278,14 +278,14 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
 
 void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
                          SphereTectonicsScratch* externalScratch) {
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     SphereTectonicsScratch localScratch;
     SphereTectonicsScratch& sc = externalScratch ? *externalScratch : localScratch;
     if (!sc.rheology) sc.rheology = makeSphereRheologyWorkspace();
     if (!sc.subduction) sc.subduction = makeSphereSubductionScratch();
 
     {
-        ScopedSphereTimer timer(prof ? &prof->rheologyUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->rheologyUs : nullptr);
         solveSphereRheology(planet, dtYears, lidHeat, workers, sc.flow, sc.rheology.get());
     }
     planet.tectonics.nucleated = planet.state.lithosphereM > 0.0;
@@ -295,7 +295,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         planet.tectonics.slabPullMass.clear();
         planet.tectonics.slabThermalDeficitJ.clear();
         if (!planet.tectonics.underthrust.empty()) {
-            ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
+            profile::ScopedTimer timer(prof ? &prof->subductionUs : nullptr);
             subductSphereCrustInto(planet, dtYears, planet.tectonics.arcSupply, workers, {}, sc.flow.openedCells,
                                    {}, {}, nullptr, sc.subduction.get());
         }
@@ -303,7 +303,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     }
     // Couple subduction withdrawal and finite-volume crust transport in substeps
     // keeping per-substep outflow CFL <= 0.5 so trench donor cells replenish smoothly.
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     double maxOutflowFrac = 0.0;
     for (int i = 0; i < grid.cells; ++i) {
         double out = 0.0;
@@ -403,7 +403,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
             }
         }
         {
-            ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
+            profile::ScopedTimer timer(prof ? &prof->subductionUs : nullptr);
             subductSphereCrustInto(planet, subDt, sc.totalArc, workers, sc.flow.compression, sc.flow.openedCells,
                                    sc.flux, sc.flow.localizedClosing, &sc.stepEdgeSlip, sc.subduction.get(),
                                    s == 0 ? std::span<const SphereColumnLoad>(sc.flow.columnLoads)
@@ -435,7 +435,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
             }
         }
         {
-            ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
+            profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr);
             moveSphereCrust(planet, sc.flux, subDt, workers, false);
         }
     }
@@ -514,7 +514,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     }
     planet.tectonics.arcSupply.swap(sc.totalArc);
     {
-        ScopedSphereTimer timer(prof ? &prof->crustExchangeUs : nullptr);
+        profile::ScopedTimer timer(prof ? &prof->crustExchangeUs : nullptr);
         exchangeSphereCrust(planet, dtYears, workers);
     }
 }

@@ -43,7 +43,7 @@ void stepSphereMantle(SphereMantle& mantle, MantleLidCooling cooling, const std:
                       double timeYears, double dtYears,
                       std::span<const double> plateVelEast = {},
                       std::span<const double> plateVelNorth = {},
-                      SpectralWorkspace* ws = nullptr,
+                      spectral::SpectralWorkspace* ws = nullptr,
                       core::Workers* workers = nullptr);
 
 // Prepares cached ECEF velocities and polar-ring averages once per step for O(1) cell sampling.
@@ -55,14 +55,14 @@ MantleSample sampleMantleAt(const SphereMantle& mantle, geometry::Vec3 unitDir, 
 MantleSample sampleMantleAt(const SphereMantle& mantle, geometry::Vec3 unitDir, const MantleInterpolation& sample,
                             const MantleSampleCache& cache);
 
-MantleInterpolation mantleInterpolation(const SpectralBasis& basis, geometry::Vec3 unitDir);
+MantleInterpolation mantleInterpolation(const spectral::SpectralBasis& basis, geometry::Vec3 unitDir);
 double interpolateMantle(const MantleInterpolation& sample, std::span<const double> field);
 
 // Computes zero-mean air-loaded Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g))
 // from mantle.temp onto mantle.dynamicTopographyM (Hager & Richards 1989; Forte & Peltier 1987).
-void refreshMantleDynamicTopography(SphereMantle& mantle, SpectralWorkspace* ws = nullptr);
+void refreshMantleDynamicTopography(SphereMantle& mantle, spectral::SpectralWorkspace* ws = nullptr);
 void computeMantleDynamicTopography(const SphereMantle& mantle, std::vector<double>& outGrid,
-                                    SpectralWorkspace* ws = nullptr);
+                                    spectral::SpectralWorkspace* ws = nullptr);
 
 // Samples air-loaded Stokes surface dynamic topography (m) at unit direction on S².
 double sampleMantleDynamicTopographyM(const SphereMantle& mantle, geometry::Vec3 unitDir);

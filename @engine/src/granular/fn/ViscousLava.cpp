@@ -39,7 +39,7 @@ inline double liquidusOf(Material m) {
     return l > 800.0 ? l : 1500.0;
 }
 
-inline geometry::Vec3 cellEcefMeters(const sim::TangentAnchor& anchor, Cell p) {
+inline geometry::Vec3 cellEcefMeters(const geometry::TangentAnchor& anchor, Cell p) {
     const Position c = cellCenter(p);
     const geometry::Vec3 dir = geometry::normalized(anchor.up * anchor.radius + anchor.east * c[0] + anchor.south * c[2]);
     return dir * (anchor.radius + c[1]);

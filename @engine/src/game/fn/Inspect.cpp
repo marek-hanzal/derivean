@@ -23,7 +23,7 @@ const char* basementName(petrology::Basement b) {
 Inspection inspect(Game& game, double x, double z) {
     const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * x + game.anchor.south * z);
     const sim::SphereSample s = sim::sampleSphereSurface(game.nature.sphere, u);
-    const geometry::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, s.wind);
+    const geometry::Vec3 windLocal = geometry::ecefVectorToLocal(game.anchor, s.wind);
     const double radToDeg = 180.0 / std::numbers::pi;
     const double precipMmH = s.precipitation * 3.6e6;
 

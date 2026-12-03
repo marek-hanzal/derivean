@@ -11,13 +11,13 @@
 namespace derivean::sim {
 namespace {
 
-int localVertex(const IcoTriangle& face, int cell) {
+int localVertex(const grid::IcoTriangle& face, int cell) {
     return face.v[0] == cell ? 0 : (face.v[1] == cell ? 1 : 2);
 }
 
 // The grid orders the adjacent edges CCW. Take the triangle following the
 // edge's neighbour in that order so the row visits each incident face once.
-int incidentFace(const IcoGrid& grid, int cell, int side) {
+int incidentFace(const grid::IcoGrid& grid, int cell, int side) {
     const auto& edge = grid.edges[size_t(grid.cellEdges[size_t(cell)][side])];
     const auto& face = grid.triangles[size_t(edge.triA)];
     return face.v[(localVertex(face, cell) + 1) % 3] == grid.neighbors[size_t(cell)][side] ? edge.triA : edge.triB;
@@ -41,7 +41,7 @@ Block2x2 divOuterBlock(TangentVector a, TangentVector b) {
     return {a.x * b.x, a.x * b.y, a.y * b.x, a.y * b.y};
 }
 
-LidMomentumGeometry buildGeometry(const IcoGrid& grid, core::Workers* workers) {
+LidMomentumGeometry buildGeometry(const grid::IcoGrid& grid, core::Workers* workers) {
     LidMomentumGeometry geometry{.grid = &grid};
     const size_t nCells = size_t(grid.cells);
     const size_t nTris = grid.triangles.size();
@@ -213,7 +213,7 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, core::Workers* workers) {
 
 } // namespace
 
-std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, core::Workers* workers) {
+std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const grid::IcoGrid& grid, core::Workers* workers) {
     // Solve viscoplastic plate mechanics natively on authoritative L5 (and any diagnostic grid level)
     // using the exact O(N) geometric multigrid V-cycle PCG hierarchy without coarsening bypasses.
     return std::make_shared<const LidMomentumGeometry>(buildGeometry(grid, workers));

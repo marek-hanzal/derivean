@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::grid {
 
 // Dual edge between two neighbouring Voronoi cells on the subdivided icosahedron. Because the
 // primal triangles are acute everywhere on the sphere, the geodesic segment joining `left` and
@@ -41,7 +41,7 @@ struct IcoGrid {
     int level{};
     int32_t cells{};
     double meanSpacing{};                              // m, sqrt(4πR² / cells)
-    std::vector<geometry::Vec3> centre;                          // unit Vec3 per cell
+    std::vector<geometry::Vec3> centre;                // unit Vec3 per cell
     std::vector<double> area;                          // m², exact spherical Voronoi area (Σ = 4πR²)
     std::vector<double> radius;                        // m, sqrt(area / π)
     std::vector<uint8_t> degree;                       // 5 (indices 0..11) or 6
@@ -49,7 +49,7 @@ struct IcoGrid {
     std::vector<std::array<int32_t, 6>> cellEdges;     // matching edge index into `edges`
     std::vector<IcoEdge> edges;
     std::vector<IcoTriangle> triangles;
-    std::vector<std::array<geometry::Vec3, 6>> slopeWeights;      // tangent slope per metre of relative elevation, in neighbour order
+    std::vector<std::array<geometry::Vec3, 6>> slopeWeights; // tangent slope per metre of relative elevation, in neighbour order
 };
 
-} // namespace derivean::sim
+} // namespace derivean::grid

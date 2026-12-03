@@ -2,7 +2,7 @@
 
 #include "core/service/Workers.hpp"
 #include "core/type/Vec.hpp"
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "sphere/type/SphereWorld.hpp"
 #include "water/type/WaveState.hpp"
 
@@ -28,7 +28,7 @@ struct WaterFlowTerrain {
     uint64_t planetSeed{};
     double planetTime{};
     bool hasPlanet{};
-    TangentAnchor anchor;
+    geometry::TangentAnchor anchor;
     double originX{}, originZ{};
     std::vector<Column> centers;
     std::vector<std::optional<Column>> midpoints;
@@ -37,7 +37,7 @@ struct WaterFlowTerrain {
 // Traces local wind fetch and basin exposure for the incoming swell boundary.
 WaveForcing computeWaveForcing(
     const SpherePlanet& planet,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
     double windX,
@@ -50,7 +50,7 @@ WaveForcing computeWaveForcing(
 
 WaveForcing computeWaveForcing(
     const SphereWorld& world,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
     double windX,
@@ -65,7 +65,7 @@ WaveForcing computeWaveForcing(
 WaterFlowGrid buildWaterFlowGrid(
     const SpherePlanet& planet,
     geometry::Vec3 moonDir,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double seaLevel,
@@ -81,7 +81,7 @@ WaterFlowGrid buildWaterFlowGrid(
 
 WaterFlowGrid buildWaterFlowGrid(
     const SphereWorld& world,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double seaLevel,

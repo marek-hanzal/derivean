@@ -21,7 +21,7 @@
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/type/SpherePlanet.hpp"
@@ -126,10 +126,10 @@ geometry::Vec3 parallelTransport(geometry::Vec3 v, geometry::Vec3 from, geometry
 // so trench-suction motion of the margin sliver itself does not cancel rollback.
 SlabDynamics slabDynamicsForContact(const SpherePlanet& planet, const LidFlow& flow,
                                     const SphereRheologyWorkspace& ws,
-                                    int donor, int overriding, const IcoEdge& edge) {
+                                    int donor, int overriding, const grid::IcoEdge& edge) {
     const double donorLid = lithosphereDepthAt(planet, size_t(donor));
     if (!(donorLid > 0.0)) return {};
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const double intactTe = effectiveElasticThicknessM(planet, size_t(donor), false);
     const double excessKgM2 = flow.columnLoads[size_t(donor)].sinking.excessKgM2;
     const geometry::Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
@@ -210,7 +210,7 @@ void forCells(int n, core::Workers* workers, const Work& fn) {
 
 void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lidHeat,
                                core::Workers* workers, LidFlow& flow, SphereRheologyWorkspace& ws) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const size_t nSize = size_t(n);
     ws.surfaceKelvin.resize(nSize);
@@ -316,7 +316,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     // than tearing a 1-cell back-trench dipole (Conrad & Lithgow-Bertelloni 2002; Schellart 2004).
     constexpr double MegathrustCompliance = MegathrustViscosityPaS / MaximumLithosphereViscosity;
     const double logMegathrustCompliance = core::exact::log(MegathrustCompliance);
-    const auto applyMegathrust = [&](int donor, const IcoEdge& edge, double pullKg) {
+    const auto applyMegathrust = [&](int donor, const grid::IcoEdge& edge, double pullKg) {
         if (donor < 0 || !(edge.length > 0.0) || !(pullKg > 0.0)) return;
         const int overriding = edge.left == donor ? edge.right : edge.left;
         if (contactDisconnected(donor, overriding)) return;
@@ -418,7 +418,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
 
 void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, core::Workers* workers, SphereRheologyWorkspace& ws) {
     if (ws.slabPull.empty()) return;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const auto& paths = planet.tectonics.underthrust;
     const auto& mass = planet.tectonics.slabPullMass;
@@ -517,7 +517,7 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, core::Work
                 const int donor = grid.neighbors[size_t(j)][k];
                 if (!ws.hasOutgoingSlab[size_t(donor)] || contactDisconnected(donor, j)) continue;
                 const int edgeIdx = grid.cellEdges[size_t(j)][k];
-                const IcoEdge& edge = grid.edges[size_t(edgeIdx)];
+                const grid::IcoEdge& edge = grid.edges[size_t(edgeIdx)];
                 if (!(edge.length > 0.0)) continue;
                 double attKg = 0.0;
                 if (hasMass) {
@@ -561,7 +561,7 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, core::Work
 // Returns true when ws.lidWs->tangentVelocity and triStrain match the final committed velocity.
 bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry,
                        const LidMomentumForcing& forcing, core::Workers* workers, SphereRheologyWorkspace& ws) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const size_t nSize = size_t(n);
     auto& lidWs = *ws.lidWs;
@@ -591,7 +591,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     bool stateMatchesBest = false;
     bool hasSavedBest = false;
 
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
         if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
         forCells(n, workers, [&](int begin, int end) {
@@ -823,7 +823,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
 }
 
 void updateDamageAndRates(SpherePlanet& planet, double dtYears, core::Workers* workers, SphereRheologyWorkspace& ws) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const bool hasDamage = planet.tectonics.damage.size() == size_t(n);
     ws.plasticFrac.assign(size_t(n), 0.0);
@@ -921,11 +921,11 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, core::Workers* w
 void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeometry& geometry,
                                core::Workers* workers, SphereRheologyWorkspace& ws, LidFlow& flow,
                                bool reuseCachedState) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int edgeCount = int(grid.edges.size());
     const auto projectFlux = [&](int begin, int end) {
         for (int e = begin; e < end; ++e) {
-            const IcoEdge& edge = grid.edges[size_t(e)];
+            const grid::IcoEdge& edge = grid.edges[size_t(e)];
             if (ws.cachedLid[size_t(edge.left)] <= 0.0 || ws.cachedLid[size_t(edge.right)] <= 0.0) {
                 flow.flux[size_t(e)] = 0.0;
                 continue;
@@ -995,7 +995,7 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
 
 void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
                          LidFlow& flow, SphereRheologyWorkspace* externalWs) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     SphereRheologyWorkspacePtr localWs;
     SphereRheologyWorkspace* wsPtr = externalWs;

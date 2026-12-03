@@ -37,7 +37,7 @@ constexpr double MarineSaltResidenceMyr = 150.0;  // Myr, marine NaCl weathering
 
 double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool localSurface) {
     if (!planet.grid || planet.elevation.size() != size_t(planet.grid->cells)) return 0.0;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const double totalLiquidAndIce = planet.surfaceWater + planet.ledger.iceSheetWater;
     if (totalLiquidAndIce <= 0.0) return 0.0;

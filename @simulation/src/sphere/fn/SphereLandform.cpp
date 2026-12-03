@@ -6,13 +6,13 @@
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/fn/Evaporation.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereChannelEvolution.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/type/SphereChannels.hpp"
 
 #include <algorithm>
@@ -51,7 +51,7 @@ LandformWorkspace& landformWorkspace() {
     return ws;
 }
 
-void buildRegionalColumns(const SpherePlanet& planet, const SphereDetailGrid& detail,
+void buildRegionalColumns(const SpherePlanet& planet, const grid::DetailGrid& detail,
                           bool routing, core::Workers* workers, std::vector<RegionalColumn>& columns) {
     const auto& grid = *planet.grid;
     columns.resize(size_t(grid.cells));
@@ -80,11 +80,11 @@ void buildRegionalColumns(const SpherePlanet& planet, const SphereDetailGrid& de
     else build(0, grid.cells);
 }
 
-LandformColumn readColumn(const SpherePlanet& planet, const SphereDetailGrid& detail,
-                          std::span<const RegionalColumn> regional, int vertex, const TriangleSample& anchor) {
+LandformColumn readColumn(const SpherePlanet& planet, const grid::DetailGrid& detail,
+                          std::span<const RegionalColumn> regional, int vertex, const grid::TriangleSample& anchor) {
     const auto& owner = regional[detail.anchors[vertex].owner];
     LandformColumn column;
-    column.ground = float(sampleField(planet.elevation, anchor));
+    column.ground = float(grid::sampleField(planet.elevation, anchor));
     column.stableBasin = true;
     const auto checkSupport = [&](int index) {
         const auto& source = regional[index];
@@ -114,7 +114,7 @@ LandformColumn readColumn(const SpherePlanet& planet, const SphereDetailGrid& de
     }
     if (wetWeight <= 0.5) {
         head = DryWaterLevel;
-        if (!planet.oceanMask.empty() && sampleField(planet.oceanMask, anchor) > SphereOceanMaskCutoff)
+        if (!planet.oceanMask.empty() && grid::sampleField(planet.oceanMask, anchor) > SphereOceanMaskCutoff)
             head = planet.seaLevel;
     }
     column.solid = solid >= 0.99;
@@ -128,7 +128,7 @@ LandformColumn readColumn(const SpherePlanet& planet, const SphereDetailGrid& de
     return column;
 }
 
-void limitVertexRelief(const SphereDetailGrid& grid, const LandformColumn& column, std::array<double, 4>& h) {
+void limitVertexRelief(const grid::DetailGrid& grid, const LandformColumn& column, std::array<double, 4>& h) {
     // The normalized chord weights used by the coarse and fine triangles
     // have slightly different denominators. Reserve grid.layerGuard on each
     // layer thickness and on the total standing-water head margin so positivity
@@ -165,7 +165,7 @@ void limitVertexRelief(const SphereDetailGrid& grid, const LandformColumn& colum
     }
 }
 
-geometry::Vec3 interpolateVector(std::span<const geometry::Vec3> field, const TriangleSample& point) {
+geometry::Vec3 interpolateVector(std::span<const geometry::Vec3> field, const grid::TriangleSample& point) {
     return field[point.v[0]] * point.w[0] + field[point.v[1]] * point.w[1] + field[point.v[2]] * point.w[2];
 }
 
@@ -174,7 +174,7 @@ geometry::Vec3 upstreamPosition(const SpherePlanet& planet, int cell, double yea
     const geometry::Vec3 u = grid.centre[cell];
     const geometry::Vec3 first = planet.velocity[cell];
     const geometry::Vec3 midpoint = normalized(u - (first - u * dot(u, first)) * (0.5 * yearsPerRadius));
-    const geometry::Vec3 midVelocity = interpolateVector(planet.velocity, locateTriangleUnit(grid, midpoint, cell));
+    const geometry::Vec3 midVelocity = interpolateVector(planet.velocity, grid::locateTriangleUnit(grid, midpoint, cell));
     const geometry::Vec3 tangent = midVelocity - midpoint * dot(midpoint, midVelocity);
     const geometry::Vec3 transported = tangent - (midpoint + u) * (dot(tangent, u) / (1.0 + dot(midpoint, u)));
     return normalized(u - transported * yearsPerRadius);
@@ -185,12 +185,12 @@ double withdrawWeight(const LandformColumn& column, const LandformFlow& flow, si
     return layer < 2 ? flow.rockCut : flow.coverCut;
 }
 
-std::span<const int32_t> ownedVertices(const SphereDetailGrid& detail, int owner) {
+std::span<const int32_t> ownedVertices(const grid::DetailGrid& detail, int owner) {
     return std::span(detail.ownedVertices).subspan(
         size_t(detail.ownerOffsets[owner]), size_t(detail.ownerOffsets[owner + 1] - detail.ownerOffsets[owner]));
 }
 
-void placeRegionalExchange(const SphereDetailGrid& detail,
+void placeRegionalExchange(const grid::DetailGrid& detail,
                            std::span<const LandformColumn> columns,
                            std::span<const LandformFlow> flow, const SphereRiverExchange& exchange,
                            SphereLandform& output, int owner) {
@@ -279,7 +279,7 @@ void reconcileLandform(SpherePlanet& planet, core::Workers* workers) {
                 const int vertex = detail.ownedVertices[size_t(k)];
                 const auto& h = previous->relief[size_t(vertex)];
                 if (h == LandformLayers{}) continue;
-                const auto anchor = sphereDetailAnchorAt(detail, vertex);
+                const auto anchor = grid::detailAnchorAt(detail, vertex);
                 const auto column = readColumn(planet, detail, regional, vertex, anchor);
                 if (!column.solid || !column.stableBasin) {
                     dirtyOwner[size_t(owner)] = 1;
@@ -312,7 +312,7 @@ void reconcileLandform(SpherePlanet& planet, core::Workers* workers) {
             for (int vertex : vertices) {
                 auto& h = target.relief[size_t(vertex)];
                 if (h == LandformLayers{}) continue;
-                const auto anchor = sphereDetailAnchorAt(detail, vertex);
+                const auto anchor = grid::detailAnchorAt(detail, vertex);
                 const auto column = readColumn(planet, detail, regional, vertex, anchor);
                 if (!column.solid || !column.stableBasin) {
                     for (size_t layer = 0; layer < h.size(); ++layer) {
@@ -381,7 +381,7 @@ std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, c
     std::vector<LandformColumn> columns(detail.centre.size());
     const auto read = [&](int begin, int end) {
         for (int i = begin; i < end; ++i)
-            columns[size_t(i)] = readColumn(planet, detail, regional, i, sphereDetailAnchorAt(detail, i));
+            columns[size_t(i)] = readColumn(planet, detail, regional, i, grid::detailAnchorAt(detail, i));
     };
     const int count = int(columns.size());
     if (workers && count >= 4096) workers->parallelFor(count, read, 1024);
@@ -424,7 +424,7 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
     }
 
     auto next = std::make_shared<SphereLandform>();
-    next->grid = previous ? previous->grid : makeSphereDetailGrid(planet.grid);
+    next->grid = previous ? previous->grid : grid::makeDetailGrid(planet.grid);
     const auto& detail = *next->grid;
     const int n = int(detail.centre.size());
     const int coarseCount = planet.grid->cells;
@@ -438,7 +438,7 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
         if (workers && count >= grain * 2) workers->parallelFor(count, work, grain);
         else work(0, count);
     };
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     // The coarse backtrace rejects untouched regions. Fine departures are
     // sampled only where a transported anomaly could reach the parent.
     auto& departure = ws.departure;
@@ -457,7 +457,7 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
         for (int i = begin; i < end; ++i) {
             const auto p = upstreamPosition(planet, i, stepYears / geometry::PlanetRadius);
             departure[size_t(i)] = p - planet.grid->centre[size_t(i)];
-            const int source = locateCellUnit(*planet.grid, p, i);
+            const int source = grid::locateCellUnit(*planet.grid, p, i);
             sourceHint[size_t(i)] = source;
             uint8_t hit = previous->active[size_t(source)];
             if (!hit) {
@@ -488,13 +488,13 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
 
     const auto prepareVertex = [&](int i, int32_t& hint, int32_t& lastCoarseFace) {
         const int owner = detail.anchors[size_t(i)].owner;
-        const auto anchor = sphereDetailAnchorAt(detail, i);
+        const auto anchor = grid::detailAnchorAt(detail, i);
         const auto column = readColumn(planet, detail, regional, i, anchor);
         if (!previous || !column.solid || !column.stableBasin) return column;
         if (moving && affected[size_t(owner)]) {
             const geometry::Vec3 depart = normalized(detail.centre[size_t(i)] + interpolateVector(departure, anchor));
             int32_t coarseFace = -1;
-            const TriangleSample sample = locateTriangleUnit(*planet.grid, depart, hint, &coarseFace, lastCoarseFace);
+            const grid::TriangleSample sample = grid::locateTriangleUnit(*planet.grid, depart, hint, &coarseFace, lastCoarseFace);
             hint = sample.v[0];
             lastCoarseFace = coarseFace;
             next->relief[size_t(i)] = sampleSphereLandformLayers(*previous, sample, coarseFace);
@@ -513,7 +513,7 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
         ws.columns.resize(size_t(n));
         auto& columns = ws.columns;
         {
-            ScopedSphereTimer t(prof ? &prof->landformAdvectUs : nullptr);
+            profile::ScopedTimer t(prof ? &prof->landformAdvectUs : nullptr);
             parallel(coarseCount, 128, [&](int begin, int end) {
                 for (int owner = begin; owner < end; ++owner) {
                     int32_t hint = moving ? sourceHint[size_t(owner)] : owner;
@@ -526,7 +526,7 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
         LandformDrainage drainage;
         std::vector<LandformFlow> flow;
         {
-            ScopedSphereTimer t(prof ? &prof->landformRouteUs : nullptr);
+            profile::ScopedTimer t(prof ? &prof->landformRouteUs : nullptr);
             flow = routeLandformRunoff(detail, columns, next->relief, workers, &drainage);
         }
         channels = evolveSphereChannels(planet, *next, previousCuts, planet.landformExchange, &drainage, stepYears);
@@ -536,7 +536,7 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
         });
         std::fill(planet.landformExchange.begin(), planet.landformExchange.end(), SphereRiverExchange{});
     } else {
-        ScopedSphereTimer t(prof ? &prof->landformAdvectUs : nullptr);
+        profile::ScopedTimer t(prof ? &prof->landformAdvectUs : nullptr);
         auto& affectedOwners = ws.affectedOwners;
         affectedOwners.clear();
         for (int i = 0; i < coarseCount; ++i)

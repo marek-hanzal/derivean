@@ -55,7 +55,7 @@ struct OceanBoundary {
     double sea;
     SolidBoundsXZ solidBounds;
     const sim::SpherePlanet* planet;
-    const sim::TangentAnchor* anchor;
+    const geometry::TangentAnchor* anchor;
     int remaining{MaxCoastalPathChecks};
 };
 
@@ -71,7 +71,7 @@ bool isOpenExteriorSea(const OceanBoundary& ocean, int vx, int passY, int vz) {
             !world.streamed->loaded.contains(ck) && !world.streamed->sky.contains({ck.x, 0, ck.z});
         if (!outsideLoadedExtent) return false;
         if (planet && anchor) {
-            const geometry::Vec3 u = geometry::normalized(sim::localToEcef(
+            const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(
                 *anchor,
                 (double(vx) + 0.5) * double(VoxelSize),
                 double(passY) * double(VoxelSize),
@@ -210,7 +210,7 @@ void stepCoastalWaves(
     Position eye,
     uint64_t& cursor,
     const sim::SpherePlanet* planet,
-    const sim::TangentAnchor* anchor,
+    const geometry::TangentAnchor* anchor,
     const sim::WaterFlowGrid* flow) {
     // Only operate when the world has an ocean and the player is near sea level.
     if (field.seaLevel < -50000.0) return;
@@ -303,7 +303,7 @@ void stepCoastalWaves(
 }
 
 void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::SphereWorld& sphere,
-                      const sim::TangentAnchor& anchor, double calendarSeconds) {
+                      const geometry::TangentAnchor& anchor, double calendarSeconds) {
     if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
     const auto& planet = sphere.planet;
     const double meanSea = planet.seaLevel;
@@ -334,7 +334,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
     for (size_t i = 0; i < chunks.size() && ocean.remaining > 0; ++i) {
         const Cell key = chunks[(water.ticks + i) % chunks.size()];
         const int baseX = key.x * ChunkSide, baseZ = key.z * ChunkSide;
-        const auto dir = geometry::normalized(sim::localToEcef(anchor, (baseX + ChunkSide / 2) * VoxelSize,
+        const auto dir = geometry::normalized(geometry::localToEcef(anchor, (baseX + ChunkSide / 2) * VoxelSize,
                                                          0.0, (baseZ + ChunkSide / 2) * VoxelSize));
         // Look a chunk either side of the front before taking any voxel samples.
         if (sim::tsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
@@ -377,10 +377,10 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
                         if (!open) continue;
                     }
                     const double h = sea - (bottom ? *bottom + 1 : bedMin) * VoxelSize;
-                    const auto u = geometry::normalized(sim::localToEcef(anchor, (donor.x + 0.5) * VoxelSize,
+                    const auto u = geometry::normalized(geometry::localToEcef(anchor, (donor.x + 0.5) * VoxelSize,
                                                                     0.0, (donor.z + 0.5) * VoxelSize));
                     const auto wave = sim::sampleTsunami(sphere, u, h, calendarSeconds);
-                    const auto flow = sim::ecefVectorToLocal(anchor, wave.velocity);
+                    const auto flow = geometry::ecefVectorToLocal(anchor, wave.velocity);
                     if (wave.height <= 0.0 || flow.x * off.x + flow.z * off.z >= 0.0) continue;
                     const double surface = sea + wave.height;
                     if (surface <= head) continue;

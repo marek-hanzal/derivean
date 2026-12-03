@@ -1,7 +1,7 @@
 // Cohesive SpherePlanet hypsometry, Meybeck relief, Earth-gate and column diagnostic owner (267 lines).
 #include "sphere/fn/SphereHypsometry.hpp"
 
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -31,7 +31,7 @@ double weightedQuantile(std::vector<std::pair<double, double>>& samples, double 
 
 // Steepest-descent connectivity to ocean cells on the sphere grid (Meybeck et al. 2001).
 std::vector<uint8_t> endsInlandSphere(const SpherePlanet& planet, bool hasOcean) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     std::vector<int32_t> next(size_t(n), -1);
     for (int i = 0; i < n; ++i) {
@@ -73,7 +73,7 @@ std::vector<uint8_t> endsInlandSphere(const SpherePlanet& planet, bool hasOcean)
 SphereHypsometry measureSphereHypsometry(const SpherePlanet& planet) {
     SphereHypsometry h{};
     if (!planet.grid || planet.elevation.empty()) return h;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     h.icoLevel = grid.level;
     h.hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > DryWaterLevel * 0.5 && planet.oceanWet.size() == size_t(n);

@@ -16,12 +16,12 @@
 #include "hydrology/fn/Evaporation.hpp"
 #include "physics/constant/Earth.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 
 #include <algorithm>
 #include <array>
@@ -89,7 +89,7 @@ struct StaticClimateTable {
     std::vector<double> convergence;
 };
 
-std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, double hadleyRad, core::Workers* workers) {
+std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& grid, double hadleyRad, core::Workers* workers) {
     static const double ModernHadleyRad = hadleyLatitudeRad(7.292115e-5);
     constexpr int ModernBucket = 80;
     constexpr double BucketStep = 0.02;
@@ -156,7 +156,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
             for (int step = 0; step < UpwindSteps; ++step) {
                 const geometry::Vec3 wDir = tbl->tradeWind[size_t(hint)];
                 pos = normalized(pos - wDir * UpwindStepRad);
-                const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
+                const grid::TriangleSample tri = grid::locateTriangleUnit(grid, pos, hint);
                 hint = tri.v[0];
                 tbl->upwindSamples[size_t(c) * size_t(UpwindSteps) + size_t(step)] = {
                     tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}
@@ -193,7 +193,7 @@ double hydrostaticDatum(const SpherePlanet& planet, core::Workers* workers) {
     // The bulk atmospheric pressure is the weight per area at the actual
     // surface. Reduce the exponential profile to the height with that mean.
     // Fitzpatrick (2016), Eq. 13.8, credits/atmosphere.md.
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int blockSize = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + blockSize - 1) / blockSize;
     // Use the same WeatherScaleHeight as hydrostatic station-pressure reduction (SphereQuery / Waves)
@@ -223,7 +223,7 @@ double hydrostaticDatum(const SpherePlanet& planet, core::Workers* workers) {
 
 void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                      const std::vector<float>* oceanTemperature, core::Workers* workers) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const bool hasWater = planet.surfaceWater > 0.0;
     const bool hasFreshwater = planet.freshwaterVolume > 0.0 && !planet.freshwaterLevel.empty();
     const double datum = weatherDatum(planet);
@@ -253,7 +253,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const double effHadleyRad = staticTable ? staticTable->hadleyRad : hadleyRad;
     const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr);
     if (!useStaticUpwind) {
-        if (SphereProfile* prof = activeSphereProfile())
+        if (profile::StepProfile* prof = profile::activeProfile())
             prof->dynamicUpwindSteps.fetch_add(1, std::memory_order_relaxed);
     }
     // Clausius-Clapeyron radiative-convective hydrological intensity scaling (Held & Soden 2006;
@@ -366,7 +366,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     } else {
                         const geometry::Vec3 wDir = ws.cellWindDir[size_t(hint)];
                         pos = normalized(pos - wDir * UpwindStepRad);
-                        const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
+                        const grid::TriangleSample tri = grid::locateTriangleUnit(grid, pos, hint);
                         hint = tri.v[0];
                         sample = {tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}};
                     }

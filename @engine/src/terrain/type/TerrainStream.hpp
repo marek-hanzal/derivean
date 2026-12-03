@@ -64,7 +64,7 @@ struct TerrainStream {
     double builtMs{};
 };
 
-void advanceStream(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, uint64_t epoch,
+void advanceStream(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& anchor, uint64_t epoch,
                    VoxelWorld& world, const EditStore& edits, Position feet, double speed);
 void resetStream(TerrainStream& stream, VoxelWorld& world, uint64_t newEpoch);
 void invalidateTerrain(TerrainStream& stream, std::span<const TerrainRegion> regions);

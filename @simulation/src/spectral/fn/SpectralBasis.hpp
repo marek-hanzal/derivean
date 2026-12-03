@@ -1,11 +1,11 @@
 #pragma once
 
-#include "sphere/type/SpectralBasis.hpp"
+#include "spectral/type/SpectralBasis.hpp"
 
 #include <memory>
 #include <span>
 
-namespace derivean::sim {
+namespace derivean::spectral {
 
 // Builds the Gauss-Legendre quadrature, northern-hemisphere orthonormal P_lm / dP_lm,
 // and precomputed radix-2 FFT tables for triangular truncation T.
@@ -38,4 +38,4 @@ void helmholtzToroidal(const SpectralBasis& b, std::span<const double> east, std
                        std::vector<double>& toroidalEast, std::vector<double>& toroidalNorth,
                        SpectralWorkspace* ws = nullptr);
 
-} // namespace derivean::sim
+} // namespace derivean::spectral

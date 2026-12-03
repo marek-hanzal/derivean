@@ -8,7 +8,7 @@
 #include "physics/constant/Earth.hpp"
 #include "sphere/fn/MantleStokes.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -36,7 +36,7 @@ double computeMantleStokesScale(double potentialKelvin, double surfaceKelvin) {
 }
 
 void zeroMantleFlow(SphereMantle& m) {
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
     m.velEast.assign(total, 0.0);
     m.velNorth.assign(total, 0.0);
@@ -57,8 +57,8 @@ void scaleMantleVelocity(SphereMantle& m, double factor) {
 
 void solveStokesFromSpectral(SphereMantle& m, const std::vector<double>& tRe,
                              const std::vector<double>& tIm, double stokesScale,
-                             SpectralWorkspace* ws) {
-    const SpectralBasis& b = m.spectralBasis();
+                             spectral::SpectralWorkspace* ws) {
+    const spectral::SpectralBasis& b = m.spectralBasis();
     if (!(stokesScale > 0.0)) {
         zeroMantleFlow(m);
         return;
@@ -67,7 +67,7 @@ void solveStokesFromSpectral(SphereMantle& m, const std::vector<double>& tRe,
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         const double w = mOrd == 0 ? 1.0 : 2.0;
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, mOrd);
+            const int k = spectral::spectralMode(b.truncation, l, mOrd);
             power += w * (tRe[size_t(k)] * tRe[size_t(k)] + tIm[size_t(k)] * tIm[size_t(k)]);
         }
     }
@@ -81,7 +81,7 @@ void solveStokesFromSpectral(SphereMantle& m, const std::vector<double>& tRe,
     std::vector<double> divRe(size_t(b.modes), 0.0), divIm(size_t(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, mOrd);
+            const int k = spectral::spectralMode(b.truncation, l, mOrd);
             const double potentialGain = stokesScale * geometry::PlanetRadius * stokesGain[size_t(l)];
             const double divergenceGain = potentialGain / b.lapInv[size_t(k)];
             phiRe[size_t(k)] = tRe[size_t(k)] * potentialGain;
@@ -90,8 +90,8 @@ void solveStokesFromSpectral(SphereMantle& m, const std::vector<double>& tRe,
             divIm[size_t(k)] = tIm[size_t(k)] * divergenceGain;
         }
     }
-    toGrid(b, divRe, divIm, m.divergence, ws);
-    gradFromScalar(b, phiRe, phiIm, m.velEast, m.velNorth, ws);
+    spectral::toGrid(b, divRe, divIm, m.divergence, ws);
+    spectral::gradFromScalar(b, phiRe, phiIm, m.velEast, m.velNorth, ws);
 
     double energy = 0.0, peakSquared = 0.0, area = 0.0;
     for (int row = 0; row < b.nLat; ++row) {
@@ -111,14 +111,14 @@ void solveStokesFromSpectral(SphereMantle& m, const std::vector<double>& tRe,
     m.lastStokesScale = stokesScale;
 }
 
-void solveStokesVelocityField(SphereMantle& m, double stokesScale, SpectralWorkspace* ws) {
-    const SpectralBasis& b = m.spectralBasis();
+void solveStokesVelocityField(SphereMantle& m, double stokesScale, spectral::SpectralWorkspace* ws) {
+    const spectral::SpectralBasis& b = m.spectralBasis();
     if (!(stokesScale > 0.0)) {
         zeroMantleFlow(m);
         return;
     }
     std::vector<double> tRe, tIm;
-    toSpectral(b, m.temp, tRe, tIm, ws);
+    spectral::toSpectral(b, m.temp, tRe, tIm, ws);
     solveStokesFromSpectral(m, tRe, tIm, stokesScale, ws);
 }
 
@@ -153,7 +153,7 @@ void setMantleConvectionSpeed(SphereMantle& m, double speedMPerYear) {
     m.rmsSpeed = speedMPerYear;
 }
 
-MantleInterpolation mantleInterpolationLatLon(const SpectralBasis& b, double lat, double lon) {
+MantleInterpolation mantleInterpolationLatLon(const spectral::SpectralBasis& b, double lat, double lon) {
     const int nLat = b.nLat, nLon = b.nLon;
     double l = std::fmod(lon, 2.0 * std::numbers::pi);
     if (l < 0.0) l += 2.0 * std::numbers::pi;
@@ -170,7 +170,7 @@ MantleInterpolation mantleInterpolationLatLon(const SpectralBasis& b, double lat
     return {{j0 * nLon + i0, j0 * nLon + i1, j1 * nLon + i0, j1 * nLon + i1}, wi, wj};
 }
 
-geometry::Vec3 nodeVelocityEcef(const SpectralBasis& b, std::span<const double> eastField,
+geometry::Vec3 nodeVelocityEcef(const spectral::SpectralBasis& b, std::span<const double> eastField,
                       std::span<const double> northField, int idx) {
     const int j = idx / b.nLon;
     const int i = idx - j * b.nLon;
@@ -183,7 +183,7 @@ geometry::Vec3 nodeVelocityEcef(const SpectralBasis& b, std::span<const double> 
 
 MantleSampleCache prepareMantleSampleCache(const SphereMantle& m) {
     MantleSampleCache cache;
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
     cache.velEcef.resize(total);
@@ -212,7 +212,7 @@ MantleSampleCache prepareMantleSampleCache(const SphereMantle& m) {
     return cache;
 }
 
-MantleInterpolation mantleInterpolation(const SpectralBasis& b, geometry::Vec3 unitDir) {
+MantleInterpolation mantleInterpolation(const spectral::SpectralBasis& b, geometry::Vec3 unitDir) {
     const geometry::Vec3 u = normalized(unitDir);
     const double lat = core::exact::asin(std::clamp(u.z, -1.0, 1.0));
     const double lon = core::exact::atan2(u.y, u.x);
@@ -230,7 +230,7 @@ double interpolateMantle(const MantleInterpolation& sample, std::span<const doub
 MantleSample sampleMantleAt(const SphereMantle& m, geometry::Vec3 unitDir, const MantleInterpolation& sample,
                             const MantleSampleCache& cache) {
     const geometry::Vec3 u = normalized(unitDir);
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const auto [na, nb, nc, nd] = sample.nodes;
     const double x = sample.longitude, y = sample.latitude;
     geometry::Vec3 vel3 = (cache.velEcef[size_t(na)] * (1.0 - x) + cache.velEcef[size_t(nb)] * x) * (1.0 - y)
@@ -254,7 +254,7 @@ MantleSample sampleMantleAt(const SphereMantle& m, geometry::Vec3 unitDir, const
 
 MantleSample sampleMantleAt(const SphereMantle& m, geometry::Vec3 unitDir, const MantleInterpolation& sample) {
     const geometry::Vec3 u = normalized(unitDir);
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const auto [na, nb, nc, nd] = sample.nodes;
     const double x = sample.longitude, y = sample.latitude;
     const geometry::Vec3 va = nodeVelocityEcef(b, m.velEast, m.velNorth, na);

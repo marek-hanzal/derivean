@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "voxel/type/Cover.hpp"
 
 #include <optional>
@@ -35,7 +35,7 @@ std::optional<geometry::Vec3> projectedCoverOrigin(const Game& game, Cell surfac
 int depositCover(Game& game, Cell surface, Material material, int sixteenths);
 void depositCover(Game& game, Material material, std::span<CoverDeposit> deposits);
 
-void reanchorTerrainCover(Game& game, const sim::TangentAnchor& previous);
+void reanchorTerrainCover(Game& game, const geometry::TangentAnchor& previous);
 void restoreTerrainCover(Game& game);
 
 } // namespace derivean

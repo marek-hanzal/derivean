@@ -80,7 +80,7 @@ void receive(FarCubes& far) {
     }
 }
 
-void build(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor) {
+void build(FarCubes& far, Nature& nature, const geometry::TangentAnchor& anchor) {
     core::Workers* pool = nature.bgCrew();
     if (!pool) return;
     const size_t capacity = 2 * size_t(pool->threads());
@@ -134,7 +134,7 @@ void show(FarCubes& far, CubeDelta& delta) {
 
 } // namespace
 
-void advanceCubes(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor, uint64_t epoch,
+void advanceCubes(FarCubes& far, Nature& nature, const geometry::TangentAnchor& anchor, uint64_t epoch,
                   Position eye, double clearance, double speed, CubeDelta& delta) {
     far.epoch = epoch;
     receive(far);

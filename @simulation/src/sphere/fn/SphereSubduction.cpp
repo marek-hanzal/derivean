@@ -12,7 +12,7 @@
 #include "physics/constant/Earth.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SedimentMelting.hpp"
@@ -21,7 +21,7 @@
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/type/SpherePlanet.hpp"
@@ -35,8 +35,8 @@
 namespace derivean::sim {
 
 struct ArcGeometry {
-    std::shared_ptr<const IcoGrid> grid;
-    std::vector<std::array<TriangleSample, 2>> wedge;
+    std::shared_ptr<const grid::IcoGrid> grid;
+    std::vector<std::array<grid::TriangleSample, 2>> wedge;
 };
 
 namespace {
@@ -47,7 +47,7 @@ geometry::Vec3 parallelTransport(geometry::Vec3 v, geometry::Vec3 from, geometry
 
 // Projects volcanic-arc delivery `arcOffsetM` behind the trench along the overriding
 // great-circle normal on the icosahedral mesh (Syracuse & Abers 2006; Lallemand et al. 2005).
-TriangleSample projectArcWedge(const IcoGrid& mesh, int32_t edgeIndex, int side, double arcOffsetM) {
+grid::TriangleSample projectArcWedge(const grid::IcoGrid& mesh, int32_t edgeIndex, int side, double arcOffsetM) {
     const auto& edge = mesh.edges[size_t(edgeIndex)];
     const double angle = std::clamp(arcOffsetM, 0.0, geometry::PlanetRadius) / geometry::PlanetRadius;
     double across = 0.0, along = 1.0;
@@ -55,7 +55,7 @@ TriangleSample projectArcWedge(const IcoGrid& mesh, int32_t edgeIndex, int side,
     const geometry::Vec3 trench = normalized(mesh.centre[size_t(edge.left)] + mesh.centre[size_t(edge.right)]) * along;
     const geometry::Vec3 toward = edge.normal * (side == 0 ? 1.0 : -1.0);
     const int32_t overriding = side == 0 ? edge.right : edge.left;
-    auto wedge = locateTriangle(mesh, trench + toward * across, overriding);
+    auto wedge = grid::locateTriangle(mesh, trench + toward * across, overriding);
     double weight = 0.0;
     for (size_t k = 0; k < wedge.v.size(); ++k) {
         if (dot(mesh.centre[size_t(wedge.v[k])], toward) <= 0.0) wedge.w[k] = 0.0;
@@ -69,10 +69,10 @@ TriangleSample projectArcWedge(const IcoGrid& mesh, int32_t edgeIndex, int side,
     return wedge;
 }
 
-std::shared_ptr<const ArcGeometry> buildArcGeometry(std::shared_ptr<const IcoGrid> grid, core::Workers* workers) {
+std::shared_ptr<const ArcGeometry> buildArcGeometry(std::shared_ptr<const grid::IcoGrid> grid, core::Workers* workers) {
     auto geometry = std::make_shared<ArcGeometry>();
     geometry->grid = std::move(grid);
-    const IcoGrid& mesh = *geometry->grid;
+    const grid::IcoGrid& mesh = *geometry->grid;
     geometry->wedge.resize(mesh.edges.size());
 
     // Syracuse & Abers (2006), Fig. 8b, credits/planet.md. Baseline cache at the midpoint
@@ -90,7 +90,7 @@ std::shared_ptr<const ArcGeometry> buildArcGeometry(std::shared_ptr<const IcoGri
     return geometry;
 }
 
-void supplyWedge(std::span<ArcSupply> arc, const TriangleSample& wedge, ArcSupply released,
+void supplyWedge(std::span<ArcSupply> arc, const grid::TriangleSample& wedge, ArcSupply released,
                  std::vector<int32_t>* touchedCells = nullptr,
                  std::vector<double>* stepArcWater = nullptr) {
     const auto addCell = [&](int32_t cell, double basalt, double water, double sweptAreaM2, double activeLengthMYears) {
@@ -121,7 +121,7 @@ void supplyWedge(std::span<ArcSupply> arc, const TriangleSample& wedge, ArcSuppl
     addCell(wedge.v[largest], remainder.basalt, remainder.water, remainder.sweptAreaM2, remainder.activeLengthMYears);
 }
 
-void supplySedimentMelt(std::span<MagmaticCrust> magma, const TriangleSample& wedge, MagmaticStock melt) {
+void supplySedimentMelt(std::span<MagmaticCrust> magma, const grid::TriangleSample& wedge, MagmaticStock melt) {
     const size_t largest = size_t(std::max_element(wedge.w.begin(), wedge.w.end()) - wedge.w.begin());
     MagmaticStock remainder = melt;
     for (size_t k = 0; k < wedge.v.size(); ++k) {
@@ -143,7 +143,7 @@ void supplySedimentMelt(std::span<MagmaticCrust> magma, const TriangleSample& we
     dst.water += remainder.water;
 }
 
-void relaminateFelsic(std::span<double> felsic, const TriangleSample& wedge, double volume) {
+void relaminateFelsic(std::span<double> felsic, const grid::TriangleSample& wedge, double volume) {
     if (felsic.empty() || !(volume > 0.0)) return;
     const size_t largest = size_t(std::max_element(wedge.w.begin(), wedge.w.end()) - wedge.w.begin());
     double remainder = volume;
@@ -176,7 +176,7 @@ SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basa
     return withdrawn;
 }
 
-double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, double intactElasticThicknessM,
+double forcedSlideM(const grid::IcoEdge& edge, double compression, double donorLid, double intactElasticThicknessM,
                     double damage, double faultPlasticM, double massExcess, double attachedExcess, double wantedM,
                     double dipRad) {
     // Elastic bending work per trench metre F_bend = D(Te,bend) / (2 R_bend(dip)^2) (Lallemand et al.
@@ -207,7 +207,7 @@ double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, do
     return addedResistancePerM > 0.0 ? std::min(wantedM, spare / addedResistancePerM) : wantedM;
 }
 
-double retractingSlideM(const IcoEdge& edge, double compression, double deepExcessKg,
+double retractingSlideM(const grid::IcoEdge& edge, double compression, double deepExcessKg,
                         const SlabPath& path, double dtYears) {
     if (path.pending.empty() || !(dtYears > 0.0)) return 0.0;
     // A buoyant shallow slab rises back up the dipping interface at finite Stokes
@@ -415,7 +415,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             std::span<const double> precomputedEdgeClosing,
                             bool isFirstSubstep,
                             bool accumulateArc) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     if ((!compression.empty() && compression.size() != grid.edges.size()) ||
         (!openedCells.empty() && openedCells.size() != size_t(n)) ||
@@ -443,7 +443,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     constexpr double shallowReturn = 0.96;
     constexpr double buriedReturn = 0.92;
 
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     auto subClock = prof ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     const auto markSub = [&](std::atomic<uint64_t>* field) {
         if (!prof) return;
@@ -779,7 +779,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         return sampleMantleAt(planet.mantle, grid.centre[size_t(cell)],
                               (*planet.mantleCellSamples)[size_t(cell)], mantleCache).velocity;
     };
-    const auto slabDynamicsForEdge = [&](int donor, int overriding, const IcoEdge& edge) -> SlabDynamics {
+    const auto slabDynamicsForEdge = [&](int donor, int overriding, const grid::IcoEdge& edge) -> SlabDynamics {
         const Column& col = columns[size_t(donor)];
         if (!(col.lidM > 0.0)) return {};
         const geometry::Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
@@ -1460,7 +1460,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     std::vector<int32_t>* touchedPtr = placeMarineArcWater ? &sc.touchedArcCells : nullptr;
     std::vector<double>* stepWaterPtr = placeMarineArcWater ? &sc.stepArcWater : nullptr;
 
-    const auto arcWedgeFor = [&](int32_t edgeIndex, int side, double dipRad) -> TriangleSample {
+    const auto arcWedgeFor = [&](int32_t edgeIndex, int side, double dipRad) -> grid::TriangleSample {
         if (dipRad == SlabDefaultDipRad) {
             if (!arcGeometry || arcGeometry->grid != planet.grid)
                 arcGeometry = buildArcGeometry(planet.grid, workers);
@@ -1521,7 +1521,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 magmaticSedimentWater += sm.waterM3;
                 if (planet.magmaticCrust.empty()) planet.magmaticCrust.resize(size_t(n));
                 const int side = grid.edges[size_t(job.edgeIndex)].left == i ? 0 : 1;
-                const TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
+                const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
                 const double meltEnthalpy = sm.volumeM3 * FelsicDensity
                     * (SilicateFusionJkg + SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.surfaceKelvin));
                 supplySedimentMelt(planet.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
@@ -1557,7 +1557,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         if (job.recycled > 0.0 || released > 0.0 || drivesWedge) {
             anyArcEvents = true;
             const int side = edge.left == i ? 0 : 1;
-            const TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
+            const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
             supplyWedge(arcSupply, wedge,
                         {job.recycled, released,
                          drivesWedge ? job.depth * edge.length : 0.0,
@@ -1568,7 +1568,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     if (anyArcEvents) {
         for (const auto& out : blockOuts) {
             for (const auto& ev : out.arcEvents) {
-                const TriangleSample wedge = arcWedgeFor(ev.edge, ev.side, ev.dipRad);
+                const grid::TriangleSample wedge = arcWedgeFor(ev.edge, ev.side, ev.dipRad);
                 supplyWedge(arcSupply, wedge, {ev.recycled, ev.released},
                             touchedPtr, stepWaterPtr);
             }
@@ -1648,7 +1648,7 @@ std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, 
 
 void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, core::Workers* workers) {
     if (!planet.state.magmaOceanClosed || !planet.grid || edgeSlipM.size() != planet.grid->edges.size()) return;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int edgeCount = int(edgeSlipM.size());
     // Crustal/megathrust shear rigidity (40 GPa; Hanks & Kanamori 1979; Heuret et al. 2011),
     // characteristic great-megathrust rupture length (200 km; Heuret et al. 2011; Wells & Coppersmith

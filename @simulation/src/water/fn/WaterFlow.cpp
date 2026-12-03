@@ -5,7 +5,7 @@
 #include "core/fn/Exact.hpp"
 
 #include "geometry/fn/Frame.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/FreshwaterIce.hpp"
@@ -31,7 +31,7 @@ double smoothstepD(double a, double b, double x) {
 }
 
 // Projects a world-space point (x, z) in local ENU onto the unit sphere S^2.
-geometry::Vec3 localUnitDir(const TangentAnchor& anchor, double x, double z) {
+geometry::Vec3 localUnitDir(const geometry::TangentAnchor& anchor, double x, double z) {
     return normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
 }
 
@@ -115,7 +115,7 @@ Surface wetSurface(const WaterFlowTerrain::Column& col, bool hasOcean, double se
     return wet;
 }
 
-WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const TangentAnchor& anchor,
+WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const geometry::TangentAnchor& anchor,
                                    double x, double z, int32_t& hint, double footprint) {
     const auto col = sampleSphereTerrain(planet, localUnitDir(anchor, x, z), &hint, footprint);
     return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface, col.marinePool,
@@ -139,7 +139,7 @@ double bedSediment(material::Material material, double depth, double speed) {
         * (1.0 - smoothstepD(3.0, 15.0, depth));
 }
 
-bool sameAnchor(const TangentAnchor& a, const TangentAnchor& b) {
+bool sameAnchor(const geometry::TangentAnchor& a, const geometry::TangentAnchor& b) {
     const auto same = [](geometry::Vec3 u, geometry::Vec3 v) { return u.x == v.x && u.y == v.y && u.z == v.z; };
     return a.radius == b.radius && same(a.up, b.up) && same(a.east, b.east) && same(a.south, b.south);
 }
@@ -236,7 +236,7 @@ void limitPointFlow(const WaterFlowGrid& grid, FlowCell cell, double x, double z
 WaterFlowGrid buildWaterFlowGrid(
     const SpherePlanet& planet,
     geometry::Vec3 moonDir,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double seaLevel,
@@ -316,10 +316,10 @@ WaterFlowGrid buildWaterFlowGrid(
     double centerMeanC = refAirTempC;
     double centerMacroElev = refElevM;
     if (planet.grid && planet.temperature.size() == size_t(planet.grid->cells)) {
-        const TriangleSample cTri = locateTriangle(*planet.grid, centerDir, -1);
-        centerMeanC = sampleField(planet.temperature, cTri) - 273.15;
+        const grid::TriangleSample cTri = grid::locateTriangle(*planet.grid, centerDir, -1);
+        centerMeanC = grid::sampleField(planet.temperature, cTri) - 273.15;
         if (planet.elevation.size() == size_t(planet.grid->cells)) {
-            centerMacroElev = sampleField(planet.elevation, cTri);
+            centerMacroElev = grid::sampleField(planet.elevation, cTri);
             // Ocean cells store SST in planet.temperature at sea level, never at submerged seabed elevation.
             if (hasOcean) centerMacroElev = std::max(centerMacroElev, seaLevel);
         }
@@ -456,7 +456,7 @@ WaterFlowGrid buildWaterFlowGrid(
             const bool river = owner[idx] == WetOwner::River;
             const bool retainedSea = owner[idx] == WetOwner::RetainedSea;
             if (river) {
-                const geometry::Vec3 velocity = ecefVectorToLocal(anchor, cached.centers[idx].riverVelocity);
+                const geometry::Vec3 velocity = geometry::ecefVectorToLocal(anchor, cached.centers[idx].riverVelocity);
                 vx = velocity.x;
                 vz = velocity.z;
             } else if (medium == WaterMedium::Marine) {
@@ -506,13 +506,13 @@ WaterFlowGrid buildWaterFlowGrid(
                 // fetch and ice. Only the connected ocean carries the tide.
                 const geometry::Vec3 direction = localUnitDir(anchor, g.originX + (x + 0.5) * g.cell,
                                                    g.originZ + (z + 0.5) * g.cell);
-                auto tri = locateTriangle(*planet.grid, direction, currentHint);
+                auto tri = grid::locateTriangle(*planet.grid, direction, currentHint);
                 currentHint = tri.v[0];
                 if (restrictMarineTriangle(planet, surface[idx], tri)) {
                     geometry::Vec3 current{};
                     for (size_t k = 0; k < tri.v.size(); ++k)
                         current = current + planet.oceanCurrent[size_t(tri.v[k])] * tri.w[k];
-                    const geometry::Vec3 local = ecefVectorToLocal(anchor, current - direction * dot(current, direction));
+                    const geometry::Vec3 local = geometry::ecefVectorToLocal(anchor, current - direction * dot(current, direction));
                     vx += local.x;
                     vz += local.z;
                 }
@@ -610,7 +610,7 @@ WaterFlowGrid buildWaterFlowGrid(
 
 WaterFlowGrid buildWaterFlowGrid(
     const SphereWorld& world,
-    const TangentAnchor& anchor,
+    const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double seaLevel,

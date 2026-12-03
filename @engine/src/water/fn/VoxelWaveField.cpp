@@ -176,7 +176,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
             out.saline = true;
             out.wet = true;
             const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, wx, wz, sim::WaterMedium::Marine);
-            const geometry::Vec3 tsVel = sim::ecefVectorToLocal(game.anchor, tsunami.velocity);
+            const geometry::Vec3 tsVel = geometry::ecefVectorToLocal(game.anchor, tsunami.velocity);
             // Linear shallow-layer orbital surge velocity u = (c / h_eff) * eta_wave using the static Airy layer depth.
             const double effDepth = std::clamp(bedDepth, 0.35, VirtualFloorDepth);
             const double celerity = std::sqrt(double(Gravity) * effDepth);
@@ -221,7 +221,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
         }
     }
     if (col.riverLevel != sim::DryWaterLevel && col.riverLevel > out.bedY + DryEps) {
-        const geometry::Vec3 riverVel = sim::ecefVectorToLocal(game.anchor, col.riverVelocity);
+        const geometry::Vec3 riverVel = geometry::ecefVectorToLocal(game.anchor, col.riverVelocity);
         if (!out.wet || col.riverLevel >= out.surfaceY) {
             out.meanSurfaceY = col.riverLevel;
             out.surfaceY = col.riverLevel;

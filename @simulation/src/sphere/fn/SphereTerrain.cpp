@@ -4,7 +4,7 @@
 #include "sphere/constant/Crust.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
@@ -21,7 +21,7 @@
 namespace derivean::sim {
 namespace {
 
-double thickness(const IcoGrid& grid, const std::vector<double>& amount, const TriangleSample& tri) {
+double thickness(const grid::IcoGrid& grid, const std::vector<double>& amount, const grid::TriangleSample& tri) {
     double total = 0.0;
     for (int k = 0; k < 3; ++k) total += tri.w[k] * amount[tri.v[k]] / grid.area[tri.v[k]];
     return total;
@@ -114,28 +114,28 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
 
 SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, geometry::Vec3 unitDir, int32_t* cellHint, double filterMeters) {
     const geometry::Vec3 u = normalized(unitDir);
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     int32_t coarseFace = -1;
-    const TriangleSample tri = locateTriangleUnit(grid, u, cellHint ? *cellHint : -1, &coarseFace);
+    const grid::TriangleSample tri = grid::locateTriangleUnit(grid, u, cellHint ? *cellHint : -1, &coarseFace);
     if (cellHint) *cellHint = tri.v[0];
     return sampleSphereTerrain(planet, tri, u, filterMeters, coarseFace);
 }
 
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, geometry::Vec3 unitDir,
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
                                         double filterMeters, int32_t coarseFace) {
     const geometry::Vec3 u = normalized(unitDir);
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int vertex = int(std::max_element(tri.w.begin(), tri.w.end()) - tri.w.begin());
     const int cell = tri.v[vertex];
-    const double melt = sampleField(planet.magmaShare, tri);
-    const double lidM = planet.solidLid.empty() ? planet.state.lithosphereM : sampleField(planet.solidLid, tri);
+    const double melt = grid::sampleField(planet.magmaShare, tri);
+    const double lidM = planet.solidLid.empty() ? planet.state.lithosphereM : grid::sampleField(planet.solidLid, tri);
     const bool primordial = melt > 0.35 || (melt > 0.0 && lidM <= 0.0);
 
     SphereTerrainColumn column;
-    column.ground = sampleField(planet.elevation, tri);
+    column.ground = grid::sampleField(planet.elevation, tri);
     column.seaLevel = planet.seaLevel;
-    column.geotherm = sampleField(planet.geotherm, tri);
-    column.digFloor = sampleField(planet.digFloor, tri);
+    column.geotherm = grid::sampleField(planet.geotherm, tri);
+    column.digFloor = grid::sampleField(planet.digFloor, tri);
     column.basement = primordial ? petrology::Basement::Primordial : planet.basement[cell];
     if (!primordial && column.basement == petrology::Basement::Primordial) column.basement = petrology::Basement::Oceanic;
     column.felsicM = thickness(grid, planet.felsic, tri);
@@ -160,8 +160,8 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
         }
         if (!planet.alteredCrust.empty()) column.residueM += weight * residueVolume(planet.alteredCrust[i].residue);
     }
-    column.temperatureK = sampleField(planet.temperature, tri);
-    column.precipitation = sampleField(planet.precipitation, tri);
+    column.temperatureK = grid::sampleField(planet.temperature, tri);
+    column.precipitation = grid::sampleField(planet.precipitation, tri);
 
     geometry::Vec3 gradient;
     if (!planet.macroGrad.empty())
@@ -195,7 +195,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     if (level != DryWaterLevel)
         for (int k = 0; k < 3; ++k) if (stillWaterAt(tri.v[k]) == level) wetShare += tri.w[k];
     column.oceanConnected = planet.surfaceWater > 0.0 && wetShare <= 0.5
-        && (planet.oceanMask.empty() || sampleField(planet.oceanMask, tri) > SphereOceanMaskCutoff);
+        && (planet.oceanMask.empty() || grid::sampleField(planet.oceanMask, tri) > SphereOceanMaskCutoff);
     column.marinePool = marine && wetShare > 0.5;
 
     if (!primordial && !planet.craters.empty()) {
@@ -210,7 +210,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
             if (planet.surfaceWater > 0.0 && waterHead != DryWaterLevel
                 && impact.dominant != nullptr && !impact.dominant->excavatedOnGrid) {
                 const ImpactCrater& dom = *impact.dominant;
-                const double bedCenter = sampleField(planet.elevation, locateTriangleUnit(grid, dom.unitDir, cell));
+                const double bedCenter = grid::sampleField(planet.elevation, grid::locateTriangleUnit(grid, dom.unitDir, cell));
                 const double maxRim = std::max(1.0, dom.rimHeightM * dom.freshness * 1.4);
                 const double maxDepth = std::max(1.0, dom.depthM * dom.freshness);
                 if (bedCenter < waterHead) {
@@ -231,13 +231,13 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
         // Evaluate physical Laplacian curvature (m^-1) against a fixed 1 deg great-circle reference span
         // (~111.2 km, 1300 m characteristic relief -> |laplacian z| ~ 1.05e-7 m^-1) independent of grid spacing.
         constexpr double RefCurvatureSpanM = geometry::PlanetRadius * (std::numbers::pi / 180.0);
-        const double relief = sampleField(planet.curvature, tri) * (RefCurvatureSpanM * RefCurvatureSpanM);
+        const double relief = grid::sampleField(planet.curvature, tri) * (RefCurvatureSpanM * RefCurvatureSpanM);
         column.valley = std::clamp(relief / 1300.0, 0.0, 1.0);
         column.ridge = std::clamp(-relief / 1300.0, 0.0, 1.0);
     }
 
     if (wetShare > 0.5 && level > column.ground) column.freshwaterLevel = level;
-    if (!planet.riverDischarge.empty()) column.riverDischarge = sampleField(planet.riverDischarge, tri);
+    if (!planet.riverDischarge.empty()) column.riverDischarge = grid::sampleField(planet.riverDischarge, tri);
 
     if (column.basement == petrology::Basement::Primordial) {
         column.primordialSilicaMassFraction = primordialMeltSilica(planet.primitiveSilicaMassFraction, melt);

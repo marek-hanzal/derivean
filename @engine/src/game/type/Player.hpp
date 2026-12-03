@@ -18,7 +18,7 @@ struct Footing {
 };
 
 struct SphereStart {
-    sim::TangentAnchor anchor;
+    geometry::TangentAnchor anchor;
     Position feet;
 };
 

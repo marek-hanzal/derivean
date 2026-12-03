@@ -13,7 +13,7 @@
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -294,7 +294,7 @@ CraterScaling computeImpactScaling(
 
 bool applyCratersToPlanet(SpherePlanet& planet) {
     if (!planet.grid || planet.craters.empty()) return false;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     if (planet.felsic.size() != n || planet.basalt.size() != n || planet.sediment.size() != n) return false;
     if (planet.basaltSediment.size() != n) planet.basaltSediment.assign(n, 0.0);
@@ -324,7 +324,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         const double bSemi = R / std::sqrt(ell);
         const double outerR = std::min({c.ejectaRadiusM, 2.6 * aSemi, std::numbers::pi * geometry::PlanetRadius});
         const double cosOuter = core::exact::cos(std::min(std::numbers::pi, outerR / geometry::PlanetRadius));
-        const int32_t seedCell = locateCell(grid, c.unitDir);
+        const int32_t seedCell = grid::locateCell(grid, c.unitDir);
         const auto envCenter = sphereImpactEnvironment(planet, size_t(seedCell));
         // Scale transient cavity excavation depth by local Airy rebound factor 1/(1 - rho_c/rho_m)
         // so post-Airy-rebound giant basins match c.depthM instead of rebounding to ~450 m (W4-C3).

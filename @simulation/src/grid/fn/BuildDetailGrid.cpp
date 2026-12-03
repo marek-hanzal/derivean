@@ -1,19 +1,18 @@
-// Midpoint topology, lumped areas and spherical lookup use the same nested mesh (288 lines).
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
-#include "sphere/fn/IcoGrid.hpp"
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <numbers>
 #include <numeric>
 #include <span>
 #include <unordered_map>
 #include <utility>
 
-namespace derivean::sim {
+namespace derivean::grid {
 namespace {
 
 using Vertices = std::array<int32_t, 3>;
@@ -22,7 +21,7 @@ using Midpoints = std::unordered_map<uint64_t, int32_t>;
 constexpr int32_t Children = 4;
 constexpr int32_t Descendants = Children * Children;
 
-Weights anchorWeights(const SphereDetailAnchor& anchor) {
+Weights anchorWeights(const DetailAnchor& anchor) {
     return {std::max(0.0, 1.0 - (anchor.weightB + anchor.weightC)), anchor.weightB, anchor.weightC};
 }
 
@@ -53,7 +52,7 @@ int32_t nearestVertex(std::span<const geometry::Vec3> centres, std::span<const s
     }
 }
 
-void addAnchor(const SphereDetailGrid& grid, int32_t vertex, const Vertices& face,
+void addAnchor(const DetailGrid& grid, int32_t vertex, const Vertices& face,
                double coefficientSum, Weights& coefficients) {
     const auto& anchor = grid.anchors[vertex];
     const auto& original = grid.coarse->triangles[anchor.triangle].v;
@@ -66,7 +65,7 @@ void addAnchor(const SphereDetailGrid& grid, int32_t vertex, const Vertices& fac
     }
 }
 
-Vertices splitFace(SphereDetailGrid& grid, std::vector<double>& coefficientSum, Midpoints& known,
+Vertices splitFace(DetailGrid& grid, std::vector<double>& coefficientSum, Midpoints& known,
                    const Vertices& face, int32_t coarseFace) {
     Vertices midpoints;
     const auto& coarse = *grid.coarse;
@@ -81,9 +80,8 @@ Vertices splitFace(SphereDetailGrid& grid, std::vector<double>& coefficientSum, 
             grid.centre.push_back(direction);
             grid.chordLengths.push_back(norm);
 
-            // Keep the homogeneous coefficients of each unit vector when
-            // adding the endpoints. Interpolation weights alone are affine
-            // in the chord plane and need this scale on the sphere.
+            // Keep the homogeneous coefficients of each unit vector when adding the endpoints.
+            // Interpolation weights alone are affine in the chord plane and need this scale on the sphere.
             Weights coefficients{};
             addAnchor(grid, a, original, coefficientSum[a], coefficients);
             addAnchor(grid, b, original, coefficientSum[b], coefficients);
@@ -108,7 +106,7 @@ Vertices splitFace(SphereDetailGrid& grid, std::vector<double>& coefficientSum, 
     return midpoints;
 }
 
-void buildSplits(SphereDetailGrid& grid) {
+void buildSplits(DetailGrid& grid) {
     const auto& coarse = *grid.coarse;
     const int32_t faces = int32_t(coarse.triangles.size());
     const size_t newVertices = size_t(faces) * 15 / 2;
@@ -145,7 +143,7 @@ void buildSplits(SphereDetailGrid& grid) {
     }
 }
 
-void buildGeometry(SphereDetailGrid& grid) {
+void buildGeometry(DetailGrid& grid) {
     const size_t vertices = grid.centre.size();
     constexpr double areaFactor = geometry::PlanetRadius * geometry::PlanetRadius / 3.0;
     grid.area.resize(vertices);
@@ -153,7 +151,7 @@ void buildGeometry(SphereDetailGrid& grid) {
     grid.inverseDistance.resize(vertices);
     std::vector<uint8_t> degree(vertices);
     for (int32_t i = 0; i < int32_t(grid.splits.size()) * Descendants; ++i) {
-        const auto face = sphereDetailFaceAt(grid, i);
+        const auto face = detailFaceAt(grid, i);
         const double area = areaFactor * geometry::sphericalExcess(grid.centre[face[0]], grid.centre[face[1]], grid.centre[face[2]]);
         // A consistently oriented closed mesh visits each directed edge once.
         for (int j = 0; j < 3; ++j) {
@@ -177,7 +175,7 @@ void buildGeometry(SphereDetailGrid& grid) {
     grid.meanSpacing = geometry::PlanetRadius * std::sqrt(4.0 * std::numbers::pi / double(vertices));
 }
 
-void groupOwners(SphereDetailGrid& grid) {
+void groupOwners(DetailGrid& grid) {
     grid.ownerOffsets.resize(size_t(grid.coarse->cells) + 1);
     for (const auto& anchor : grid.anchors) ++grid.ownerOffsets[anchor.owner + 1];
     std::partial_sum(grid.ownerOffsets.begin(), grid.ownerOffsets.end(), grid.ownerOffsets.begin());
@@ -193,34 +191,15 @@ void groupOwners(SphereDetailGrid& grid) {
         grid.runoffAreaScale[i] = grid.coarse->area[i] / grid.runoffAreaScale[i];
 }
 
-int32_t containingChild(const Weights& weights) {
-    for (int32_t i = 0; i < 3; ++i)
-        if (weights[i] >= weights[(i + 1) % 3] + weights[(i + 2) % 3]) return i;
-    return 3;
-}
-
-Weights childWeights(const SphereDetailGrid& grid, const Vertices& midpoints, int32_t child, const Weights& weights) {
-    const auto scale = [&](int32_t edge) { return grid.chordLengths[midpoints[edge] - grid.coarse->cells]; };
-    if (child < 3) {
-        const int32_t b = (child + 1) % 3, c = (child + 2) % 3;
-        return {std::max(0.0, weights[child] - (weights[b] + weights[c])), weights[b] * scale(child), weights[c] * scale(c)};
-    }
-    Weights result;
-    for (int32_t k = 0; k < 3; ++k)
-        result[k] = 0.5 * (weights[k] + weights[(k + 1) % 3] - weights[(k + 2) % 3]) * scale(k);
-    return result;
-}
-
 } // namespace
 
-std::shared_ptr<const SphereDetailGrid> makeSphereDetailGrid(std::shared_ptr<const IcoGrid> coarse) {
-    auto grid = std::make_shared<SphereDetailGrid>();
+std::shared_ptr<const DetailGrid> makeDetailGrid(std::shared_ptr<const IcoGrid> coarse) {
+    auto grid = std::make_shared<DetailGrid>();
     grid->coarse = std::move(coarse);
     double minimumDot = 1.0;
     for (const auto& edge : grid->coarse->edges)
         minimumDot = std::min(minimumDot, dot(grid->coarse->centre[edge.left], grid->coarse->centre[edge.right]));
-    // For a normalized convex combination of coarse vertices the norm
-    // of the unnormalized point is at least sqrt(minimumDot).
+    // For a normalized convex combination of coarse vertices the norm of the unnormalized point is at least sqrt(minimumDot).
     grid->layerGuard = std::sqrt(minimumDot) * (1.0 - 1.0e-6);
     buildSplits(*grid);
     buildGeometry(*grid);
@@ -228,61 +207,4 @@ std::shared_ptr<const SphereDetailGrid> makeSphereDetailGrid(std::shared_ptr<con
     return grid;
 }
 
-TriangleSample sphereDetailAnchorAt(const SphereDetailGrid& grid, int32_t vertex) {
-    const auto& anchor = grid.anchors[vertex];
-    return {grid.coarse->triangles[anchor.triangle].v, anchorWeights(anchor)};
-}
-
-int32_t coarseFaceOf(const IcoGrid& grid, const std::array<int32_t, 3>& vertices) {
-    const auto [a, b, c] = vertices;
-    const auto& neighbors = grid.neighbors[size_t(a)];
-    const auto slot = std::find(neighbors.begin(), neighbors.end(), b);
-    assert(slot != neighbors.end());
-    const auto& edge = grid.edges[size_t(grid.cellEdges[size_t(a)][size_t(slot - neighbors.begin())])];
-    const auto& left = grid.triangles[size_t(edge.triA)].v;
-    return std::find(left.begin(), left.end(), c) != left.end() ? edge.triA : edge.triB;
-}
-
-std::array<int32_t, 3> sphereDetailFaceAt(const SphereDetailGrid& grid, int32_t face) {
-    const int32_t root = face / Descendants, first = (face / Children) % Children, second = face % Children;
-    const auto& split = grid.splits[root];
-    const auto parent = childFace(grid.coarse->triangles[root].v, split.edgeMidpoints, first);
-    return childFace(parent, split.childMidpoints[first], second);
-}
-
-TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const TriangleSample& coarseSample,
-                                          int32_t* faceOut, int32_t coarseFace) {
-    const auto& coarse = *grid.coarse;
-    const int32_t root = coarseFace >= 0 ? coarseFace : coarseFaceOf(coarse, coarseSample.v);
-    const auto& face = coarse.triangles[root].v;
-    const auto& split = grid.splits[root];
-    Weights weights;
-    for (int k = 0; k < 3; ++k) {
-        const int32_t fk = face[k];
-        weights[k] = (coarseSample.v[0] == fk) ? coarseSample.w[0]
-                   : (coarseSample.v[1] == fk) ? coarseSample.w[1]
-                                               : coarseSample.w[2];
-    }
-
-    // In homogeneous barycentrics a corner child contains weights whose
-    // corner exceeds the other two together. Chord-length factors convert
-    // the midpoint basis before repeating the test in the next child.
-    const int32_t first = containingChild(weights);
-    const auto inside = childWeights(grid, split.edgeMidpoints, first, weights);
-    const int32_t second = containingChild(inside);
-    weights = childWeights(grid, split.childMidpoints[first], second, inside);
-    const double invSum = 1.0 / (weights[0] + weights[1] + weights[2]);
-    weights[0] *= invSum;
-    weights[1] *= invSum;
-    weights[2] *= invSum;
-    if (faceOut) *faceOut = Descendants * root + Children * first + second;
-    const auto parent = childFace(face, split.edgeMidpoints, first);
-    return {childFace(parent, split.childMidpoints[first], second), weights};
-}
-
-int32_t locateSphereDetailVertex(const SphereDetailGrid& grid, geometry::Vec3 direction, int32_t hint) {
-    if (hint < 0 || hint >= int32_t(grid.centre.size())) hint = locateCell(*grid.coarse, direction);
-    return nearestVertex(grid.centre, grid.neighbors, normalized(direction), hint);
-}
-
-} // namespace derivean::sim
+} // namespace derivean::grid

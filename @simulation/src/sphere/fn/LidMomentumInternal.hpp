@@ -3,7 +3,7 @@
 #include "sphere/fn/LidBlock.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidMultigrid.hpp"
-#include "sphere/type/IcoGrid.hpp"
+#include "grid/type/IcoGrid.hpp"
 
 #include <array>
 #include <cstdint>
@@ -60,7 +60,7 @@ struct TriangleStress {
 };
 
 struct LidMomentumForcing {
-    const IcoGrid* grid{};
+    const grid::IcoGrid* grid{};
     std::vector<double> triBulkWeight;
     std::vector<geometry::Vec3> triPressureForce;
     std::vector<double> triCompliance;
@@ -77,7 +77,7 @@ struct LidMomentumForcing {
 // SoA geometry layout keeps sequential shear/bulk blocks, contact plane frames, and P1 basis
 // cleanly separated for high DRAM bandwidth utilization on authoritative L5 (10,242 cells / 20,480 tris).
 struct LidMomentumGeometry {
-    const IcoGrid* grid{};
+    const grid::IcoGrid* grid{};
     std::vector<TangentFrame> frame;
     std::vector<TangentFrame> triPlane;
     std::vector<std::array<int32_t, 3>> triVerts;
@@ -122,8 +122,8 @@ struct LidMomentumWorkspace {
     std::vector<double> triPlastic;
     LidMomentumForcing forcing;
     LidMultigridWorkspace mg;
-    const IcoGrid* mgGrid{};
-    const IcoGrid* assembledGrid{};
+    const grid::IcoGrid* mgGrid{};
+    const grid::IcoGrid* assembledGrid{};
     bool mgReady{false};
     bool residualExact{true};
 };
@@ -154,7 +154,7 @@ inline PlanarStrain computeFaceStrain(const std::array<int32_t, 3>& verts, const
     return result;
 }
 
-void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& geometry,
+void recoverLidMomentumStrain(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                               std::span<const TriangleStress> triangles,
                               std::span<const TangentVector> velocity, std::span<LidStrain> strain,
                               std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,

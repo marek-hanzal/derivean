@@ -25,7 +25,7 @@ struct CandidateSite {
     double silica{};
 };
 
-void pickSpacedSites(const IcoGrid& grid, std::vector<CandidateSite>& cands, GeoEventKind kind,
+void pickSpacedSites(const grid::IcoGrid& grid, std::vector<CandidateSite>& cands, GeoEventKind kind,
                      size_t maxCount, std::vector<GeoSite>& out) {
     if (cands.empty()) return;
     std::sort(cands.begin(), cands.end(), [&](const CandidateSite& a, const CandidateSite& b) {
@@ -70,7 +70,7 @@ void pickSpacedSites(const IcoGrid& grid, std::vector<CandidateSite>& cands, Geo
 std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
     std::vector<GeoSite> sites;
     if (!planet.grid) return sites;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     if (planet.divergence.size() != n || planet.strainRate.size() != n || planet.basement.size() != n) return sites;
 

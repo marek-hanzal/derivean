@@ -111,8 +111,8 @@ void publishCoverMeshes(Game& game, const std::unordered_set<Cell, CellHash>& di
     }
 }
 
-Cell projectedCell(const sim::TangentAnchor& anchor, geometry::Vec3 ecef) {
-    const geometry::Vec3 local = sim::ecefToLocal(anchor, ecef);
+Cell projectedCell(const geometry::TangentAnchor& anchor, geometry::Vec3 ecef) {
+    const geometry::Vec3 local = geometry::ecefToLocal(anchor, ecef);
     return cellAt({local.x, local.y, local.z});
 }
 
@@ -157,7 +157,7 @@ void depositCover(Game& game, Material material, std::span<CoverDeposit> deposit
     publishCoverMeshes(game, changes.dirty);
 }
 
-void reanchorTerrainCover(Game& game, const sim::TangentAnchor& previous) {
+void reanchorTerrainCover(Game& game, const geometry::TangentAnchor& previous) {
     auto& [distant, pending, projected] = game.coverProjection;
     for (auto& [key, covers] : pending)
         distant.insert(distant.end(), std::make_move_iterator(covers.begin()), std::make_move_iterator(covers.end()));
@@ -175,7 +175,7 @@ void reanchorTerrainCover(Game& game, const sim::TangentAnchor& previous) {
                 continue;
             }
             const Position local = cellCenter(support);
-            distant.push_back({sim::localToEcef(previous, local[0], local[1], local[2]), layer});
+            distant.push_back({geometry::localToEcef(previous, local[0], local[1], local[2]), layer});
         }
     }
     projected.clear();

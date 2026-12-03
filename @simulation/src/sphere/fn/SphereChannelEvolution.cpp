@@ -9,10 +9,10 @@
 #include "sphere/constant/Crust.hpp"
 #include "sphere/constant/Fluvial.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/RiverSection.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/type/SphereChannels.hpp"
@@ -112,7 +112,7 @@ bool constrain(SphereChannel& reach, const BedCapacity& stock) {
 }
 
 geometry::Vec3 velocityAt(const SpherePlanet& planet, geometry::Vec3 point, int32_t& hint) {
-    const auto tri = locateTriangleUnit(*planet.grid, point, hint);
+    const auto tri = grid::locateTriangleUnit(*planet.grid, point, hint);
     hint = tri.v[0];
     geometry::Vec3 velocity;
     for (size_t i = 0; i < tri.v.size(); ++i)
@@ -159,7 +159,7 @@ struct ChannelCandidate {
     double maximumDepthM{};
 };
 
-ChannelCandidate makeCandidate(const SphereDetailGrid& detail, const LandformDrainage& drain, int32_t a) {
+ChannelCandidate makeCandidate(const grid::DetailGrid& detail, const LandformDrainage& drain, int32_t a) {
     const int32_t b = drain.reach[size_t(a)].downstream;
     const double discharge = drain.reach[size_t(a)].dischargeM3Yr / astronomy::JulianYear;
     const double halfWidth = 0.5 * sphereChannelWidth(discharge);
@@ -272,9 +272,9 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
     if (previous) {
         int32_t hint = -1;
         for (SphereChannel channel : previous->cuts) {
-            hint = locateCellUnit(grid, normalized(channel.rim[0] + channel.rim[1]), hint);
+            hint = grid::locateCellUnit(grid, normalized(channel.rim[0] + channel.rim[1]), hint);
             moveChannel(planet, channel, years, hint);
-            const int32_t owner = locateCellUnit(grid, normalized(channel.rim[0] + channel.rim[1]), hint);
+            const int32_t owner = grid::locateCellUnit(grid, normalized(channel.rim[0] + channel.rim[1]), hint);
             hint = owner;
             sphereChannelCoarseFaces(grid, channel, faces, owner);
             if (constrain(channel, capacity(planet, bed, faces)) && available(channel, faces))

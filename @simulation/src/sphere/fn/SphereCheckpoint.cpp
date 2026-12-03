@@ -5,10 +5,10 @@
 
 #include "core/fn/ByteCodec.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/type/SphereChannels.hpp"
 #include "sphere/type/SphereLandform.hpp"
@@ -439,25 +439,25 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
     r.pod(p.tideMoments);
 
     // Reconstruct deterministic immutable geometry and mantle basis
-    p.grid = std::make_shared<const IcoGrid>(makeIcoGrid(icoLevel));
+    p.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
     p.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(p.seed));
     p.mantle = makeSphereMantle(p.seed);
     {
-        const IcoGrid& grid = *p.grid;
-        const SpectralBasis& mb = p.mantle.spectralBasis();
+        const grid::IcoGrid& grid = *p.grid;
+        const spectral::SpectralBasis& mb = p.mantle.spectralBasis();
         auto samples = std::make_shared<std::vector<MantleInterpolation>>();
         samples->reserve(size_t(grid.cells));
         for (geometry::Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
         p.mantleCellSamples = std::move(samples);
 
-        auto surfSamples = std::make_shared<std::vector<TriangleSample>>();
+        auto surfSamples = std::make_shared<std::vector<grid::TriangleSample>>();
         surfSamples->reserve(size_t(mb.nLat) * size_t(mb.nLon));
         int32_t hint = -1;
         for (int j = 0; j < mb.nLat; ++j) {
             const double cosLat = mb.cosLat[size_t(j)];
             for (int i = 0; i < mb.nLon; ++i) {
                 const geometry::Vec3 u{cosLat * mb.cosLon[size_t(i)], cosLat * mb.sinLon[size_t(i)], mb.mu[size_t(j)]};
-                const TriangleSample sample = locateTriangle(grid, u, hint);
+                const grid::TriangleSample sample = grid::locateTriangle(grid, u, hint);
                 surfSamples->push_back(sample);
                 hint = sample.v[0];
             }
@@ -536,7 +536,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
     r.flag(hasLandform);
     if (hasLandform) {
         auto lf = std::make_shared<SphereLandform>();
-        lf->grid = makeSphereDetailGrid(p.grid);
+        lf->grid = grid::makeDetailGrid(p.grid);
         r.pod(lf->years);
         r.vecPod(lf->relief);
         r.vecPod(lf->active);

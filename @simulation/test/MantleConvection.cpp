@@ -12,7 +12,7 @@
 #include "sphere/fn/MantleStokes.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
@@ -39,18 +39,18 @@ void require(bool condition, const char* message) {
 }
 
 void checkHelmholtzAndPolarAdvection() {
-    const SpectralBasis b = makeSpectralBasis(21);
+    const spectral::SpectralBasis b = spectral::makeSpectralBasis(21);
     std::vector<double> psiRe(size_t(b.modes), 0.0), psiIm(size_t(b.modes), 0.0);
     std::vector<double> chiRe(size_t(b.modes), 0.0), chiIm(size_t(b.modes), 0.0);
-    psiRe[size_t(spectralMode(21, 2, 1))] = 1.5e7;
-    psiIm[size_t(spectralMode(21, 3, 2))] = -0.8e7;
-    chiRe[size_t(spectralMode(21, 2, 0))] = 2.0e7;
+    psiRe[size_t(spectral::spectralMode(21, 2, 1))] = 1.5e7;
+    psiIm[size_t(spectral::spectralMode(21, 3, 2))] = -0.8e7;
+    chiRe[size_t(spectral::spectralMode(21, 2, 0))] = 2.0e7;
     std::vector<double> torE, torN, gradE, gradN, outE, outN;
-    windFromStream(b, psiRe, psiIm, torE, torN);
-    gradFromScalar(b, chiRe, chiIm, gradE, gradN);
+    spectral::windFromStream(b, psiRe, psiIm, torE, torN);
+    spectral::gradFromScalar(b, chiRe, chiIm, gradE, gradN);
     std::vector<double> mixE(torE.size()), mixN(torN.size());
     for (size_t i = 0; i < mixE.size(); ++i) { mixE[i] = torE[i] + gradE[i]; mixN[i] = torN[i] + gradN[i]; }
-    helmholtzToroidal(b, mixE, mixN, outE, outN);
+    spectral::helmholtzToroidal(b, mixE, mixN, outE, outN);
     double maxErr = 0.0, scale = 0.0;
     for (size_t i = 0; i < outE.size(); ++i) {
         maxErr = std::max({maxErr, std::abs(outE[i] - torE[i]), std::abs(outN[i] - torN[i])});
@@ -59,7 +59,7 @@ void checkHelmholtzAndPolarAdvection() {
     require(maxErr <= 1.0e-12 * scale, "helmholtzToroidal recovers toroidal field and rejects pure gradient");
 
     SphereMantle pole = makeSphereMantle(7, 21);
-    const SpectralBasis& pb = pole.spectralBasis();
+    const spectral::SpectralBasis& pb = pole.spectralBasis();
     const int nLat = pb.nLat, nLon = pb.nLon;
     double mean0 = 0.0, area0 = 0.0;
     for (int j = 0; j < nLat; ++j) {
@@ -78,14 +78,14 @@ void checkHelmholtzAndPolarAdvection() {
     const auto [min0, max0] = std::ranges::minmax_element(pole.temp);
     const double initMin = *min0, initPeak = *max0;
     std::vector<double> pRe(size_t(b.modes), 0.0), pIm(size_t(b.modes), 0.0), vE, vN;
-    pRe[size_t(spectralMode(21, 1, 1))] = 5.0e6;
-    windFromStream(b, pRe, pIm, vE, vN);
+    pRe[size_t(spectral::spectralMode(21, 1, 1))] = 5.0e6;
+    spectral::windFromStream(b, pRe, pIm, vE, vN);
     stepSphereMantle(pole, {}, {}, 0.0, 5.0e6, vE, vN);
     const auto [minT, maxT] = std::ranges::minmax_element(pole.temp);
     require(*minT >= initMin - 2.0 && *maxT >= 0.80 * initPeak, "transpolar bicubic advection is quasi-monotone");
 
     SphereMantle polarVec = makeSphereMantle(9, 21);
-    const SpectralBasis& pvb = polarVec.spectralBasis();
+    const spectral::SpectralBasis& pvb = polarVec.spectralBasis();
     const geometry::Vec3 V{1.0, 0.0, 0.0};
     for (int j = 0; j < nLat; ++j) {
         const double sinLat = pvb.mu[size_t(j)], cosLat = pvb.cosLat[size_t(j)];
@@ -112,7 +112,7 @@ void checkStokesScalingAndMagmaDecay() {
             "2-layer Stokes kernel suppresses degree-1 work relative to broadband convection");
 
     SphereMantle open = makeSphereMantle(42, 21);
-    const SpectralBasis& ob = open.spectralBasis();
+    const spectral::SpectralBasis& ob = open.spectralBasis();
     stepSphereMantle(open, {{}, 0.0, 2400.0, 1800.0, false, {}}, {}, 0.0, 30'000.0);
     double sumSq = 0.0, wSum = 0.0;
     for (int j = 0; j < ob.nLat; ++j) {
@@ -148,7 +148,7 @@ void checkSupercontinentNoDipoleCollapse() {
     for (double& t : planet.mantle.temp) t *= 4.0 / 75.0;
     refreshMantleStokesVelocity(planet.mantle, mantle::ReferenceMantleKelvin, 288.0);
 
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const geometry::Vec3 omega = normalized(geometry::Vec3{1.0, 0.3, 0.0}) * (0.025 / geometry::PlanetRadius);
     for (int i = 0; i < grid.cells; ++i) {
         const double area = grid.area[size_t(i)];
@@ -167,14 +167,14 @@ void checkSupercontinentNoDipoleCollapse() {
                          slab, double(step) * 2.5e6, 2.5e6, velE, velN);
     }
 
-    const SpectralBasis& b = planet.mantle.spectralBasis();
+    const spectral::SpectralBasis& b = planet.mantle.spectralBasis();
     std::vector<double> tRe, tIm;
-    toSpectral(b, planet.mantle.temp, tRe, tIm);
+    spectral::toSpectral(b, planet.mantle.temp, tRe, tIm);
     double p1 = 0.0, p26 = 0.0, pTot = 0.0;
     for (int m = 0; m <= b.truncation; ++m) {
         const double w = m == 0 ? 1.0 : 2.0;
         for (int l = std::max(1, m); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, m);
+            const int k = spectral::spectralMode(b.truncation, l, m);
             const double p = w * (tRe[size_t(k)] * tRe[size_t(k)] + tIm[size_t(k)] * tIm[size_t(k)]);
             pTot += p;
             if (l == 1) p1 += p;
@@ -205,12 +205,12 @@ void checkSupercontinentNoDipoleCollapse() {
         stepSphereMantle(statPlanet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
                          slab, double(step) * 2.5e6, 2.5e6);
     }
-    toSpectral(b, statPlanet.mantle.temp, tRe, tIm);
+    spectral::toSpectral(b, statPlanet.mantle.temp, tRe, tIm);
     double sp1 = 0.0, sp26 = 0.0, spTot = 0.0;
     for (int m = 0; m <= b.truncation; ++m) {
         const double w = m == 0 ? 1.0 : 2.0;
         for (int l = std::max(1, m); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, m);
+            const int k = spectral::spectralMode(b.truncation, l, m);
             const double p = w * (tRe[size_t(k)] * tRe[size_t(k)] + tIm[size_t(k)] * tIm[size_t(k)]);
             spTot += p;
             if (l == 1) sp1 += p;
@@ -222,9 +222,9 @@ void checkSupercontinentNoDipoleCollapse() {
 
     // Verify purely poloidal plate velocity produces zero toroidal advection (identical to plateVel = 0).
     std::vector<double> potRe(size_t(b.modes), 0.0), potIm(size_t(b.modes), 0.0);
-    potRe[size_t(spectralMode(b.truncation, 2, 1))] = 1.0e5;
+    potRe[size_t(spectral::spectralMode(b.truncation, 2, 1))] = 1.0e5;
     std::vector<double> polE, polN;
-    gradFromScalar(b, potRe, potIm, polE, polN);
+    spectral::gradFromScalar(b, potRe, potIm, polE, polN);
     SphereMantle mZero = makeSphereMantle(99);
     SphereMantle mPol = mZero;
     refreshMantleStokesVelocity(mZero, mantle::ReferenceMantleKelvin, 288.0);
@@ -243,12 +243,12 @@ void checkSupercontinentNoDipoleCollapse() {
     for (uint64_t s = 1; s <= 12; ++s) {
         const SphereMantle sm = makeSphereMantle(1000 + s);
         std::vector<double> sr, si;
-        const SpectralBasis& smb = sm.spectralBasis();
-        toSpectral(smb, sm.temp, sr, si);
+        const spectral::SpectralBasis& smb = sm.spectralBasis();
+        spectral::toSpectral(smb, sm.temp, sr, si);
         double totP = 0.0;
         for (int m = 0; m <= 18; ++m) {
             for (int l = std::max(1, m); l <= 18; ++l) {
-                const int k = spectralMode(smb.truncation, l, m);
+                const int k = spectral::spectralMode(smb.truncation, l, m);
                 const double p = (m == 0 ? 1.0 : 2.0) * (sr[size_t(k)] * sr[size_t(k)] + si[size_t(k)] * si[size_t(k)]);
                 totP += p;
                 if (l == 4) {
@@ -272,12 +272,12 @@ void checkSupercontinentNoDipoleCollapse() {
         stepSphereMantle(mSpec, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}}, zeroSlab,
                          double(step) * 5.0e6, 5.0e6);
     }
-    toSpectral(b, mSpec.temp, tRe, tIm);
+    spectral::toSpectral(b, mSpec.temp, tRe, tIm);
     double e1 = 0.0, e2 = 0.0, e26 = 0.0, eTot = 0.0;
     for (int m = 0; m <= b.truncation; ++m) {
         const double w = m == 0 ? 1.0 : 2.0;
         for (int l = std::max(1, m); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, m);
+            const int k = spectral::spectralMode(b.truncation, l, m);
             const double p = w * (tRe[size_t(k)] * tRe[size_t(k)] + tIm[size_t(k)] * tIm[size_t(k)]);
             eTot += p;
             if (l == 1) e1 += p;
@@ -378,7 +378,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     const geometry::Vec3 toward = normalized(cOver - trenchMid * dot(cOver, trenchMid));
     const double ang = SlabArcOffsetM / geometry::PlanetRadius;
     const geometry::Vec3 dipCenter = normalized(trenchMid * core::exact::cos(ang) + toward * core::exact::sin(ang));
-    const SpectralBasis& sb = slabTest.mantle.spectralBasis();
+    const spectral::SpectralBasis& sb = slabTest.mantle.spectralBasis();
     geometry::Vec3 weightedPos{};
     double totalWeight = 0.0, antipodeFlux = 0.0;
     for (int j = 0; j < sb.nLat; ++j) {
@@ -426,7 +426,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     p.basalt[0] = 2'000.0 * p.grid->area[0];
     projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabThin);
 
-    const SpectralBasis& sb = p.mantle.spectralBasis();
+    const spectral::SpectralBasis& sb = p.mantle.spectralBasis();
     const double dLon = 2.0 * std::numbers::pi / double(sb.nLon);
     const double r2 = geometry::PlanetRadius * geometry::PlanetRadius;
     double powerStdW = 0.0, powerThinW = 0.0;
@@ -454,7 +454,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     blank.state.surfaceThermalResponse = 0.0;
     std::fill(blank.mantle.temp.begin(), blank.mantle.temp.end(), 0.0);
     refreshMantleStokesVelocity(blank.mantle, mantle::ReferenceMantleKelvin, 288.0);
-    const IcoGrid& g = *blank.grid;
+    const grid::IcoGrid& g = *blank.grid;
     for (int i = 0; i < g.cells; ++i) {
         const double area = g.area[size_t(i)];
         const bool isCap = g.centre[size_t(i)].z >= 0.45;
@@ -481,7 +481,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
                          sFlux, double(step) * 2.5e6, 2.5e6);
     }
     double capInteriorSum = 0.0, capInteriorWeight = 0.0;
-    const SpectralBasis& bb = blank.mantle.spectralBasis();
+    const spectral::SpectralBasis& bb = blank.mantle.spectralBasis();
     for (int j = 0; j < bb.nLat; ++j) {
         if (bb.mu[size_t(j)] < 0.72) continue;
         for (int i = 0; i < bb.nLon; ++i) {
@@ -504,7 +504,7 @@ void checkMagmaSolidificationPerturbationGrowth() {
             "solid-state mantleConvectionSpeed stays bounded (O(10 cm/yr)) across magma-ocean mush lockup");
 
     SphereMantle m = makeSphereMantle(42, 21);
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const auto fieldRms = [&](const std::vector<double>& f) {
         double sumSq = 0.0, wSum = 0.0;
         for (int j = 0; j < b.nLat; ++j) {
@@ -580,7 +580,7 @@ void checkStokesDynamicTopographyKernel() {
             "2-layer Stokes dynamic topography kernels H_l stay in (0, 1) with smooth degree-l rolloff");
 
     SphereMantle m = makeSphereMantle(42, 21);
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     constexpr double PoleAnomalyK = 150.0;
     // Pure degree-2 zonal harmonic P_2(mu) = 0.5 * (3 * mu^2 - 1): +150 K at poles, -75 K at equator.
     for (int j = 0; j < b.nLat; ++j) {
@@ -607,7 +607,7 @@ void checkStokesDynamicTopographyKernel() {
 
     // 3. SphereSurface coupling: hot upwelling uplifts dry crust by ~h_dyn,air and submarine crust by ~h_dyn,air / kNorm.
     SpherePlanet dry = evolveSpherePlanet(42, 0.0, 2);
-    const IcoGrid& g = *dry.grid;
+    const grid::IcoGrid& g = *dry.grid;
     const size_t n = size_t(g.cells);
     dry.state.magmaOceanClosed = true;
     dry.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -661,7 +661,7 @@ void checkStokesDynamicTopographyKernel() {
 void checkDiscretePlumesHotspotTrackAndEventLedger() {
     // 1. Deterministic CMB-budgeted plume nucleation, head->tail narrowing, and slow lower-mantle drift.
     SphereMantle m = makeSphereMantle(42, 21);
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const geometry::Vec3 hotAxis = normalized(geometry::Vec3{1.0, 0.0, 0.0});
     for (int j = 0; j < b.nLat; ++j) {
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -699,7 +699,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
 
     // 2. Age-progressive Hawaiian-style hotspot track across a moving oceanic plate (exact mass conservation).
     SpherePlanet track = evolveSpherePlanet(42, 0.0, 4);
-    const IcoGrid& tg = *track.grid;
+    const grid::IcoGrid& tg = *track.grid;
     const size_t tn = size_t(tg.cells);
     track.state.magmaOceanClosed = true;
     track.state.mantlePotentialKelvin = 1600.0;
@@ -749,7 +749,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     std::vector<double> edgeFlux(tg.edges.size(), 0.0);
     for (size_t i = 0; i < tn; ++i) track.velocity[i] = cross(omegaEast, tg.centre[i]) * geometry::PlanetRadius;
     for (size_t e = 0; e < tg.edges.size(); ++e) {
-        const IcoEdge& edge = tg.edges[e];
+        const grid::IcoEdge& edge = tg.edges[e];
         const geometry::Vec3 mid = normalized(tg.centre[size_t(edge.left)] + tg.centre[size_t(edge.right)]);
         const geometry::Vec3 vel = cross(omegaEast, mid) * geometry::PlanetRadius;
         edgeFlux[e] = dot(vel, edge.normal) * edge.length;
@@ -791,7 +791,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     //    - Recorded volume/mass/energy are ACTUAL integrated erupted inventory (NO pulseScale extrapolation).
     //    - Consecutive steps of the same active province merge cleanly into the existing EventLedger entries.
     SpherePlanet lip = evolveSpherePlanet(42, 0.0, 4);
-    const IcoGrid& lg = *lip.grid;
+    const grid::IcoGrid& lg = *lip.grid;
     const size_t ln = size_t(lg.cells);
     lip.state.magmaOceanClosed = true;
     lip.state.mantlePotentialKelvin = 1650.0;

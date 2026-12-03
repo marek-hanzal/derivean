@@ -21,7 +21,7 @@ struct MarineFill {
 };
 
 template<class Heights>
-MarineFill fillMarine(const IcoGrid& grid, const std::vector<HeapNode>& order,
+MarineFill fillMarine(const grid::IcoGrid& grid, const std::vector<HeapNode>& order,
                       const Heights& floor, double water) {
     if (water <= 0.0) return {order.front().first, 0};
     double area = 0.0, weighted = 0.0;
@@ -47,7 +47,7 @@ MarineFill fillMarine(const IcoGrid& grid, const std::vector<HeapNode>& order,
 }
 
 template<class Heights>
-std::vector<HeapNode> spillFrom(const IcoGrid& grid, const Heights& floor, const std::vector<int32_t>& seeds) {
+std::vector<HeapNode> spillFrom(const grid::IcoGrid& grid, const Heights& floor, const std::vector<int32_t>& seeds) {
     std::priority_queue<HeapNode, std::vector<HeapNode>, std::greater<HeapNode>> queue;
     std::vector<uint8_t> queued(size_t(grid.cells), 0);
     std::vector<HeapNode> order;
@@ -79,7 +79,7 @@ void solveSphereSeaLevel(SpherePlanet& planet, bool calculateTides) {
         return;
     }
 
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     planet.marinePoolLevel.assign(n, DryWaterLevel);
     planet.freshwaterVolume = 0.0;

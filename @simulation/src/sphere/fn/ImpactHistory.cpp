@@ -5,7 +5,7 @@
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "chronology/constant/Timeline.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -41,7 +41,7 @@ geometry::Vec3 arrivalAzimuth(geometry::Vec3 u, uint64_t key) {
 }
 
 geometry::Vec3 velocityAt(const SpherePlanet& planet, geometry::Vec3 at) {
-    const TriangleSample tri = locateTriangle(*planet.grid, at);
+    const grid::TriangleSample tri = grid::locateTriangle(*planet.grid, at);
     return planet.velocity[tri.v[0]] * tri.w[0] + planet.velocity[tri.v[1]] * tri.w[1]
          + planet.velocity[tri.v[2]] * tri.w[2];
 }
@@ -69,7 +69,7 @@ int samplePoisson(double lambda, uint64_t key) {
 
 void advanceCrater(const SpherePlanet& planet, ImpactCrater& crater, double dt) {
     if (!(dt > 0.0)) return;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const geometry::Vec3 before = crater.unitDir;
     const double distance = dt / geometry::PlanetRadius;
     const geometry::Vec3 midpoint = normalized(before + velocityAt(planet, before) * (0.5 * distance));
@@ -78,7 +78,7 @@ void advanceCrater(const SpherePlanet& planet, ImpactCrater& crater, double dt) 
     crater.impactDirTangent = crater.impactDirTangent - (before + after)
         * (dot(crater.impactDirTangent, after) / (1.0 + dot(before, after)));
 
-    const int cell = locateCell(grid, after);
+    const int cell = grid::locateCell(grid, after);
     const size_t ci = size_t(cell);
     const double melt = planet.magmaShare[ci];
     const double radiusKm = std::max(0.2, crater.radiusM / 1000.0);
@@ -162,7 +162,7 @@ std::vector<PrimordialImpactor> seedPrimordialImpactors(uint64_t seed) {
 
 bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears, core::Workers* workers) {
     if (!planet.grid || toYears <= fromYears) return false;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const double dt = toYears - fromYears;
     for (ImpactCrater& crater : planet.craters) {
         advanceCrater(planet, crater, dt);
@@ -184,7 +184,7 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
     constexpr double SolidGiantMantleHeatFraction = 0.15;
     for (auto it = first; it != bodies.end() && it->arrivalYears <= toYears; ++it) {
         const auto& body = *it;
-        const size_t cell = size_t(locateCell(grid, body.direction));
+        const size_t cell = size_t(grid::locateCell(grid, body.direction));
         const double melt = planet.magmaShare[cell];
         if (!datumUpdated) {
             updateSphereAtmosphericDatum(planet, workers);

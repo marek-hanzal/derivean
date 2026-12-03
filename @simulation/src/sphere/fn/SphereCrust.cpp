@@ -72,7 +72,7 @@ void remeltOpenCrust(SpherePlanet& planet) {
 }
 
 void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* workers) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const bool hasLid = !planet.solidLid.empty();
     const bool hasAltered = !planet.alteredCrust.empty();
@@ -599,7 +599,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
 
 void updateSphereCrustGeotherm(SpherePlanet& planet, core::Workers* workers) {
     if (!planet.grid) return;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     planet.geotherm.resize(n);
     planet.digFloor.resize(n);

@@ -196,7 +196,7 @@ struct Game {
 
     // Declared after physics: collider shapes and terrain chunks are built on nature's worker pool.
     Nature nature;
-    sim::TangentAnchor anchor;   // local orthonormal right-handed ENU tangent frame on S²
+    geometry::TangentAnchor anchor;   // local orthonormal right-handed ENU tangent frame on S²
     uint64_t anchorEpoch{1};
     Position spawn{};
     chronology::Calendar calendar;
@@ -236,7 +236,7 @@ struct Game {
     // Authoritative ocean/lake wave field, extensible impulse sources (splashes, landslides, earthquakes, volcanoes),
     // and coastal weather environment for porous infiltration and evaporation.
     sim::WaveField waves;
-    std::optional<sim::TangentAnchor> waveAnchor;
+    std::optional<geometry::TangentAnchor> waveAnchor;
     std::vector<sim::WaveImpulse> waveImpulses;
     sim::WaterFlowGrid waterFlow;
     sim::WaterFlowTerrain waterFlowTerrain;

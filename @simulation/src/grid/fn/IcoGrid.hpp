@@ -1,8 +1,8 @@
 #pragma once
 
-#include "sphere/type/IcoGrid.hpp"
+#include "grid/type/IcoGrid.hpp"
 
-namespace derivean::sim {
+namespace derivean::grid {
 
 // Builds an icosahedral dual Voronoi grid of subdivision `level` (0..7).
 // Level 5 = 10,242 cells (~223 km), Level 6 = 40,962 cells (~111 km), Level 7 = 163,842 cells (~56 km).
@@ -29,4 +29,4 @@ inline double sampleField(const std::vector<T>& field, const TriangleSample& s) 
     return s.w[0] * double(field[size_t(s.v[0])]) + s.w[1] * double(field[size_t(s.v[1])]) + s.w[2] * double(field[size_t(s.v[2])]);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::grid

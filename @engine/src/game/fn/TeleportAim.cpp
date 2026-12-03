@@ -1,7 +1,7 @@
 #include "game/fn/TeleportAim.hpp"
 
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,14 +34,14 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
     // 2. Long-range curved-Earth raymarch matching the renderer's spherical horizon drop up to 60 km.
     const Position eye = game.physics.eye();
     const sim::SpherePlanet& planet = game.nature.sphere.planet;
-    const sim::TangentAnchor& anchor = game.anchor;
+    const geometry::TangentAnchor& anchor = game.anchor;
     int32_t hint = -1;
 
     auto sampleAt = [&](double t, double filterMeters, geometry::Vec3& outU) -> double {
         const double px = eye[0] + dir.x * t;
         const double pz = eye[2] + dir.z * t;
         const double horiz = std::hypot(dir.x * t, dir.z * t);
-        const double rayAlt = (eye[1] + dir.y * t) + sim::horizonDrop(horiz, anchor.radius);
+        const double rayAlt = (eye[1] + dir.y * t) + geometry::horizonDrop(horiz, anchor.radius);
         outU = geometry::normalized(anchor.up * anchor.radius + anchor.east * px + anchor.south * pz);
         const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, outU, &hint, filterMeters);
         const double surface = std::max(col.ground, sim::sphereWaterSurface(col));

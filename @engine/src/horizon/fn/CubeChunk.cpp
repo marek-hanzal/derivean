@@ -47,7 +47,7 @@ uint8_t cornerOcc(bool e1, bool e2, bool diag) {
 
 } // namespace
 
-CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor, CubeKey key) {
+CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor, CubeKey key) {
     const auto start = std::chrono::steady_clock::now();
     CubeColumn result;
     result.key = key;

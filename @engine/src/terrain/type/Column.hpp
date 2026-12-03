@@ -13,7 +13,7 @@ struct ColumnRequest {
     int x{}, z{};
     uint64_t ticket{};
     uint64_t epoch{};
-    sim::TangentAnchor anchor;
+    geometry::TangentAnchor anchor;
     bool surface{};
     int low{}, high{-1};
     int floorLevel{WorldFloorLevel};

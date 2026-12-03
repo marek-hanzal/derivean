@@ -3,7 +3,7 @@
 
 #include "core/service/Workers.hpp"
 #include "geometry/type/Vec3.hpp"
-#include "sphere/type/IcoGrid.hpp"
+#include "grid/type/IcoGrid.hpp"
 
 #include <algorithm>
 #include <array>
@@ -363,7 +363,7 @@ inline void forLidBlocksTeam(int count, int tid, int teamSize, const Work& work)
     }
 }
 
-inline void buildLidRows4F32(const IcoGrid& grid, std::span<const Block2x2> diag,
+inline void buildLidRows4F32(const grid::IcoGrid& grid, std::span<const Block2x2> diag,
                              std::span<const Block2x2> edges, std::vector<LidRow4F32>& rows4,
                              std::vector<ColBlock2x2F32>& invDiag, core::Workers* workers) {
     const size_t groups = size_t((grid.cells + 3) / 4);

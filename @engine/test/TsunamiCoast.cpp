@@ -1,5 +1,5 @@
-#include "sphere/fn/TangentAnchor.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Tsunami.hpp"
 #include "water/fn/CoastalWaves.hpp"
 
@@ -12,15 +12,15 @@ using namespace derivean;
 
 namespace {
 
-sim::SphereWorld incidentWave(sim::TangentAnchor& anchor) {
+sim::SphereWorld incidentWave(geometry::TangentAnchor& anchor) {
     sim::SphereWorld sphere;
     auto& planet = sphere.planet;
     planet.surfaceWater = 1.0;
-    planet.grid = std::make_shared<const sim::IcoGrid>(sim::makeIcoGrid(2));
+    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
     const auto& grid = *planet.grid;
     planet.oceanWet.assign(size_t(grid.cells), 1);
     planet.elevation.assign(size_t(grid.cells), -4000.0f);
-    anchor = sim::anchorAt(grid.centre[0]);
+    anchor = geometry::anchorAt(grid.centre[0]);
     int32_t source = grid.neighbors[0][0];
     for (int k = 1; k < grid.degree[0]; ++k) {
         const auto candidate = grid.neighbors[0][k];
@@ -49,7 +49,7 @@ VoxelWorld beach(bool gentle, bool sealed, int offshoreBed = -21) {
 }
 
 int wash(VoxelWorld world, bool gentle) {
-    sim::TangentAnchor anchor;
+    geometry::TangentAnchor anchor;
     auto sphere = incidentWave(anchor);
     const auto wave = sim::sampleTsunami(sphere, anchor.up, 2.5, sphere.instant.seconds);
     expect(std::abs(wave.height - 1.1) < 1e-8, "The test uses the +1.10 m incident crest from the review");

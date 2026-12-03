@@ -18,7 +18,7 @@
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/MantleStokes.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 
 #include <algorithm>
 #include <array>
@@ -42,7 +42,7 @@ double boundaryLayerRmsKelvin(double potentialKelvin, double surfaceKelvin) {
     return deltaT * std::sqrt(ErfcVarianceCoeff * blShare);
 }
 
-geometry::Vec3 sampleCachedVelocityEcef(const SpectralBasis& b, std::span<const geometry::Vec3> velEcef,
+geometry::Vec3 sampleCachedVelocityEcef(const spectral::SpectralBasis& b, std::span<const geometry::Vec3> velEcef,
                               geometry::Vec3 northPoleVel, geometry::Vec3 southPoleVel, geometry::Vec3 unitDir) {
     const geometry::Vec3 u = normalized(unitDir);
     const MantleInterpolation sample = mantleInterpolation(b, u);
@@ -62,7 +62,7 @@ geometry::Vec3 sampleCachedVelocityEcef(const SpectralBasis& b, std::span<const 
 }
 
 // Bermejo & Staniforth (1992) quasi-monotone transpolar bicubic Lagrange interpolation.
-double interpolateMantleCubic(const SpectralBasis& b, double lat, double lon, std::span<const double> field) {
+double interpolateMantleCubic(const spectral::SpectralBasis& b, double lat, double lon, std::span<const double> field) {
     const int nLat = b.nLat, nLon = b.nLon;
     double l = std::fmod(lon, 2.0 * std::numbers::pi);
     if (l < 0.0) l += 2.0 * std::numbers::pi;
@@ -157,7 +157,7 @@ void updateDeepTimeState(SphereMantle& m, double timeYears) {
     m.radiogenicHeat = radiogenicHeatAt(timeYears);
 }
 
-void exchangeLidHeat(const SpectralBasis& basis, std::span<double> anomaly, MantleLidCooling cooling, double dtYears) {
+void exchangeLidHeat(const spectral::SpectralBasis& basis, std::span<double> anomaly, MantleLidCooling cooling, double dtYears) {
     if (cooling.conductance.empty()) return;
     if (cooling.conductance.size() != anomaly.size()) throw std::invalid_argument("lid cooling must cover the mantle grid");
     const bool hasCrustalFlux = !cooling.crustalHeatFlux.empty();
@@ -182,7 +182,7 @@ void exchangeLidHeat(const SpectralBasis& basis, std::span<double> anomaly, Mant
         anomaly[i] += scale * (mean - (localFluxAt(i) - reference));
 }
 
-bool limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly, double maxAnomalyK) {
+bool limitMantleAnomalies(const spectral::SpectralBasis& basis, std::span<double> anomaly, double maxAnomalyK) {
     const double boundK = std::max(1.0, maxAnomalyK);
     bool clipped = false;
     for (double& value : anomaly) {
@@ -221,11 +221,11 @@ constexpr double PlumeMaxExcessK = 300.0;             // K maximum deep-plume ex
 constexpr double PlumeHeatPerBuoyancyJKg = SilicateHeatCapacity / LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
 constexpr size_t MaxActivePlumes = 16;                // primary deep lower-mantle plumes (Courtillot et al. 2003)
 
-void computeDynamicTopographyFromSpectral(const SpectralBasis& b,
+void computeDynamicTopographyFromSpectral(const spectral::SpectralBasis& b,
                                           const std::vector<double>& tRe,
                                           const std::vector<double>& tIm,
                                           std::vector<double>& outGrid,
-                                          SpectralWorkspace* ws) {
+                                          spectral::SpectralWorkspace* ws) {
     // Air-loaded Stokes dynamic topography per spherical-harmonic mode (Hager & Richards 1989 Eq. 11;
     // Forte & Peltier 1987; Kramer, Davies & Wilson 2021 §2.3):
     //   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * SilicateExpansion * D_layer * T_lm
@@ -236,13 +236,13 @@ void computeDynamicTopographyFromSpectral(const SpectralBasis& b,
     std::vector<double> hRe(size_t(b.modes), 0.0), hIm(size_t(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, mOrd);
+            const int k = spectral::spectralMode(b.truncation, l, mOrd);
             const double gain = baseScale * kernels[size_t(l)];
             hRe[size_t(k)] = tRe[size_t(k)] * gain;
             hIm[size_t(k)] = tIm[size_t(k)] * gain;
         }
     }
-    toGrid(b, hRe, hIm, outGrid, ws);
+    spectral::toGrid(b, hRe, hIm, outGrid, ws);
 }
 
 double plumeTargetBuoyancyKgS(const MantlePlume& p, double uConvMPerYr) {
@@ -286,7 +286,7 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
 
     // 1. Advance existing discrete plume conduits (lower-mantle drift, head->tail narrowing, aging).
     const MantleSampleCache cache = prepareMantleSampleCache(m);
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     for (auto& p : m.plumes) {
         p.ageYears += dtYears;
         const geometry::Vec3 vMantle = sampleMantleAt(m, p.position, mantleInterpolation(b, p.position), cache).velocity;
@@ -386,8 +386,8 @@ double radiogenicHeatAt(double timeYears) {
 
 SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     SphereMantle m;
-    m.basis = sharedSpectralBasis(truncation);
-    const SpectralBasis& b = m.spectralBasis();
+    m.basis = spectral::sharedSpectralBasis(truncation);
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
     m.temp.assign(total, 0.0);
     updateDeepTimeState(m, 0.0);
@@ -415,14 +415,14 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     const uint64_t tSeed = core::stream(seed, 0x4d414e54); // "MANT"
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, mOrd);
+            const int k = spectral::spectralMode(b.truncation, l, mOrd);
             const double amp = normScale * shapeAt(l);
             const double modeAmp = mOrd > 0 ? (amp / std::numbers::sqrt2) : amp;
             tRe[size_t(k)] = core::ranged(core::hash(tSeed, uint64_t(k) * 2), -modeAmp, modeAmp);
             tIm[size_t(k)] = mOrd > 0 ? core::ranged(core::hash(tSeed, uint64_t(k) * 2 + 1), -modeAmp, modeAmp) : 0.0;
         }
     }
-    toGrid(b, tRe, tIm, m.temp);
+    spectral::toGrid(b, tRe, tIm, m.temp);
     limitMantleAnomalies(b, m.temp, 0.5 * (mantle::ReferenceMantleKelvin - ReferenceSurfaceK));
     zeroMantleFlow(m);
     return m;
@@ -432,19 +432,19 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
                       double timeYears, double dtYears,
                       std::span<const double> plateVelEast,
                       std::span<const double> plateVelNorth,
-                      SpectralWorkspace* externalWs,
+                      spectral::SpectralWorkspace* externalWs,
                       core::Workers* workers) {
     if (dtYears <= 0.0) return;
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
     struct MantleStepScratch {
-        SpectralWorkspace spectral;
+        spectral::SpectralWorkspace spectral;
         std::vector<double> torEast, torNorth, nextTemp, tRe, tIm;
         std::vector<geometry::Vec3> torEcef;
     };
     static thread_local MantleStepScratch tlsScratch;
-    SpectralWorkspace* ws = externalWs ? externalWs : &tlsScratch.spectral;
+    spectral::SpectralWorkspace* ws = externalWs ? externalWs : &tlsScratch.spectral;
 
     const bool hasPlateInput = plateVelEast.size() == total && plateVelNorth.size() == total
         && (std::any_of(plateVelEast.begin(), plateVelEast.end(), [](double v) { return v != 0.0; })
@@ -455,7 +455,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     geometry::Vec3 torNorthPole{}, torSouthPole{};
     bool hasToroidalPlate = false;
     if (hasPlateInput) {
-        helmholtzToroidal(b, plateVelEast, plateVelNorth, torEast, torNorth, ws);
+        spectral::helmholtzToroidal(b, plateVelEast, plateVelNorth, torEast, torNorth, ws);
         hasToroidalPlate = std::any_of(torEast.begin(), torEast.end(), [](double v) { return v != 0.0; })
                         || std::any_of(torNorth.begin(), torNorth.end(), [](double v) { return v != 0.0; });
         if (hasToroidalPlate) {
@@ -537,7 +537,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
 
     auto& tRe = tlsScratch.tRe;
     auto& tIm = tlsScratch.tIm;
-    toSpectral(b, nextTemp, tRe, tIm, ws);
+    spectral::toSpectral(b, nextTemp, tRe, tIm, ws);
     tRe[0] = tIm[0] = 0.0;
 
     std::array<double, 129> degreePower{};
@@ -545,7 +545,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         const double weight = mOrd == 0 ? 1.0 : 2.0;
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
-            const int k = spectralMode(b.truncation, l, mOrd);
+            const int k = spectral::spectralMode(b.truncation, l, mOrd);
             const double p = weight * (tRe[size_t(k)] * tRe[size_t(k)] + tIm[size_t(k)] * tIm[size_t(k)]);
             degreePower[size_t(l)] += p;
             totalPower += p;
@@ -647,7 +647,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         }
         for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
             for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
-                const int k = spectralMode(b.truncation, l, mOrd);
+                const int k = spectral::spectralMode(b.truncation, l, mOrd);
                 const double gain = gainByL[size_t(l)];
                 tRe[size_t(k)] *= gain;
                 tIm[size_t(k)] *= gain;
@@ -655,11 +655,11 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         }
     }
 
-    toGrid(b, tRe, tIm, m.temp, ws);
+    spectral::toGrid(b, tRe, tIm, m.temp, ws);
     const bool clipped = limitMantleAnomalies(b, m.temp, 0.5 * std::max(1.0, deltaT));
     // Avoid redundant forward SHT whenever temperature stayed within symmetric TBL contrast.
     if (clipped) {
-        toSpectral(b, m.temp, tRe, tIm, ws);
+        spectral::toSpectral(b, m.temp, tRe, tIm, ws);
         tRe[0] = tIm[0] = 0.0;
     }
     solveStokesFromSpectral(m, tRe, tIm, stokesScale, ws);
@@ -669,19 +669,19 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
 }
 
 void computeMantleDynamicTopography(const SphereMantle& m, std::vector<double>& outGrid,
-                                    SpectralWorkspace* ws) {
+                                    spectral::SpectralWorkspace* ws) {
     if (!m.basis || m.temp.empty()) {
         outGrid.clear();
         return;
     }
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     std::vector<double> tRe, tIm;
-    toSpectral(b, m.temp, tRe, tIm, ws);
+    spectral::toSpectral(b, m.temp, tRe, tIm, ws);
     tRe[0] = tIm[0] = 0.0;
     computeDynamicTopographyFromSpectral(b, tRe, tIm, outGrid, ws);
 }
 
-void refreshMantleDynamicTopography(SphereMantle& m, SpectralWorkspace* ws) {
+void refreshMantleDynamicTopography(SphereMantle& m, spectral::SpectralWorkspace* ws) {
     computeMantleDynamicTopography(m, m.dynamicTopographyM, ws);
 }
 
@@ -689,7 +689,7 @@ double sampleMantleDynamicTopographyM(const SphereMantle& m, geometry::Vec3 unit
     if (!m.basis || m.dynamicTopographyM.size() != m.temp.size() || m.dynamicTopographyM.empty())
         return 0.0;
     const geometry::Vec3 u = normalized(unitDir);
-    const SpectralBasis& b = m.spectralBasis();
+    const spectral::SpectralBasis& b = m.spectralBasis();
     double h = interpolateMantle(sample, m.dynamicTopographyM);
     if (!b.mu.empty() && (u.z > b.mu.front() || u.z < b.mu.back())) {
         const int ring = u.z > 0.0 ? 0 : b.nLat - 1;

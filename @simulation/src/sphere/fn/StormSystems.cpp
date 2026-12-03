@@ -34,7 +34,7 @@ double nextUnit(uint64_t& rng) {
 }
 
 // Fast nearest-grid lookup on SpectralBasis for storm genesis & steering checks.
-size_t nearestGridIdx(const SpectralBasis& b, geometry::Vec3 u) {
+size_t nearestGridIdx(const spectral::SpectralBasis& b, geometry::Vec3 u) {
     const double lat = core::exact::asin(std::clamp(u.z, -1.0, 1.0));
     double lon = core::exact::atan2(u.y, u.x);
     if (lon < 0.0) lon += 2.0 * std::numbers::pi;
@@ -111,7 +111,7 @@ std::pair<double, double> computeIntensityDynamics(const SpectralAir& air, const
 
 bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind, bool mature, double spawnTime) {
     if (planet.surfaceWater <= 0.0) return false;
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const double minSepKm = kind == StormKind::Extratropical ? 2600.0 : (kind == StormKind::Hurricane ? 2200.0 : 1400.0);
 
     for (int attempt = 0; attempt < 96; ++attempt) {
@@ -203,7 +203,7 @@ void initStormSystems(SpectralAir& air, const SpherePlanet& planet) {
 
 void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt, double stepEndTime) {
     if (planet.surfaceWater <= 0.0 || dt <= 0.0) return;
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const bool hasEndTime = std::isfinite(stepEndTime);
 
     for (auto& s : air.storms) {

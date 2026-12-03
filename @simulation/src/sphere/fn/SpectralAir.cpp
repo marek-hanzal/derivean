@@ -15,10 +15,10 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
 #include "sphere/fn/WeatherTransport.hpp"
@@ -49,7 +49,7 @@ void departureLatLon(double sinL, double cosL, double sinO, double cosO,
 }
 
 struct AirStepWorkspace {
-    SpectralWorkspace ws;
+    spectral::SpectralWorkspace ws;
     std::vector<double> psiRe, psiIm;
     std::vector<double> seaTemp, zonalSeaTemp, zonalStream, zonalVort, zonalDTdLat;
     std::vector<double> nextVort, nextTemp, nextMoist, nextCloud, nextDust;
@@ -67,11 +67,11 @@ struct AirStepWorkspace {
 
 SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     SpectralAir air;
-    air.basis = *sharedSpectralBasis(truncation);
+    air.basis = *spectral::sharedSpectralBasis(truncation);
     air.rotation = 2.0 * std::numbers::pi / astronomy::deepTimeAt(planet.time).siderealDay;
     air.volcanic.datumM = weatherDatum(planet);
 
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
     air.orography.assign(total, 0.0);
     air.landMask.assign(total, 0.0);
@@ -109,7 +109,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const double land = air.landMask[idx] - lakes.cover[idx];
             double defaultT = 0.0;
             if (hasClimateTemp) {
-                climateHint = locateCell(*planet.grid, dir, climateHint);
+                climateHint = grid::locateCell(*planet.grid, dir, climateHint);
                 defaultT = double(planet.temperature[size_t(climateHint)]);
             } else {
                 const double span = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
@@ -154,15 +154,15 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
         }
     }
 
-    SpectralWorkspace ws;
-    toSpectral(b, air.vorticity, air.zetaRe, air.zetaIm, &ws);
+    spectral::SpectralWorkspace ws;
+    spectral::toSpectral(b, air.vorticity, air.zetaRe, air.zetaIm, &ws);
     std::vector<double> psiRe(static_cast<size_t>(b.modes)), psiIm(static_cast<size_t>(b.modes));
     for (int k = 0; k < b.modes; ++k) {
         psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
         psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
     }
-    toGrid(b, psiRe, psiIm, air.stream, &ws);
-    windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind, &ws);
+    spectral::toGrid(b, psiRe, psiIm, air.stream, &ws);
+    spectral::windFromStream(b, psiRe, psiIm, air.eastWind, air.northWind, &ws);
 
     // Initialize closed global hydrologic mass ledger across ocean, vapour, snowpack, surface water & soil (DREV-014).
     const double areaScale = (2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius) / double(b.nLon);
@@ -224,7 +224,7 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
 }
 
 void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astronomy::Instant& instant, double dt, core::Workers* workers) {
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
 
@@ -239,8 +239,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
             aws.psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
             aws.psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
         }
-        toGrid(b, aws.psiRe, aws.psiIm, air.stream, &aws.ws);
-        windFromStream(b, aws.psiRe, aws.psiIm, air.eastWind, air.northWind, &aws.ws);
+        spectral::toGrid(b, aws.psiRe, aws.psiIm, air.stream, &aws.ws);
+        spectral::windFromStream(b, aws.psiRe, aws.psiIm, air.eastWind, air.northWind, &aws.ws);
     }
 
     // 2. Real S2 solar geometry & TOA irradiance (W/m², L / 4πr²) at `instant`.
@@ -667,7 +667,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
 
     // 4. Transform vorticity back to spectral space & apply exact analytic Rossby-Haurwitz rotation exp(+i ω_R dt)
     //    together with exact analytic hyperdamping exp(-ν k⁴ dt) (unitary & unconditionally stable for all dt!).
-    toSpectral(b, nextVort, air.zetaRe, air.zetaIm, &aws.ws);
+    spectral::toSpectral(b, nextVort, air.zetaRe, air.zetaIm, &aws.ws);
     air.zetaRe[0] = 0.0;
     air.zetaIm[0] = 0.0;
     if (aws.cachedTruncation != b.truncation || aws.cachedModes != b.modes
@@ -704,14 +704,14 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
         air.zetaRe[size_t(k)] = re * c - im * s;
         air.zetaIm[size_t(k)] = re * s + im * c;
     }
-    toGrid(b, air.zetaRe, air.zetaIm, air.vorticity, &aws.ws);
+    spectral::toGrid(b, air.zetaRe, air.zetaIm, air.vorticity, &aws.ws);
     // Refresh streamfunction and winds from the newly damped vorticity so queries never lag one step.
     for (int k = 0; k < b.modes; ++k) {
         aws.psiRe[size_t(k)] = air.zetaRe[size_t(k)] * b.lapInv[size_t(k)];
         aws.psiIm[size_t(k)] = air.zetaIm[size_t(k)] * b.lapInv[size_t(k)];
     }
-    toGrid(b, aws.psiRe, aws.psiIm, air.stream, &aws.ws);
-    windFromStream(b, aws.psiRe, aws.psiIm, air.eastWind, air.northWind, &aws.ws);
+    spectral::toGrid(b, aws.psiRe, aws.psiIm, air.stream, &aws.ws);
+    spectral::windFromStream(b, aws.psiRe, aws.psiIm, air.eastWind, air.northWind, &aws.ws);
     air.temperature.swap(aws.nextTemp);
     air.moisture.swap(aws.nextMoist);
     air.cloudCover.swap(aws.nextCloud);

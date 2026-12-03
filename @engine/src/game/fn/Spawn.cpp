@@ -20,13 +20,13 @@ SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<
     } else {
         startDir = sim::findSphereSpawn(sphere, workers);
     }
-    sim::TangentAnchor anchor = sim::anchorAt(startDir);
+    geometry::TangentAnchor anchor = geometry::anchorAt(startDir);
     double lx = 0, lz = 0;
     if (wish) {
         lx = (*wish)[0];
         lz = (*wish)[1];
         const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-        anchor = sim::anchorAt(u);
+        anchor = geometry::anchorAt(u);
         lx = lz = 0;
     }
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(sphere.planet, anchor.up);

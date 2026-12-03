@@ -104,7 +104,7 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             const uint64_t ticket = ++game.cloudJobs.tickets;
             const uint64_t epoch = game.anchorEpoch;
             const double calSec = game.calendar.seconds;
-            const sim::TangentAnchor anchor = game.anchor;
+            const geometry::TangentAnchor anchor = game.anchor;
             auto planetSnap = game.nature.planetSnapshot;
             // Zero-copy immutable air snapshot (avoids copying 2.1 MB SpectralAir + Legendre tables on SimThread).
             auto airSnap = game.nature.airSnapshot;
@@ -176,8 +176,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.solarDay = astronomy::solarDay(sw.sky.deep.siderealDay);
 
     const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
-    const geometry::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
-    const geometry::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
+    const geometry::Vec3 ecefEye = geometry::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
+    const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
     const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
     const double eyeAlt = geometry::length(ecefEye) - geometry::PlanetRadius;
     const geometry::Vec3 uEye = geometry::normalized(ecefEye);
@@ -193,9 +193,9 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
     const geometry::Vec3 eyeSunDir = geometry::normalized(sw.sky.sun - ecefEye);
     const geometry::Vec3 eyeMoonDir = astronomy::moonDirection(sw.sky, ecefEye);
-    const geometry::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
-    const geometry::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
-    const geometry::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, atEye ? atEye->wind : sample.wind);
+    const geometry::Vec3 sunLocal = geometry::ecefVectorToLocal(game.anchor, eyeSunDir);
+    const geometry::Vec3 moonLocal = geometry::ecefVectorToLocal(game.anchor, eyeMoonDir);
+    const geometry::Vec3 windLocal = geometry::ecefVectorToLocal(game.anchor, atEye ? atEye->wind : sample.wind);
 
     frame.sun = toPos(sunLocal);
     frame.moon = toPos(moonLocal);
@@ -256,14 +256,14 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const astronomy::NightSkyState ns = astronomy::nightSkyAt(
         game.nature.sphere.instant, game.nature.sphere.sky, ecefEye, geometry::PlanetRadius, game.nature.sphere.planet.seed);
     CelestialFrame& c = frame.celestial;
-    c.j2000X = toPos(sim::ecefVectorToLocal(game.anchor, ns.j2000X));
-    c.j2000Y = toPos(sim::ecefVectorToLocal(game.anchor, ns.j2000Y));
-    c.j2000Z = toPos(sim::ecefVectorToLocal(game.anchor, ns.j2000Z));
+    c.j2000X = toPos(geometry::ecefVectorToLocal(game.anchor, ns.j2000X));
+    c.j2000Y = toPos(geometry::ecefVectorToLocal(game.anchor, ns.j2000Y));
+    c.j2000Z = toPos(geometry::ecefVectorToLocal(game.anchor, ns.j2000Z));
     c.j2000EcefX = toPos(ns.j2000X);
     c.j2000EcefY = toPos(ns.j2000Y);
     c.j2000EcefZ = toPos(ns.j2000Z);
-    c.earthApex = toPos(sim::ecefVectorToLocal(game.anchor, ns.earthApex));
-    c.moonSunward = toPos(sim::ecefVectorToLocal(game.anchor, ns.moonSunward));
+    c.earthApex = toPos(geometry::ecefVectorToLocal(game.anchor, ns.earthApex));
+    c.moonSunward = toPos(geometry::ecefVectorToLocal(game.anchor, ns.moonSunward));
     c.moonIllumination = ns.moonIllumination;
     c.moonAngularRadius = ns.moonAngularRadius;
     c.lunarEclipsePenumbra = ns.lunarEclipsePenumbra;
@@ -272,16 +272,16 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
 
     for (size_t i = 0; i < ns.planets.size(); ++i) {
         const auto& p = ns.planets[i];
-        c.planets[i] = {p.id, toPos(sim::ecefVectorToLocal(game.anchor, p.dir)), toPos(p.dir), p.magnitude, p.bv};
+        c.planets[i] = {p.id, toPos(geometry::ecefVectorToLocal(game.anchor, p.dir)), toPos(p.dir), p.magnitude, p.bv};
     }
     c.comets.clear();
     c.comets.reserve(ns.comets.size());
     for (const auto& cm : ns.comets) {
         c.comets.push_back({
             cm.id,
-            toPos(sim::ecefVectorToLocal(game.anchor, cm.dir)),
-            toPos(sim::ecefVectorToLocal(game.anchor, cm.ionTailDir)),
-            toPos(sim::ecefVectorToLocal(game.anchor, cm.dustTailDir)),
+            toPos(geometry::ecefVectorToLocal(game.anchor, cm.dir)),
+            toPos(geometry::ecefVectorToLocal(game.anchor, cm.ionTailDir)),
+            toPos(geometry::ecefVectorToLocal(game.anchor, cm.dustTailDir)),
             cm.magnitude,
             cm.tailRad,
         });
@@ -291,7 +291,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     for (const auto& sh : ns.showers) {
         c.showers.push_back({
             sh.id,
-            toPos(sim::ecefVectorToLocal(game.anchor, sh.radiantDir)),
+            toPos(geometry::ecefVectorToLocal(game.anchor, sh.radiantDir)),
             sh.zhr,
             sh.speedKmS,
             sh.popIndex,
@@ -329,7 +329,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
 
         int32_t probeHint = game.terrainCellHint;
         const auto sampleColAt = [&](double dx, double dz) {
-            const geometry::Vec3 pEcef = sim::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
+            const geometry::Vec3 pEcef = geometry::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
             return sim::sampleSphereTerrain(game.nature.sphere.planet, geometry::normalized(pEcef), &probeHint);
         };
         const auto isOceanCol = [&](const sim::SphereTerrainColumn& col) {
@@ -554,7 +554,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     if (bestTor.active) {
         const sim::SphereTerrainColumn tCol = sim::sampleSphereTerrain(game.nature.sphere.planet, bestTor.unitPos);
         const double tFloor = std::max(tCol.ground, sim::sphereWaterSurface(tCol));
-        const geometry::Vec3 localTor = sim::ecefToLocal(game.anchor, bestTor.unitPos * (geometry::PlanetRadius + tFloor));
+        const geometry::Vec3 localTor = geometry::ecefToLocal(game.anchor, bestTor.unitPos * (geometry::PlanetRadius + tFloor));
         sf.tornadoStrength = bestTor.strength;
         sf.tornadoPos = {localTor.x, localTor.y, localTor.z};
         sf.tornadoRadius = bestTor.radius;
@@ -609,7 +609,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const auto impFx = sim::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds, sample.wind, eyeAlt);
     frame.geodynamics.impactFlash = impFx.flashIntensity;
     if (impFx.flashIntensity > 0.005) {
-        frame.geodynamics.impactDir = toPos(sim::ecefVectorToLocal(game.anchor, impFx.flashDirEcef));
+        frame.geodynamics.impactDir = toPos(geometry::ecefVectorToLocal(game.anchor, impFx.flashDirEcef));
     }
     frame.geodynamics.impactBlastPa = impFx.blastOverpressurePa;
     frame.geodynamics.impactThermalWm2 = impFx.thermalFluxWm2;

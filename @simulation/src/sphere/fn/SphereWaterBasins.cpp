@@ -5,8 +5,8 @@
 #include "sphere/fn/SphereWaterBasins.hpp"
 
 #include "core/service/Workers.hpp"
-#include "sphere/fn/SphereProfile.hpp"
-#include "sphere/type/IcoGrid.hpp"
+#include "profile/fn/StepProfile.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
@@ -299,7 +299,7 @@ std::span<const CrossEdge> sortCrossEdges(BasinWorkspace& ws, size_t count, bool
 }
 
 template <class FloorT>
-int32_t buildCatchmentsAndTree(const IcoGrid& grid, std::span<const FloorT> floor,
+int32_t buildCatchmentsAndTree(const grid::IcoGrid& grid, std::span<const FloorT> floor,
                                std::span<const int32_t> ordered, bool isAllFloat,
                                std::span<const double> marine, std::span<const double> fresh,
                                BasinWorkspace& ws, core::Workers* workers) {
@@ -523,7 +523,7 @@ void spillBasins(BasinWorkspace& ws, int32_t leafCount) {
 }
 
 template <class FloorT>
-void writeSurface(const IcoGrid& grid, std::span<const FloorT> floor, std::span<const int32_t> ordered,
+void writeSurface(const grid::IcoGrid& grid, std::span<const FloorT> floor, std::span<const int32_t> ordered,
                   BasinWorkspace& ws, std::span<double> marine, std::span<double> fresh, std::span<double> head) {
     const size_t totalNodes = ws.nodes.size();
     int32_t* __restrict active = ws.ufParent.data();
@@ -624,7 +624,7 @@ void writeSurface(const IcoGrid& grid, std::span<const FloorT> floor, std::span<
 }
 
 template <class FloorT>
-void settleSphereWaterBasinsImpl(const IcoGrid& grid, std::span<const FloorT> floor,
+void settleSphereWaterBasinsImpl(const grid::IcoGrid& grid, std::span<const FloorT> floor,
                                  std::span<double> marine, std::span<double> fresh, std::span<double> head,
                                  core::Workers* workers) {
     const size_t cells = size_t(grid.cells);
@@ -641,37 +641,37 @@ void settleSphereWaterBasinsImpl(const IcoGrid& grid, std::span<const FloorT> fl
     if (!wet) return;
 
     auto& ws = basinWorkspace();
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     bool isAllFloat = true;
     std::span<const int32_t> ordered;
     {
-        ScopedSphereTimer t(prof ? &prof->basinSortUs : nullptr);
+        profile::ScopedTimer t(prof ? &prof->basinSortUs : nullptr);
         ordered = sortCellsByFloor(floor, ws, isAllFloat);
     }
     int32_t leafCount = 0;
     {
-        ScopedSphereTimer t(prof ? &prof->basinCatchUs : nullptr);
+        profile::ScopedTimer t(prof ? &prof->basinCatchUs : nullptr);
         leafCount = buildCatchmentsAndTree(grid, floor, ordered, isAllFloat, marine, fresh, ws, workers);
     }
     {
-        ScopedSphereTimer t(prof ? &prof->basinSpillUs : nullptr);
+        profile::ScopedTimer t(prof ? &prof->basinSpillUs : nullptr);
         spillBasins(ws, leafCount);
     }
     {
-        ScopedSphereTimer t(prof ? &prof->basinWriteUs : nullptr);
+        profile::ScopedTimer t(prof ? &prof->basinWriteUs : nullptr);
         writeSurface(grid, floor, ordered, ws, marine, fresh, head);
     }
 }
 
 } // namespace
 
-void settleSphereWaterBasins(const IcoGrid& grid, std::span<const double> floor,
+void settleSphereWaterBasins(const grid::IcoGrid& grid, std::span<const double> floor,
                              std::span<double> marine, std::span<double> fresh, std::span<double> head,
                              core::Workers* workers) {
     settleSphereWaterBasinsImpl(grid, floor, marine, fresh, head, workers);
 }
 
-void settleSphereWaterBasins(const IcoGrid& grid, std::span<const float> floor,
+void settleSphereWaterBasins(const grid::IcoGrid& grid, std::span<const float> floor,
                              std::span<double> marine, std::span<double> fresh, std::span<double> head,
                              core::Workers* workers) {
     settleSphereWaterBasinsImpl(grid, floor, marine, fresh, head, workers);

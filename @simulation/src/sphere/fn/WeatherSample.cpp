@@ -47,7 +47,7 @@ geometry::Vec3 sampleWind(const SpectralAir& air, WeatherRows rows, WeatherColum
 
 geometry::Vec3 sampleSpectralAirWind(const SpectralAir& air, geometry::Vec3 unitDir, double altitude) {
     const geometry::Vec3 u = normalized(unitDir);
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const auto rows = weatherRows(b, core::exact::asin(std::clamp(u.z, -1.0, 1.0)));
     const auto columns = weatherColumns(b, core::exact::atan2(u.y, u.x));
     const geometry::SurfaceFrame frame = geometry::geographicFrame(u);
@@ -64,7 +64,7 @@ geometry::Vec3 sampleSpectralAirWind(const SpectralAir& air, geometry::Vec3 unit
 
 AirSample sampleAmbientSpectralAir(const SpectralAir& air, geometry::Vec3 unitDir, double altitude) {
     const geometry::Vec3 u = normalized(unitDir);
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const auto rows = weatherRows(b, core::exact::asin(std::clamp(u.z, -1.0, 1.0)));
     const auto columns = weatherColumns(b, core::exact::atan2(u.y, u.x));
     const auto sample = [&](const std::vector<double>& values) { return sampleWeatherGrid(b, values, rows, columns); };
@@ -159,7 +159,7 @@ AirSample sampleSpectralAir(const SpectralAir& air, geometry::Vec3 unitDir, doub
 }
 
 std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale, core::Workers* workers) {
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const int W = GlobalWeatherWidth, H = GlobalWeatherLatRows;
     std::vector<uint8_t> out(size_t(W) * size_t(GlobalWeatherHeight) * 4u, 0u);
     const auto toByte = [](double value) {

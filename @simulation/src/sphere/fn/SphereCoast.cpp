@@ -8,7 +8,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "material/constant/Materials.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
@@ -54,7 +54,7 @@ struct ShoreCuts {
     Retreat bedrock;
 };
 
-const std::vector<FetchSegment>& cachedFetchSegments(const IcoGrid& grid) {
+const std::vector<FetchSegment>& cachedFetchSegments(const grid::IcoGrid& grid) {
     static std::array<std::once_flag, 8> flags;
     static std::array<std::vector<FetchSegment>, 8> table;
     const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
@@ -76,7 +76,7 @@ const std::vector<FetchSegment>& cachedFetchSegments(const IcoGrid& grid) {
     return table[lvl];
 }
 
-double traceFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
+double traceFetch(const grid::IcoGrid& grid, const std::vector<MarineSurface>& sea,
                   const std::vector<FetchSegment>& segments, int cell, const WindWaves& waves) {
     const geometry::Vec3 start = grid.centre[cell];
     const double head = sea[cell].head;
@@ -86,7 +86,7 @@ double traceFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
     double fetch = 0.0;
     int32_t hint = cell;
     for (const auto& segment : segments) {
-        hint = locateCellUnit(grid, start * segment.cosine - waves.heading * segment.sine, hint);
+        hint = grid::locateCellUnit(grid, start * segment.cosine - waves.heading * segment.sine, hint);
         if (sea[hint].head != head || sea[hint].open <= 0.0) break;
         fetch += sea[hint].open * segment.length;
         if (fetch >= reach) break;
@@ -98,7 +98,7 @@ double traceFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
 // Holthuijsen 2007). Requires open ocean beyond the Pierson & Moskowitz (1964) / JONSWAP
 // (Hasselmann et al. 1973) fully developed wind-sea fetch F_PM = U² FullSea² / FetchGrowth
 // and beyond the immediate coastal cell so enclosed bays do not generate synthetic swell.
-double traceSwellFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
+double traceSwellFetch(const grid::IcoGrid& grid, const std::vector<MarineSurface>& sea,
                        const std::vector<FetchSegment>& segments, int offshoreCell,
                        const geometry::Vec3& onshoreNormal, double windScaleSquared) {
     const geometry::Vec3 start = grid.centre[offshoreCell];
@@ -110,7 +110,7 @@ double traceSwellFetch(const IcoGrid& grid, const std::vector<MarineSurface>& se
     int32_t hint = offshoreCell;
     for (const auto& segment : segments) {
         traveled += segment.length;
-        hint = locateCell(grid, start * segment.cosine - onshoreNormal * segment.sine, hint);
+        hint = grid::locateCell(grid, start * segment.cosine - onshoreNormal * segment.sine, hint);
         if (sea[hint].head != head || sea[hint].open <= 0.0) break;
         if (traveled >= fullSeaFetch && hint != offshoreCell) {
             fetch += sea[hint].open * segment.length;

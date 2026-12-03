@@ -2,7 +2,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/SpectralBasis.hpp"
+#include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/WeatherTransport.hpp"
 #include "sphere/fn/WeatherWater.hpp"
@@ -201,7 +201,7 @@ void checkDeferredLakeFill() {
 
 void checkLocalTransport() {
     SpectralAir air;
-    air.basis = makeSpectralBasis(42);
+    air.basis = spectral::makeSpectralBasis(42);
     const auto& b = air.basis;
     const size_t nLon = size_t(b.nLon), cells = size_t(b.nLat) * nLon;
     air.moisture.assign(cells, 0.5);

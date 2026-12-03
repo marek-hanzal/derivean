@@ -1,7 +1,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -32,7 +32,7 @@ bool close(double actual, double expected) {
 
 SpherePlanet dryWorld() {
     SpherePlanet planet;
-    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(4));
+    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(4));
     const size_t n = size_t(planet.grid->cells);
     planet.elevation.assign(n, 100.0f);
     planet.basalt.assign(n, 0.0);
@@ -163,7 +163,7 @@ void testSphereWind() {
 
     // Worker-count determinism on a grid >= 4096 cells (L5 has 10242 cells).
     SpherePlanet big;
-    big.grid = std::make_shared<const IcoGrid>(makeIcoGrid(5));
+    big.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(5));
     const size_t bn = size_t(big.grid->cells);
     big.elevation.assign(bn, 100.0f);
     big.basalt.assign(bn, 0.0);

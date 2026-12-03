@@ -58,7 +58,7 @@ VolcanicFlowRegion& regionFor(VolcanicFlowState& state, const PlannedFlow& flow)
     auto& region = it->second;
     if (fresh) {
         region.site = flow.event.cell;
-        region.anchor = anchorAt(flow.event.unitDir);
+        region.anchor = geometry::anchorAt(flow.event.unitDir);
         region.silicic = flow.event.silicic;
         constexpr double overlapChord = 2.0 * VolcanicFlowCellM * (VolcanicFlowHalfCells + 1) * 1.42 / geometry::PlanetRadius;
         for (const auto& [otherSite, other] : state.regions) {

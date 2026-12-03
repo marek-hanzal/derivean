@@ -2,7 +2,7 @@
 
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::spectral {
 
 // Triangular spectral truncation T on a Gauss-Legendre grid (nLat × nLon, nLon power of 2).
 // Mode index for 0 <= m <= l <= T: spectralMode(T, l, m) = m * (T + 1) - m * (m - 1) / 2 + (l - m).
@@ -44,4 +44,4 @@ inline int spectralMode(int T, int l, int m) {
     return m * (T + 1) - (m * (m - 1)) / 2 + (l - m);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::spectral

@@ -7,7 +7,7 @@
 
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 #include "sphere/type/SphereRiverExchange.hpp"
 
@@ -37,7 +37,7 @@ struct CrustTransportGeometry {
         Tangent outwardPerM;
     };
 
-    std::shared_ptr<const IcoGrid> grid;
+    std::shared_ptr<const grid::IcoGrid> grid;
     std::vector<std::array<Face, 6>> cells;
     std::vector<double> invArea;
     std::vector<uint8_t> leftMask; // bit k set iff edges[cellEdges[i][k]].left == i
@@ -113,7 +113,7 @@ CrustTransportWorkspace& transportWorkspace() {
 }
 
 template<class Work>
-void forCells(const IcoGrid& grid, core::Workers* workers, const Work& work) {
+void forCells(const grid::IcoGrid& grid, core::Workers* workers, const Work& work) {
     if (workers && grid.cells >= 2048) {
         const int grain = grid.cells <= 8192 ? 256 : 512;
         workers->parallelFor(grid.cells, work, grain);
@@ -238,7 +238,7 @@ inline void computeStencilGradients8(const CellStencil& meanS,
 #endif
 }
 
-std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const IcoGrid> grid, core::Workers* workers) {
+std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const grid::IcoGrid> grid, core::Workers* workers) {
     auto geometry = std::make_shared<CrustTransportGeometry>();
     geometry->grid = std::move(grid);
     const auto& mesh = *geometry->grid;
@@ -283,7 +283,7 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
             }
             const double determinant = xx * yy - xy * xy;
             for (int k = 0; k < mesh.degree[i]; ++k) {
-                const IcoEdge& edge = mesh.edges[mesh.cellEdges[i][k]];
+                const grid::IcoEdge& edge = mesh.edges[mesh.cellEdges[i][k]];
                 const geometry::Vec3 mid = normalized(mesh.triangles[edge.triA].circumcentre + mesh.triangles[edge.triB].circumcentre);
                 const auto [dx, dy] = neighbor[k];
                 const auto [cx, cy] = tangent(mid - centroids[i], project);
@@ -300,7 +300,7 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
 
 // Barth-Jespersen / CICSAM column shipping with fused 8-lane SIMD neighbor stencil,
 // split 96 B core + sparse 72 B melt edges, and exact double remainder conservation.
-void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
+void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const size_t* activeCoreHosts, size_t activeCoreCount,
                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip) {
     const size_t idx = size_t(cell);
@@ -594,7 +594,7 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
 
 void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, core::Workers* workers,
                      bool writeDivergence) {
-    const IcoGrid& mesh = *planet.grid;
+    const grid::IcoGrid& mesh = *planet.grid;
     const size_t count = size_t(mesh.cells);
     const size_t edgeCount = flux.size();
     const bool hasLid = !planet.solidLid.empty();
@@ -691,11 +691,11 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     const double neededSteps = std::isfinite(fastest) ? std::ceil(dtYears * fastest / MaxOutflow) : double(MaxTransportSubsteps);
     const int steps = int(std::clamp(neededSteps, 1.0, double(MaxTransportSubsteps)));
     const bool limitOutflow = !std::isfinite(fastest) || (dtYears * fastest > double(steps) * MaxOutflow);
-    SphereProfile* prof = activeSphereProfile();
+    profile::StepProfile* prof = profile::activeProfile();
     if (prof) prof->crustSubsteps.fetch_add(uint64_t(steps), std::memory_order_relaxed);
     const double step = dtYears / steps;
     {
-    ScopedSphereTimer packTimer(prof ? &prof->ctPackUs : nullptr);
+    profile::ScopedTimer packTimer(prof ? &prof->ctPackUs : nullptr);
 
     ws.stateCore.resize(count);
     ws.stencil.resize(count);
@@ -971,7 +971,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
 
     for (int s = 0; s < steps; ++s) {
         {
-            ScopedSphereTimer shipTimer(prof ? &prof->ctShipUs : nullptr);
+            profile::ScopedTimer shipTimer(prof ? &prof->ctShipUs : nullptr);
             forCells(mesh, workers, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i)
                     shipColumn(mesh, geometry, i, ws, activeCoreHosts.data(), activeCoreCount,
@@ -980,7 +980,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
         }
         const bool isFinal = (s + 1 == steps);
         {
-            ScopedSphereTimer gatherTimer(prof ? &prof->ctGatherUs : nullptr);
+            profile::ScopedTimer gatherTimer(prof ? &prof->ctGatherUs : nullptr);
             if (isFinal) {
                 if (hasExchange) gather(std::true_type{}, std::true_type{});
                 else gather(std::false_type{}, std::true_type{});

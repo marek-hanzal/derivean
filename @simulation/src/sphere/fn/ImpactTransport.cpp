@@ -7,7 +7,7 @@
 
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 
 #include <algorithm>
@@ -57,7 +57,7 @@ std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double 
         || std::abs(fromSeconds) > 1.0e15 || std::abs(toSeconds) > 1.0e15) return events;
 
     const bool pointQuery = (toSeconds == fromSeconds);
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const double flux = planetaryImpactFlux(planet.time);
     // Brown et al. (2002) terrestrial bolide cadence: ~30 meter-scale (>= 1.0 m, ~0.1 kt)
@@ -113,7 +113,7 @@ std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double 
             }
 
             const geometry::Vec3 dir = randomSphereDir(key ^ 0x77ULL);
-            const size_t cell = size_t(locateCell(grid, dir));
+            const size_t cell = size_t(grid::locateCell(grid, dir));
             const auto environment = sphereImpactEnvironment(planet, cell);
             const auto sc = computeImpactScaling(diamM, velKmS, angleDeg, kind, environment);
             const double durSec = std::clamp(1800.0 + 900.0 * core::exact::log10(std::max(1.0, sc.tntKilotons + 1.0)),
@@ -170,7 +170,7 @@ std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double 
 
 void injectSingleEventDust(SpectralAir& air, const ImpactEvent& ev, double effectiveDt) {
     if (ev.ejectaDustKg <= 1.0e3 || !(effectiveDt > 0.0)) return;
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     const double invTwoSigmaSq = 1.0 / (2.0 * kPlumeSigmaRad * kPlumeSigmaRad);
     const double cosCutoff = core::exact::cos(kPlumeSigmaRad * 3.5);
@@ -220,7 +220,7 @@ void injectImpactEjectaDust(SpectralAir& air, const SpherePlanet& planet,
                             const std::vector<ImpactEvent>& events, double dt) {
     if (events.empty() || !(dt > 0.0) || !std::isfinite(dt) || air.dust.empty()) return;
     (void)planet;
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
         || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
@@ -233,7 +233,7 @@ void injectImpactEjectaDust(SpectralAir& air, const SpherePlanet& planet,
 void injectImpactEjectaDustForWindow(SpectralAir& air, const SpherePlanet& planet,
                                      double fromSeconds, double dt) {
     if (!(dt > 0.0) || !std::isfinite(dt) || !std::isfinite(fromSeconds) || air.dust.empty()) return;
-    const SpectralBasis& b = air.basis;
+    const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
         || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;

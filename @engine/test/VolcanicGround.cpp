@@ -54,7 +54,7 @@ void moltenRockKeepsItsLithology() {
     for (const geometry::Vec3 dir : primordial.grid->centre) {
         const Material surface = sim::sampleSphereTerrain(primordial, dir).surface;
         if (!material::voxelIsMolten(surface)) continue;
-        const auto horizon = buildCubes(primordial, sim::anchorAt(dir), {FinestCubes, 0, 0});
+        const auto horizon = buildCubes(primordial, geometry::anchorAt(dir), {FinestCubes, 0, 0});
         for (const CubeChunk& chunk : horizon.chunks) {
             for (size_t i = 0; i < chunk.faces.size(); i += FaceWords) {
                 if (chunk.faces[i] == 1 && chunk.faces[i + 1] > 0 && unpackFaceMaterial(chunk.faces[i + 7]) == surface)
@@ -81,7 +81,7 @@ void horizonSamplesGeologicalLavaThickness() {
 
     constexpr int level = CoarsestCubes;
     constexpr double footprint = yEdgeOf(level);
-    const auto anchor = sim::anchorAt(grid.centre.front());
+    const auto anchor = geometry::anchorAt(grid.centre.front());
     const auto setLava = [&](double metres) {
         for (int i = 0; i < grid.cells; ++i) planet.magmaticCrust[i].lava.volume = metres * grid.area[i];
     };
@@ -176,7 +176,7 @@ void depositedGroundRefreshesPhysics() {
     const Cell laterClay = *surface(other);
     const auto heightBefore = ray()->first[1];
     const uint64_t epoch = game.anchorEpoch;
-    const sim::TangentAnchor anchor = game.anchor;
+    const geometry::TangentAnchor anchor = game.anchor;
     const Cell placed = initialTop + Cell{0, 1, 0};
     setVoxel(game.world, initialTop, Material::Clay);
     setVoxel(game.world, cut, Material::Air);
@@ -263,7 +263,7 @@ void depositedGroundRefreshesPhysics() {
     }, "Reload after lava cools preserves fresh clay, baked earlier blocks and excavation across reanchor");
 
     const double x = sim::VolcanicFlowCellM;
-    const auto target = geometry::normalized(sim::localToEcef(anchor, x, 0.0, 0.0));
+    const auto target = geometry::normalized(geometry::localToEcef(anchor, x, 0.0, 0.0));
     const auto ground = sim::sampleSphereTerrain(game.nature.sphere.planet, target);
     Command teleport;
     teleport.teleport = Position{x, ground.ground + 2.0, 0.0};

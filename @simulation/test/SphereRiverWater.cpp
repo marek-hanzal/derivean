@@ -4,12 +4,12 @@
 #include "geometry/fn/Metric.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/RiverSection.hpp"
 #include "sphere/fn/SphereChannelEvolution.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
 #include "sphere/fn/SphereCheckpoint.hpp"
-#include "sphere/fn/SphereDetailGrid.hpp"
+#include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -55,7 +55,7 @@ void checkSection() {
 SpherePlanet valley() {
     SpherePlanet planet;
     planet.seed = 42;
-    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     planet.elevation.resize(n);
@@ -80,15 +80,15 @@ SpherePlanet valley() {
     settleSphereStandingWater(planet, false);
 
     auto landform = std::make_shared<SphereLandform>();
-    landform->grid = makeSphereDetailGrid(planet.grid);
+    landform->grid = grid::makeDetailGrid(planet.grid);
     const auto& detail = *landform->grid;
     landform->relief.resize(detail.centre.size());
     landform->active.assign(n, 1);
     for (size_t i = 0; i < detail.centre.size(); ++i) {
-        const auto anchor = sphereDetailAnchorAt(detail, int32_t(i));
+        const auto anchor = grid::detailAnchorAt(detail, int32_t(i));
         if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return marineWetAt(planet, size_t(c)); }))
             continue;
-        const double base = sampleField(planet.elevation, anchor);
+        const double base = grid::sampleField(planet.elevation, anchor);
         landform->relief[i][1] = float(bed(detail.centre[i]) - base);
     }
     planet.landform = std::move(landform);
@@ -124,7 +124,7 @@ void checkRiverStorage() {
     for (const auto& bank : river.banks) {
         require(bank.face > previous, "a bank face is assigned to only one reach");
         previous = bank.face;
-        const auto v = sphereDetailFaceAt(detail, bank.face);
+        const auto v = grid::detailFaceAt(detail, bank.face);
         const double area = geometry::PlanetRadius * geometry::PlanetRadius * geometry::sphericalExcess(
             detail.centre[v[0]], detail.centre[v[1]], detail.centre[v[2]]);
         geometryM3 += riverBankVolume(area, bank.riseM, bank.depthM);
@@ -134,7 +134,7 @@ void checkRiverStorage() {
             "the visible integral and remaining standing storage close the original water budget");
 
     const auto& bank = river.banks.front();
-    const auto v = sphereDetailFaceAt(detail, bank.face);
+    const auto v = grid::detailFaceAt(detail, bank.face);
     const geometry::Vec3 a = detail.centre[v[(bank.bankCorner + 1) % 3]];
     const geometry::Vec3 b = detail.centre[v[(bank.bankCorner + 2) % 3]];
     const geometry::Vec3 c = detail.centre[v[bank.bankCorner]];
@@ -151,11 +151,11 @@ void checkRiverStorage() {
             "the sampler distinguishes running freshwater from dry bank, coarse LOD and sea");
 
     // Local water-flow grid reads resolved river depth and velocity directly.
-    const TangentAnchor anchor = anchorAt(channel);
+    const geometry::TangentAnchor anchor = geometry::anchorAt(channel);
     const WaterFlowGrid flowGrid = buildWaterFlowGrid(capped, geometry::Vec3{1, 0, 0}, anchor, 0.0, 0.0,
                                                       capped.seaLevel, 0.0, 0.0, 0.0, 0.0, 0.0);
     const WaterFlowSample flow = sampleWaterFlow(flowGrid, 0.0, 0.0, WaterMedium::Fresh);
-    const geometry::Vec3 expectedLocal = ecefVectorToLocal(anchor, wet.riverVelocity);
+    const geometry::Vec3 expectedLocal = geometry::ecefVectorToLocal(anchor, wet.riverVelocity);
     require(flow.valid && flow.medium == WaterMedium::Fresh &&
             std::hypot(flow.velX, flow.velZ) > 0.0 &&
             (flow.velX * expectedLocal.x + flow.velZ * expectedLocal.z) > 0.0,
@@ -366,7 +366,7 @@ void checkIncision() {
         // while next->active is still zero, cuts would carve >> 5 m into phantom rock.
         for (int i = 0; i < routed.grid->cells; ++i) routed.basalt[size_t(i)] = 100.0 * routed.grid->area[size_t(i)];
         for (size_t v = 0; v < pre->relief.size(); ++v) {
-            const auto anchor = sphereDetailAnchorAt(*pre->grid, int32_t(v));
+            const auto anchor = grid::detailAnchorAt(*pre->grid, int32_t(v));
             if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return marineWetAt(routed, size_t(c)); }))
                 pre->relief[v] = {};
             else

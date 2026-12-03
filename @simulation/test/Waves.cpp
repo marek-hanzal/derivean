@@ -2,9 +2,9 @@
 #include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/TangentAnchor.hpp"
+#include "geometry/fn/TangentAnchor.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
@@ -28,12 +28,12 @@ void require(bool condition, const char* message) {
 
 void checkRetainedSeaCurrent() {
     SpherePlanet planet;
-    planet.grid = std::make_shared<const IcoGrid>(makeIcoGrid(1));
+    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(1));
     const auto& grid = *planet.grid;
     const size_t cells = size_t(grid.cells);
     const auto [basin, other, dry] = grid.triangles.front().v;
     const geometry::Vec3 direction = normalized(0.72 * grid.centre[basin] + 0.18 * grid.centre[other] + 0.10 * grid.centre[dry]);
-    const TangentAnchor anchor = anchorAt(direction);
+    const geometry::TangentAnchor anchor = geometry::anchorAt(direction);
     planet.surfaceWater = 100.0 * grid.area[basin];
     planet.seaLevel = DryWaterLevel;
     planet.elevation.assign(cells, -40.0f);
@@ -401,7 +401,7 @@ void testWaves() {
     // 8. End-to-end SphereWorld WaterFlowGrid & WaveForcing build + bilinear sampling.
     const SphereWorld world = makeSphereWorld(42, 4.54e9, 4, 21);
     const geometry::Vec3 uProbe = normalized(geometry::Vec3{1.0, 0.25, 0.4});
-    const TangentAnchor anchor = anchorAt(uProbe);
+    const geometry::TangentAnchor anchor = geometry::anchorAt(uProbe);
     const WaterFlowGrid grid = buildWaterFlowGrid(
         world, anchor, 0.0, 0.0, world.planet.seaLevel, 0.2, 0.7, 9.0, 3.0, 12.0);
     require(grid.size == WaterFlowGridSize && grid.bedDepth.size() == size_t(WaterFlowGridSize * WaterFlowGridSize),

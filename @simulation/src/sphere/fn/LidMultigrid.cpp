@@ -4,7 +4,7 @@
 // streams AoSoA-4 float32 LidRow4F32 + invDiag with symmetric 2-step Chebyshev smoothing. Brandt (1977), Trottenberg et al. (2001).
 #include "sphere/fn/LidMultigrid.hpp"
 
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -95,7 +95,7 @@ Block2x2 frameTransfer(const TangentFrame& dst, const TangentFrame& src, double 
             dot(dst.y, src.x) * scale, dot(dst.y, src.y) * scale};
 }
 
-std::pair<int32_t, uint8_t> findEdge(const IcoGrid& grid, int32_t a, int32_t b) {
+std::pair<int32_t, uint8_t> findEdge(const grid::IcoGrid& grid, int32_t a, int32_t b) {
     for (int k = 0; k < grid.degree[a]; ++k) {
         if (grid.neighbors[a][k] == b) {
             return {grid.cellEdges[a][k], uint8_t(a > b ? 1 : 0)};
@@ -108,7 +108,7 @@ inline Block2x2 fetchEdge(std::span<const Block2x2> edges, int32_t index, uint8_
     return flip ? transposeBlock(edges[size_t(index)]) : edges[size_t(index)];
 }
 
-void factorL0Cholesky(const IcoGrid& l0, std::span<const Block2x2> diag, std::span<const Block2x2> edges,
+void factorL0Cholesky(const grid::IcoGrid& l0, std::span<const Block2x2> diag, std::span<const Block2x2> edges,
                       std::array<double, 24 * 24>& L, bool& factored) {
     L.fill(0.0);
     for (int i = 0; i < 12; ++i) {
@@ -172,7 +172,7 @@ void solveL0Cholesky(const std::array<double, 24 * 24>& L, std::span<const VecIn
         out[size_t(i)] = {decltype(out[0].x)(y[2 * i]), decltype(out[0].y)(y[2 * i + 1])};
 }
 
-std::vector<std::array<int32_t, 6>> buildNbrTable(const IcoGrid& g) {
+std::vector<std::array<int32_t, 6>> buildNbrTable(const grid::IcoGrid& g) {
     std::vector<std::array<int32_t, 6>> nbr(size_t(g.cells));
     for (int i = 0; i < g.cells; ++i) {
         const uint8_t deg = g.degree[size_t(i)];
@@ -202,7 +202,7 @@ void LidMultigridWorkspace::ensure(const LidMultigridHierarchy& mg) {
     const size_t numLevels = size_t(mg.topLevel()) + 1;
     if (levels.size() != numLevels) levels.resize(numLevels);
     for (size_t l = 0; l < numLevels; ++l) {
-        const IcoGrid& g = mg.gridAt(int(l));
+        const grid::IcoGrid& g = mg.gridAt(int(l));
         auto& ld = levels[l];
         const size_t n = size_t(g.cells);
         const size_t paddedN = (n + 3u) & ~size_t(3u);
@@ -220,12 +220,12 @@ void LidMultigridWorkspace::ensure(const LidMultigridHierarchy& mg) {
     if (blockDot.size() != fineBlocks) blockDot.assign(fineBlocks, 0.0);
 }
 
-LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::span<const TangentFrame> frames) {
+LidMultigridHierarchy buildLidMultigridHierarchy(const grid::IcoGrid& fineGrid, std::span<const TangentFrame> frames) {
     LidMultigridHierarchy mg;
     mg.fineGrid = &fineGrid;
     const int L = fineGrid.level;
     mg.coarseGrids.reserve(size_t(L));
-    for (int l = 0; l < L; ++l) mg.coarseGrids.push_back(makeIcoGrid(l));
+    for (int l = 0; l < L; ++l) mg.coarseGrids.push_back(grid::makeIcoGrid(l));
     mg.transitions.resize(size_t(L));
     mg.levelNbr.resize(size_t(L) + 1);
     mg.levelNbr4.resize(size_t(L) + 1);
@@ -236,8 +236,8 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
     if (L <= 0) return mg;
 
     for (int l = 0; l < L; ++l) {
-        const IcoGrid& cGrid = mg.gridAt(l);
-        const IcoGrid& fGrid = mg.gridAt(l + 1);
+        const grid::IcoGrid& cGrid = mg.gridAt(l);
+        const grid::IcoGrid& fGrid = mg.gridAt(l + 1);
         const int32_t coarseN = cGrid.cells;
         const int32_t midCount = fGrid.cells - coarseN;
         assert(midCount == int32_t(cGrid.edges.size()));
@@ -343,7 +343,7 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
     ws.ensure(mg);
     const int L = mg.topLevel();
     for (int l = L - 1; l >= 0; --l) {
-        const IcoGrid& cGrid = mg.gridAt(l);
+        const grid::IcoGrid& cGrid = mg.gridAt(l);
         const auto& tr = mg.transitions[size_t(l)];
         const bool fromFine = (l + 1 == L);
         const auto fDiag = fromFine ? std::span<const Block2x2>{} : std::span<const Block2x2>(ws.levels[size_t(l + 1)].diag);
@@ -490,7 +490,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
 
     // Downward parallel leg: L -> serialTop + 1.
     for (int l = L; l > serialTop; --l) {
-        const IcoGrid& g = mg.gridAt(l);
+        const grid::IcoGrid& g = mg.gridAt(l);
         const auto rows4 = (l == L) ? fineRows4 : std::span<const LidRow4F32>(ws.levels[size_t(l)].rows4);
         const auto invDiag = (l == L) ? fineInvDiag : std::span<const ColBlock2x2F32>(ws.levels[size_t(l)].invDiag);
         const auto& nbr4 = mg.levelNbr4[size_t(l)];
@@ -519,7 +519,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
         });
         barrier.sync(teamSize);
 
-        const IcoGrid& cGrid = mg.gridAt(l - 1);
+        const grid::IcoGrid& cGrid = mg.gridAt(l - 1);
         if (l - 1 > serialTop) {
             forLidBlocksTeam(cGrid.cells, tid, teamSize, [&](int, int first, int last) {
                 restrictLevel(l, first, last);
@@ -533,7 +533,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
     // Serial coarse V-cycle on tid=0: serialTop -> 0 -> serialTop (zero barriers).
     if (tid == 0) {
         for (int l = serialTop; l >= 1; --l) {
-            const IcoGrid& g = mg.gridAt(l);
+            const grid::IcoGrid& g = mg.gridAt(l);
             const auto rows4 = (l == L) ? fineRows4 : std::span<const LidRow4F32>(ws.levels[size_t(l)].rows4);
             const auto invDiag = (l == L) ? fineInvDiag : std::span<const ColBlock2x2F32>(ws.levels[size_t(l)].invDiag);
             const auto& nbr4 = mg.levelNbr4[size_t(l)];
@@ -565,7 +565,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
         }
 
         for (int l = 1; l <= serialTop; ++l) {
-            const IcoGrid& g = mg.gridAt(l);
+            const grid::IcoGrid& g = mg.gridAt(l);
             const auto rows4 = (l == L) ? fineRows4 : std::span<const LidRow4F32>(ws.levels[size_t(l)].rows4);
             const auto invDiag = (l == L) ? fineInvDiag : std::span<const ColBlock2x2F32>(ws.levels[size_t(l)].invDiag);
             const auto& nbr4 = mg.levelNbr4[size_t(l)];
@@ -589,7 +589,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
 
     // Upward parallel leg: serialTop + 1 -> L.
     for (int l = serialTop + 1; l <= L; ++l) {
-        const IcoGrid& g = mg.gridAt(l);
+        const grid::IcoGrid& g = mg.gridAt(l);
         const auto rows4 = (l == L) ? fineRows4 : std::span<const LidRow4F32>(ws.levels[size_t(l)].rows4);
         const auto invDiag = (l == L) ? fineInvDiag : std::span<const ColBlock2x2F32>(ws.levels[size_t(l)].invDiag);
         const auto& nbr4 = mg.levelNbr4[size_t(l)];

@@ -27,7 +27,7 @@ MarineWorkspace& marineWorkspace() {
 }
 
 void selectReferenceOcean(SpherePlanet& planet, std::span<const double> head, MarineWorkspace& ws) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const int32_t n = grid.cells;
     ws.label.assign(size_t(n), -1);
     double largest = 0.0;
@@ -71,7 +71,7 @@ void selectReferenceOcean(SpherePlanet& planet, std::span<const double> head, Ma
 
 bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
     if (planet.marineCellM3.empty() || planet.surfaceWater <= 0.0 || planet.seaLevel == DryWaterLevel) return false;
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     if (planet.oceanWet.size() != n || planet.marinePoolLevel.size() != n) return false;
 
@@ -153,7 +153,7 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
 
 void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry,
                                core::Workers* workers) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     const auto n = size_t(grid.cells);
     planet.oceanWet.assign(n, 0);
     planet.marinePoolLevel.assign(n, DryWaterLevel);
@@ -276,7 +276,7 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool p
 }
 
 void publishSphereMarineGeometry(SpherePlanet& planet, bool calculateTides) {
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     planet.oceanMask.assign(size_t(grid.cells), 0.0f);
     astronomy::WetTideMoments moments{};
     if (planet.seaLevel != DryWaterLevel) moments.radius = geometry::PlanetRadius + planet.seaLevel;

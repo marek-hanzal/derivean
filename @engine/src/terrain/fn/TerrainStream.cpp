@@ -21,7 +21,7 @@ using Clock = std::chrono::steady_clock;
 int chebyshev(Cell a, Cell b) { return std::max(std::abs(a.x - b.x), std::abs(a.z - b.z)); }
 Cell columnOf(Cell chunk) { return {chunk.x, 0, chunk.z}; }
 
-double groundAtColumn(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor, Cell column, int32_t& hint) {
+double groundAtColumn(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor, Cell column, int32_t& hint) {
     const double lx = (column.x + 0.5) * ChunkMeters, lz = (column.z + 0.5) * ChunkMeters;
     const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
     return sim::sampleSphereTerrain(planet, u, &hint).ground;
@@ -79,7 +79,7 @@ void commit(TerrainStream& stream, VoxelWorld& world, ColumnResult&& result) {
     stream.generationMs += result.milliseconds;
 }
 
-void submit(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits,
+void submit(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& anchor, const EditStore& edits,
             Cell column, StreamColumn& state, bool surface, int low, int high, int floorLevel, bool refresh = false) {
     ColumnRequest request{column.x, column.z, ++stream.tickets, stream.epoch, anchor, surface, low, high, floorLevel, true, {}};
     for (int z = -1; z <= 1; ++z)
@@ -131,7 +131,7 @@ void trim(TerrainStream& stream, VoxelWorld& world, const EditStore& edits, Cell
 
 size_t capacity(const Nature& nature) { return 2 * size_t(nature.crew->threads()) + 2; }
 
-void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, const EditStore& edits,
+void order(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& anchor, const EditStore& edits,
            Cell here, int floorLevel) {
     while (!stream.backlog.empty() && stream.flying < capacity(nature)) {
         const BacklogColumn item = stream.backlog.back();
@@ -152,7 +152,7 @@ void order(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anch
     }
 }
 
-void plan(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, VoxelWorld& world,
+void plan(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& anchor, VoxelWorld& world,
           const EditStore& edits, Position feet, Cell here, double speed) {
     int drops = 0;
     for (auto it = stream.columns.begin(); it != stream.columns.end();) {
@@ -205,7 +205,7 @@ void plan(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& ancho
 
 } // namespace
 
-void advanceStream(TerrainStream& stream, Nature& nature, const sim::TangentAnchor& anchor, uint64_t epoch,
+void advanceStream(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& anchor, uint64_t epoch,
                    VoxelWorld& world, const EditStore& edits, Position feet, double speed) {
     stream.epoch = epoch;
     stream.generationMs = 0;

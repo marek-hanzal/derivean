@@ -179,11 +179,11 @@ void checkContact() {
 
 void checkOverlap() {
     auto west = std::make_shared<VolcanicDepositRegion>();
-    west->anchor = anchorAt({1.0, 0.0, 0.0});
+    west->anchor = geometry::anchorAt({1.0, 0.0, 0.0});
     const uint32_t offset = volcanicFlowCell(20, 0);
     const auto dir = volcanicFlowDirection(west->anchor, offset);
     auto east = std::make_shared<VolcanicDepositRegion>();
-    east->anchor = anchorAt(dir);
+    east->anchor = geometry::anchorAt(dir);
     auto& mud = editVolcanicDepositCell(*east, volcanicFlowCell(0, 0));
     mud.pyroclastM = 6.0f;
     mud.pyroclastMaterial = mud.surfaceMaterial = material::Material::LapilliTuff;

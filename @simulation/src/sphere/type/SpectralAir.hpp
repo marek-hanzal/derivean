@@ -2,7 +2,7 @@
 
 #include "geometry/type/Vec3.hpp"
 #include "sphere/type/AirColumnGas.hpp"
-#include "sphere/type/SpectralBasis.hpp"
+#include "spectral/type/SpectralBasis.hpp"
 #include "sphere/type/StormCell.hpp"
 #include "sphere/type/VolcanicAir.hpp"
 
@@ -48,7 +48,7 @@ struct WaterCycleLedger {
 
 // Pure spectral Y_lm + FFT global atmosphere state (no cubed-sphere stencils, no CG, no seams).
 struct SpectralAir {
-    SpectralBasis basis;
+    spectral::SpectralBasis basis;
     double rotation{};     // rad/s planetary spin Ω
     double timeSeconds{};  // calendar seconds elapsed
     double referencePressurePa{101325.0}; // planetary mean before synoptic perturbations

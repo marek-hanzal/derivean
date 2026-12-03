@@ -9,7 +9,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
-#include "sphere/fn/IcoGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -20,7 +20,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereProfile.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -42,7 +42,7 @@ namespace {
 void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
     constexpr int W = 360, H = 180;
     std::vector<uint8_t> rgb(size_t(W) * H * 3, 0);
-    const IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *planet.grid;
     int32_t hint = -1;
     for (int y = 0; y < H; ++y) {
         const double lat = (0.5 - (y + 0.5) / H) * std::numbers::pi;
@@ -50,7 +50,7 @@ void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
         for (int x = 0; x < W; ++x) {
             const double lon = ((x + 0.5) / W - 0.5) * 2.0 * std::numbers::pi;
             const geometry::Vec3 u{cl * std::cos(lon), cl * std::sin(lon), sl};
-            const auto tri = locateTriangle(grid, u, hint);
+            const auto tri = grid::locateTriangle(grid, u, hint);
             hint = tri.v[0];
             const int cell = tri.v[tri.w[1] > tri.w[0] ? (tri.w[2] > tri.w[1] ? 2 : 1) : (tri.w[2] > tri.w[0] ? 2 : 0)];
             uint8_t r = 0, g = 0, b = 0;
@@ -93,7 +93,7 @@ struct TerrainArtifactDiag {
 
 TerrainArtifactDiag measureTerrainArtifacts(const SpherePlanet& p) {
     TerrainArtifactDiag out;
-    const IcoGrid& g = *p.grid;
+    const grid::IcoGrid& g = *p.grid;
     const int n = g.cells;
     const bool hasOcean = p.surfaceWater > 0.0 && p.seaLevel > DryWaterLevel * 0.5;
     const bool hasMagma = p.magmaticCrust.size() == size_t(n);
@@ -174,7 +174,7 @@ std::string checkFailFastGuardrails(const SpherePlanet& p, const TerrainArtifact
 }
 
 void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullptr, double* outFelKm = nullptr, double* outOcnBasKm = nullptr) {
-    const IcoGrid& grid = *p.grid;
+    const grid::IcoGrid& grid = *p.grid;
     const int n = grid.cells;
     double area = 0.0, lidSum = 0.0, basSum = 0.0, felSum = 0.0, contArea = 0.0, landArea = 0.0;
     double landElev = 0.0, oceanElev = 0.0, oceanArea = 0.0, u2 = 0.0, deformArea = 0.0, subArea = 0.0;
@@ -262,8 +262,8 @@ int sphereAuditCommand(const Arguments& arguments) {
     const bool enableTrace = arguments.number("trace", 0) != 0;
     const bool checkHypso = arguments.number("check-hypsometry", 0) != 0;
     const bool failFast = arguments.number("fail-fast", 0) != 0;
-    SphereProfile profile{};
-    if (enableProfile) setActiveSphereProfile(&profile);
+    profile::StepProfile profile{};
+    if (enableProfile) profile::setActiveProfile(&profile);
     core::Workers::setCurrentThreadHints(core::WorkerQos::Interactive, "terra-main");
     core::Workers workers(threads, core::WorkerQos::Interactive, "terra");
 
@@ -319,7 +319,7 @@ int sphereAuditCommand(const Arguments& arguments) {
                 std::fprintf(stderr, "FAIL-FAST ABORT at %.1f Myr: %s (maxSpike=%.0f m p95Spike=%.0f m nyq=%.1f%% maxMag=%.2f km)\n",
                              planet.time / 1.0e6, failReason.c_str(), td.maxSpikeM, td.p95SpikeM, td.nyquistPct, td.maxMagmaKm);
                 std::fflush(stderr);
-                if (enableProfile) setActiveSphereProfile(nullptr);
+                if (enableProfile) profile::setActiveProfile(nullptr);
                 return 2;
             }
         }
@@ -336,7 +336,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     double ocnBasSum = 0.0, ocnAreaSum = 0.0, contFelSum = 0.0, contAreaSum = 0.0, sedSum = 0.0, totalAreaSum = 0.0;
     double divSq = 0.0, curlSq = 0.0;
     std::vector<double> ocnAgesMyr, landHeights, oceanDepths;
-    const IcoGrid& g = *planet.grid;
+    const grid::IcoGrid& g = *planet.grid;
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > DryWaterLevel * 0.5;
     for (const auto& c : planet.tectonics.underthrust) {
         if (!c.path.pending.empty()) meanFarKm += c.path.pending.front().farM / 1000.0;
@@ -365,7 +365,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         double divFlux = 0.0, curlFlux = 0.0;
         const geometry::Vec3 rHat = g.centre[i];
         for (int k = 0; k < g.degree[i]; ++k) {
-            const IcoEdge& e = g.edges[g.cellEdges[i][k]];
+            const grid::IcoEdge& e = g.edges[g.cellEdges[i][k]];
             const int j = g.neighbors[i][k];
             const geometry::Vec3 vMid = (planet.velocity[i] + planet.velocity[j]) * 0.5;
             const geometry::Vec3 nOut = e.left == i ? e.normal : e.normal * -1.0;
@@ -469,7 +469,7 @@ int sphereAuditCommand(const Arguments& arguments) {
             planet.carbon.buriedCarbonateMol, planet.carbon.slabMol);
     }
     if (enableProfile) {
-        setActiveSphereProfile(nullptr);
+        profile::setActiveProfile(nullptr);
         const uint64_t totalUs = profile.mantleUs + profile.heatPipesUs + profile.planetHeatUs
             + profile.condensationUs + profile.rheologyUs + profile.subductionUs + profile.crustTransportUs
             + profile.crustExchangeUs + profile.elevationUs + profile.seaLevelUs + profile.publishMarineUs

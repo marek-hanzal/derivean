@@ -44,7 +44,7 @@ Alteration alteration(material::Material substrate) {
 
 } // namespace
 
-geometry::Vec3 volcanicFlowDirection(const TangentAnchor& anchor, uint32_t cell) {
+geometry::Vec3 volcanicFlowDirection(const geometry::TangentAnchor& anchor, uint32_t cell) {
     const auto [x, z] = volcanicFlowCoordinates(cell);
     return normalized(anchor.up * anchor.radius + anchor.east * (x * VolcanicFlowCellM) + anchor.south * (z * VolcanicFlowCellM));
 }
@@ -130,7 +130,7 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
         if (index == skipRegion) continue;
         const auto& region = snapshot.regions[index];
         if ((1.0 - dot(dir, region->anchor.up)) * (2.0 * geometry::PlanetRadius * geometry::PlanetRadius) > Reach * Reach) continue;
-        const geometry::Vec3 local = ecefToLocal(region->anchor, dir);
+        const geometry::Vec3 local = geometry::ecefToLocal(region->anchor, dir);
         const double lx = local.x / VolcanicFlowCellM, lz = local.z / VolcanicFlowCellM;
         if (std::max(std::abs(lx), std::abs(lz)) >= VolcanicFlowHalfCells + 0.5) continue;
         const int cx = int(std::round(lx)), cz = int(std::round(lz));
