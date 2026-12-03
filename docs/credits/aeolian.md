@@ -18,6 +18,20 @@ Bagnold, R. A. (1941). *The Physics of Blown Sand and Desert Dunes*. Methuen, Lo
 - **Model:** the friction velocity at which dry grains of a given size start to hop.
 - **Used in:** `@simulation/src/aeolian/fn/Regime.hpp:9` (cited by name only); `@engine/src/granular/fn/LooseCover.cpp`.
 
+### Shao and Lu 2000: dry initiation of sand motion
+Shao, Y., and Lu, H. (2000). A simple expression for wind erosion threshold friction velocity. *Journal of Geophysical Research: Atmospheres* 105(D17), 22437–22443. [doi:10.1029/2000JD900304](https://doi.org/10.1029/2000JD900304)
+- **Model:** dry fluid initiation shear stress combining gravitational and interparticle cohesive terms, $\tau_{ft} = A_N^2(\rho_p g d + \gamma / d)$ with $A_N^2 = 0.0123$ and $\gamma = 3\times 10^{-4}\text{ kg/s}^2$ (Eqs. 22 and 24).
+- **Used in:** `@simulation/src/sphere/fn/SphereWind.cpp` (`sandMassFlux`).
+- **Checked by:** `testSphereWind` in `@simulation/test/SphereWind.cpp`.
+
+### Martin and Kok 2017 and 2018: sand transport above threshold
+Martin, R. L., and Kok, J. F. (2017). Wind-invariant saltation heights imply linear scaling of aeolian saltation flux with shear stress. *Science Advances* 3(6), e1602569. [doi:10.1126/sciadv.1602569](https://doi.org/10.1126/sciadv.1602569)
+
+Martin, R. L., and Kok, J. F. (2018). Distinct thresholds for the initiation and cessation of aeolian saltation from field measurements. *Journal of Geophysical Research: Earth Surface* 123, 1546–1565. [doi:10.1029/2017JF004416](https://doi.org/10.1029/2017JF004416)
+- **Model:** excess-stress saltation mass flux $Q = C_Q (u_{*it}/g)(\tau - \tau_{it})$ with field-fit coefficient $C_Q = 6.1$ (2017, Eq. 16) and median impact-to-fluid friction-velocity ratio $u_{*it}/u_{*ft} = 0.84$ (2018, Table 1); gusts exceeding the fluid threshold $\tau_{ft}$ transport sand above the impact threshold $\tau_{it}$ across a 13-point Gaussian gust quadrature.
+- **Used in:** `@simulation/src/sphere/fn/SphereWind.cpp` (`sandMassFlux`, `transportSphereSand`).
+- **Checked by:** `testSphereWind` in `@simulation/test/SphereWind.cpp`.
+
 ### Ku et al. 1998 and Lowenstein et al. 1999: deposition in a sinking closed basin
 Ku, T.-L., Luo, S., Lowenstein, T. K., et al. (1998). U-series chronology of lacustrine deposits in Death Valley, California. *Quaternary Research* 50(3), 261–275. doi:10.1006/qres.1998.1995
 

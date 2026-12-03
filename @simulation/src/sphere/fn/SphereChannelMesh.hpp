@@ -1,0 +1,32 @@
+#pragma once
+
+#include "sphere/fn/SphereLandform.hpp"
+#include "sphere/type/SphereChannels.hpp"
+
+namespace derivean::sim {
+
+struct IcoGrid;
+
+struct ChannelWeights {
+    std::array<double, 3> bary{};
+    std::array<Vec3, 3> gradient{}; // tangent derivatives per metre in ECEF
+    bool inside{};
+};
+
+// Each side has the same upstream to downstream vertex order. Direction is unit ECEF.
+ChannelWeights sphereChannelWeights(const SphereChannel& channel, int side, Vec3 direction);
+
+// Include coarse faces touching the footprint. A sample on a mesh seam
+// may be assigned to either side by the primal triangle lookup.
+std::vector<int32_t> sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel, int32_t hint = -1);
+void indexSphereChannels(const IcoGrid& grid, SphereChannels& channels);
+
+// Both banks of the signed profile participate. A shared point or edge
+// has no overlapping interior and does not prevent separate ownership.
+bool sphereChannelsOverlap(const SphereChannel& a, const SphereChannel& b);
+
+LandformSample sampleSphereChannelTerrain(const SphereChannels& channels, const IcoGrid& grid,
+                                         const TriangleSample& coarse, Vec3 direction, double footprintM,
+                                         int32_t coarseFace = -1);
+
+} // namespace derivean::sim

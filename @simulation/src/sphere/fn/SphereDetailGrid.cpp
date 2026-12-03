@@ -193,16 +193,6 @@ void groupOwners(SphereDetailGrid& grid) {
         grid.runoffAreaScale[i] = grid.coarse->area[i] / grid.runoffAreaScale[i];
 }
 
-int32_t coarseFaceOf(const IcoGrid& grid, const Vertices& vertices) {
-    const auto [a, b, c] = vertices;
-    const auto& neighbors = grid.neighbors[a];
-    const auto slot = std::find(neighbors.begin(), neighbors.end(), b);
-    assert(slot != neighbors.end());
-    const auto& edge = grid.edges[grid.cellEdges[a][slot - neighbors.begin()]];
-    const auto& left = grid.triangles[edge.triA].v;
-    return std::find(left.begin(), left.end(), c) != left.end() ? edge.triA : edge.triB;
-}
-
 int32_t containingChild(const Weights& weights) {
     for (int32_t i = 0; i < 3; ++i)
         if (weights[i] >= weights[(i + 1) % 3] + weights[(i + 2) % 3]) return i;
@@ -241,6 +231,16 @@ std::shared_ptr<const SphereDetailGrid> makeSphereDetailGrid(std::shared_ptr<con
 TriangleSample sphereDetailAnchorAt(const SphereDetailGrid& grid, int32_t vertex) {
     const auto& anchor = grid.anchors[vertex];
     return {grid.coarse->triangles[anchor.triangle].v, anchorWeights(anchor)};
+}
+
+int32_t coarseFaceOf(const IcoGrid& grid, const std::array<int32_t, 3>& vertices) {
+    const auto [a, b, c] = vertices;
+    const auto& neighbors = grid.neighbors[size_t(a)];
+    const auto slot = std::find(neighbors.begin(), neighbors.end(), b);
+    assert(slot != neighbors.end());
+    const auto& edge = grid.edges[size_t(grid.cellEdges[size_t(a)][size_t(slot - neighbors.begin())])];
+    const auto& left = grid.triangles[size_t(edge.triA)].v;
+    return std::find(left.begin(), left.end(), c) != left.end() ? edge.triA : edge.triB;
 }
 
 std::array<int32_t, 3> sphereDetailFaceAt(const SphereDetailGrid& grid, int32_t face) {

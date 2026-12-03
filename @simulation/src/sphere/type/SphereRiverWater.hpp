@@ -2,6 +2,7 @@
 
 #include "geometry/type/Vec3.hpp"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -39,10 +40,18 @@ struct SphereRiverFreshRestore {
     double priorFreshLevel{};
 };
 
+struct SphereRiverChannel {
+    std::array<double, 2> uncutRiseM{};
+    std::array<double, 2> wettedRunM{};
+    double depthM{};
+    Vec3 flowAxis;
+};
+
 struct SphereRiverWater {
     std::vector<uint8_t> supported;   // Coarse vertices incident to a triangle with running water.
     std::vector<int32_t> coarseFaces; // Sparse bank ranges are indexed by their coarse triangle.
     std::vector<SphereRiverBank> banks;
+    std::vector<SphereRiverChannel> channels; // By the index of the immutable material cut.
     std::vector<SphereRiverReceipt> receipts;
     std::vector<SphereRiverMarineRestore> marineRestores;
     std::vector<SphereRiverFreshRestore> freshwaterRestores;

@@ -1,5 +1,5 @@
 // Landform evolution shares one layer balance and capacity constraint across
-// advection, fluvial redistribution and changes in the regional bed (458 lines).
+// advection, fluvial redistribution and changes in the regional bed (484 lines).
 #include "sphere/fn/SphereLandform.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -8,10 +8,13 @@
 #include "landscape/fn/Forcing.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/SphereChannelEvolution.hpp"
+#include "sphere/fn/SphereChannelMesh.hpp"
 #include "sphere/fn/SphereDetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereProfile.hpp"
+#include "sphere/type/SphereChannels.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -321,6 +324,19 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
         && std::any_of(planet.velocity.begin(), planet.velocity.end(), [](Vec3 v) { return dot(v, v) > 0.0; });
     if (!routing && !moving) {
         reconcileLandform(planet, workers);
+        if (planet.landform && planet.landform->channels) {
+            auto next = std::make_shared<SphereLandform>(*planet.landform);
+            std::shared_ptr<SphereChannels> channels;
+            if (stepYears > 0.0) {
+                channels = evolveSphereChannels(planet, *next, planet.landform->channels.get(), {}, nullptr, stepYears);
+                if (channels) indexSphereChannels(*planet.grid, *channels);
+            } else {
+                channels = std::make_shared<SphereChannels>(*planet.landform->channels);
+                limitSphereChannels(planet, *next, *channels);
+            }
+            next->channels = channels && !channels->cuts.empty() ? std::move(channels) : nullptr;
+            planet.landform = std::move(next);
+        }
         return;
     }
 
@@ -407,6 +423,8 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
             h[layer] = float(limitedOffset(detail, column, layer, h[layer]));
         return column;
     };
+    std::shared_ptr<SphereChannels> channels;
+    const auto previousCuts = previous ? previous->channels.get() : nullptr;
     if (routing) {
         ws.columns.resize(size_t(n));
         auto& columns = ws.columns;
@@ -421,11 +439,13 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
                 }
             });
         }
+        LandformDrainage drainage;
         std::vector<LandformFlow> flow;
         {
             ScopedSphereTimer t(prof ? &prof->landformRouteUs : nullptr);
-            flow = routeLandformRunoff(detail, columns, next->relief, workers);
+            flow = routeLandformRunoff(detail, columns, next->relief, workers, &drainage);
         }
+        channels = evolveSphereChannels(planet, *next, previousCuts, planet.landformExchange, &drainage, stepYears);
         parallel(coarseCount, 128, [&](int begin, int end) {
             for (int i = begin; i < end; ++i)
                 placeRegionalExchange(detail, columns, flow, planet.landformExchange[size_t(i)], *next, i);
@@ -451,7 +471,13 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
                 placeRegionalExchange(detail, columns, {}, {}, *next, owner);
             }
         });
+        channels = evolveSphereChannels(planet, *next, previousCuts, {}, nullptr, stepYears);
     }
+    if (channels) {
+        if (routing) limitSphereChannels(planet, *next, *channels);
+        else indexSphereChannels(*planet.grid, *channels);
+    }
+    if (channels && !channels->cuts.empty()) next->channels = std::move(channels);
     planet.landform = std::move(next);
 }
 

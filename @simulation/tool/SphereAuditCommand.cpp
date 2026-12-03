@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (360 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (361 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics and renders equirectangular PNG maps.
 #include "Arguments.hpp"
 
@@ -300,7 +300,7 @@ int sphereAuditCommand(const Arguments& arguments) {
             + profile.condensationUs + profile.rheologyUs + profile.subductionUs + profile.crustTransportUs
             + profile.crustExchangeUs + profile.elevationUs + profile.seaLevelUs + profile.publishMarineUs
             + profile.publishSurfaceUs + profile.climateUs + profile.riversUs + profile.coastsUs
-            + profile.crustWaterUs + profile.carbonUs + profile.impactsUs + profile.landformUs;
+            + profile.windUs + profile.crustWaterUs + profile.carbonUs + profile.impactsUs + profile.landformUs;
         const double invTotal = totalUs > 0 ? 100.0 / double(totalUs) : 0.0;
         const auto row = [&](const char* name, uint64_t us) {
             std::printf("  %-18s %9.1f ms (%5.1f%%)\n", name, double(us) / 1000.0, double(us) * invTotal);
@@ -338,6 +338,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         row("elevation", profile.elevationUs);
         row("crustExchange", profile.crustExchangeUs);
         row("coasts", profile.coastsUs);
+        row("wind", profile.windUs);
         row("crustWater", profile.crustWaterUs);
         row("planetHeat", profile.planetHeatUs);
         row("condensation", profile.condensationUs);

@@ -47,6 +47,7 @@ struct SphereProfile {
     std::atomic<uint64_t> dynamicUpwindSteps{};
     std::atomic<uint64_t> riversUs{};
     std::atomic<uint64_t> coastsUs{};
+    std::atomic<uint64_t> windUs{};
     std::atomic<uint64_t> crustWaterUs{};
     std::atomic<uint64_t> carbonUs{};
     std::atomic<uint64_t> impactsUs{};

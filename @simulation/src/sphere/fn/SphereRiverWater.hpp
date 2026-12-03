@@ -20,6 +20,6 @@ struct RiverWaterSample {
 };
 
 RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const TriangleSample& coarse,
-                                  Vec3 direction, double footprintM);
+                                  Vec3 direction, double footprintM, int32_t coarseFace = -1);
 
 } // namespace derivean::sim

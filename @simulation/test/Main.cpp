@@ -18,6 +18,7 @@ void testSphereLandform();
 void testGeologicalAgeSeek();
 void testSphereHydrology();
 void testSphereRiverWater();
+void testSphereWind();
 void testSphereWeather();
 void testSphereVolcanic();
 void testVolcanicFlow();
@@ -49,6 +50,7 @@ constexpr Test Tests[] = {
     {"testGeologicalAgeSeek", testGeologicalAgeSeek, "sphere"},
     {"testSphereHydrology", testSphereHydrology, "sphere"},
     {"testSphereRiverWater", testSphereRiverWater, "sphere"},
+    {"testSphereWind", testSphereWind, "sphere"},
     {"testSphereWeather", testSphereWeather, "sphere"},
     {"testSphereVolcanic", testSphereVolcanic, "sphere"},
     {"testVolcanicFlow", testVolcanicFlow, "sphere"},

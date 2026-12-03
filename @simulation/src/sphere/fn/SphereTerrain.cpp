@@ -224,7 +224,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     const double naturalBed = column.ground;
     applyVolcanicDeposit(column, planet, u, filterMeters, gradient);
     if (!primordial && sphereWaterSurface(column) == DryWaterLevel && planet.riverWater) {
-        const auto channel = sampleSphereRiver(planet, tri, u, filterMeters);
+        const auto channel = sampleSphereRiver(planet, tri, u, filterMeters, coarseFace);
         if (channel.depthM > 0.0 && naturalBed + channel.depthM > column.ground) {
             column.riverLevel = naturalBed + channel.depthM;
             column.riverVelocity = channel.velocity;

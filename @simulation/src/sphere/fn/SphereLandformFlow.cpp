@@ -119,16 +119,9 @@ void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span
     }
 }
 
-FlowGraph routeLandform(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
-                        std::span<const LandformLayers> relief, Workers* workers) {
-    FlowGraph graph;
-    routeLandformInto(graph, grid, column, relief, workers);
-    return graph;
-}
-
 LandformDrainage collectDrainage(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
-                                FlowGraph graph) {
-    LandformDrainage result{std::move(graph.elevation), std::vector<LandformDrain>(column.size())};
+                                 const FlowGraph& graph) {
+    LandformDrainage result{graph.elevation, std::vector<LandformDrain>(column.size())};
     for (size_t i = 0; i < column.size(); ++i)
         if (column[i].submerged) result.reach[i].outlet = int32_t(i);
 
@@ -156,9 +149,11 @@ LandformDrainage collectDrainage(const SphereDetailGrid& grid, std::span<const L
 std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
                                             std::span<const LandformColumn> column,
                                             std::span<const LandformLayers> advected,
-                                            Workers* workers) {
+                                            Workers* workers,
+                                            LandformDrainage* drainageOut) {
     static thread_local FlowGraph tlsGraph;
     routeLandformInto(tlsGraph, grid, column, advected, workers);
+    if (drainageOut) *drainageOut = collectDrainage(grid, column, tlsGraph);
     const auto& discharge = tlsGraph.discharge;
     const auto& links = tlsGraph.links;
     std::vector<LandformFlow> result(column.size());
@@ -186,7 +181,9 @@ std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
 
 LandformDrainage routeLandformChannels(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
                                       std::span<const LandformLayers> relief, Workers* workers) {
-    return collectDrainage(grid, column, routeLandform(grid, column, relief, workers));
+    static thread_local FlowGraph tlsGraph;
+    routeLandformInto(tlsGraph, grid, column, relief, workers);
+    return collectDrainage(grid, column, tlsGraph);
 }
 
 } // namespace derivean::sim

@@ -1,4 +1,4 @@
-// Planet construction and geological clock (472 lines). Startup and live
+// Planet construction and geological clock (490 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -29,6 +29,7 @@
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
+#include "sphere/fn/SphereWind.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -184,7 +185,12 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
                 ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
                 erodeSphereCoasts(planet, dtYears, workers);
             }
-            const bool eroded = planet.ledger.eroded != priorEroded;
+            SphereWindStep wind{};
+            {
+                ScopedSphereTimer timer(prof ? &prof->windUs : nullptr);
+                wind = transportSphereSand(planet, dtYears, true, workers);
+            }
+            const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
                 ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
                 updateSphereElevation(planet, workers);
@@ -211,6 +217,18 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
         }
     } else {
         std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
+        SphereWindStep wind{};
+        {
+            ScopedSphereTimer timer(prof ? &prof->windUs : nullptr);
+            wind = transportSphereSand(planet, dtYears, false, workers);
+        }
+        if (wind.moved) {
+            {
+                ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+                updateSphereElevation(planet, workers);
+            }
+            if (planet.surfaceWater > 0.0 || wasWet) settleWater(false);
+        }
     }
     // The first wet endpoint can dissolve CO₂ without past wet weathering.
     {

@@ -1,0 +1,220 @@
+#include "sphere/fn/SphereWind.hpp"
+
+#include "aeolian/constant/Wind.hpp"
+#include "aeolian/fn/Regime.hpp"
+#include "astronomy/constant/Sky.hpp"
+#include "climate/constant/Moisture.hpp"
+#include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "hydrology/constant/Water.hpp"
+#include "material/definition/Sand.hpp"
+#include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Weather.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
+#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereLid.hpp"
+#include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereOcean.hpp"
+#include "sphere/fn/SphereSurface.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <vector>
+
+namespace derivean::sim {
+namespace {
+
+constexpr double PlanetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+constexpr double Bar = 1.0e5;
+
+struct SandRequest {
+    std::array<double, 6> width{};
+    double share{};
+    unsigned lastFace{};
+};
+
+double sandMassFlux(double speed, double airDensity, double grainDensity) {
+    constexpr double GrainM = definition::Sand.grainSize;
+    // Shao & Lu (2000), Eqs. 22 & 24, dry initiation stress; Martin & Kok (2017, Eq. 16;
+    // 2018, Table 1) impact threshold ratio 0.84 and excess-stress law. See credits/aeolian.md.
+    const double fluidStress = 0.0123 * (grainDensity * Gravity * GrainM + 3.0e-4 / GrainM);
+    constexpr double ImpactRatio = 0.84;
+    const double impactStress = ImpactRatio * ImpactRatio * fluidStress;
+    const double impactSpeed = std::sqrt(impactStress / airDensity);
+    static const double frictionPerWind = 0.4 / exact::log(WindHeight / SandRoughness);
+
+    // Reuse the annual wind model's half-deviation samples and gust scale.
+    // The local resultant sets direction; resolve its along-wind gusts.
+    constexpr int Reach = 6;
+    static const auto weights = [] {
+        std::array<double, 2 * Reach + 1> result{};
+        double sum = 0.0;
+        for (int j = -Reach; j <= Reach; ++j) {
+            result[size_t(j + Reach)] = exact::exp(-0.125 * (j * j));
+            sum += result[size_t(j + Reach)];
+        }
+        for (double& weight : result) weight /= sum;
+        return result;
+    }();
+    double stress = 0.0;
+    for (int j = -Reach; j <= Reach; ++j) {
+        const double friction = std::max(0.0, speed + 0.5 * Gustiness * j) * frictionPerWind;
+        const double applied = airDensity * friction * friction;
+        if (applied > fluidStress) stress += (applied - impactStress) * weights[size_t(j + Reach)];
+    }
+    return (6.1 * impactSpeed / Gravity) * stress; // kg per metre of front per second
+}
+
+} // namespace
+
+SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate, Workers* workers) {
+    if (!(years > 0.0 && std::isfinite(years) && planet.state.surfacePressurePa > 0.0 &&
+          std::isfinite(planet.state.surfacePressurePa)) || !planet.grid || planet.sediment.empty())
+        return {};
+    const auto& grid = *planet.grid;
+    const size_t count = size_t(grid.cells);
+    if (planet.sediment.size() != count || planet.elevation.size() != count) return {};
+    const bool hasBasaltSed = planet.basaltSediment.size() == count;
+    const double bare = 1.0 - std::clamp(planet.state.landFlora, 0.0, 1.0);
+    if (bare <= 0.0) return {};
+
+    bool anySediment = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (planet.sediment[i] > 0.0 || (hasBasaltSed && planet.basaltSediment[i] > 0.0)) {
+            anySediment = true;
+            break;
+        }
+    }
+    if (!anySediment) return {};
+
+    // A dry interval can skip the annual climate. Resolve air density from
+    // this bed even when no globe view has published the hydrostatic datum.
+    if (!annualClimate) updateSphereAtmosphericDatum(planet, workers);
+    const double datum = weatherDatum(planet);
+    const auto gas = airColumnGas({planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar});
+    const double vaporKgM2 = std::max(0.0, vaporWaterVolume(planet) * LiquidEquivalentDensity / PlanetArea);
+    const double refKelvin = std::max(50.0, planet.surfaceKelvin);
+    const auto datumThermo = airPointThermodynamics(gas, planet.state.surfacePressurePa, refKelvin, vaporKgM2);
+    const double envLapse = datumThermo.dryLapseKelvinPerM;
+    const double tropopauseK = planetTropopauseKelvin(planet);
+    const double seconds = years * JulianYear;
+    const bool hasLakes = planet.freshwaterLevel.size() == count;
+    const bool hasMagma = planet.magmaShare.size() == count;
+    const bool hasTemp = annualClimate && planet.temperature.size() == count;
+    const bool hasRain = annualClimate && planet.precipitation.size() == count;
+
+    std::vector<SandRequest> requests(count);
+    const auto plan = [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            const size_t idx = size_t(i);
+            const double felsicSed = planet.sediment[idx];
+            const double basaltSed = hasBasaltSed ? planet.basaltSediment[idx] : 0.0;
+            const double totalSolid = felsicSed + basaltSed;
+            if (!(totalSolid > 0.0) || lithosphereDepthAt(planet, idx) <= 0.0) continue;
+            const double height = planet.elevation[idx];
+            if (marineLevelAt(planet, idx) > height || (hasLakes && planet.freshwaterLevel[idx] > height)) continue;
+            const float magma = hasMagma ? planet.magmaShare[idx] : 0.0f;
+            if (magma >= 0.35f) continue;
+            const double exposed = std::clamp(1.0 - double(magma), 0.0, 1.0);
+            if (exposed <= 0.0) continue;
+
+            const double kelvin = hasTemp ? double(planet.temperature[idx]) : planet.surfaceKelvin;
+            if (!(kelvin > 0.0 && std::isfinite(kelvin))) continue;
+            const float rain = hasRain ? planet.precipitation[idx] : 0.0f;
+            const double dry = kelvin <= 273.15 && rain > 0.0f ? 0.0 : double(aridityOf(rain, float(kelvin - 273.15)));
+            if (dry <= 0.0) continue;
+
+            const Vec3 wind = prevailingSphereWind(grid.centre[idx], planet.mantle.omega);
+            const double speed = length(wind);
+            if (speed <= 0.0) continue;
+            const double groundPa = groundPressureFromDatum(
+                planet.state.surfacePressurePa, std::max(50.0, kelvin),
+                datumThermo.gasConstantJkgK, envLapse, height - datum, tropopauseK);
+            if (!(groundPa > 0.0 && std::isfinite(groundPa))) continue;
+            const double localVapor = std::min(vaporKgM2, airSaturationVaporKgM2(gas, groundPa, kelvin));
+            const double air = airPointThermodynamics(gas, groundPa, kelvin, localVapor).densityKgM3;
+            if (!(air > 0.0 && std::isfinite(air))) continue;
+
+            const double grains = (FelsicDensity * felsicSed + BasaltDensity * basaltSed) / totalSolid;
+            const double flux = sandMassFlux(speed, air, grains);
+            if (flux <= 0.0) continue;
+
+            const Vec3 heading = wind * (1.0 / speed);
+            auto& request = requests[idx];
+            double width = 0.0;
+            for (unsigned k = 0; k < grid.degree[idx]; ++k) {
+                const auto& face = grid.edges[size_t(grid.cellEdges[idx][k])];
+                const double outward = dot(heading, face.normal) * (face.left == i ? 1.0 : -1.0);
+                if (outward <= 0.0) continue;
+                const size_t next = size_t(grid.neighbors[idx][k]);
+                if (lithosphereDepthAt(planet, next) <= 0.0 ||
+                    (hasMagma && planet.magmaShare[next] >= 0.35f)) continue;
+                request.width[k] = face.length * outward;
+                request.lastFace = k;
+                width += request.width[k];
+            }
+            if (width <= 0.0) continue;
+
+            const double massKg = felsicSed * FelsicDensity + basaltSed * BasaltDensity;
+            const double dose = flux * width * seconds * dry / massKg;
+            // Freeze the reference stock for this interval and exhaust the
+            // exposed bare cover exponentially at that transport capacity.
+            request.share = std::clamp((exposed * bare) * -exact::expm1(-dose), 0.0, 1.0);
+            for (unsigned k = 0; k < grid.degree[idx]; ++k) request.width[k] /= width;
+        }
+    };
+    if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, plan, 1024);
+    else plan(0, grid.cells);
+
+    std::vector<double> arrivingFelsic;
+    std::vector<double> arrivingBasalt;
+    bool moved = false;
+    for (int i = 0; i < grid.cells; ++i) {
+        const size_t idx = size_t(i);
+        const auto& request = requests[idx];
+        if (!(request.share > 0.0)) continue;
+        if (arrivingFelsic.empty()) {
+            arrivingFelsic.resize(count);
+            if (hasBasaltSed) arrivingBasalt.resize(count);
+        }
+        const double reqFelsic = std::min(planet.sediment[idx], planet.sediment[idx] * request.share);
+        const double reqBasalt = hasBasaltSed
+            ? std::min(planet.basaltSediment[idx], planet.basaltSediment[idx] * request.share) : 0.0;
+        if (!(reqFelsic > 0.0 || reqBasalt > 0.0)) continue;
+
+        double remFelsic = reqFelsic;
+        double remBasalt = reqBasalt;
+        double sentFelsic = 0.0;
+        double sentBasalt = 0.0;
+        for (unsigned k = 0; k <= request.lastFace; ++k) {
+            if (request.width[k] <= 0.0) continue;
+            const double df = k == request.lastFace ? remFelsic : std::min(remFelsic, reqFelsic * request.width[k]);
+            const double db = k == request.lastFace ? remBasalt : std::min(remBasalt, reqBasalt * request.width[k]);
+            remFelsic -= df;
+            remBasalt -= db;
+            const size_t next = size_t(grid.neighbors[idx][k]);
+            arrivingFelsic[next] += df;
+            if (hasBasaltSed) arrivingBasalt[next] += db;
+            sentFelsic += df;
+            sentBasalt += db;
+        }
+        planet.sediment[idx] = std::max(0.0, planet.sediment[idx] - sentFelsic);
+        if (hasBasaltSed) planet.basaltSediment[idx] = std::max(0.0, planet.basaltSediment[idx] - sentBasalt);
+        moved = true;
+    }
+    if (!moved) return {};
+
+    // Arrivals join the bed only after all donors have paid, so a wet
+    // receiver traps incoming sand without re-donating in the same step.
+    for (size_t i = 0; i < count; ++i) {
+        planet.sediment[i] += arrivingFelsic[i];
+        if (hasBasaltSed) planet.basaltSediment[i] += arrivingBasalt[i];
+    }
+    return {true};
+}
+
+} // namespace derivean::sim

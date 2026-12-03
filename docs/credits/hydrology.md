@@ -60,8 +60,14 @@ Manning, R. (1891). On the flow of water in open channels and pipes. *Transactio
 
 Dalrymple, T., and Benson, M. A. (1967). Measurement of peak discharge by the slope-area method. *U.S. Geological Survey Techniques of Water-Resources Investigations*, Book 3, Chapter A2, 12 pp. doi:10.3133/twri03A2
 - **Model:** depth-averaged open-channel flow speed against friction slope, hydraulic radius $R_h = A / P$, and bed roughness $n = 0.035$ for natural gravel/cobble channels; asymmetric triangular cross-sections invert $Q = (1/n)\,A\,R_h^{2/3}\,S^{1/2}$ for bankfull-clamped depth and speed.
-- **Used in:** `@simulation/src/hydrology/constant/Water.hpp:9`, `@simulation/src/hydrology/fn/Surge.cpp:21`, `@simulation/src/sphere/fn/RiverSection.cpp:25`, `@simulation/src/sphere/fn/SphereRiverWater.cpp:132`.
-- **Checked by:** `testSphereRiverWater` in `@simulation/test/SphereRiverWater.cpp` (exact asymmetric wetted-perimeter inversion, bankfull clamping, and affine prism volume integral).
+- **Used in:** `@simulation/src/hydrology/constant/Water.hpp:9`, `@simulation/src/hydrology/fn/Surge.cpp:21`, `@simulation/src/sphere/fn/RiverSection.cpp:25`, `@simulation/src/sphere/fn/SphereRiverWater.cpp:157`, `@simulation/src/sphere/fn/SphereChannelFlow.cpp`, `@simulation/src/sphere/fn/SphereChannelEvolution.cpp`.
+- **Checked by:** `testSphereRiverWater` in `@simulation/test/SphereRiverWater.cpp` (exact asymmetric wetted-perimeter inversion, bankfull clamping, affine prism volume integral, and incised subgrid channel routing).
+
+### Leopold and Maddock 1953: downstream channel width
+Leopold, L. B., and Maddock, T., Jr. (1953). *The Hydraulic Geometry of Stream Channels and Some Physiographic Implications*. U.S. Geological Survey Professional Paper 252. [doi:10.3133/pp252](https://doi.org/10.3133/pp252)
+- **Model:** downstream hydraulic channel width scaling as $W_c = c\,Q^{0.5}$ (Eq. 1, pp. 13–16), unified across regional fluvial routing and persistent subgrid channel cuts with $c = 4.0\text{ m}/(\text{m}^3/\text{s})^{0.5}$ (`FluvialChannelWidthCoeff`).
+- **Used in:** `@simulation/src/sphere/constant/Fluvial.hpp`, `@simulation/src/sphere/fn/SphereRivers.cpp`, `@simulation/src/sphere/fn/SphereChannelEvolution.cpp` (`sphereChannelWidth`).
+- **Checked by:** `testSphereRiverWater` in `@simulation/test/SphereRiverWater.cpp`.
 
 ### Darcy 1856: seepage through porous ground
 Darcy, H. (1856). *Les fontaines publiques de la ville de Dijon*. Victor Dalmont, Paris. (Note D, the sand-column experiments)

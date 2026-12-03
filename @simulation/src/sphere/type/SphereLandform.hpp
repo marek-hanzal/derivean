@@ -7,6 +7,7 @@
 
 namespace derivean::sim {
 
+struct SphereChannels;
 struct SphereDetailGrid;
 
 // Geometric metres of felsic rock, basalt, felsic cover and basaltic cover.
@@ -15,6 +16,7 @@ using LandformLayers = std::array<float, 4>;
 
 struct SphereLandform {
     std::shared_ptr<const SphereDetailGrid> grid;
+    std::shared_ptr<const SphereChannels> channels;
     std::vector<LandformLayers> relief;
     std::vector<uint8_t> active;
     double years{};

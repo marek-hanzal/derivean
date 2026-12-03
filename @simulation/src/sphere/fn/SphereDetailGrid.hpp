@@ -9,6 +9,8 @@ std::shared_ptr<const SphereDetailGrid> makeSphereDetailGrid(std::shared_ptr<con
 
 TriangleSample sphereDetailAnchorAt(const SphereDetailGrid& grid, int32_t vertex);
 
+int32_t coarseFaceOf(const IcoGrid& grid, const std::array<int32_t, 3>& vertices);
+
 // Fine face IDs are 16 * coarse face ID + 4 * first child + second child.
 std::array<int32_t, 3> sphereDetailFaceAt(const SphereDetailGrid& grid, int32_t face);
 

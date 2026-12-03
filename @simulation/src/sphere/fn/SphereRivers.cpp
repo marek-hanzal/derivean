@@ -379,7 +379,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
             const double slope = std::max(1.0e-5,
                 (double(planet.elevation[size_t(cell)]) - double(planet.elevation[size_t(below)])) / std::max(reach, 1.0));
             const double qS = water / JulianYear;
-            const double widthM = std::max(1.0, 4.0 * std::sqrt(qS));
+            const double widthM = std::max(1.0, FluvialChannelWidthCoeff * std::sqrt(qS));
             const double stage = std::clamp(approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6), 0.3, 18.0);
             planet.riverLevel[size_t(cell)] = float(planet.elevation[size_t(cell)] + stage);
         }
@@ -410,7 +410,7 @@ constexpr double ReferenceDischarge = 1.0e11; // m³/yr
 // mesh-independent across L4/L5/L6/L7 (credits/landscape.md).
 double riverChannelWidthM(double dischargeM3Yr, double maxWidthM) {
     if (!(dischargeM3Yr > 0.0)) return 0.0;
-    const double width = 4.0 * std::sqrt(dischargeM3Yr / JulianYear);
+    const double width = FluvialChannelWidthCoeff * std::sqrt(dischargeM3Yr / JulianYear);
     return maxWidthM > 0.0 ? std::min(width, maxWidthM) : width;
 }
 

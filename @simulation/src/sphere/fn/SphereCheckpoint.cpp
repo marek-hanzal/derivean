@@ -1,13 +1,16 @@
-// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (613 lines).
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (681 lines).
 // Persists all authoritative physical fields explicitly field-by-field and reconstructs
 // immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
 #include "sphere/fn/SphereCheckpoint.hpp"
 
 #include "core/fn/ByteCodec.hpp"
+#include "sphere/fn/ChannelProfile.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
+#include "sphere/fn/SphereChannelMesh.hpp"
 #include "sphere/fn/SphereDetailGrid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
+#include "sphere/type/SphereChannels.hpp"
 #include "sphere/type/SphereLandform.hpp"
 #include "sphere/type/SphereRiverWater.hpp"
 
@@ -228,6 +231,16 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
         w.pod(p.landform->years);
         w.vecPod(p.landform->relief);
         w.vecPod(p.landform->active);
+        const bool hasChannels = p.landform->channels && !p.landform->channels->cuts.empty();
+        w.flag(hasChannels);
+        if (hasChannels) {
+            w.pod(uint64_t(p.landform->channels->cuts.size()));
+            for (const auto& cut : p.landform->channels->cuts) {
+                w.pod(cut.rim);
+                w.pod(cut.fraction);
+                w.pod(cut.depthM);
+            }
+        }
     }
     w.vecPod(p.landformExchange);
     w.flag(p.riverWater != nullptr);
@@ -245,6 +258,13 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
             w.pod(bank.depthM);
             w.pod(bank.runM);
             w.pod(bank.flowAxis);
+        }
+        w.pod(uint64_t(p.riverWater->channels.size()));
+        for (const auto& ch : p.riverWater->channels) {
+            w.pod(ch.uncutRiseM);
+            w.pod(ch.wettedRunM);
+            w.pod(ch.depthM);
+            w.pod(ch.flowAxis);
         }
         w.pod(uint64_t(p.riverWater->receipts.size()));
         for (const auto& receipt : p.riverWater->receipts) {
@@ -475,6 +495,37 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
         r.pod(lf->years);
         r.vecPod(lf->relief);
         r.vecPod(lf->active);
+        bool hasChannels = false;
+        r.flag(hasChannels);
+        if (hasChannels) {
+            uint64_t cutCount = 0;
+            r.pod(cutCount);
+            if (!r.ok || cutCount == 0 || cutCount > uint64_t(p.grid->triangles.size()) * 16ULL)
+                return std::nullopt;
+            auto ch = std::make_shared<SphereChannels>();
+            ch->cuts.resize(size_t(cutCount));
+            for (auto& cut : ch->cuts) {
+                r.pod(cut.rim);
+                r.pod(cut.fraction);
+                r.pod(cut.depthM);
+                if (!r.ok) return std::nullopt;
+                for (const Vec3& v : cut.rim) {
+                    const double n2 = dot(v, v);
+                    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
+                        !std::isfinite(n2) || std::abs(n2 - 1.0) > 1.0e-4)
+                        return std::nullopt;
+                }
+                for (double f : cut.fraction) {
+                    if (!std::isfinite(f) || !(f > 0.0 && f <= ChannelMaxBankShare))
+                        return std::nullopt;
+                }
+                for (double d : cut.depthM) {
+                    if (!std::isfinite(d) || d < 0.0) return std::nullopt;
+                }
+            }
+            indexSphereChannels(*p.grid, *ch);
+            lf->channels = std::move(ch);
+        }
         p.landform = std::move(lf);
     }
     r.vecPod(p.landformExchange);
@@ -522,6 +573,23 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
                 rw->supported[size_t(corner)] = 1;
         }
         std::partial_sum(rw->coarseFaces.begin(), rw->coarseFaces.end(), rw->coarseFaces.begin());
+        uint64_t channelCount = 0;
+        r.pod(channelCount);
+        const uint64_t expectedChannels = (p.landform && p.landform->channels) ? uint64_t(p.landform->channels->cuts.size()) : 0ULL;
+        if (!r.ok || (channelCount != 0 && channelCount != expectedChannels)) return std::nullopt;
+        rw->channels.resize(size_t(channelCount));
+        for (auto& ch : rw->channels) {
+            r.pod(ch.uncutRiseM);
+            r.pod(ch.wettedRunM);
+            r.pod(ch.depthM);
+            r.pod(ch.flowAxis);
+            if (!r.ok || !std::isfinite(ch.uncutRiseM[0]) || !std::isfinite(ch.uncutRiseM[1])
+                || !std::isfinite(ch.wettedRunM[0]) || ch.wettedRunM[0] < 0.0
+                || !std::isfinite(ch.wettedRunM[1]) || ch.wettedRunM[1] < 0.0
+                || !std::isfinite(ch.depthM) || ch.depthM < 0.0
+                || !std::isfinite(ch.flowAxis.x) || !std::isfinite(ch.flowAxis.y) || !std::isfinite(ch.flowAxis.z))
+                return std::nullopt;
+        }
         uint64_t receiptCount = 0;
         r.pod(receiptCount);
         if (!r.ok || receiptCount > uint64_t(p.grid->cells)) return std::nullopt;

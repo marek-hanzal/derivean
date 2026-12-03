@@ -39,7 +39,8 @@ struct LandformDrainage {
 std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
                                             std::span<const LandformColumn> column,
                                             std::span<const LandformLayers> advected,
-                                            Workers* workers);
+                                            Workers* workers,
+                                            LandformDrainage* drainageOut = nullptr);
 
 std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, Workers* workers);
 

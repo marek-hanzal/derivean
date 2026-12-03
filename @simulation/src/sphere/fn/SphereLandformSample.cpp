@@ -1,6 +1,7 @@
 #include "sphere/fn/SphereLandform.hpp"
 
 #include "geometry/constant/Sphere.hpp"
+#include "sphere/fn/SphereChannelMesh.hpp"
 #include "sphere/fn/SphereDetailGrid.hpp"
 
 #include <algorithm>
@@ -33,30 +34,34 @@ LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const 
 LandformSample sampleSphereLandform(const SphereLandform& landform, const TriangleSample& coarse,
                                    Vec3 direction, double footprintM, int32_t coarseFace) {
     const auto& grid = *landform.grid;
+    LandformSample sample;
+    if (landform.channels)
+        sample = sampleSphereChannelTerrain(*landform.channels, *grid.coarse, coarse, direction, footprintM, coarseFace);
     // A regional footprint represents the parent balance. Coarse globe
     // triangles must not alias the signed relief by skipping fine vertices.
     const double resolved = 1.0 - std::clamp(2.0 * (footprintM / grid.meanSpacing) - 1.0, 0.0, 1.0);
-    if (resolved <= 0.0 || !hasRelief(landform, coarse)) return {};
+    if (resolved <= 0.0 || !hasRelief(landform, coarse)) return sample;
     const auto fine = locateSphereDetailTriangle(grid, coarse, nullptr, coarseFace);
     const auto& [a, b, c] = fine.v;
     if (landform.relief[a] == LandformLayers{} && landform.relief[b] == LandformLayers{}
-        && landform.relief[c] == LandformLayers{}) return {};
+        && landform.relief[c] == LandformLayers{}) return sample;
 
-    LandformSample sample{interpolateRelief(landform, fine)};
+    const auto broad = interpolateRelief(landform, fine);
     const std::array normals{cross(grid.centre[b], grid.centre[c]),
                              cross(grid.centre[c], grid.centre[a]),
                              cross(grid.centre[a], grid.centre[b])};
     const Vec3 normalSum = normals[0] + normals[1] + normals[2];
     double height = 0.0;
-    for (float& delta : sample.layers) {
-        height += delta;
-        delta *= float(resolved);
+    for (size_t layer = 0; layer < broad.size(); ++layer) {
+        height += broad[layer];
+        sample.layers[layer] += float(broad[layer] * resolved);
     }
+    Vec3 broadGradient;
     for (size_t k = 0; k < fine.v.size(); ++k) {
         const auto& h = landform.relief[fine.v[k]];
-        sample.gradient = sample.gradient + normals[k] * (double(h[0]) + h[1] + h[2] + h[3] - height);
+        broadGradient = broadGradient + normals[k] * (double(h[0]) + h[1] + h[2] + h[3] - height);
     }
-    sample.gradient = sample.gradient * (resolved / (PlanetRadius * dot(direction, normalSum)));
+    sample.gradient = sample.gradient + broadGradient * (resolved / (PlanetRadius * dot(direction, normalSum)));
     return sample;
 }
 
